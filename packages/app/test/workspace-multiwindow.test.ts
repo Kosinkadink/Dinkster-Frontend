@@ -68,8 +68,8 @@ const memoryStorage = (reverseKeys = false): Storage => {
 }
 
 const editableApps: AppState[] = []
-const createEditableApp = (): AppState => {
-  const app = prepareWorkflowApp(new AppState())
+const createEditableApp = (options?: ConstructorParameters<typeof AppState>[0]): AppState => {
+  const app = prepareWorkflowApp(new AppState(options))
   editableApps.push(app)
   return app
 }
@@ -337,13 +337,13 @@ describe('AppState multi-window workspace', () => {
 
   it('opens incoming App tabs as Graph while preserving exposure in a default-off window', async () => {
     const factory = authorityFactories()
-    const author = prepareWorkflowApp(new AppState())
+    const author = createEditableApp()
     author.settings.set('features.appView.enabled', true)
     const exposed = [{ graphId: 'g0', nodeId: 'n1', inputId: 'amount', label: 'Amount' }]
     await author.openDocument({ ...workflow(), ext: { 'dinkster.exposed': exposed } }, 'Shared app')
     author.setTabEditorKind('multi-window-workflow', 'app')
     await author.enableWorkspaceAuthority(factory.document, factory.workspace)
-    const viewer = prepareWorkflowApp(new AppState())
+    const viewer = createEditableApp()
     viewer.settings.set('features.appView.enabled', false)
     await viewer.enableWorkspaceAuthority(factory.document, factory.workspace)
     await drainTasks()
@@ -450,8 +450,8 @@ describe('AppState multi-window workspace', () => {
 
   it('preserves a local GLSL editor when another window publishes tab metadata', async () => {
     const factory = authorityFactories()
-    const first = prepareWorkflowApp(new AppState())
-    const second = prepareWorkflowApp(new AppState())
+    const first = createEditableApp()
+    const second = createEditableApp()
     await first.openDocument(workflow(), 'Shared workflow')
     await second.openDocument(workflow(), 'Shared workflow')
     await Promise.all([
@@ -487,8 +487,8 @@ describe('AppState multi-window workspace', () => {
     const right = new EventChannel()
     left.peer = right
     right.peer = left
-    const first = prepareWorkflowApp(new AppState({ workspaceEvents: left }))
-    const second = prepareWorkflowApp(new AppState({ workspaceEvents: right }))
+    const first = createEditableApp({ workspaceEvents: left })
+    const second = createEditableApp({ workspaceEvents: right })
     const ref = { connection: asConnectionId('local'), prompt: asPromptId('run-1') }
 
     left.postMessage({
@@ -530,7 +530,7 @@ describe('AppState multi-window workspace', () => {
     const right = new EventChannel()
     left.peer = right
     right.peer = left
-    const second = prepareWorkflowApp(new AppState({ workspaceEvents: right }))
+    const second = createEditableApp({ workspaceEvents: right })
     const ref = { connection: asConnectionId('local'), prompt: asPromptId('run-worker') }
 
     left.postMessage({
@@ -554,7 +554,7 @@ describe('AppState multi-window workspace', () => {
     const right = new EventChannel()
     left.peer = right
     right.peer = left
-    const app = prepareWorkflowApp(new AppState({ workspaceEvents: right }))
+    const app = createEditableApp({ workspaceEvents: right })
     const registry = buildDinksterRegistry(asConnectionId('local'), {
       schemaVersion: 1,
       dinkster: { version: 'test', schemaWire: 2 },
@@ -596,7 +596,7 @@ describe('AppState multi-window workspace', () => {
     const right = new EventChannel()
     left.peer = right
     right.peer = left
-    const app = prepareWorkflowApp(new AppState({ workspaceEvents: right }))
+    const app = createEditableApp({ workspaceEvents: right })
     const connection = asConnectionId('local')
     const schemas = new Map([
       ['dinkster.utilities.primitive_float', primitive('dinkster.utilities.primitive_float', 'FLOAT')],
@@ -767,7 +767,7 @@ describe('AppState multi-window workspace', () => {
       authority.connect(worker)
       return renderer
     }
-    const app = prepareWorkflowApp(new AppState())
+    const app = createEditableApp()
     app.settings.set('features.appView.enabled', true)
     await app.openDocument(workflow(), 'Shared workflow')
     const tab = app.activeTab()!
@@ -971,7 +971,7 @@ describe('AppState multi-window workspace', () => {
     }
     const documentFactory: SharedWorkerPortFactory = () => connect(documentAuthority, documentWorkers)
     const tabFactory: WorkspaceWorkerPortFactory = () => connect(tabAuthority)
-    const app = prepareWorkflowApp(new AppState())
+    const app = createEditableApp()
     await app.openDocument(workflow(), 'Shared workflow')
     await app.enableWorkspaceAuthority(documentFactory, tabFactory)
     const replacement: WorkflowDocument = {
@@ -1012,7 +1012,7 @@ describe('AppState multi-window workspace', () => {
     }
     const documentFactory: SharedWorkerPortFactory = () => connect(documentAuthority)
     const tabFactory: WorkspaceWorkerPortFactory = () => connect(tabAuthority)
-    const app = prepareWorkflowApp(new AppState())
+    const app = createEditableApp()
     await app.openDocument(workflow(), 'Shared workflow')
     await app.enableWorkspaceAuthority(documentFactory, tabFactory)
     const appTab = app.tabs.get().find((tab) => tab.id === 'multi-window-workflow')!
@@ -1042,7 +1042,7 @@ describe('AppState multi-window workspace', () => {
     globals.localStorage = memoryStorage()
     try {
       const firstFactory = authorityFactories()
-      const first = prepareWorkflowApp(new AppState())
+      const first = createEditableApp()
       first.flushPersistTabs()
       await first.enableWorkspaceAuthority(firstFactory.document, firstFactory.workspace)
       const created = await first.createWorkflow()
@@ -1050,7 +1050,7 @@ describe('AppState multi-window workspace', () => {
       await drainTasks()
 
       const secondFactory = authorityFactories()
-      const second = prepareWorkflowApp(new AppState())
+      const second = createEditableApp()
       await second.enableWorkspaceAuthority(secondFactory.document, secondFactory.workspace)
       await vi.waitFor(() => expect(second.tabs.get().some((tab) => tab.id === created.id)).toBe(true))
       second.flushPersistTabs()
@@ -1060,7 +1060,7 @@ describe('AppState multi-window workspace', () => {
       await drainTasks()
 
       const thirdFactory = authorityFactories()
-      const third = prepareWorkflowApp(new AppState())
+      const third = createEditableApp()
       await third.enableWorkspaceAuthority(thirdFactory.document, thirdFactory.workspace)
       await drainTasks()
       expect(third.tabs.get().some((tab) => tab.id === created.id)).toBe(false)
@@ -1075,7 +1075,7 @@ describe('AppState multi-window workspace', () => {
     globals.localStorage = memoryStorage(true)
     try {
       const firstFactory = authorityFactories()
-      const first = prepareWorkflowApp(new AppState())
+      const first = createEditableApp()
       first.flushPersistTabs()
       await first.enableWorkspaceAuthority(firstFactory.document, firstFactory.workspace)
       const created = await first.createWorkflow()
@@ -1084,7 +1084,7 @@ describe('AppState multi-window workspace', () => {
       await drainTasks()
 
       const restartedFactory = authorityFactories()
-      const restarted = prepareWorkflowApp(new AppState())
+      const restarted = createEditableApp()
       await restarted.enableWorkspaceAuthority(restartedFactory.document, restartedFactory.workspace)
       await drainTasks()
       expect(restarted.tabs.get().some((tab) => tab.id === created.id)).toBe(false)
@@ -1099,7 +1099,7 @@ describe('AppState multi-window workspace', () => {
     const right = new EventChannel()
     left.peer = right
     right.peer = left
-    const app = prepareWorkflowApp(new AppState({ workspaceEvents: right }))
+    const app = createEditableApp({ workspaceEvents: right })
     const ref = { connection: asConnectionId('local'), prompt: asPromptId('run-duplicate') }
     const message = {
       source: 'peer',

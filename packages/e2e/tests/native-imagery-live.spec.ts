@@ -77,8 +77,8 @@ async function openImageryDoc(page: Page, asset: UploadedAsset): Promise<void> {
           si2: { id: 'si2', type: 'dinkster.image.save_image', values: {} },
         },
         links: {
-          l1: { id: 'l1', from: { node: 'li', port: 'IMAGE' }, to: { node: 'si', port: 'images' } },
-          l2: { id: 'l2', from: { node: 'li2', port: 'IMAGE' }, to: { node: 'si2', port: 'images' } },
+          l1: { id: 'l1', from: { node: 'li', port: 'images' }, to: { node: 'si', port: 'images' } },
+          l2: { id: 'l2', from: { node: 'li2', port: 'images' }, to: { node: 'si2', port: 'images' } },
         },
         nets: {}, reroutes: {}, nextOrdinal: 5,
       } },

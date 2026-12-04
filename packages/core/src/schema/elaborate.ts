@@ -826,6 +826,8 @@ export interface ElaborateOptions {
   readonly incomingValue?: (path: string) => Json | undefined
   /** Connected producer's resolved type, independent of its execution value. */
   readonly incomingType?: (path: string) => string | undefined
+  /** Outer shape of the connected producer, even when its element type is unresolved. */
+  readonly incomingCardinality?: (path: string, source?: OuterSource) => 'list' | 'scalar' | 'unknown'
   /** Read-only branch selection for structural boundary type checks, not stored state. */
   readonly hypotheticalChoices?: Readonly<Record<string, string>>
   /**
@@ -1598,6 +1600,20 @@ function elaboratePass(
     const sizes = new LazyValues<number>()
     const keys = new LazyValues<readonly string[]>()
     const fixedValues = new LazyValues<{ readonly value: unknown; readonly linked?: true }>()
+    for (const name of names.inputs) facts.setLazy(`linked_list(${name})`, () => {
+      const path = where.get(name)
+      if (unknown.has(name)) return false
+      const reference = fixed.get(name)
+      if (reference !== undefined) {
+        if (fixedValue(reference)?.linked !== true) return false
+        const cardinality = 'source' in reference ? options.incomingCardinality?.(reference.path, reference.source) : undefined
+        return cardinality === undefined || cardinality === 'unknown' ? undefined : cardinality === 'list'
+      }
+      if (path === undefined) return undefined
+      if (!linked(path)) return false
+      const cardinality = options.incomingCardinality?.(path)
+      return cardinality === undefined || cardinality === 'unknown' ? undefined : cardinality === 'list'
+    })
     for (const name of names.typeChoices) facts.setLazy(`selected_variant(${name})`, () => {
       const path = where.get(name)
       return path === undefined || fixed.has(name) ? undefined : selectedVariant(path, scope)

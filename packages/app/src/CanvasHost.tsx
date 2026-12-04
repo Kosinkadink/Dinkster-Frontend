@@ -4448,7 +4448,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         })
       },
       onSelectionChange: (nodes, links, reroutes, groups) => {
-        if (!pruningSelection) selectionIntentVersion++
+        if (!pruningSelection) {
+          selectionIntentVersion++
+          props.app.boundaryFocus.set(undefined)
+        }
         setSelectedNodeIds(new Set(nodes))
         setSelectionSize(nodes.size)
         setLinkSelectionSize(links.size)

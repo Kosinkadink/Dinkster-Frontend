@@ -4405,6 +4405,15 @@ export class DinksterConnection {
     return raw
   }
 
+  async forgetFolder(id: string, revision: number, location?: string): Promise<FolderDeletion> {
+    const res = await this.fetchFn(`${this.baseUrl}/api/mounts/${encodeURIComponent(id)}/removal`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ revision, ...(location === undefined ? {} : { location }) }),
+    })
+    if (!res.ok) throw await requestFailure(res)
+    return { removed: true, remainingFiles: 0 }
+  }
+
   async fetchMountLocations(): Promise<MountLocations> {
     const res = await this.fetchFn(`${this.baseUrl}/api/mounts/locations`)
     if (!res.ok) throw await requestFailure(res)
