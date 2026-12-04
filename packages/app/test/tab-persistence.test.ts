@@ -63,7 +63,7 @@ afterEach(() => {
 const flush = (): void => void vi.advanceTimersByTime(500)
 
 describe('open-tab persistence', () => {
-  it('restores unsaved Boards and workflows without a reload warning and keeps closed Boards closed', async () => {
+  it.each(['unsaved', 'saved'] as const)('restores Boards and %s workflows without a reload warning and keeps closed Boards closed', async (state) => {
     vi.stubGlobal('window', new EventTarget())
     const first = createEditableApp()
     first.settings.set('features.board.enabled', true)
@@ -78,6 +78,17 @@ describe('open-tab persistence', () => {
     } })).ok).toBe(true)
     const expectedBoard = structuredClone(board.session.doc)
     const expectedWorkflow = structuredClone(workflow.store.doc)
+    if (state === 'saved') {
+      const connection = first.backends.get()[0]!.connection
+      vi.spyOn(connection, 'uploadAsset').mockResolvedValue(`blake3:${'d'.repeat(64)}`)
+      vi.spyOn(connection, 'createLibraryRecord').mockImplementation(async (input) => ({
+        ...input, id: input.name, created: 1, modified: 2, revision: 1,
+      }))
+      for (const tab of first.tabs.get()) {
+        expect(await first.saveWorkflow(tab.id)).toBe(true)
+        expect(first.isTabDirty(tab.id)).toBe(false)
+      }
+    }
     first.boards.setViewport(board.id, { x: -135, y: 247, scale: 1.24 })
     const order = first.pages.tabs().map((tab) => tab.id)
     const leaving = new Event('beforeunload', { cancelable: true })

@@ -9736,7 +9736,7 @@ export class AppState {
       const ownsCached = () => !this.disposed && this.tabs.get().includes(cached) &&
         cached.store.revision === revision && this.isTabDirty(cached.id) === dirty
       if (cached !== selected && !dirty) {
-        this.closeTab(cached.id)
+        if (selectedBoardId === undefined) this.closeTab(cached.id)
         continue
       }
       const link = this.libraryLinks.get(cached.id)
