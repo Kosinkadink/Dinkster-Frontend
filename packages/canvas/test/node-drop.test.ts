@@ -100,7 +100,7 @@ it.each([[false, false, false], [true, false, false], [false, true, false], [tru
   expect(store.doc).toEqual({ ...inside, graphs: { ...inside.graphs, root: { ...inside.graphs.root!, nextOrdinal: entered ? 11 : 15 } } })
 })
 
-it('moves a wired selection with its reroute and group, preserving its internal path and Undo', () => {
+it.each([false, true])('moves a wired selection with its reroute and group, preserving its internal path and Undo (named crossings: %s)', (named) => {
   const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: true,
     body: [{ kind: 'input', id: 'in', type: { kind: 'concrete', name: 'INT' }, optional: true },
       { kind: 'output', id: 'out', type: { kind: 'concrete', name: 'INT' } }] }
@@ -108,6 +108,7 @@ it('moves a wired selection with its reroute and group, preserving its internal 
     root: { id: 'root', name: 'Root', nextOrdinal: 10, nodes: {
       source: { id: 'source', type: 'Pass', values: {} }, a: { id: 'a', type: 'Pass', values: { label: 'a' } },
       b: { id: 'b', type: 'Pass', values: { label: 'b' } }, sink: { id: 'sink', type: 'Pass', values: {} },
+      ...(named ? { control: { id: 'control', type: 'Pass', values: {} } } : {}),
       box: { id: 'box', type: '#body', values: {} },
     }, links: {
       input: { id: 'input', from: { node: 'source', port: 'out' }, to: { node: 'a', port: 'in' } },
@@ -119,6 +120,7 @@ it('moves a wired selection with its reroute and group, preserving its internal 
   }, view: { graphs: { root: { nodes: {
     source: { position: { x: 0, y: 0 } }, a: { position: { x: 200, y: 0 } }, b: { position: { x: 420, y: 0 } },
     sink: { position: { x: 1200, y: 0 } }, box: { position: { x: 650, y: 100 }, frame: { open: true, width: 500, height: 400 } },
+    ...(named ? { control: { position: { x: 0, y: 400 } } } : {}),
   }, reroutes: { dot: { position: { x: 380, y: 40 } } }, groups: {
     grp0: { id: 'grp0', title: 'Pair', bounds: { x: 180, y: -30, width: 400, height: 130 } },
   } }, body: { nodes: {} } } } })
@@ -149,8 +151,20 @@ it('moves a wired selection with its reroute and group, preserving its internal 
     expect(store.dispatch(command!.invocation)).toMatchObject({ ok: true })
   }
   drop(true)
+  if (named) {
+    for (const link of Object.values(store.doc.graphs.root!.links)) {
+      expect(store.dispatch({ command: 'link.disconnect', params: { graphId: 'root', linkId: link.id } }).ok).toBe(true)
+      const previous = new Set(Object.keys(store.doc.graphs.root!.nets))
+      expect(store.dispatch({ command: 'net.create', params: { graphId: 'root', name: link.id, source: { ...link.from } } }).ok).toBe(true)
+      const netId = Object.keys(store.doc.graphs.root!.nets).find((id) => !previous.has(id))!
+      expect(store.dispatch({ command: 'net.connectInput', params: { graphId: 'root', netId, to: { ...link.to } } }).ok).toBe(true)
+      if ('node' in link.from && link.from.node === 'source')
+        expect(store.dispatch({ command: 'net.connectInput', params: { graphId: 'root', netId,
+          to: { node: 'control', port: 'in' } } }).ok).toBe(true)
+    }
+  }
   const inside = store.doc
-  expect(Object.keys(inside.graphs.root!.nodes)).toEqual(['source', 'sink', 'box'])
+  expect(Object.keys(inside.graphs.root!.nodes)).toEqual(['source', 'sink', ...(named ? ['control'] : []), 'box'])
   expect(Object.keys(inside.graphs.root!.reroutes)).toEqual([])
   expect(Object.keys(inside.view.graphs.root!.groups!)).toEqual([])
   expect(Object.values(inside.view.graphs.body!.groups!)).toMatchObject([{ title: 'Pair' }])
@@ -167,12 +181,20 @@ it('moves a wired selection with its reroute and group, preserving its internal 
   expect(Object.keys(store.doc.graphs.body!.reroutes)).toEqual([])
   expect(Object.keys(store.doc.view.graphs.body!.groups!)).toEqual([])
   expect(Object.values(store.doc.graphs.root!.links)).toHaveLength(4)
+  expect(Object.values(store.doc.graphs.root!.nets).flatMap((net) => [net.source, ...net.sinks])
+    .filter((end) => end.node === 'box')).toEqual([])
+  if (named) expect(Object.values(store.doc.graphs.root!.nets)).toMatchObject([
+    { source: { node: 'source', port: 'out' }, sinks: [{ node: 'control', port: 'in' }] },
+  ])
   expect(store.undo()).toBe(true)
   expect(store.doc.graphs.body!.nodes).toEqual(inside.graphs.body!.nodes)
   expect(store.doc.graphs.body!.links).toEqual(inside.graphs.body!.links)
   expect(store.doc.graphs.root!.links).toEqual(inside.graphs.root!.links)
-  expect(store.undo()).toBe(true)
-  expect(store.doc.graphs.root!.nodes).toEqual(initial.graphs.root!.nodes)
-  expect(store.doc.graphs.root!.links).toEqual(initial.graphs.root!.links)
-  expect(store.doc.view.graphs.root!.groups).toEqual(initial.view.graphs.root!.groups)
+  expect(store.doc.graphs.root!.nets).toEqual(inside.graphs.root!.nets)
+  if (!named) {
+    expect(store.undo()).toBe(true)
+    expect(store.doc.graphs.root!.nodes).toEqual(initial.graphs.root!.nodes)
+    expect(store.doc.graphs.root!.links).toEqual(initial.graphs.root!.links)
+    expect(store.doc.view.graphs.root!.groups).toEqual(initial.view.graphs.root!.groups)
+  }
 })

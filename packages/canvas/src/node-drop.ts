@@ -195,13 +195,28 @@ export function planNodeDrop(
     }
   } while (detachedAncestor)
   for (const link of traversed.values()) {
-    if (link.boundary || link.netId !== undefined) continue
-    const emptied = [link.from, link.to].some((end) => {
+    if (link.boundary) continue
+    const emptiedEnd = (end: SceneLinkEnd): boolean => {
       if (end.kind !== 'port') return false
       const frame = scene.nodes.find((node) => node.id === end.node)?.frame
       return frame !== undefined && emptiedPins.some((pin) => pin.graphId === frame.graphId && pin.itemId === end.port)
-    })
+    }
+    const emptied = emptiedEnd(link.from) || emptiedEnd(link.to)
     const graphId = link.source?.graphId ?? scene.graphId
+    if (link.netId !== undefined) {
+      const net = current.document.graphs[graphId]?.nets[link.netId]
+      if (net === undefined) continue
+      if (emptiedEnd(link.from)) {
+        if (!append({ command: 'net.remove', params: { graphId, netId: net.id } })) return
+      } else if (emptiedEnd(link.to) && link.to.kind === 'port') {
+        const nodeId = link.to.node
+        const toNode = scene.nodes.find((node) => node.id === nodeId)!
+        const to = { node: toNode.source?.nodeId ?? toNode.id, port: link.to.port }
+        if (net.sinks.some((sink) => sink.node === to.node && sink.port === to.port) &&
+          !append({ command: 'net.disconnectInput', params: { graphId, to } })) return
+      }
+      continue
+    }
     const linkId = link.source?.id ?? link.id
     if (emptied && current.document.graphs[graphId]?.links[linkId] !== undefined &&
       !append({ command: 'link.disconnect', params: { graphId, linkId } })) return
