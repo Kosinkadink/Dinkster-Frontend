@@ -165,6 +165,26 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 const rows = () => [...document.querySelectorAll('[data-project-selection]')].map((row) => row.textContent)
 const loading = (label: string) => [...document.querySelectorAll('[role="status"]')].find((node) => node.textContent === label)
 
+it('shows known projects before installation and unsaved-workflow reads finish', async () => {
+  let finishInstallations!: (value: Awaited<ReturnType<ProjectsSource['installations']>>) => void
+  let finishUnsaved!: (value: ReadonlyMap<string, number>) => void
+  const data = source(projects)
+  data.installations = () => new Promise((resolve) => { finishInstallations = resolve })
+  data.unsavedWorkflows = () => new Promise((resolve) => { finishUnsaved = resolve })
+  const dispose = render(() => <ProjectsView source={data} shell={shell()} />, document.body)
+  try {
+    await vi.waitFor(() => expect(rows()).toHaveLength(3))
+    expect(rows().join(' ')).toContain('Valley matte paintings')
+    const row = [...document.querySelectorAll('[data-project-selection]')].find((node) => node.textContent?.includes('Valley matte paintings'))!
+    finishInstallations({ all: [stable], open: stable, engine: 'ready' })
+    await settle()
+    expect(rows()).toHaveLength(3)
+    finishUnsaved(new Map([['p-valley', 2]]))
+    await vi.waitFor(() => expect(rows().join(' ')).toContain('2 unsaved workflows'))
+    expect(row.isConnected).toBe(true)
+  } finally { dispose() }
+})
+
 it('shows recorded history newest first and keeps current generations, imports and failures distinct across roots', async () => {
   let finishStable: (response: Response) => void = () => {}
   let stableRead = new Promise<Response>((resolve) => { finishStable = resolve })
@@ -919,31 +939,6 @@ function deferred<T>() {
   const promise = new Promise<T>((done) => { resolve = done })
   return { promise, resolve }
 }
-
-it.each(['projects', 'installations'] as const)('waits for both deciding reads when %s answers first, without a fast loading flash', async (first) => {
-  const projectsRead = deferred<readonly LibraryProject[]>()
-  const installationsRead = deferred<Awaited<ReturnType<ProjectsSource['installations']>>>()
-  const counted = vi.fn()
-  render(() => <ProjectsView shell={shell()} onCount={counted} source={{
-    ...source([]), listProjects: () => projectsRead.promise, installations: () => installationsRead.promise,
-  }} />, document.body)
-  expect(document.querySelector('h1')?.textContent).toBe('Projects')
-  expect(document.querySelector('button')?.textContent).toContain('New')
-  if (first === 'projects') projectsRead.resolve([])
-  else installationsRead.resolve({ all: [] })
-  await settle()
-  expect(document.querySelector('h1')?.textContent).toBe('Projects')
-  expect(document.querySelector('[role="option"]')).toBeNull()
-  expect(counted).not.toHaveBeenCalled()
-  projectsRead.resolve([])
-  installationsRead.resolve({ all: [] })
-  await settle()
-  expect(document.querySelector('[data-testid="projects-first-run"]')).not.toBeNull()
-  expect(loading('Loading projects')).toBeUndefined()
-  const firstPaint = document.body.textContent
-  await settle()
-  expect(document.body.textContent).toBe(firstPaint)
-})
 
 it('shows slow loading at 200 ms and retains it for at least 300 ms', async () => {
   vi.useFakeTimers({ now: NOW })

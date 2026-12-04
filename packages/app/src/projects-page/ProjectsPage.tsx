@@ -576,40 +576,13 @@ export function ProjectsView(props: {
   const locale = useSignal(activeLocale)
   const source = createMemo(() => props.source)
   const read = <T,>(work: () => Promise<T>): Promise<T> => props.shell.recovery?.read(work) ?? work()
-  // A read that fails resolves to null, so one missing route leaves the rest of the page working.
-  let retainedProjects: readonly LibraryProject[] | null = null
-  let retainedInstallations: Awaited<ReturnType<ProjectsSource['installations']>> | null = null
   const readPage = async () => {
-    let complete = true
-    const [projects, installations] = await Promise.all([
-      read(() => props.source.listProjects()).then(
-        (items) => {
-          const sorted = byProjectTime(items)
-          retainedProjects = sorted
-          return sorted
-        },
-        () => {
-          complete = false
-          return retainedProjects ? [...retainedProjects] : null
-        },
-      ),
-      read(() => props.source.installations()).then(
-        (found) => {
-          retainedInstallations = found
-          return found
-        },
-        () => {
-          complete = false
-          return retainedInstallations
-        },
-      ),
-    ])
-    const unsaved = installations?.engine === 'ready'
-      ? await props.source.unsavedWorkflows(projects?.map((project) => project.id) ?? []).catch(() => { complete = false; return new Map<string, number>() })
-      : new Map<string, number>()
-    return { projects, installations, unsaved, complete: complete && projects !== null && installations !== null }
+    const projects = byProjectTime(await read(() => props.source.listProjects()).catch(() => { throw new Error(message('projects.unreadable')) }))
+    return { projects: projects as LibraryProject[] | null, complete: true }
   }
   const page = createPageLoad<Awaited<ReturnType<typeof readPage>>>()
+  const installationPage = createPageLoad<Awaited<ReturnType<ProjectsSource['installations']>>>()
+  const unsavedPage = createPageLoad<ReadonlyMap<string, number>>()
   const readIdentity = createMemo(() => {
     const revision = source().readRevision
     return revision ? useSignal(revision) : () => 0
@@ -619,9 +592,23 @@ export function ProjectsView(props: {
     const identity = source().readIdentity?.() ?? { owner: source(), key: '' }
     return retainedPageRead(identity.owner, JSON.stringify(['projects-page', identity.key]), () => readPage(), (answer) => answer.complete)
   })
-  const rereadPage = () => page.load(pageRead())
-  const projects = () => page.value()?.projects
-  const installations = () => page.value()?.installations
+  const installationRead = createMemo(() => {
+    readIdentity()()
+    const identity = source().readIdentity?.() ?? { owner: source(), key: '' }
+    return retainedPageRead(identity.owner, JSON.stringify(['projects-installations', identity.key]), () => read(() => source().installations()))
+  })
+  const rereadPage = () => Promise.all([page.load(pageRead()), installationPage.load(installationRead())])
+  const projects = () => page.value()?.projects ?? (page.error() ? null : undefined)
+  const installations = () => installationPage.value() ?? (installationPage.error() ? null : undefined)
+  const unsavedRead = createMemo(() => {
+    readIdentity()()
+    const identity = source().readIdentity?.() ?? { owner: source(), key: '' }
+    const ids = projects()?.map(({ id }) => id) ?? []
+    const ready = installations()?.engine === 'ready'
+    return retainedPageRead(identity.owner, JSON.stringify(['projects-unsaved', identity.key, ready, ids]),
+      () => ready ? source().unsavedWorkflows(ids) : Promise.resolve(new Map<string, number>()))
+  })
+  createEffect(() => { void unsavedPage.load(unsavedRead()) })
   let projectUpdate = Promise.resolve()
   const setProjects = (update: (list: LibraryProject[] | null) => LibraryProject[] | null | undefined) => {
     projectUpdate = projectUpdate.then(() => {
@@ -635,7 +622,7 @@ export function ProjectsView(props: {
   const painted = () => page.value() !== undefined
   const projectHeading = createUniqueId()
   const folderChooser = createFolderChooser()
-  createEffect(() => { pageRead(); void rereadPage() })
+  createEffect(() => { pageRead(); installationRead(); void rereadPage() })
   createEffect(on(() => props.shell.recovery?.revision(), () => { void rereadPage() }, { defer: true }))
   const firstRun = () => installations()?.all.length === 0 || installations()?.settingUp === true
   onMount(() => {
@@ -656,7 +643,7 @@ export function ProjectsView(props: {
     if (kind === 'projects' && previous === 'editor') void rereadPage()
   }))
   const live = () => projects()?.filter((project) => !project.deleted)
-  const setupOnly = () => firstRun() && !live()?.length
+  const setupOnly = () => firstRun() && (projects() === null || live()?.length === 0)
   createEffect(() => {
     const list = live()
     if (painted() && list && !setupOnly()) props.onCount?.(list.length)
@@ -727,7 +714,7 @@ export function ProjectsView(props: {
   const projectSubtitle = (project: LibraryProject) => {
     const time = projectTime(project)
     const opened = time === null ? message('projects.time.neverOpened') : message('projects.time.opened', { when: when(time) })
-    const count = page.value()?.unsaved.get(project.id) ?? 0
+    const count = unsavedPage.value()?.get(project.id) ?? 0
     if (count === 0) return opened
     const unsaved = message(count === 1 ? 'projects.unsaved.one' : 'projects.unsaved.many', { count })
     return time === null ? unsaved : `${opened} - ${unsaved}`
@@ -983,7 +970,7 @@ export function ProjectsView(props: {
                 <ProductPanelMessage
                   tone={workflows() === null ? 'error' : undefined}
                   message={message(workflows() === null ? 'projects.workflows.unreadable'
-                    : (page.value()?.unsaved.get(project().id) ?? 0) > 0 ? 'projects.workflows.noSaved' : 'projects.workflows.empty')}
+                    : (unsavedPage.value()?.get(project().id) ?? 0) > 0 ? 'projects.workflows.noSaved' : 'projects.workflows.empty')}
                   action={workflows() === null ? <ProductButton density="panel" icon={RotateCcw}
                     disabled={projectDetail.pending()} onClick={() => void projectDetail.load(detailRead(project()))}>{message('projects.action.tryAgain')}</ProductButton> : undefined}
                 />
@@ -1094,7 +1081,7 @@ export function ProjectsView(props: {
             }} />
         </Show>
         <Show when={dialog() === 'delete'}>
-          <DeleteProjectDialog project={project()} unsavedWorkflows={page.value()?.unsaved.get(project().id) ?? 0}
+          <DeleteProjectDialog project={project()} unsavedWorkflows={unsavedPage.value()?.get(project().id) ?? 0}
             unsavedBoards={props.shell.unsavedBoards?.(project().id) ?? 0}
             read={props.source.projectRemoval} remove={props.source.deleteProject} onDeleted={removed} onCancel={closeDialog} />
         </Show>
