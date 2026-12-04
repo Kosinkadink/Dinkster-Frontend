@@ -76,7 +76,7 @@ test('a blocked tab opens its full reason in the shared box and toggles closed',
     }, 'Blocked output')
     const compiled = app.compileTab(app.activeTab()!)
     if (!compiled?.ok) throw new Error('compile failed')
-    const execution = { connection: compiled.artifact.connection, prompt: 'blocked-box' }
+    const execution = { connection: compiled.artifact.connection, prompt: 'blocked-box' } as import('@dinkster/core').ExecutionRef
     app.store.register(execution, compiled.artifact, Date.now())
     const store = app.store as Pick<import('@dinkster/client').ExecutionStore, 'apply'>
     store.apply({ kind: 'nodeBlocked', execution, timestamp: Date.now(), runtimeNodeId: 'output',
