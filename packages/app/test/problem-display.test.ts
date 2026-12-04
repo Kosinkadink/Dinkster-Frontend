@@ -198,6 +198,32 @@ describe('problemDisplay', () => {
     ])
     const badges = deriveNodeProblems({ document: missing, graphId: 'g0', instancePath: [], diagnostics: warnings })
     expect(Object.keys(badges)).toEqual(['instance', 'second', 'unrelated'])
+    for (const direction of ['input', 'output'] as const) {
+      const nested = structuredClone(missing)
+      for (const id of ['inner', 'independent']) Object.assign(nested.graphs[id]!, {
+        boundary: { body: [{ kind: direction, id: 'stored', binds: { kind: 'port', node: 'work', port: 'removed' } }] },
+      })
+      Object.assign(nested.graphs, { middle: { id: asGraphDefId('middle'), name: 'Wrapper', nextOrdinal: 2, links: {}, nets: {}, reroutes: {},
+        nodes: { child: { id: asNodeId('child'), type: '#inner', values: {} } },
+        boundary: { body: [{ kind: direction, id: 'exposed', binds: { kind: 'port', node: 'child', port: 'stored' } }] } } })
+      Object.assign(nested.graphs.g0!.nodes, { feed: { id: asNodeId('feed'), type: 'StoredWork', values: {} } })
+      for (const instance of ['instance', 'second']) Object.assign(nested.graphs.g0!.nodes[instance]!, { type: '#middle' })
+      Object.assign(nested.graphs.g0!, { links: Object.fromEntries(['instance', 'second', 'unrelated'].map((instance) => {
+        const endpoint = { node: instance, port: instance === 'unrelated' ? 'stored' : 'exposed' }
+        return [instance, { id: instance, from: direction === 'input' ? { node: 'feed', port: 'available' } : endpoint,
+          to: direction === 'input' ? endpoint : { node: instance === 'instance' ? 'sink' : `${instance}-sink`, port: 'value' } }]
+      })) })
+      const compiled = compile({ document: nested, revision: 2, resolve, scope: { kind: 'full' },
+        connection: asConnectionId('local'), schemaHash: 'nested' })
+      const causes = (compiled.ok ? compiled.artifact.diagnostics : compiled.diagnostics).filter((entry) => entry.code === 'boundary.danglingNode')
+      expect(groupNodeProblems(causes, nested, 'g0', []).map((group) => ({ node: group.nodeId, places: group.places, count: group.lines.length })), direction).toEqual([
+        { node: 'instance', places: 2, count: 1 }, { node: 'unrelated', places: undefined, count: 1 },
+      ])
+      const projection = deriveProblemProjection({ document: nested, graphId: 'g0', instancePath: [], diagnostics: causes })
+      expect(Object.fromEntries(Object.entries(projection.nodes).map(([id, lines]) => [id, lines.length])), direction)
+        .toEqual({ instance: 1, second: 1, unrelated: 1 })
+      expect(projection.rows['instance']?.[direction === 'output' ? outputRowKey('exposed') : 'exposed'], direction).toBe('warning')
+    }
   })
 
   it('names the nodes of a wire loop by their titles, never their stored ids', () => {

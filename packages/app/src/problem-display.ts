@@ -240,6 +240,12 @@ export const problemKindOf = (diagnostic: Diagnostic): NodeProblemKind =>
 /** Which side of a node a port id names, when the view knows it. */
 export type PortSideOf = (nodeId: string, port: string) => 'input' | 'output' | undefined
 
+function missingBoundarySource(diagnostic: Diagnostic): string | undefined {
+  if (diagnostic.code !== 'boundary.danglingNode') return undefined
+  const source = diagnostic.data?.['boundarySource'] as DiagnosticRef | undefined
+  return source?.graphId === undefined || source.nodeId === undefined ? undefined : JSON.stringify([source.graphId, source.nodeId])
+}
+
 /** The row of one node a diagnostic is about, if any. */
 function diagnosticRow(diagnostic: Diagnostic, nodeId: string, portSideOf: PortSideOf | undefined): string | undefined {
   const field = diagnostic.refs?.find((ref) => ref.nodeId === nodeId && ref.direction !== 'output' && ref.valueKey !== undefined)
@@ -372,7 +378,12 @@ export function deriveProblemProjection(args: {
       // A failed node rule reaches the view from the editor and from compile,
       // whose copy prefixes the node's name; the rule's index names the cause.
       const rule = diagnostic.code === 'node.rule.failed' ? diagnostic.data?.['rule'] : undefined
-      const key = JSON.stringify(rule === undefined
+      const source = missingBoundarySource(diagnostic)
+      if (source !== undefined && row !== undefined) {
+        const marks = (rows[sceneId] ??= {})
+        if (marks[row] !== 'error') marks[row] = kind
+      }
+      const key = JSON.stringify(source !== undefined ? [sceneId, source, kind] : rule === undefined
         ? [sceneId, row ?? null, diagnostic.code, diagnostic.message, diagnostic.anchor?.occurrence]
         : [sceneId, diagnostic.code, rule, diagnostic.anchor?.occurrence])
       if (seen.has(key)) continue
@@ -851,10 +862,9 @@ export function groupNodeProblems(diagnostics: readonly Diagnostic[], document: 
       !innerRefusals(group, line.row, line.diagnostic.code)) })).filter((group) => group.lines.length > 0)
     const findings = new Map<string, { group: NodeProblemGroup; line: NodeProblemLine }[]>()
     for (const group of result) for (const line of group.lines) {
-      const boundaryDefinition = line.diagnostic.code === 'boundary.danglingNode' && group.nodeId !== undefined
-        ? subgraphDefIdOf(document.graphs[group.graphId]?.nodes[group.nodeId]?.type ?? '') : undefined
-      const key = JSON.stringify([boundaryDefinition ?? group.graphId,
-        boundaryDefinition === undefined ? group.nodeId ?? group.key : null, line.row, line.kind,
+      const source = missingBoundarySource(line.diagnostic)
+      const key = JSON.stringify(source !== undefined ? [source, line.kind] : [group.graphId,
+        group.nodeId ?? group.key, line.row, line.kind,
         line.diagnostic.code, line.diagnostic.data?.['nodeMessage'] ?? line.diagnostic.data?.['compilerMessage'] ?? line.diagnostic.message])
       const entries = findings.get(key) ?? []
       entries.push({ group, line })
@@ -864,7 +874,10 @@ export function groupNodeProblems(diagnostics: readonly Diagnostic[], document: 
     for (const entries of findings.values()) {
       entries.sort((a, b) => (a.group.instancePath?.length ?? 0) - (b.group.instancePath?.length ?? 0))
       const { group, line } = entries[0]!
-      const places = [...new Set(entries.map((entry) => JSON.stringify([entry.group.instancePath, entry.group.nodeId])))].sort()
+      const paths = entries.map((entry) => [...(entry.group.instancePath ?? []), entry.group.nodeId])
+        .filter((path, index, all) => missingBoundarySource(line.diagnostic) === undefined || !all.some((parent, other) => other !== index && parent.length < path.length &&
+          parent.every((id, at) => id === path[at])))
+      const places = [...new Set(paths.map((path) => JSON.stringify(path)))].sort()
       const key = JSON.stringify([group.graphId, group.nodeId ?? group.key, places])
       const block = merged.get(key) ?? { ...group, key, ...(places.length > 1 ? { places: places.length } : {}), lines: [] }
       block.lines.push(line)
