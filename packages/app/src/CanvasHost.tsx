@@ -1106,7 +1106,7 @@ export function NodeMediaOverlay(props: {
   const [actionFocused, setActionFocused] = createSolidSignal(false)
   const download = () => props.media.kind === 'video' ? videoDownload() : props.media.download
   const facts = (): string | undefined => {
-    if (props.media.kind === 'audio') return length() > 0 ? mediaClock(length()) : undefined
+    if (props.media.kind === 'audio') return length() > 0 || props.media.audio?.meta['duration'] === 0 ? mediaClock(length()) : undefined
     return videoFacts()
   }
   const hovered = () => {

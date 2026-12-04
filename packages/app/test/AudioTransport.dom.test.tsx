@@ -35,7 +35,7 @@ describe('shared audio transport lifecycle', () => {
       const source = { key: 'audio', load: async () => media() }
       dispose = render(() => appView
         ? <AppPreviewSurface ariaLabelledBy="audio-title" surface={{ source, preview: media() }} loader={{} as PreviewLoader} />
-        : <NodeMediaOverlay media={media()} rect={{ x: 0, y: 0, width: 500, height: 300 }} scale={1}
+        : <NodeMediaOverlay media={media()} heading={{}} rect={{ x: 0, y: 0, width: 500, height: 300 }} scale={1}
           canvas={document.createElement('canvas')} />, root)
       for (const duration of [0, 0.01, null, 0]) {
         setMedia(preview(`duration-${duration}`, duration))
@@ -45,6 +45,7 @@ describe('shared audio transport lifecycle', () => {
             expect(root.querySelector('[role="alert"]')).toBeNull()
             expect(root.querySelector('[aria-label="Play audio"]')).toBeNull()
             expect(root.querySelector('audio')?.getAttribute('src')).toBeNull()
+            expect(root.querySelector(appView ? '[data-testid="app-preview-caption"]' : '[data-testid="media-heading-facts"]')?.textContent).toContain('0:00')
           } else {
             expect(root.querySelector('[role="alert"]')?.textContent).toBe('Sound did not load. Open the preview again to retry.')
             expect(root.textContent).not.toContain('Nothing to show.')
