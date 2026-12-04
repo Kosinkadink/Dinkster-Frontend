@@ -264,7 +264,7 @@ import { imageCompareFrames, IMAGE_COMPARE_SIDES, readImageCompareInput, type Im
 import { CropSpace, TrimSpace, type MediaPictureSource } from './InNodeMediaSpaces.js'
 import { ShapeSpace } from './InNodeShapeSpace.js'
 import { mediaBeforeRun, applyMediaEdits } from './media-before-run.js'
-import { readEditorCurve } from './in-node-editor-source.js'
+import { openEditorPicture, readEditorCurve } from './in-node-editor-source.js'
 import { openLoad3dSource } from './load3d-source.js'
 import { boundedVisibleOverlayKeys, mediaScreenRect, overlayClipStyle, retainActiveOverlayKeys, type EditorWorldRect } from './widget-editor-position.js'
 import { bindFocusedCanvasTestBridge } from './test-bridge.js'
@@ -9585,7 +9585,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         let pictureKey: string | undefined
         let pictureIdentity: string | undefined
         let pictureRequest = 0
-        onCleanup(() => { pictureRequest++ })
+        let pictureAbort: AbortController | undefined
+        onCleanup(() => { pictureRequest++; pictureAbort?.abort() })
         const [cropRegions, setCropRegions] = createSolidSignal<readonly CanvasCropBox[]>()
         createEffect(() => {
           docTick(); executions()
@@ -9594,7 +9595,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           if (!at || at.current.row.viewId !== 'core.crop') return
           const backend = props.app.backendForTab(at.tab)
           const execution = props.app.executionForTab(at.tab)
-          const compiled = props.app.compileTabCached(at.tab)
+          const compiled = execution?.artifact && props.app.compileTab(at.tab, execution.artifact.scope)
           const path = viewInstancePath(at.tab)
           const depth = at.tab.graphStack.get().lastIndexOf(at.target.graphId)
           if (backend.protocol !== 'dinkster' || execution?.status !== 'completed' || !execution.artifact || !compiled?.ok || !path || depth < 0
@@ -9608,10 +9609,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           onCleanup(() => controller.abort())
           const values = backend.connection.values()
           const query = { jobId: execution.ref.prompt, nodeId: runtimeId,
-            outputId: execution.artifact.provenance.outputAliases?.[runtimeId]?.['region'] ?? 'region' }
+            outputId: execution.artifact.provenance.outputAliases?.[runtimeId]?.['regions'] ?? 'regions' }
           void (async () => {
             const peek = await values.peek(query, { signal: controller.signal })
-            if (controller.signal.aborted || !peek.available || peek.descriptor.typeId !== 'BOUNDING_BOX') return
+            if (controller.signal.aborted || !peek.available || peek.descriptor.typeId !== 'REGION') return
             const info = peek.renditions.find((info) => info.kind === 'boxes' && info.mime === 'application/json')
             if (!info) return
             const regions = await values.read(query, peek.descriptor, async () => {
@@ -9633,7 +9634,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           })().catch(() => { /* An expired result leaves the picture explicitly unknown. */ })
         })
         createEffect(() => {
-          docTick()
+          docTick(); executions()
           const at = valueTarget()
           if (at === undefined || !['core.crop', 'core.trim', 'core.shape'].includes(at.current.row.viewId)) return
           const graph = at.tab.store.doc.graphs[at.target.graphId]
@@ -9643,14 +9644,25 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           if (!graph || !resolve || !inputId || backend.protocol !== 'dinkster') return
           const source = mediaBeforeRun(graph, resolve, { nodeId: at.target.nodeId, inputId })
           const owner = pictureOwner()!
-          const identity = JSON.stringify([owner, backend.id, source])
+          const runtime = !source && at.current.row.viewId === 'core.crop' ? props.app.executionForTab(at.tab) : undefined
+          const identity = JSON.stringify([owner, backend.id, source, runtime?.key, runtime?.status,
+            runtime ? at.tab.store.revision : undefined])
           const key = JSON.stringify([identity, backend.fileFacts.generation.get()])
           if (key === pictureKey) return
           pictureKey = key
           const request = ++pictureRequest
+          pictureAbort?.abort()
+          pictureAbort = new AbortController()
           if (identity !== pictureIdentity) setPictureSource(undefined)
           pictureIdentity = identity
-          if (!source) return
+          if (!source) {
+            if (at.current.row.viewId === 'core.crop') {
+              void openEditorPicture(props.app, at.tab, { ...at.target, inputId }, pictureAbort.signal).then((picture) => {
+                if (request === pictureRequest && picture) setPictureSource({ ...picture, owner })
+              }).catch(() => { /* An expired input leaves the picture unknown. */ })
+            }
+            return
+          }
           void backend.fileFacts.ensure(source.asset.digest).then(() => {
             if (request !== pictureRequest) return
             const facts = backend.fileFacts.read(source.asset.digest)
