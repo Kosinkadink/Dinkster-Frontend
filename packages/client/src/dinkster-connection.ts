@@ -26,6 +26,7 @@
 import { credentialFetch, mintDelegation, type CollabCredentials, type Delegation, type MintDelegation } from './credentials.js'
 import { requestWithDeadline } from './request-deadline.js'
 import { RequestFailure, requestFetch, requestFailure, requestFailureReason } from './request-failure.js'
+import { decodeModelLicenseDecision, decodeModelLicenseSettings, type ModelLicenseDecision, type ModelLicenseSettings } from './model-licenses.js'
 import { decodeModelProviderStatus, decodeModelProviderSignIn, decodeModelProviderPoll,
   type ModelProviderStatus, type ModelProviderSignIn, type ModelProviderPoll } from './model-provider.js'
 import { decodeModelDownloadPlan, decodeModelDownloadJob, decodeModelDownloadJobs, decodeModelPresence, ModelDownloadBusyError,
@@ -1420,6 +1421,11 @@ export type DinksterSubmitResult = SubmitResult | {
   readonly assetsMissing: AssetsMissingRejection
   /** Retry the exact rejected job body with per-digest acquisition consent. */
   readonly retryWithAssets: (digests: readonly string[]) => Promise<DinksterSubmitResult>
+} | {
+  readonly ok: false
+  readonly diagnostics: readonly Diagnostic[]
+  readonly licensesRequired: readonly ModelLicenseDecision[]
+  readonly retryWithLicenses: () => Promise<DinksterSubmitResult>
 }
 
 /** Strictly decode the machine-readable job preflight rejection. */
@@ -3156,6 +3162,18 @@ export class DinksterConnection {
         if (res.status === 401 || res.status === 403) {
           for (const problem of rejection.diagnostics) this.emitProblem(problem)
         }
+        if (rejection.licensesRequired !== undefined) {
+          const decisions = rejection.licensesRequired
+          return {
+            ok: false, diagnostics: rejection.diagnostics, licensesRequired: decisions,
+            retryWithLicenses: async () => {
+              if (decisions.some((decision) => decision.action === 'refuse'))
+                return { ok: false, diagnostics: rejection.diagnostics }
+              await this.acknowledgeModelLicenses(decisions.filter((decision) => decision.action === 'warn').map((decision) => decision.token))
+              return post(acquireAssets)
+            },
+          }
+        }
         if (rejection.assetsMissing !== undefined) {
           return {
             ok: false,
@@ -4214,6 +4232,37 @@ export class DinksterConnection {
       if (!res.ok) throw await requestFailure(res, false)
       return res.json() as Promise<unknown>
     }, 'Hugging Face request timed out. Check sign-in status before retrying.', signal)
+  }
+
+  async fetchModelLicenseSettings(): Promise<ModelLicenseSettings> {
+    return decodeModelLicenseSettings(await this.modelLicenseRequest('', 'GET'))
+  }
+
+  async updateModelLicenseSettings(settings: ModelLicenseSettings): Promise<ModelLicenseSettings> {
+    return decodeModelLicenseSettings(await this.modelLicenseRequest('', 'PUT', {
+      rules: settings.rules, revision: settings.revision,
+    }))
+  }
+
+  async acknowledgeModelLicenses(tokens: readonly string[]): Promise<void> {
+    await this.modelLicenseRequest('/acknowledge', 'POST', { tokens })
+  }
+
+  async reviewModelLicenses(models: readonly ModelRequirement[]): Promise<readonly ModelLicenseDecision[]> {
+    const raw = await this.modelLicenseRequest('/review', 'POST', { models, project: this.project ?? 'default', scope: 'local' })
+    if (!record(raw) || !Array.isArray(raw['models'])) throw new Error('Malformed model license review')
+    return raw['models'].map(decodeModelLicenseDecision)
+  }
+
+  private async modelLicenseRequest(path: string, method: string, body?: Record<string, unknown>): Promise<unknown> {
+    return requestWithDeadline(async (signal) => {
+      const res = await this.fetchFn(`${this.baseUrl}/api/models/licenses${path}?scope=local`, {
+        method, signal, cache: 'no-store',
+        ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+      })
+      if (!res.ok) throw await requestFailure(res, 'error')
+      return res.json() as Promise<unknown>
+    })
   }
 
   async fetchModelSettings(): Promise<ModelSettingsState> {
@@ -5358,12 +5407,17 @@ function regionSourceKeys(
 async function rejectionDetails(
   res: Response,
   artifact: CompileArtifact,
-): Promise<{ diagnostics: readonly Diagnostic[]; assetsMissing?: AssetsMissingRejection }> {
+): Promise<{ diagnostics: readonly Diagnostic[]; assetsMissing?: AssetsMissingRejection; licensesRequired?: readonly ModelLicenseDecision[] }> {
   let payload: Record<string, unknown> | undefined
   try {
     payload = (await res.json()) as Record<string, unknown>
   } catch {
     payload = undefined
+  }
+  if (res.status === 409 && payload?.['error'] === 'model-license-required' && Array.isArray(payload['models'])) {
+    const licensesRequired = payload['models'].map(decodeModelLicenseDecision)
+    return { licensesRequired, diagnostics: [diag('error', 'validation', 'submit.modelLicenseRequired',
+      'Review model license rules before continuing.', { data: { models: payload['models'] } })] }
   }
   const assetsMissing = res.status === 409 ? parseAssetsMissingRejection(payload) : undefined
   if (assetsMissing !== undefined && assetsMissing.assets.length > 0) {

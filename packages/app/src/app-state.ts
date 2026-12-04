@@ -12653,14 +12653,14 @@ export class AppState {
       })
       if (this.disposed) return
       if (!submitted.ok) {
-        if ('assetsMissing' in submitted && 'retryWithAssets' in submitted) {
+        if ('assetsMissing' in submitted || 'licensesRequired' in submitted) {
           // Exact-object check after the await: a closed/replaced tab's late
           // assetsMissing response must not install a consent dialog for a
           // dead session (or clobber one the replacement tab installed).
           if (!this.tabs.get().includes(tab)) return
           this.openAssetConsent(
             tab,
-            submitted as Extract<DinksterSubmitResult, { assetsMissing: unknown }>,
+            submitted,
             result.artifact,
             plan,
             scope,
@@ -12736,7 +12736,7 @@ export class AppState {
 
   private openAssetConsent(
     tab: Tab,
-    submitted: Extract<DinksterSubmitResult, { assetsMissing: unknown }>,
+    submitted: Extract<DinksterSubmitResult, { assetsMissing: unknown } | { licensesRequired: unknown }>,
     artifact: CompileArtifact,
     plan: AdvancementPlan | undefined,
     scope: ExecutionScope,
@@ -12773,7 +12773,7 @@ export class AppState {
       beforeRetry: () =>
         activeProjectId() === project && tabLive() &&
         this.backendForTab(tab) === backend && this.backends.get().includes(backend) &&
-        ((submitted.assetsMissing.models === undefined && modelReferences.length === 0) || tab.store.doc === compiledDocument) &&
+        (('assetsMissing' in submitted && submitted.assetsMissing.models === undefined && modelReferences.length === 0) || tab.store.doc === compiledDocument) &&
         !this.wire15ModeChangeBlocksSubmission(tab, scope, compiledDocument),
       onSubmitted: (ok) => {
         if (this.disposed) return

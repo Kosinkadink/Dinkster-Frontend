@@ -2597,6 +2597,31 @@ describe('submit', () => {
     ])
   })
 
+  it.each(['warn', 'refuse'] as const)('retries the same job only after an explicit %s license decision', async (action) => {
+    let jobs = 0
+    let acknowledged = false
+    const decision = { category: 'unknown', action, source: null, evidence: '', token: 'a'.repeat(64), acknowledged: false, permitted: false }
+    const { conn, requests } = submitHarness((url, init) => nodesRoute(url) ??
+      (url.includes('/api/models/licenses/acknowledge') && init?.method === 'POST'
+        ? (acknowledged = true, jsonResponse(200, { acknowledged: true }))
+        : url.endsWith('/api/jobs') && init?.method === 'POST'
+          ? ++jobs === 1
+            ? jsonResponse(409, { error: 'model-license-required', models: [decision] })
+            : jsonResponse(202, { clientId: 'cid', jobId: 'job-fixed', state: 'queued' })
+          : undefined))
+    await conn.fetchSchemas()
+    const result = await conn.submit(chainArtifact())
+    expect(result.ok).toBe(false)
+    expect(acknowledged).toBe(false)
+    if (result.ok || !('retryWithLicenses' in result)) throw new Error('expected model license review')
+    const retry = await result.retryWithLicenses()
+    expect(retry.ok).toBe(action === 'warn')
+    expect(acknowledged).toBe(action === 'warn')
+    const bodies = requests.filter((request) => request.url.endsWith('/api/jobs')).map((request) => JSON.parse(request.init!.body as string))
+    expect(bodies).toHaveLength(action === 'warn' ? 2 : 1)
+    if (action === 'warn') expect(bodies[1]).toEqual(bodies[0])
+  })
+
   it('POSTs the converted graph with explicit targets and client-owned job id', async () => {
     const { conn, requests } = submitHarness(
       (url, init) =>
