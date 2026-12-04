@@ -5717,7 +5717,7 @@ export class InteractionController {
         ? scene.nodes.filter((node) => node.frame !== undefined &&
           Math.abs(w.x - node.x) <= PIN_HIT_RADIUS &&
           w.y > node.y + node.layout.headerHeight && w.y < node.y + node.layout.height &&
-          (hit.kind === 'empty' || (hit.kind === 'body' || hit.kind === 'resize' || hit.kind === 'pin') && hit.node.id === node.id))
+          (hit.kind === 'empty' || (hit.kind === 'body' || hit.kind === 'resize') && hit.node.id === node.id))
           .sort((a, b) => b.frame!.depth - a.frame!.depth)[0]
         : undefined
       if (enteringFrame !== undefined && linkDropDestination(scene, w, fixedFrom).frameId === enteringFrame.id) {
