@@ -3,6 +3,7 @@ import type { DinksterValuesClient, ValueQuery } from '@dinkster/client'
 import { isCurveValue } from '@dinkster/widgets'
 import { viewInstancePath, type AppState, type Tab } from './app-state.js'
 import { liveExactnessFor } from './companion-display.js'
+import { editableRegions } from './edited-regions.js'
 import type { MediaPictureSource } from './InNodeMediaSpaces.js'
 import { videoTiming } from './video-preview.js'
 
@@ -68,6 +69,28 @@ export async function readEditorCurve(app: AppState, tab: Tab, at: EditorInputAd
       || result.bytes.byteLength > 1024 * 1024) return undefined
     const value: unknown = JSON.parse(new TextDecoder().decode(result.bytes))
     return isCurveValue(value) ? value as unknown as Json : undefined
+  })
+}
+
+/** The lossless regions rendition, not the boxes-only preview that omits masks. */
+export async function readEditorRegions(app: AppState, tab: Tab, at: EditorInputAddress, signal: AbortSignal): Promise<Json | undefined> {
+  const source = editorInputSource(app, tab, at, signal)
+  if (source?.kind === 'literal') return source.value
+  if (source === undefined) return undefined
+  const { values, query, current } = source
+  const peek = await values.peek(query, { signal })
+  if (!current() || !peek.available || !['REGION', 'ARRAY', 'STRING'].includes(peek.descriptor.typeId)) return undefined
+  const text = peek.descriptor.typeId === 'STRING'
+  const kind = text ? 'text' : peek.descriptor.typeId === 'REGION' ? 'regions' : 'json'
+  const info = peek.renditions.find((entry) => entry.kind === kind && entry.mime === (text ? 'text/plain' : 'application/json'))
+  if (!info) return undefined
+  return values.read(query, peek.descriptor, async () => {
+    const result = await values.rendition(query, info.kind, { signal, descriptor: peek.descriptor,
+      ...(info.version === undefined ? {} : { rendererVersion: info.version }) })
+    if (!current() || !result.available || result.mime !== info.mime || result.fingerprint !== peek.descriptor.fingerprint) return undefined
+    const decoded = new TextDecoder().decode(result.bytes)
+    const value = text ? decoded : JSON.parse(decoded) as Json
+    return peek.descriptor.typeId !== 'REGION' || editableRegions(value) !== undefined ? value : undefined
   })
 }
 

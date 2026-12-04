@@ -4,6 +4,10 @@ import { PageLoadError } from '@dinkster/ui'
 
 export type SchemaFailureReason = 'older' | 'newer' | 'incompatible' | 'access' | 'unanswered' | 'server' | 'unreadable' | 'packs'
 
+export class ProjectNeedsCheckError extends Error {
+  constructor() { super(t('projectNeeds.checkFailed')) }
+}
+
 export function schemaLoadFailure(error: unknown): { readonly reason: SchemaFailureReason; readonly message: string } {
   let reason: SchemaFailureReason = 'unreadable'
   if (error instanceof PackSnapshotError) reason = 'packs'
@@ -27,6 +31,7 @@ export function pageLoadFailure(error: unknown, sentence: string, accessDeniedSe
 }
 
 export function failureMessage(error: unknown, sentence = t('request.failure')): string {
+  if (error instanceof ProjectNeedsCheckError) return error.message
   const reason = failureReason(error)
   return reason === undefined ? sentence : sentence === t('request.failure') ? reason : `${sentence} ${reason}`
 }

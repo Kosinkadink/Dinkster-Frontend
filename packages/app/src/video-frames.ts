@@ -1,25 +1,30 @@
 import { asNodeId, asPortId, companionSourceOf, defaultValuesOf, isAssetRefValue, parseTypedLiteralWire, type ElaborateOptions, type GraphDef, type Json, type NodeSchema } from '@dinkster/core'
 import { applyMediaEdits, mediaBeforeRun, registerMediaPassThrough, type FramePick, type MediaEdit, type MediaEditorParts } from './media-before-run.js'
 
-/** Picture and mask facts from held envelopes, without opening their payloads. */
+/** Picture, mask and spatial latent facts from held envelopes, without opening payloads. */
 export function pictureDescriptorFacts(descriptor: unknown): ReturnType<NonNullable<ElaborateOptions['inputFacts']>> {
   if (typeof descriptor !== 'object' || descriptor === null) return undefined
   const data = descriptor as Record<string, unknown>
-  if (data['typeId'] === 'list<IMAGE>' || data['typeId'] === 'list<MASK>') {
+  if (data['typeId'] === 'list<IMAGE>' || data['typeId'] === 'list<MASK>' || data['typeId'] === 'list<LATENT>') {
     const elements = data['elements']
     if (!Array.isArray(elements) || data['elementsTruncated'] === true || elements.length !== data['length']) return undefined
-    const kind = data['typeId'] === 'list<MASK>' ? 'mask' : 'image'
+    const kind = data['typeId'] === 'list<MASK>' ? 'mask' : data['typeId'] === 'list<LATENT>' ? 'latent' : 'image'
     const facts = elements.map(pictureDescriptorFacts)
     if (facts.some((item) => item?.kind !== kind || item.sizes?.length !== 1)) return undefined
     return { kind, sizes: facts.flatMap((item) => item!.sizes!) }
   }
   const mask = data['typeId'] === 'MASK'
-  if (!mask && data['typeId'] !== 'IMAGE') return undefined
+  const latent = data['typeId'] === 'LATENT'
+  if (!mask && !latent && data['typeId'] !== 'IMAGE') return undefined
   const meta = data['meta']
   if (typeof meta !== 'object' || meta === null) return undefined
   const shape = (meta as Record<string, unknown>)['shape']
-  if (!Array.isArray(shape) || shape.length !== (mask ? 3 : 4) ||
+  if (!Array.isArray(shape) || (latent ? shape.length < 4 : shape.length !== (mask ? 3 : 4)) ||
       !shape.every((part): part is number => typeof part === 'number' && Number.isSafeInteger(part) && part >= 0)) return undefined
+  if (latent) {
+    const height = shape.at(-2) as number, width = shape.at(-1) as number
+    return height > 0 && width > 0 ? { kind: 'latent', width, height, sizes: [`${width} x ${height}`] } : undefined
+  }
   const [frames, height, width] = shape as [number, number, number]
   if (height === 0 || width === 0) return undefined
   return { kind: mask ? 'mask' : 'image', frames, width, height, sizes: [`${width} x ${height}`] }

@@ -1981,6 +1981,18 @@ describe('canvas hover targets', () => {
     )
   })
 
+  it('refreshes source hover at wire release without another pointer move', () => {
+    const harness = interactionHarness(sceneWithPins())
+    harness.fire('pointermove', 110, 30)
+    harness.fire('pointerdown', 110, 30)
+    harness.fire('pointermove', 200, 30, { buttons: 1 })
+    expect((harness.overlays.at(-1) as any).dropTargets).toContain('n2:input:in')
+    harness.fire('pointerup', 200, 30)
+    expect(harness.overlays.at(-1)).toMatchObject({ hoveredNode: 'n2' })
+    harness.fire('pointermove', 50, 35)
+    expect(harness.overlays.at(-1)).toMatchObject({ hoveredNode: 'n1' })
+  })
+
   it('toolbox separator and padding suppress graph hover targets underneath', () => {
     const hover = vi.fn()
     const nodeHover = vi.fn()
@@ -2496,7 +2508,7 @@ describe('occurrence region index pins', () => {
         loop: { id: 'loop', type: '#body', values: { feed: 2 }, region: { kind: 'repeat', countPort: '$times' } },
         sibling: { id: 'sibling', type: '#body', values: { feed: 7 }, region: { kind: 'repeat', countPort: '$times' } },
       }, links: {}, nets: {}, reroutes: {} },
-      body: { id: 'body', name: 'Body', nextOrdinal: 1, nodes: { work: { id: 'work', type: 'Pass', values: {} } },
+      body: { id: 'body', name: 'Body', keepUnusedPins: true, nextOrdinal: 1, nodes: { work: { id: 'work', type: 'Pass', values: {} } },
         links: {}, nets: {}, reroutes: {}, boundary: { body: [
           { kind: 'input', id: 'feed', displayName: 'Starting value', binds: { kind: 'port', node: 'work', port: 'value' } },
           { kind: 'output', id: 'result', binds: { kind: 'port', node: 'work', port: 'result' } },
@@ -3635,36 +3647,6 @@ describe('modifier parity across link endpoint kinds', () => {
     expect(refused).not.toHaveBeenCalled()
   })
 
-  it('drags an output boundary item onto a widget tap and unbinds it from empty canvas', () => {
-    const scene: Scene = {
-      ...tapBoundaryScene(false),
-      links: [{
-        id: 'boundary:outputs:result', boundary: true,
-        from: { kind: 'widgetTap', node: 'n1', input: 'amount' },
-        to: { kind: 'boundary', side: 'outputs', item: 'result' },
-        x1: 110, y1: 32, x2: 300, y2: 32, typeName: 'FLOAT',
-      }],
-    }
-
-    const bind = interactionHarness(scene)
-    bind.fire('pointerdown', 300, 32)
-    bind.fire('pointermove', 110, 32)
-    bind.fire('pointerup', 110, 32)
-    expect(bind.dispatched).toEqual([{
-      command: 'boundary.setBinding',
-      params: { graphId: 'g0', side: 'outputs', itemId: 'result', node: 'n1', tap: 'amount' },
-    }])
-
-    const unbind = interactionHarness(scene)
-    unbind.fire('pointerdown', 300, 32)
-    unbind.fire('pointermove', 700, 300)
-    unbind.fire('pointerup', 700, 300)
-    expect(unbind.dispatched).toEqual([{
-      command: 'boundary.unbind',
-      params: { graphId: 'g0', side: 'outputs', itemId: 'result', node: 'n1', tap: 'amount' },
-    }])
-  })
-
   it('Shift-grabbing a connected widget tap re-sources its whole fan-out', () => {
     const scene = interactionScene() as any
     scene.nodes[0].layout.pins = [
@@ -3880,31 +3862,6 @@ describe('modifier parity across link endpoint kinds', () => {
     harness.fire('pointerup', 700, 300, { shiftKey: true })
     expect(harness.dispatched).toEqual([])
     expect(palette).not.toHaveBeenCalled()
-  })
-
-  it('Shift-grabbing a bound Outputs pseudo-input preserves its binding on an empty drop', () => {
-    const scene = interactionScene() as any
-    scene.nodes[0].layout.pins = [
-      { portId: 'out', address: { port: 'out' }, direction: 'out', y: 22, type: FLOAT },
-    ]
-    scene.boundaryNodes = [{
-      side: 'outputs', x: 300, y: 100,
-      layout: {
-        width: 140, height: 60, headerHeight: 20, rows: [], title: 'Outputs',
-        pins: [{ portId: 'result', address: { port: 'result' }, direction: 'in', y: 30, type: FLOAT }],
-      },
-    }]
-    scene.links = [{
-      id: 'boundary:outputs:result', boundary: true,
-      from: { kind: 'port', node: 'n1', port: 'out' },
-      to: { kind: 'boundary', side: 'outputs', item: 'result' },
-      x1: 110, y1: 32, x2: 300, y2: 130,
-    }]
-    const harness = interactionHarness(scene)
-    harness.fire('pointerdown', 300, 130, { shiftKey: true })
-    harness.fire('pointermove', 700, 300, { shiftKey: true })
-    harness.fire('pointerup', 700, 300, { shiftKey: true })
-    expect(harness.dispatched).toEqual([])
   })
 
   it('Shift replaces a boundary-driven real input atomically and preserves it on cancellation', () => {

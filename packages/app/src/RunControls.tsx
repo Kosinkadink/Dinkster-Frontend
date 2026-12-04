@@ -84,6 +84,7 @@ export function RunRow(props: {
   readonly onCancel: () => void
   readonly onOpen: () => void
   readonly testId: string
+  readonly unconfirmed?: boolean | undefined
   readonly nodeTitle?: RunNodeTitle | undefined
   readonly thumbnail?: JSX.Element
   readonly selected?: boolean | undefined
@@ -95,9 +96,10 @@ export function RunRow(props: {
 }) {
   const message = useAppMessage()
   const now = useNow()
-  const status = () => executionStatusLabel(props.entry.status)
+  const status = () => props.entry.status === 'queued' && props.unconfirmed ? 'Unconfirmed' : executionStatusLabel(props.entry.status)
   const progress = () => props.entry.status === 'running' ? executionProgress(props.entry) : undefined
   const detail = (): string | undefined => {
+    if (props.entry.status === 'queued' && props.unconfirmed) return status()
     const current = progress()
     if (current !== undefined) return `${Math.round(current.value * 100)}%`
     const index = placeInLine(props.entry, props.all)

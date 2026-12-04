@@ -1263,7 +1263,8 @@ class Checker {
         name === 'linked' || name === 'linked_type' || name === 'linked_list' || name === 'list_count'
           ? (this.scope.inputs ?? new Set<string>())
           : new Set([...(this.scope.assets ?? []), ...(this.scope.inputs ?? [])])
-      if (target === undefined || !allowed.has(target)) refuse(`${name}() takes the name of an input`)
+      const mediaGroup = (name === 'sizes' || name === 'kind') && target !== undefined && this.scope.names.get(target) === 'group'
+      if (target === undefined || (!allowed.has(target) && !mediaGroup)) refuse(`${name}() takes the name of an input`)
       this.count()
       return
     }

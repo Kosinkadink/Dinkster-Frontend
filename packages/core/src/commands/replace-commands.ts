@@ -25,6 +25,7 @@ import { isComboValue } from '../schema/combo-options.js'
 import { isNodeBoundaryBinding, type ControllerMode, type GraphDef, type Json, type JsonObject, type WorkflowDocument } from '../format/document.js'
 import { asPortId, isExactWidgetTapRef, isPortEndpoint, isWidgetTapRef, samePortRef, type PortRef } from '../ids.js'
 import { graphAllocator } from './alloc.js'
+import { JOIN_COMMANDS } from './join-commands.js'
 import type { CommandDefinition } from './contract.js'
 import {
   REPLACEMENT_MIGRATION_ARCHIVE_EXT_KEY,
@@ -202,6 +203,14 @@ const nodeReplace: CommandDefinition = {
     if (!isObj(params) || !isObj(params.plan))
       return [err('params.invalid', 'node.replace: params must be {plan: NodeReplacePlan}')]
     const p = params.plan
+    if (p.outputJoins !== undefined) {
+      if (!isObj(p.outputJoins) || p.outputJoins.graphId !== p.graphId || p.outputJoins.nodeId !== p.nodeId)
+        return [err('params.invalid', 'The replacement and its joined wires must belong to the same node.')]
+      const joined = JOIN_COMMANDS[0]!.run(doc, { plan: p.outputJoins }, tx, context)
+      if (joined.some((diagnostic) => diagnostic.severity === 'error')) return joined
+      const { outputJoins: _joins, ...replacement } = p
+      return [...joined, ...nodeReplace.run(tx.current, { plan: replacement }, tx, context)]
+    }
     const planHasDynamicSelection = dynamicStateHasSelection(p.dynamic) ||
       (Array.isArray(p.createdNodes) && p.createdNodes.some((created) =>
         isObj(created) && dynamicStateHasSelection(created.dynamic),
