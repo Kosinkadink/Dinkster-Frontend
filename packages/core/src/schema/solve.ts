@@ -1295,6 +1295,9 @@ export function solveGraphTypes(
       if (declared === undefined) continue
       const solved = substitute(declared, trace.ref.node)
       if (!isKnown(solved) || typesCompatible(solved, slot.selectedType)) continue
+      if (diagnostics.some((diagnostic) => diagnostic.severity === 'error' &&
+          diagnostic.anchor?.port?.node === slot.ref.node && diagnostic.anchor.port.port === slot.ref.port &&
+          diagnostic.data?.['sourceNode'] === trace.ref.node && diagnostic.data['sourcePort'] === trace.ref.port)) continue
       diagnostics.push(problem('warning', 'solve.slot.staleSpecialization', slot.ref, 'input', sameNameRefusal(slot.selectedType, solved) ?? (typeHasProblemWords(slot.selectedType, resolve.typeDisplayNames) && typeHasProblemWords(solved, resolve.typeDisplayNames)
         ? names`${rowName(slot.ref, 'input')} is set to ${words(slot.selectedType, 'name')}, but ${sourceName(trace.ref)} sends ${words(solved)}.`
         : names`${rowName(slot.ref, 'input')} is set to a type ${sourceName(trace.ref)} does not send.`), {

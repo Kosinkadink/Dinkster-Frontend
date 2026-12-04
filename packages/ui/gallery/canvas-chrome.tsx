@@ -17,6 +17,7 @@ import {
   type CanvasCornerMenu,
 } from '../../app/src/CanvasChrome.js'
 import { GRAPH_EDITOR_KIND } from '../../app/src/editors.js'
+import { createCoreLensRegistry } from '../../app/src/lenses.js'
 import { WorkflowQueueControl } from '../../app/src/WorkflowQueueControl.js'
 import type { LineageId } from '@dinkster/core'
 
@@ -47,11 +48,7 @@ const scene = {
   ] as const).map(([x1, y1, x2, y2, typeName]) => ({ from: { x: x1, y: y1 }, to: { x: x2, y: y2 }, typeName })),
 }
 
-const lenses = [
-  { id: 'standard', label: 'Standard', description: 'The standard graph editing view.' },
-  { id: 'types', label: 'Types', description: 'Emphasize pin and noodle data types.' },
-  { id: 'data', label: 'Data', description: 'Show recorded execution states and outputs on node bodies.' },
-]
+const lenses = createCoreLensRegistry().list()
 
 const defaultSwitches: Readonly<Record<string, boolean>> = {
   ...Object.fromEntries(MINIMAP_SWITCHES.map((item) => [item.id, true])),
@@ -180,14 +177,16 @@ interface ViewExample {
   readonly id: string
   readonly caption: string
   readonly lens: string
+  readonly count?: number
   readonly menu?: 'view' | 'lens'
 }
 
 const views: readonly ViewExample[] = [
-  { id: 'standard', lens: 'standard', caption: 'Standard lens: the view button shows the workflow icon; the lens button shows only the layers icon.' },
-  { id: 'types', lens: 'types', caption: 'Another lens on: the lens button names it in the accent color.' },
+  { id: 'standard', lens: 'standard', caption: 'Standard lens: the view button shows the workflow icon; the lens button names the lens.' },
+  { id: 'results', lens: 'data', caption: 'Another lens on: the lens button names it in the accent color.' },
+  { id: 'app-inputs', lens: 'exposure', count: 3, caption: 'App inputs: the lens button counts the fields and previews App view shows.' },
   { id: 'view-menu', lens: 'standard', menu: 'view', caption: 'The view menu: Graph and App, then the named connections.' },
-  { id: 'lens-menu', lens: 'types', menu: 'lens', caption: 'The lens menu.' },
+  { id: 'lens-menu', lens: 'data', menu: 'lens', caption: 'The lens menu: an icon and a name per lens, and the one shortcut.' },
 ]
 
 function ViewExampleCard(props: { readonly example: ViewExample }) {
@@ -207,6 +206,7 @@ function ViewExampleCard(props: { readonly example: ViewExample }) {
             activeView={view()}
             appViewEnabled
             activeLens={active()}
+            activeLensCount={lens() === 'exposure' ? props.example.count : undefined}
             lenses={lenses}
             viewMenuOpen={menu() === 'view'}
             lensMenuOpen={menu() === 'lens'}
