@@ -1250,7 +1250,7 @@ export interface InteractionHost {
    */
   onLinkDropOnEmpty?(context: LinkDropContext, worldX: number, worldY: number): void
   /** A fresh wire released on a pin whose type does not fit; no edit is made. */
-  onLinkDropTypeMismatch?(from: TypeExpr, to: TypeExpr): void
+  onLinkDropTypeMismatch?(from: TypeExpr, to: TypeExpr, target?: SceneNode, port?: string): void
   onLinkDropRefused?(code: string, pin: WireDropPin, types?: { readonly from: TypeExpr; readonly to: TypeExpr }): void
   /** Double-click on an ordinary link; the host chooses reroute vs node splice. */
   onLinkDoubleClick?(context: LinkDoubleClickContext, screenX: number, screenY: number): void
@@ -5747,12 +5747,11 @@ export class InteractionController {
         const from = g.seeking === 'in' ? g.anchorType : hit.type
         const to = g.seeking === 'in' ? hit.type : g.anchorType
         const into = g.intoPort
-        const fixedInput = into === undefined ? undefined : scene.nodes
-          .find((node) => node.id === into.node)?.layout.pins
-          .find((pin) => pin.direction === 'in' && pin.portId === into.port)
-        const input = admittedInputType(to, (g.seeking === 'in' ? hit.pin : fixedInput)?.acceptsList === true, cardinalityOf(from))
+        const target = g.seeking === 'in' ? hit.node : scene.nodes.find((node) => node.id === into?.node)
+        const pin = g.seeking === 'in' ? hit.pin : target?.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === into?.port)
+        const input = admittedInputType(to, pin?.acceptsList === true, cardinalityOf(from))
         if (!linkTypesCompatible(scene, from, input)) {
-          this.host.onLinkDropTypeMismatch?.(from, input)
+          this.host.onLinkDropTypeMismatch?.(from, input, target, pin?.portId)
         }
       }
       const boundarySide = hit.kind === 'boundary-pin' ? hit.bnode.side : this.boundaryOfBodyHit(hit)?.side
