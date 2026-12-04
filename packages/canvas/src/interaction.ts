@@ -237,13 +237,13 @@ function routeCommandForScene(
     return { command, params: { ...params, invocations } }
   }
   if (command === 'boundary.unbind' && params.keepItem === true && params.pinHeight === undefined) {
-    const link = scene.links.find((link) => link.boundary &&
+    const links = scene.links.filter((link) => link.boundary && !link.hidden &&
       (link.source?.graphId ?? scene.graphId) === params.graphId &&
       (params.side === 'outputs'
         ? (link.to.kind === 'boundary' ? link.to.item : link.to.kind === 'port' ? link.to.port : undefined) === params.itemId
         : (link.from.kind === 'boundary' ? link.from.item : link.from.kind === 'port' ? link.from.port : undefined) === params.itemId))
-    if (link !== undefined) return { ...invocation, params: { ...params,
-      pinHeight: (params.side === 'outputs' ? link.y1 : link.y2) - (link.source?.offsetY ?? 0),
+    if (links.length > 0) return { ...invocation, params: { ...params,
+      pinHeight: Math.min(...links.map((link) => (params.side === 'outputs' ? link.y1 : link.y2) - (link.source?.offsetY ?? 0))),
     } }
   }
   if (params.graphId !== scene.graphId) return invocation

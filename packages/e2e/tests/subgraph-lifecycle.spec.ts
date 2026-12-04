@@ -29,20 +29,21 @@ nativeTest('Shift-disconnecting subgraph fan-out keeps wall pins and restores ev
         } },
         sub: { id: 'sub', name: 'Image filter', nextOrdinal: 10, nets: {}, reroutes: {}, nodes: {
           inner: { id: 'inner', type: 'Pass', values: {} }, target: { id: 'target', type: 'Pass', values: {} },
+          branch: { id: 'branch', type: 'Pass', values: {} },
         }, links: { ordinary: { id: 'ordinary', from: { node: 'inner', port: 'image' }, to: { node: 'target', port: 'image' } } },
         boundary: { body: [
-          { kind: 'input', id: 'input', binds: { kind: 'port', node: 'inner', port: 'image' } },
+          { kind: 'input', id: 'input', binds: { kind: 'port', node: 'branch', port: 'image' }, alsoBinds: [{ kind: 'port', node: 'inner', port: 'image' }] },
           { kind: 'output', id: 'output', binds: { kind: 'port', node: 'inner', port: 'image' } },
         ] } },
       },
       view: { graphs: {
         root: { nodes: { source: { position: { x: 60, y: 100 } }, box: { position: { x: 400, y: 100 }, frame: { open: true } }, sink: { position: { x: 60, y: 420 } }, receiver: { position: { x: 1150, y: 100 } } } },
-        sub: { nodes: { inner: { position: { x: 40, y: 80 } }, target: { position: { x: 330, y: 240 } } } },
+        sub: { nodes: { inner: { position: { x: 40, y: 80 } }, target: { position: { x: 330, y: 400 } }, branch: { position: { x: 330, y: 240 } } } },
       } },
     }, 'Subgraph wire removal')
   })).toEqual([])
   await expect.poll(() => page.evaluate(() => 'settle' in window.__dinksterTest!.app.activeTab()!.store)).toBe(true)
-  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(6)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(7)
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.8 }))
   const before = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs)
   await openRailPanel(page, 'Problems')
@@ -54,6 +55,9 @@ nativeTest('Shift-disconnecting subgraph fan-out keeps wall pins and restores ev
       await expect(page.getByTestId('graph-breadcrumb')).toBeVisible()
       await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 300, y: 0, scale: 0.8 }))
     }
+    const entered = source === 'entered' || source.endsWith('entered')
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().graphId)).toBe(entered ? 'sub' : 'root')
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.length)).toBe(entered ? 4 : 7)
     const linkCount = await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.length)
     const point = await page.evaluate((source) => {
       const renderer = window.__dinksterTest!.renderer!
