@@ -1304,15 +1304,13 @@ export class CanvasRenderer {
     this.refreshSceneGeometry()
   }
 
+  private measureCtx: CanvasRenderingContext2D | null | undefined
+
   /** Measure a tab's text in the font drawBadgeTabs paints it with. */
   private measureBadgeTabText(text: string): number {
-    const ctx = this.canvas.getContext('2d')
+    const ctx = this.measureCtx === undefined ? (this.measureCtx = this.canvas.getContext('2d')) : this.measureCtx
     if (!ctx) return text.length * this.tokens.badgeTab.fontSize
-    const font = ctx.font
-    ctx.font = `${canvasPaintTokens.type.semiboldWeight} ${this.tokens.badgeTab.fontSize}px ${this.tokens.fontFamily}`
-    const width = measureWidth(ctx, text)
-    ctx.font = font
-    return width
+    return measureWidth(ctx, text, `${canvasPaintTokens.type.semiboldWeight} ${this.tokens.badgeTab.fontSize}px ${this.tokens.fontFamily}`)
   }
 
   /** Measure widget-row text in the same font used by render(). */
@@ -1638,6 +1636,11 @@ export class CanvasRenderer {
   private lensCapabilities: RendererLensCapabilities = {}
 
   setLensCapabilities(capabilities: RendererLensCapabilities): void {
+    if (
+      this.lensCapabilities.nodeBodyContent === capabilities.nodeBodyContent &&
+      this.lensCapabilities.widgetRowAffordance === capabilities.widgetRowAffordance &&
+      this.lensCapabilities.previewSurfaceAffordance === capabilities.previewSurfaceAffordance
+    ) return
     this.lensCapabilities = capabilities
     this.invalidate()
   }
@@ -2200,6 +2203,8 @@ export class CanvasRenderer {
 
   /** Automatic text and scalar results per node, allocated inside the body. */
   setNodeOutputTexts(outputTexts: OutputTextMap): void {
+    if (this.outputTexts === outputTexts ||
+        (Object.keys(this.outputTexts).length === 0 && Object.keys(outputTexts).length === 0)) return
     const lineCounts = (texts: OutputTextMap): string => this.baseScene.nodes
       .flatMap((node) => texts[node.id] === undefined
         ? []

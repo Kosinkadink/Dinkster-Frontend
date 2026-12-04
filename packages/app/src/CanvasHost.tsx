@@ -211,7 +211,7 @@ import { RowFocusOverlay, type RowFocusState, type RowRepresentation } from './e
 import type { RowBox } from './editors/row-placement.js'
 import type { ExecutedImagePreview, SceneOverlayModel } from './scene-overlays.js'
 import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics, retainProvenExecution, withRecordedAutomaticValues, type SelectedInputPreview } from './scene-overlays.js'
-import { WorkflowViewWorker } from './workflow-view-worker.js'
+import { sameExecutionDocument, WorkflowViewWorker } from './workflow-view-worker.js'
 import { workflowScenes as buildWorkflowScenes, type WorkflowScenesInput } from './workflow-scenes.js'
 import { displayCompanionSources } from './display-companion-sources.js'
 import { compilerProblemMessage, composeCanvasProblemDiagnostics, deriveProblemProjection, executionProblemDiagnostics, problemDisplay, type NodeProblemKind, type NodeProblemMap } from './problem-display.js'
@@ -6177,6 +6177,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     let workflowScenes: readonly { scene: Scene; path: readonly string[] }[] = []
     let workflowSceneOwner: string | undefined
     let workflowSceneGeneration = 0
+    let workflowSceneNonCurrent: { readonly sources: readonly unknown[]; readonly nonCurrentViews: ReadonlyMap<string, unknown>; readonly ready: boolean } | undefined
+    let workflowSceneCurrent: { readonly scene: Scene; readonly path: readonly string[] } | undefined
     let publishWorkflowScenes: (() => void) | undefined
     const workflowSceneWorker = new WorkflowViewWorker(
       () => new Worker(new URL('./workflow-scenes-worker-entry.ts', import.meta.url), { type: 'module' }),
@@ -6426,21 +6428,37 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           occurrenceView: occurrenceDynamicView(doc, captured.resolve, path, path.length === 0 ? graphId : doc.root),
         }))
       }
-      workflowScenes = [{ scene: built, path }, ...(workflowSceneOwner === tab.id ? workflowScenes.filter((old) =>
+      workflowSceneCurrent = { scene: built, path }
+      workflowScenes = [workflowSceneCurrent, ...(workflowSceneOwner === tab.id ? workflowScenes.filter((old) =>
         old.scene.graphId !== graphId || JSON.stringify(old.path) !== JSON.stringify(path)) : [])]
       workflowSceneOwner = tab.id
-      const input = { document: doc, schemas, typeDisplayNames: shown?.typeDisplayNames,
-        typeAcceptance: shown?.resolve.typeAcceptance?.(), locale: currentLocale, seedControllerEnabled,
-        schemasPending: reg === undefined, current: { scene: built, path }, live: lookupBackend !== undefined }
-      const signature = String(++workflowSceneGeneration)
-      workflowSceneWorker.snapshot('workflow', input, signature, read)
-      publishWorkflowScenes = () => {
-        if (signature !== String(workflowSceneGeneration)) return
-        const snapshot = workflowSceneWorker.snapshot('workflow', input, signature, read)
-        if (snapshot.pending || snapshot.result === undefined || activeTab() !== tab || tab.store.doc !== doc) return
-        workflowScenes = snapshot.result
-        refreshSceneDiagnostics(tab)
-        refreshSceneOverlays(tab)
+      const nonCurrentSources = [tab.id, doc.root, doc.graphs, graphId, JSON.stringify(path), shown, currentLocale,
+        seedControllerEnabled, reg === undefined, lookupBackend, lookupGeneration, keptRows]
+      const nonCurrentViews = new Map(Object.entries(doc.view.graphs).filter(([id]) => id !== graphId))
+      const sameNonCurrent = workflowSceneNonCurrent !== undefined &&
+        nonCurrentSources.every((source, index) => source === workflowSceneNonCurrent!.sources[index]) &&
+        nonCurrentViews.size === workflowSceneNonCurrent.nonCurrentViews.size &&
+        [...nonCurrentViews].every(([id, view]) => workflowSceneNonCurrent!.nonCurrentViews.get(id) === view)
+      if (!sameNonCurrent) {
+        const state = { sources: nonCurrentSources, nonCurrentViews, ready: false }
+        workflowSceneNonCurrent = state
+        const input = { document: doc, schemas, typeDisplayNames: shown?.typeDisplayNames,
+          typeAcceptance: shown?.resolve.typeAcceptance?.(), locale: currentLocale, seedControllerEnabled,
+          schemasPending: reg === undefined, current: { scene: built, path }, live: lookupBackend !== undefined }
+        const signature = String(++workflowSceneGeneration)
+        workflowSceneWorker.snapshot('workflow', input, signature, read)
+        publishWorkflowScenes = () => {
+          if (signature !== String(workflowSceneGeneration)) return
+          const snapshot = workflowSceneWorker.snapshot('workflow', input, signature, read)
+          if (snapshot.pending || snapshot.result === undefined || activeTab() !== tab ||
+              !sameExecutionDocument(tab.store.doc, doc)) return
+          state.ready = true
+          const current = workflowSceneCurrent ?? { scene: built, path }
+          workflowScenes = [current, ...snapshot.result.filter((entry) =>
+            entry.scene.graphId !== current.scene.graphId || JSON.stringify(entry.path) !== JSON.stringify(current.path))]
+          refreshSceneDiagnostics(tab)
+          refreshSceneOverlays(tab)
+        }
       }
       const graphView = doc.view.graphs[graphId]
       sceneBuildContext = {
@@ -6874,7 +6892,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     // that is actually installed in the renderer.
     const displayCompanionWorker = new WorkflowViewWorker(
       () => new Worker(new URL('./display-companion-worker-entry.ts', import.meta.url), { type: 'module' }), displayCompanionSources,
-      () => untrack(() => refreshSceneOverlays(activeTab())))
+      () => untrack(() => refreshSceneOverlays(activeTab())), { executionOnly: true })
     onCleanup(() => displayCompanionWorker.dispose())
     function refreshSceneOverlays(tab: Tab | undefined): void {
       if (!tab) {
@@ -7003,9 +7021,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           } }
         }
       }
+      const mirrorsOn = !frozen && props.app.settings.get<boolean>('execution.mirrorPreviews') === true
       const model = deriveSceneOverlays({
         scene,
-        companionSources: (def, path, defaults) => {
+        companionSources: (def, path, defaults, producerValue) => {
           const input = {
             document: tab.store.doc,
             def,
@@ -7015,11 +7034,21 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               new Map(node.layout.rows.flatMap((row) => row.kind === 'widget' && row.automatic !== undefined
                 ? [[row.valueKey, row.automatic.value] as const] : [])),
             ])) : undefined,
+            mirrorPreviews: mirrorsOn,
+            hasExecution: exec !== undefined,
           }
           const snapshot = displayCompanionWorker.snapshot(JSON.stringify([tab.id, gid, path, defaults]), input,
-            JSON.stringify([path, def, input.automaticValues === undefined ? null
-              : [...input.automaticValues].map(([id, values]) => [id, [...values]])]))
-          return { sources: snapshot.result ?? new Map(), pending: snapshot.pending }
+            JSON.stringify([path, def, mirrorsOn, exec?.key ?? null, exec?.status ?? null,
+              exec === undefined ? null : Object.keys(exec.nodes),
+              input.automaticValues === undefined ? null
+                : [...input.automaticValues].map(([id, values]) => [id, [...values]])]),
+            producerValue === undefined ? undefined : ({ method, args: callArgs }) =>
+              method === 'producer' ? producerValue(...callArgs as [string, string, (readonly string[])?]) : undefined)
+          return {
+            sources: snapshot.result?.sources ?? new Map(),
+            ...(snapshot.result?.estimates === undefined ? {} : { estimates: snapshot.result.estimates }),
+            pending: snapshot.pending,
+          }
         },
         exec,
         graphId: gid,

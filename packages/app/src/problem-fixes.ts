@@ -7,6 +7,7 @@ import type { MountSettings } from '@dinkster/client'
 import type { AppState, Backend, Tab } from './app-state.js'
 import { fetchSavePlaces } from './storage-places.js'
 import type { WorkflowProblems } from './workflow-problem-scan.js'
+import { sameExecutionDocument } from './workflow-view-worker.js'
 
 interface SaveTargetGroup {
   readonly kind: 'save-targets'
@@ -73,12 +74,13 @@ export class ProblemFixes {
   private readonly offers = new WeakMap<DocumentSession, Map<string, ProblemFix>>()
   private readonly mounts = new WeakMap<Backend, { settings?: MountSettings }>()
   private readonly scans = new WeakMap<DocumentSession, {
-    readonly document: DocumentSession['doc']
+    document: DocumentSession['doc']
     readonly registry: ReturnType<AppState['registryForTab']>
     readonly backend: Backend
     readonly generation: number
     readonly fileGeneration: number
     readonly notices: ReturnType<AppState['adjustmentNotices']['get']>
+    pending: boolean
     result: WorkflowProblems
   }>()
 
@@ -115,16 +117,22 @@ export class ProblemFixes {
     const fileGeneration = backend.fileFacts.generation.get()
     const notices = this.app.adjustmentNotices.get()
     const previous = this.scans.get(store)
-    if (previous?.document === store.doc && previous.registry === registry && previous.backend === backend &&
-        previous.generation === generation && previous.fileGeneration === fileGeneration && previous.notices === notices) return previous.result
-    const entry = { document: store.doc, registry, backend, generation, fileGeneration, notices,
+    if (previous !== undefined && sameExecutionDocument(previous.document, store.doc) && previous.registry === registry &&
+        previous.backend === backend && previous.generation === generation && previous.fileGeneration === fileGeneration &&
+        previous.notices === notices) {
+      previous.document = store.doc
+      return previous.result
+    }
+    const entry = { document: store.doc, registry, backend, generation, fileGeneration, notices, pending: true,
       result: previous?.backend === backend ? previous.result : { fixes: [], saveTargets: [], companions: new Map() } }
     this.scans.set(store, entry)
     void this.app.scanTabProblemsInBackground(tab).then((result) => {
-      if (this.scans.get(store) !== entry || tab.store !== store || store.doc !== entry.document ||
+      if (this.scans.get(store) !== entry || tab.store !== store || !sameExecutionDocument(store.doc, entry.document) ||
           this.app.registryForTab(tab) !== registry || this.app.backendForTab(tab) !== backend || backend.lookupGeneration.get() !== generation ||
           backend.fileFacts.generation.get() !== fileGeneration || this.app.adjustmentNotices.get() !== notices ||
           !this.app.tabs.get().includes(tab)) return
+      entry.document = store.doc
+      entry.pending = false
       entry.result = result
       this.changed.update((value) => value + 1)
     }).catch((error: unknown) => console.warn('Workflow problem check failed', error))
