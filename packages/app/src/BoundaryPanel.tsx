@@ -842,7 +842,10 @@ export function BoundaryPanel(props: { app: AppState }) {
   const removeDisconnected = async (): Promise<void> => {
     const ctx = context()
     if (!ctx || !bulkRemoval()) return
-    if (await run({ command: 'boundary.removeDisconnected', params: { graphId: ctx.def.id } }, 'removeDisconnected')) finishRemove()
+    if (await run({ command: 'batch', params: { invocations: [
+      ...props.app.boundaryFrameCommands(ctx.tab, ctx.def.id),
+      { command: 'boundary.removeDisconnected', params: { graphId: ctx.def.id } },
+    ] as unknown as Json[] } }, 'removeDisconnected')) finishRemove()
   }
 
   createEffect(on(removal, (request) => {
