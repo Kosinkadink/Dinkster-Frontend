@@ -1943,9 +1943,9 @@ export class CanvasRenderer {
         : new OffscreenCanvas(size, size)
       tile.width = tile.height = size
       const tileContext = tile.getContext('2d')!
-      tileContext.fillStyle = t.colors.widgetBackground
+      tileContext.fillStyle = t.colors.previewChecker
       tileContext.fillRect(0, 0, size, size)
-      tileContext.fillStyle = t.colors.nodeBorder
+      tileContext.fillStyle = t.colors.previewCheckerAlt
       tileContext.fillRect(0, 0, half, half)
       tileContext.fillRect(half, half, half, half)
       this.previewChecker = ctx.createPattern(tile, 'repeat')
@@ -1957,7 +1957,7 @@ export class CanvasRenderer {
     // falls part way across a pixel would otherwise show the checker through
     // the picture's partly covered edge pixels as a dashed line.
     const inset = 1 / (this.viewport.scale * (globalThis.devicePixelRatio ?? 1))
-    ctx.fillStyle = this.previewChecker ?? t.colors.widgetBackground
+    ctx.fillStyle = this.previewChecker ?? t.colors.previewChecker
     ctx.fillRect(fit.x + inset, fit.y + inset, Math.max(0, fit.width - inset * 2), Math.max(0, fit.height - inset * 2))
     try {
       ctx.drawImage(image, fit.x, fit.y, fit.width, fit.height)

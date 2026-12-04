@@ -4792,11 +4792,21 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         // fixed anchor to drop point, oriented by what the drag was seeking.
         controller.setPaletteGhost(linkDropPaletteGhost(context, worldX, worldY))
       },
-      onLinkDropTypeMismatch: (from, to) => {
+      onLinkDropTypeMismatch: (from, to, target, port) => {
         if (refuseFrozenEdit()) return
-        const names = (registry() ?? keptRegistry())?.typeDisplayNames
+        const schemas = registry() ?? keptRegistry()
+        const names = schemas?.typeDisplayNames
+        const row = target?.elaborated && elabInputsOf(target.elaborated).find((input) => input.address.port === port)
+        const defId = subgraphDefIdOf(target?.node.type ?? '')
+        const def = defId === undefined ? undefined : activeTab()?.store.doc.graphs[defId]
+        const item = boundaryItems(def?.boundary, 'inputs').find((input) => input.id === port)
+        const receiver = def && item && !item.alsoBinds?.length && (item.binds.kind === 'construct' || item.binds.kind === 'port')
+          ? def.nodes[item.binds.node] : target?.node
+        const title = row?.origin.kind === 'slot' && receiver ? receiver.title ?? schemas?.resolve(receiver.type)?.displayName : undefined
+        const expected = typeProblemWords(to, 'value', names)
+        const actual = typeProblemWords(from, 'value', names)
         reportGestureRefusal([diag('warning', 'schema', 'solve.linkMismatch',
-          `Expected ${typeProblemWords(to, 'value', names)}; got ${typeProblemWords(from, 'value', names)}.`)])
+          title ? `${title} needs ${expected} here; ${actual} cannot be used.` : `Expected ${expected}; got ${actual}.`)])
       },
       onContextMenu: (hit, worldX, worldY) => {
         const tab = activeTab()
@@ -9729,7 +9739,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           if (!graph || !resolve || !inputId || backend.protocol !== 'dinkster') return
           const source = mediaBeforeRun(graph, resolve, { nodeId: at.target.nodeId, inputId })
           const owner = pictureOwner()!
-          const runtime = !source && at.current.row.viewId === 'core.crop' ? props.app.executionForTab(at.tab) : undefined
+          const generated = at.current.row.viewId !== 'core.trim'
+          const runtime = !source && generated ? props.app.executionForTab(at.tab) : undefined
           const identity = JSON.stringify([owner, backend.id, source, runtime?.key, runtime?.status,
             runtime ? at.tab.store.revision : undefined])
           const key = JSON.stringify([identity, backend.fileFacts.generation.get()])
@@ -9741,7 +9752,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           if (identity !== pictureIdentity) setPictureSource(undefined)
           pictureIdentity = identity
           if (!source) {
-            if (at.current.row.viewId === 'core.crop') {
+            if (generated) {
               void openEditorPicture(props.app, at.tab, { ...at.target, inputId }, pictureAbort.signal).then((picture) => {
                 if (request === pictureRequest && picture) setPictureSource({ ...picture, owner })
               }).catch(() => { /* An expired input leaves the picture unknown. */ })
