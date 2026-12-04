@@ -72,6 +72,7 @@ test('Board asset quick lists browse, clear and undo without starting a Board ge
 })
 
 test('adds existing mixed media at the Board Add point as one undo step without a system dialog', async ({ browser, request }, testInfo) => {
+  const names: string[] = []
   for (const [name, mediaType, path] of [
     ['Board landscape.png', 'image/png', 'fixtures/media-overlay/with_metadata.png'],
     ['Board video.webm', 'video/webm', 'fixtures/media-overlay/visible-2s.webm'],
@@ -81,7 +82,10 @@ test('adds existing mixed media at the Board Add point as one undo step without 
       data: await readFile(new URL(`../${path!}`, import.meta.url)), headers: { 'Content-Type': mediaType! },
     })
     expect(response.ok(), await response.text()).toBe(true)
+    const { asset } = await response.json()
+    names.push(asset.name)
   }
+  const [pictureName, videoName, audioName] = names as [string, string, string]
   for (const width of [1440, 390]) {
     const page = await browser.newPage({ viewport: { width, height: 950 }, baseURL: testInfo.project.use.baseURL! })
     const board = page.locator('.dinkster-board')
@@ -109,19 +113,19 @@ test('adds existing mixed media at the Board Add point as one undo step without 
     await page.getByRole('menuitem', { name: 'Media', exact: true }).click()
     await expect(picker).toBeVisible()
     const entries = picker.getByTestId('collection-entry')
-    await expect(entries.filter({ hasText: 'Board video.webm' })).toBeVisible()
-    await expect(entries.filter({ hasText: 'Board chimes.wav' })).toBeVisible()
+    await expect(entries.filter({ hasText: videoName })).toBeVisible()
+    await expect(entries.filter({ hasText: audioName })).toBeVisible()
     await waitForProductFonts(page)
     await page.screenshot({ path: testInfo.outputPath(`chooser-${width}.png`) })
-    await entries.filter({ hasText: 'Board landscape.png' }).click()
-    await entries.filter({ hasText: 'Board chimes.wav' }).click()
+    await entries.filter({ hasText: pictureName }).click()
+    await entries.filter({ hasText: audioName }).click()
     await picker.getByRole('button', { name: 'Use 2 files', exact: true }).click()
     await expect(picker).toHaveCount(0)
     await expect(board.locator('[data-board-item]')).toHaveCount(2)
     expect(fileDialogs).toBe(0)
     const items = await page.evaluate(() => Object.values(window.__dinksterTest!.app.boards.entries.get().at(-1)!.session.doc.items))
     expect(items.map((item) => item.kind).sort()).toEqual(['picture', 'sound'])
-    expect(items.flatMap((item) => 'asset' in item ? [item.asset.name] : []).sort()).toEqual(['Board chimes.wav', 'Board landscape.png'])
+    expect(items.flatMap((item) => 'asset' in item ? [item.asset.name] : []).sort()).toEqual([audioName, pictureName].sort())
     expect(items[0]!.rect.x).toBeCloseTo(insertion.x)
     expect(items[0]!.rect.y).toBeCloseTo(insertion.y)
     await page.getByTestId('canvas-fit-view').click()
