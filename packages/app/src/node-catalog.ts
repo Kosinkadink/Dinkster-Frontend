@@ -1,5 +1,5 @@
 import { DINKSTER_SCHEMA_WIRE_VERSION, parseDinksterSchema, sha256Hex, type NodeSchema } from '@dinkster/core'
-import { requestFetch, requestFailure, type FetchLike } from '@dinkster/client'
+import { registryFetch, requestFetch, requestFailure, type FetchLike } from '@dinkster/client'
 
 export interface CatalogPack {
   readonly name: string
@@ -22,7 +22,6 @@ const CACHE_PREFIX = 'dinkster.node-catalog.v1:'
 const MAX_BODY_BYTES = 16 * 1024 * 1024
 const MAX_PACKS = 1024
 const MAX_NODES_PER_PACK = 16384
-const defaultFetch: FetchLike = (input, init) => globalThis.fetch(input, init)
 interface SessionSchemas {
   readonly bodies: Map<string, string>
   readonly decoded: Map<string, readonly NodeSchema[]>
@@ -87,12 +86,13 @@ export class RemoteNodeCatalog {
   private readonly fetchFn: FetchLike
   private readonly session: SessionSchemas
 
-  constructor(baseUrl: string, storage?: CacheStorage, fetchFn: FetchLike = defaultFetch) {
-    this.fetchFn = requestFetch(fetchFn)
-    let session = sessions.get(fetchFn)
+  constructor(baseUrl: string, storage?: CacheStorage, fetchFn?: FetchLike) {
+    const transport = registryFetch(fetchFn)
+    this.fetchFn = requestFetch(transport)
+    let session = sessions.get(transport)
     if (session === undefined) {
       session = { bodies: new Map(), decoded: new Map(), pending: new Map() }
-      sessions.set(fetchFn, session)
+      sessions.set(transport, session)
     }
     this.session = session
     this.baseUrl = baseUrl.trim().replace(/\/+$/, '')

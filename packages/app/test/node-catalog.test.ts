@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
+import { asConnectionId } from '@dinkster/core'
+import { DinksterConnection, type WebSocketLike } from '@dinkster/client'
 import { RemoteNodeCatalog } from '../src/node-catalog.js'
 
 const prefix = 'https://registry.example/static'
@@ -112,17 +114,26 @@ describe('static first-party node catalog', () => {
     expect(catalog.cached()).toEqual([])
   })
 
-  it('coalesces concurrent refreshes and ignores storage failures', async () => {
-    const fetchFn = serve(prefix)
+  it('shares immutable files with import metadata during concurrent refreshes and ignores storage failures', async () => {
+    const catalogFetch = serve(prefix)
+    const fetchFn = vi.fn<typeof fetch>(async (url, init) => String(url).endsWith('/replacements/index.json')
+      ? new Response(JSON.stringify({ schemaVersion: 1, items: [{ from: 'ResizeImage', candidates: [{
+        pack, version: '1.10.0', target: 'image.resize',
+        rule: { from: 'ResizeImage', cases: [{ to: 'image.resize', inputs: {}, outputs: {} }] },
+      }] }] })) : catalogFetch(url, init))
+    const connection = new DinksterConnection({ id: asConnectionId('importer'), baseUrl: '/engine', clientId: 'importer',
+      registryStaticUrl: () => prefix, fetchFn, webSocketFactory: () => ({}) as WebSocketLike })
     const cache = { getItem: () => { throw new Error('blocked') }, setItem: () => { throw new Error('full') } }
     const catalog = new RemoteNodeCatalog(prefix, cache, fetchFn)
     const a = catalog.refresh()
     const b = catalog.refresh()
     expect(a).toBe(b)
-    const [first, second] = await Promise.all([a, new RemoteNodeCatalog(prefix, cache, fetchFn).refresh()])
+    const [first, second, translations] = await Promise.all([a, new RemoteNodeCatalog(prefix, cache, fetchFn).refresh(), connection.fetchComfyTranslations()])
     expect(first).toHaveLength(1)
     expect(second).toEqual(first)
     expect(second[0]!.schema).toBe(first[0]!.schema)
+    expect(translations[0]!.schema.type).toBe('image.resize')
+    expect(await connection.fetchComfyTranslations()).toEqual(translations)
     expect(fetchFn.mock.calls.filter(([url]) => url === `${prefix}/${path}`)).toHaveLength(1)
     expect(await new RemoteNodeCatalog('', cache, fetchFn).refresh()).toEqual([])
   })
