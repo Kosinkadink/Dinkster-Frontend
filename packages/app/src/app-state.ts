@@ -3446,6 +3446,7 @@ export class AppState {
   private readonly handleBeforeUnload = (event: BeforeUnloadEvent): void => {
     this.flushPersistTabs(true)
     if (!this.tabs.get().some((tab) => this.pendingEditsFor(tab).length > 0) &&
+      !this.boards.entries.get().some((entry) => entry.shared !== undefined && this.boards.isDirty(entry.id)) &&
       !this.problems.get().some((problem) => problem.owner === this.recoveryStorageProblemsOwner)) return
     event.preventDefault()
     event.returnValue = ''

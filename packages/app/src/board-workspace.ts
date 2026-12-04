@@ -305,7 +305,7 @@ export class BoardWorkspace {
   }
 
   recovery(): readonly BoardRecovery[] {
-    return this.entries.get().map((entry) => {
+    return this.entries.get().filter((entry) => entry.shared === undefined).map((entry) => {
       const saved = this.saved.get(entry.id)
       return { title: entry.title, baseUrl: entry.baseUrl, document: entry.session.doc,
         ...(saved === undefined ? {} : { saved: { record: saved.record, snapshot: saved.snapshot } }) }
