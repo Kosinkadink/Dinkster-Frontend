@@ -1601,8 +1601,14 @@ const subgraphFlatten: CommandDefinition = {
       return [lifecycleError('subgraph.lifecycle.boundaryUnresolved', 'subgraph.flatten: a durable mode-panel binding targets the occurrence', graphId, instancePath, nodeId)]
     }
 
-    const bodyView = doc.view.graphs[bodyId]
-    const bodySelection = flattenBodySelection(body, bodyView)
+    const bodyReroutes = { ...body.reroutes, ...selectedTopology?.reroutes }
+    const sharedBodyView = doc.view.graphs[bodyId]
+    const bodyView = {
+      ...sharedBodyView,
+      nodes: sharedBodyView?.nodes ?? {},
+      reroutes: { ...sharedBodyView?.reroutes, ...doc.view.occurrenceReroutes?.[topologyKey] },
+    }
+    const bodySelection = flattenBodySelection({ ...body, reroutes: bodyReroutes }, bodyView)
     const occurrenceItems = geometryItemsFromJson([params.resolvedGeometry.occurrence] as unknown as Json)
     const bodyItems = geometryItemsFromJson(params.resolvedGeometry.body)
     const occurrenceGeometry = occurrenceItems?.length === 1 && occurrenceItems[0]!.id === nodeId
@@ -1688,7 +1694,7 @@ const subgraphFlatten: CommandDefinition = {
           target.kind === 'port' && target.node === nodeId && target.port === item.id)) &&
         !Object.values(parent.nets).some((net) => net.sinks.some((sink) => sink.node === nodeId && sink.port === item.id))
     })
-    const requiredIds = Object.keys(body.nodes).length + Object.keys(body.reroutes).length +
+    const requiredIds = Object.keys(body.nodes).length + Object.keys(bodyReroutes).length +
       materializedDeliveryCount + projectedDeliveryCount + additionalDeliveries + netJunctionDeliveries + literalJunctionInputs.length
     const allocationStart = tx.actor === undefined ? parent.nextOrdinal : actorCursorOf(parent.actorCursors, tx.actor)
     if (!Number.isSafeInteger(allocationStart + requiredIds) || allocationStart + requiredIds > Number.MAX_SAFE_INTEGER) {
@@ -1790,7 +1796,7 @@ const subgraphFlatten: CommandDefinition = {
       }
     }
     const reroutes = { ...parent.reroutes }
-    for (const [oldId, reroute] of Object.entries(body.reroutes)) {
+    for (const [oldId, reroute] of Object.entries(bodyReroutes)) {
       const id = rerouteIds.get(oldId)!
       reroutes[id] = { ...reroute, id: asRerouteId(id) }
     }
@@ -2121,6 +2127,7 @@ const subgraphFlatten: CommandDefinition = {
     if (occurrencePlan !== undefined) {
       if (Object.keys(remainingTopologies ?? {}).length === 0) tx.remove(['occurrenceTopologies'])
       else tx.set(['occurrenceTopologies'], remainingTopologies as unknown as Json)
+      if (doc.view.occurrenceReroutes?.[topologyKey] !== undefined) tx.remove(['view', 'occurrenceReroutes', topologyKey])
     }
     // Tag placements survive the flatten. Parent-graph entries anchored to
     // the removed occurrence move onto the expanded endpoints (duplicated for
