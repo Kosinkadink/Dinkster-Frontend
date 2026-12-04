@@ -488,7 +488,7 @@ const linkAddReroute: MenuContribution = {
     // Net noodles are synthetic (no real link to split); reroute a net by
     // materializing the link first (net.disconnectInput + link.connect).
     if (ctx.target.netId !== undefined) return []
-    if (!ctx.doc.graphs[ctx.graphId]?.links[ctx.target.linkId]) return []
+    if (ctx.target.boundary !== true && !ctx.doc.graphs[ctx.graphId]?.links[ctx.target.linkId]) return []
     return [
       {
         id: 'core.link.addReroute',

@@ -1486,6 +1486,15 @@ export function buildScene(input: BuildSceneInput): Scene {
     return pin?.type
   }
   const parentRerouteTypes = new Map<string, TypeExpr>()
+  const boundarySchema = def.boundary === undefined ? undefined : input.resolve(`#${def.id}`)
+  const boundaryInputs = boundarySchema === undefined ? [] : inputsOf(boundarySchema)
+  for (const item of boundaryItems(def.boundary, 'inputs')) {
+    const type = boundaryInputs.find((input) => input.id === item.id)?.type
+    if (type === undefined) continue
+    for (const binding of [item.binds, ...(item.alsoBinds ?? [])]) {
+      if (binding.viaReroute !== undefined) parentRerouteTypes.set(binding.viaReroute, type)
+    }
+  }
   for (const link of effective?.projectedParentLinks ?? []) {
     if (link.to.graphId !== def.id || !isRerouteRef(link.to.endpoint)) continue
     const type = parentInputTypes.get(link.identity)

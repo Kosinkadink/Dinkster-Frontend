@@ -54,7 +54,7 @@ import {
   isCompleteAssetRef,
   schemaResolverForCommand,
 } from './command-support.js'
-import { boundaryItems, withBoundaryItems } from '../format/document.js'
+import { boundaryItems, mapBoundaryItems, withBoundaryItems, type BoundaryBinding } from '../format/document.js'
 import { documentPrimitiveResolver } from '../compile/compile.js'
 import { primitiveOf } from '../primitive.js'
 
@@ -2947,6 +2947,29 @@ const rerouteRemove: CommandDefinition = {
         if (!inRemoved(driver.from)) return driver.from
         current = (driver.from as { reroute: string }).reroute
       }
+    }
+
+    if (reconnect && def.boundary !== undefined) {
+      const survivingTargets = (id: string, visited = new Set<string>()): LinkEndpoint[] => {
+        if (visited.has(id)) return []
+        const next = new Set([...visited, id])
+        return (rerouteIndex.successorsOf.get(id) ?? []).flatMap((link) =>
+          inRemoved(link.to) ? survivingTargets((link.to as { reroute: string }).reroute, next) : [link.to])
+      }
+      const replace = (binding: BoundaryBinding, side: 'inputs' | 'outputs'): BoundaryBinding[] => {
+        if (binding.viaReroute === undefined || !removed.has(binding.viaReroute)) return [binding]
+        const { viaReroute, ...direct } = binding
+        const ends = side === 'inputs' ? survivingTargets(viaReroute) : [survivingSource(viaReroute)].filter((end) => end !== undefined)
+        return ends.length === 0 ? [direct] : ends.map((end): BoundaryBinding => isRerouteRef(end)
+          ? { ...direct, viaReroute: end.reroute }
+          : isWidgetTapRef(end) ? { kind: 'widgetTap', node: end.node, tap: end.tap }
+            : { kind: 'port', node: end.node, port: end.port })
+      }
+      tx.set(['graphs', graphId, 'boundary'], mapBoundaryItems(def.boundary, (item, side) => {
+        const bindings = [item.binds, ...(item.alsoBinds ?? [])].flatMap((binding) => replace(binding, side))
+        const { alsoBinds: _also, ...single } = item
+        return { ...single, binds: bindings[0]!, ...(bindings.length > 1 ? { alsoBinds: bindings.slice(1) } : {}) }
+      }) as unknown as Json)
     }
 
     const alloc = graphAllocator(tx, graphId, def)

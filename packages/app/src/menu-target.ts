@@ -522,6 +522,7 @@ export function menuTargetOf(hit: Hit): MenuTarget {
       return {
         kind: 'link',
         linkId: hit.link.id,
+        ...(hit.link.boundary === true ? { boundary: true as const } : {}),
         ...(hit.link.netId !== undefined ? { netId: hit.link.netId } : {}),
         to:
           hit.link.to.kind === 'port'

@@ -42,6 +42,7 @@ export type MenuTarget =
   | {
       readonly kind: 'link'
       readonly linkId: string
+      readonly boundary?: true
       /** Set when the noodle renders a named-net fan-out (synthetic link id). */
       readonly netId?: string
       /** Consumer end: a real input or a reroute junction (nets are port-only). */

@@ -238,6 +238,24 @@ function routeCommandForScene(
     return { command, params: { ...params, invocations } }
   }
   if (params.graphId !== scene.graphId) return invocation
+  if (command === 'reroute.insert' && typeof params.linkId === 'string') {
+    const link = scene.links.find((link) => link.id === params.linkId)
+    const binding = link?.boundaryBinding
+    const boundary = link?.from.kind === 'boundary' ? link.from : link?.to.kind === 'boundary' ? link.to : undefined
+    const frameEnd = link?.from.kind === 'port' && link.from.node === link.source?.frameId ? link.from
+      : link?.to.kind === 'port' && link.to.node === link.source?.frameId ? link.to : undefined
+    const itemId = boundary?.item ?? frameEnd?.port
+    if (link?.boundary && binding !== undefined && itemId !== undefined) {
+      const position = params.position
+      return { command: 'boundary.insertReroute', params: {
+        graphId: link.source?.graphId ?? scene.graphId,
+        side: boundary?.side ?? (frameEnd === link.from ? 'inputs' : 'outputs'), itemId,
+        binding: binding as unknown as Json,
+        position: object(position) && typeof position.x === 'number' && typeof position.y === 'number'
+          ? { x: position.x - (link.source?.offsetX ?? 0), y: position.y - (link.source?.offsetY ?? 0) } : position ?? null,
+      } }
+    }
+  }
   if (command === 'link.disconnect' && typeof params.linkId === 'string') {
     const link = scene.links.find((link) => link.id === params.linkId)
     const binding = link?.boundaryBinding
@@ -1082,6 +1100,7 @@ export function linkDropDestination(
 /** Existing ordinary link double-clicked at a splice position. */
 export interface LinkDoubleClickContext {
   readonly linkId: string
+  readonly boundary?: true
   readonly position: { readonly x: number; readonly y: number }
   readonly fromType: TypeExpr
   readonly toType: TypeExpr
@@ -1102,6 +1121,7 @@ function linkMenuContext(link: SceneLink, position: { x: number; y: number }): L
   }
   return {
     linkId: link.id,
+    ...(link.boundary === true ? { boundary: true as const } : {}),
     position: { x: snap(position.x), y: snap(position.y) },
     fromType: link.fromType ?? { kind: 'wildcard' },
     toType: link.toType ?? { kind: 'wildcard' },
@@ -2794,7 +2814,7 @@ export class InteractionController {
         this.notifySelection()
         this.gesture = {
           kind: 'link-press',
-          ...(hit.link.boundary !== true ? { linkId: hit.link.id } : {}),
+          linkId: hit.link.id,
           midpoint: hit.midpoint,
           modified: e.ctrlKey || e.metaKey || e.shiftKey || e.altKey,
           moved: false,
@@ -3341,11 +3361,27 @@ export class InteractionController {
     let id = reroute
     while (!visited.has(id)) {
       visited.add(id)
-      const from = scene.links.find((link) => link.to.kind === 'reroute' && link.to.reroute === id)?.from
+      const link = scene.links.find((link) => link.to.kind === 'reroute' && link.to.reroute === id)
+      const from = link?.from
+      if (link?.boundary && from?.kind === 'port' && from.node === link.source?.frameId) return undefined
       if (from?.kind === 'port') return { node: from.node, port: from.port, viaReroute: reroute }
       if (from?.kind === 'widgetTap') return { node: from.node, tap: from.input, viaReroute: reroute }
       if (from?.kind !== 'reroute') return undefined
       id = from.reroute
+    }
+    return undefined
+  }
+
+  private rerouteBoundarySource(scene: Scene, reroute: string): SceneLink | undefined {
+    const visited = new Set<string>()
+    let id = reroute
+    while (!visited.has(id)) {
+      visited.add(id)
+      const link = scene.links.find((link) => link.to.kind === 'reroute' && link.to.reroute === id)
+      if (link?.boundary && (link.from.kind === 'boundary' && link.from.side === 'inputs' ||
+          link.from.kind === 'port' && link.from.node === link.source?.frameId)) return link
+      if (link?.from.kind !== 'reroute') return undefined
+      id = link.from.reroute
     }
     return undefined
   }
@@ -3482,7 +3518,7 @@ export class InteractionController {
       anchorType,
       ...(reroute.typeName ? { anchorTypeName: reroute.typeName } : {}),
       fromReroute: reroute.id,
-      dropTargets: this.rerouteOutputEndpoint(scene, reroute.id) === undefined
+      dropTargets: this.rerouteOutputEndpoint(scene, reroute.id) === undefined && this.rerouteBoundarySource(scene, reroute.id) === undefined
         ? this.compatibleTargets(scene, anchorType, 'in', '', reroute.id)
         : this.withBoundaryTargets(scene, this.compatibleTargets(scene, anchorType, 'in', '', reroute.id), anchorType, 'in'),
       moved: false,
@@ -4625,7 +4661,7 @@ export class InteractionController {
       case 'link-press':
         if (!g.moved && !g.modified && g.midpoint && g.linkId !== undefined) {
           const link = scene.links.find((candidate) => candidate.id === g.linkId)
-          if (link !== undefined && link.boundary !== true && link.hidden !== true && link.netId === undefined)
+          if (link !== undefined && link.hidden !== true && link.netId === undefined)
             this.host.onLinkDoubleClick?.(linkMenuContext(link, w), clientX, clientY)
         }
         return
@@ -5233,7 +5269,7 @@ export class InteractionController {
       scene.reroutes.find((dot) => dot.id === g.fromReroute)?.source?.frameId !==
         (pinLegal ? hit.node.source?.frameId : rerouteLegal ? hit.reroute.source?.frameId : undefined)
     if (g.moved && g.fromReroute !== undefined && crossesFrame &&
-        this.rerouteOutputEndpoint(scene, g.fromReroute) === undefined) {
+        this.rerouteOutputEndpoint(scene, g.fromReroute) === undefined && this.rerouteBoundarySource(scene, g.fromReroute) === undefined) {
       this.host.onLinkDropRefused?.('wire.rerouteUnfed', {
         x: w.x, y: w.y,
         nodeTop: pinLegal ? hit.node.y : w.y,
@@ -5242,7 +5278,7 @@ export class InteractionController {
       return
     }
     if (g.moved && g.fromReroute !== undefined && hit.kind === 'boundary-pin' && hit.bnode.side === 'outputs' &&
-        this.rerouteOutputEndpoint(scene, g.fromReroute) === undefined) {
+        this.rerouteOutputEndpoint(scene, g.fromReroute) === undefined && this.rerouteBoundarySource(scene, g.fromReroute) === undefined) {
       this.host.onLinkDropRefused?.('wire.rerouteUnfed', {
         x: hit.x, y: hit.y, nodeTop: hit.bnode.y, nodeBottom: hit.bnode.y + hit.bnode.layout.height,
       })
@@ -5536,6 +5572,20 @@ export class InteractionController {
             : ({ command: 'boundary.addBinding', params: { graphId, itemId: hit.item, ...endParams(g.intoPort) } } as CommandInvocation)
         this.host.dispatch(composeBatch(graphId, [g.fixedMaterialize], [op]))
       } else if (hit.bnode.side === 'outputs' && g.seeking === 'in') {
+        const entering = g.fromReroute === undefined ? undefined : this.rerouteBoundarySource(scene, g.fromReroute)
+        if (entering?.from.kind === 'boundary' && hit.item === BOUNDARY_ADD_SLOT) {
+          const sourceItem = entering.from.item
+          const panel = scene.boundaryNodes.find((panel) => panel.side === 'inputs')
+          const pin = panel?.layout.pins.find((pin) => pin.portId === sourceItem)
+          const taken = scene.boundaryNodes.flatMap((panel) => panel.layout.pins.map((pin) => pin.portId))
+          let itemId = sourceItem
+          for (let suffix = 2; taken.includes(itemId); suffix++) itemId = `${sourceItem}_${suffix}`
+          this.host.dispatch({ command: 'boundary.addItem', params: { graphId, side: 'outputs', kind: 'unbound',
+            itemId, displayName: pin?.label ?? sourceItem, type: g.anchorType as unknown as Json,
+            viaReroute: g.fromReroute!,
+          } })
+          return
+        }
         const source = g.fromPort ?? g.fromTap ?? (g.fromReroute === undefined ? undefined : this.rerouteOutputEndpoint(scene, g.fromReroute))
         if (source === undefined) return
         const op: CommandInvocation =
@@ -6112,10 +6162,8 @@ export class InteractionController {
     } else if (hit.kind === 'boundary-pin' && hit.item !== BOUNDARY_ADD_SLOT && !hit.regionIndex && !hit.regionUntil) {
       // Double-click a boundary slot: rename its exposed port.
       this.host.onBoundaryRenameRequest?.(hit.bnode.side, hit.item, e.clientX, e.clientY)
-    } else if (hit.kind === 'link' && hit.link.boundary !== true && hit.link.netId === undefined) {
-      // The host offers reroute vs node splice. Boundary binding and net
-      // delivery noodles are excluded because their ids are synthetic and
-      // splicing them has no document command to lower to.
+    } else if (hit.kind === 'link' && hit.link.netId === undefined) {
+      // Boundary bindings support bends, but not node splicing.
       this.host.onLinkDoubleClick?.(linkMenuContext(hit.link, w), e.clientX, e.clientY)
     } else if (hit.kind === 'empty' && !this.clickMoved && !this.previousClickMoved) {
       this.host.onOpenPalette?.(w.x, w.y, e.clientX, e.clientY)

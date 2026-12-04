@@ -10262,10 +10262,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 setLinkDoubleClickMenu(undefined)
                 void insertRerouteAt(linkMenu.context)
               }}>Add reroute</ProductButton>
+              <Show when={linkMenu.context.boundary !== true}>
               <ProductButton icon={Plus} variant="ghost" size="compact" type="button" onClick={() => {
                 setLinkDoubleClickMenu(undefined)
                 openSplicePalette(linkMenu.context)
               }}>Insert node...</ProductButton>
+              </Show>
             </div>
           </div>
         )}

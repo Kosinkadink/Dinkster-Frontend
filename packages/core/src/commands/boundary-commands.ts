@@ -19,7 +19,8 @@ import { createTransactionBuilder } from './contract.js'
 import { boundaryConditionScope, boundaryInnerInput, constructsAround, deriveBoundarySchema, familyStateAt, numberFieldRange, resolveBoundaryRoute } from '../schema/derive-boundary.js'
 import { inputsOf, outputsOf, type InputSpec } from '../schema/model.js'
 import { documentNodeResolver, documentResolver } from '../compile/compile.js'
-import { newBoundaryDisplayName, schemaResolverForCommand } from './command-support.js'
+import { ensureCommandViewGraph, newBoundaryDisplayName, schemaResolverForCommand } from './command-support.js'
+import { graphAllocator } from './alloc.js'
 import { buildGraphConnectivity, elabInputsOf, elaborateInterface } from '../schema/elaborate.js'
 import { solveGraphTypes, typeProblemWords } from '../schema/solve.js'
 import { typesCompatible } from '../schema/type-relations.js'
@@ -1077,7 +1078,46 @@ const boundarySetVisible: CommandDefinition = {
   },
 }
 
+const boundaryInsertReroute: CommandDefinition = {
+  id: 'boundary.insertReroute',
+  run(doc, params, tx) {
+    if (!isObj(params) || typeof params.graphId !== 'string' || !isSide(params.side) ||
+        typeof params.itemId !== 'string' || !isObj(params.binding) ||
+        !isObj(params.position) || !Number.isFinite(params.position.x) || !Number.isFinite(params.position.y))
+      return [err('params.invalid', 'boundary.insertReroute: params must identify a binding and position')]
+    const def = graphOf(doc, params.graphId)
+    if (!def) return [err('graph.missing', 'boundary.insertReroute: graph is missing')]
+    const found = findItem(def, params.side, params.itemId)
+    const bindings = found === undefined ? [] : [found.item.binds, ...(found.item.alsoBinds ?? [])]
+    const index = bindings.findIndex((binding) => canonicalJson(binding as unknown as Json) === canonicalJson(params.binding!))
+    const binding = bindings[index]
+    if (found === undefined || binding === undefined || binding.kind === 'construct' ||
+        binding.kind === 'unbound' && binding.viaReroute === undefined)
+      return [err('boundary.bindMissing', 'boundary.insertReroute: wire binding is missing')]
+    const alloc = graphAllocator(tx, def.id, def)
+    const rerouteId = alloc.mint('r')
+    const linkId = alloc.mint('l')
+    alloc.commit()
+    const endpoint = binding.viaReroute !== undefined ? { reroute: binding.viaReroute }
+      : binding.kind === 'widgetTap' ? { node: binding.node, tap: binding.tap }
+        : { node: binding.node, port: binding.port }
+    tx.set(['graphs', def.id, 'reroutes', rerouteId], { id: rerouteId })
+    tx.set(['graphs', def.id, 'links', linkId], {
+      id: linkId,
+      from: params.side === 'inputs' ? { reroute: rerouteId } : endpoint,
+      to: params.side === 'inputs' ? endpoint : { reroute: rerouteId },
+    } as unknown as Json)
+    tx.set(index === 0 ? [...found.path, 'binds'] : [...found.path, 'alsoBinds', index - 1],
+      { ...binding, viaReroute: asRerouteId(rerouteId) } as unknown as Json)
+    ensureCommandViewGraph(tx, def.id)
+    if (tx.current.view.graphs[def.id]?.reroutes === undefined) tx.set(['view', 'graphs', def.id, 'reroutes'], {})
+    tx.set(['view', 'graphs', def.id, 'reroutes', rerouteId], { position: params.position })
+    return []
+  },
+}
+
 export const BOUNDARY_COMMANDS: readonly CommandDefinition[] = [
+  boundaryInsertReroute,
   boundaryShowButton,
   boundaryHideButton,
   boundaryArrange,
