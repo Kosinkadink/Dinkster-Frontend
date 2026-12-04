@@ -10774,8 +10774,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                     } else if (action === 'check-problem-fix' || action === 'apply-problem-fix') {
                       const tab = activeTab()
                       if (tab === undefined || open.owner !== problemBoxHost?.owner() || line.fix === undefined) return
-                      if (action === 'check-problem-fix') props.app.problemFixes.recheck(tab, line.fix.key)
-                      else void props.app.problemFixes.apply(tab, [line.fix])
+                      if (action === 'check-problem-fix') {
+                        props.app.problemFixes.recheck(tab, line.fix.key)
+                        refreshProblemBox()
+                      } else void props.app.problemFixes.apply(tab, [line.fix]).then(refreshProblemBox)
                     } else if (action === 'show-log') {
                       openExecutionLogForNode(open.nodeId)
                     } else if (action === 'dismiss-run') {
