@@ -1139,24 +1139,43 @@ describe('a count that shrinks', () => {
         return [type, parsed.schema] as const
       }))
       const resolve = (type: string) => schemas.get(type)
-      const initial = doc({ g0: graph({ id: 'g0', nodes: {
-        source: node('source', { type: 'Source' }),
-        pass: node('pass', { type: 'Pass', dynamic: { source: { selected: selected === 'images' ? 'images' : 'latents' } } }),
-        count: node('count', { type: 'Count', values: { count: 2 } }),
-      }, links: {
-        ...(selected === 'disconnected' ? {} : {
-          arrival: { id: asLinkId('arrival'), from: port('source', 'out'), to: port('pass', 'source') },
-        }),
-        feed: { id: asLinkId('feed'), from: port('pass', 'out'), to: port('count', 'items') },
-      } }) })
-      const store = new DocumentStore(initial, coreCommandRegistry([], resolve), 200, undefined,
-        () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
-      expect(store.dispatch({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'count', inputId: 'count', value: 1 } }).ok).toBe(true)
-      expect(store.doc.graphs['g0']!.nodes['count']!.values['count']).toBe(expected)
-      expect(store.undo()).toBe(true)
-      expect(store.doc).toEqual(initial)
-      expect(store.redo()).toBe(true)
-      expect(store.doc.graphs['g0']!.nodes['count']!.values['count']).toBe(expected)
+      for (const projected of [false, true]) {
+        const body = graph({ id: projected ? 'body' : 'g0', nodes: {
+          ...(projected ? {} : { source: node('source', { type: 'Source' }) }),
+          pass: node('pass', { type: 'Pass', dynamic: { source: { selected: selected === 'images' ? 'images' : 'latents' } } }),
+          count: node('count', { type: 'Count', values: { count: 2 } }),
+        }, links: {
+          ...(projected || selected === 'disconnected' ? {} : {
+            arrival: { id: asLinkId('arrival'), from: port('source', 'out'), to: port('pass', 'source') },
+          }),
+          feed: { id: asLinkId('feed'), from: port('pass', 'out'), to: port('count', 'items') },
+        }, ...(projected ? { boundary: boundaryOf([{ id: 'in', binds: { kind: 'port', node: 'pass', port: 'source' } }], []) } : {}) })
+        const initial = doc(projected ? { body, g0: graph({ id: 'g0', nodes: {
+          source: node('source', { type: 'Source' }),
+          use: node('use', { type: '#body' }),
+          sibling: node('sibling', { type: '#body' }),
+        }, links: selected === 'disconnected' ? {} : {
+          arrival: { id: asLinkId('arrival'), from: port('source', 'out'), to: port('use', 'in') },
+        } }) } : { g0: body })
+        const store = new DocumentStore(initial, coreCommandRegistry([], resolve), 200, undefined,
+          () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+        const edit = projected
+          ? { command: 'occurrence.setListCount', params: { graphId: 'body', nodeId: 'count', instancePath: ['use'], inputId: 'count', value: 1 } }
+          : { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'count', inputId: 'count', value: 1 } }
+        expect(store.dispatch(edit).ok).toBe(true)
+        const saved = () => projected
+          ? store.doc.occurrenceListCounts?.[occurrenceKey({ instancePath: [asNodeId('use')], node: asNodeId('count') })]?.counts['count']
+          : store.doc.graphs['g0']!.nodes['count']!.values['count']
+        expect(saved()).toBe(expected)
+        if (projected) {
+          expect(store.doc.graphs['body']!.nodes['count']!.values['count']).toBe(2)
+          expect(Object.keys(store.doc.occurrenceListCounts ?? {})).toHaveLength(1)
+        }
+        expect(store.undo()).toBe(true)
+        expect(store.doc).toEqual(initial)
+        expect(store.redo()).toBe(true)
+        expect(saved()).toBe(expected)
+      }
     }
   })
 

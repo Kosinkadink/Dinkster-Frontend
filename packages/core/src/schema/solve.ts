@@ -683,6 +683,16 @@ export function solveGraphTypes(
       ? admittedInputType(type, wholeListInputs.get(to.node)?.has(to.port) === true, cardinalityOf(from))
       : type
 
+  const retainInactiveInput = (fromType: TypeExpr | undefined, to: PortRef): boolean => {
+    const slot = specializedSlots.find((slot) => slot.node === to.node && slot.ref.port === to.port)
+    if (dormantInputs.get(to.node)?.(to.port) || slot !== undefined && fromType !== undefined &&
+        !typesCompatible(fromType, slot.selectedType) && slot.variants.some((variant) => typesCompatible(fromType, variant.type))) {
+      inactiveInputs.add(JSON.stringify([to.node, to.port]))
+      return true
+    }
+    return false
+  }
+
   const constrain = (
     from: PortRef,
     to: PortRef,
@@ -693,10 +703,7 @@ export function solveGraphTypes(
     const fromType = fileRow === undefined ? typeAt(from, fromSide)
       : fileTapOutput(fileRow, typeAt(to, 'input'), resolve)?.type ?? typeAt(from, fromSide)
     const toType = admittedTypeAt(fromType, to, typeAt(to, 'input'))
-    const slot = specializedSlots.find((slot) => slot.node === to.node && slot.ref.port === to.port)
-    if (dormantInputs.get(to.node)?.(to.port) || slot !== undefined && fromType !== undefined &&
-        !typesCompatible(fromType, slot.selectedType) && slot.variants.some((variant) => typesCompatible(fromType, variant.type))) {
-      inactiveInputs.add(JSON.stringify([to.node, to.port]))
+    if (retainInactiveInput(fromType, to)) {
       setVerdict(source, 'ok')
       return
     }
@@ -1061,6 +1068,7 @@ export function solveGraphTypes(
   const projectedVariablesBySource = new Map<symbol, Map<string, VarKey>>()
   const projectedVariablesByIndex = new Map<number, Map<string, VarKey>>()
   for (const [index, projected] of projections.entries()) {
+    if (retainInactiveInput(projected.type, projected.to)) continue
     const toType = admittedTypeAt(
       projected.type,
       projected.to,
