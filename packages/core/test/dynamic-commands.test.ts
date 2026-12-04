@@ -987,15 +987,16 @@ describe('materializeFramesOf', () => {
 })
 
 describe('a count that shrinks', () => {
-  it('removes later wires, nets and forwards in the same undo step without restoring them on growth', () => {
+  it.each([false, true])('removes later wires, nets and forwards atomically without restoring them on growth (section: %s)', (section) => {
     const field = (id: string): InputSpec => ({
       ...socketInput(id, 'INT'), widget: { widgetType: 'INT', options: {}, default: 1 },
     })
-    const schema = schemaOf([field('count'), {
+    const rows: BodyRow[] = [field('count'), {
       kind: 'group', id: 'items', keys: { kind: 'numbered', prefix: 'item', start: 0, pad: 0 },
       grows: { count: 'count' }, minMembers: 0, maxMembers: 4,
       member: [field('amount'), { kind: 'output', id: 'image', type: { kind: 'concrete', name: 'IMAGE' } }],
-    } as GroupSpec])
+    } as GroupSpec]
+    const schema = schemaOf(section ? [{ kind: 'section', id: 'batch', rows }] : rows)
     const link = (id: string, from: object, to: string) => [id, { id: asLinkId(id), from, to: port('n2', to) }]
     const initial = doc({ g0: graph({
       id: 'g0',

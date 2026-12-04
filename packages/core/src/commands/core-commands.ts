@@ -22,7 +22,7 @@ import { canonicalJson } from '../compile/hash.js'
 import { type Diagnostic, type DiagnosticRef } from '../diagnostics.js'
 import { PREVIEW_MODES, regionContractShapeProblems, type ControllerMode, type GraphDef, type LinkData, type NodeMode, type PreviewMode, type RegionContract, type WorkflowDocument } from '../format/document.js'
 import { NET_VIEWS_EXT_KEY, removeNetViewPositions, updateNetViewPositions, type NetViewGeometry, type NetViewPosition } from '../format/net-views.js'
-import { inputsOf, isImageAssetInput, type NodeSchema } from '../schema/model.js'
+import { allRowsOf, inputsOf, isImageAssetInput, type NodeSchema } from '../schema/model.js'
 import type { SchemaResolver } from '../schema/derive-boundary.js'
 import { buildGraphConnectivity, elabInputsOf, elaborateInterface, inGoneMember, valueKeyOf } from '../schema/elaborate.js'
 import type { Json, JsonObject } from '../format/document.js'
@@ -960,13 +960,16 @@ const selectionMove: CommandDefinition = {
 // node.setValue {graphId, nodeId, inputId, value}
 // ---------------------------------------------------------------------------
 
-/** Whether a body holds a group whose member count is a formula, at any depth. */
-const growsByCount = (value: unknown): boolean => {
-  if (Array.isArray(value)) return value.some(growsByCount)
-  if (typeof value !== 'object' || value === null) return false
-  const row = value as { kind?: unknown; grows?: unknown }
-  if (row.kind === 'group' && typeof row.grows === 'object' && row.grows !== null && 'count' in row.grows) return true
-  return Object.values(value).some(growsByCount)
+const countGroupSchemas = new WeakMap<NodeSchema, boolean>()
+
+/** Immutable schemas need one structural scan, not a walk through widget metadata on every edit. */
+const growsByCount = (schema: NodeSchema): boolean => {
+  const cached = countGroupSchemas.get(schema)
+  if (cached !== undefined) return cached
+  const found = allRowsOf(schema.body).some((row) =>
+    row.kind === 'group' && typeof row.grows === 'object' && 'count' in row.grows)
+  countGroupSchemas.set(schema, found)
+  return found
 }
 
 /** A wire, named net or subgraph output forward that reads an address of a node. */
@@ -1014,7 +1017,7 @@ function removeWiresOfGoneMembers(
   const wires = wiresFromNode(def, nodeId)
   if (wires.length === 0) return
   const schema = commandSchemaOf(doc, node.type, context, resolve)
-  if (schema === undefined || !growsByCount(schema.body)) return
+  if (schema === undefined || !growsByCount(schema)) return
   const elaborated = elaborateInterface(schema, node, buildGraphConnectivity(def)(asNodeId(nodeId)))
   const gone = wires.filter((wire) => inGoneMember(elaborated, wire.address))
   for (const wire of gone) {
