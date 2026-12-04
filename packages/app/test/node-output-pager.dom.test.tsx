@@ -130,13 +130,15 @@ describe('NodeOutputPager', () => {
     const root = document.createElement('div')
     document.body.append(root)
     const canvas = document.createElement('canvas')
+    const [width, setWidth] = createSignal(300)
     const dispose = render(() => (
       <NodeOutputPager
         title="Save Image"
         index={0}
         count={1}
         download={{ src: 'blob:recorded-image', name: 'result.png' }}
-        rect={{ x: 100, y: 120, width: 300, height: 220 }}
+        heading={{ state: 'last resolved', size: '512 x 512' }}
+        rect={{ x: 100, y: 120, width: width(), height: 220 }}
         scale={1}
         canvas={canvas}
         onPrevious={() => {}}
@@ -147,6 +149,12 @@ describe('NodeOutputPager', () => {
     const download = root.querySelector<HTMLAnchorElement>('a[download="result.png"]')
     expect(download?.href).toBe('blob:recorded-image')
     expect(root.querySelector('button')).toBeNull()
+    expect(root.querySelector('.node-output-heading-detail')?.textContent).toBe('512 x 512')
+    setWidth(178)
+    expect(root.querySelector('.node-output-heading-state')?.textContent).toBe('last resolved')
+    expect(root.querySelector('.node-output-heading-detail')).toBeNull()
+    setWidth(300)
+    expect(root.querySelector('.node-output-heading-detail')?.textContent).toBe('512 x 512')
     dispose()
   })
 })
