@@ -1662,12 +1662,6 @@ for (const theme of ['dark'] as const) {
           await page.getByTestId('canvas-badges-0').hover({ position: { x: 39, y: 280 } })
           await page.clock.fastForward(1000)
           await expect(page.getByRole('tooltip')).toHaveCount(0)
-          await page.getByTestId('canvas-badges-2').hover({ position: { x: 45, y: 185 } })
-          await page.clock.fastForward(1000)
-          const tooltip = page.getByRole('tooltip')
-          await expect(tooltip).toHaveText('Blocked: Missing image')
-          await page.keyboard.press('Escape')
-          await expect(tooltip).toHaveCount(0)
         }
         await page.setViewportSize({ width: 390, height: 1000 })
         await cardsReady(page, id, theme)

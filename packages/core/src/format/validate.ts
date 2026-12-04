@@ -555,6 +555,7 @@ function checkGraphDef(c: ShapeChecker, v: unknown, path: string): void {
   }
   if (v['valueSources'] !== undefined) c.fail(`${path}.valueSources`, 'value sources are no longer supported; use primitive nodes')
   if (v['selectors'] !== undefined) c.fail(`${path}.selectors`, 'selectors are no longer supported; use a Switch node')
+  c.optBool(v['keepUnusedPins'], `${path}.keepUnusedPins`)
   if (v['boundary'] !== undefined && c.obj(v['boundary'], `${path}.boundary`)) {
     const boundary = v['boundary']
     if (boundary['body'] === undefined && (boundary['inputs'] !== undefined || boundary['outputs'] !== undefined)) {

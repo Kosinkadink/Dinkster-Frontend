@@ -743,13 +743,13 @@ describe('type choices', () => {
     expect(cleared.diagnostics).toEqual([])
     expect(elabInputsOf(cleared)).toHaveLength(1)
     expect(elabInputsOf(cleared)[0]).toMatchObject({
-      address: { port: 'source' }, spec: { optional: false, type: { kind: 'union', names: ['STRING', 'INT'] } },
+      address: { port: 'source' }, spec: { optional: false, type: { kind: 'concrete', name: 'STRING' } },
       origin: { kind: 'slot', construct: 'source', variants: [
         { key: 'text', type: { kind: 'concrete', name: 'STRING' } },
         { key: 'integer', type: { kind: 'concrete', name: 'INT' } },
       ] },
     })
-    expect(elabInputsOf(cleared)[0]!.apiName).toBeUndefined()
+    expect(elabInputsOf(cleared)[0]!.apiName).toBe('source')
     const run = elaborateInterface(schemaOf([required]), { values: { source: 7 }, dynamic: { source: {} } }, EMPTY_CONNECTIVITY, { promoteGhosts: false })
     expect(run.diagnostics).toContainEqual(expect.objectContaining({ severity: 'error', code: 'prompt.missing_dynamic_choice' }))
 
@@ -818,7 +818,7 @@ describe('type choices', () => {
     expect(elabInputsOf(hidden)).toHaveLength(1)
   })
 
-  it('the chosen variant adds its rows at <slot>.<row> only while connected or valued', () => {
+  it('the chosen variant keeps its rows visible on disconnect but omits unwired optional inputs from a run', () => {
     const e = elaborateInterface(schemaOf([specialized()]), { values: {}, dynamic: { model: { selected: 'lora' } } }, connectedInputs('model'))
     expect(elabInputsOf(e).map((i) => [i.address.port, i.apiName])).toEqual([
       ['model', 'model'], ['model.shared', 'model.shared'], ['model.weight', 'model.weight'],
@@ -828,7 +828,7 @@ describe('type choices', () => {
     const schema = schemaOf([specialized()])
     const node = { values: { 'model.shared': 3, 'model.weight': 7 }, dynamic: { model: { selected: 'lora' } } }
     const disconnected = elaborateInterface(schema, node)
-    expect(elabInputsOf(disconnected).map((input) => [input.address.port, input.spec.optional])).toEqual([['model', true]])
+    expect(elabInputsOf(disconnected).map((input) => input.address.port)).toEqual(['model', 'model.shared', 'model.weight'])
     expect(disconnected.choices).toBeUndefined()
     const run = elaborateInterface(schema, node, EMPTY_CONNECTIVITY, { promoteGhosts: false })
     expect(elabInputsOf(run)).toEqual([])
@@ -868,7 +868,7 @@ describe('type choices', () => {
     }
     const state = { values: {}, dynamic: { items: { members: ['item0'] }, 'items.item0.model': { selected: 'lora' } } }
     const e = elaborateInterface(schemaOf([family]), state, connectedInputs('items.item0.model'))
-    expect(elabInputsOf(e).map((i) => i.address.port)).toEqual(['items.item0.model', 'items.item0.model.shared', 'items.item0.model.weight', 'items.item1.model'])
+    expect(elabInputsOf(e).map((i) => i.address.port)).toEqual(['items.item0.model', 'items.item0.model.shared', 'items.item0.model.weight', 'items.item1.model', 'items.item1.model.shared', 'items.item1.model.weight'])
     expect(e.choices).toEqual({ 'items.item0.model': 'lora' })
   })
 })
@@ -2018,9 +2018,14 @@ describe('rows kept for a wire on their output', () => {
       ['model.width', undefined, true],
       ['model.scale', 'Not used while Model is image. Its wire gives nothing.', false],
     ])
+    expect(shown(schema, node, { ...taps(), isInputConnected: (port) => port === 'model' || port === 'model.scale' })).toEqual([
+      ['model', undefined, true],
+      ['model.width', undefined, true],
+      ['model.scale', 'Not used while Model is image. Its wire gives nothing.', false],
+    ])
     expect(shown(schema, node, taps('model.width', 'model.scale'))).toEqual([
-      ['model', undefined, false],
-      ['model.width', 'Not used while Model has no wire. Its wire gives nothing.', false],
+      ['model', undefined, true],
+      ['model.width', undefined, true],
       ['model.scale', 'Not used while Model has no wire. Its wire gives nothing.', false],
     ])
   })

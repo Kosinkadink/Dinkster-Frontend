@@ -24,6 +24,8 @@ import { buildGraphConnectivity, elabInputsOf, elaborateInterface } from '../sch
 import { solveGraphTypes, typeProblemWords } from '../schema/solve.js'
 import { typesCompatible } from '../schema/type-relations.js'
 import { removeDriver } from './occurrence-cleanup.js'
+import { isDisconnectedBoundaryItem, mapBoundaryItems } from '../format/document.js'
+import { disconnectUses } from './unused-boundary-pins.js'
 
 const err = (code: string, message: string): Diagnostic => diag('error', 'command', code, message)
 
@@ -79,7 +81,10 @@ const boundaryAddBinding: CommandDefinition = {
     const resolveNode = (node: typeof def.nodes[string]) => documentNodeResolver(doc, resolve)(def.id, node)
     if ((found.item.binds.kind === 'port' || found.item.binds.kind === 'unbound') && binding.kind === 'port') {
       const resolver = documentResolver(doc, resolve)
-      const schema = deriveBoundarySchema(def, resolver, undefined, resolveNode).schema
+      // Adding a branch checks the authored field contract, not requirements
+      // inferred from the body's current wires. The resulting graph reports
+      // any incompatible shared demand without preventing the boundary edit.
+      const schema = deriveBoundarySchema({ ...def, links: {}, nets: {} }, resolver, undefined, resolveNode).schema
       const source = schema === undefined ? undefined : inputsOf(schema).find((input) => input.id === found.item.id)
       const from = source?.type
       const solved = solveGraphTypes(def, resolver, { resolveNode })
@@ -844,6 +849,7 @@ const boundaryUnbind: CommandDefinition = {
       boundaryItems(def.boundary, side).filter((_, index) => index !== found.index)) as unknown as Json)
     if (params.removeItem === true) {
       removeItem()
+      disconnectUses(tx, def, { inputs: side === 'inputs' ? [found.item] : [], outputs: side === 'outputs' ? [found.item] : [] })
       return []
     }
     const also = found.item.alsoBinds ?? []
@@ -851,7 +857,9 @@ const boundaryUnbind: CommandDefinition = {
       if (!bindingMatchesEndpoint(found.item.binds, target)) return [err('boundary.bindMissing', `boundary.unbind: boundary ${side.slice(0, -1)} '${params.itemId}' does not bind '${params.node}/${params.port}'`)]
       const prepared = unbindParams(doc, params, context)
       if ((params.keepItem === true || params.keepInput === true) && prepared.retainType === undefined) return [err('params.invalid', 'boundary.unbind: cannot retain a pin without its declared type')]
-      if (prepared.retainType === undefined) removeItem()
+      if (prepared.retainType === undefined && !def.keepUnusedPins)
+        tx.set([...path, 'binds'], { kind: 'unbound', type: { kind: 'wildcard' } })
+      else if (prepared.retainType === undefined) removeItem()
       else {
         const binding = { kind: 'unbound', type: prepared.retainType }
         const boundary = withBoundaryItems(def.boundary, side, boundaryItems(def.boundary, side).map((item) =>
@@ -1099,7 +1107,43 @@ const boundarySetVisible: CommandDefinition = {
   },
 }
 
+const boundarySetKeepUnusedPins: CommandDefinition = {
+  id: 'boundary.setKeepUnusedPins',
+  run(doc, params, tx) {
+    if (!isObj(params) || typeof params.graphId !== 'string' || typeof params.keep !== 'boolean')
+      return [err('params.invalid', 'boundary.setKeepUnusedPins: expected graphId and a boolean keep value')]
+    const def = doc.graphs[params.graphId]
+    if (!def?.boundary) return [err('graph.missing', 'Choose a subgraph to change its pin settings.')]
+    if (params.keep === (def.keepUnusedPins === true)) return []
+    const path = ['graphs', def.id, 'keepUnusedPins']
+    if (params.keep) tx.set(path, true)
+    else tx.remove(path)
+    return []
+  },
+}
+
 export const BOUNDARY_COMMANDS: readonly CommandDefinition[] = [
+  {
+    id: 'boundary.removeDisconnected',
+    run(doc, params, tx) {
+      if (!isObj(params) || typeof params.graphId !== 'string') return [err('params.invalid', 'boundary.removeDisconnected: expected graphId')]
+      const def = graphOf(doc, params.graphId)
+      if (!def) return [err('graph.missing', `Unknown graph '${params.graphId}'`)]
+      if (!def.keepUnusedPins || !def.boundary) return []
+      const removed: Record<Side, BoundaryItem[]> = { inputs: [], outputs: [] }
+      const boundary = mapBoundaryItems(def.boundary, (item, side) => {
+        if (!isDisconnectedBoundaryItem(def, item)) return item
+        removed[side].push(item)
+        return undefined
+      })
+      if (removed.inputs.length || removed.outputs.length) {
+        tx.set(['graphs', def.id, 'boundary'], boundary as unknown as Json)
+        disconnectUses(tx, def, removed)
+      }
+      return []
+    },
+  },
+  boundarySetKeepUnusedPins,
   boundaryShowButton,
   boundaryHideButton,
   boundaryArrange,

@@ -1633,6 +1633,7 @@ describe.skipIf(!LIVE_URL)('live Boundary sample execution', () => {
         ...structuredClone(document.graphs.detail!.nodes.sample!), id: 'extra',
         values: { ...document.graphs.detail!.nodes.sample!.values, strength: 0.53,
           'mode.text': 'private lifecycle extra caption', 'mode.mix': 0.73 },
+        dynamic: { ...document.graphs.detail!.nodes.sample!.dynamic, source: { selected: 'image' } },
       } })
       const caption = depth === 1 ? 'caption' : 'heading'
       const picture = depth === 1 ? 'photo' : 'picture'

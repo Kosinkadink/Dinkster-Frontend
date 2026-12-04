@@ -12,6 +12,44 @@ import chinese from '../src/locales/zh.json'
 const disposers: (() => void)[] = []
 afterEach(() => { for (const dispose of disposers.splice(0)) dispose(); document.body.replaceChildren(); vi.restoreAllMocks() })
 
+it('uses current disk counts and sizes for used and unused folders instead of scan counts', async () => {
+  let files = 11
+  let bytes = 78683
+  let available = true
+  let changed = () => {}
+  const connection = new DinksterConnection({ id: asConnectionId('current-storage'), baseUrl: 'http://storage.test', clientId: 'browser',
+    fetchFn: async (url) => {
+      const path = new URL(url).pathname
+      const mounts = ['input', 'archive'].map((id) => ({ id, path: `/storage/${id}`, mode: 'readwrite', state: 'ready', entryCount: 16,
+        folderSize: available ? { status: 'available', files, bytes, folder: id } : { status: 'unavailable' } }))
+      if (path === '/api/mounts') return Response.json({ mounts: mounts.slice(0, 1), mountChangesAllowed: true })
+      if (path === '/api/mounts/locations') return Response.json({ mounts })
+      if (path === '/api/mounts/removal') return Response.json({ folders: [], revision: 1 })
+      if (path === '/api/models/settings') return Response.json({ settings: { version: 1, locations: [], downloadLocation: null },
+        locations: [], changesAllowed: true, project: 'default', revision: 'models', restartRequired: false, pendingRemovals: [] })
+      throw new Error(`Unexpected request: ${path}`)
+    } })
+  connection.onMountsChanged = (listener) => { changed = () => { connection.invalidateMountSettings(); listener() }; return () => {} }
+  const root = document.createElement('div'); document.body.append(root)
+  disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
+  const count = (id: string) => root.querySelector(`[data-mount-id="${id}"] .storage-place-files`)
+  const size = (id: string) => root.querySelector(`[data-mount-id="${id}"] .dinkster-row-trailing`)
+  await vi.waitFor(() => expect(count('input')?.textContent).toBe('11 files'))
+  expect(count('archive')?.textContent).toBe('11 files')
+  expect(size('input')?.textContent).toBe('76.8 KB')
+  expect(size('archive')?.textContent).toBe('76.8 KB')
+  files = 3; bytes = 2048; changed()
+  await vi.waitFor(() => expect(count('input')?.textContent).toBe('3 files'))
+  expect(count('archive')?.textContent).toBe('3 files')
+  expect(size('input')?.textContent).toBe('2 KB')
+  expect(size('archive')?.textContent).toBe('2 KB')
+  available = false; changed()
+  await vi.waitFor(() => expect(count('input')).toBeNull())
+  expect(count('archive')).toBeNull()
+  expect(size('input')?.textContent ?? '').toBe('')
+  expect(size('archive')?.textContent ?? '').toBe('')
+})
+
 it('offers disk cleanup only for available made folders, guards use and access, and keeps partial failures listed', async () => {
   let folders = ['user-folder', 'archive', 'missing', 'private', 'shared', 'read-only', 'output'].map((id) => ({
     id, path: `/storage/${id}/input`, name: id === 'output' ? id : 'input', writable: id !== 'read-only', createdByProject: ['user-folder', 'archive'].includes(id) ? null : 'project-uuid',
@@ -125,7 +163,7 @@ it('shows free room only beside the folder downloads land in and never invents u
       } : { mounts: [], mountChangesAllowed: true }
       return new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
     } })
-  connection.onMountsChanged = (listener) => { changed = listener; return () => {} }
+  connection.onMountsChanged = (listener) => { changed = () => { connection.invalidateMountSettings(); listener() }; return () => {} }
   const root = document.createElement('div'); document.body.append(root)
   disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
   const row = (id: string) => root.querySelector(`[data-model-location="${id}"]`)!
@@ -151,10 +189,10 @@ it('shows free room only beside the folder downloads land in and never invents u
 })
 
 it('lists a model folder and a mount on the same folder as one place, biggest first, with stored names read as words', async () => {
-  const size = (bytes: number, folder: string) => ({ status: 'available' as const, bytes, folder })
+  const size = (bytes: number, folder: string, files = 0) => ({ status: 'available' as const, bytes, folder, files })
   const mounts: (MountDescriptor & { path: string })[] = [
     { id: 'imports', path: '/library/imports', mode: 'readwrite', state: 'ready', entryCount: 0, folderSize: size(0, 'imports') },
-    { id: 'models', path: '/home/name/Models/', mode: 'readwrite', state: 'ready', entryCount: 1949, folderSize: size(6 * 1024 ** 4, 'models') },
+    { id: 'models', path: '/home/name/Models/', mode: 'readwrite', state: 'ready', entryCount: 1949, folderSize: size(6 * 1024 ** 4, 'models', 1949) },
     { id: 'output', path: '/library/output', mode: 'readwrite', state: 'ready', entryCount: 2, folderSize: size(14 * 1024 ** 2, 'output') },
     { id: 'models-lora', path: '/home/name/Models/loras', mode: 'readwrite', state: 'ready', source: 'shared-models', kind: 'model/lora', entryCount: 161, folderSize: size(1024 ** 3, 'loras') },
     { id: 'downloads-vae', path: '/mnt/Models/vae', mode: 'readwrite', state: 'ready', source: 'shared-models', kind: 'model/vae', entryCount: 1, folderSize: size(5 * 1024 ** 2, 'vae') },
@@ -345,8 +383,8 @@ it('assigns uppercase children with unique valid ids and refuses stale undo with
     fetchFn: async (url, init) => {
       const path = new URL(url).pathname
       if (path === '/api/mounts' || path === '/api/mounts/locations') return json({ mounts: [
-        { id: 'models-seedvr2-portraits', path: '/models/SEEDVR2', mode: 'read', state: 'ready', source: 'shared-models', kind: 'model/portraits', entryCount: 7 },
-        ...state.settings.locations.filter((row) => row.kind).map((row) => ({ id: `${row.id}-lora`, path: row.path, mode: 'read', state: 'ready', source: 'shared-models', kind: row.kind, entryCount: 7 })),
+        { id: 'models-seedvr2-portraits', path: '/models/SEEDVR2', mode: 'read', state: 'ready', source: 'shared-models', kind: 'model/portraits', entryCount: 7, folderSize: { status: 'available', files: 7, bytes: 7, folder: 'seedvr2' } },
+        ...state.settings.locations.filter((row) => row.kind).map((row) => ({ id: `${row.id}-lora`, path: row.path, mode: 'read', state: 'ready', source: 'shared-models', kind: row.kind, entryCount: 7, folderSize: { status: 'available', files: 7, bytes: 7, folder: row.path === '/models/SEEDVR2' ? 'seedvr2' : row.id } })),
       ], mountChangesAllowed: true })
       if (path === '/api/models/settings' && init?.method === 'PUT') {
         const body = JSON.parse(init.body as string) as { settings: ModelSettingsState['settings']; revision: string }
@@ -723,7 +761,7 @@ it('shows live file and byte reading progress for mounts and grouped model folde
   changed()
   await vi.waitFor(() => expect(root.textContent).not.toContain('Waiting for the run'))
   expect(root.querySelector('[data-model-location="models"]')?.textContent).toContain('Reading, 5 of 20')
-  mounts = mounts.map(({ scanProgress: _, ...mount }) => ({ ...mount, state: 'ready', entryCount: 12 }))
+  mounts = mounts.map(({ scanProgress: _, ...mount }) => ({ ...mount, state: 'ready', entryCount: 12, folderSize: { status: 'available', files: 12, bytes: 12, folder: mount.id } }))
   changed()
   await vi.waitFor(() => expect(root.querySelectorAll('[role="progressbar"]')).toHaveLength(0))
   expect(root.textContent).not.toContain('Reading,')
@@ -805,7 +843,7 @@ it('groups model grants under one folder and switches project membership without
   expect(root.textContent).not.toContain('GB')
   const renders = root.querySelector('[data-mount-id="renders"]')!
   const navigate = renders.querySelector<HTMLButtonElement>('button:not([aria-haspopup])')!
-  expect(navigate.textContent).toContain('11 files')
+  expect(navigate.querySelector('.storage-place-files')).toBeNull()
   expect(navigate.hasAttribute('aria-expanded')).toBe(false)
   navigate.click()
   expect(assetsOpened).toEqual(['renders'])
@@ -839,6 +877,7 @@ it('shows current model sizes without comparing unknown counts as bytes and keep
   const app = new AppState()
   const backend = app.addBackend('http://studio.test:8188', 'Studio', false, 'dinkster', false)!
   if (backend.protocol !== 'dinkster') throw new Error('Native backend missing')
+  vi.spyOn(backend.connection, 'folderRemovals').mockResolvedValue({ folders: [], revision: 0 })
   const mounts: MountDescriptor[] = [
     { id: 'lora-a', mode: 'read', state: 'ready', kind: 'model/lora', entryCount: 2 },
     { id: 'lora-b', mode: 'read', state: 'ready', kind: 'model/lora', entryCount: 5 },
@@ -932,7 +971,7 @@ it('shows current model sizes without comparing unknown counts as bytes and keep
   changed()
   await vi.waitFor(() => expect(values()).toEqual(['4', '4', '3', '15']))
   expect(total()).toBe('')
-  expect(root.querySelector('[data-model-location="models"] .storage-place-files')?.textContent).toBe('26 files')
+  expect(root.querySelector('[data-model-location="models"] .storage-place-files')).toBeNull()
   expect(widths()).toHaveLength(4)
 
   mounts.splice(0, mounts.length,

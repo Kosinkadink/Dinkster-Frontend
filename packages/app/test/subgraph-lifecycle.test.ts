@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { asConnectionId, checkDocument, compile, diag, DocumentStore, elaborateInterface, elabInputsOf, loadDocument, occurrenceDynamicView, parseDinksterSchema, planClipboardPaste, serializeSelection, documentResolver, documentNodeResolver, runPress, coreCommandRegistry, createLocalSession, type ActionHost, type CommandOutcome, type Diagnostic, type Json, type NodeSchema, type WorkflowDocument, boundaryOf, boundaryItems } from '@dinkster/core'
-import { buildScene, defaultTokens, type WidgetMeasure } from '@dinkster/canvas'
+import { asConnectionId, checkDocument, compile, diag, DocumentStore, elaborateInterface, elabInputsOf, loadDocument, messagePlainText, occurrenceDynamicView, parseDinksterSchema, planClipboardPaste, serializeSelection, documentResolver, documentNodeResolver, runPress, coreCommandRegistry, createLocalSession, type ActionHost, type CommandOutcome, type Diagnostic, type Json, type NodeSchema, type WorkflowDocument, boundaryOf, boundaryItems } from '@dinkster/core'
+import { buildScene, defaultTokens, outputRowKey, type WidgetMeasure } from '@dinkster/canvas'
 import { extractSubgraphInvocationThroughBridge, flattenSubgraphThroughBridge } from '../src/CanvasHost.js'
 import { buildParamRows } from '../src/app-view-rows.js'
 import { activateProblem } from '../src/ProblemsPanel.js'
+import { compilerProblemMessage, deriveProblemProjection, groupNodeProblems } from '../src/problem-display.js'
+import { deriveSceneOverlays } from '../src/scene-overlays.js'
+import '../src/locale.js'
 import { commitExtract, extractInvocation, flattenInvocation, hasExtractSelection, isFlattenSelection, repeatRoomInvocation } from '../src/subgraph-lifecycle.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 import { boundarySample, resolveBoundarySample } from '../../core/test/fixtures/boundary-sample.js'
@@ -1603,7 +1606,10 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
     expect(store.redo()).toBe(true)
     expect(store.doc).toEqual(privateDoc)
     const reopened = loadDocument(JSON.parse(JSON.stringify(privateDoc))).document!
-    expect(reopened).toEqual(privateDoc)
+    const { portrait, ...remainingViews } = privateDoc.view.graphs
+    expect(reopened).toEqual(depth === 1
+      ? { ...privateDoc, view: { ...privateDoc.view, graphs: remainingViews } }
+      : privateDoc)
     expect(formulaRun(reopened)).toEqual(privateRun)
 
     for (const [mode, total, fanout, primaryTotal] of [
@@ -2260,5 +2266,300 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
     expect(session.redo()).toBe(true)
     expect(session.doc).toEqual(selected)
     expect(runOf(loadDocument(JSON.parse(JSON.stringify(session.doc))).document!)).toEqual(selectedRun)
+  })
+
+  it('keeps forwarded group member pins, wires, warnings, and nonblocking compile when the inner node is deleted', () => {
+    const widgetMeasure: WidgetMeasure = () => ({ viewId: 'core.line', rows: 1 })
+    const sceneOf = (
+      doc: WorkflowDocument,
+      resolve: (type: string) => NodeSchema | undefined,
+      graphId: string,
+      instancePath?: readonly string[],
+    ) => buildScene({
+      document: doc,
+      graphId: graphId as never,
+      ...(instancePath === undefined ? {} : { instancePath: instancePath as never }),
+      resolve: documentResolver(doc, resolve),
+      tokens: defaultTokens,
+      measure: (text) => text.length * 7,
+      widgetMeasure,
+    })
+
+    // 1. Forwarded output group (boundarySample depth 1): outputs.o0 -> sink.number.
+    const sample1Store = new DocumentStore(boundarySample(1), coreCommandRegistry())
+    expect(sample1Store.dispatch({
+      command: 'link.connect',
+      params: { graphId: 'root', from: { node: 'first', port: 'outputs.o0' }, to: { node: 'sink', port: 'number' } },
+    }).ok).toBe(true)
+    const sample1OffBefore = sample1Store.doc
+    const outputLinkId = Object.keys(sample1OffBefore.graphs.root!.links)[0]!
+    // With Keep unused pins off (default), deleting the inner node prunes the construct item and its outside wire, and one Undo restores both.
+    expect(sample1Store.dispatch({ command: 'node.remove', params: { graphId: 'detail', nodeIds: ['sample'] } }).ok).toBe(true)
+    expect(sample1Store.doc.graphs.root!.links[outputLinkId]).toBeUndefined()
+    expect(boundaryItems(sample1Store.doc.graphs.detail!.boundary, 'outputs').some((i) => i.id === 'outputs')).toBe(false)
+    expect(sample1Store.undo()).toBe(true)
+    expect(sample1Store.doc).toEqual(sample1OffBefore)
+
+    // With Keep unused pins on, deleting the inner node keeps the wired member pin and wire as a warning.
+    expect(sample1Store.dispatch({ command: 'boundary.setKeepUnusedPins', params: { graphId: 'detail', keep: true } }).ok).toBe(true)
+    const sample1Before = sample1Store.doc
+    const compiledBefore1 = compile({
+      document: sample1Before, revision: 1, resolve: resolveBoundarySample,
+      scope: { kind: 'full' }, connection: asConnectionId('c0'), schemaHash: 'boundary-sample',
+    })
+    expect(compiledBefore1.ok).toBe(true)
+    if (!compiledBefore1.ok) throw new Error('unreachable')
+    expect(Array.isArray(compiledBefore1.artifact.prompt['sink']!.inputs['number'])).toBe(true)
+    const removed1 = sample1Store.dispatch({ command: 'node.remove', params: { graphId: 'detail', nodeIds: ['sample'] } })
+    expect(removed1.ok).toBe(true)
+
+    const rootScene1 = sceneOf(sample1Store.doc, resolveBoundarySample, 'root')
+    expect(rootScene1.diagnostics.filter((d) => d.code === 'solve.portMissing')).toEqual([])
+    const first1 = rootScene1.nodes.find((n) => n.id === 'first')!
+    const keptOutputPin = first1.layout.pins.find((p) => p.direction === 'out' && p.portId === 'outputs.o0')
+    expect(keptOutputPin?.label).toBe('o 1')
+    expect(keptOutputPin?.kept).toBeTruthy()
+    const outputLink1 = rootScene1.links.find((l) => l.id === outputLinkId)
+    expect(outputLink1).toBeDefined()
+    expect(outputLink1?.dimmed).toBe(true)
+    const rootGroups1 = groupNodeProblems(rootScene1.diagnostics, sample1Store.doc, 'root', [])
+    expect(rootGroups1).toHaveLength(1)
+    expect(rootGroups1[0]?.nodeId).toBe('first')
+    expect(rootGroups1[0]?.places).toBeUndefined()
+    // Unwired peer occurrence falls back to the single unavailable row without
+    // inventing members or collapsing onto the pin-only input row above it.
+    const second1 = rootScene1.nodes.find((n) => n.id === 'second')!
+    const secondCountPin = second1.layout.pins.find((p) => p.direction === 'in' && p.portId === 'count')
+    const secondOutputsPin = second1.layout.pins.find((p) => p.direction === 'out' && p.portId === 'outputs')
+    expect(secondOutputsPin).toBeDefined()
+    expect(secondCountPin).toBeDefined()
+    expect(secondOutputsPin!.y).toBeGreaterThan(secondCountPin!.y)
+    expect(second1.layout.pins.some((p) => p.portId.startsWith('outputs.'))).toBe(false)
+    const rootProjection1 = deriveProblemProjection({
+      document: sample1Store.doc, graphId: 'root', instancePath: [], diagnostics: rootScene1.diagnostics,
+    })
+    const rootOverlays1 = deriveSceneOverlays({
+      scene: rootScene1, exec: undefined, def: sample1Store.doc.graphs.root, instancePath: [], frozen: false,
+      exactProducer: undefined, resolveSchema: resolveBoundarySample, previewRendererFor: () => undefined,
+      loader: { sourceFor: () => undefined, peekSource: () => undefined, resolve: () => undefined },
+      values: undefined, nodeProblems: rootProjection1.nodes, rowProblems: rootProjection1.rows,
+      doc: sample1Store.doc, graphId: 'root',
+    })
+    expect(rootOverlays1.rowProblems['first']).toEqual({ [outputRowKey('outputs.o0')]: 'warning' })
+    expect(rootOverlays1.rowProblems['second']).toBeUndefined()
+
+    // Open-in-place frame and entered view keep the wire and emit no occurrence.topology.routeMissing.
+    const opened1: WorkflowDocument = {
+      ...sample1Store.doc,
+      view: {
+        ...sample1Store.doc.view,
+        graphs: {
+          ...sample1Store.doc.view.graphs,
+          root: {
+            ...sample1Store.doc.view.graphs.root,
+            nodes: {
+              ...sample1Store.doc.view.graphs.root?.nodes,
+              first: { ...sample1Store.doc.view.graphs.root?.nodes?.first, frame: { open: true } },
+            },
+          },
+        },
+      },
+    }
+    const openScene1 = sceneOf(opened1, resolveBoundarySample, 'root')
+    expect(openScene1.links.some((l) => l.id === outputLinkId)).toBe(true)
+    expect(openScene1.diagnostics.filter((d) => d.code === 'occurrence.topology.routeMissing')).toEqual([])
+    const enteredScene1 = sceneOf(sample1Store.doc, resolveBoundarySample, 'detail', ['first'])
+    expect(enteredScene1.diagnostics.filter((d) => d.code === 'occurrence.topology.routeMissing')).toEqual([])
+
+    const compiled1 = compile({
+      document: sample1Store.doc, revision: 1, resolve: resolveBoundarySample,
+      scope: { kind: 'full' }, connection: asConnectionId('c0'), schemaHash: 'boundary-sample',
+    })
+    expect(compiled1.ok, JSON.stringify(!compiled1.ok && compiled1.diagnostics)).toBe(true)
+    if (!compiled1.ok) throw new Error('unreachable')
+    expect(compiled1.artifact.diagnostics.filter((d) => d.code === 'occurrence.topology.routeMissing')).toEqual([])
+    expect(compiled1.artifact.prompt['sink']!.inputs['number']).toBeUndefined()
+
+    const firstSchema1 = documentNodeResolver(sample1Store.doc, resolveBoundarySample)('root' as never, sample1Store.doc.graphs.root!.nodes.first!, [])!
+    const firstElab1 = elaborateInterface(firstSchema1, sample1Store.doc.graphs.root!.nodes.first!,
+      { isInputConnected: () => false, isOutputConnected: (p) => p === 'outputs.o0', inputPorts: () => [], outputPorts: () => ['outputs.o0'] },
+      { nodeId: 'first' as never })
+    const outputWarn = firstElab1.diagnostics.find((d) => d.code === 'boundary.danglingNode' && d.refs?.some((r) => r.portId === 'outputs.o0'))
+    expect(outputWarn?.severity).toBe('warning')
+    const outputMsg = messagePlainText(compilerProblemMessage({
+      ...outputWarn!,
+      origin: 'compile',
+      refs: [{ graphId: 'root', nodeId: 'first', portId: 'outputs.o0', direction: 'output' }],
+    }, sample1Store.doc, undefined)!)
+    expect(outputMsg).toMatch(/the node it was connected to inside is gone\./i)
+    expect(outputMsg).not.toContain('outputs.o0')
+    expect(outputMsg).not.toContain('boundary.danglingNode')
+
+    expect(sample1Store.undo()).toBe(true)
+    expect(sample1Store.doc).toEqual(sample1Before)
+
+    // 2. Forwarded growing input group (CreateList with 3-wire and 4-wire uses).
+    const schemas = new Map<string, NodeSchema>([
+      ['Src', {
+        type: 'Src', displayName: 'Src', category: 'test', source: 'v3', isOutputNode: false,
+        body: [{ kind: 'output', id: 'v', displayName: 'Value', type: { kind: 'concrete', name: 'INT' } }],
+      }],
+      ['CreateList', {
+        type: 'CreateList', displayName: 'Create List', category: 'test', source: 'v3', isOutputNode: false,
+        body: [
+          {
+            kind: 'group', id: 'inputs', displayName: 'Inputs',
+            keys: { kind: 'numbered', prefix: 'input', start: 1, pad: 0 },
+            grows: 'link',
+            minMembers: 1,
+            maxMembers: 16,
+            value: { kind: 'input', id: 'input', type: { kind: 'concrete', name: 'INT' }, optional: true },
+          },
+          { kind: 'output', id: 'list', displayName: 'List', type: { kind: 'concrete', name: 'INT' } },
+        ],
+      }],
+    ])
+    const resolveList = (type: string) => schemas.get(type)
+    const listDoc: WorkflowDocument = {
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'list-test' as never, root: 'root' as never,
+      graphs: {
+        root: {
+          id: 'root' as never, name: 'Root', nextOrdinal: 20, nets: {}, reroutes: {},
+          nodes: {
+            s1: { id: 's1' as never, type: 'Src', values: {} },
+            s2: { id: 's2' as never, type: 'Src', values: {} },
+            s3: { id: 's3' as never, type: 'Src', values: {} },
+            s4: { id: 's4' as never, type: 'Src', values: {} },
+            u1: { id: 'u1' as never, type: '#sub', values: {}, dynamic: { inputs: { members: ['input1', 'input2', 'input3'] } } },
+            u2: { id: 'u2' as never, type: '#sub', values: {}, dynamic: { inputs: { members: ['input1', 'input2', 'input3', 'input4'] } } },
+          },
+          links: {
+            l1: { id: 'l1' as never, from: { node: 's1' as never, port: 'v' as never }, to: { node: 'u1' as never, port: 'inputs.input1' as never } },
+            l2: { id: 'l2' as never, from: { node: 's2' as never, port: 'v' as never }, to: { node: 'u1' as never, port: 'inputs.input2' as never } },
+            l3: { id: 'l3' as never, from: { node: 's3' as never, port: 'v' as never }, to: { node: 'u1' as never, port: 'inputs.input3' as never } },
+            l4: { id: 'l4' as never, from: { node: 's1' as never, port: 'v' as never }, to: { node: 'u2' as never, port: 'inputs.input1' as never } },
+            l5: { id: 'l5' as never, from: { node: 's2' as never, port: 'v' as never }, to: { node: 'u2' as never, port: 'inputs.input2' as never } },
+            l6: { id: 'l6' as never, from: { node: 's3' as never, port: 'v' as never }, to: { node: 'u2' as never, port: 'inputs.input3' as never } },
+            l7: { id: 'l7' as never, from: { node: 's4' as never, port: 'v' as never }, to: { node: 'u2' as never, port: 'inputs.input4' as never } },
+          },
+        },
+        sub: {
+          id: 'sub' as never, name: 'Sub', nextOrdinal: 5, nets: {}, reroutes: {}, links: {},
+          nodes: { cl: { id: 'cl' as never, type: 'CreateList', values: {} } },
+          boundary: {
+            body: [
+              { kind: 'input', id: 'inputs', displayName: 'Inputs', binds: { kind: 'construct', node: 'cl' as never, port: 'inputs' as never } },
+              { kind: 'output', id: 'list', displayName: 'List', binds: { kind: 'port', node: 'cl' as never, port: 'list' as never } },
+            ],
+          },
+        },
+      },
+      view: { graphs: {} },
+    }
+    const listStore = new DocumentStore(listDoc, coreCommandRegistry())
+    expect(listStore.dispatch({ command: 'boundary.setKeepUnusedPins', params: { graphId: 'sub', keep: true } }).ok).toBe(true)
+    const listDocBefore = listStore.doc
+    expect(listStore.dispatch({ command: 'node.remove', params: { graphId: 'sub', nodeIds: ['cl'] } }).ok).toBe(true)
+
+    const listScene = sceneOf(listStore.doc, resolveList, 'root')
+    expect(listScene.diagnostics.filter((d) => d.code === 'solve.portMissing')).toEqual([])
+    const u1 = listScene.nodes.find((n) => n.id === 'u1')!
+    const u2 = listScene.nodes.find((n) => n.id === 'u2')!
+    expect(u1.layout.pins.filter((p) => p.direction === 'in').map((p) => [p.portId, p.label, Boolean(p.kept)])).toEqual([
+      ['inputs.input1', 'input 1', true],
+      ['inputs.input2', 'input 2', true],
+      ['inputs.input3', 'input 3', true],
+    ])
+    expect(u2.layout.pins.filter((p) => p.direction === 'in').map((p) => [p.portId, p.label, Boolean(p.kept)])).toEqual([
+      ['inputs.input1', 'input 1', true],
+      ['inputs.input2', 'input 2', true],
+      ['inputs.input3', 'input 3', true],
+      ['inputs.input4', 'input 4', true],
+    ])
+    expect(listScene.links.map((l) => l.id).sort()).toEqual(['l1', 'l2', 'l3', 'l4', 'l5', 'l6', 'l7'])
+    expect(listScene.links.every((l) => l.dimmed === true)).toBe(true)
+    const listGroups = groupNodeProblems(listScene.diagnostics, listStore.doc, 'root', [])
+    expect(listGroups).toHaveLength(1)
+    expect(listGroups[0]?.places).toBe(2)
+    const listProjection = deriveProblemProjection({
+      document: listStore.doc, graphId: 'root', instancePath: [], diagnostics: listScene.diagnostics,
+    })
+    expect(listProjection.rows['u1']).toEqual({ 'inputs.input1': 'warning', 'inputs.input2': 'warning', 'inputs.input3': 'warning' })
+    expect(listProjection.rows['u2']).toEqual({
+      'inputs.input1': 'warning', 'inputs.input2': 'warning', 'inputs.input3': 'warning', 'inputs.input4': 'warning',
+    })
+    const listOverlays = deriveSceneOverlays({
+      scene: listScene, exec: undefined, def: listStore.doc.graphs.root, instancePath: [], frozen: false,
+      exactProducer: undefined, resolveSchema: resolveList, previewRendererFor: () => undefined,
+      loader: { sourceFor: () => undefined, peekSource: () => undefined, resolve: () => undefined },
+      values: undefined, nodeProblems: listProjection.nodes, rowProblems: listProjection.rows,
+      doc: listStore.doc, graphId: 'root',
+    })
+    expect(listOverlays.rowProblems['u1']).toEqual({ 'inputs.input1': 'warning', 'inputs.input2': 'warning', 'inputs.input3': 'warning' })
+    expect(listOverlays.rowProblems['u2']).toEqual({
+      'inputs.input1': 'warning', 'inputs.input2': 'warning', 'inputs.input3': 'warning', 'inputs.input4': 'warning',
+    })
+
+    const listOpen: WorkflowDocument = {
+      ...listStore.doc,
+      view: { graphs: { root: { nodes: { u1: { frame: { open: true } } } } } },
+    }
+    expect(sceneOf(listOpen, resolveList, 'root').diagnostics.filter((d) => d.code === 'occurrence.topology.routeMissing')).toEqual([])
+    expect(sceneOf(listStore.doc, resolveList, 'sub', ['u1']).diagnostics.filter((d) => d.code === 'occurrence.topology.routeMissing')).toEqual([])
+
+    const listCompiled = compile({
+      document: listStore.doc, revision: 1, resolve: resolveList,
+      scope: { kind: 'full' }, connection: asConnectionId('c0'), schemaHash: 'list-test',
+    })
+    expect(listCompiled.ok, JSON.stringify(!listCompiled.ok && listCompiled.diagnostics)).toBe(true)
+    if (!listCompiled.ok) throw new Error('unreachable')
+    expect(listCompiled.artifact.diagnostics.filter((d) => d.code === 'occurrence.topology.routeMissing')).toEqual([])
+
+    const u1Msg = messagePlainText(compilerProblemMessage(
+      diag('warning', 'compile', 'boundary.danglingNode', 'missing node', {
+        refs: [{ graphId: 'root', nodeId: 'u1', portId: 'inputs.input1', direction: 'input' }],
+      }),
+      listStore.doc,
+      undefined,
+    )!)
+    expect(u1Msg).toMatch(/the node it was connected to inside is gone\./i)
+    expect(u1Msg).not.toContain('inputs.input1')
+
+    expect(listStore.undo()).toBe(true)
+    expect(listStore.doc).toEqual(listDocBefore)
+
+    // 3. Nested 2-level forwarding (outputs.o0 + mixed construct layers.layer0.image).
+    const sample2Store = new DocumentStore(boundarySample(2), coreCommandRegistry())
+    expect(sample2Store.dispatch({ command: 'boundary.setKeepUnusedPins', params: { graphId: 'detail', keep: true } }).ok).toBe(true)
+    expect(sample2Store.dispatch({ command: 'boundary.setKeepUnusedPins', params: { graphId: 'portrait', keep: true } }).ok).toBe(true)
+    expect(sample2Store.dispatch({
+      command: 'link.connect',
+      params: { graphId: 'root', from: { node: 'first', port: 'outputs.o0' }, to: { node: 'sink', port: 'number' } },
+    }).ok).toBe(true)
+    expect(sample2Store.dispatch({
+      command: 'link.connect',
+      params: { graphId: 'root', from: { node: 'imageA', port: 'image' }, to: { node: 'first', port: 'layers.layer0.image' } },
+    }).ok).toBe(true)
+    expect(sample2Store.dispatch({ command: 'node.remove', params: { graphId: 'detail', nodeIds: ['sample'] } }).ok).toBe(true)
+    const rootScene2 = sceneOf(sample2Store.doc, resolveBoundarySample, 'root')
+    expect(rootScene2.diagnostics.filter((d) => d.code === 'solve.portMissing')).toEqual([])
+    expect(rootScene2.links.some((l) => l.from.kind === 'port' && l.from.port === 'outputs.o0' && l.dimmed === true)).toBe(true)
+    expect(rootScene2.links.some((l) => l.to.kind === 'port' && l.to.port === 'layers.layer0.image' && l.dimmed === true)).toBe(true)
+    const enteredFirst2 = sceneOf(sample2Store.doc, resolveBoundarySample, 'portrait', ['first'])
+    const enteredSecond2 = sceneOf(sample2Store.doc, resolveBoundarySample, 'portrait', ['second'])
+    expect(deriveProblemProjection({
+      document: sample2Store.doc, graphId: 'portrait', instancePath: ['first'], diagnostics: enteredFirst2.diagnostics,
+    }).nodes['detail']).toHaveLength(1)
+    expect(deriveProblemProjection({
+      document: sample2Store.doc, graphId: 'portrait', instancePath: ['second'], diagnostics: enteredSecond2.diagnostics,
+    }).nodes['detail']).toBeUndefined()
+    expect(groupNodeProblems([...rootScene2.diagnostics, ...enteredFirst2.diagnostics], sample2Store.doc, 'root', [])).toHaveLength(1)
+    const compiled2 = compile({
+      document: sample2Store.doc, revision: 1, resolve: resolveBoundarySample,
+      scope: { kind: 'full' }, connection: asConnectionId('c0'), schemaHash: 'boundary-sample-2',
+    })
+    expect(compiled2.ok, JSON.stringify(!compiled2.ok && compiled2.diagnostics)).toBe(true)
+    if (!compiled2.ok) throw new Error('unreachable')
+    expect(compiled2.artifact.diagnostics.filter((d) => d.code === 'occurrence.topology.routeMissing')).toEqual([])
   })
 })

@@ -1,5 +1,5 @@
-import { asNodeId, asPortId, companionSourceOf, defaultValuesOf, isAssetRefValue, parseTypedLiteralWire, type ElaborateOptions, type GraphDef, type Json, type NodeSchema } from '@dinkster/core'
-import { applyMediaEdits, mediaBeforeRun, registerMediaPassThrough, type FramePick, type MediaEdit, type MediaEditorParts } from './media-before-run.js'
+import { asNodeId, asPortId, buildGraphConnectivity, companionSourceOf, defaultValuesOf, elaborateInterface, elabInputsOf, elabOutputsOf, isAssetRefValue, parseTypedLiteralWire, valueKeyOf, type ElaborateOptions, type ElaboratedEditor, type FileFactName, type GraphDef, type Json, type NodeSchema } from '@dinkster/core'
+import { applyMediaEdits, mediaBeforeRun, mediaPassThroughOf, registerMediaPassThrough, type FramePick, type MediaEdit, type MediaEditorParts } from './media-before-run.js'
 
 /** Picture, mask and spatial latent facts from held envelopes, without opening payloads. */
 export function pictureDescriptorFacts(descriptor: unknown): ReturnType<NonNullable<ElaborateOptions['inputFacts']>> {
@@ -32,29 +32,92 @@ export function pictureDescriptorFacts(descriptor: unknown): ReturnType<NonNulla
 
 /** Read the file's held facts after the edits on its path, without decoding pictures. */
 export function videoInputFacts(graph: GraphDef, resolve: (type: string) => NodeSchema | undefined,
-  read: NonNullable<ElaborateOptions['fileFacts']>, nodeId: string, inputId: string): ReturnType<typeof read> {
-  const source = companionSourceOf(graph, { node: asNodeId(nodeId), tap: asPortId(inputId) }, undefined, (id, input) => {
+  read: NonNullable<ElaborateOptions['fileFacts']>, nodeId: string, inputId: string,
+  visiting = new Set<string>()): ReturnType<NonNullable<ElaborateOptions['inputFacts']>> {
+  const key = `${nodeId}:${inputId}`
+  if (visiting.has(key) || visiting.size >= 64) return undefined
+  const next = new Set(visiting).add(key)
+  const defaults = (id: string, input: string): Json | undefined => {
     const node = graph.nodes[id], schema = node && resolve(node.type)
     return schema ? defaultValuesOf(schema)[input] as Json | undefined : undefined
-  }, resolve)
+  }
+  const source = companionSourceOf(graph, { node: asNodeId(nodeId), tap: asPortId(inputId) }, undefined, defaults, resolve)
   const value = source?.kind === 'literal' ? parseTypedLiteralWire(source.value)?.value ?? source.value : undefined
   if (isAssetRefValue(value)) return read(value.digest)
   const chosen = mediaBeforeRun(graph, resolve, { nodeId, inputId })
-  if (!chosen) return undefined
-  const facts = read(chosen.asset.digest)
-  if (!facts?.width || !facts.height) return undefined
-  const edited = applyMediaEdits({ ...facts, width: facts.width, height: facts.height,
-    ...(facts.frames === undefined ? {} : { frameCount: facts.frames }) }, chosen.edits)
-  if (typeof edited === 'string') return undefined
-  const frames = edited.frames?.length ?? facts.frames
-  return { width: edited.width, height: edited.height,
-    ...(frames === undefined ? {} : { frames }),
-    ...(edited.fps === undefined ? {} : { fps: edited.fps }),
-    ...(frames !== undefined && edited.fps ? { duration: frames / edited.fps } : {}) }
+  const editFacts = (facts: ReturnType<typeof read>, edits: readonly MediaEdit[]): ReturnType<typeof read> => {
+    if (!facts?.width || !facts.height) return undefined
+    const edited = applyMediaEdits({ ...facts, width: facts.width, height: facts.height,
+      ...(facts.frames === undefined ? {} : { frameCount: facts.frames }) }, edits)
+    if (typeof edited === 'string') return undefined
+    const frames = edited.frames?.length ?? facts.frames
+    return { width: edited.width, height: edited.height,
+      ...(frames === undefined ? {} : { frames }),
+      ...(edited.fps === undefined ? {} : { fps: edited.fps }),
+      ...(frames !== undefined && edited.fps ? { duration: frames / edited.fps } : {}) }
+  }
+  if (chosen) return editFacts(read(chosen.asset.digest), chosen.edits)
+  if (source?.kind !== 'producer') return undefined
+  const producer = graph.nodes[source.node], schema = producer && resolve(producer.type)
+  if (!producer || !schema) return undefined
+  const inputFacts = (path: string) => videoInputFacts(graph, resolve, read, producer.id, path, next)
+  const incomingValue = (path: string): Json | undefined => {
+    const found = companionSourceOf(graph, { node: asNodeId(producer.id), tap: asPortId(path) }, undefined, defaults, resolve)
+    return found?.kind === 'literal' ? (parseTypedLiteralWire(found.value)?.value ?? found.value) as Json : undefined
+  }
+  const connectivity = buildGraphConnectivity(graph)(producer.id)
+  const elab = elaborateInterface(schema, producer, connectivity, { inputFacts, incomingValue, fileFacts: read })
+  const output = elabOutputsOf(elab).find(item => item.address.port === source.output && item.kept === undefined && item.wireable !== false)
+  if (output?.mediaFacts) return output.mediaFacts
+  const editor = elab.items.find((item): item is ElaboratedEditor =>
+    item.kind === 'editor' && item.inactiveOption !== true && mediaPassThroughOf(item.widget.widgetType) !== undefined)
+  const through = editor && mediaPassThroughOf(editor.widget.widgetType)
+  if (editor && through) {
+    const from = editor.parts.reads[through.source]
+    const facts = from === undefined ? undefined : inputFacts(from)
+    const pendingControls = new Set<string>()
+    const parts: MediaEditorParts = {
+      field: part => {
+        const path = editor.parts.writes[part] ?? editor.parts.reads[part]
+        if (path === undefined) return undefined
+        if (connectivity.isInputConnected(path)) {
+          const value = incomingValue(path)
+          if (value === undefined) pendingControls.add(part)
+          return value
+        }
+        const row = elabInputsOf(elab).find(item => valueKeyOf(item) === path)
+        return producer.values[path] ?? incomingValue(path)
+          ?? (row?.automatic?.state === 'worked-out' ? row.automatic.value : defaults(producer.id, path))
+      },
+      choice: id => producer.dynamic?.[id]?.selected,
+      params: editor.widget.options,
+    }
+    const edit = through.edit(parts)
+    if (facts && edit !== undefined) {
+      if (edit === null) return facts
+      if (!facts.pending?.length) return editFacts(facts, [edit])
+    }
+    if (facts && Object.values(facts).some(value => typeof value === 'number' && !Number.isFinite(value))) return undefined
+    if (facts && !facts.pending?.length && through.edit === videoFramesEdit && pendingControls.size > 0 &&
+        [...pendingControls].every(part => part === 'width' || part === 'height')) {
+      // Resize does not affect the selected frames or their rate.
+      const temporalEdit = through.edit({ ...parts, field: part => pendingControls.has(part) ? 0 : parts.field(part) })
+      const temporalFacts = temporalEdit ? editFacts(facts, [temporalEdit]) : undefined
+      if (temporalFacts) {
+        const { width: _width, height: _height, ...known } = temporalFacts
+        return { ...known, pending: ['width', 'height'] }
+      }
+    }
+    if (!facts?.pending?.length && !(facts && pendingControls.size > 0)) return undefined
+  }
+  if (!editor && output?.spec.represents) return inputFacts(output.spec.represents.input)
+  // Only produced media can supply these facts at runtime. File failures stay unavailable.
+  return output?.spec.type.kind === 'concrete' && ['VIDEO', 'IMAGE'].includes(output.spec.type.name)
+    ? { pending: ['width', 'height', 'frames', 'fps', 'duration'] as FileFactName[] } : undefined
 }
 
 /** The Window's automatic values use the source's rate, length and size. */
-export function videoFramesEdit({ field, choice }: MediaEditorParts): Extract<MediaEdit, { kind: 'frames' }> | undefined {
+export function videoFramesEdit({ field, choice, params }: MediaEditorParts): Extract<MediaEdit, { kind: 'frames' }> | undefined {
   const number = (part: string): number | undefined => {
     const value: Json | undefined = field(part)
     return typeof value === 'number' && Number.isFinite(value) ? value : undefined
@@ -77,7 +140,14 @@ export function videoFramesEdit({ field, choice }: MediaEditorParts): Extract<Me
       pick = { kind, count, seed }
     } else pick = { kind, count }
   } else return undefined
-  return { kind: 'frames', start, count, pick, fps, width, height }
+  const fitTo = choice('fit_to') ?? choice('frames.fit_to') ?? 'nothing'
+  if (fitTo === 'nothing') return { kind: 'frames', start, count, pick, fps, width, height }
+  const rules = params?.['fit_rules']
+  const rule = fitTo === 'custom' ? [number('fit_to.size_multiple'), number('fit_to.frame_step'), number('fit_to.frame_extra')]
+    : typeof rules === 'object' && rules !== null && !Array.isArray(rules) && typeof fitTo === 'string' ? (rules as Record<string, unknown>)[fitTo] : undefined
+  if (!Array.isArray(rule) || rule.length !== 3 || !rule.every((value): value is number => typeof value === 'number' && Number.isSafeInteger(value)) ||
+      rule[0]! < 1 || rule[1]! < 1 || rule[2]! < 0 || rule[2]! >= rule[1]!) return undefined
+  return { kind: 'frames', start, count, pick, fps, width, height, fit: rule as [number, number, number] }
 }
 
 registerMediaPassThrough('VIDEO_FRAMES', { source: 'video', edit: videoFramesEdit })

@@ -344,6 +344,30 @@ describe('positional tuple types', () => {
 })
 
 describe('concrete and union edges', () => {
+  it('keeps a generic list relay distinct from a list-accepting consumer element', () => {
+    const image: TypeExpr = { kind: 'concrete', name: 'IMAGE' }
+    const relay = schemaOf('Relay', [input('in', T('T')), output('out', T('T'))])
+    const whole = schemaOf('Whole', [{ ...input('in', T('T')), acceptsList: true as const }, output('out', T('T'))])
+    const anyList = schemaOf('AnyList', [input('in', { kind: 'list', element: { kind: 'wildcard' } })])
+    const localResolve: SchemaResolver = (type) => type === relay.type ? relay : type === whole.type ? whole
+      : type === anyList.type ? anyList : resolve(type)
+    for (const reverse of [false, true]) {
+      const links: Record<string, { from: [string, string]; to: [string, string] }> = {
+        incoming: { from: ['source', 'out'], to: ['relay', 'in'] },
+        outgoing: { from: ['relay', 'out'], to: ['sink', 'in'] },
+        listOnly: { from: ['relay', 'out'], to: ['listOnly', 'in'] },
+      }
+      const result = solveGraphTypes(defOf({
+        nodes: { source: { type: 'ListImageSrc' }, relay: { type: relay.type }, sink: { type: whole.type }, listOnly: { type: anyList.type } },
+        links: reverse ? Object.fromEntries(Object.entries(links).reverse()) : links,
+      }), localResolve)
+      expect(result.diagnostics).toEqual([])
+      expect(result.linkVerdicts.get('outgoing' as never)).toBe('ok')
+      expect(result.portTypeOf(asNodeId('relay'), 'output', 'out')).toEqual({ kind: 'list', element: image })
+      expect(result.portTypeOf(asNodeId('sink'), 'output', 'out')).toEqual(image)
+    }
+  })
+
   it.each(['link', 'net', 'projected'] as const)(
     'admits whole lists only at opted-in inputs through a %s',
     (route) => {
@@ -1073,21 +1097,21 @@ describe('type choice MatchType binding', () => {
     dynamic: { source: { selected } },
   })
 
-  it('uses an unselected choice to bound its output, and an output wire to narrow both pins', () => {
+  it('does not let an output wire change the stored current kind', () => {
     const pass = schemaOf('Pass', [schemas.MatchedSlot!.body[0]!, output('out', T('T'))])
     const catalog = Object.assign((type: string) => type === 'Pass' ? pass : resolve(type), {
       typeAcceptance: () => ({ atoms: {}, assetDecoders: [], batchMerges: [] }),
     })
-    const nodes = { pass: { type: 'Pass' }, sink: { type: 'ImageSink' } }
+    const nodes = { pass: { type: 'Pass', dynamic: { source: { selected: 'image' } } }, sink: { type: 'ImageSink' } }
     const empty = solveGraphTypes(defOf({ nodes }), catalog)
     const wired = solveGraphTypes(defOf({ nodes, links: { wire: { from: ['pass', 'out'], to: ['sink', 'in'] } } }), catalog)
     for (const [side, port] of [['input', 'source'], ['output', 'out']] as const) {
-      expect(empty.portTypeOf(n('pass'), side, port)).toEqual(T('T', ['IMAGE', 'MASK']))
+      expect(empty.portTypeOf(n('pass'), side, port)).toEqual({ kind: 'concrete', name: 'IMAGE' })
       expect(wired.portTypeOf(n('pass'), side, port)).toEqual({ kind: 'concrete', name: 'IMAGE' })
     }
   })
 
-  it('preserves scalar or list outputs and defaults an unplugged image choice to one image', () => {
+  it('preserves scalar or list outputs and keeps the current kind on unplug', () => {
     const parsed = parseDinksterSchema('ShapePass', {
       schemaVersion: 2,
       nodeType: 'ShapePass',
@@ -1126,8 +1150,10 @@ describe('type choice MatchType binding', () => {
     }
     for (const dynamic of [undefined, { source: { selected: 'many' } }]) {
       const unplugged = solveGraphTypes(defOf({ nodes: { pass: { type: 'ShapePass', ...(dynamic === undefined ? {} : { dynamic }) } } }), localResolve)
-      expect(unplugged.portTypeOf(n('pass'), 'input', 'source')).toEqual({ kind: 'concrete', name: 'IMAGE' })
-      expect(unplugged.portTypeOf(n('pass'), 'output', 'out')).toEqual({ kind: 'concrete', name: 'IMAGE' })
+      const expected = dynamic === undefined ? { kind: 'concrete', name: 'IMAGE' }
+        : { kind: 'list', element: { kind: 'concrete', name: 'IMAGE' } }
+      expect(unplugged.portTypeOf(n('pass'), 'input', 'source')).toEqual(expected)
+      expect(unplugged.portTypeOf(n('pass'), 'output', 'out')).toEqual(expected)
     }
   })
 
@@ -1163,7 +1189,8 @@ describe('type choice MatchType binding', () => {
       expect(solved.resolutionOf(n('matched'), 'T')).toEqual({ kind: 'resolved', name: 'MASK' })
       expect(solved.portTypeOf(n('matched'), 'output', 'out')).toEqual({ kind: 'concrete', name: 'MASK' })
     }
-    expect(solveGraphTypes(imageDriven, resolve).linkVerdicts.get('l0' as never)).toBe('mismatch')
+    expect(solveGraphTypes(imageDriven, resolve).inputIsInactive(n('matched'), 'source')).toBe(true)
+    expect(solveGraphTypes(imageDriven, resolve).diagnostics).toEqual([])
     expect(JSON.stringify(imageDriven)).toBe(before)
   })
 
@@ -1267,7 +1294,7 @@ describe('type choice specialization staleness', () => {
     }))).toEqual([])
   })
 
-  it('does not warn when the connected slot has no selected variant', () => {
+  it('does not warn before an older document has stored its current kind', () => {
     expect(staleWarnings(defOf({
       nodes: { src: { type: 'LatentSrc' }, slot: slotNode(false) },
       links: { l0: { from: ['src', 'out'], to: ['slot', 'model'] } },

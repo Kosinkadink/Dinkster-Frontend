@@ -247,6 +247,7 @@ for (const theme of ['dark'] as const) {
       expect(response.ok()).toBe(true)
       expect(response.headers()['content-type']).toContain('image/png')
     }
+    await waitForWorkspaceReady(page)
     await page.evaluate(() => {
       const app = window.__dinksterTest!.app as unknown as {
         readonly backends: { get(): readonly { readonly templatesEnabled: { set(value: boolean): void } }[] }
@@ -290,16 +291,18 @@ for (const theme of ['dark'] as const) {
     const badgeBox = (await attention.boundingBox())!
     expect(badgeBox.y).toBeLessThan(layoutBox.y)
     expect(badgeBox.x + badgeBox.width).toBeGreaterThan(layoutBox.x + layoutBox.width)
-    await layout.click()
-    const right = page.getByRole('menuitemcheckbox', { name: /^Right panel, 1 problem/ })
-    await expect(right.locator('.dinkster-attention')).toHaveText('1')
-    await page.keyboard.press('Escape')
-    await expect(layout).toBeFocused()
-    await trigger.click()
-    await expect(trigger).toHaveAttribute('aria-expanded', 'true')
-    await page.keyboard.press('Escape')
-    await expect(trigger).toHaveAttribute('aria-expanded', 'false')
-    await expect(trigger).toBeFocused()
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await layout.click()
+      const right = page.getByRole('menuitemcheckbox', { name: /^Right panel, 1 problem/ })
+      await expect(right.locator('.dinkster-attention')).toHaveText('1')
+      await page.keyboard.press('Escape')
+      await expect(layout).toBeFocused()
+      await trigger.click()
+      await expect(trigger).toHaveAttribute('aria-expanded', 'true')
+      await page.keyboard.press('Escape')
+      await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+      await expect(trigger).toBeFocused()
+    }
   })
 
 }
@@ -1154,12 +1157,18 @@ test('A reopened workflow draws from the engine\'s recorded node definitions unl
     ]),
   } }
   let record = recorded(Date.now())
-  let held: Promise<void> = Promise.resolve()
-  let release = () => {}
-  const hold = () => { held = new Promise<void>((resolve) => { release = resolve }) }
+  let unavailable = false
+  const hold = () => { unavailable = true }
+  const release = () => { unavailable = false }
+  await page.route('/supervisor/status', (route) => route.fulfill({
+    json: { protocol: 1, state: unavailable ? 'starting' : 'ready' },
+  }))
   await page.route('/api/nodes/provisional*', (route) => route.fulfill({ json: record }))
   await page.route('/api/nodes*', async (route) => {
-    await held
+    if (unavailable) {
+      await route.fulfill({ status: 503, json: { error: 'engine-not-ready', state: 'starting' } })
+      return
+    }
     await route.fulfill({ json: real })
   })
   await page.addInitScript(() => {
@@ -1183,7 +1192,7 @@ test('A reopened workflow draws from the engine\'s recorded node definitions unl
     const nodes = window.__dinksterTest?.renderer?.getScene().nodes ?? []
     return {
       registry: backend.registry.get() !== undefined,
-      run: (document.querySelector('[data-testid=queue-button]') as HTMLButtonElement | null)?.disabled,
+      run: (document.querySelector('[data-testid=queue-button]') as HTMLButtonElement | null)?.disabled ?? true,
       nodes: Object.fromEntries(nodes.map((node) => [node.id, node.schemaPending === true ? 'pending' : node.layout.title])),
       rows: nodes.find((node) => node.id === 'sink')?.layout.rows.length,
     }
@@ -1194,7 +1203,7 @@ test('A reopened workflow draws from the engine\'s recorded node definitions unl
     return drawn()
   }
 
-  // No browser copy yet: the recorded definitions fill in while Run waits for the engine.
+  // An unavailable engine answers promptly; recorded definitions fill in until it becomes ready.
   hold()
   await page.goto('/')
   const first = await sceneWithDefinitions({ source: 'Source', sink: 'Recorded sink' })
