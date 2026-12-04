@@ -1042,7 +1042,7 @@ describe('the notice of the editor\'s own fixes in a shared workflow', () => {
     expect(appB.adjustmentNotices.get().has(tabB.id)).toBe(false)
   })
 
-  it('refuses numeric notice Undo after a peer changes a correction joined to a personal edit', async () => {
+  it.each([false, true])('refuses numeric notice Undo after a peer changes a correction joined to a personal edit (background %s)', async (background) => {
     const server = new FakeCollabServer()
     const appA = makeApp(server)
     const appB = makeApp(server)
@@ -1062,9 +1062,20 @@ describe('the notice of the editor\'s own fixes in a shared workflow', () => {
     const tabA = activeTab(appA)
     const edit = (inputId: string, value: number) => ({ command: 'node.setValue',
       params: { graphId: 'g0', nodeId: 'n1', inputId, value } })
-    expect((await appA.dispatchEditTo(tabA, edit('cap', 13))).ok).toBe(true)
+    if (background) {
+      expect(await appA.shareActiveTab()).toBeUndefined()
+      await sharedSession(appA, tabA.id).settle()
+      const sharedTab = activeTab(appA)
+      const candidate = await appA.prepareEditInBackground(sharedTab, edit('cap', 13))
+      expect(candidate.ok, candidate.ok ? undefined : JSON.stringify(candidate.diagnostics)).toBe(true)
+      if (!candidate.ok) return
+      expect(candidate.commit().ok).toBe(true)
+      await sharedSession(appA, tabA.id).settle()
+      expect(sharedTab.store.doc.graphs.g0!.nodes.n1!.values).toEqual({ amount: 12, cap: 13 })
+    } else expect((await appA.dispatchEditTo(tabA, edit('cap', 13))).ok).toBe(true)
     expect(appA.undoAdjustments(tabA.id)).toBe(true)
-    expect(await appA.shareActiveTab()).toBeUndefined()
+    if (background) await sharedSession(appA, tabA.id).settle()
+    else expect(await appA.shareActiveTab()).toBeUndefined()
     expect(appA.scanTabNumberFixes(activeTab(appA)).map((fix) => fix.valueKey)).toEqual([])
     expect(appA.redoAdjustments(tabA.id)).toBe(true)
     expect(await appB.joinCollabSession(appA.collabFor(tabA.id)!.descriptor.sessionId)).toBeUndefined()

@@ -6204,36 +6204,41 @@ export class AppState {
       onStored: (record, document) => {
         options.onStored?.(record, document)
         if (!automatic || tab.store !== store) return
-        const byOwner = new Map<string, StoredNumberFix[]>()
-        for (const fix of fixes) {
-          if (fix.kind !== 'number') continue
-          const key = JSON.stringify([fix.owner.graphId, fix.owner.nodeId, fix.owner.valueKey])
-          byOwner.set(key, [...byOwner.get(key) ?? [], fix])
-        }
-        // Notice Undo takes back corrections, not the user's leading edit.
-        if (options.lead?.length) {
-          const forward: PatchOp[] = [...byOwner.values()].map(([fix]) => ({
-            op: 'replace', path: ['graphs', fix!.owner.graphId, 'nodes', fix!.owner.nodeId, 'values', fix!.owner.valueKey],
-            oldValue: fix!.before, value: document.graphs[fix!.owner.graphId]!.nodes[fix!.owner.nodeId]!.values[fix!.owner.valueKey]!,
-          }))
-          record = { forward, inverse: invertOps(forward) }
-        }
-        const paths = firstOccurrencePaths(document)
-        this.reportAdjustments(tab, record, [...byOwner.values()].map((causes): Adjustment => {
-          const fix = causes[0]!
-          const node = document.graphs[fix.part.graphId]!.nodes[fix.part.nodeId]!
-          const instancePath = fix.part.instancePath?.length ? fix.part.instancePath.map(asNodeId) : paths.get(fix.part.graphId) ?? []
-          return {
-            kind: 'numberOutsideLimits', graphId: fix.part.graphId, nodeId: fix.part.nodeId,
-            rowValueKey: fix.valueKey, numberCauses: causes.map(({ before, stamp, owner }) => ({ before, stamp, owner })),
-            node: node.title ?? this.registryForTab(tab)?.resolve(node.type)?.displayName ?? node.type,
-            details: [t('fixesNotice.change.numberOutsideLimits', { row: fix.label, before: String(fix.before), after: String(fix.after) })],
-            count: 1,
-            anchor: { occurrence: { instancePath, node: asNodeId(fix.part.nodeId) } },
-          }
-        }), document)
+        this.reportNumberAdjustments(tab, fixes, record, document, !!options.lead?.length)
       },
     })
+  }
+
+  private reportNumberAdjustments(tab: Tab, fixes: readonly StoredProblemFix[], record: HistorySnapshotRecord,
+    document: WorkflowDocument, leadingEdit: boolean): void {
+    const byOwner = new Map<string, StoredNumberFix[]>()
+    for (const fix of fixes) {
+      if (fix.kind !== 'number') continue
+      const key = JSON.stringify([fix.owner.graphId, fix.owner.nodeId, fix.owner.valueKey])
+      byOwner.set(key, [...byOwner.get(key) ?? [], fix])
+    }
+    // Notice Undo takes back corrections, not the user's leading edit.
+    if (leadingEdit) {
+      const forward: PatchOp[] = [...byOwner.values()].map(([fix]) => ({
+        op: 'replace', path: ['graphs', fix!.owner.graphId, 'nodes', fix!.owner.nodeId, 'values', fix!.owner.valueKey],
+        oldValue: fix!.before, value: document.graphs[fix!.owner.graphId]!.nodes[fix!.owner.nodeId]!.values[fix!.owner.valueKey]!,
+      }))
+      record = { forward, inverse: invertOps(forward) }
+    }
+    const paths = firstOccurrencePaths(document)
+    this.reportAdjustments(tab, record, [...byOwner.values()].map((causes): Adjustment => {
+      const fix = causes[0]!
+      const node = document.graphs[fix.part.graphId]!.nodes[fix.part.nodeId]!
+      const instancePath = fix.part.instancePath?.length ? fix.part.instancePath.map(asNodeId) : paths.get(fix.part.graphId) ?? []
+      return {
+        kind: 'numberOutsideLimits', graphId: fix.part.graphId, nodeId: fix.part.nodeId,
+        rowValueKey: fix.valueKey, numberCauses: causes.map(({ before, stamp, owner }) => ({ before, stamp, owner })),
+        node: node.title ?? this.registryForTab(tab)?.resolve(node.type)?.displayName ?? node.type,
+        details: [t('fixesNotice.change.numberOutsideLimits', { row: fix.label, before: String(fix.before), after: String(fix.after) })],
+        count: 1,
+        anchor: { occurrence: { instancePath, node: asNodeId(fix.part.nodeId) } },
+      }
+    }), document)
   }
 
   private reportSharedNumberCorrections(tab: Tab, op: SessionOp): void {
@@ -7536,7 +7541,7 @@ export class AppState {
     let analysis: WorkflowEditAnalysis | undefined
     let lookupAnswers: ElaborateOptions['lookupAnswers']
     let fileFacts: ElaborateOptions['fileFacts']
-    const prepared = await store.prepareDispatchAsync?.(invocation, (document, command) => this.workflowCommandWorker.evaluate(() => {
+    const evaluate = (document: WorkflowDocument, command: CommandInvocation, completeEdit: boolean) => this.workflowCommandWorker.evaluate(() => {
       if (!current()) throw new Error('Command context changed')
       lookupAnswers = lookupAnswersOf({ entry: backend.lookups.snapshot() })
       fileFacts = backend.fileFacts.snapshot()
@@ -7551,7 +7556,7 @@ export class AppState {
       return { document, schemas, virtualSchemas: new Map([...this.virtualNodeKinds].map(([type, kind]) => [type, kind.schema])), invocation: command,
         typeDisplayNames: resolve.typeDisplayNames, typeAcceptance: resolve.typeAcceptance?.(),
         locale, seedControllerEnabled, graphId: stack.at(-1) ?? document.root, path,
-        analyzeEdit: true, actionSchemasAvailable: activeRegistry !== undefined,
+        analyzeEdit: completeEdit, completeEdit, keptNumberCauses: kept, actionSchemasAvailable: activeRegistry !== undefined,
         checkNumbers: activeRegistry !== undefined && numberPolicy === 'apply' }
     }, (query) => {
       if (!current()) return undefined
@@ -7568,18 +7573,46 @@ export class AppState {
         }
         default: return undefined
       }
-    }).then((result) => { analysis = result.analysis; return result }))
+    }).then((result) => { if (result.analysis !== undefined) analysis = result.analysis; return result })
+    let prepared = await store.prepareDispatchAsync?.(invocation, (document, command) => evaluate(document, command, true))
     if (!current()) return stale()
     if (prepared === undefined) return store.prepareDispatch?.(invocation) ?? stale()
     if (!prepared.ok) return prepared
+    if (analysis?.edit !== undefined) {
+      // The session must own the actual batch, not publish corrected patches
+      // while sending peers only the original, uncorrected intention.
+      const command = { ...analysis.edit.invocation,
+        ...(invocation.historyGroup === undefined ? {} : { historyGroup: invocation.historyGroup }) }
+      prepared = await store.prepareDispatchAsync!(command, (document, command) => evaluate(document, command, false))
+      if (!current()) return stale()
+      if (!prepared.ok) return prepared
+    }
     const existing = this.filterKeptNumberFixes(tab, analysis?.beforeNumberFixes ?? [], prepared.currentDocument, false, false)
-    const numberFixes = this.filterKeptNumberFixes(tab, analysis?.afterNumberFixes ?? [], prepared.document, false, false)
+    const numberFixes = analysis?.edit?.numberFixes ?? this.filterKeptNumberFixes(tab, analysis?.afterNumberFixes ?? [], prepared.document, false, false)
       .filter((fix): fix is StoredNumberFix => fix.kind === 'number' && !existing.some((before) =>
         before.kind === 'number' && before.stamp === fix.stamp && before.before === fix.before && before.after === fix.after &&
         problemFixKey(before) === problemFixKey(fix)))
-    return Object.freeze({ ...prepared,
+    const candidate = prepared
+    const editAnalysis = analysis
+    return Object.freeze({ ...candidate,
       analysis: { parts: analysis?.parts ?? [], numberFixes },
-      commit: () => current() ? prepared.commit() : stale() })
+      commit: (): CommandOutcome => {
+        if (!current()) return stale()
+        const outcome = candidate.commit()
+        if (!outcome.ok) return outcome
+        if (numberFixes.length > 0 && outcome.forward.length > 0)
+          this.reportNumberAdjustments(tab, numberFixes, outcome, outcome.doc, true)
+        const parts = editAnalysis?.parts ?? []
+        const steps = editAnalysis?.edit?.stepsOutcome
+        const message = steps?.kind === 'failed'
+          ? steps.message?.replace(/^Nothing was changed\. /, 'The field changed, but its steps were not applied. ') : steps?.message
+        const diagnostics = message === undefined ? [] : parts.map((part) => diag('warning', 'command', 'onEdit.result', message,
+          { refs: [{ graphId: part.graphId, nodeId: part.nodeId, valueKey: part.field, portId: part.field }] }))
+        this.problems.update((problems) => problems.filter((problem) => problem.owner !== tab.id || problem.code !== 'onEdit.result' ||
+          !parts.some((part) => problem.refs?.some((ref) => ref.graphId === part.graphId && ref.nodeId === part.nodeId && ref.valueKey === part.field))))
+        this.reportProblems(tab.id, diagnostics)
+        return { ...outcome, diagnostics: [...outcome.diagnostics, ...diagnostics] }
+      } })
   }
 
   /** A direct edit, its declared steps and numeric corrections share one undo step. */

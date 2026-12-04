@@ -126,6 +126,11 @@ export interface AskRequest {
   readonly rows: readonly InputSpec[]
 }
 
+/** A live session or an isolated planner with the same allocation authority. */
+export type ActionSession = Pick<DocumentSession, 'doc' | 'allocationActor' | 'dispatch'> & {
+  onOp(listener: () => void): () => void
+}
+
 /**
  * Everything a press needs from the editor around it. Each wait takes the
  * press's signal and rejects when it is aborted; any other rejection is a
@@ -662,7 +667,7 @@ export function storedRuleFixes(doc: WorkflowDocument, target: StepPlace, host: 
 
 /** Recheck every offered correction, then store all of them as one strict step run. */
 export function applyStoredProblemFixes(
-  session: DocumentSession,
+  session: ActionSession,
   fixes: readonly StoredProblemFix[],
   host: ActionHost,
   options: PressOptions & {
@@ -1032,7 +1037,7 @@ class Press {
 
   /** Runs on `store`, a scratch copy shared by every part of one run, so a later part sees what an earlier one staged. */
   constructor(
-    readonly session: DocumentSession,
+    readonly session: ActionSession,
     readonly target: StepPlace,
     readonly host: ActionHost,
     readonly prefix: string,
@@ -1831,7 +1836,7 @@ const ASKS_THE_USER = new Set<Step['step']>(['pick', 'ask', 'openPicker', 'openE
  * press is one undo step, or nothing when it fails or is cancelled.
  */
 export async function runPress(
-  session: DocumentSession,
+  session: ActionSession,
   target: PressTarget,
   host: ActionHost,
   options: PressOptions = {},
@@ -1853,7 +1858,7 @@ export async function runPress(
  * Steps outside the workflow run after that, part by part.
  */
 export async function runSteps(
-  session: DocumentSession,
+  session: ActionSession,
   parts: readonly StepPart[],
   host: ActionHost,
   options: PressOptions = {},
@@ -1948,7 +1953,7 @@ export function onEditParts(before: WorkflowDocument, after: WorkflowDocument, i
 const failedOutcome = (message: string, notes: readonly string[] = [], own = false): PressOutcome =>
   ({ kind: 'failed', message: own ? message : `Nothing was changed. ${message}`, warning: true, skipped: [], notes })
 
-async function run(session: DocumentSession, parts: readonly StepPart[], host: ActionHost, options: PressOptions, shownWrites?: ReadonlySet<string>): Promise<PressOutcome> {
+async function run(session: ActionSession, parts: readonly StepPart[], host: ActionHost, options: PressOptions, shownWrites?: ReadonlySet<string>): Promise<PressOutcome> {
   const original = session.doc
   const stale = options.staleMessage ?? STALE_MESSAGE
   if (options.onEdit === true && parts.some((part) => part.steps.some((step) =>

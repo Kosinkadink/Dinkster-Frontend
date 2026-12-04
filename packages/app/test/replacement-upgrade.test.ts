@@ -262,6 +262,13 @@ describe('native open-time replacement', () => {
     expect(analyzed.ok).toBe(true)
     expect(analyzed.analysis?.parts.map(({ field, steps }) => ({ field, steps: steps.length }))).toEqual([{ field: 'unit', steps: 2 }])
     expect(values()).toEqual({ unit: 'pixels', amount: 120, offset: 7 })
+    if (!analyzed.ok) return
+    expect(analyzed.document.graphs.g0!.nodes.first!.values).toEqual({ unit: 'percent', amount: 60, offset: 127 })
+    expect(analyzed.commit().ok).toBe(true)
+    expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127 })
+    expect(tab.store.undo()).toBe(true)
+    expect(values()).toEqual({ unit: 'pixels', amount: 120, offset: 7 })
+    expect(tab.store.canUndo).toBe(false)
     expect((await app.dispatchEditTo(tab, { command: 'node.setValue', params: {
       graphId: 'g0', nodeId: 'first', inputId: 'unit', value: 'percent',
     } })).ok).toBe(true)
@@ -370,6 +377,18 @@ describe('native open-time replacement', () => {
     expect(analyzed.analysis?.numberFixes.map(({ valueKey, before, after }) => ({ valueKey, before, after })))
       .toEqual([{ valueKey: 'amount', before: 16, after: 12 }])
     expect(values()).toEqual({ amount: 16, cap: 20 })
+    if (!analyzed.ok) return
+    expect(analyzed.commit().ok).toBe(true)
+    expect(values()).toEqual({ amount: 12, cap: 13 })
+    expect(app.undoAdjustments(tab.id)).toBe(true)
+    expect(values()).toEqual({ amount: 16, cap: 13 })
+    expect(app.scanTabNumberFixes(tab)).toEqual([])
+    expect(tab.store.undo()).toBe(true)
+    expect(values()).toEqual({ amount: 12, cap: 13 })
+    expect(tab.store.undo()).toBe(true)
+    expect(values()).toEqual({ amount: 16, cap: 20 })
+    expect(tab.store.canUndo).toBe(false)
+    app.clearAdjustmentNotice(tab.id)
     expect((await app.dispatchEditTo(tab, { command: 'batch', params: { invocations: [edit(13)] } })).ok).toBe(true)
     expect(values()).toEqual({ amount: 12, cap: 13 })
     expect(tab.store.undo()).toBe(true)
