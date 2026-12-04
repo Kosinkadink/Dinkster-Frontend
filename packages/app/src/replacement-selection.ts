@@ -18,7 +18,7 @@ import {
   coreCommandRegistry,
   createTransactionBuilder,
   DEFAULT_ELAB_BUDGET,
-  defaultValuesOf,
+  initialValuesOf,
   documentResolver,
   elaborateInterface,
   effectiveOccurrenceTopology,
@@ -763,7 +763,7 @@ export function replacementSlotMappings(
     ...visibleScene,
     links: [...visibleScene.links.filter((wire) => wire.effectiveIdentity?.kind !== 'occurrence'), ...definitionWires, ...occurrenceWires],
   }
-  const values = defaultValuesOf(schema) as Record<string, Json>
+  const values = initialValuesOf(schema) as Record<string, Json>
   const dynamic = { ...initialDynamicStateOf(schema) }
   const { mappings: constructs, losses: constructLosses } = replacementConstructMappings(graph, selection, schema, resolve)
   const constructPromotionStable = boundaryItems(graph.boundary, 'inputs').every((item) => {
@@ -2217,7 +2217,7 @@ export function replacementSelectionInvocation(
         graphId,
         type: schema.type,
         position,
-        values: defaultValuesOf(schema) as Record<string, Json>,
+        values: initialValuesOf(schema) as Record<string, Json>,
         dynamic: plan.dynamic as unknown as Json,
       },
     },

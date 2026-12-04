@@ -2728,7 +2728,7 @@
   "boundaryPanel.destination": "{node} 上的 {name}",
   "boundaryPanel.destination.more": "{destination}，以及另外 {count} 处",
   "boundaryPanel.default": "默认值",
-  "boundaryPanel.default.hint": "新节点从这里开始",
+  "boundaryPanel.default.hint": "节点未设置自己的值时使用此值",
   "boundaryPanel.default.showOnCanvas": "在画布上显示",
   "boundaryPanel.limits": "范围",
   "boundaryPanel.limits.lowest": "最低",
