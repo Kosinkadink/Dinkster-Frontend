@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, on, onCleanup, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from 'solid-js'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 import Eye from 'lucide-solid/icons/eye'
 import Copy from 'lucide-solid/icons/copy'
@@ -18,11 +18,12 @@ import { placeLabel } from './storage-places.js'
 import { desktopFileBridge } from './desktop-bridge.js'
 import { ModelProvider, type ModelProviderConnection } from './ModelProvider.js'
 import { createFolderChooser } from './ChooseFolder.js'
-import { copyText, createPageLoad, ProductPageLoad, ProductButton as SharedButton, ProductField as SharedField, ProductPathInput, ProductSelect as SharedSelect, ProductSwitch, ProductTextInput as SharedInput } from '@dinkster/ui'
+import { copyText, createPageLoad, retainedPageRead, invalidatePageReads, ProductPageLoad, ProductButton as SharedButton, ProductField as SharedField, ProductPathInput, ProductSelect as SharedSelect, ProductSwitch, ProductTextInput as SharedInput } from '@dinkster/ui'
 import { failureMessage, folderFailureMessage, pageLoadFailure } from './request-failure.js'
+import { useSignal } from './solid-adapter.js'
 
 export function ModelSettings(props: {
-  readonly connection: Pick<DinksterConnection, 'fetchModelSettings' | 'updateModelSettings' | 'setModelLocationEnabled' | 'onMountsChanged'> & Partial<Pick<DinksterConnection, 'inspectModelFolder'>>
+  readonly connection: Pick<DinksterConnection, 'fetchModelSettings' | 'updateModelSettings' | 'setModelLocationEnabled' | 'onMountsChanged' | 'principalGeneration'> & Partial<Pick<DinksterConnection, 'inspectModelFolder'>>
   readonly providerConnection?: ModelProviderConnection
   readonly visibilityConnection?: Pick<DinksterConnection, 'unhideModel'>
   readonly backendUrl?: string
@@ -41,10 +42,14 @@ export function ModelSettings(props: {
   const folderName = (id: string) => placeLabel(message, id)
   // Only Storage's form chooses folders, so Model management does not read the places to choose from.
   const folderChooser = (untrack(() => props.variant) === 'storage' ? createFolderChooser(() => props.backendUrl ?? '') : undefined)!
-  const page = createPageLoad<{ state: ModelSettingsState; nativeChoice: boolean } | undefined>()
+  const page = createPageLoad<{ state: ModelSettingsState; nativeChoice: boolean; provider: ModelProviderStatus | undefined; complete: boolean } | undefined>()
   const [providerStatus, setProviderStatus] = createSignal<Promise<ModelProviderStatus>>()
   const state = () => page.value()?.state
   const nativeChoice = () => page.value()?.nativeChoice ?? false
+  const providerAnswer = createMemo(() => {
+    const known = page.value()?.provider
+    return known === undefined ? providerStatus() : Promise.resolve(known)
+  })
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal('')
   const [id, setId] = createSignal('')
@@ -75,7 +80,7 @@ export function ModelSettings(props: {
     const backendUrl = props.backendUrl
     const bridge = desktopFileBridge()
     try {
-      const [next, capabilities] = await Promise.all([
+      const [next, capabilities, provider] = await Promise.all([
         props.connection.fetchModelSettings(),
         backendUrl !== undefined && bridge?.chooseDirectory
           ? bridge.fileCapabilities(new URL(backendUrl || '/', window.location.href).href).catch(() => undefined)
@@ -88,15 +93,22 @@ export function ModelSettings(props: {
         if (location) startEdit(location, next.revision)
       }
       setError('')
-      return { state: next, nativeChoice: capabilities?.nativeFolderChoice ?? false }
+      return { state: next, nativeChoice: capabilities?.nativeFolderChoice ?? false, provider,
+        complete: (backendUrl === undefined || !bridge?.chooseDirectory || capabilities !== undefined)
+          && (providerStatus() === undefined || provider !== undefined) }
     } catch (cause) {
       if (!current()) return page.value()
       throw pageLoadFailure(cause, message('request.settingsLoadFailed'))
     }
   }
-  const load = () => page.load(readSettings)
+  const principal = createMemo(() => useSignal(props.connection.principalGeneration))
+  const settingsRead = createMemo(() => retainedPageRead(props.connection,
+    JSON.stringify(['model-settings', principal()(), props.backendUrl, props.variant, Boolean(props.providerConnection)]), () => readSettings(),
+    (answer) => answer?.complete === true))
+  const load = () => page.load(settingsRead())
   createEffect(() => {
     const connection = props.connection
+    principal()()
     const backendUrl = props.backendUrl
     const provider = props.variant === 'storage' ? undefined : props.providerConnection
     generation++
@@ -106,11 +118,16 @@ export function ModelSettings(props: {
     setRemoving(undefined)
     resetForm()
     void backendUrl
-    onCleanup(connection.onMountsChanged(() => { if (!busy()) void load() }))
+    onCleanup(connection.onMountsChanged(() => { invalidatePageReads(connection); if (!busy()) void load() }))
     onCleanup(() => { generation++; read++ })
     untrack(() => {
       setProviderStatus(provider?.fetchModelProvider())
-      void page.load(readSettings, { retainValue: false })
+      void load()
+      const known = state()
+      if (known && typeof props.editLocation === 'string') {
+        const location = known.settings.locations.find((row) => row.id === props.editLocation)
+        if (location) startEdit(location, known.revision)
+      }
     })
   })
   const perform = async (action: () => Promise<ModelSettingsState>): Promise<boolean> => {
@@ -119,10 +136,14 @@ export function ModelSettings(props: {
     read++
     setBusy(true)
     setError('')
+    invalidatePageReads(props.connection)
     try {
       const next = await action()
       if (owner !== generation) return false
-      await page.load(async () => ({ state: next, nativeChoice: nativeChoice() }))
+      const identity = settingsRead().retained
+      await page.load(retainedPageRead<ReturnType<typeof page.value>>(identity.owner, identity.key,
+        async () => ({ state: next, nativeChoice: nativeChoice(), provider: page.value()?.provider, complete: page.value()?.complete === true }),
+        (answer: ReturnType<typeof page.value>) => answer?.complete === true))
       if (owner !== generation) return false
       setRemoving(undefined)
       props.onChanged?.()
@@ -263,9 +284,14 @@ export function ModelSettings(props: {
         <ProductButton icon={RotateCw} disabled={busy()} onClick={() => { resetForm(); void load() }}>{message('projectFolders.refresh')}</ProductButton>
       </div>
       <Show when={error()}><ProductNotice tone="error">{error()}</ProductNotice></Show>
-      <ProductPageLoad page={page} read={readSettings} loadingLabel={message('projectFolders.loading')}>
+      <ProductPageLoad page={page} read={settingsRead()} loadingLabel={message('projectFolders.loading')}>
       <Show when={state()}>{(current) => <>
-        <Show when={props.providerConnection}>{(connection) => <ModelProvider connection={connection()} {...(providerStatus() === undefined ? {} : { initialStatus: providerStatus()! })} {...(props.backendUrl === undefined ? {} : { backendUrl: props.backendUrl })} onChanged={() => props.onChanged?.()} />}</Show>
+        <Show when={props.providerConnection}>{(connection) => <ModelProvider connection={connection()} {...(providerAnswer() === undefined ? {} : { initialStatus: providerAnswer()! })} {...(props.backendUrl === undefined ? {} : { backendUrl: props.backendUrl })} onChanged={() => {
+          invalidatePageReads(props.connection)
+          setProviderStatus(connection().fetchModelProvider())
+          void load()
+          props.onChanged?.()
+        }} />}</Show>
         <p>{message('modelSettings.project')}</p>
         <Show when={props.visibilityConnection}>
           <section data-testid="hidden-models" ref={(element) => {
@@ -323,7 +349,7 @@ export function ModelSettings(props: {
       </ProductPageLoad>
     </div>
   </section>}>
-    <ProductPageLoad page={page} read={readSettings} loadingLabel={message('projectFolders.loading')}>
+    <ProductPageLoad page={page} read={settingsRead()} loadingLabel={message('projectFolders.loading')}>
     <folderChooser.Content>
     <Show when={state()}>{(current) => <form class="dinkster-stack model-folder-form" onSubmit={(event) => { event.preventDefault(); if (canSubmit()) void add() }}>
       <SharedField label={message('storagePanel.mountFolder')} error={error() || (unreadable() ? message('storagePanel.folderUnreadable') : '')}

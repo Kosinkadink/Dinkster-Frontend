@@ -5,7 +5,7 @@
 
 import { createEffect, createMemo, createSignal as createSolidSignal, For, Index, on, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import { canvasPaintTokens, widgetValueText } from '@dinkster/canvas'
-import { copyText, ProductCanvasHint, ProductNoDocument, ProductList, ProductListRow, animateProductNumber, createProductMenuPresence, ProductDisclosure, ProductScrollbar } from '@dinkster/ui'
+import { copyText, ProductCanvasHint, ProductNoDocument, ProductList, ProductListRow, animateProductNumber, createProductMenuPresence, createPageLoad, retainedPageRead, ProductDisclosure, ProductScrollbar } from '@dinkster/ui'
 import { productMotion } from '@dinkster/core'
 import { BrandMark } from './BrandMark.js'
 import { failureMessage } from './request-failure.js'
@@ -14,7 +14,7 @@ import { AppToasts } from './AppToasts.js'
 import { activeLocale, asNodeId, asPromptId, diag, documentIdentityOf, documentResolver, executionKey, nodeStatesFromDinksterJob, parseDinksterRuntimePath, resolveImportedNodePacks, t, type CollectionEntry, type Diagnostic, type ExtensionHostUiContributionV1, type Json, type MenuItem, type MessageParams, type ReadonlySignal, type ResolvedMenuGroup, type SharedDocumentSession } from '@dinkster/core'
 import type { DinksterValuesClient, ExecutionState, ExecutionStatus, LibraryProject } from '@dinkster/client'
 import { RequestFailure } from '@dinkster/client'
-import { ProjectImportDialog, listImportProjects, type ProjectImportKind } from './ProjectImportDialog.js'
+import { ProjectImportDialog, readImportProjects, type ProjectImportKind } from './ProjectImportDialog.js'
 import { BlueprintIcon, reportProductEvent } from '@dinkster/ui'
 import Database from 'lucide-solid/icons/database'
 import FolderOpen from 'lucide-solid/icons/folder-open'
@@ -714,9 +714,6 @@ export function App(props: {
     backendsTick()
     return app.libraryBackend()?.id
   })
-  const [importProjects, setImportProjects] = createSolidSignal<readonly LibraryProject[]>([])
-  const hasImportProjects = createMemo(() => importProjects().length > 0)
-  let importProjectsBackend: Backend | undefined
   const [importTarget, setImportTarget] = createSolidSignal<{ backend: Backend; project: string; kind: ProjectImportKind }>()
   const blueprintImportKind = {
     get title() { return message('projectImport.blueprints.title') },
@@ -732,21 +729,19 @@ export function App(props: {
     get searchLabel() { return message('projectImport.workflows.search') },
     emptyLabel: (project: string) => message('projectImport.workflows.empty', { project }),
   }
-  createEffect(() => {
+  const importProjects = createMemo(() => {
     libraryOwner()
     backendsTick()
     const backend = app.libraryBackend()
+    const page = createPageLoad<readonly LibraryProject[]>()
+    if (backend?.protocol !== 'dinkster') return page
+    useSignal(backend.connection.principalGeneration)()
     const controller = new AbortController()
     onCleanup(() => controller.abort())
-    if (backend !== importProjectsBackend) {
-      importProjectsBackend = backend
-      setImportProjects([])
-    }
-    if (backend?.protocol !== 'dinkster') return
-    void listImportProjects(backend.connection, activeProjectId(), controller.signal).then((projects) => {
-      if (!controller.signal.aborted) setImportProjects(projects)
-    }, () => {})
+    untrack(() => { void page.load(readImportProjects(backend.connection, activeProjectId(), controller.signal), { loading: false }) })
+    return page
   })
+  const hasImportProjects = createMemo(() => (importProjects().value()?.length ?? 0) > 0)
   const openProjectImport = (kind: ProjectImportKind): void => {
     const backend = app.libraryBackend()
     if (backend?.protocol !== 'dinkster') return
@@ -3056,29 +3051,31 @@ export function App(props: {
     onCleanup(() => controller.abort())
   })
   const account = createAccountSession(() => app.connection, '')
-  const [projectList, setProjectList] = createSolidSignal<readonly ProductProject[]>()
-  const [projectListFailed, setProjectListFailed] = createSolidSignal(false)
+  const projectPrincipal = createMemo(() => {
+    const connection = backends()[0]?.connection
+    return connection ? useSignal(connection.principalGeneration) : () => 0
+  })
+  const projectList = createMemo(() => {
+    const connection = backends()[0]?.connection
+    const generation = projectPrincipal()()
+    const page = createPageLoad<readonly ProductProject[]>()
+    let controller: AbortController | undefined
+    const read = async (): Promise<readonly ProductProject[]> => {
+      controller?.abort()
+      controller = new AbortController()
+      if (!connection) throw new Error(message('request.projectsLoadFailed'))
+      const answer = await connection.listProjects(undefined, controller.signal)
+      return answer.items.filter((project) => !project.deleted).map(({ id, name }) => ({ id, name }))
+    }
+    onCleanup(() => controller?.abort())
+    return { page, read: connection ? retainedPageRead(connection, JSON.stringify(['project-menu', generation]), read) : read }
+  })
   const [projectsFocusNew, setProjectsFocusNew] = createSolidSignal(false)
-  let projectListRead: AbortController | undefined
   // The menu shows the first page of projects, read again each time it opens.
   const readProjectList = (): void => {
-    projectListRead?.abort()
-    setProjectListFailed(false)
-    const backend = backends()[0]
-    if (backend === undefined) {
-      setProjectListFailed(true)
-      return
-    }
-    const controller = new AbortController()
-    projectListRead = controller
-    backend.connection.listProjects(undefined, controller.signal).then((page) => {
-      setProjectListFailed(false)
-      setProjectList(page.items.filter((project) => !project.deleted).map(({ id, name }) => ({ id, name })))
-    }, () => {
-      if (!controller.signal.aborted) setProjectListFailed(true)
-    })
+    const current = projectList()
+    void current.page.load(current.read)
   }
-  onCleanup(() => projectListRead?.abort())
   const openProjects = (focusNewProject: boolean): void => {
     setProjectsFocusNew(focusNewProject)
     app.modalPanel.set('projects')
@@ -3728,8 +3725,8 @@ export function App(props: {
             }>{(name) => (
               <ProductProjectMenu
                 name={name}
-                projects={projectList()?.filter((project) => project.id !== activeProjectId())}
-                failed={projectListFailed()}
+                projects={projectList().page.value()?.filter((project) => project.id !== activeProjectId())}
+                failed={projectList().page.error() !== undefined}
                 onOpen={readProjectList}
                 onSwitch={switchProject}
                 onOpenWindow={openProjectWindow}

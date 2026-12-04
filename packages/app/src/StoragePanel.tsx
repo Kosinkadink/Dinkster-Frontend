@@ -11,7 +11,7 @@ import Plus from 'lucide-solid/icons/plus'
 import Upload from 'lucide-solid/icons/upload'
 import Lock from 'lucide-solid/icons/lock'
 import Trash2 from 'lucide-solid/icons/trash-2'
-import { createPageLoad, ProductButton, ProductConfirmation, ProductCountStrip, ProductDisclosure, ProductField, ProductFieldError, ProductIcon, ProductIconButton, ProductList, ProductListRow, ProductMenu, ProductNotice, ProductPageLoad, ProductPanelMessage, ProductProgress, ProductSelect, ProductToast, type ProductMenuItem } from '@dinkster/ui'
+import { createPageLoad, retainedPageRead, invalidatePageReads, ProductButton, ProductConfirmation, ProductCountStrip, ProductDisclosure, ProductField, ProductFieldError, ProductIcon, ProductIconButton, ProductList, ProductListRow, ProductMenu, ProductNotice, ProductPageLoad, ProductPanelMessage, ProductProgress, ProductSelect, ProductToast, type ProductMenuItem } from '@dinkster/ui'
 import type { AppState, Backend } from './app-state.js'
 import { PanelPage } from './PanelPage.js'
 import { useSignal } from './solid-adapter.js'
@@ -125,7 +125,6 @@ export function StorageFolders(props: {
   const [deleting, setDeleting] = createSignal<FolderRemovalPreview>()
   const [openedModels, setOpenedModels] = createSignal<readonly string[]>([])
   const [openedOtherChildren, setOpenedOtherChildren] = createSignal<readonly string[]>([])
-  const childObservations = new Map<string, ModelLocationChildren>()
   let generation = 0
   let read = 0
   const readFolders = async () => {
@@ -157,7 +156,11 @@ export function StorageFolders(props: {
       throw new Error(message('panel.storageLoadFailed'))
     }
   }
-  const load = () => page.load(readFolders)
+  const principal = createMemo(() => useSignal(props.connection.principalGeneration))
+  const folderRead = createMemo(() => retainedPageRead(props.connection,
+    JSON.stringify(['storage-folders', principal()()]), () => readFolders(),
+    (answer) => answer !== undefined && !answer.operatorNotice))
+  const load = () => page.load(folderRead())
   createEffect(() => {
     props.onRestartActivity?.(restartPending() || restartError())
   })
@@ -172,7 +175,6 @@ export function StorageFolders(props: {
     setNotification(undefined)
     setOpenedModels([])
     setOpenedOtherChildren([])
-    childObservations.clear()
     setBusy(false)
     setRestartPending(false)
     setRestartError(false)
@@ -181,9 +183,9 @@ export function StorageFolders(props: {
     setFromModels(false)
     setLeaving(undefined)
     setDeleting(undefined)
-    onCleanup(connection.onMountsChanged(() => { void load() }))
+    onCleanup(connection.onMountsChanged(() => { invalidatePageReads(connection); void load() }))
     onCleanup(() => { generation++; read++ })
-    untrack(() => { void page.load(readFolders, { retainValue: false }) })
+    untrack(() => { void load() })
   })
   createEffect(() => {
     const request = props.focus
@@ -205,6 +207,7 @@ export function StorageFolders(props: {
     setBusy(true)
     setError('')
     setNotification(undefined)
+    invalidatePageReads(props.connection)
     try {
       await action()
       if (owner !== generation) return
@@ -538,8 +541,9 @@ export function StorageFolders(props: {
     const opened = () => openedModels().includes(location.id)
     const setOpened = (value: boolean) => setOpenedModels((ids) => value ? [...new Set([...ids, location.id])] : ids.filter((id) => id !== location.id))
     const observationKey = JSON.stringify([location.id, location.path])
-    const [children, setChildren] = createSignal<ModelLocationChildren | undefined>(childObservations.get(observationKey))
-    const [childrenError, setChildrenError] = createSignal('')
+    const childPage = createPageLoad<ModelLocationChildren>()
+    const children = childPage.value
+    const childrenError = childPage.error
     const [discoveryRead, setDiscoveryRead] = createSignal(0)
     const nested = () => nestedOf(location)
     const modelMounts = () => modelMountsOf(location)
@@ -547,18 +551,16 @@ export function StorageFolders(props: {
       const state = models()
       const connection = props.connection
       discoveryRead()
-      setChildrenError('')
       if (!opened() || !state || location.kind) return
       const controller = new AbortController()
       onCleanup(() => controller.abort())
-      void connection.fetchModelLocationChildren(location.id, state.revision, controller.signal).then((result) => {
-        if (!controller.signal.aborted) {
-          childObservations.set(observationKey, result)
-          setChildren(result)
-        }
-      }, (cause: unknown) => {
-        if (!controller.signal.aborted) setChildrenError(failureMessage(cause, message('storagePanel.childrenUnavailable')))
-      })
+      untrack(() => { void childPage.load(retainedPageRead(connection,
+        JSON.stringify(['model-location-children', connection.principalGeneration.get(), location.id, location.path, state.revision]),
+        async () => {
+          const result = await connection.fetchModelLocationChildren(location.id, state.revision, controller.signal)
+          controller.signal.throwIfAborted()
+          return result
+        }, (answer) => answer.children.status !== 'unavailable')) })
     })
     const otherChildren = () => {
       const observed = children()?.children
@@ -725,7 +727,7 @@ export function StorageFolders(props: {
 
   return <div class="storage-folders" data-testid="storage-folders">
     <Show when={error() && !leaving()}><ProductPanelMessage tone="error" message={error()} /></Show>
-    <ProductPageLoad page={page} read={readFolders} loadingLabel={message('projectFolders.loading')} arrival="fade">
+    <ProductPageLoad page={page} read={folderRead()} loadingLabel={message('projectFolders.loading')} arrival="fade">
       <Show when={operatorNotice()}><ProductNotice>{message('storagePanel.operatorOnly')}</ProductNotice></Show>
       <Show when={!settings()?.mountChangesAllowed}><ProductNotice>{message('projectFolders.disabled')}</ProductNotice></Show>
       <Show when={editing()} fallback={<>

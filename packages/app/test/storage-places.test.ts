@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import type { DinksterConnection, MountDescriptor } from '@dinkster/client'
 import { fetchSavePlaces } from '../src/storage-places.js'
 
@@ -20,4 +20,6 @@ it('offers the Storage places that are not model folders as save places', async 
   const places = await fetchSavePlaces(connection)
   expect(places.mounts.map((mount) => mount.id)).toEqual(['output', 'renders'])
   expect(places.activeOutputMount).toBe('output')
+  vi.spyOn(connection, 'fetchModelSettings').mockRejectedValueOnce(new Error('Model folders unavailable'))
+  await expect(fetchSavePlaces(connection)).rejects.toThrow('Model folders unavailable')
 })

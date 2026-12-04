@@ -1,11 +1,11 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import Pencil from 'lucide-solid/icons/pencil'
 import Plus from 'lucide-solid/icons/plus'
 import ArrowLeftRight from 'lucide-solid/icons/arrow-left-right'
 import FolderOpen from 'lucide-solid/icons/folder-open'
 import type { DinksterConnection, LibraryProject } from '@dinkster/client'
 import { uuidv4 } from '@dinkster/core'
-import { PageLoadError, ProductButton as SharedProductButton, ProductErrorBanner, ProductInlineProblem, ProductToast } from '@dinkster/ui'
+import { createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductButton as SharedProductButton, ProductErrorBanner, ProductInlineProblem, ProductToast } from '@dinkster/ui'
 import { ProjectAccountLink } from './ProjectAccountLink.js'
 import { ProductActionFooter } from './ProductForm.js'
 import { ProductButton, ProductTextInput } from './ProductControls.js'
@@ -13,10 +13,11 @@ import { ProductListRow } from './ProductSurfaces.js'
 import { activeProjectId, migrateBrowserProjects } from './projects.js'
 import { useAppMessage } from './locale.js'
 import { failureMessage, pageLoadFailure } from './request-failure.js'
+import { useSignal } from './solid-adapter.js'
 
 /** The engine owns project records; switching reloads the window's device scope. */
 export function ProjectsDialog(props: {
-  readonly connection: Pick<DinksterConnection, 'listProjects' | 'registerProject' | 'renameProject' | 'getProject' | 'accountStatus' | 'accountProjects' | 'setProjectAccountLink'>
+  readonly connection: Pick<DinksterConnection, 'listProjects' | 'registerProject' | 'renameProject' | 'getProject' | 'accountStatus' | 'accountProjects' | 'setProjectAccountLink' | 'principalGeneration'>
   readonly onSwitch: (projectId: string) => void
   readonly onOpenWindow?: (projectId: string) => void
   /** Opened to create a project: the name field takes focus once it can be typed in. */
@@ -24,70 +25,65 @@ export function ProjectsDialog(props: {
 }) {
   const message = useAppMessage()
   const currentConnection = createMemo(() => props.connection)
-  const [projects, setProjects] = createSignal<readonly LibraryProject[]>([])
-  const [loading, setLoading] = createSignal(true)
+  const page = createPageLoad<{ projects: readonly LibraryProject[]; accountAvailable: boolean; complete: boolean }>()
+  const projects = () => page.value()?.projects ?? []
+  const loading = () => page.pending() && page.value() === undefined
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal<string>()
-  const [loadError, setLoadError] = createSignal<PageLoadError>()
+  const loadError = () => page.error() as PageLoadError | undefined
   const [reload, setReload] = createSignal(0)
   const [notification, setNotification] = createSignal<{ message: string }>()
   const [draft, setDraft] = createSignal('')
   const [renamingId, setRenamingId] = createSignal<string>()
   const [renameDraft, setRenameDraft] = createSignal('')
-  const [accountAvailable, setAccountAvailable] = createSignal(false)
+  const accountAvailable = () => page.value()?.accountAvailable === true
   const [accountProjectId, setAccountProjectId] = createSignal<string>()
   let lifetime: AbortController | undefined
-  let previousConnection: typeof props.connection | undefined
   let newProjectName!: HTMLInputElement
 
-  const readProjects = async (connection: typeof props.connection, signal: AbortSignal): Promise<void> => {
+  const readProjects = async (connection: typeof props.connection, signal: AbortSignal): Promise<readonly LibraryProject[]> => {
     const items: LibraryProject[] = []
     const cursors = new Set<string>()
     let cursor: string | undefined
     do {
       const page = await connection.listProjects(cursor, signal)
-      if (signal.aborted || props.connection !== connection) return
+      signal.throwIfAborted()
       items.push(...page.items.filter((project) => !project.deleted))
       cursor = page.cursor ?? undefined
       if (cursor !== undefined && cursors.has(cursor)) throw new Error('Project list did not advance')
       if (cursor !== undefined) cursors.add(cursor)
     } while (cursor !== undefined)
-    setProjects(items)
+    return items
   }
+  const read = (connection: typeof props.connection, signal: AbortSignal) => retainedPageRead(connection,
+    JSON.stringify(['projects-dialog', connection.principalGeneration.get()]), async () => {
+      try {
+        await migrateBrowserProjects(connection, globalThis.localStorage, signal)
+        const [projects, account] = await Promise.all([
+          readProjects(connection, signal), connection.accountStatus(signal).catch(() => undefined),
+        ])
+        signal.throwIfAborted()
+        return { projects, accountAvailable: account?.available === true, complete: account !== undefined }
+      } catch (cause) {
+        throw pageLoadFailure(cause, message('request.projectsLoadFailed'), message('request.access.project'))
+      }
+    }, (answer) => answer.complete)
 
   createEffect(() => {
     reload()
     const connection = currentConnection()
+    useSignal(connection.principalGeneration)()
     const controller = new AbortController()
     lifetime = controller
     onCleanup(() => controller.abort())
-    setLoading(true)
-    setLoadError(undefined)
-    if (previousConnection !== connection) {
-      previousConnection = connection
-      setProjects([])
-      setBusy(false)
-      setError(undefined)
-      setNotification(undefined)
-      setDraft('')
-      setRenameDraft('')
-      setRenamingId(undefined)
-      setAccountAvailable(false)
-      setAccountProjectId(undefined)
-    }
-    void connection.accountStatus(controller.signal).then((account) => {
-      if (!controller.signal.aborted) setAccountAvailable(account.available)
-    }, () => {})
-    void (async () => {
-      try {
-        await migrateBrowserProjects(connection, globalThis.localStorage, controller.signal)
-        await readProjects(connection, controller.signal)
-      } catch (cause) {
-        if (!controller.signal.aborted) setLoadError(pageLoadFailure(cause, message('request.projectsLoadFailed'), message('request.access.project')))
-      } finally {
-        if (!controller.signal.aborted) setLoading(false)
-      }
-    })()
+    setBusy(false)
+    setError(undefined)
+    setNotification(undefined)
+    setDraft('')
+    setRenameDraft('')
+    setRenamingId(undefined)
+    setAccountProjectId(undefined)
+    untrack(() => { void page.load(read(connection, controller.signal)) })
   })
 
   createEffect(() => {
@@ -100,14 +96,15 @@ export function ProjectsDialog(props: {
     const connection = props.connection
     setBusy(true)
     setError(undefined)
+    invalidatePageReads(connection)
     try {
       await action(connection, controller.signal)
       if (controller.signal.aborted || props.connection !== connection) return
-      await readProjects(connection, controller.signal)
+      await page.load(read(connection, controller.signal))
     } catch (cause) {
       if (controller.signal.aborted || props.connection !== connection) return
       // Reload revisions after a conflict so the next rename can use fresh data.
-      try { await readProjects(connection, controller.signal) } catch { /* Keep the original failure. */ }
+      await page.load(read(connection, controller.signal))
       if (!controller.signal.aborted) setError(failureMessage(cause, message('request.projectUpdateFailed')))
     } finally {
       if (!controller.signal.aborted) setBusy(false)
@@ -138,10 +135,11 @@ export function ProjectsDialog(props: {
 
   return (
     <div class="projects-dialog" data-testid="projects-dialog">
-      <Show when={accountProjectId()}>{(id) => <ProjectAccountLink connection={props.connection} projectId={id()} onClose={() => setAccountProjectId(undefined)} onSaved={(saved) => {
+      <Show when={accountProjectId()}>{(id) => <ProjectAccountLink connection={props.connection} projectId={id()} onClose={() => setAccountProjectId(undefined)} onSaved={() => {
         setAccountProjectId(undefined)
         setNotification({ message: message('projectAccount.saved') })
-        setProjects((items) => items.map((item) => item.id === saved.id ? saved : item))
+        invalidatePageReads(props.connection)
+        if (lifetime) void page.load(read(props.connection, lifetime.signal))
       }} />}</Show>
       <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
       <p class="projects-dialog-intro">
@@ -149,7 +147,7 @@ export function ProjectsDialog(props: {
       </p>
       <div class="projects-dialog-results" aria-busy={loading()}>
       <Show when={error()}>{(message) => <ProductErrorBanner onDismiss={() => setError(undefined)}>{message()}</ProductErrorBanner>}</Show>
-      <Show when={loading()}><p class="dinkster-settings-note" role="status">{message('projectsDialog.loading')}</p></Show>
+      <Show when={page.loading()}><p class="dinkster-settings-note" role="status">{message('projectsDialog.loading')}</p></Show>
       <Show when={loadError()} keyed>{(failure) => <p class="dinkster-settings-note">
         <ProductInlineProblem message={failure.message} retryDisabled={busy()} onRetry={failure.retryable ? () => setReload((value) => value + 1) : undefined} />
       </p>}</Show>

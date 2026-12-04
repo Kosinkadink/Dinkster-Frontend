@@ -21,7 +21,7 @@ import ImageIcon from 'lucide-solid/icons/image'
 import LayoutGrid from 'lucide-solid/icons/layout-grid'
 import Server from 'lucide-solid/icons/server'
 import Workflow from 'lucide-solid/icons/workflow'
-import { activeLocale, asConnectionId, formatByteSize, loadDocument, type SchemaResolver, type WorkflowDocument } from '@dinkster/core'
+import { activeLocale, asConnectionId, formatByteSize, loadDocument, type ReadonlySignal, type SchemaResolver, type WorkflowDocument } from '@dinkster/core'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import {
   buildDinksterRegistry,
@@ -47,6 +47,7 @@ import {
   ProductIcon,
   ProductMenu,
   createPageLoad,
+  retainedPageRead,
   ProductPageAnswer,
   ProductPageLoad,
   ProductPanelMessage,
@@ -109,6 +110,8 @@ export interface PageInstallation {
 
 /** What the page reads; the process in the app, a stand-in in tests. */
 export interface ProjectsSource {
+  readonly readIdentity?: () => { readonly owner: object; readonly key: string }
+  readonly readRevision?: ReadonlySignal<number>
   /** Every live project. */
   listProjects(): Promise<readonly LibraryProject[]>
   /** Recoverable unsaved workflows in this browser for the current person. */
@@ -193,13 +196,21 @@ function folderName(root: string): string {
   return root.replace(/[\\/]+$/u, '').split(/[\\/]/u).pop() || root
 }
 
+const processConnections = new WeakMap<typeof fetch, DinksterConnection>()
 function processConnection(): DinksterConnection {
-  return new DinksterConnection({ id: asConnectionId('projects-page'), baseUrl: '', clientId: 'projects-page' })
+  let connection = processConnections.get(fetch)
+  if (!connection) {
+    connection = new DinksterConnection({ id: asConnectionId('projects-page'), baseUrl: '', clientId: 'projects-page' })
+    processConnections.set(fetch, connection)
+  }
+  return connection
 }
 
 /** The page's reads from the always-on process serving this page. */
 export function processSource(connection: DinksterConnection = processConnection()): ProjectsSource {
   return {
+    readIdentity: () => ({ owner: connection, key: String(connection.principalGeneration.get()) }),
+    readRevision: connection.principalGeneration,
     async unsavedWorkflows(projects) {
       const person = (await connection.fetchPrincipals()).find((principal) => principal.self)
       if (!person) return new Map()
@@ -545,34 +556,47 @@ export function ProjectsView(props: {
 }) {
   const message = useAppMessage()
   const locale = useSignal(activeLocale)
+  const source = createMemo(() => props.source)
   const read = <T,>(work: () => Promise<T>): Promise<T> => props.shell.recovery?.read(work) ?? work()
   // A read that fails resolves to null, so one missing route leaves the rest of the page working.
   const readPage = async () => {
+    let complete = true
     const [projects, installations] = await Promise.all([
       read(() => props.source.listProjects()).then(byProjectTime, () => null),
       read(() => props.source.installations()).catch(() => null),
     ])
     const unsaved = installations?.engine === 'ready'
-      ? await props.source.unsavedWorkflows(projects?.map((project) => project.id) ?? []).catch(() => new Map<string, number>())
+      ? await props.source.unsavedWorkflows(projects?.map((project) => project.id) ?? []).catch(() => { complete = false; return new Map<string, number>() })
       : new Map<string, number>()
-    return { projects, installations, unsaved }
+    return { projects, installations, unsaved, complete: complete && projects !== null && installations !== null }
   }
   const page = createPageLoad<Awaited<ReturnType<typeof readPage>>>()
-  const rereadPage = () => page.load(readPage)
+  const readIdentity = createMemo(() => {
+    const revision = source().readRevision
+    return revision ? useSignal(revision) : () => 0
+  })
+  const pageRead = createMemo(() => {
+    readIdentity()()
+    const identity = source().readIdentity?.() ?? { owner: source(), key: '' }
+    return retainedPageRead(identity.owner, JSON.stringify(['projects-page', identity.key]), () => readPage(), (answer) => answer.complete)
+  })
+  const rereadPage = () => page.load(pageRead())
   const projects = () => page.value()?.projects
   const installations = () => page.value()?.installations
   let projectUpdate = Promise.resolve()
   const setProjects = (update: (list: LibraryProject[] | null) => LibraryProject[] | null | undefined) => {
     projectUpdate = projectUpdate.then(() => {
       const current = page.value()
-      return current && page.load(async () => ({ ...current, projects: update(current.projects) ?? null }))
+      const identity = pageRead().retained
+      return current && page.load(retainedPageRead(identity.owner, identity.key,
+        async () => ({ ...current, projects: update(current.projects) ?? null }), (answer) => answer.complete))
     })
     return projectUpdate
   }
   const painted = () => page.value() !== undefined
   const projectHeading = createUniqueId()
   const folderChooser = createFolderChooser()
-  void rereadPage()
+  createEffect(() => { pageRead(); void rereadPage() })
   createEffect(on(() => props.shell.recovery?.revision(), () => { void rereadPage() }, { defer: true }))
   const firstRun = () => installations()?.all.length === 0 || installations()?.settingUp === true
   onMount(() => {
@@ -614,27 +638,31 @@ export function ProjectsView(props: {
   const selected = createMemo(() => live()?.find((project) => project.id === (chosen() ?? props.shell.selectedProjectId())) ?? live()?.[0])
   const selectedId = () => selected()?.id
   const readDetail = async (project: LibraryProject) => {
+    let complete = true
+    const optional = <T,>(work: () => Promise<T>, fallback: T): Promise<T> => read(work).catch(() => { complete = false; return fallback })
     const [workflows, outputs, usage, definitions, needs, installation] = await Promise.all([
-      read(() => props.source.listWorkflows(project.id)).catch(() => null),
-      read(() => props.source.listOutputs(project.id, OUTPUT_LIMIT)).catch(() => null),
-      read(() => props.source.usage(project.id)).catch(() => undefined),
-      read(() => props.source.definitions(project.id)).catch(() => undefined),
+      optional<readonly LibraryRecord[] | null>(() => props.source.listWorkflows(project.id), null),
+      optional<Awaited<ReturnType<ProjectsSource['listOutputs']>> | null>(() => props.source.listOutputs(project.id, OUTPUT_LIMIT), null),
+      optional(() => props.source.usage(project.id), undefined),
+      optional(() => props.source.definitions(project.id), undefined),
       read(() => props.source.needs(project.id)).catch(() => { throw new Error(message('projects.detail.failed')) }),
       read(() => props.source.projectInstallation(project.id)),
     ])
     const documents = new Map(await Promise.all((workflows ?? []).map(async (workflow) =>
-      [workflow.digest, await read(() => props.source.workflowDocument(workflow.digest)).catch(() => undefined)] as const,
+      [workflow.digest, await optional(() => props.source.workflowDocument(workflow.digest), undefined)] as const,
     )))
-    return { project, workflows, outputs, usage, definitions, documents, needs, installation }
+    return { project, workflows, outputs, usage, definitions, documents, needs, installation, complete }
+  }
+  const detailRead = (project: LibraryProject) => {
+    const identity = source().readIdentity?.() ?? { owner: source(), key: '' }
+    return retainedPageRead(identity.owner, JSON.stringify(['project-detail', identity.key, project.id]), () => readDetail(project), (answer) => answer.complete)
   }
   const projectDetail = createPageLoad<Awaited<ReturnType<typeof readDetail>>>()
   const [detailArrival, setDetailArrival] = createSignal<'fade' | 'none'>('fade')
   createEffect(on(selected, (project) => {
     if (!project) return
     setDetailArrival(projectDetail.value() && !projectDetail.loading() ? 'none' : 'fade')
-    void projectDetail.load(() => readDetail(project), {
-      retainValue: projectDetail.value()?.project.id === project.id ? true : 'until-loading',
-    })
+    void projectDetail.load(detailRead(project))
   }))
   createEffect(() => {
     if (projectDetail.loading()) setDetailArrival('fade')
@@ -800,7 +828,7 @@ export function ProjectsView(props: {
       <>
       <ProductPageLoad
         page={projectDetail}
-        read={() => readDetail(project())}
+        read={detailRead(project())}
         loadingLabel={message('projects.detail.loading')}
         arrival={detailArrival()}
         inert={project().id !== selectedId()}
@@ -912,7 +940,7 @@ export function ProjectsView(props: {
                   message={message(workflows() === null ? 'projects.workflows.unreadable'
                     : (page.value()?.unsaved.get(project().id) ?? 0) > 0 ? 'projects.workflows.noSaved' : 'projects.workflows.empty')}
                   action={workflows() === null ? <ProductButton density="panel" icon={RotateCcw}
-                    disabled={projectDetail.pending()} onClick={() => void projectDetail.load(() => readDetail(project()))}>{message('projects.action.tryAgain')}</ProductButton> : undefined}
+                    disabled={projectDetail.pending()} onClick={() => void projectDetail.load(detailRead(project()))}>{message('projects.action.tryAgain')}</ProductButton> : undefined}
                 />
               }
             >
@@ -977,7 +1005,7 @@ export function ProjectsView(props: {
                 tone={outputs() === null ? 'error' : undefined}
                 message={message(outputs() === null ? 'projects.outputs.unreadable' : 'projects.outputs.empty')}
                 action={outputs() === null ? <ProductButton density="panel" icon={RotateCcw}
-                  disabled={projectDetail.pending()} onClick={() => void projectDetail.load(() => readDetail(project()))}>{message('projects.action.tryAgain')}</ProductButton> : undefined}
+                  disabled={projectDetail.pending()} onClick={() => void projectDetail.load(detailRead(project()))}>{message('projects.action.tryAgain')}</ProductButton> : undefined}
               />
             }
           >
@@ -1294,7 +1322,7 @@ export function ProjectsView(props: {
             newLabel={message('projects.action.new')}
             onNew={() => props.shell.showProjects({ newProject: true })}
           />
-          <ProductPageLoad page={page} read={readPage} loadingLabel={message('projects.loading')} arrival="fade">
+          <ProductPageLoad page={page} read={pageRead()} loadingLabel={message('projects.loading')} arrival="fade">
           <Show when={projects() !== null} fallback={
             <ProductPanelMessage tone="error" message={message('projects.unreadable')}
               action={<ProductButton density="panel" icon={RotateCcw} disabled={page.pending()} onClick={() => void rereadPage()}>{message('projects.action.tryAgain')}</ProductButton>} />

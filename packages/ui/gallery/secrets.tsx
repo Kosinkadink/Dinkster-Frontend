@@ -86,7 +86,7 @@ export function SecretsGallery() {
       <ProductCheckbox label="Reject the next removal" checked={rejectRemoval()} onChange={(event) => setRejectRemoval(event.currentTarget.checked)} />
       <ProductButton onClick={() => setOpen(true)}>Set caption-service</ProductButton>
       <Show when={open()}>
-        <ProductSecretDialog name="caption-service" names={['caption-service', 'caption-service-work', 'image-host']} contextKey="gallery-account-on-this-host" canManageDeployment={admin()}
+        <ProductSecretDialog name="caption-service" readNames={async () => ({ names: ['caption-service', 'caption-service-work', 'image-host'], canManageDeployment: admin() })} contextKey="gallery-account-on-this-host"
           onRead={async (name) => ({ set: name !== 'caption-service' || personal() || fallback(),
             source: name !== 'caption-service' || personal() ? 'account' : fallback() ? 'deployment' : null,
             fallback: name === 'caption-service' && personal() && fallback() })}
