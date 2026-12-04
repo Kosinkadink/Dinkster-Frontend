@@ -48,6 +48,7 @@ import {
   normalizedComboOptions,
   occurrenceKey,
   occurrenceDynamicView,
+  occurrenceTypeSolver,
   outerConstructAddress,
   portAddressKey,
   portRefKey,
@@ -86,6 +87,7 @@ import {
   type NodeSchema,
   type OccurrenceLinkEndpoint,
   type OccurrenceRef,
+  type OuterSource,
   type PortRef,
   type RegionContract,
   type RerouteTrace,
@@ -912,6 +914,7 @@ export function boundaryPositions(input: BuildSceneInput): ReturnType<BoundaryPo
 export function buildScene(input: BuildSceneInput): Scene {
   const def: GraphDef | undefined = input.document.graphs[input.graphId]
   const typeAcceptance = input.resolve.typeAcceptance?.()
+  let typeSolver: ReturnType<typeof occurrenceTypeSolver> | undefined
   /**
    * A node's interface as drawn. A row hidden by its `visible` shows while it
    * has a problem: a solver problem on its port, a stored value its
@@ -931,7 +934,11 @@ export function buildScene(input: BuildSceneInput): Scene {
     const lookups = { ...(input.lookupAnswers === undefined ? {} : { lookupAnswers: input.lookupAnswers }),
       ...(input.fileFacts === undefined ? {} : { fileFacts: input.fileFacts }),
       ...(input.inputFacts === undefined ? {} : { inputFacts: (path: string) => input.inputFacts!(nodeId, path) }),
-      incomingCardinality: (path: string) => solvedTypes.incomingCardinalityOf(node.id, path),
+      incomingCardinality: (path: string, source?: OuterSource) => {
+        if (source === undefined) return solvedTypes.incomingCardinalityOf(node.id, path)
+        typeSolver ??= occurrenceTypeSolver(input.document, input.resolve)
+        return typeSolver.incomingCardinalityOf(input.graphId, sourcePath ?? [], node.id, path, source)
+      },
       upstream: (port: string, setting: UpstreamSetting) => findUpstreamSetting(input.document, input.resolve, input.graphId, nodeId, port, setting) }
     const elaborated = elaborateInterface(schema, node, connectivity, problemRows.size > 0 ? { problemRows, ...lookups } : lookups)
     const check = input.storedValueProblem

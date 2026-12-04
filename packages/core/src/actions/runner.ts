@@ -539,9 +539,9 @@ function viewOf(doc: WorkflowDocument, target: StepPlace, host: ActionHost, read
   let typeSolver: ReturnType<typeof occurrenceTypeSolver> | undefined
   const elaborated = elaborateInterface(schema, node, connectivity, {
     nodeId: node.id, formulaContexts: contexts, incomingValue, incomingType,
-    incomingCardinality: (port) => {
+    incomingCardinality: (port, source) => {
       typeSolver ??= occurrenceTypeSolver(doc, resolve)
-      return typeSolver.solve(graph.id, path.map(asNodeId))?.result.incomingCardinalityOf(node.id, port) ?? 'unknown'
+      return typeSolver.incomingCardinalityOf(graph.id, path.map(asNodeId), node.id, port, source)
     },
     ...(host.fileFacts === undefined ? {} : { fileFacts: host.fileFacts }),
     ...(host.lookupAnswers === undefined ? {} : { lookupAnswers: host.lookupAnswers }),

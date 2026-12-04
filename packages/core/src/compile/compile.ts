@@ -1017,8 +1017,10 @@ function compileImpl(
       ...(options?.lookupAnswers !== undefined ? { lookupAnswers: options.lookupAnswers } : {}),
       ...(options?.fileFacts !== undefined ? { fileFacts: options.fileFacts } : {}),
       ...(options?.inputFacts !== undefined ? { inputFacts: (path: string) => options.inputFacts!(owner.graphId, owner.nodeId, path) } : {}),
-      incomingCardinality: (port) => solvedTypesOf(owner.graphId, owner.instancePath ?? [])
-        ?.incomingCardinalityOf(nodeId, port) ?? 'unknown',
+      incomingCardinality: (port, source) => {
+        typeSolver ??= occurrenceTypeSolver(doc, resolve)
+        return typeSolver.incomingCardinalityOf(owner.graphId, owner.instancePath ?? [], nodeId, port, source)
+      },
       upstream: (port, setting) => findUpstreamSetting(doc, resolve, owner.graphId, owner.nodeId, port, setting),
     })
     // Elaboration diagnostics surface once per cache entry: once per

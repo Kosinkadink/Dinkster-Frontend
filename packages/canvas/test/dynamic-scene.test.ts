@@ -295,6 +295,30 @@ it('hides rows only for a known wired outer list and works out automatic values 
       expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
       if (result.ok) expect(result.artifact.prompt[path.length > 0 ? 'box.sink' : 'sink']!.inputs.amount).toBe(answer)
     }
+    const exposedFrames = docOf({
+      g0: { nodes: { box: { type: '#detail' }, sink: { type: 'Sink' } },
+        links: [[{ node: 'box', tap: 'answer' }, ['sink', 'amount']]] },
+      detail: { nodes: { source: { type: 'Source' }, receiver: { type: 'Receiver' } },
+        links: linked ? [[['source', 'out'], ['receiver', 'values']]] : [],
+        boundary: { inputs: ['frames', 'answer'].map((id) => ({ id, promoted: true, binds: { kind: 'port', node: 'receiver', port: id } })) } },
+    })
+    const twiceExposed = docOf({
+      g0: { nodes: { box: { type: '#middle' }, sink: { type: 'Sink' } },
+        links: [[{ node: 'box', tap: 'answer' }, ['sink', 'amount']]] },
+      middle: { nodes: { inside: { type: '#detail' } },
+        boundary: { inputs: ['frames', 'answer'].map((id) => ({ id, promoted: true, binds: { kind: 'port', node: 'inside', port: id } })) } },
+    })
+    for (const document of [exposedFrames, { ...twiceExposed, graphs: { ...twiceExposed.graphs, detail: exposedFrames.graphs.detail! } }]) {
+      const resolve = documentResolver(document, native)
+      const scene = buildScene({ document, graphId: 'g0', resolve, tokens: defaultTokens, measure, widgetMeasure })
+      expect(widgetRowsOf(scene, 'box').some((row) => row.inputId === 'frames')).toBe(shown)
+      expect(nodeOf(scene, 'box').elaborated?.items.find((item) => item.kind === 'input' && item.spec.id === 'answer'))
+        .toMatchObject({ automatic: { value: answer, state: answer === 99 ? 'default' : 'worked-out' } })
+      const result = compile({ document, revision: 0, resolve,
+        scope: { kind: 'full' }, connection: asConnectionId('wire-shape'), schemaHash: 'wire-shape' })
+      expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+      if (result.ok) expect(result.artifact.prompt.sink!.inputs.amount).toBe(answer)
+    }
   }
 })
 
