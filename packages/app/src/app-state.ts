@@ -9725,6 +9725,8 @@ export class AppState {
     this.initialWorkflowId = undefined
     // Only the constructor's new blank needs allocation; recovered documents keep their names.
     if (initial && !this.isTabDirty(initial.id) && !this.libraryLinks.has(initial.id)) this.closeTab(initial.id)
+    const selectedBoardId = this.pages.tabs().find((tab) => isPageTab(tab) &&
+      tab.pageId.startsWith('board:') && tab.id === this.activeTabId.get())?.id
     const selected = this.activeTab()
     let selectedId = selected?.id
     for (const cached of this.tabs.get()) {
@@ -9783,7 +9785,9 @@ export class AppState {
       }
     }
     if (this.disposed) return
-    if (selectedId === undefined || !this.tabs.get().some((tab) => tab.id === selectedId)) {
+    if (selectedBoardId !== undefined && this.pages.tabs().some((tab) => tab.id === selectedBoardId)) {
+      this.activeTabId.set(selectedBoardId)
+    } else if (selectedId === undefined || !this.tabs.get().some((tab) => tab.id === selectedId)) {
       const tab = await this.createWorkflow()
       this.setSavedWorkflow(tab.id, {
         token: uuidv4(), title: tab.title, sourceDigest: persistedWorkflowDigest(tab.store.doc),

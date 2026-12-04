@@ -85,6 +85,7 @@ describe('open-tab persistence', () => {
     // No debounce advance: pagehide must capture the final edit too.
     window.dispatchEvent(new Event('pagehide'))
     const restored = createEditableApp()
+    await restored.openLastProjectWorkflow()
     expect(restored.boards.entries.get().map((entry) => entry.session.doc)).toEqual([expectedBoard])
     expect(restored.boards.isDirty(board.id)).toBe(true)
     expect(restored.pages.tabs().map((tab) => tab.id)).toEqual(order)
