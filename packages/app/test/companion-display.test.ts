@@ -139,29 +139,48 @@ describe('deriveCompanions: producers', () => {
   })
 
   it('several agreeing occurrences display the shared value', () => {
-    const { companions } = deriveCompanions({
-      def: producerGraph,
-      frozen: true,
-      execNodes: {
-        producer: done({ out: { typeId: 'INT', value: 42 } }),
-        'producer[1]': done({ out: { typeId: 'INT', value: 42 } }),
-      },
-      runtimeIdsOf: (id) => (id === 'producer' ? ['producer', 'producer[1]'] : [id]),
-    })
-    expect(companions['consumer']?.['steps']).toEqual({ value: 42 })
+    for (const value of [
+      42,
+      [4, 19, 8],
+      [
+        [4, 19, 8],
+        [8, 4],
+      ],
+      [],
+    ]) {
+      const { companions } = deriveCompanions({
+        def: producerGraph,
+        frozen: true,
+        execNodes: {
+          producer: done({ out: { typeId: 'INT', value } }),
+          'producer[1]': done({ out: { typeId: 'INT', value: structuredClone(value) } }),
+        },
+        runtimeIdsOf: (id) => (id === 'producer' ? ['producer', 'producer[1]'] : [id]),
+      })
+      expect(companions['consumer']?.['steps']).toEqual({ value })
+    }
   })
 
   it('disagreeing occurrences abstain (ambiguous value never presented as exact)', () => {
-    const { companions } = deriveCompanions({
-      def: producerGraph,
-      frozen: true,
-      execNodes: {
-        producer: done({ out: { typeId: 'INT', value: 42 } }),
-        'producer[1]': done({ out: { typeId: 'INT', value: 43 } }),
-      },
-      runtimeIdsOf: (id) => (id === 'producer' ? ['producer', 'producer[1]'] : [id]),
-    })
-    expect(companions['consumer']).toBeUndefined()
+    for (const [first, second] of [
+      [42, 43],
+      [
+        [4, 19, 8],
+        [4, 8, 19],
+      ],
+      [[], [4]],
+    ]) {
+      const { companions } = deriveCompanions({
+        def: producerGraph,
+        frozen: true,
+        execNodes: {
+          producer: done({ out: { typeId: 'INT', value: first! } }),
+          'producer[1]': done({ out: { typeId: 'INT', value: second! } }),
+        },
+        runtimeIdsOf: (id) => (id === 'producer' ? ['producer', 'producer[1]'] : [id]),
+      })
+      expect(companions['consumer']).toBeUndefined()
+    }
   })
 })
 

@@ -1237,9 +1237,7 @@ export function deriveSceneOverlays(args: {
       const output = outputsOf(schema).find((item) => item.type.kind === 'concrete' && item.type.name === 'FLOAT')
       const recorded = output === undefined ? undefined : previewProducerValue(output.id)
       const value = recorded ?? (output === undefined ? undefined : estimate?.outputs[output.id])
-      // Reserve one result row while typing, including when its value is unknown.
-      // Runtime and locally computed results use the same ordinary text surface.
-      outputTexts[n.id] = { text: value === undefined ? '' : companionText(value) }
+      outputTexts[n.id] = value === undefined ? { text: '', unknown: true } : { text: companionText(value) }
       continue
     }
     if (schema !== undefined && supportsFormulaMirror(schema)) {
@@ -1255,7 +1253,8 @@ export function deriveSceneOverlays(args: {
         const text = typeof value === 'string' ? value : companionText(value)
         return [outputs.length === 1 ? text : `${output.spec.displayName ?? output.spec.id}: ${text}`]
       })
-      if (lines.length > 0 || !args.frozen && mirrorsOn) outputTexts[n.id] = { text: lines.join('\n') }
+      if (lines.length > 0) outputTexts[n.id] = { text: lines.join('\n') }
+      else if (mirrorsOn) outputTexts[n.id] = { text: '', unknown: true }
       continue
     }
     const hasCurrentOutput = schema?.mirror?.kind === 'expression' && outputsOf(schema).some((output) =>

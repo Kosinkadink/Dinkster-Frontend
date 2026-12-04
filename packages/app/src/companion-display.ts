@@ -40,6 +40,7 @@ import {
   type CompanionSourceMap,
   type CompileArtifact,
   type GraphDef,
+  type Json,
   type MirrorEstimateMap,
   type NodeSchema,
   type NodeProgress,
@@ -133,17 +134,17 @@ export function recordedProducerDisplay(
 ): CompanionDisplay | undefined {
   if (args.runtimeIdsOf === undefined) return undefined
   const runtimeIds = args.runtimeIdsOf(nodeId, instancePath)
-  const recorded = new Set<string | number | boolean>()
+  const recorded = new Map<string, Json>()
   const contributors: string[] = []
   for (const runtimeId of runtimeIds) {
     const aliasedOutput = args.outputAliases?.[runtimeId]?.[outputId] ?? outputId
     const inline = args.execNodes?.[runtimeId]?.outputs?.[aliasedOutput]?.value
     if (inline === undefined) continue
-    recorded.add(inline)
+    recorded.set(JSON.stringify(inline), inline)
     contributors.push(runtimeId)
   }
   if (recorded.size !== 1 || (requireComplete && contributors.length !== runtimeIds.length)) return undefined
-  const value = [...recorded][0]!
+  const value = [...recorded.values()][0]!
   const retained = contributors.some((runtimeId) => args.retainedRuntimeIds?.has(runtimeId) === true)
   const current = contributors.every((runtimeId) =>
     args.frozen ||
