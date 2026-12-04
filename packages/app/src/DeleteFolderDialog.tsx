@@ -2,7 +2,7 @@ import { createSignal, onCleanup, Show } from 'solid-js'
 import Trash2 from 'lucide-solid/icons/trash-2'
 import { formatByteSize } from '@dinkster/core'
 import type { DinksterConnection, FolderDeletion, FolderRemovalPreview } from '@dinkster/client'
-import { createPageLoad, ProductConfirmationDialog, ProductField, ProductPageLoad, ProductTextInput } from '@dinkster/ui'
+import { createPageLoad, ProductConfirmationDialog, ProductPageLoad } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 import { failureMessage } from './request-failure.js'
 
@@ -23,24 +23,21 @@ export function DeleteFolderDialog(props: {
     return { folder, revision: preview.revision }
   }
   void page.load(read)
-  const [confirmation, setConfirmation] = createSignal('')
   const [pending, setPending] = createSignal(false)
   const [error, setError] = createSignal<string>()
   let current = true
   onCleanup(() => { current = false })
   const folder = () => page.value()?.folder ?? props.folder
-  const blocked = () => props.blocked(folder())
+  const blocked = () => !folder().createdByProject ? message('storagePanel.delete.notMade') : props.blocked(folder())
   const disabled = () => !page.value() || page.pending() || !!page.error() || !!blocked() ||
-    folder().files === null || folder().bytes === null ||
-    !folder().createdByProject && confirmation() !== props.name
+    folder().files === null || folder().bytes === null
   const remove = async () => {
     if (disabled() || pending()) return
     setPending(true)
     setError(undefined)
     try {
       const preview = page.value()!
-      const result = await props.connection.deleteFolder(preview.folder.id, preview.revision,
-        preview.folder.createdByProject ? undefined : preview.folder.name)
+      const result = await props.connection.deleteFolder(preview.folder.id, preview.revision)
       if (current) await props.onDeleted(preview.folder, result)
     } catch (cause) {
       if (current) setError(failureMessage(cause))
@@ -49,20 +46,15 @@ export function DeleteFolderDialog(props: {
   return <ProductConfirmationDialog title={message('storagePanel.delete.title', { folder: props.name })}
     consequence={<span class="dinkster-stack">
       <span class="dinkster-list-row-detail dinkster-mono" dir="ltr">{folder().path}</span>
-      <span>{page.value() && !blocked() ? message(folder().createdByProject ? 'storagePanel.delete.consequence' : 'storagePanel.delete.unproven', {
+      <span>{page.value() && !blocked() ? message('storagePanel.delete.consequence', {
         count: folder().files ?? 0, bytes: formatByteSize(folder().bytes ?? 0),
       }) : message('storagePanel.delete.checking')}</span>
     </span>}
     actionIcon={Trash2} actionLabel={message('storagePanel.delete.action')} intent="remove"
     disabled={disabled()} pending={pending()} error={error() ?? blocked()}
     onConfirm={() => void remove()} onCancel={props.onCancel}>
-    <Show when={page.value()} fallback={<ProductPageLoad page={page} read={read} loadingLabel={message('storagePanel.delete.checking')}>{undefined}</ProductPageLoad>}>
-      <Show when={!folder().createdByProject}>
-        <ProductField label={message('storagePanel.delete.confirmName')}>{(attributes) =>
-          <ProductTextInput {...attributes} value={confirmation()} disabled={pending()} autocomplete="off"
-            onInput={(event) => setConfirmation(event.currentTarget.value)} />
-        }</ProductField>
-      </Show>
+    <Show when={!page.value()}>
+      <ProductPageLoad page={page} read={read} loadingLabel={message('storagePanel.delete.checking')}>{undefined}</ProductPageLoad>
     </Show>
   </ProductConfirmationDialog>
 }

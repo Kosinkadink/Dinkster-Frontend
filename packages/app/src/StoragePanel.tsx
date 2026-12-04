@@ -287,7 +287,7 @@ export function StorageFolders(props: {
   const deleteItems = (id: string, name = placeLabel(message, id)): MenuEntry[] => {
     const folder = removal(id)
     const reason = folder && removalBlocked(folder)
-    return folder ? [{ label: message('storagePanel.delete.action'), icon: Trash2, intent: 'remove',
+    return folder?.createdByProject ? [{ label: message('storagePanel.delete.action'), icon: Trash2, intent: 'remove',
       disabled: disabled(), ...(reason ? { disabledReason: reason } : {}),
       onSelect: () => setDeleting({ folder, name }) }] : []
   }
