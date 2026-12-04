@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { planClipboardPaste, serializeSelection, type DinksterClipboardEnvelope } from '../src/clipboard.js'
+import { planClipboardPaste, serializeSelection, serializeSurfaceSelections, type DinksterClipboardEnvelope } from '../src/clipboard.js'
 import { coreCommandRegistry } from '../src/commands/core-commands.js'
 import { DocumentStore } from '../src/commands/store.js'
 import { boundaryItems, boundaryOf, loadDocument, mapBoundaryItems, type WorkflowDocument } from '../src/index.js'
@@ -397,22 +397,32 @@ describe('Dinkster clipboard', () => {
       },
       nets: {}, reroutes: {}, boundary: boundaryOf([], []),
     }
-    ;(source.view.graphs as Record<string, any>).body = { nodes: {} }
+    ;(source.view.graphs as Record<string, any>).body = { nodes: {
+      producer: { position: { x: 20, y: 80 } }, sink: { position: { x: 300, y: 200 } },
+    } }
     ;(source.graphs.g0!.nodes as Record<string, any>).a.type = '#body'
     ;(source as any).occurrenceTopologies = {
       a: {
         owner: { instancePath: [], node: 'a' }, bodyGraph: 'body', nextOrdinal: 8,
+        actorCursors: { alice: 7 },
+        reroutes: { 'or6-alice': { id: 'or6-alice' } },
         links: {
           l7: {
             id: 'l7',
-            from: { kind: 'body', endpoint: { node: 'producer', port: 'out' } },
+            from: { kind: 'body', endpoint: { reroute: 'or6-alice' } },
             to: { kind: 'body', endpoint: { node: 'sink', port: 'in' } },
+          },
+          l5: {
+            id: 'l5',
+            from: { kind: 'body', endpoint: { node: 'producer', port: 'out' } },
+            to: { kind: 'body', endpoint: { reroute: 'or6-alice' } },
           },
         },
         suppressedDeliveries: [{ kind: 'link', linkId: 'shared' }],
       },
     }
-    const envelope = serializeSelection(source, 'g0', { nodes: ['a'], reroutes: [] })!
+    ;(source.view as any).occurrenceReroutes = { a: { 'or6-alice': { position: { x: 137, y: 249 } } } }
+    const envelope = JSON.parse(JSON.stringify(serializeSelection(source, 'g0', { nodes: ['a'], reroutes: [] })!))
     const plan = planClipboardPaste(source, 'g0', envelope, { x: 20, y: 30 })!
     const store = new DocumentStore(source, coreCommandRegistry())
     expect(store.dispatch(plan.invocation).ok).toBe(true)
@@ -420,20 +430,57 @@ describe('Dinkster clipboard', () => {
     expect(store.doc.occurrenceTopologies?.[pasted]).toMatchObject({
       owner: { instancePath: [], node: pasted },
       bodyGraph: 'body',
+      reroutes: { or0: { id: 'or0' } },
       links: {
-        l0: {
-          id: 'l0',
-          from: { kind: 'body', endpoint: { node: 'producer', port: 'out' } },
+        l1: {
+          id: 'l1',
+          from: { kind: 'body', endpoint: { reroute: 'or0' } },
           to: { kind: 'body', endpoint: { node: 'sink', port: 'in' } },
+        },
+        l2: {
+          id: 'l2',
+          from: { kind: 'body', endpoint: { node: 'producer', port: 'out' } },
+          to: { kind: 'body', endpoint: { reroute: 'or0' } },
         },
       },
       suppressedDeliveries: [{ kind: 'link', linkId: 'shared' }],
-      nextOrdinal: 1,
+      nextOrdinal: 3,
     })
+    expect(store.doc.view.occurrenceReroutes?.[pasted]?.or0?.position).toEqual({ x: 137, y: 249 })
+    expect(loadDocument(JSON.parse(JSON.stringify(store.doc))).document).toBeDefined()
     expect(store.doc.occurrenceTopologies?.a?.links.l7).toBeDefined()
     expect(store.undo()).toBe(true)
     expect(store.doc.occurrenceTopologies?.[pasted]).toBeUndefined()
+    expect(store.doc.view.occurrenceReroutes?.[pasted]).toBeUndefined()
     expect(store.doc.occurrenceTopologies?.a?.links.l7).toBeDefined()
+    expect(store.redo()).toBe(true)
+    expect(store.doc.view.occurrenceReroutes?.[pasted]?.or0?.position).toEqual({ x: 137, y: 249 })
+    const combined = serializeSurfaceSelections(store.doc, [
+      { owner: 'a', reroute: 'or6-alice', x: 10, y: 20 }, { owner: pasted, reroute: 'or0', x: 1000, y: 300 },
+    ].map(({ owner, reroute, x, y }) => ({
+      graphId: 'body', nodes: ['producer', 'sink'], reroutes: [reroute], groups: [], offset: { x, y },
+      occurrenceOwner: { instancePath: [], node: owner as never },
+      membership: { nodes: {}, reroutes: {}, groups: {}, boundary: {} },
+    })))!
+    expect(combined.nodes).toHaveLength(4)
+    expect(combined.reroutes).toHaveLength(2)
+    expect(combined.links).toHaveLength(4)
+    const inner = serializeSelection(store.doc, 'body', { nodes: ['producer', 'sink'], reroutes: ['or0'],
+      occurrenceOwner: { instancePath: [], node: pasted as never },
+    })!
+    expect(inner.reroutes).toHaveLength(1)
+    expect(inner.links).toHaveLength(2)
+    const innerPlan = planClipboardPaste(store.doc, 'g0', inner, { x: 450, y: 350 })!
+    expect(store.dispatch(innerPlan.invocation).ok).toBe(true)
+    const innerLinks = Object.values(store.doc.graphs.g0!.links).filter((link) =>
+      'reroute' in link.from && link.from.reroute === innerPlan.rerouteIds[0] ||
+      'reroute' in link.to && link.to.reroute === innerPlan.rerouteIds[0])
+    expect(innerLinks).toHaveLength(2)
+    expect(innerLinks.find((link) => 'reroute' in link.from)?.to).toEqual({ node: innerPlan.nodeIds[1], port: 'in' })
+    expect(store.doc.graphs.body).toEqual(source.graphs.body)
+    expect(store.undo()).toBe(true)
+    expect(store.doc.graphs.g0!.reroutes[innerPlan.rerouteIds[0]!]).toBeUndefined()
+    expect(store.doc.view.occurrenceReroutes?.[pasted]?.or0?.position).toEqual({ x: 137, y: 249 })
   })
 
   it('rejects duplicate source node ids instead of silently rewiring links', () => {

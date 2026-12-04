@@ -12,7 +12,7 @@ import type { NodeMode, PreviewMode } from '../format/document.js'
 import { isExposed } from '../format/exposed.js'
 import { isPreviewExposed } from '../format/exposed-previews.js'
 import { netViewPositions } from '../format/net-views.js'
-import { asNodeId, asPortId, samePortRef, type PortRef } from '../ids.js'
+import { asNodeId, asPortId, occurrenceKey, samePortRef, type PortRef } from '../ids.js'
 import { subgraphDefIdOf } from '../invariants.js'
 import { constructsAround } from '../schema/derive-boundary.js'
 import { boundaryFieldState } from '../commands/boundary-commands.js'
@@ -451,8 +451,9 @@ const rerouteDissolve: MenuContribution = {
     const def = ctx.doc.graphs[ctx.graphId]
     if (!def) return []
     const target = ctx.target
+    const local = target.occurrenceOwner === undefined ? undefined : ctx.doc.occurrenceTopologies?.[occurrenceKey(target.occurrenceOwner)]?.reroutes
     const ids = targetRerouteIds(ctx, target.rerouteId).filter((id) => def.reroutes[id] ||
-      target.occurrenceOwner !== undefined && id === target.rerouteId)
+      local?.[id] !== undefined)
     if (ids.length === 0) return []
     return [
       {
