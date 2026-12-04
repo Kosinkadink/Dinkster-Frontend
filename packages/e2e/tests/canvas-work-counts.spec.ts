@@ -108,7 +108,8 @@ test('select, context menu and drag release do not compile availability before t
   await arm('pointerdown')
   await page.mouse.click(unselected.x, unselected.y, { button: 'right' })
   await check()
-  await expect.poll(() => page.evaluate(() => window.canvasWorkCounts.calls)).toBeGreaterThan(0)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.previewSelectionExecutionScopes(
+    window.__dinksterTest!.app.activeTab()!, ['n1'])?.upTo)).toEqual({ kind: 'partial', targets: [{ instancePath: [], node: 'n1' }] })
   await expect(page.getByTestId('context-menu')).toBeVisible()
   await page.locator('[data-item-id="core.node.mode"]').hover()
   await expect(page.getByTestId('context-submenu')).toBeVisible()

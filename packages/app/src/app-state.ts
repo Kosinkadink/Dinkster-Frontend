@@ -28,7 +28,6 @@ import {
   type DinksterGraphWire,
   CORE_VIRTUAL_NODE_KINDS,
   activeLocale,
-  analyzeSelectionExecution,
   asConnectionId,
   asLineageId,
   blueprintFromSubgraph,
@@ -176,7 +175,6 @@ import {
   type ReplacementRule,
   type ReplacementScanItem,
   type RuntimeErrorDetail,
-  type SelectionExecutionAnalysis,
   type SelectorChoice,
   type GateState,
   type GraphDef,
@@ -256,7 +254,9 @@ import { WorkflowProblemWorker } from './workflow-problem-worker.js'
 import { commandGeometry } from './command-geometry.js'
 import { WorkflowCommandWorker } from './workflow-command-worker.js'
 import type { WorkflowEditAnalysis } from './workflow-command.js'
-import { WorkflowViewWorker } from './workflow-view-worker.js'
+import { WorkflowViewWorker, type ViewRead } from './workflow-view-worker.js'
+import { selectionExecutionScopes, type SelectionExecutionScopes, type SelectionScopesInput } from './selection-execution-scopes.js'
+export type { SelectionExecutionScopes } from './selection-execution-scopes.js'
 import type { WorkflowProblems } from './workflow-problem-scan.js'
 import { parsePersistenceJson, persistenceJson, persistenceValuePrepared, persistedWorkflowDigest, persistedWorkflowDocument, withPersistenceSources } from './workflow-persistence-value.js'
 import seedBasic from '../../core/fixtures/workflows/seed-basic.json'
@@ -947,16 +947,6 @@ function legacyAssetDigestHints(json: unknown): readonly ImportAssetDigestHint[]
     hints.push({ name: record['name'], digest: `blake3:${record['hash'].toLowerCase()}` })
   }
   return hints
-}
-
-export interface SelectionExecutionScopes {
-  readonly analysis: SelectionExecutionAnalysis
-  readonly upTo?: ExecutionScope
-  readonly between?: ExecutionScope
-  readonly fromOnwards?: ExecutionScope
-  readonly upToReason?: string
-  readonly betweenReason?: string
-  readonly fromOnwardsReason?: string
 }
 
 /**
@@ -4016,9 +4006,7 @@ export class AppState {
       if (request.timer !== undefined) clearTimeout(request.timer)
     }
     this.pendingComparisonCompiles.clear()
-    if (this.selectionScopesFrame !== undefined) cancelAnimationFrame(this.selectionScopesFrame)
-    if (this.selectionScopesTimer !== undefined) clearTimeout(this.selectionScopesTimer)
-    this.pendingSelectionScopes.clear()
+    this.selectionScopesWorker.dispose()
     this.unsubscribePackLocale()
     this.unsubscribeAppView()
     for (const submission of this.boardCardSubmissions.get().values()) submission.controller.abort()
@@ -4932,6 +4920,7 @@ export class AppState {
       if (live.get(id) === watcher.tab) continue // same session, still good
       watcher.unsubscribe()
       this.workflowDependenciesWorker.release(id)
+      for (const key of this.selectionScopePreviews.get(watcher.tab)?.keys ?? []) this.selectionScopesWorker.release(key)
       this.workflowAssetChecks.get(watcher.tab.store)?.controller.abort()
       this.workflowAssetChecks.delete(watcher.tab.store)
       this.workflowModelChecks.get(watcher.tab.store)?.controller.abort()
@@ -11020,54 +11009,81 @@ export class AppState {
     readonly registry: SchemaRegistry | undefined
     readonly extensions: number
     readonly locale: string
-    readonly selections: Map<string, { result?: SelectionExecutionScopes | undefined }>
+    readonly keys: Set<string>
+    readonly lookupGeneration: number
+    readonly fileGeneration: number
+    readonly execution: ReturnType<AppState['executionForTab']>
+    readonly backend: ReturnType<AppState['backendForTab']>
+    readonly frozenExecution: Tab['execution']
+    readonly generation: number
+    readonly read: (query: ViewRead) => unknown
   }>()
-  private readonly pendingSelectionScopes = new Map<
-    { result?: SelectionExecutionScopes | undefined },
-    { readonly tab: Tab; readonly ids: readonly string[] }
-  >()
-  private selectionScopesFrame: number | undefined
-  private selectionScopesTimer: ReturnType<typeof setTimeout> | undefined
+  private readonly selectionScopesWorker = new WorkflowViewWorker<SelectionScopesInput, Omit<SelectionExecutionScopes, 'analysis'>>(
+    () => new Worker(new URL('./selection-scopes-worker-entry.ts', import.meta.url), { type: 'module' }),
+    (input, read) => {
+      const { analysis: _analysis, ...result } = selectionExecutionScopes(input, read) ?? { analysis: undefined }
+      return result
+    }, () => { if (!this.disposed) this.selectionScopesChanged.update((version) => version + 1) })
+
+  private selectionScopesInput(tab: Tab, nodeIds: readonly string[], document = tab.store.doc): SelectionScopesInput | undefined {
+    const input = this.compileInputForTab(tab, { kind: 'full' })
+    const registry = this.registryForTab(tab)
+    if (!input || !registry) return undefined
+    const backend = this.backendForTab(tab)
+    const execution = tab.execution === undefined && backend.protocol === 'dinkster' ? this.executionForTab(tab) : undefined
+    return { document, schemas: registry.schemas,
+      virtualSchemas: new Map([...this.virtualNodeKinds].map(([type, kind]) => [type, kind.schema])),
+      typeDisplayNames: registry.resolve.typeDisplayNames, typeAcceptance: registry.resolve.typeAcceptance?.(),
+      revision: input.revision, connection: input.connection, schemaHash: input.schemaHash,
+      graphFeatures: input.graphFeatures, nodeIds, locale: activeLocale.get().tag,
+      heldFacts: tab.execution === undefined, graphStack: tab.graphStack.get(), path: viewInstancePath(tab),
+      ...(execution?.status === 'completed' && execution.artifact ? { execution: {
+        artifact: execution.artifact, connection: execution.ref.connection,
+        runtimeIds: [...Object.keys(execution.nodes), ...Object.keys(execution.outputs)], outputs: execution.outputs,
+      } } : {}) }
+  }
+
+  private selectionScopesReads(tab: Tab): (query: ViewRead) => unknown {
+    const backend = this.backendForTab(tab)
+    const lookup = tab.execution === undefined ? lookupAnswersOf({ entry: backend.lookups.snapshot() }) : undefined
+    const file = tab.execution === undefined ? backend.fileFacts.snapshot() : undefined
+    return ({ method, args }) => method === 'lookup'
+      ? lookup?.(...args as Parameters<NonNullable<CompileInput['lookupAnswers']>>)
+      : method === 'file' ? file?.(...args as Parameters<NonNullable<CompileInput['fileFacts']>>) : undefined
+  }
 
   /** Availability is advisory; queue actions still validate the current document. */
-  previewSelectionExecutionScopes(tab: Tab, nodeIds: readonly string[]): SelectionExecutionScopes | undefined {
+  previewSelectionExecutionScopes(tab: Tab, nodeIds: readonly string[]): Omit<SelectionExecutionScopes, 'analysis'> | undefined {
     const document = tab.store.doc
     const registry = this.registryForTab(tab)
     const extensions = this.extensionRevision.get()
     const locale = activeLocale.get().tag
+    const backend = this.backendForTab(tab)
+    const lookupGeneration = backend.lookupGeneration.get()
+    const fileGeneration = backend.fileFacts.generation.get()
+    const execution = this.executionForTab(tab)
     const selection = JSON.stringify([...nodeIds].sort())
     let cached = this.selectionScopePreviews.get(tab)
     // Node positions and styling cannot change an execution closure. Keep the
     // answer across view-only commands, but never across semantic changes.
     const sameDocument = cached !== undefined && sameExecutionDocument(cached.document, document)
-    if (!cached || !sameDocument || cached.registry !== registry || cached.extensions !== extensions || cached.locale !== locale) {
-      cached = { document, registry, extensions, locale, selections: new Map() }
+    if (!cached || !sameDocument || cached.registry !== registry || cached.extensions !== extensions || cached.locale !== locale ||
+      cached.lookupGeneration !== lookupGeneration || cached.fileGeneration !== fileGeneration || cached.backend !== backend ||
+      cached.frozenExecution !== tab.execution || cached.execution?.key !== execution?.key || cached.execution?.status !== execution?.status ||
+      cached.execution?.artifact !== execution?.artifact || cached.execution?.outputs !== execution?.outputs ||
+      JSON.stringify(Object.keys(cached.execution?.nodes ?? {})) !== JSON.stringify(Object.keys(execution?.nodes ?? {}))) {
+      cached = { document, registry, extensions, locale, keys: cached?.keys ?? new Set(), lookupGeneration, fileGeneration,
+        backend, frozenExecution: tab.execution, execution, generation: (cached?.generation ?? 0) + 1, read: this.selectionScopesReads(tab) }
       this.selectionScopePreviews.set(tab, cached)
     }
-    const previous = cached.selections.get(selection)
-    if (previous) return previous.result
-    const entry: { result?: SelectionExecutionScopes | undefined } = {}
-    cached.selections.set(selection, entry)
-    this.pendingSelectionScopes.set(entry, { tab, ids: [...nodeIds] })
-    if (this.selectionScopesFrame === undefined && this.selectionScopesTimer === undefined) {
-      this.selectionScopesFrame = requestAnimationFrame(() => {
-        this.selectionScopesFrame = undefined
-        // A timer posted by rAF runs after the frame containing the click.
-        this.selectionScopesTimer = setTimeout(() => {
-          this.selectionScopesTimer = undefined
-          const pending = [...this.pendingSelectionScopes]
-          this.pendingSelectionScopes.clear()
-          for (const [request, { tab: target, ids }] of pending) {
-            const current = this.selectionScopePreviews.get(target)
-            if (this.disposed || !this.tabs.get().includes(target) ||
-              current?.selections.get(JSON.stringify([...ids].sort())) !== request) continue
-            request.result = this.selectionExecutionScopes(target, ids)
-          }
-          if (!this.disposed) this.selectionScopesChanged.update((version) => version + 1)
-        }, 0)
-      })
-    }
-    return undefined
+    const input = this.selectionScopesInput(tab, nodeIds, cached.document)
+    if (!input) return undefined
+    const key = JSON.stringify([tab.id, selection])
+    cached.keys.add(key)
+    const snapshot = this.selectionScopesWorker.snapshot(key, input,
+      JSON.stringify([cached.generation, extensions, locale, input.connection, input.schemaHash, input.graphFeatures,
+        input.path, input.graphStack, tab.execution]), cached.read)
+    return snapshot.pending ? undefined : snapshot.result
   }
 
   /**
@@ -11076,123 +11092,8 @@ export class AppState {
    * instances themselves do not survive prompt flattening.
    */
   selectionExecutionScopes(tab: Tab, nodeIds: readonly string[]): SelectionExecutionScopes | undefined {
-    const def = tab.store.doc.graphs[tab.store.doc.root]
-    const registry = this.registryForTab(tab)
-    if (!def || !registry) return undefined
-    const analysis = analyzeSelectionExecution(def, nodeIds.filter((id) => {
-      const node = def.nodes[id]
-      return node?.virtual !== true || this.virtualNodeKinds.get(node.type)?.schema.virtual !== true
-    }))
-    if (analysis.selected.size === 0) return { analysis }
-    const resolve = documentResolver(tab.store.doc, registry.resolve)
-    const expand = (nodeId: string, outputsOnly: boolean): Occurrence[] => {
-      const targets: Occurrence[] = []
-      const visit = (graphId: string, path: NodeId[], id: string): void => {
-        const node = tab.store.doc.graphs[graphId]?.nodes[id]
-        if (!node) return
-        const childId = subgraphDefIdOf(node.type)
-        if (!childId) {
-          targets.push({ instancePath: path, node: asNodeId(id) })
-          return
-        }
-        const child = tab.store.doc.graphs[childId]
-        if (!child) return
-        const childPath = [...path, asNodeId(id)]
-        const childTargets = new Set(outputsOnly ? [] : boundaryItems(child.boundary, 'outputs').flatMap((item) => item.binds.kind === 'unbound' ? [] : [item.binds.node]) ?? [])
-        for (const inner of Object.values(child.nodes)) if (resolve(inner.type)?.isOutputNode) childTargets.add(inner.id)
-        for (const childTarget of [...childTargets].sort()) visit(childId, childPath, childTarget)
-      }
-      visit(tab.store.doc.root, [], nodeId)
-      return targets
-    }
-    const scope = (ids: Iterable<string>, outputsOnly = false): ExecutionScope | undefined => {
-      const targets = [...ids].flatMap((id) => expand(id, outputsOnly)).filter((target, index, all) =>
-        all.findIndex((candidate) =>
-          candidate.node === target.node &&
-          candidate.instancePath.length === target.instancePath.length &&
-          candidate.instancePath.every((id, i) => id === target.instancePath[i]),
-        ) === index,
-      )
-      return targets.length > 0 ? { kind: 'partial', targets } : undefined
-    }
-    const outputIds = [...analysis.downstream]
-      .filter((id) => resolve(def.nodes[id]!.type)?.isOutputNode === true)
-      .sort()
-    const selectedCycle = [...analysis.selected].some((id) => analysis.cyclicNodes.has(id))
-    const upToRootCycle = [...analysis.upstream].some((id) => analysis.cyclicNodes.has(id))
-    const outputRootCycle = [...analysis.upstreamOf(outputIds)].some((id) => analysis.cyclicNodes.has(id))
-    const cycleNodesByGraph = new Map<string, ReadonlySet<string>>()
-    const cycleNodesFor = (graphId: string): ReadonlySet<string> => {
-      let cycleNodes = cycleNodesByGraph.get(graphId)
-      if (!cycleNodes) {
-        const graph = tab.store.doc.graphs[graphId]
-        cycleNodes = graph ? analyzeSelectionExecution(graph, []).cyclicNodes : new Set()
-        cycleNodesByGraph.set(graphId, cycleNodes)
-      }
-      return cycleNodes
-    }
-    const closureContainsCycle = (included: ReadonlySet<string>): boolean => {
-      for (const key of included) {
-        const occurrence = parseOccurrenceKey(key)
-        let graphId: string = tab.store.doc.root
-        for (const instanceId of occurrence.instancePath) {
-          if (cycleNodesFor(graphId).has(instanceId)) return true
-          const childId = subgraphDefIdOf(tab.store.doc.graphs[graphId]?.nodes[instanceId]?.type ?? '')
-          if (!childId) break
-          graphId = childId
-        }
-        if (cycleNodesFor(graphId).has(occurrence.node)) return true
-      }
-      return false
-    }
-    const inspect = (candidate: ExecutionScope | undefined) => {
-      if (!candidate) return undefined
-      const input = this.compileInputForTab(tab, candidate)
-      if (!input) return undefined
-      const closure = scopeClosure(input)
-      return closure ? { scope: candidate, cyclic: closureContainsCycle(closure.included) } : undefined
-    }
-    const upToCandidate = scope(analysis.first)
-    const betweenCandidate = analysis.contiguous ? scope(analysis.sinks) : undefined
-    const fromOnwardsCandidate = scope(outputIds, true)
-    const inspectedUpTo = inspect(upToCandidate)
-    const inspectedBetween = inspect(betweenCandidate)
-    const inspectedFromOnwards = inspect(fromOnwardsCandidate)
-    const upToReason = analysis.first.length === 0 || selectedCycle
-      ? t('canvas.hover.scope.selectionCycle')
-      : upToRootCycle || inspectedUpTo?.cyclic
-        ? t('canvas.hover.scope.upstreamCycle')
-        : !inspectedUpTo
-          ? t('canvas.hover.scope.noTargets')
-        : undefined
-    const fromOnwardsReason = outputIds.length === 0
-      ? t('canvas.hover.scope.noOutput')
-      : outputRootCycle || inspectedFromOnwards?.cyclic
-        ? t('canvas.hover.scope.downstreamCycle')
-        : !inspectedFromOnwards
-          ? t('canvas.hover.scope.noTargets')
-        : undefined
-    const betweenReason = selectedCycle
-      ? t('canvas.hover.scope.rangeCycle')
-      : !analysis.contiguous
-        ? t('canvas.hover.scope.contiguous')
-        : !inspectedBetween
-          ? t('canvas.hover.scope.noTargets')
-          : inspectedBetween.cyclic
-            ? t('canvas.hover.scope.rangeCycle')
-            : undefined
-    const upTo = upToReason === undefined ? inspectedUpTo?.scope : undefined
-    const between = betweenReason === undefined ? inspectedBetween?.scope : undefined
-    const fromOnwards = fromOnwardsReason === undefined ? inspectedFromOnwards?.scope : undefined
-    return {
-      analysis,
-      ...(upTo ? { upTo } : {}),
-      ...(between ? { between } : {}),
-      ...(fromOnwards ? { fromOnwards } : {}),
-      ...(upToReason ? { upToReason } : {}),
-      ...(betweenReason ? { betweenReason } : {}),
-      ...(fromOnwardsReason ? { fromOnwardsReason } : {}),
-    }
+    const input = this.selectionScopesInput(tab, nodeIds)
+    return input && selectionExecutionScopes(input, this.selectionScopesReads(tab))
   }
 
   /** Queue the union of upstream closures of the selection minima. */
