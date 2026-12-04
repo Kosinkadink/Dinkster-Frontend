@@ -141,7 +141,6 @@ export const executionBlockedBadge = (message: string): NodeBadge => ({
   glyph: `Blocked: ${message}`,
   icon: 'lock',
   placement: 'below',
-  interactive: false,
   color: canvasPaintTokens.badge.colors.warning,
   neutralGround: true,
 })
