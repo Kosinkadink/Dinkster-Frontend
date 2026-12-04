@@ -95,6 +95,37 @@ test('Open subgraph problems use each occurrence outer input before entering', a
   await page.screenshot({ path: evidencePath('open-subgraph-problems', 'entered.png') })
 })
 
+test('Open subgraph declared rules list the inner cause once', async ({ page }) => {
+  expect(await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{
+      type: 'LimitedNumber', displayName: 'Limited number', category: 'test', source: 'v3', isOutputNode: true,
+      body: [{ kind: 'input', id: 'number', type: { kind: 'concrete', name: 'INT' }, optional: false,
+        widget: { widgetType: 'INT', options: {}, default: 1 } }],
+      validate: [{ check: { formula: 'number <= 6' }, message: 'Use a number no greater than six', fix: [] }],
+    }])
+    return await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'frame-rule-problems', root: 'root',
+      graphs: {
+        root: { id: 'root', name: 'Root', nextOrdinal: 2, nets: {}, reroutes: {}, links: {},
+          nodes: { box: { id: 'box', type: '#body', values: {} } } },
+        body: { id: 'body', name: 'Problem body', nextOrdinal: 2, nets: {}, reroutes: {}, links: {},
+          boundary: { body: [] }, nodes: { target: { id: 'target', type: 'LimitedNumber', values: { number: 9 } } } },
+      },
+      view: { graphs: { root: { nodes: { box: { frame: { open: true } } } } } },
+    }, 'Open rule problem')
+  })).toEqual([])
+  const panel = page.getByTestId('problems-panel')
+  const cause = panel.getByTestId('problem-box-line').filter({ hasText: 'Use a number no greater than six' })
+  await expect(cause).toHaveCount(1)
+  const inner = panel.getByRole('group', { name: 'Limited number', exact: true })
+  await expect(inner).toContainText('in Problem body')
+  await inner.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Show on canvas' }).click()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.instancePath.get())).toEqual(['box'])
+  await expect(cause).toHaveCount(1)
+})
+
 test('Show on canvas from a block menu centers and selects a warned node', async ({ page }) => {
   const block = page.getByTestId('problems-panel').getByRole('group', { name: 'Problem Target' })
   await expect(block).toBeVisible()
