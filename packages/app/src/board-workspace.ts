@@ -13,6 +13,7 @@ import { assetGuessCandidateToRef } from './dialog-requests.js'
 import { widgetInputValueCommand } from './widget-editor-command.js'
 import { DUPLICATE_BOARD_NAME, lowestFreeName, savedDocumentNames } from './document-names.js'
 import type { SharedWorkerTabConnection } from './workspace-worker-connection.js'
+import { MAX_SCALE, MIN_SCALE, type Viewport } from '@dinkster/canvas'
 
 type BoardConnection = Pick<DinksterConnection, 'uploadMediaAsset' | 'checkAssetAvailability' |
   'uploadAsset' | 'createLibraryRecord' | 'patchLibraryRecord' | 'getLibraryRecord' | 'fetchAssetText' |
@@ -43,6 +44,7 @@ export interface BoardRecovery {
   readonly title: string
   readonly baseUrl: string
   readonly document: BoardDocument
+  readonly viewport?: Viewport
   readonly saved?: { readonly record: LibraryRecord; readonly snapshot: BoardDocument }
 }
 
@@ -232,6 +234,7 @@ export class BoardWorkspace {
   private readonly saving = new Map<BoardEntry, Promise<void>>()
   private readonly opening = new Map<string, object>()
   private readonly titles = new Map<string, string>()
+  private readonly viewports = new Map<string, Viewport>()
   private nameAuthority: SharedWorkerTabConnection | undefined
   private registeredNames = new Map<string, string>()
   private epoch = 0
@@ -304,10 +307,22 @@ export class BoardWorkspace {
       !jsonSameValue(entry.session.doc as unknown as Json, saved.snapshot as unknown as Json)
   }
 
+  viewport(id: string): Viewport | undefined {
+    return this.viewports.get(id)
+  }
+
+  setViewport(id: string, viewport: Viewport): void {
+    if (!this.entries.get().some((entry) => entry.id === id)) return
+    this.viewports.set(id, viewport)
+    this.changed.update((value) => value + 1)
+  }
+
   recovery(): readonly BoardRecovery[] {
     return this.entries.get().filter((entry) => entry.shared === undefined).map((entry) => {
       const saved = this.saved.get(entry.id)
+      const viewport = this.viewports.get(entry.id)
       return { title: entry.title, baseUrl: entry.baseUrl, document: entry.session.doc,
+        ...(viewport === undefined ? {} : { viewport }),
         ...(saved === undefined ? {} : { saved: { record: saved.record, snapshot: saved.snapshot } }) }
     })
   }
@@ -319,6 +334,10 @@ export class BoardWorkspace {
     const document = loadBoard(recovery.document).document
     if (!document) return undefined
     const entry = this.open(document, recovery.title, recovery.baseUrl)
+    const viewport = recovery.viewport
+    if (viewport && Number.isFinite(viewport.x) && Number.isFinite(viewport.y) &&
+      Number.isFinite(viewport.scale) && viewport.scale >= MIN_SCALE && viewport.scale <= MAX_SCALE)
+      this.setViewport(entry.id, { x: viewport.x, y: viewport.y, scale: viewport.scale })
     const record = recovery.saved?.record
     const snapshot = loadBoard(recovery.saved?.snapshot).document
     const connection = this.options.mediaConnection(entry.baseUrl)
@@ -863,6 +882,7 @@ export class BoardWorkspace {
         const mediaKind = kind === 'picture' ? 'media/image' : kind === 'video' ? 'media/video' : 'media/audio'
         const result = await importAssetFile(file, {
           baseUrl: entry.baseUrl, connection, destination: target, signal: currentSignal,
+          warnBeforeUnload: kind === 'picture',
           kind: mediaKind, accept: [kind === 'picture' ? 'image/*' : kind === 'video' ? 'video/*' : 'audio/*'],
           policy: assetUploadPolicy(mediaKind, this.options.uploadLimits(entry.baseUrl)),
           current: () => !currentSignal.aborted && !this.disposed && this.entries.get().includes(entry) &&
@@ -1069,6 +1089,7 @@ export class BoardWorkspace {
     entry?.shared?.presence.dispose()
     entry?.shared?.session.close()
     this.saved.delete(id)
+    this.viewports.delete(id)
     this.entries.update((entries) => entries.filter((entry) => entry.id !== id))
   }
 
@@ -1077,6 +1098,7 @@ export class BoardWorkspace {
     this.opening.clear()
     this.saved.clear()
     this.titles.clear()
+    this.viewports.clear()
     for (const abort of this.importing.keys()) abort.abort()
     for (const cancel of this.adopting.keys()) cancel()
     for (const entry of this.entries.get()) {

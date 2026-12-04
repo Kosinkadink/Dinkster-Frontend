@@ -13,7 +13,7 @@
 import {
   companionText,
   DEPRECATED_BADGE,
-  executionBlockedBadge,
+  EXECUTION_BLOCKED_BADGE,
   executionExpandedBadge,
   executionErrorBadge,
   isCanvasIconName,
@@ -1121,8 +1121,7 @@ export function deriveSceneOverlays(args: {
     if (runErrors !== undefined && args.dismissedErrorNodes?.has(n.id) !== true) {
       list.push(lastRunNodes.has(n.id) ? LAST_RUN_BADGE : executionErrorBadge(runErrors.length))
     }
-    const blocked = blockedByNode.get(n.id)
-    if (blocked !== undefined) list.push(executionBlockedBadge(blocked))
+    if (blockedByNode.has(n.id)) list.push(EXECUTION_BLOCKED_BADGE)
     const expanded = expandedByNode.get(n.id)
     if (expanded !== undefined) list.push(executionExpandedBadge(expanded))
     // Execution errors own their runtime tab; warnings still belong to Problems.
@@ -1217,6 +1216,10 @@ export function deriveSceneOverlays(args: {
     return source !== undefined && args.exactProducer?.(source) === true
   }
   for (const n of scene.nodes) {
+    if (blockedByNode.has(n.id) && n.previewCapable === true) {
+      previews[n.id] = { status: 'unavailable', statusMessage: 'blocked' }
+      continue
+    }
     const runtimeIds = previewRuntimeIds(n, false)
     const previewRuntimeIdsOf = (nodeId: string): readonly string[] =>
       previewRuntimeIds(n, true, nodeId === n.id ? n.source?.nodeId ?? n.id : nodeId)
