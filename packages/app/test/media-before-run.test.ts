@@ -60,7 +60,7 @@ describe('media before a run', () => {
     ] })
     schemas.set('Width', { ...schemas.get('Image')!, type: 'Width', body: [{ kind: 'output', id: 'width', type: { kind: 'concrete', name: 'INT' } }] })
     const transformed = { ...graph, nodes: { ...graph.nodes,
-      window: { id: 'window', type: 'Window', values: { width: 6 }, dynamic: { pick: { selected: 'every-nth' } } },
+      window: { id: 'window', type: 'Window', values: { width: 6, 'pick.nth': 2 }, dynamic: { pick: { selected: 'every-nth' } } },
       width: { id: 'width', type: 'Width', values: { value: 12 } },
     }, links: { ...graph.links,
       video: { id: 'video', from: { node: 'window', port: 'images' }, to: { node: 'read', port: 'video' } },
@@ -71,7 +71,7 @@ describe('media before a run', () => {
       buildGraphConnectivity(transformed)(asNodeId('read')), {
         inputFacts: path => videoInputFacts(transformed, resolve, () => undefined, 'read', path),
       })
-    expect(elabInputsOf(transformedRead()).filter(row => row.automatic).map(row => row.automatic?.value)).toEqual([null, null, null, null])
+    expect(elabInputsOf(transformedRead()).filter(row => row.automatic).map(row => row.automatic?.value)).toEqual([null, null, 3, 12])
     expect(transformedRead().diagnostics).toEqual([])
     imageValues['width'] = 0
     expect(transformedRead().diagnostics.some(problem => problem.code === 'automatic.default')).toBe(true)
@@ -80,7 +80,7 @@ describe('media before a run', () => {
       { kind: 'input', id: 'value', optional: false, type: { kind: 'concrete', name: 'INT' } },
       { kind: 'output', id: 'width', type: { kind: 'concrete', name: 'INT' }, knownValue: { input: 'value' } },
     ] })
-    expect(elabInputsOf(transformedRead()).filter(row => row.automatic).map(row => row.automatic?.value)).toEqual([12, 8, 5, 24])
+    expect(elabInputsOf(transformedRead()).filter(row => row.automatic).map(row => row.automatic?.value)).toEqual([12, 8, 3, 12])
     schemas.set('Image', { ...schemas.get('Image')!, body: [
       { kind: 'output', id: 'image', type: { kind: 'concrete', name: 'IMAGE' } },
     ] })

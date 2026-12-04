@@ -75,14 +75,14 @@ export function videoInputFacts(graph: GraphDef, resolve: (type: string) => Node
   if (editor && through) {
     const from = editor.parts.reads[through.source]
     const facts = from === undefined ? undefined : inputFacts(from)
-    let pendingControl = false
-    const edit = through.edit({
+    const pendingControls = new Set<string>()
+    const parts: MediaEditorParts = {
       field: part => {
         const path = editor.parts.writes[part] ?? editor.parts.reads[part]
         if (path === undefined) return undefined
         if (connectivity.isInputConnected(path)) {
           const value = incomingValue(path)
-          if (value === undefined) pendingControl = true
+          if (value === undefined) pendingControls.add(part)
           return value
         }
         const row = elabInputsOf(elab).find(item => valueKeyOf(item) === path)
@@ -91,13 +91,24 @@ export function videoInputFacts(graph: GraphDef, resolve: (type: string) => Node
       },
       choice: id => producer.dynamic?.[id]?.selected,
       params: editor.widget.options,
-    })
+    }
+    const edit = through.edit(parts)
     if (facts && edit !== undefined) {
       if (edit === null) return facts
       if (!facts.pending?.length) return editFacts(facts, [edit])
     }
     if (facts && Object.values(facts).some(value => typeof value === 'number' && !Number.isFinite(value))) return undefined
-    if (!facts?.pending?.length && !(facts && pendingControl)) return undefined
+    if (facts && !facts.pending?.length && editor.widget.widgetType === 'VIDEO_FRAMES' && pendingControls.size > 0 &&
+        [...pendingControls].every(part => part === 'width' || part === 'height')) {
+      // Resize does not affect the selected frames or their rate.
+      const temporalEdit = through.edit({ ...parts, field: part => pendingControls.has(part) ? 0 : parts.field(part) })
+      const temporalFacts = temporalEdit ? editFacts(facts, [temporalEdit]) : undefined
+      if (temporalFacts) {
+        const { width: _width, height: _height, ...known } = temporalFacts
+        return { ...known, pending: ['width', 'height'] }
+      }
+    }
+    if (!facts?.pending?.length && !(facts && pendingControls.size > 0)) return undefined
   }
   if (!editor && output?.spec.represents) return inputFacts(output.spec.represents.input)
   // Only produced media can supply these facts at runtime. File failures stay unavailable.
