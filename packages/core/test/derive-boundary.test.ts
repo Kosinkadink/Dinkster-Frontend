@@ -1258,7 +1258,7 @@ describe('Boundary sample acceptance compilation', () => {
     () => ({ kind: 'initial', schemaResolverFor: (current) => documentResolver(current, resolveBoundarySample) }))
   it('keeps a broken middle binding inert without blocking or changing unrelated rows', () => {
     const doc = boundarySample(2)
-    const store = storeFor(doc)
+    const store = storeFor({ ...doc, graphs: { ...doc.graphs, detail: { ...doc.graphs.detail!, keepUnusedPins: true } } })
     const before = store.doc.graphs.detail!.boundary!.body
     const changed = store.dispatch({ command: 'boundary.unbind', params: {
       graphId: 'detail', side: 'inputs', itemId: 'strength', node: 'sample', port: 'strength',
