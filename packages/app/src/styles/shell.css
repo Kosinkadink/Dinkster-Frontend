@@ -681,3 +681,7 @@ section.editor-group:not(:only-of-type):not([data-focused='true']) .tab.active {
   background: color-mix(in srgb, var(--dinkster-interaction-hover) 55%, transparent);
   box-shadow: inset 0 0 0 var(--dinkster-border-width) var(--dinkster-border-hover);
 }
+
+.shell > .dinkster-root > .dinkster-message {
+  margin: var(--dinkster-space-8) var(--dinkster-space-12) 0;
+}

@@ -9,7 +9,7 @@ import { BlueprintIcon, invalidatePageReads } from '@dinkster/ui'
 import { classifyLibraryChange } from '@dinkster/client'
 import { desktopSaveBridge } from './desktop-bridge.js'
 import { DUPLICATE_BOARD_NAME, DUPLICATE_WORKFLOW_NAME, lowestFreeName, savedDocumentNames } from './document-names.js'
-import type { HomeRecovery } from './home-recovery.js'
+import { createLibraryErrorTracker, isLibraryPauseErrorText, type HomeRecovery } from './home-recovery.js'
 import { failureMessage, failureReason, schemaLoadFailure, type SchemaFailureReason } from './request-failure.js'
 import { missingAssetText } from './asset-browser/helpers.js'
 import { createAppPageTabs } from './app-page-tabs.js'
@@ -9812,10 +9812,13 @@ export class AppState {
         this.documentNameProblems.update((problems) => new Map(problems).set(tab.id, DUPLICATE_WORKFLOW_NAME))
         return false
       }
+      const detail = failureMessage(e, 'The workflow could not be saved.')
       this.reportProblems(tab.id, [
-        diag('error', 'validation', 'library.saveFailed', failureMessage(e, 'The workflow could not be saved.')),
+        diag('error', 'validation', 'library.saveFailed', detail),
       ])
-      this.showTransientStatus(failureMessage(e, `The workflow could not be saved on ${backend.label}.`), { tone: 'error', persistent: true })
+      if (!isLibraryPauseErrorText(detail)) {
+        this.showTransientStatus(failureMessage(e, `The workflow could not be saved on ${backend.label}.`), { tone: 'error', persistent: true })
+      }
       return false
     }
   }

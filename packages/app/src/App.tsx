@@ -59,6 +59,7 @@ import { ProductButton as SharedProductButton, ProductConfirmation, ProductConfi
 import PanelTop from 'lucide-solid/icons/panel-top'
 import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal'
 import type { ShellNavigation } from './Shell.js'
+import { createLibraryErrorTracker } from './home-recovery.js'
 import { AccountControl, createAccountSession, MachineSignInDialog } from './AccountControl.js'
 import '@dinkster/ui/styles.css'
 import { ProductEmptyState } from './ProductSurfaces.js'
@@ -415,6 +416,9 @@ export function App(props: {
   useFieldFocus()
   const app = props.app
   const homeRecovery = props.shell?.recovery
+  const standaloneLibraryErrors = homeRecovery ? undefined : createLibraryErrorTracker()
+  const libraryError = () => homeRecovery ? homeRecovery.libraryError() : standaloneLibraryErrors?.error()
+  const dismissLibraryError = () => homeRecovery ? homeRecovery.dismissLibraryError() : standaloneLibraryErrors?.dismiss()
   app.homeRecovery = homeRecovery
   onCleanup(() => app.dispose())
   const browserParams = new URLSearchParams(window.location.search)
@@ -3848,6 +3852,16 @@ export function App(props: {
           <div class="dinkster-root" data-testid="recovery-storage-error">
             <ProductErrorBanner onDismiss={() => app.clearProblems(problem.owner)}>
               {problem.message}
+            </ProductErrorBanner>
+          </div>
+        )}
+      </Show>
+
+      <Show when={libraryError()}>
+        {(problem) => (
+          <div class="dinkster-root" data-testid="library-error-banner">
+            <ProductErrorBanner onDismiss={dismissLibraryError}>
+              {problem()}
             </ProductErrorBanner>
           </div>
         )}

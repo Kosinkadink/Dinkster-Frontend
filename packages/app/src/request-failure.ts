@@ -28,6 +28,14 @@ export function pageLoadFailure(error: unknown, sentence: string, accessDeniedSe
 
 export function failureMessage(error: unknown, sentence = t('request.failure')): string {
   const reason = failureReason(error)
+  if (reason !== undefined && (
+    reason.startsWith('Library update ') ||
+    reason.startsWith('Library move ') ||
+    reason.startsWith('This library cannot be opened because native file locking is unavailable:') ||
+    reason.startsWith('This library moved to ') ||
+    reason.startsWith('Lost the library connection.') ||
+    reason.startsWith('The library is still in use')
+  )) return reason
   return reason === undefined ? sentence : sentence === t('request.failure') ? reason : `${sentence} ${reason}`
 }
 
