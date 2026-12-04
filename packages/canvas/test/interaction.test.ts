@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   asNodeId, asPortId, compile, coreCommandRegistry, deriveBoundarySchema, documentResolver, DocumentStore, loadDocument, occurrenceDynamicView,
-  parseDinksterSchema, planOccurrenceLinkCommand, type DinksterWireSchema,
+  lifecycleFlattenFingerprint, parseDinksterSchema, planFlattenBoundaryRoutes, planOccurrenceLinkCommand, type DinksterWireSchema,
   type CommandInvocation, type Json, type JsonObject, type NodeSchema, type TypeExpr, type WorkflowDocument,
   boundaryOf,
   boundaryItems,
@@ -6193,6 +6193,34 @@ describe('link double-click interaction', () => {
         expect(rebend.ok, JSON.stringify(rebend)).toBe(true)
         const nextId = Object.keys(store.doc.graphs.detail!.reroutes)[0]!
         expect(boundaryItems(store.doc.graphs.detail!.boundary, 'outputs').at(-1)!.binds.viaReroute).toBe(nextId)
+        for (const flattenDoc of [wired, { ...wired, graphs: { ...wired.graphs, detail: store.doc.graphs.detail! } }]) {
+          const body = flattenDoc.graphs.detail!
+          const parent = flattenDoc.graphs.root!
+          const plan = planFlattenBoundaryRoutes(body, documentResolver(flattenDoc, resolveBoundarySample), parent.nodes.first!, parent)
+          const flattened = new DocumentStore(flattenDoc, coreCommandRegistry(), 200, undefined,
+            () => ({ kind: 'initial', schemaResolverFor: () => resolveBoundarySample }))
+          const result = flattened.dispatch({ command: 'subgraph.flatten', params: {
+            graphId: 'root', instancePath: [], nodeId: 'first', placementCenter: { x: 200, y: 200 },
+            resolvedGeometry: {
+              occurrence: { id: 'first', kind: 'node', x: 100, y: 100, width: 200, height: 200 },
+              body: [
+                ...Object.keys(body.nodes).map((id, index) => ({ id, kind: 'node', x: index * 250, y: 100, width: 200, height: 500 })),
+                ...Object.keys(body.reroutes).map((id) => ({ id, kind: 'reroute', x: -150, y: 130, width: 0, height: 0 })),
+              ],
+            }, ...plan,
+            selectionFingerprint: lifecycleFlattenFingerprint(flattenDoc, 'root', 'first', {
+              boundaryPlan: plan.boundaryPlan, statePlan: plan.statePlan, schemaPlanDigest: plan.schemaPlanDigest,
+            }),
+          } as unknown as Json })
+          expect(result.ok, JSON.stringify(result)).toBe(true)
+          const prompt = compile({ document: flattened.doc, revision: 1, resolve: resolveBoundarySample,
+            scope: { kind: 'full' }, connection: 'bend' as never, schemaHash: 'sample' })
+          expect(prompt.ok, JSON.stringify(prompt)).toBe(true)
+          if (prompt.ok) expect(prompt.artifact.prompt['second.sample']!.inputs.image).toEqual(['imageA', 0])
+          expect(Object.keys(flattened.doc.graphs.root!.reroutes)).toHaveLength(Object.keys(body.reroutes).length)
+          expect(flattened.undo()).toBe(true)
+          expect(flattened.doc.graphs.root!.links).toEqual(parent.links)
+        }
         expect(store.dispatch({ command: 'reroute.remove', params: { graphId: 'detail', rerouteIds: [nextId] } }).ok).toBe(true)
         expect(boundaryItems(store.doc.graphs.detail!.boundary, 'outputs').at(-1)!.binds)
           .toEqual({ kind: 'unbound', type: { kind: 'concrete', name: 'IMAGE' }, fromInput: 'image' })

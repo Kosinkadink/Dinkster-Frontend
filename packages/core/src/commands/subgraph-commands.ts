@@ -1675,8 +1675,16 @@ const subgraphFlatten: CommandDefinition = {
     const materializedDeliveryCount = occurrencePlan?.links.length ??
       (Object.keys(body.links).length + Object.keys(body.nets).length)
     const projectedDeliveryCount = occurrencePlan?.projectedParentLinks.length ?? 0
+    const literalJunctionInputs = boundaryItems(body.boundary, 'inputs').filter((item) => {
+      const binding = item.binds
+      return binding.kind === 'port' && binding.viaReroute !== undefined &&
+        !occurrencePlan?.links.some((link) => isRerouteRef(link.to) && link.to.reroute === binding.viaReroute) &&
+        !occurrencePlan?.projectedParentLinks.some((link) => link.toGraphId === body.id && isRerouteRef(link.to) && link.to.reroute === binding.viaReroute) &&
+        !Object.values(parent.links).some((link) => isPortEndpoint(link.to) && link.to.node === nodeId && link.to.port === item.id) &&
+        !Object.values(parent.nets).some((net) => net.sinks.some((sink) => sink.node === nodeId && sink.port === item.id))
+    })
     const requiredIds = Object.keys(body.nodes).length + Object.keys(body.reroutes).length +
-      materializedDeliveryCount + projectedDeliveryCount + additionalDeliveries + netJunctionDeliveries
+      materializedDeliveryCount + projectedDeliveryCount + additionalDeliveries + netJunctionDeliveries + literalJunctionInputs.length
     const allocationStart = tx.actor === undefined ? parent.nextOrdinal : actorCursorOf(parent.actorCursors, tx.actor)
     if (!Number.isSafeInteger(allocationStart + requiredIds) || allocationStart + requiredIds > Number.MAX_SAFE_INTEGER) {
       return [lifecycleError('subgraph.lifecycle.idExhausted', 'subgraph.flatten: parent graph id space is exhausted', graphId, instancePath, nodeId)]
@@ -1720,6 +1728,19 @@ const subgraphFlatten: CommandDefinition = {
     // shows whole, the matching row of each inner construct.
     const plannedSchemas = params.schemaSnapshot as unknown as Readonly<Record<string, NodeSchema>>
     const targetsAt = (item: BoundaryItem, outerPort: string, side: 'input' | 'output'): readonly BoundaryBinding[] | undefined => {
+      if (side === 'output' && item.binds.kind === 'unbound' && item.binds.fromInput !== undefined) {
+        const inputId = item.binds.fromInput
+        const source = Object.values(parent.links).find((link) =>
+          isPortEndpoint(link.to) && link.to.node === nodeId && link.to.port === inputId)?.from
+          ?? Object.values(parent.nets).find((net) => net.sinks.some((sink) => sink.node === nodeId && sink.port === inputId))?.source
+        if (source !== undefined) return [isRerouteRef(source)
+          ? { kind: 'unbound', type: item.binds.type, viaReroute: source.reroute }
+          : isWidgetTapRef(source) ? { kind: 'widgetTap', ...source } : { kind: 'port', ...source }]
+        const target = boundaryInputs.get(inputId)?.binds
+        const node = target?.kind === 'port' ? nodeIds.get(target.node) : undefined
+        return target?.kind === 'port' && node !== undefined
+          ? [{ kind: 'widgetTap', node: asNodeId(node), tap: target.port }] : []
+      }
       if (item.binds.kind !== 'construct') return targetsFor(item)
       // Input aliases receive the same fields, but only the primary produces outputs.
       const authored = [item.binds, ...(side === 'input' ? item.alsoBinds ?? [] : [])]
@@ -1977,6 +1998,20 @@ const subgraphFlatten: CommandDefinition = {
         return [lifecycleError('subgraph.flatten.modeUnsupported', `subgraph.flatten: muted output '${(parent.links[id]!.from as PortRef).port}' passes on a value that is not muted`, graphId, instancePath, nodeId)]
       }
       links[id] = { ...link, from }
+    }
+
+    for (const item of literalJunctionInputs) {
+      const binding = item.binds
+      if (binding.kind !== 'port' || binding.viaReroute === undefined) continue
+      const target = nodeIds.get(binding.node)!
+      const reroute = rerouteIds.get(binding.viaReroute)!
+      // The inner field owns the retained value after its boundary disappears.
+      // Read it without routing the value back into the field being tapped.
+      for (const [id, link] of Object.entries(links)) {
+        if (isPortEndpoint(link.to) && link.to.node === target && link.to.port === binding.port && isRerouteRef(link.from)) delete links[id]
+      }
+      const id = allocator.mint('l')
+      links[id] = { id: asLinkId(id), from: { node: asNodeId(target), tap: binding.port }, to: { reroute: asRerouteId(reroute) } }
     }
 
     const parentView = doc.view.graphs[graphId] ?? { nodes: {} }
