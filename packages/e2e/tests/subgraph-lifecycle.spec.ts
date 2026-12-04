@@ -1,7 +1,7 @@
 
 import { expect, nativeTest, openRailPanel, test, waitForWorkspaceReady, subgraphMarkPoint, type Page } from './fixtures.js'
 
-nativeTest('Shift-disconnecting output fan-out at either subgraph wall restores every wire with one Undo', async ({ page }, testInfo) => {
+nativeTest('Shift-disconnecting subgraph fan-out keeps wall pins and restores every wire with one Undo', async ({ page }, testInfo) => {
   await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$))).*/, (route) => route.fulfill({ status: 503, json: {} }))
   await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'wire-removal-fixture', schemaWire: 2 }, nodes: {},
@@ -41,6 +41,7 @@ nativeTest('Shift-disconnecting output fan-out at either subgraph wall restores 
       } },
     }, 'Subgraph wire removal')
   })).toEqual([])
+  await expect.poll(() => page.evaluate(() => 'settle' in window.__dinksterTest!.app.activeTab()!.store)).toBe(true)
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(6)
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.8 }))
   const before = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs)
@@ -71,7 +72,9 @@ nativeTest('Shift-disconnecting output fan-out at either subgraph wall restores 
     const graph = source === 'source' ? 'root' : 'sub'
     await expect.poll(() => page.evaluate((graph) => Object.keys(window.__dinksterTest!.app.activeTab()!.store.doc.graphs[graph]!.links), graph)).toEqual(graph === 'root' ? ['outgoing'] : [])
     if (graph === 'sub') expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.sub!.boundary!.body
-      .filter((entry) => entry.kind === 'output'))).toEqual([])
+      .filter((entry) => entry.kind === 'output'))).toEqual([
+        { kind: 'output', id: 'output', displayName: 'image', binds: { kind: 'unbound', type: { kind: 'concrete', name: 'IMAGE' } } },
+      ])
     await page.screenshot({ path: testInfo.outputPath(`wall-${source}-after.png`) })
     await page.keyboard.press('Control+z')
     await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs)).toEqual(before)
