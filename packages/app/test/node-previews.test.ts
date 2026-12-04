@@ -773,14 +773,14 @@ describe('deriveNodePreviewSurface frame-ring animation', () => {
   })
 
   it('shows only the selected scoped output text, including stored group members', () => {
-    const schema = { type: 'test.scoped-preview', body: [{
+    const schema: NodeSchema = { type: 'test.scoped-preview', displayName: 'Scoped preview', category: 'test', source: 'v3', isOutputNode: false, body: [{
       kind: 'choice', id: 'result_kind', required: true, default: 'plain', shared: [], options: [
         { key: 'plain', rows: [{ kind: 'output', id: 'result', type: { kind: 'concrete', name: 'STRING' }, preview: true }] },
-        { key: 'grouped', rows: [{ kind: 'group', id: 'results', grows: 'manual', minMembers: 0,
+        { key: 'grouped', rows: [{ kind: 'group', id: 'results', grows: 'button', minMembers: 0,
           keys: { kind: 'named', names: ['first', 'second'] },
           value: { kind: 'output', id: 'value', type: { kind: 'concrete', name: 'STRING' }, preview: true } }] },
       ],
-    }] } as NodeSchema
+    }] }
     const e = { ...exec({}), nodes: { n1: { state: 'done' as const, outputs: {
       'result_kind.result': { typeId: 'STRING', value: 'Plain result' },
       'result_kind.results.second': { typeId: 'STRING', value: 'Second member result' },
