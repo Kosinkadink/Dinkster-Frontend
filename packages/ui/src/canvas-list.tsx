@@ -399,7 +399,7 @@ export function CanvasRowList(
   const statusBelow = (): boolean => props.status !== undefined && props.options.length > 0
   const listBody = (<>
     <div ref={(element) => (body = element)} class="dinkster-canvas-list" data-frozen={props.frozen === true}
-      onWheel={pointer.wheel}
+      on:wheel={{ handleEvent: pointer.wheel, capture: true }}
       onPointerLeave={pointer.leave}
       onPointerDown={pointer.wheel}
       onScroll={() => pointer.scroll(body)}>

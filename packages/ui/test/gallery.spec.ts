@@ -592,6 +592,20 @@ test('wheel input over drawn bars scrolls their own surface', async ({ page }) =
   expect(await page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(pageBefore)
   await choice.press('Enter')
   await expect(choice).toHaveText(candidateText)
+
+  await page.getByRole('button', { name: 'Toggle canvas list', exact: true }).click()
+  const canvasOptions = page.getByRole('listbox', { name: 'Canvas environment options', exact: true })
+  await canvasOptions.scrollIntoViewIfNeeded()
+  const canvasCandidate = canvasOptions.getByRole('option').nth(5)
+  await canvasCandidate.hover()
+  await expect(canvasCandidate).toHaveAttribute('data-active', 'true')
+  const canvasRail = (await canvasOptions.locator('xpath=following-sibling::div[@data-axis="y"]').boundingBox())!
+  const canvasPageBefore = await page.evaluate(() => document.scrollingElement!.scrollTop)
+  await page.mouse.move(canvasRail.x + canvasRail.width / 2, canvasRail.y + canvasRail.height / 2)
+  await page.mouse.wheel(0, 151)
+  await expect.poll(() => canvasOptions.evaluate((element) => element.scrollTop)).toBe(151)
+  await expect(canvasOptions.locator('[data-active="true"]')).toHaveCount(0)
+  expect(await page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(canvasPageBefore)
 })
 
 test('every element that scrolls on any gallery page draws the shared scrollbar', async ({ page }) => {
