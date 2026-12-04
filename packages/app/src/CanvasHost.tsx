@@ -281,7 +281,7 @@ import { openEditorPicture, readEditorCurve, readEditorRegions } from './in-node
 import { openLoad3dSource } from './load3d-source.js'
 import { boundedVisibleOverlayKeys, mediaScreenRect, overlayClipStyle, retainActiveOverlayKeys, type EditorWorldRect } from './widget-editor-position.js'
 import { bindFocusedCanvasTestBridge } from './test-bridge.js'
-import { boundaryItems, FRAME_RATE_MAX } from '@dinkster/core'
+import { boundaryItems } from '@dinkster/core'
 import { fetchSavePlaces, savePlacesRead, placeLabel } from './storage-places.js'
 import Undo2 from 'lucide-solid/icons/undo-2'
 
@@ -1315,6 +1315,9 @@ export function NodeValueOverlay(props: {
     </NodeOverlayRoot>
   )
 }
+
+/** The fastest a batch of pictures plays in Preview, in frames per second. */
+const FRAME_RATE_MAX = 240
 
 /** Regions on their picture, one frame at a time, with one line per region under them. */
 function NodeRegionsValue(props: { readonly content: Extract<NodeValueContent, { kind: 'regions' }> }) {
@@ -10667,14 +10670,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                     strip={current().output.strip}
                     onPick={page}
                     play={current().output.playable === true ? {
+                      // Preview stores its rate in "frame_rate", a row the run never receives, so typing it is an undoable edit.
                       frameRate: (() => {
                         docTick()
                         const tab = activeTab()
-                        return tab?.store.doc.view.graphs[currentGraphId(tab)]?.nodes[current().id]?.frameRate ?? 24
+                        const rate = tab?.store.doc.graphs[currentGraphId(tab)]?.nodes[current().id]?.values['frame_rate']
+                        return typeof rate === 'number' && rate > 0 ? rate : 24
                       })(),
                       onFrameRate: (frameRate: number) => {
                         const tab = activeTab()
-                        if (tab) props.app.dispatchTo(tab, { command: 'view.setNodeFrameRate', params: { graphId: currentGraphId(tab), nodeId: current().id, frameRate } })
+                        if (tab) void props.app.dispatchEditTo(tab, { command: 'node.setValue',
+                          params: { graphId: currentGraphId(tab), nodeId: current().id, inputId: 'frame_rate', value: frameRate } })
                       },
                     } : undefined}
                     rect={rect()}

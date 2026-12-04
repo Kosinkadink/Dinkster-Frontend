@@ -670,7 +670,6 @@ export const WORKFLOW_SCHEMA = {
         collapsed: { type: 'boolean' },
         views: { type: 'object', additionalProperties: { type: 'string' } },
         textLines: { type: 'object', additionalProperties: { type: 'number' } },
-        frameRate: { type: 'number', exclusiveMinimum: 0, maximum: 240 },
         previewFolded: { type: 'boolean' },
         minimizedPreviewOpen: { type: 'boolean' },
         sections: {
