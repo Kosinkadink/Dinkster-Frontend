@@ -6764,6 +6764,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     }
 
     function diagnosticsForScene(tab: Tab, scene: Scene, instancePath: readonly string[], managed: readonly Diagnostic[]): readonly Diagnostic[] {
+      // Projected children are checked in their own occurrence scenes.
+      scene = { ...scene, nodes: scene.nodes.filter((node) => node.source === undefined) }
       const reg = props.app.registryForTab(tab)
       const companionInputs = props.app.problemFixes.companionInputs(tab, scene.graphId, instancePath)
       const widgetDiags = widgetValueDiagnostics(scene, instancePath, companionInputs, managed)

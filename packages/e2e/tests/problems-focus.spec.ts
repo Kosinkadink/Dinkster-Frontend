@@ -41,6 +41,48 @@ test.beforeEach(async ({ page }, testInfo) => {
   await openRailPanel(page, 'Problems')
 })
 
+test('Open subgraph problems use each occurrence outer input before entering', async ({ page }) => {
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{
+      type: 'NumberSource', displayName: 'Number source', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'output', id: 'out', type: { kind: 'concrete', name: 'INT' } }],
+    }])
+    app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'frame-occurrence-problems', root: 'root',
+      graphs: {
+        root: { id: 'root', name: 'Root', nextOrdinal: 5, nets: {}, reroutes: {}, nodes: {
+          image: { id: 'image', type: 'ProblemSource', values: {} },
+          number: { id: 'number', type: 'NumberSource', values: {} },
+          bad: { id: 'bad', type: '#body', title: 'Image detail', values: {} },
+          good: { id: 'good', type: '#body', title: 'Number detail', values: {} },
+        }, links: {
+          bad: { id: 'bad', from: { node: 'image', port: 'out' }, to: { node: 'bad', port: 'input' } },
+          good: { id: 'good', from: { node: 'number', port: 'out' }, to: { node: 'good', port: 'input' } },
+        } },
+        body: { id: 'body', name: 'Detail', nextOrdinal: 2, nets: {}, reroutes: {}, links: {},
+          nodes: { target: { id: 'target', type: 'ProblemTarget', values: {} } },
+          boundary: { body: [{ kind: 'input', id: 'input', binds: { kind: 'port', node: 'target', port: 'input' } }] } },
+      },
+      view: { graphs: { root: { nodes: {
+        image: { position: { x: 30, y: 50 } }, number: { position: { x: 30, y: 400 } },
+        bad: { position: { x: 350, y: 50 }, frame: { open: true } },
+        good: { position: { x: 350, y: 400 }, frame: { open: true } },
+      } }, body: { nodes: { target: { position: { x: 60, y: 80 } } } } } },
+    }, 'Occurrence problems')
+  })
+  const panel = page.getByTestId('problems-panel')
+  const cause = panel.getByTestId('problem-box-line').filter({ hasText: 'but the outer input sends an image' })
+  await expect(cause).toHaveCount(1)
+  const bad = panel.getByRole('group', { name: 'Problem Target', exact: true }).filter({ hasText: 'in Image detail' })
+  await expect(bad).toContainText('but the outer input sends an image')
+  await expect(panel.getByRole('group', { name: 'Problem Target', exact: true }).filter({ hasText: 'in Number detail' })).toHaveCount(0)
+  await bad.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Show on canvas' }).click()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.instancePath.get())).toEqual(['bad'])
+  await expect(cause).toHaveCount(1)
+})
+
 test('Show on canvas from a block menu centers and selects a warned node', async ({ page }) => {
   const block = page.getByTestId('problems-panel').getByRole('group', { name: 'Problem Target' })
   await expect(block).toBeVisible()
@@ -159,6 +201,10 @@ test('Problems shows each declared rule once per occurrence and edits its intend
       },
       view: { graphs: {} },
     }, 'Repeated rule causes')
+    for (const nodeId of ['first', 'second']) {
+      await app.dispatchTo(app.activeTab()!, { command: 'view.setSubgraphFrame',
+        params: { graphId: 'root', nodeId, open: true } })
+    }
     await app.queue(app.activeTab()!)
     app.reportProblems(app.activeTab()!.id, [
       { severity: 'warning', origin: 'runtime', code: 'runtime.root',
