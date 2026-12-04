@@ -118,6 +118,7 @@ const nodeStatus = (
 
 const nodeOutputStatus = (output: NodeOutputText | undefined): string | undefined => {
   if (output === undefined) return undefined
+  if (output.unknown === true) return 'no value yet'
   const text = output.text.split('\n').map((line) => line.trim()).filter(Boolean)
   if (output.error === true) {
     if (text[0]?.toLowerCase() === 'preview error') text.shift()

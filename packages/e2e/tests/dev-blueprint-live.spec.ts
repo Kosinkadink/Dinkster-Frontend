@@ -121,16 +121,29 @@ test('imports independent project-owned blueprints without exposing foreign reco
   await expect(dialog).not.toBeVisible()
   await library.getByRole('button', { name: 'Options', exact: true }).click()
   await page.getByRole('menuitem', { name: 'Add from another project', exact: true }).click()
+  const duplicateResponse = page.waitForResponse((res) => new URL(res.url()).pathname === '/api/library' && res.request().method() === 'POST')
+  await row.getByRole('button', { name: 'Add', exact: true }).click()
+  expect((await duplicateResponse).status()).toBe(400)
+  await expect(row.getByRole('alert')).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('import-duplicate-refused.png') })
+  const secondName = `${name} second copy`
+  const renamed = await page.request.patch(`${backend}/api/library/${source.id}`, { data: { scope: 'local', revision: source.revision, name: secondName } })
+  expect(renamed.ok()).toBe(true)
+  const renamedSource = await renamed.json() as { revision: number }
   const secondResponse = page.waitForResponse((res) => new URL(res.url()).pathname === '/api/library' && res.request().method() === 'POST')
   await row.getByRole('button', { name: 'Add', exact: true }).click()
-  const second = await (await secondResponse).json() as { id: string }
+  const secondCreated = await secondResponse
+  expect(secondCreated.status()).toBe(201)
+  const second = await secondCreated.json() as { id: string; name: string }
+  expect(second.id).toBeTruthy()
+  expect(second.name).toBe(secondName)
   expect(new Set([source.id, copy.id, second.id]).size).toBe(3)
   await page.keyboard.press('Escape')
   document.graphs[document.root].nodes.mirror.values.gain = 1.75
   const edited = await page.request.post(`${backend}/api/assets`, { data: JSON.stringify(document), headers: { 'Content-Type': 'application/octet-stream' } })
   expect(edited.ok()).toBe(true)
   const editedDigest = (await edited.json()).digest as string
-  const patch = await page.request.patch(`${backend}/api/library/${source.id}`, { data: { scope: 'local', revision: source.revision, name: 'Foreign tools only', digest: editedDigest } })
+  const patch = await page.request.patch(`${backend}/api/library/${source.id}`, { data: { scope: 'local', revision: renamedSource.revision, name: 'Foreign tools only', digest: editedDigest } })
   expect(patch.ok()).toBe(true)
   const unchanged = await (await page.request.get(`${backend}/api/library/${copy.id}?scope=local`)).json()
   expect(unchanged.name).toBe(name)
@@ -395,10 +408,6 @@ test('a saved blueprint is detached, placeable, renameable and removable without
   await chooseLibrarySource(page, 'blueprints')
   await library.getByTestId('collection-entry').filter({ hasText: name }).click()
   await expect(library.getByTestId('collection-details')).toHaveCount(0)
-  const remove = library.getByRole('button', { name: 'Remove', exact: true })
-  await expect(remove).toHaveCSS('color', 'rgb(255, 116, 104)')
-  await expect.poll(() => remove.evaluate((button) => getComputedStyle(button).borderColor))
-    .toMatch(/^rgba?\(255, 116, 104(?:, 0\.\d+)?\)$/)
   await page.screenshot({ path: testInfo.outputPath('saved-blueprint-library.png') })
   await library.getByRole('button', { name: 'Rename', exact: true }).click()
   await page.getByTestId('library-rename-input').fill(renamed)

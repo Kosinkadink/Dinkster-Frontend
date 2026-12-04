@@ -131,6 +131,8 @@ export interface SolveResult {
    * expression). Undefined when the node/port is not elaborated.
    */
   portTypeOf(node: NodeId, side: 'input' | 'output', port: string, namespaceVariables?: boolean): TypeExpr | undefined
+  /** Outer shape delivered by wires, before any consumer-side list adaptation. */
+  incomingCardinalityOf(node: NodeId, port: string): 'list' | 'scalar' | 'unknown'
   /** Exact list length; unknown and non-list ports return undefined, not zero. */
   listCountOf(node: NodeId, side: 'input' | 'output', port: string): number | undefined
   /** Exact joining contribution: a scalar contributes one, a list its length. */
@@ -1227,7 +1229,15 @@ export function solveGraphTypes(
     const side = incoming !== undefined || firstSlotBinding !== undefined || outgoing === undefined ? 'input' : 'output'
     let message: string | MessageParts
     const hasWords = (...types: readonly TypeExpr[]): boolean => types.every((type) => typeHasProblemWords(type, resolve.typeDisplayNames))
-    if (firstSlotBinding !== undefined) {
+    const fan = firstProjected && firstProjected.index >= (options.projectedInputs?.length ?? 0) ? projections[firstProjected.index]?.variableSource : undefined
+    if (fan !== undefined && edges.length === 2 && edges.every(({ source }) => source.kind === 'projectedInput' && projections[source.index]?.variableSource === fan) &&
+        !typesCompatible(edges[0]!.toType, edges[1]!.toType)) {
+      const sinks = edges.map(({ to, toType }) => {
+        const named = toType.kind === 'union' && toType.names.find((name) => name.toLowerCase() === rowLabel(to, 'input')?.toLowerCase())
+        return words(named ? typeExprFromTypeId(named) : toType)
+      })
+      message = `This input feeds both ${sinks[0]} and ${sinks[1]}; no single type fits both.`
+    } else if (firstSlotBinding !== undefined) {
       const selected = specializedSlots.find((slot) => slot.ref.node === target.node && slot.ref.port === target.port)!.selectedType
       const origin = incoming === undefined ? undefined : incoming.source.kind === 'projectedInput' ? messageParts('the outer input') : sourceName(incoming.from, incoming.fromSide)
       const needing = declared === undefined ? rowName(target, 'input') : rowName({ node: ownerNode, port: asPortId(declared[0]) }, 'input')
@@ -1285,6 +1295,9 @@ export function solveGraphTypes(
       if (declared === undefined) continue
       const solved = substitute(declared, trace.ref.node)
       if (!isKnown(solved) || typesCompatible(solved, slot.selectedType)) continue
+      if (diagnostics.some((diagnostic) => diagnostic.severity === 'error' &&
+          diagnostic.anchor?.port?.node === slot.ref.node && diagnostic.anchor.port.port === slot.ref.port &&
+          diagnostic.data?.['sourceNode'] === trace.ref.node && diagnostic.data['sourcePort'] === trace.ref.port)) continue
       diagnostics.push(problem('warning', 'solve.slot.staleSpecialization', slot.ref, 'input', sameNameRefusal(slot.selectedType, solved) ?? (typeHasProblemWords(slot.selectedType, resolve.typeDisplayNames) && typeHasProblemWords(solved, resolve.typeDisplayNames)
         ? names`${rowName(slot.ref, 'input')} is set to ${words(slot.selectedType, 'name')}, but ${sourceName(trace.ref)} sends ${words(solved)}.`
         : names`${rowName(slot.ref, 'input')} is set to a type ${sourceName(trace.ref)} does not send.`), {
@@ -1308,6 +1321,25 @@ export function solveGraphTypes(
     const entry = portTypes.get(node)
     const declared = entry ? (side === 'input' ? entry.inputs : entry.outputs).get(port) : undefined
     return declared === undefined ? undefined : substitute(declared, node, undefined, namespaceVariables)
+  }
+  const incomingCardinalityOf = (node: NodeId, port: string, seen = new Set<string>()): 'list' | 'scalar' | 'unknown' => {
+    const key = JSON.stringify([node, port])
+    if (seen.has(key)) return 'unknown'
+    const next = new Set([...seen, key])
+    const projected = (options.projectedInputs ?? []).flatMap((input, index) => {
+      if (input.to.node !== node || input.to.port !== port) return []
+      return [cardinalityOf(substitute(input.type, node, projectedVariablesByIndex.get(index)))]
+    })
+    const arrivals = [...projected, ...traceEndpointAll(def, { node, tap: asPortId(port) }, reroutes).flatMap((trace) => {
+      if (projected.length > 0 && (trace.kind === 'undriven' || trace.kind === 'tapValue' && trace.node === node && trace.input === port)) return []
+      if (trace.kind === 'output') return [cardinalityOf(portTypeOf(trace.ref.node, 'output', trace.ref.port) ?? { kind: 'wildcard' })]
+      if (trace.kind === 'tapValue') return [connectivityOf(trace.node).isInputConnected(trace.input)
+        ? incomingCardinalityOf(trace.node, trace.input, next)
+        : cardinalityOf(portTypeOf(trace.node, 'input', trace.input) ?? { kind: 'wildcard' })]
+      return ['unknown' as const]
+    })]
+    return arrivals.length > 0 && arrivals.every((shape) => shape === 'list') ? 'list'
+      : arrivals.length > 0 && arrivals.every((shape) => shape === 'scalar') ? 'scalar' : 'unknown'
   }
   const isListPort = (node: NodeId, side: 'input' | 'output', port: string, seen = new Set<string>()): boolean => {
     const cardinality = cardinalityOf(portTypeOf(node, side, port) ?? { kind: 'wildcard' })
@@ -1349,6 +1381,12 @@ export function solveGraphTypes(
               if (!membershipKnown(node, countPaths.get(node)?.[parts.slice(0, depth).join('.')])) unresolved = true
           }
           if (fact === undefined || fact === 'linked' || fact === 'linked_type') return
+          if (fact === 'linked_list') {
+            const cardinality = path === undefined || context.fixed?.has(name) || context.unknown?.has(name)
+              ? 'unknown' : incomingCardinalityOf(node, path)
+            if (cardinality !== 'unknown') facts.set(`linked_list(${name})`, cardinality === 'list')
+            return
+          }
           if (fact === 'list_count') {
             const count = path === undefined || context.fixed?.has(name) || context.unknown?.has(name) || !isListPort(node, 'input', path)
               ? undefined : countOf(node, 'input', path)
@@ -1484,6 +1522,7 @@ export function solveGraphTypes(
   return {
     resolutionOf: (node, templateId) => vars.resolutionOf(varKeyOf(node, templateId)),
     portTypeOf,
+    incomingCardinalityOf,
     itemCountOf: countOf,
     listCountOf: (node, side, port) => isListPort(node, side, port) ? countOf(node, side, port) : undefined,
     fanTypeOf: (item, namespaceVariables) => {

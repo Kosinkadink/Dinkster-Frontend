@@ -1592,8 +1592,8 @@ it('removes a project permanently, selects the next one and offers no Restore', 
   const toggle = () => document.querySelector<HTMLButtonElement>('dialog [role="switch"]')!
   expect(toggle().getAttribute('aria-checked')).toBe('false')
   toggle().click()
-  expect(document.querySelector('dialog')?.textContent).toContain('Its folder "input" and its 14 files')
-  expect(document.querySelector('dialog')?.textContent).toContain('"Shared results" is also used by "Bookshop diorama". It is kept.')
+  expect(document.querySelector('dialog')?.textContent).toContain('Its folder "Inputs" and its 14 files')
+  expect(document.querySelector('dialog')?.textContent).toContain('"shared" is also used by "Bookshop diorama". It is kept.')
   button('Cancel')!.click()
   await settle()
   await openDelete()

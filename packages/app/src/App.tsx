@@ -11,7 +11,7 @@ import { BrandMark } from './BrandMark.js'
 import { failureMessage } from './request-failure.js'
 import { StatusBar } from './StatusBar.js'
 import { AppToasts } from './AppToasts.js'
-import { activeLocale, asNodeId, asPromptId, diag, documentIdentityOf, documentResolver, executionKey, nodeStatesFromDinksterJob, parseDinksterRuntimePath, resolveImportedNodePacks, t, type CollectionEntry, type Diagnostic, type ExtensionHostUiContributionV1, type Json, type MenuItem, type MessageParams, type ReadonlySignal, type ResolvedMenuGroup, type SharedDocumentSession } from '@dinkster/core'
+import { activeLocale, asNodeId, asPromptId, diag, documentIdentityOf, documentResolver, executionKey, exposedParameters, exposedPreviews, nodeStatesFromDinksterJob, parseDinksterRuntimePath, resolveImportedNodePacks, t, type CollectionEntry, type Diagnostic, type ExtensionHostUiContributionV1, type Json, type MenuItem, type MessageParams, type ReadonlySignal, type ResolvedMenuGroup, type SharedDocumentSession } from '@dinkster/core'
 import type { DinksterValuesClient, ExecutionState, ExecutionStatus, LibraryProject } from '@dinkster/client'
 import { RequestFailure } from '@dinkster/client'
 import { ProjectImportDialog, readImportProjects, type ProjectImportKind } from './ProjectImportDialog.js'
@@ -927,6 +927,7 @@ export function App(props: {
   })
 
   const activeTab = () => props.projectOpening ? undefined : windowTabs().find((t): t is Tab => !isPageTab(t) && t.id === activeTabId())
+  const boundaryRemoval = useSignal(app.boundaryRemoval)
   const [boundaryStateTick, setBoundaryStateTick] = createSolidSignal(0)
   createEffect(() => {
     const tab = activeTab()
@@ -2176,7 +2177,8 @@ export function App(props: {
       when: () => {
         boundaryStateTick()
         const tab = activeTab()
-        return tab !== undefined && currentGraphId(tab) !== tab.store.doc.root
+        return tab !== undefined && (currentGraphId(tab) !== tab.store.doc.root ||
+          boundaryRemoval()?.tabId === tab.id)
       },
       component: () => <BoundaryPanel app={app} />,
     }),
@@ -3252,6 +3254,18 @@ export function App(props: {
       const tab = paneActiveTab()
       return app.lensRegistry.resolve(tab ? app.lensFor(tab.id) : undefined)
     }
+    // The App inputs button counts the fields and previews App view shows.
+    const [paneAppInputCount, setPaneAppInputCount] = createSolidSignal<number>()
+    createEffect(() => {
+      const tab = paneActiveTab()
+      if (!tab || paneCanvasLens().id !== 'exposure') {
+        setPaneAppInputCount(undefined)
+        return
+      }
+      const count = (doc: typeof tab.store.doc) => setPaneAppInputCount(exposedParameters(doc).length + exposedPreviews(doc).length)
+      count(tab.store.doc)
+      onCleanup(tab.store.document.subscribe(count))
+    })
     createEffect(() => {
       const viewOpen = viewMenu()
       const lensOpen = lensMenu()
@@ -3525,6 +3539,7 @@ export function App(props: {
               activeView={paneEditorKind()}
               appViewEnabled={appViewEnabled()}
               activeLens={paneCanvasLens()}
+              activeLensCount={paneAppInputCount()}
               lenses={app.lensRegistry.list().filter((lens) => lens.id !== 'exposure' || exposureEnabled())}
               viewMenuOpen={viewMenu()}
               lensMenuOpen={lensMenu()}

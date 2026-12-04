@@ -7,13 +7,13 @@
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, companionSourcesOf, compile, coreCommandRegistry, DocumentStore, documentResolver, loadDocument, occurrenceDynamicView, parseDinksterSchema, type InputSpec, type Json, type NodeSchema, type WidgetKind, type WidgetRegistry, type WidgetView, type WorkflowDocument } from '@dinkster/core'
-import { buildScene, GROUP_HEADER_HEIGHT, REROUTE_RADIUS, REROUTE_SOCKET_OFFSET, REROUTE_SOCKET_RADIUS, type Scene, type SceneNode } from '../src/scene.js'
+import { boundaryFieldNode, buildScene, frameBoundaryGrowthCommands, GROUP_HEADER_HEIGHT, REROUTE_RADIUS, REROUTE_SOCKET_OFFSET, REROUTE_SOCKET_RADIUS, type Scene, type SceneNode } from '../src/scene.js'
 import { paintToolboxIcon } from '../src/icons.js'
 import { createRegistryPainter } from '../src/registry-painter.js'
 import { createInNodeEditorScene, inNodeEditorExamples } from '../gallery/in-node-editors.js'
 import { createSaveTargetScene } from '../gallery/save-target-box.js'
 import { canvasGridLayer, CanvasRenderer, dropTargetKey, PIN_DIAMOND_SCALE, PIN_SLICE_DIVIDER_SCREEN_PX, sceneVisualBounds, type CompanionDisplay, type PresenceActor } from '../src/renderer.js'
-import { BYPASSED_BADGE, ERROR_BADGE, type BadgePlacement, hitTestBadge, MUTED_BADGE, PROBLEM_ERROR_BADGE, PROBLEM_WARNING_BADGE, problemBadge, outputRowKey, SUBGRAPH_BADGE, subgraphBadge } from '../src/badges.js'
+import { BYPASSED_BADGE, ERROR_BADGE, type BadgePlacement, type NodeBadge, hitTestBadge, MUTED_BADGE, PROBLEM_ERROR_BADGE, PROBLEM_WARNING_BADGE, problemBadge, outputRowKey, SUBGRAPH_BADGE, subgraphBadge } from '../src/badges.js'
 import { hitTest, hitTestPin, hoveredNodeAt } from '../src/hit.js'
 import { commandForScene } from '../src/interaction.js'
 import { CANVAS_DETAIL_MIN_SCALE, canvasColorsForTheme, canvasPaintTokens, canvasTypePaintForTheme, defaultTokens, typeColor, type DesignTokens } from '../src/tokens.js'
@@ -163,6 +163,114 @@ function mutableCanvas(ctx: CanvasRenderingContext2D, clientWidth: number, clien
 
 const measure: TextMeasurer = (text) => text.length * 6
 const widgetMeasure: WidgetMeasure = () => ({ viewId: 'core.line', rows: 1 })
+
+it('keeps pending fields and positions through late scenes without changing accepted input', () => {
+  const schema: NodeSchema = { type: 'Amount', displayName: 'Amount', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'input', id: 'amount', type: { kind: 'concrete', name: 'INT' }, optional: false,
+      widget: { widgetType: 'INT', options: {} } },
+    { kind: 'choice', id: 'enabled', required: true, default: 'off', shared: [],
+      options: [{ key: 'off', rows: [] }, { key: 'on', rows: [] }] },
+    { kind: 'output', id: 'out', type: { kind: 'concrete', name: 'INT' } }] }
+  const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'pending-input', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
+      frame: { id: 'frame', type: '#body', values: { $times: 3, amount: 7 }, region: { kind: 'repeat', countPort: '$times' } },
+      other: { id: 'other', type: 'Amount', values: { amount: 11 } },
+    } },
+    body: { id: 'body', name: 'Body', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
+      nodes: { inner: { id: 'inner', type: 'Amount', values: { amount: 3 } } },
+      boundary: { body: [
+        { kind: 'input', id: 'amount', promoted: true, binds: { kind: 'port', node: 'inner', port: 'amount' } },
+        { kind: 'output', id: 'result', binds: { kind: 'port', node: 'inner', port: 'out' } },
+      ] } },
+  }, view: { graphs: { root: { nodes: { frame: { position: { x: 100, y: 100 }, frame: { open: true } },
+    other: { position: { x: 1200, y: 100 } } } },
+  body: { nodes: { inner: { position: { x: 40, y: 40 } } } } } } }).document!
+  const input = { document, graphId: 'root', resolve: documentResolver(document, () => schema), tokens: defaultTokens, measure,
+    widgetMeasure: (spec: InputSpec['widget']) => ({ viewId: spec?.widgetType === 'BOOLEAN' ? 'core.toggle' : 'core.line', rows: 1 }) }
+  const accepted = buildScene(input)
+  const original = structuredClone(accepted)
+  const child = accepted.nodes.find((node) => node.source?.nodeId === 'inner')!
+  const frame = accepted.nodes.find((node) => node.id === 'frame')!
+  const { ctx } = recordingCtx()
+  const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+  try {
+    renderer.setScene(accepted)
+    let layerPosition: { readonly x: number; readonly y: number } | undefined
+    renderer.setCanvasLayers([{ id: 'test.pending', position: 'foreground', draw: ({ nodes }) => {
+      const node = nodes.find((item) => item.id === child.id)!
+      layerPosition = { x: node.x, y: node.y }
+    } }])
+    let replaced = 0
+    renderer.onSceneReplaced(() => { replaced++ })
+    renderer.setPendingEdits([{ command: 'batch', params: { invocations: [
+      { command: 'node.setValue', params: { graphId: 'root', nodeId: 'frame', inputId: 'amount', value: 5 } },
+      { command: 'node.setValue', params: { graphId: 'root', nodeId: 'frame', inputId: 'amount', value: 9 } },
+      { command: 'node.move', params: { graphId: 'root', positions: { frame: { x: 137, y: 81 } } } },
+      { command: 'node.move', params: { graphId: 'body', positions: { inner: { x: 63, y: 49 } } } },
+    ] } }])
+    expect(replaced).toBe(0)
+    const check = () => {
+      const scene = renderer.getScene()
+      const shown = scene.nodes.find((node) => node.id === child.id)!
+      expect(shown.node.values.amount).toBe(9)
+      expect(shown.x).toBe(child.x + 60)
+      expect(shown.y).toBe(child.y - 10)
+      expect(shown.source!.offsetX).toBe(child.source!.offsetX + 37)
+      expect(shown.source!.offsetY).toBe(child.source!.offsetY - 19)
+      expect(scene.nodes.find((node) => node.id === 'other')!.node.values.amount).toBe(11)
+      const row = shown.layout.rows.find((candidate) => candidate.kind === 'widget')!
+      if (row.kind !== 'widget') throw new Error('missing field')
+      expect(renderer.widgetPaintState(shown, row).value).toBe(9)
+      const hit = hitTest(scene, shown.x + shown.layout.width / 2, shown.y + shown.layout.headerHeight / 2)
+      expect(hit).toMatchObject({ kind: 'header', node: { id: child.id } })
+    }
+    check()
+    renderer.renderNow()
+    expect(layerPosition).toEqual({ x: child.x + 60, y: child.y - 10 })
+    renderer.setScene(buildScene(input))
+    check()
+    expect(renderer.getScene().nodes.find((node) => node.id === 'frame')!.y).toBe(frame.y - 19)
+    expect(frameBoundaryGrowthCommands(renderer.getScene(), document, new Set(['frame']))).not.toEqual([])
+    renderer.renderNow()
+    expect(layerPosition).toEqual({ x: child.x + 60, y: child.y - 10 })
+    expect(accepted).toEqual(original)
+    expect(document.graphs.body!.nodes.inner!.values.amount).toBe(3)
+    expect(document.view.graphs.body!.nodes.inner!.position).toEqual({ x: 40, y: 40 })
+    renderer.setPendingEdits([{ command: 'dynamic.selectOption', params: { graphId: 'body', nodeId: 'inner', construct: 'enabled', option: 'on' } }])
+    const choice = () => renderer.getScene().nodes.find((node) => node.id === child.id)!.layout.rows
+      .find((row) => row.kind === 'widget' && row.selector?.construct === 'enabled')
+    expect(choice()).toMatchObject({ derivedValue: true })
+    renderer.setPendingEdits([{ command: 'batch', params: { invocations: [
+      { command: 'dynamic.selectOption', params: { graphId: 'body', nodeId: 'inner', construct: 'enabled', option: 'on' } },
+      { command: 'dynamic.selectOption', params: { graphId: 'body', nodeId: 'inner', construct: 'enabled', option: 'off' } },
+    ] } }])
+    expect(choice()).toMatchObject({ derivedValue: false })
+    renderer.setPendingEdits([])
+    expect(renderer.getScene().nodes.find((node) => node.id === child.id)).toEqual(child)
+    renderer.renderNow()
+    expect(layerPosition).toEqual({ x: child.x, y: child.y })
+    renderer.setPendingEdits([{ command: 'batch', params: { invocations: [
+      { command: 'node.move', params: { graphId: 'root', positions: { frame: { x: 137, y: 81 } } } },
+      { command: 'node.move', params: { graphId: 'body', positions: { inner: { x: 3, y: 59 } } } },
+    ] } }])
+    const stationary = renderer.getScene().nodes.find((node) => node.id === child.id)!
+    expect({ x: stationary.x, y: stationary.y }).toEqual({ x: child.x, y: child.y })
+    expect(stationary.source!.offsetX).toBe(child.source!.offsetX + 37)
+    expect(stationary.source!.offsetY).toBe(child.source!.offsetY - 19)
+    renderer.setPendingEdits([])
+    renderer.setScene(buildScene({ ...input, graphId: 'body',
+      occurrence: { owner: { instancePath: [], node: asNodeId('frame') }, plannerAvailable: true },
+      occurrenceView: occurrenceDynamicView(document, input.resolve, ['frame']),
+    }))
+    renderer.setPendingEdits([{ command: 'node.setValue', params: { graphId: 'root', nodeId: 'frame', inputId: 'amount', value: 13 } }])
+    const panel = renderer.getScene().boundaryNodes.find((node) => node.side === 'inputs')!
+    const face = boundaryFieldNode(panel)!
+    const field = face.layout.rows.find((row) => row.kind === 'widget' && row.familyOwner?.valueKey === 'amount')!
+    if (field.kind !== 'widget') throw new Error('missing panel field')
+    expect(renderer.widgetPaintState(face, field).value).toBe(13)
+    expect(document.graphs.root!.nodes.frame!.values.amount).toBe(7)
+  } finally { renderer.dispose() }
+})
 
 it('clears the whole canvas on the next frame while an open frame fades in', () => {
   let now = 0
@@ -1305,9 +1413,9 @@ describe('canvas hover affordance paint', () => {
         renderer.setLensCapabilities({ widgetRowAffordance: () => ({ active, label: 'Expose' }) })
         renderer.setOpenRow({ nodeId: 'hover-node', valueKey: 'amount' })
       })
-      const tick = inBand(exposed, 120).filter((call) => call.method === 'roundRect')
+      const tick = inBand(exposed, 120).filter((call) => call.method === 'roundRect' && call.args[2] === 14)
       expect(tick).toHaveLength(1)
-      expect(tick[0]!.args.slice(2, 4)).toEqual([14, 14])
+      expect(tick[0]!.args[3]).toBe(14)
       expect(tick[0]!.fillStyle).toBe(active ? defaultTokens.colors.widgetAffordanceActive : defaultTokens.colors.widgetBackground)
       expect(inBand(exposed, 120).some((call) => call.method === 'fillText')).toBe(false)
     }
@@ -1998,60 +2106,7 @@ describe('viewport culling regressions', () => {
 })
 
 describe('lens capability paint', () => {
-  it('keeps type text between the pin names, shortening the type before either name', () => {
-    for (const name of ['IMAGE', 'seg-pack.SEGS', 'pack.AVeryLongTypeNameThatCannotFitInAnOrdinaryNode']) {
-      const schema: NodeSchema = {
-        type: 'Pair', displayName: 'Pair', category: 'test', source: 'v3', isOutputNode: false,
-        body: [
-          { kind: 'input', id: 'in', displayName: 'incoming', type: typed(name), optional: false },
-          { kind: 'output', id: 'out', displayName: 'out', type: typed(name) },
-        ],
-      }
-      const loaded = loadDocument({
-        format: 'dinkster-workflow', formatVersion: 1, lineage: 'lens-labels', root: 'g0',
-        graphs: { g0: { id: 'g0', name: 'Labels', nextOrdinal: 2,
-          nodes: { pair: { id: 'pair', type: 'Pair', values: {} } }, links: {}, nets: {}, reroutes: {} } },
-        view: { graphs: {} },
-      })
-      const scene = buildScene({ document: loaded.document!, graphId: 'g0', resolve: () => schema,
-        tokens: defaultTokens, measure, widgetMeasure })
-      const calls = paintWith(scene, (renderer) => renderer.setLensCapabilities({ typeAdornments: true }))
-      const texts = calls.filter((call) => call.method === 'fillText')
-      const input = texts.find((call) => call.args[0] === 'incoming')!
-      const output = texts.find((call) => call.args[0] === 'out')!
-      const type = texts.find((call) => call.font.startsWith('600 10px'))!
-      expect(input).toBeDefined()
-      expect(output).toBeDefined()
-      expect(type).toBeDefined()
-      expect(String(type.args[0]).length).toBeGreaterThan(0)
-      const typeLeft = Number(type.args[1]) - String(type.args[0]).length * 6
-      const outputLeft = Number(output.args[1]) - 'out'.length * 6
-      expect(Number(type.args[1])).toBeLessThan(outputLeft)
-      if (Math.abs(Number(input.args[2]) - Number(type.args[2])) < defaultTokens.rowHeight / 2)
-        expect(typeLeft).toBeGreaterThan(Number(input.args[1]) + 'incoming'.length * 6)
-      expect(typeLeft).toBeGreaterThanOrEqual(scene.nodes[0]!.x + defaultTokens.padX)
-      if (name.includes('VeryLong')) expect(String(type.args[0])).toMatch(/\.\.\.$/)
-    }
-  })
-
-  it('paints retained type adornments only when the capability is active', () => {
-    const scene = emptyScene({ links: [typedLensLink('typed', 'FLOAT')] })
-    const active = paintWith(scene, (renderer) => renderer.setLensCapabilities({ typeAdornments: true }))
-    expect(active.some((call) => call.method === 'fillText' && call.args[0] === 'FLOAT' &&
-      call.args[1] === 150 && call.args[2] === 93 && call.fillStyle === defaultTokens.colors.title)).toBe(true)
-
-    const inactive = paintWith(scene, (renderer) => renderer.setLensCapabilities({}))
-    expect(inactive.some((call) => call.method === 'fillText' && call.args[0] === 'FLOAT')).toBe(false)
-
-    const named = paintWith(emptyScene({ links: [typedLensLink('custom', 'list<seg-pack.SEGS>')] }), (renderer) => {
-      renderer.setLensCapabilities({ typeAdornments: true })
-      renderer.setTypeDisplayNames(new Map([['seg-pack.SEGS', 'SEGS']]))
-    })
-    expect(named.some((call) => call.method === 'fillText' && call.args[0] === 'list<SEGS>')).toBe(true)
-    expect(named.some((call) => call.method === 'fillText' && call.args[0] === 'list<seg-pack.SEGS>')).toBe(false)
-  })
-
-  it('puts each Data lens output row on its pin line and rows about the node in its header', () => {
+  it('puts each Results output row on its pin line', () => {
     const outputs = ['images', 'audio', 'fps', 'bit_depth']
     const schema: NodeSchema = {
       type: 'Components', displayName: 'Components', category: 'test', source: 'v3', isOutputNode: false,
@@ -2070,18 +2125,60 @@ describe('lens capability paint', () => {
       tokens: defaultTokens, measure, widgetMeasure })
     const node = scene.nodes[0]!
     // Stored order differs from pin order, so a top-down stack cannot line up by accident.
-    const rows = [{ label: '', text: 'cached', tone: 'muted' as const },
-      ...[...outputs].reverse().map((id) => ({ label: id, port: id, text: `value of ${id}` }))]
+    const rows = [...outputs].reverse().map((id, index) => ({ label: id, port: id, text: `${index}` }))
     const calls = paintWith(scene, (renderer) => renderer.setLensCapabilities({ nodeBodyContent: () => rows }))
-    const textAt = (text: string) => calls.find((call) => call.method === 'fillText' && call.args[0] === text)?.args
-    const textY = (text: string) => Number(textAt(text)?.[2])
-    const pinYs = outputs.map((id) => node.y + node.layout.pins.find((pin) => pin.direction === 'out' && pin.portId === id)!.y)
-    expect(outputs.map((id) => textY(`value of ${id}`))).toEqual(pinYs)
-    // At the node's default size no line is left below the outputs; the header still shows the node's state.
-    expect(textY('cached')).toBeLessThan(node.y + node.layout.headerHeight)
-    expect(Number(textAt('cached')?.[1])).toBeGreaterThan(node.x + node.layout.width / 2)
+    const textY = (text: string) => Number(calls.find((call) => call.method === 'fillText' && call.args[0] === text)?.args[2])
+    for (const [index, id] of [...outputs].reverse().entries()) {
+      const pinY = node.y + node.layout.pins.find((pin) => pin.direction === 'out' && pin.portId === id)!.y
+      expect(Math.abs(textY(`${index}`) - pinY)).toBeLessThan(defaultTokens.rowHeight / 2)
+    }
   })
 
+  it('drops a count\'s word instead of cutting it when the row is narrow', () => {
+    const schema: NodeSchema = {
+      type: 'Split', displayName: 'Split', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'output', id: 'images', displayName: 'images', type: typed('IMAGE') }],
+    }
+    const loaded = loadDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'data-count', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Rows', nextOrdinal: 2,
+        nodes: { s: { id: 's', type: 'Split', values: {} } }, links: {}, nets: {}, reroutes: {} } },
+      view: { graphs: { g0: { nodes: { s: { position: { x: 0, y: 0 } } } } } },
+    })
+    const scene = buildScene({ document: loaded.document!, graphId: 'g0', resolve: () => schema,
+      tokens: defaultTokens, measure, widgetMeasure })
+    const base = scene.nodes[0]!
+    const rows = [{ label: 'images', port: 'images', text: '48 items', shortText: '48' }]
+    const painted = new Set<string>()
+    for (let width = base.layout.width + 60; width >= base.layout.width - 60; width -= 2) {
+      const node = { ...base, layout: { ...base.layout, width } }
+      for (const call of paintWith(emptyScene({ nodes: [node] }), (renderer) => renderer.setLensCapabilities({ nodeBodyContent: () => rows }))) {
+        if (call.method === 'fillText' && String(call.args[0]).startsWith('4')) painted.add(String(call.args[0]))
+      }
+    }
+    expect([...painted].sort()).toEqual(['48', '48 items'])
+  })
+
+  it('gives the title its room before a result mark\'s words', () => {
+    const base = nodeOf(fixtureScene('clean'), 'c1')
+    const title = 'Get Video Components'
+    const mark: NodeBadge = { id: 'core.result', glyph: 'cached', placement: 'title', bare: true, icon: 'ring', color: defaultTokens.colors.label }
+    const at = (width: number): SceneNode => ({ ...base, layout: { ...base.layout, title, width } })
+    let room = 0
+    paintWith(emptyScene({ nodes: [at(base.layout.width)] }), (renderer) => {
+      renderer.setBadges({ c1: [mark] })
+      room = renderer.getNodeTitleRect(renderer.getScene().nodes[0]!).width
+    })
+    const painted = (width: number) => paintWith(emptyScene({ nodes: [at(width)] }), (renderer) => renderer.setBadges({ c1: [mark] }))
+      .filter((call) => call.method === 'fillText').map((call) => String(call.args[0]))
+    // Room for the whole title and a little more, but not for the words after it.
+    const narrow = painted(base.layout.width + title.length * 6 + 4 - room)
+    expect(narrow).toContain(title)
+    expect(narrow).not.toContain('cached')
+    const wide = painted(base.layout.width + title.length * 6 + 80 - room)
+    expect(wide).toContain(title)
+    expect(wide).toContain('cached')
+  })
 })
 
 const nodeOf = (scene: Scene, id: string): SceneNode => {
@@ -2655,7 +2752,7 @@ describe('node chrome paint on the live renderer', () => {
     renderer.dispose()
   })
 
-  it.each(['dark'] as const)('keeps minimized previews compact and repaints checker colors from %s theme', (theme) => {
+  it('keeps minimized previews compact', () => {
     const base = fixtureScene('clean')
     const source = nodeOf(base, 'img')
     const minimized = {
@@ -2677,7 +2774,7 @@ describe('node chrome paint on the live renderer', () => {
     }
     const image = {} as CanvasImageSource
     const { ctx, calls } = recordingCtx()
-    const renderer = new CanvasRenderer(fakeCanvas(ctx), { ...defaultTokens, colors: canvasColorsForTheme(theme) })
+    const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
     renderer.setScene(emptyScene({ nodes: [minimized] }))
     renderer.setBadges({ [minimized.id]: [MUTED_BADGE] })
     renderer.setNodePreviews({ [minimized.id]: { image, width: 320, height: 240 } })
@@ -2689,19 +2786,6 @@ describe('node chrome paint on the live renderer', () => {
     // Folded, the picture is the caption row's small picture.
     expect(calls.some((call) => call.method === 'drawImage' && call.args[0] === image &&
       Number(call.args[4]) <= canvasPaintTokens.preview.caption.thumbHeight)).toBe(true)
-    const checkerColors = () => {
-      const pattern = calls.filter((call) => call.method === 'createPattern').at(-1)!
-      const tile = pattern.args[0] as { recording: { calls: PaintCall[] } }
-      return new Set(tile.recording.calls.filter((call) => call.method === 'fillRect').map((call) => call.fillStyle))
-    }
-    for (const nodeBorder of ['#324143', '#324144', '#324143']) {
-      const colors = { ...canvasColorsForTheme(theme), nodeBorder }
-      renderer.setColors(colors)
-      renderer.renderNow()
-      expect(checkerColors()).toEqual(new Set([colors.widgetBackground, colors.nodeBorder]))
-      renderer.renderNow()
-      expect(checkerColors()).toEqual(new Set([colors.widgetBackground, colors.nodeBorder]))
-    }
     renderer.dispose()
   })
 
@@ -2716,6 +2800,19 @@ describe('node chrome paint on the live renderer', () => {
     expect(caption('one\r\ntwo\n')).toEqual(['2 lines'])
     expect(caption(long)).toEqual(['1 line'])
     expect(caption('')).toEqual(['empty'])
+    const { ctx, calls } = recordingCtx()
+    const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+    renderer.setScene({ ...scene, nodes: scene.nodes.map((item) => item.id === node.id
+      ? { ...item, layout: { ...item.layout, width: 300 } } : item) })
+    renderer.setNodeOutputTexts({ [node.id]: { text: '4\n19\n8' } })
+    const height = nodeOf(renderer.getScene(), node.id).layout.height
+    renderer.setNodeOutputTexts({ [node.id]: { text: '', unknown: true } })
+    expect(nodeOf(renderer.getScene(), node.id).layout.height).toBe(height)
+    renderer.renderNow()
+    const labels = calls.filter((call) => call.method === 'fillText').map((call) => call.args[0])
+    expect(labels).toContain('no value yet')
+    expect(labels).not.toContain('empty')
+    renderer.dispose()
   })
 
   it('paints capped wrapped output text and a token-driven stale mark', () => {

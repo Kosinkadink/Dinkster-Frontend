@@ -450,6 +450,21 @@ describe('boundary item lifecycle commands', () => {
     expect(missing.ok).toBe(false)
     expect(!missing.ok && missing.diagnostics[0]!.code).toBe('boundary.bindMissing')
 
+    const items: BoundaryItem[] = [
+      { id: 'text', binds: { kind: 'unbound', type: { kind: 'concrete', name: 'STRING' } } },
+      { id: 'fan', binds: binding('a'), alsoBinds: [binding('b')] },
+      { id: 'group', binds: { ...binding('items'), kind: 'construct' } },
+    ]
+    const whole = makeStore(subDoc(items, [{ id: 'tap', binds: { kind: 'widgetTap', node: asNodeId('n1'), tap: asPortId('value') } }]))
+    for (const [side, id] of [['inputs', 'text'], ['inputs', 'fan'], ['inputs', 'group'], ['outputs', 'tap']] as const) {
+      const before = whole.doc
+      expect(whole.dispatch({ command: 'boundary.unbind', params: { graphId: 'sub', side, itemId: id, removeItem: true } }).ok).toBe(true)
+      expect(boundaryItems(whole.doc.graphs.sub!.boundary, side).some((item) => item.id === id)).toBe(false)
+      expect(whole.doc.graphs.sub!.nodes).toEqual(before.graphs.sub!.nodes)
+      expect(whole.undo()).toBe(true)
+      expect(whole.doc).toEqual(before)
+    }
+
     const scalar = { kind: 'concrete', name: 'FLOAT' } as const
     const list = { kind: 'list', element: scalar } as const
     const schema: NodeSchema = { type: 'PassList', displayName: 'Pass list', category: 'test', source: 'v3', isOutputNode: false,

@@ -4,7 +4,7 @@ import { subgraphDefIdOf } from '../invariants.js'
 import { buildRerouteIndex, traceEndpointAll } from '../reroute.js'
 import type { SchemaResolver } from '../schema/derive-boundary.js'
 import { buildGraphConnectivity } from '../schema/elaborate.js'
-import { cardinalityOf, type TypeExpr } from '../schema/model.js'
+import { cardinalityOf, type OuterSource, type TypeExpr } from '../schema/model.js'
 import { solveGraphTypes, type SolveOptions, type SolveResult } from '../schema/solve.js'
 import { documentNodeResolver } from './compile.js'
 import { effectiveOccurrenceTopology, resolveOccurrenceLinkEndpoint, resolveOwner, type EffectiveLink, type EffectiveLinkIdentity, type EffectiveOccurrenceTopology } from './effective-topology.js'
@@ -198,7 +198,16 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
     cache.set(key, solved)
     return solved
   }
-  return { constraintsOf, boundaryTypesOf, types, solve: solveProjectionGraph }
+  const incomingCardinalityOf = (graphId: string, instancePath: readonly NodeId[], nodeId: NodeId, port: string, source?: OuterSource): 'list' | 'scalar' | 'unknown' => {
+    if (source !== undefined) {
+      const parents: NodeId[] = []
+      for (let parent = source.parent; parent !== undefined; parent = parent.parent) parents.unshift(parent.node.id)
+      return solveProjectionGraph(source.graph.id, [...instancePath, nodeId, ...parents])?.result
+        .incomingCardinalityOf(source.node.id, port) ?? 'unknown'
+    }
+    return solveProjectionGraph(graphId, instancePath)?.result.incomingCardinalityOf(nodeId, port) ?? 'unknown'
+  }
+  return { constraintsOf, boundaryTypesOf, types, solve: solveProjectionGraph, incomingCardinalityOf }
 }
 
 /** Resolve parent producers outward for occurrence-local solving and boundary display. */

@@ -1539,7 +1539,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-list-check { flex: none; width: var(--dinkster-space-12); height: var(--dinkster-space-12); color: var(--dinkster-border-focus); stroke-width: 2.5; }
 .dinkster-canvas-list-glyph { flex: none; width: var(--dinkster-space-12); height: var(--dinkster-space-12); color: var(--dinkster-text-secondary); stroke-width: 2; }
 .dinkster-canvas-list-status { display: flex; align-items: center; gap: calc(var(--dinkster-space-4) + var(--dinkster-space-4) / 2); margin: 0; padding: var(--dinkster-space-4) calc(var(--dinkster-space-4) + var(--dinkster-space-4) / 2 + var(--dinkster-border-width)); color: var(--dinkster-text-secondary); font-size: var(--dinkster-type-metadata-size); line-height: var(--dinkster-type-metadata-line); }
-.dinkster-canvas-list > .dinkster-canvas-list-status { box-sizing: border-box; width: max-content; min-width: 100%; white-space: nowrap; }
+.dinkster-canvas-list > .dinkster-canvas-list-status { box-sizing: border-box; width: max-content; min-width: 100%; max-width: 100%; white-space: normal; }
 .dinkster-canvas-list-status[data-tone='warning'] .dinkster-canvas-list-glyph { color: var(--dinkster-warning-foreground); }
 .dinkster-canvas-list-status[data-tone='error'] .dinkster-canvas-list-glyph { color: var(--dinkster-danger-foreground); }
 .dinkster-canvas-list-status[data-tone='warning'] .dinkster-canvas-list-status-text, .dinkster-canvas-list-status[data-tone='error'] .dinkster-canvas-list-status-text { color: var(--dinkster-text-primary); }
@@ -1575,7 +1575,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-color-checker-light { fill: var(--dinkster-checker-light); }
 .dinkster-canvas-color-checker-dark { fill: var(--dinkster-checker-dark); }
 /* The transparency checker behind a picture. It goes on the picture element itself, so its squares start at the picture's top-left corner and move and scale with it. */
-.dinkster-transparency-checker, .dinkster-media-picture canvas[data-checker='true'] { background-color: var(--dinkster-surface-panel); background-image: conic-gradient(var(--dinkster-surface-raised) 25%, transparent 0 50%, var(--dinkster-surface-raised) 0 75%, transparent 0); background-position: 0 0; background-size: var(--dinkster-space-16) var(--dinkster-space-16); }
+.dinkster-transparency-checker, .dinkster-media-picture canvas[data-checker='true'] { background-color: var(--dinkster-transparency-base); background-image: conic-gradient(var(--dinkster-transparency-square) 25%, transparent 0 50%, var(--dinkster-transparency-square) 0 75%, transparent 0); background-position: 0 0; background-size: var(--dinkster-space-16) var(--dinkster-space-16); }
 .dinkster-canvas-color-code { display: inline-flex; align-items: center; gap: calc(var(--dinkster-space-4) + var(--dinkster-space-4) / 2); white-space: nowrap; vertical-align: top; font-family: var(--dinkster-font-mono); }
 .dinkster-canvas-side-facts:has(.dinkster-canvas-color-code) { display: flex; flex-direction: column; }
 .dinkster-canvas-side-fact:has(.dinkster-canvas-color-code) { display: flex; flex-wrap: wrap; column-gap: var(--dinkster-space-12); }
@@ -1658,6 +1658,7 @@ button.dinkster-row-main { cursor: pointer; }
 .boundary-tree-note { flex: none; color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); white-space: nowrap; }
 .boundary-tree-name + .boundary-tree-note { margin-left: var(--dinkster-space-4); }
 .boundary-tree-dot { flex: none; width: 8px; height: 8px; }
+.boundary-tree-pin { flex: none; width: 20px; height: 20px; }
 .boundary-tree-grip { display: inline-flex; flex: none; color: var(--dinkster-text-disabled); cursor: grab; }
 .boundary-tree-grip .dinkster-icon { width: 14px; height: 14px; }
 .boundary-tree-row:hover .boundary-tree-grip, .boundary-tree-line:hover .boundary-tree-grip, .boundary-tree-row[aria-selected='true'] .boundary-tree-grip { color: var(--dinkster-text-muted); }
@@ -1692,7 +1693,7 @@ button.dinkster-row-main { cursor: pointer; }
 .boundary-tree-template { display: grid; min-width: 0; color: var(--dinkster-text-secondary); font-size: var(--dinkster-type-body-size); line-height: 20px; }
 .boundary-tree-template-row { display: flex; align-items: center; gap: var(--dinkster-space-4); min-width: 0; height: 22px; padding: 0 var(--dinkster-space-8) 0 calc(var(--dinkster-space-4) + 14px + var(--dinkster-space-4)); }
 .boundary-tree-template-row[data-side='output'] { justify-content: flex-end; padding-right: var(--dinkster-space-8); }
-.boundary-tree-template-row[data-side='output'] .boundary-tree-dot { order: 1; }
+.boundary-tree-template-row[data-side='output'] :is(.boundary-tree-dot, .boundary-tree-pin) { order: 1; }
 /* Dragging: the row lifts out and the rows open an empty slot where it would land; no insertion line. */
 .boundary-tree-slot { min-width: 0; height: 24px; border: var(--dinkster-border-width) dashed var(--dinkster-border-strong); border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-inset); }
 .boundary-tree-slot[data-kind='construct'] { height: auto; }
@@ -1898,7 +1899,6 @@ button.dinkster-row-main { cursor: pointer; }
 
 .dinkster-media-picture { position: absolute; inset: 0; max-width: 100%; max-height: 100%; margin: auto; }
 .dinkster-media-picture canvas { display: block; width: 100%; height: 100%; object-fit: contain; }
-.dinkster-media-picture canvas[data-checker='true'] { background-color: var(--dinkster-surface-inset); background-image: conic-gradient(var(--dinkster-border-subtle) 25%, transparent 0 50%, var(--dinkster-border-subtle) 0 75%, transparent 0); }
 /* Above the picture area's height bar, so the handles on the picture's bottom edge take the pointer. */
 .dinkster-crop-overlay { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; overflow: visible; touch-action: none; user-select: none; }
 .dinkster-crop-shade { fill: var(--dinkster-surface-canvas); fill-opacity: 0.65; pointer-events: none; }
@@ -2086,7 +2086,8 @@ button.dinkster-row-main { cursor: pointer; }
 /* The active workflow tab shows the same icon just above, so the view button's icon stays quiet; secondary, not muted, because it is live. */
 .canvas-view-controls .canvas-view-button { color: var(--dinkster-text-secondary); }
 .canvas-view-controls .canvas-lens-button { gap: 5px; padding: 0 5px 0 6px; }
-.canvas-view-controls .canvas-lens-button[data-lens-named='true'] { color: var(--dinkster-accent-foreground); }
+.canvas-view-controls .canvas-lens-button[data-lens-on='true'] { color: var(--dinkster-accent-foreground); }
+.canvas-lens-count { padding: 0 var(--dinkster-space-4); border-radius: var(--dinkster-radius-capsule); background: var(--dinkster-accent-quiet-background); font-size: var(--dinkster-type-metadata-size); }
 :is(.canvas-lens-button, .canvas-zoom-level, .canvas-corner-more) svg:last-child { width: 12px; height: 12px; }
 .canvas-lens-button svg:first-child { width: 16px; height: 16px; }
 .canvas-corner-controls { position: absolute; right: 10px; bottom: 10px; z-index: 5; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; max-width: calc(100% - 20px); pointer-events: none; }
@@ -2141,6 +2142,9 @@ button.dinkster-row-main { cursor: pointer; }
 .canvas-view-control > .lens-menu { top: calc(100% + 8px); left: -4px; }
 .lens-menu button { flex-direction: column; align-items: flex-start; }
 .lens-menu small { color: var(--dinkster-text-muted); }
+.lens-choice-menu button { flex-direction: row; justify-content: flex-start; align-items: center; gap: var(--dinkster-space-8); }
+.lens-choice-menu button[aria-checked='true'] { background: var(--dinkster-interaction-pressed); }
+.lens-choice-menu button > svg { width: 15px; height: 15px; flex: none; color: var(--dinkster-text-muted); }
 .lens-menu-heading { margin-top: 5px; padding: 7px; color: var(--dinkster-text-disabled); border-top: 1px solid var(--dinkster-border-subtle); font-size: var(--dinkster-type-metadata-size); text-transform: uppercase; }
 .lens-menu > .lens-menu-heading:first-child { margin-top: 0; border-top: 0; }
 /* A gallery frame holding the canvas chrome over a piece of canvas. */

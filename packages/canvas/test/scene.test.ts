@@ -22,6 +22,7 @@ import {
   connectSharedSession,
   coreCommandRegistry,
   compile,
+  importLitegraph,
   DocumentStore,
   effectiveOccurrenceTopology,
   occurrenceDynamicView,
@@ -44,7 +45,7 @@ import {
   boundaryItems,
 } from '@dinkster/core'
 import { historicalSchemas as schemas } from './historical-schemas.js'
-import { buildScene, boundaryFieldNode, boundaryPositions, boundaryNodesInGroup, nodesInGroup, nodeStatesForGraph, scenesEqual, updateSceneNodePositions, updateSceneNodeValues, NET_STUB_GAP, NET_STUB_HEIGHT, NET_STUB_PAD_X, type Scene } from '../src/scene.js'
+import { buildScene, boundaryFieldNode, boundaryPositions, boundaryNodesInGroup, nodesInGroup, nodeStatesForGraph, scenesEqual, updateSceneNodePositions, updateSceneNodeValues, replacementInputType, withReplacementInputTypes, NET_STUB_GAP, NET_STUB_HEIGHT, NET_STUB_PAD_X, type Scene } from '../src/scene.js'
 import { canvasPaintTokens, defaultTokens } from '../src/tokens.js'
 import { TITLE_START, type TextMeasurer, type WidgetMeasure } from '../src/layout.js'
 import { layoutNodeBadges, subgraphBadge } from '../src/badges.js'
@@ -1329,6 +1330,19 @@ describe('buildScene', () => {
     ])
     expect(missingRows(stored).map((row) => row.label)).toEqual(['Field 1', 'Field 2'])
     expect(reopened.graphs).toEqual(stored.graphs)
+    const inputPins = (document: WorkflowDocument) => buildScene({ document, graphId: 'g0', resolve: () => undefined,
+      tokens: defaultTokens, measure, widgetMeasure }).nodes[0]!.layout.pins.filter((pin) => pin.direction === 'in')
+    expect(inputPins(reopened).map((pin) => [pin.portId, pin.label])).toEqual([
+      ['field_73656564', 'renamed seed'], ['field_67756964616e6365', 'guidance'],
+    ])
+    const imported = importLitegraph({ nodes: [{ id: 0, type: 'MissingImageEffect',
+      inputs: [{ name: 'source_image', type: 'IMAGE', link: null }, { name: 'strength', type: 'FLOAT', link: null }],
+      widgets_values_named: { strength: 0.375 },
+    }], links: [] }, () => undefined).document!
+    const reloaded = loadDocument(JSON.parse(JSON.stringify(imported))).document!
+    expect(inputPins(reloaded).map((pin) => pin.portId)).toEqual(['source_image', 'strength'])
+    expect(reloaded.graphs.g0!.nodes.n0!.values).toEqual({ strength: 0.375 })
+    expect(reloaded.graphs).toEqual(imported.graphs)
   })
 
   it('an unresolved node keeps its manual size override (never snaps back to natural size)', () => {
@@ -1508,6 +1522,11 @@ describe('buildScene', () => {
       expect(pin.matchConstraint).toEqual(declared.type)
     }
     expect(scene.links[0]!.typeName).toBe('IMAGE')
+    const transferred = structuredClone(withReplacementInputTypes(scene))
+    expect(replacementInputType(transferred.nodes.find((node) => node.id === 'match')!, 'in')).toEqual({
+      kind: 'variable', templateId: 'T',
+      allowedTypes: [{ kind: 'concrete', name: 'IMAGE' }, { kind: 'concrete', name: 'MASK' }],
+    })
   })
 
   it('projects parent input constraints into each drilled MatchType occurrence', () => {
