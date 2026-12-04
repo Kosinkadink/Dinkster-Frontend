@@ -3150,8 +3150,8 @@ export class AppState {
    * definition `graphId` in tab `tabId`. Session state; the panel shows it
    * only while the same tab and definition are in view.
    */
-  readonly boundaryFocus: Signal<{ readonly tabId: string; readonly graphId: string; readonly item: string } | undefined> =
-    createSignal<{ readonly tabId: string; readonly graphId: string; readonly item: string } | undefined>(undefined)
+  readonly boundaryFocus: Signal<{ readonly tabId: string; readonly graphId: string; readonly item: string; readonly remove?: boolean } | undefined> =
+    createSignal<{ readonly tabId: string; readonly graphId: string; readonly item: string; readonly remove?: boolean } | undefined>(undefined)
 
   /** Default backend's schema registry (single-backend code path). */
   readonly registry: Signal<SchemaRegistry | undefined>

@@ -7,7 +7,7 @@
  * reports show on their row.
  */
 
-import { createEffect, createMemo, createSignal as createSolidSignal, For, onCleanup, Show, type JSX } from 'solid-js'
+import { createEffect, createMemo, createSignal as createSolidSignal, For, on, onCleanup, Show, type JSX } from 'solid-js'
 import Plus from 'lucide-solid/icons/plus'
 import { Crosshair, Eraser, Group } from 'lucide-solid'
 import Trash2 from 'lucide-solid/icons/trash-2'
@@ -123,18 +123,6 @@ const OWN_RULE = ' own'
 const formulaLiteral = (value: string | number | boolean): string =>
   typeof value === 'boolean' ? (value ? 'True' : 'False') : typeof value === 'number' ? String(value) : JSON.stringify(value)
 
-/** The unbind parameters of one binding, or undefined when no unbind can remove it. */
-const unbindParams = (binding: BoundaryBinding): JsonObject | undefined => {
-  if (binding.kind === 'widgetTap') return { node: binding.node, tap: binding.tap }
-  if (binding.kind !== 'port' && binding.kind !== 'construct') return undefined
-  return {
-    node: binding.node,
-    port: binding.port,
-    ...(binding.kind === 'construct' ? { kind: 'construct' } : {}),
-    ...(binding.viaReroute !== undefined ? { viaReroute: binding.viaReroute } : {}),
-  }
-}
-
 export function BoundaryPanel(props: { app: AppState }) {
   const message = useAppMessage()
   const tabs = useSignal(props.app.tabs)
@@ -184,6 +172,9 @@ export function BoundaryPanel(props: { app: AppState }) {
     docTick()
     const tab = activeTab()
     if (!tab) return undefined
+    const request = focus()
+    const requestedDef = request?.tabId === tab.id && request.remove === true ? tab.store.doc.graphs[request.graphId] : undefined
+    if (requestedDef?.boundary) return { tab, def: requestedDef }
     const def = editedSubgraphDefinition(tab)
     return def ? { tab, def } : selectedOccurrence(tab)
   }
@@ -820,21 +811,29 @@ export function BoundaryPanel(props: { app: AppState }) {
     })
   }
 
-  const removable = (row: Row): boolean =>
-    unbindParams(row.item.binds) !== undefined && (row.item.alsoBinds ?? []).every((binding) => unbindParams(binding) !== undefined)
+  const finishRemove = (): void => {
+    setConfirmingRemove(undefined)
+    const current = props.app.boundaryFocus.get()
+    if (current?.remove) props.app.boundaryFocus.set({ tabId: current.tabId, graphId: current.graphId, item: current.item })
+  }
 
-  /** One batch of unbinds removes the row: fan-out bindings first, the primary last. */
   const remove = async (row: Row): Promise<void> => {
     const ctx = context()
-    if (!ctx || !removable(row)) return
-    const bindings = row.side === 'inputs' ? [...(row.item.alsoBinds ?? []), row.item.binds] : [row.item.binds]
-    const invocations = bindings.map((binding) => ({
+    if (!ctx) return
+    const accepted = await run({
       command: 'boundary.unbind',
-      params: { graphId: ctx.def.id, side: row.side, itemId: row.item.id, ...unbindParams(binding)! },
-    }))
-    const accepted = await run(invocations.length === 1 ? invocations[0]! : { command: 'batch', params: { invocations } }, rowKey(row))
-    if (accepted) setConfirmingRemove(undefined)
+      params: { graphId: ctx.def.id, side: row.side, itemId: row.item.id, removeItem: true },
+    }, rowKey(row))
+    if (accepted) finishRemove()
   }
+
+  createEffect(on(focus, (request) => {
+    if (!request?.remove || request.tabId !== activeTab()?.id || editingDisabled()) return
+    const row = rowById(request.item)
+    if (!row) return
+    if (usedIn() > 1) setConfirmingRemove(row.item.id)
+    else void remove(row)
+  }))
 
   // -- Region roles (unchanged controls, shown for the selected row) -------
 
@@ -1359,7 +1358,6 @@ export function BoundaryPanel(props: { app: AppState }) {
             </Setting>
           )}
         </Show>
-        <Show when={removable(row())}>
           <Show when={confirmingRemove() === id()} fallback={
             <div class="dinkster-actions boundary-tree-actions">
               <UiButton
@@ -1381,10 +1379,9 @@ export function BoundaryPanel(props: { app: AppState }) {
                 consequence={message('boundaryPanel.remove.consequence', { count: usedIn() })}
                 actionIcon={Trash2} actionLabel={message('boundaryPanel.remove')} intent="remove" disabled={frozen()} pending={pending() !== undefined}
                 error={notice()?.key === rowKey(row()) ? message('boundaryPanel.remove.failed', { name: itemName(row()), reason: notice()!.text }) : undefined}
-                onCancel={() => { setNotice(undefined); setConfirmingRemove(undefined) }} onConfirm={() => void remove(row())} />
+                onCancel={() => { setNotice(undefined); finishRemove() }} onConfirm={() => void remove(row())} />
             </div>
           </Show>
-        </Show>
       </div>
     )
   }

@@ -4807,6 +4807,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const tab = activeTab()
         if (!tab) return
         const additionalGroups: ResolvedMenuGroup[] = []
+        const wall = hit.kind === 'boundary-pin' && !hit.regionIndex && !hit.regionUntil
+          ? { graphId: currentGraphId(tab), side: hit.bnode.side, item: hit.item }
+          : hit.kind === 'pin' && subgraphDefIdOf(hit.node.node.type) !== undefined
+            ? { graphId: subgraphDefIdOf(hit.node.node.type)!, side: hit.pin.direction === 'in' ? 'inputs' as const : 'outputs' as const, item: hit.portId }
+            : undefined
+        if (wall && boundaryItems(tab.store.doc.graphs[wall.graphId]?.boundary, wall.side).some((item) => item.id === wall.item)) {
+          additionalGroups.push({ group: '45-boundary-remove', items: [{
+            id: 'core.boundary.remove', label: 'Remove', icon: 'trash-2', disabled: isReadOnlyTab(tab),
+            action: { kind: 'host', action: 'removeBoundaryItem', params: { graphId: wall.graphId, item: wall.item } },
+          }] })
+        }
         if (hit.kind === 'boundary-pin' && (hit.regionIndex || hit.regionUntil)) {
           const reg = props.app.registryForTab(tab)
           if (reg !== undefined) {
@@ -5383,6 +5394,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       },
       extractSubgraph: () => { beginExtractSubgraph() },
       repeatSelection: () => { beginExtractSubgraph(true) },
+      removeBoundaryItem: (params, m) => {
+        if (refuseFrozenEdit() || !params || typeof params !== 'object' || Array.isArray(params)) return
+        const { graphId, item } = params as JsonObject
+        if (typeof graphId !== 'string' || typeof item !== 'string') return
+        props.app.boundaryFocus.set({ tabId: m.tab.id, graphId, item, remove: true })
+        const zone = panelDockZone(props.app.panels, props.app.dock, 'boundary')
+        if (zone !== undefined) setPanelOpen(props.app.panels, props.app.dock, 'boundary', zone, true)
+      },
       removeMember: (params, m) => {
         if (!params || typeof params !== 'object' || Array.isArray(params)) return
         const { nodeId, construct, member } = params as JsonObject
