@@ -6662,9 +6662,9 @@ export class AppState {
           continue
         }
         fixed.push(entry)
-        invocations.push({ command: selected === null ? 'dynamic.specializeSlot' : 'dynamic.selectOption', params: {
+        invocations.push({ command: 'dynamic.selectOption', params: {
           graphId: graph.id, nodeId: node.id, construct: entry.data['construct'],
-          ...(selected === null ? { variant: null } : { option: selected }),
+          option: selected,
         } as Json })
       }
       if (fixed.length > 0) adjustments.push({

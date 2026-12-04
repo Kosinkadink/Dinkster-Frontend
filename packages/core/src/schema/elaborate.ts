@@ -2825,8 +2825,9 @@ function elaboratePass(
     }
   }
 
-  const variantKey = (row: TypeChoiceSpec, path: string, _scope: Scope): string | undefined =>
-    stateOf(path)?.selected ?? row.default ?? (view ? row.variants?.[0]?.key : undefined)
+  const variantKey = (row: TypeChoiceSpec, path: string, scope: Scope): string | undefined =>
+    !view && row.default !== undefined && !stored(path) && !shownWhole(scope)
+      ? row.default : stateOf(path)?.selected ?? row.default ?? (view ? row.variants?.[0]?.key : undefined)
 
   const readingVariants = new Set<string>()
   /** Follow effective declarations, including Use overrides, without depending on emitted row order. */
@@ -2941,8 +2942,10 @@ function elaboratePass(
             kind: 'slot',
             construct: path,
             variants,
-            ...(variant !== undefined ? { selected: variant.key } : {}),
+            ...(variant !== undefined && (stateOf(path)?.selected !== undefined || row.default !== undefined)
+              ? { selected: variant.key } : {}),
             ...(row.typeVariable !== undefined ? { typeTemplateId: row.typeVariable } : {}),
+            ...(!view && row.default !== undefined && !stored(path) && !shownWhole(scope) ? { defaulted: true } : {}),
           },
         },
       )

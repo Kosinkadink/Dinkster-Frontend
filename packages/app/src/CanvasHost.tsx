@@ -4906,8 +4906,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             items: [
               ...slot.variants.map((variant) => ({
                 id: `core.slot.specialize.${variant.key}`,
-                label: `Set up for ${typeProblemWords(variant.type.kind === 'list' ? variant.type.element : variant.type,
-                  variant.type.kind === 'list' ? 'plural' : 'name', (registry() ?? keptRegistry())?.typeDisplayNames).toLowerCase()}`,
+                label: `Set up for ${variant.key.toLowerCase()}`,
                 checked: slot.selected === variant.key,
                 action: { kind: 'command' as const, invocation: selectKind(variant.key) },
               })),
@@ -6450,10 +6449,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             return accepted === node ? panel : { ...panel, layout: accepted.layout, fields: { ...panel.fields!, node: accepted.node } }
           })
           const nextMembership = path.length === 0 ? doc.view.graphs[graphId]?.groupMembership : scene.groupMembership
-          const membershipChanged = nextMembership !== scene.groupMembership
-          if (positioned !== scene || membershipChanged ||
-              nodes.some((node, index) => node !== scene.nodes[index]) ||
-              boundaryNodes.some((panel, index) => panel !== scene.boundaryNodes[index])) {
+          if (!scenesEqual({ ...positioned, nodes, boundaryNodes, groupMembership: nextMembership }, scene)) {
             const { groupMembership: _oldMembership, ...restPositioned } = positioned
             scene = {
               ...restPositioned,

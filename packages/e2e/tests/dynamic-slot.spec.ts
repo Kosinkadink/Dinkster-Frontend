@@ -148,7 +148,7 @@ test('concrete fresh connect selects its kind atomically and one undo restores t
   await page.keyboard.press('Control+z')
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.length)).toBe(0)
   doc = await activeDoc(page)
-  expect(selectedVariant(doc)).toBeUndefined()
+  expect(selectedVariant(doc)).toBe('image')
   expect(Object.keys(doc.graphs.g0!.links)).toHaveLength(0)
   expect(await visibleWidgetIds(page)).toEqual(['slot.strength'])
 })
@@ -214,7 +214,7 @@ test('fresh wall bindings select the image variant like ordinary wires and undo 
     }, view)
     await drag(page, points.from, points.to)
     const graphId = view === 'ordinary' ? 'g0' : 'body'
-    await expect.poll(async () => (await activeDoc(page)).graphs[graphId]!.nodes.slot!.dynamic?.slot?.selected).toBe('image')
+    await expect.poll(async () => (await activeDoc(page)).graphs[graphId]!.nodes.slot!.dynamic?.slot?.selected, { message: view }).toBe('image')
     const graph = (await activeDoc(page)).graphs[graphId]!
     if (view === 'ordinary') expect(Object.values(graph.links).map((link) => link.to)).toContainEqual({ node: 'slot', port: 'slot' })
     else expect(graph.boundary!.body).toEqual([{ kind: 'input', id: 'image', binds: { kind: 'port', node: 'info', port: 'image' },
@@ -235,7 +235,7 @@ test('generic producer connects without changing the starting kind', async ({ pa
   await connect(page, 'generic')
   const doc = await activeDoc(page)
   expect(Object.keys(doc.graphs.g0!.links)).toHaveLength(1)
-  expect(selectedVariant(doc)).toBeUndefined()
+  expect(selectedVariant(doc)).toBe('image')
   expect(await visibleWidgetIds(page)).toEqual(['slot.strength'])
 })
 
@@ -321,7 +321,7 @@ test('a manual kind makes an existing wire inactive and the next matching wire f
   const input = await pinPoint(page, 'slot', 'slot')
   await page.mouse.click(input.x, input.y, { button: 'right' })
   const choices = page.locator('[data-item-id^="core.slot.specialize."]')
-  await expect(choices).toHaveText(['Set up for image', 'Set up for latent data'])
+  await expect(choices).toHaveText(['Set up for image', 'Set up for latent'])
   await page.keyboard.press('Escape')
   await expect(choices).toHaveCount(0)
 })

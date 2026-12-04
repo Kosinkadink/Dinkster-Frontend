@@ -678,6 +678,7 @@ interface DinksterTestBridge {
         hidden?: true
         boundary?: true
         mismatch?: true
+        drivesValue?: boolean
       }>
       reroutes: ReadonlyArray<{
         id: string

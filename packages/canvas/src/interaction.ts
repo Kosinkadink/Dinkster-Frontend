@@ -3011,6 +3011,11 @@ export class InteractionController {
   ): Gesture | undefined {
     if (hit.innerFace && hit.node.frame !== undefined) {
       const side = hit.pin.direction === 'in' ? 'inputs' : 'outputs'
+      if (side === 'inputs') {
+        const type = scene.links.find((link) => link.boundary && link.from.kind === 'port' &&
+          link.from.node === hit.node.id && link.from.port === hit.portId)?.fromType
+        if (type !== undefined) hit = { ...hit, type }
+      }
       const bound = side === 'outputs' && !shift ? scene.links.find((link) => link.boundary &&
         link.to.kind === 'port' && link.to.node === hit.node.id && link.to.port === hit.portId) : undefined
       const from = bound?.from
@@ -3158,6 +3163,10 @@ export class InteractionController {
    * boundary.addItem). Reroute attachments retain a real pin as schema authority.
    */
   private beginBoundaryLinkGesture(scene: Scene, hit: Extract<Hit, { kind: 'boundary-pin' }>, shift = false): Gesture {
+    if (hit.bnode.side === 'inputs') {
+      const type = scene.links.find((link) => link.from.kind === 'boundary' && link.from.item === hit.item)?.fromType
+      if (type !== undefined) hit = { ...hit, type }
+    }
     if (hit.regionUntil) {
       const existing = scene.links.find((link) => link.to.kind === 'boundary' && link.to.item === hit.item)
       if (existing && !shift) return this.beginRewire(scene, existing)
@@ -3308,7 +3317,10 @@ export class InteractionController {
     for (const node of scene.nodes) {
       for (const pin of node.layout.pins) {
         if (pin.direction !== direction) continue
-        const ok = direction === 'in' ? linkTypesCompatible(scene, type, pin.type, pin.acceptsList) : linkTypesCompatible(scene, pin.type, type)
+        const ok = direction === 'in'
+          ? pin.dynamicSlot === undefined ? linkTypesCompatible(scene, type, pin.type, pin.acceptsList)
+            : pin.dynamicSlot.variants.some((variant) => linkTypesCompatible(scene, type, variant.type))
+          : linkTypesCompatible(scene, pin.type, type)
         if (ok) keys.add(dropTargetKey(node.id, pin.portId, pin.direction, pin.widgetTap === true))
       }
     }
@@ -5243,7 +5255,7 @@ export class InteractionController {
           ? [{ command: 'boundary.removeBinding', params: { graphId: frame.frame.graphId, itemId, ...g.boundaryRewire.prev } },
             { command: 'boundary.addBinding', params }]
           : [{ command: side === 'outputs' || g.boundaryRewire !== undefined ? 'boundary.setBinding' : 'boundary.addBinding', params }]
-        if (side === 'inputs' && g.boundaryRewire === undefined) ops.push(...this.specializeBoundaryInput(scene, itemId, endpoint, frame))
+        if (side === 'inputs') ops.unshift(...this.specializeBoundaryInput(scene, itemId, endpoint, frame))
         this.host.dispatch(composeBatch(scene.graphId, [g.fixedMaterialize, pinLegal ? pinMaterialize(hit.node.id, hit.pin) : undefined], ops))
       } else if (g.frameBoundary !== undefined && g.moved &&
         (hit.kind === 'empty' || hit.kind === 'body' && hit.node.frame !== undefined) &&
@@ -5464,6 +5476,7 @@ export class InteractionController {
                 params: { graphId, itemId: br.item, ...endParams(end) },
               } as CommandInvocation,
             ]
+        ops.unshift(...this.specializeBoundaryInput(scene, br.item, end))
         this.host.dispatch(composeBatch(graphId, [dropMaterialize], ops, [br.prev.node]))
       } else if (g.moved) {
         this.host.dispatch(
@@ -5567,7 +5580,7 @@ export class InteractionController {
           }
         }
         const specialize = bs.side === 'inputs' ? this.specializeBoundaryInput(scene, bs.item, end) : []
-        this.host.dispatch(composeBatch(graphId, [dropMaterialize], [...removeDrivers, op, ...specialize]))
+        this.host.dispatch(composeBatch(graphId, [dropMaterialize], [...removeDrivers, ...specialize, op]))
       } else if (g.moved && bs.side === 'outputs' && bs.item !== undefined && g.boundaryPrev !== undefined) {
         // Dragged an exposed output off into space: un-expose it.
         this.host.dispatch(
