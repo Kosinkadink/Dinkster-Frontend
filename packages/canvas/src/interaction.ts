@@ -4433,9 +4433,8 @@ export class InteractionController {
         if (passed) g.moved = true
         const w = this.renderer.toWorld(sx, sy)
         const scene = this.renderer.getScene()
-        // Moved wires reveal refusing field sockets before hit-testing.
-        if (g.rewireLinkId !== undefined || g.boundaryRewire !== undefined)
-          this.setHover(undefined, hoveredNodeAt(scene, w.x, w.y)?.id, undefined)
+        // Fresh and moved wires reveal the field sockets under the pointer.
+        this.setHover(undefined, hoveredNodeAt(scene, w.x, w.y)?.id, undefined)
         const fanMove = g.moveSource ?? g.boundaryMoveSource
         if (fanMove !== undefined) {
           // The cursor drags the shared source end; every sink stays fixed.
@@ -5207,8 +5206,7 @@ export class InteractionController {
     // and node bodies beat reroute dots): a junction hidden behind a node
     // can never silently steal a drop aimed at the visible surface.
     const list = this.lineListAt(w)
-    if (g.rewireLinkId !== undefined || g.boundaryRewire !== undefined)
-      this.setHover(undefined, hoveredNodeAt(scene, w.x, w.y)?.id, undefined)
+    this.setHover(undefined, hoveredNodeAt(scene, w.x, w.y)?.id, undefined)
     const rawHit = this.frameBindingHit(scene, selectedPin ?? (list !== undefined ? this.lineListPin(list, g.seeking) : undefined) ?? hitTest(scene, w.x, w.y, this.hitOptions({
       widgetTaps: this.widgetTapHits(scene, g.dropTargets),
       pinRevealed: this.pinRevealed(scene, g.dropTargets),
