@@ -20,7 +20,7 @@
  * the previous editor before opening another person/project scope.
  */
 
-import type { DinksterConnection } from '@dinkster/client'
+import { RequestFailure, type DinksterConnection } from '@dinkster/client'
 
 export const DEFAULT_PROJECT_ID = 'default'
 export const PROJECTS_KEY = 'dinkster.projects'
@@ -78,12 +78,13 @@ function legacyProjects(storage: Pick<Storage, 'getItem'> | undefined): readonly
 /** Keep the browser registry intact until every idempotent registration acknowledges. */
 export async function migrateBrowserProjects(
   connection: Pick<DinksterConnection, 'registerProject'>,
-  storage: Pick<Storage, 'getItem' | 'removeItem'> | undefined = globalThis.localStorage,
+  storage: Storage | undefined = globalThis.localStorage,
   signal?: AbortSignal,
   stillCurrent: () => boolean = () => true,
-): Promise<void> {
+): Promise<readonly string[]> {
   const original = storage?.getItem(PROJECTS_KEY)
-  if (original === undefined || original === null) return
+  if (original === undefined || original === null) return []
+  const retired: string[] = []
   // Unreadable envelopes remain available for recovery instead of being retired.
   const parsed: unknown = JSON.parse(original)
   if (typeof parsed !== 'object' || parsed === null ||
@@ -95,7 +96,12 @@ export async function migrateBrowserProjects(
   for (const project of projects) {
     signal?.throwIfAborted()
     if (!stillCurrent()) throw new Error('Project connection changed during registration')
-    await connection.registerProject(project.id, project.name, {}, signal)
+    try {
+      await connection.registerProject(project.id, project.name, { browserImport: true }, signal)
+    } catch (error) {
+      if (!(error instanceof RequestFailure) || error.status !== 410) throw error
+      retired.push(project.id)
+    }
   }
   signal?.throwIfAborted()
   if (!stillCurrent()) throw new Error('Project connection changed during registration')
@@ -105,7 +111,9 @@ export async function migrateBrowserProjects(
   if (remaining != null && remaining !== original) {
     throw new Error('Browser project list changed during registration. Reconnect to finish.')
   }
+  for (const projectId of retired) clearProjectBrowserState(projectId, storage)
   storage?.removeItem(PROJECTS_KEY)
+  return retired
 }
 
 // ---------------------------------------------------------------------------
@@ -176,9 +184,10 @@ export function clearProjectBrowserState(projectId: string, storage?: Storage): 
     }
     const original = current.getItem(PROJECTS_KEY)
     if (original) {
-      const envelope = readEnvelope(current)
-      if (envelope.projects.some((project) => project.id === projectId)) {
-        current.setItem(PROJECTS_KEY, JSON.stringify({ ...envelope, projects: envelope.projects.filter((project) => project.id !== projectId) }))
+      const envelope = JSON.parse(original) as Partial<ProjectsEnvelope> | null
+      if (envelope?.v === 1 && Array.isArray(envelope.projects)) {
+        const projects = envelope.projects.filter((project) => typeof project !== 'object' || project === null || project.id !== projectId)
+        if (projects.length !== envelope.projects.length) current.setItem(PROJECTS_KEY, JSON.stringify({ ...envelope, projects }))
       }
     }
   } catch {

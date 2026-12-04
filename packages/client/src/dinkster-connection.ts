@@ -1501,6 +1501,8 @@ export interface AccountProjectChoices {
 }
 
 export interface ProjectCreation {
+  /** Automatic recovery of a legacy browser list cannot resurrect a deleted ID. */
+  readonly browserImport?: true
   readonly filesFolder?: string
   readonly startWith?:
     | { readonly kind: 'empty' }
