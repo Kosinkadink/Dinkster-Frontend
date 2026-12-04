@@ -47,7 +47,6 @@ import {
   type NodeData,
   type NodeId,
   type NodeSchema,
-  type RemoteSourceSpec,
   type WidgetRegistry,
   type WidgetSpec,
   type WidgetView,
@@ -378,39 +377,6 @@ export function appViewWidgetPresentation(
 
 /** Static combo options normalized without changing their stored values. */
 export const comboOptions = normalizedComboOptions
-
-/**
- * Remote COMBO options are already bounded and validated by ScopedClient.
- * This presentation mapping preserves the provider's exact order.
- */
-export function remoteComboOptions(result: readonly string[]): readonly { value: string; label: string }[] {
-  return result.map((value) => ({ value, label: value }))
-}
-
-/** Fetch and normalize one remote COMBO opening, matching WidgetEditor. */
-export async function fetchRemoteComboOptions(
-  route: string,
-  remoteChoices: (
-    route: string,
-    options: {
-      refresh: boolean
-      signal?: AbortSignal
-      timeoutMs?: number
-      maxRetries?: number
-      refreshMs?: number
-    },
-  ) => Promise<readonly string[]>,
-  signal?: AbortSignal,
-  policy: Pick<RemoteSourceSpec, 'timeoutMs' | 'maxRetries' | 'refreshMs'> = {},
-): Promise<readonly { value: string; label: string }[]> {
-  return remoteComboOptions(await remoteChoices(route, {
-    refresh: false,
-    ...(signal ? { signal } : {}),
-    ...(policy.timeoutMs !== undefined ? { timeoutMs: policy.timeoutMs } : {}),
-    ...(policy.maxRetries !== undefined ? { maxRetries: policy.maxRetries } : {}),
-    ...(policy.refreshMs !== undefined ? { refreshMs: policy.refreshMs } : {}),
-  }))
-}
 
 /** Whether a remote request owns the stale -> fresh controller hook. */
 export function remoteComboRefreshCanAdvance(

@@ -74,6 +74,7 @@ export function createComboChoices(props: {
   readonly tick: WidgetEditorImplementationProps['editor']['app']['backendsTick']
   readonly client: () => RemoteSource['client']
   readonly commitPending: () => boolean
+  readonly loadOnMount?: boolean
   readonly prepareLoad?: (refresh: boolean, previous: RemoteState['state'] | undefined) => {
     readonly client: RemoteSource['client']
     readonly complete: (result: readonly string[]) => unknown
@@ -120,6 +121,7 @@ export function createComboChoices(props: {
   const load = (refresh = false): void => {
     const sourceSpec = spec.remote
     if (!sourceSpec || props.commitPending()) return
+    if (!refresh && choices.pending() && remote() !== undefined) return
     const token = ++requestToken
     requestAbort?.abort()
     const abort = new AbortController()
@@ -152,7 +154,7 @@ export function createComboChoices(props: {
         ? { ...previous, state: 'stale', refreshing: false, message } : { state: 'unavailable', source: current, message })
     })
   }
-  if (spec.remote) load()
+  if (spec.remote && props.loadOnMount !== false) load()
   return { remote, availableOptions, load, loading: choices.loading }
 }
 
