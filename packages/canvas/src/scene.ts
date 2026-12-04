@@ -2731,6 +2731,25 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
       y: headerHeight + stripHeight + verticalPad,
       type: { kind: 'concrete', name: 'BOOLEAN' },
     }]
+    const occupied = { in: [] as number[], out: [] as number[] }
+    for (const pin of layout.pins.filter((pin) => pin.repeatControl !== undefined)) {
+      occupied[pin.repeatControl === 'round' ? 'in' : 'out'].push(pin.y)
+    }
+    layout.pins = layout.pins.map((pin) => {
+      if (pin.repeatControl !== undefined || pin.portId === countPort) return pin
+      const places = occupied[pin.direction]
+      let y = pin.y
+      // Keep earlier pins in place; another pin at the same inner socket fans
+      // down to the next name line on this wall.
+      for (const other of [...places].sort((a, b) => a - b)) {
+        if (Math.abs(y - other) < input.tokens.rowHeight) y = other + input.tokens.rowHeight
+      }
+      places.push(y)
+      return { ...pin, y }
+    })
+    layout.minHeight = Math.max(layout.minHeight,
+      ...layout.pins.map((pin) => pin.y + verticalPad + returnRoom))
+    layout.height = Math.max(layout.height, layout.minHeight)
     layout.rows = layout.pins.flatMap((pin): LayoutRow[] => {
       if (pin.repeatChoice === undefined || pin.repeatChoice.choices.length < 2) return []
       const width = wallWidth - canvasPaintTokens.region.markInset * 2
