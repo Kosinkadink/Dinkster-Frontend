@@ -1283,7 +1283,7 @@ describe('shared DocumentSession', () => {
       available = false
       conn.appendForeign('peer', [...patch])
       expect(session.doc.occurrenceListCounts?.[key]?.counts.count).toBe(known ? 3 : 2)
-      expect(session.doc.graphs.g1).toEqual(initial.graphs.g1)
+      expect(session.doc.graphs.g1).toEqual({ ...initial.graphs.g1, name: known ? initial.graphs.g1!.name : 'Peer title' })
       gate.resolve()
       await session.settle()
       expect(session.doc.occurrenceListCounts?.[key]?.counts.count).toBe(known ? 3 : 2)
