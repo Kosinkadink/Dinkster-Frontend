@@ -952,6 +952,29 @@ describe('deriveNodeProblems', () => {
       ])
     expect(deriveNodeProblems({ document: sharedDoc, graphId: 'g0', instancePath: [], diagnostics: [anchored, second, perUse] }).second)
       .toHaveLength(2)
+    const nestedDoc: WorkflowDocument = { ...sharedDoc, root: asGraphDefId('root'), graphs: { ...sharedDoc.graphs,
+      root: { ...sharedDoc.graphs.g0!, id: asGraphDefId('root'), name: 'Workflow', nodes: {
+        outer: { id: asNodeId('outer'), type: '#g0', values: {} },
+        other: { id: asNodeId('other'), type: '#g0', values: {} },
+      } },
+    } }
+    const nestedDiagnostics = [anchored, second].map((diagnostic) => ({ ...diagnostic,
+      anchor: { occurrence: { ...diagnostic.anchor!.occurrence!,
+        instancePath: [asNodeId('outer'), ...diagnostic.anchor!.occurrence!.instancePath] } },
+    }))
+    const projected = deriveProblemProjection({ document: nestedDoc, diagnostics: nestedDiagnostics, graphId: 'root', instancePath: [],
+      visibleNodes: [
+        { id: 'outer-frame', source: { graphId: 'root', nodeId: 'outer', instancePath: [] } },
+        { id: 'first-frame', source: { graphId: 'g0', nodeId: 'instance', instancePath: ['outer'] } },
+        { id: 'second-frame', source: { graphId: 'g0', nodeId: 'second', instancePath: ['outer'] } },
+        { id: 'unaffected-frame', source: { graphId: 'g0', nodeId: 'instance', instancePath: ['other'] } },
+      ],
+    })
+    expect(Object.fromEntries(Object.entries(projected.nodes).map(([id, lines]) => [id, lines.length])))
+      .toEqual({ 'outer-frame': 1, 'first-frame': 1, 'second-frame': 1 })
+    expect(projected.rows).toEqual({})
+    expect(deriveNodeProblems({ document: nestedDoc, diagnostics: nestedDiagnostics, graphId: 'root', instancePath: [] }).outer)
+      .toHaveLength(1)
   })
 
   it('projects a port anchor to its exact input row and rejects wrong-graph occurrences', () => {

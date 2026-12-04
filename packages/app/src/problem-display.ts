@@ -309,7 +309,7 @@ export function deriveProblemProjection(args: {
   for (const diagnostic of uniqueProblemDiagnostics(withoutSupersededTypeProblems(args.diagnostics), args.document)) {
     if (diagnostic.severity === 'info') continue
     const nodeIds = new Map<string, string>()
-    const ancestors = new Set<string>()
+    const ancestors = new Map<string, string>()
     const targets = diagnosticNodeTargets(diagnostic, args.document)
     for (const target of targets) {
       if (target.source === 'ref') {
@@ -340,14 +340,32 @@ export function deriveProblemProjection(args: {
     }
     if (args.document !== undefined && args.instancePath !== undefined) {
       for (const group of groups) {
-        if (!group.lines.some((line) => line.diagnostic === diagnostic)) continue
+        const line = group.lines.find((line) => line.diagnostic === diagnostic)
+        if (line === undefined) continue
         const path = group.instancePath
-        if (path === undefined || path.length <= args.instancePath.length ||
-          !args.instancePath.every((id, index) => id === path[index])) continue
-        const nodeId = path[args.instancePath.length]!
-        if (args.document.graphs[args.graphId]?.nodes[nodeId] === undefined) continue
-        nodeIds.set(nodeId, nodeId)
-        ancestors.add(nodeId)
+        if (path === undefined) continue
+        const rule = diagnostic.code === 'node.rule.failed' ? diagnostic.data?.['rule'] : undefined
+        const cause = JSON.stringify([group.graphId, group.nodeId, line.row, line.kind, diagnostic.code,
+          rule ?? diagnostic.data?.['nodeMessage'] ?? diagnostic.message])
+        const visible = (args.visibleNodes ?? []).filter((node) => {
+          const source = node.source
+          return source !== undefined && path.length > source.instancePath.length &&
+            source.instancePath.every((id, index) => id === path[index]) &&
+            path[source.instancePath.length] === source.nodeId &&
+            resolveNodeOccurrence(args.document!, { instancePath: source.instancePath.map(asNodeId), node: asNodeId(source.nodeId) })?.graphId === source.graphId
+        })
+        for (const node of visible) {
+          nodeIds.set(node.id, node.source!.nodeId)
+          ancestors.set(node.id, cause)
+        }
+        if (path.length > args.instancePath.length && args.instancePath.every((id, index) => id === path[index])) {
+          const nodeId = path[args.instancePath.length]!
+          if (args.document.graphs[args.graphId]?.nodes[nodeId] !== undefined &&
+            !visible.some((node) => node.source!.graphId === args.graphId && node.source!.instancePath.length === args.instancePath!.length)) {
+            nodeIds.set(nodeId, nodeId)
+            ancestors.set(nodeId, cause)
+          }
+        }
       }
     }
     const kind = problemKindOf(diagnostic)
@@ -373,7 +391,7 @@ export function deriveProblemProjection(args: {
       // A failed node rule reaches the view from the editor and from compile,
       // whose copy prefixes the node's name; the rule's index names the cause.
       const rule = diagnostic.code === 'node.rule.failed' ? diagnostic.data?.['rule'] : undefined
-      const key = JSON.stringify(rule === undefined
+      const key = JSON.stringify(ancestors.has(sceneId) ? [sceneId, ancestors.get(sceneId)] : rule === undefined
         ? [sceneId, row ?? null, diagnostic.code, diagnostic.message, diagnostic.anchor?.occurrence]
         : [sceneId, diagnostic.code, rule, diagnostic.anchor?.occurrence])
       if (seen.has(key)) continue
