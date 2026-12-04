@@ -183,29 +183,44 @@ export function resolveRepeatRecipe(
     return { kind: 'endpoint', endpoint: { node: nodes[source.node].id, port: asPortId(source.output) } }
   }
   const helperInputs = new Map<string, ReadonlyMap<string, RepeatValue>>()
+  const outputValues = new Map<string, RepeatValue>()
   const recipe: ResolvedRepeatRecipe = {
     branch,
     ...(branch.repeat.count === undefined ? {} : { count: mapping(branch.repeat.count) }),
     elements: new Map((branch.repeat.elements ?? []).map((row) => [row.id, mapping(row.source)])),
     initial: new Map((branch.repeat.state ?? []).map((row) => [row.id, mapping(row.initial)])),
     next: new Map((branch.repeat.state ?? []).map((row) => [row.id, input('close', row.next.input)])),
-    outputs: new Map(branch.repeat.outputs.map((row) => [row.id, 'input' in row.source
-      ? input('close', row.source.input) : output(row.source)])),
+    outputs: outputValues,
     helpers: helperInputs,
   }
   for (const row of [...(branch.repeat.elements ?? []), ...(branch.repeat.state ?? [])]) output(row.current)
   for (const row of branch.repeat.index ?? []) output(row)
   for (const row of branch.repeat.openOutputs ?? []) output(row.target)
+  for (const row of branch.repeat.closeOutputs ?? []) output(row.target)
   for (const row of branch.repeat.outputs) if (row.target !== undefined) output(row.target)
   // Resolve helpers only when a surviving consumer needs them, following their dependencies backwards.
   const pending: LoopOutput[] = []
   const needValue = (value: RepeatValue | undefined): void => {
     if (value?.kind === 'helper') pending.push({ node: value.node, output: value.output })
-    else if (value?.kind === 'endpoint' && isPortEndpoint(value.endpoint) && value.endpoint.node === pair.open)
-      pending.push({ node: 'open', output: value.endpoint.port })
+    else if (value?.kind === 'endpoint' && isPortEndpoint(value.endpoint)) {
+      if (value.endpoint.node === pair.open) pending.push({ node: 'open', output: value.endpoint.port })
+      if (value.endpoint.node === pair.close) pending.push({ node: 'close', output: value.endpoint.port })
+    }
   }
-  for (const value of [recipe.count, ...recipe.elements.values(), ...recipe.initial.values(),
-    ...recipe.next.values(), ...recipe.outputs.values()]) needValue(value)
+  const needFrameOutput = (id: string): void => {
+    if (outputValues.has(id)) return
+    const row = branch.repeat.outputs.find((row) => row.id === id)
+    if (row === undefined) { fail('export', 'A loop result cannot be kept on its leaving pin. Its nodes were kept.'); return }
+    const value = 'input' in row.source ? input('close', row.source.input) : output(row.source)
+    outputValues.set(id, value)
+    needValue(value)
+  }
+  for (const row of branch.repeat.outputs) {
+    const feedsOnlyHelpers = row.target === undefined && (branch.links ?? []).some((link) =>
+      link.from.node === '$repeat' && link.from.output === row.id && link.to.node !== '$repeat')
+    if (!feedsOnlyHelpers || row.mode === 'state' || row.id === branch.repeat.until) needFrameOutput(row.id)
+  }
+  for (const value of [recipe.count, ...recipe.elements.values(), ...recipe.initial.values(), ...recipe.next.values()]) needValue(value)
   const removed = (endpoint: LinkEndpoint): boolean => !isRerouteRef(endpoint) &&
     (endpoint.node === pair.open || endpoint.node === pair.close)
   for (const link of Object.values(graph.links)) if (!removed(link.to)) needValue({ kind: 'endpoint', endpoint: link.from })
@@ -222,6 +237,10 @@ export function resolveRepeatRecipe(
     visited.add(key)
     if (source.node === 'open') {
       for (const row of branch.repeat.openOutputs ?? []) if (row.target.output === source.output) pending.push(row.source)
+    } else if (source.node === 'close') {
+      for (const row of branch.repeat.closeOutputs ?? []) if (row.target.output === source.output) pending.push(row.source)
+    } else if (source.node === '$repeat') {
+      needFrameOutput(source.output)
     } else {
       const helper = branch.nodes?.[source.node]
       if (helper === undefined || helperInputs.has(source.node)) continue

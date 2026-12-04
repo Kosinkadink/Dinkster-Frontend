@@ -39,6 +39,7 @@ export interface RepeatRecipe {
   readonly state?: readonly { readonly id: string; readonly initial: LoopMapping; readonly current: LoopOutput; readonly next: LoopInput }[]
   readonly index?: readonly LoopOutput[]
   readonly openOutputs?: readonly { readonly target: LoopOutput; readonly source: LoopOutput }[]
+  readonly closeOutputs?: readonly { readonly target: LoopOutput; readonly source: LoopOutput }[]
   readonly until?: string
   readonly outputs: readonly {
     readonly id: string
@@ -135,7 +136,7 @@ const repeatCase = (v: unknown): boolean => {
     if (!Object.values(node.inputs ?? {}).every((source) => mapping(source, helpers))) return false
   }
   const r = v.repeat
-  if (!fields(r, ['outputs'], ['count', 'elements', 'state', 'index', 'openOutputs', 'until'])) return false
+  if (!fields(r, ['outputs'], ['count', 'elements', 'state', 'index', 'openOutputs', 'closeOutputs', 'until'])) return false
   if ('count' in r && !mapping(r.count, helpers)) return false
   const elements = 'elements' in r ? r.elements : [], states = 'state' in r ? r.state : [], index = 'index' in r ? r.index : []
   if (!Array.isArray(elements) || !Array.isArray(states) || !Array.isArray(index) || !uniqueIds([...elements, ...states])) return false
@@ -146,6 +147,9 @@ const repeatCase = (v: unknown): boolean => {
   const bodyHelpers = new Set(Object.entries(nodes).filter(([, node]) => object(node) && node.scope === 'body').map(([name]) => name))
   if ('openOutputs' in r && (!Array.isArray(r.openOutputs) || !r.openOutputs.every((row) => object(row) &&
     fields(row, ['target', 'source']) && port(row.target, 'output', open) && port(row.source, 'output', bodyHelpers)))) return false
+  const outsideHelpers = new Set(Object.entries(nodes).filter(([, node]) => object(node) && node.scope === 'outside').map(([name]) => name))
+  if ('closeOutputs' in r && (!Array.isArray(r.closeOutputs) || !r.closeOutputs.every((row) => object(row) &&
+    fields(row, ['target', 'source']) && port(row.target, 'output', close) && port(row.source, 'output', outsideHelpers)))) return false
   if (!index.every((source) => port(source, 'output', open)) || !Array.isArray(r.outputs) || !uniqueIds(r.outputs)) return false
   const stateIds = new Set(states.map((s: { id: string }) => s.id))
   for (const output of r.outputs) {

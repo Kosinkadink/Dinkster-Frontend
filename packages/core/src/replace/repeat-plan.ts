@@ -1,7 +1,8 @@
 import { createTransactionBuilder } from '../commands/contract.js'
 import { graphAllocator } from '../commands/alloc.js'
 import { DYNAMIC_COMMANDS } from '../commands/dynamic-commands.js'
-import { documentResolver } from '../compile/compile.js'
+import { newBoundaryDisplayName } from '../commands/command-support.js'
+import { documentNodeResolver, documentResolver } from '../compile/compile.js'
 import { diag, type Diagnostic } from '../diagnostics.js'
 import { boundaryOf, mapBoundaryItems, type BoundaryBinding, type BoundaryItem, type GraphDef, type Json, type LinkData, type NamedNetData, type NodeData, type OccurrenceLinkData, type OccurrenceTopology, type RegionContract, type WorkflowDocument } from '../format/document.js'
 import { asGraphDefId, asLinkId, asNodeId, asPortId, isPortEndpoint, isRerouteRef, occurrenceKey, type LinkEndpoint, type NodeId, type OccurrenceRef, type PortRef } from '../ids.js'
@@ -13,7 +14,7 @@ import { buildGraphConnectivity, DEFAULT_ELAB_BUDGET, elaborateInterface, elabIn
 import { parseDinksterSchema } from '../schema/dinkster-wire.js'
 import { inputsOf, outputsOf, type NodeSchema } from '../schema/model.js'
 import { netSinkKey, solveGraphTypes } from '../schema/solve.js'
-import type { SchemaResolver } from '../schema/derive-boundary.js'
+import { deriveBoundarySchema, type SchemaResolver } from '../schema/derive-boundary.js'
 import type { LoopInput, LoopOutput, RepeatReplacementRule } from './import-model.js'
 import { resolveRepeatRecipe, type RepeatValue } from './repeat-recipe.js'
 import { findRepeatPairs, type RepeatPair } from './repeat-topology.js'
@@ -218,6 +219,13 @@ export function planRepeatReplacement(
     meanings.add(output)
   }
   if (diagnostics.some((entry) => entry.severity === 'error')) return { diagnostics }
+  const resultMeanings = new Set<string>()
+  for (const output of [...repeat.outputs.flatMap((row) => row.target === undefined ? [] : [row.target.output]),
+    ...(repeat.closeOutputs ?? []).map((row) => row.target.output)]) {
+    if (resultMeanings.has(output)) fail('result', 'The loop rule gives a result more than one leaving choice. Its nodes were kept.')
+    resultMeanings.add(output)
+  }
+  if (diagnostics.some((entry) => entry.severity === 'error')) return { diagnostics }
 
   for (const [name, helper] of Object.entries(branch.nodes ?? {})) {
     if (!recipe.helpers.has(name)) continue
@@ -252,8 +260,11 @@ export function planRepeatReplacement(
     if (id !== undefined) current.set(row.target.output, port(id, row.source.output))
   }
   for (const row of repeat.outputs) if (row.target !== undefined) {
-    if (result.has(row.target.output)) fail('result', 'The loop rule gives a result more than one leaving choice. Its nodes were kept.')
     result.set(row.target.output, port(pair.close, row.id))
+  }
+  for (const row of repeat.closeOutputs ?? []) {
+    const id = helpers.get(row.source.node)
+    if (id !== undefined) result.set(row.target.output, port(id, row.source.output))
   }
   for (const row of repeat.elements ?? []) deliver(recipe.elements.get(row.id)!, port(pair.close, row.id), false)
   for (const row of repeat.state ?? []) deliver(recipe.initial.get(row.id)!, port(pair.close, row.id), false)
@@ -296,6 +307,7 @@ export function planRepeatReplacement(
     outputs.push({ id, binds: { kind: 'port', ...source } })
   }
   for (const row of repeat.outputs) {
+    if (!recipe.outputs.has(row.id)) continue
     exportValue(row.id, recipe.outputs.get(row.id)!, row.source)
     if (row.id !== repeat.until)
       roles[row.id] = row.mode === 'state' ? { kind: 'state', statePort: row.statePort! } : { kind: row.mode }
@@ -487,6 +499,9 @@ export function planRepeatReplacement(
       if (tx.current === before || diagnostics.some((entry) => entry.severity === 'error')) break
     }
   }
+  tx.set(['graphs', bodyId, 'boundary'], mapBoundaryItems(tx.current.graphs[bodyId]!.boundary!, (item, side) => side !== 'outputs' || item.binds.kind === 'unbound'
+    ? item : { ...item, displayName: newBoundaryDisplayName(tx.current, bodyId, item.binds, 'outputs',
+      { kind: 'initial', schemaResolverFor: () => resolve }) ?? 'Value' }) as unknown as Json)
   const invariant = checkDocument(tx.current)
   if (invariant.some((entry) => entry.severity === 'error')) return { diagnostics: [...diagnostics, ...invariant] }
   const helperPorts = new Map<string, { inputs: Set<string>; outputs: Set<string> }>()
@@ -514,6 +529,10 @@ export function planRepeatReplacement(
   }
   const helperEndpoint = (endpoint: LinkEndpoint): boolean => !isRerouteRef(endpoint) && helperPorts.has(endpoint.node)
   const nextResolve = documentResolver(tx.current, resolve)
+  const resolveNode = documentNodeResolver(tx.current, resolve)
+  if (deriveBoundarySchema(tx.current.graphs[bodyId]!, nextResolve, parentNodes[pair.close]!.region).diagnostics
+    .some((entry) => entry.code === 'doc.region.outputRequired'))
+    fail('unsupported', 'These loop settings cannot be imported as Repeat. The nodes were kept.')
   for (const definition of [tx.current.graphs[graphId]!, tx.current.graphs[bodyId]!]) {
     if (!Object.keys(definition.nodes).some((id) => helperPorts.has(id))) continue
     const key = (endpoint: LinkEndpoint): string => isRerouteRef(endpoint) ? `r:${endpoint.reroute}` : `n:${endpoint.node}`
@@ -543,6 +562,7 @@ export function planRepeatReplacement(
         : isRerouteRef(endpoint) ? [...(rerouteInputTargets(definition, endpoint.reroute) ?? [])] : []
     })
     const solved = solveGraphTypes(definition, nextResolve, {
+      resolveNode: (node) => resolveNode(definition.id, node),
       projectedInputs: counterTargets.map((to) => ({ to, type: { kind: 'concrete', name: 'INT' } })),
     })
     if (solved.diagnostics.some((entry) => (entry.severity === 'error' ||
