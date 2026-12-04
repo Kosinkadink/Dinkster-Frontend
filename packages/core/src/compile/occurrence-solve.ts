@@ -168,8 +168,13 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
       const slots = elabInputsOf(elaborateInterface(schema, node, baseConnectivity(node.id), { includeDormant: true }))
       for (const slot of slots) {
         if (slot.origin.kind !== 'slot' || slot.origin.variants === undefined) continue
+        const owner = occurrenceView.valueOwners.get(node.id)?.get(slot.origin.construct)
+        if (owner !== undefined && document.graphs[owner.graphId]?.nodes[owner.nodeId]?.dynamic?.[owner.valueKey]?.selected !== undefined) continue
         const producers = incoming.filter(({ to }) => to.port === slot.address.port)
-        if (producers.length === 0 || producers.some(({ type }) => canonicalTypeIdOf(type) === undefined || canonicalTypeIdOf(type)!.includes('*'))) continue
+        if (producers.length === 0 || producers.some(({ type }) => {
+          const id = canonicalTypeIdOf(type)
+          return id === undefined || id.includes('*')
+        })) continue
         const matches = slot.origin.variants.filter((variant) => producers.every(({ type }) => typesCompatible(type, variant.type)))
         if (matches.length !== 1) continue
         const selected = matches[0]!.key
