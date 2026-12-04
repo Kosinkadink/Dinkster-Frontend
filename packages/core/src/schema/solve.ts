@@ -338,6 +338,7 @@ export function solveGraphTypes(
   const connectivityOf = options.connectivityOf ?? buildGraphConnectivity(def)
   const portTypes = new Map<NodeId, PortTypes>()
   const declaredPortTypes = new Map<NodeId, PortTypes>()
+  const unselectedChoices = new Set<VarKey>()
   const specializedSlots: {
     node: NodeId
     ref: PortRef
@@ -392,8 +393,9 @@ export function solveGraphTypes(
         if (!set) wholeListInputs.set(node.id, (set = new Set()))
         set.add(key)
       }
-      if (item.origin.kind === 'slot' && options.unboundSlot?.(node.id, key) &&
+      if (item.origin.kind === 'slot' && (item.origin.selected === undefined || options.unboundSlot?.(node.id, key)) &&
           item.origin.typeTemplateId !== undefined && item.origin.variants !== undefined) {
+        unselectedChoices.add(varKeyOf(node.id, item.origin.typeTemplateId))
         inputs.set(key, { kind: 'variable', templateId: item.origin.typeTemplateId, allowedTypes: item.origin.variants.map(({ type }) => type) })
       } else if (item.origin.kind === 'slot' && item.origin.selected !== undefined) {
         const selected = item.origin.selected
@@ -559,7 +561,7 @@ export function solveGraphTypes(
       return { ...type, templateId, ...(domain?.size ? { allowedTypes: [...domain].map((name) => recordTypes.get(name) ?? typeExprFromTypeId(name)) } : {}) }
     }
     if (resolution.kind === 'ambiguous') return { kind: 'union', names: resolution.names }
-    if (variableKeys !== undefined && resolution.kind === 'unconstrained') {
+    if ((variableKeys !== undefined || unselectedChoices.has(key)) && resolution.kind === 'unconstrained') {
       const root = vars.find(key)
       if (root.domain !== undefined) {
         return { ...type, allowedTypes: [...root.domain].map((name) => root.recordTypes.get(name) ?? typeExprFromTypeId(name)) }
@@ -1054,9 +1056,9 @@ export function solveGraphTypes(
   }
   // Unfed generic sources can still infer a display type from their consumers.
   for (const edge of dependentEdges) {
-    if (typeAcceptance !== undefined && edge.fromType.kind === 'variable' && edge.fromType.allowedTypes !== undefined) {
+    if (typeAcceptance !== undefined && edge.fromType.kind === 'variable') {
       const key = varKeyOf(edge.from.node, edge.fromType.templateId)
-      const domain = atomNamesOf(edge.fromType)
+      const domain = atomNamesOf(substitute(edge.fromType, edge.from.node))
       if (domain !== undefined && vars.resolutionOf(key).kind === 'unconstrained') {
         const sink = substitute(edge.toType, edge.to.node)
         const allowed = domain.filter((name) => catalogTypesCompatible(typeExprFromTypeId(name), sink, typeAcceptance) !== false)
