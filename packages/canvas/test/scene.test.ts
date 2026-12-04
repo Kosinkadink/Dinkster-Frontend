@@ -301,6 +301,8 @@ it('removes a disconnected output span and its parent delivery only in the edite
   expect(store.dispatch(plan.invocation).ok).toBe(true)
   expect(scene().links.map((link) => link.id)).toEqual(['secondWire'])
   expect(scene().diagnostics).toEqual([])
+  expect(scene().nodes.find((node) => node.id === 'first')!.layout.pins)
+    .toEqual(before.nodes.find((node) => node.id === 'first')!.layout.pins)
   expect(store.doc.graphs.body).toEqual(document.graphs.body)
   for (const node of ['first', 'second']) {
     const entered = buildScene({ document: store.doc, graphId: 'body', resolve: documentResolver(store.doc, native),

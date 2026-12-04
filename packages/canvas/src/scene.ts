@@ -2864,6 +2864,22 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
       const key = `in:${leg.boundaryId}`
       pinY.set(key, Math.min(pinY.get(key) ?? Infinity, y + offsetY - node.y))
     }
+    // A disconnected span does not move the existing declared wall pin.
+    for (const item of boundaryItems(input.document.graphs[graphId]!.boundary, 'outputs')) {
+      const key = `out:${item.id}`
+      if (pinY.has(key)) continue
+      const binding = item.binds
+      const source = binding.kind === 'unbound' ? undefined : body.nodes.find((child) => child.id === binding.node)
+      const pin = source?.layout.pins.find((candidate) => binding.kind === 'widgetTap'
+        ? candidate.widgetTap === true && candidate.address.port === binding.tap
+        : binding.kind !== 'unbound' && candidate.direction === 'out' && candidate.widgetTap !== true && candidate.portId === binding.port)
+      const row = binding.kind === 'construct' ? source?.layout.rows.find((row) => row.kind === 'section'
+        ? row.sectionId === `group:${binding.port}` : row.kind === 'widget' && row.inputId === binding.port) : undefined
+      const reroute = binding.viaReroute === undefined ? undefined : body.reroutes.find((dot) => dot.id === binding.viaReroute)
+      const y = reroute?.y ?? (source === undefined ? undefined : pin !== undefined ? source.y + pin.y
+        : row === undefined ? undefined : source.y + row.y + row.height / 2)
+      if (y !== undefined) pinY.set(key, y + offsetY - node.y)
+    }
     const carriedInputs = new Set(node.node.region?.kind === 'repeat'
       ? node.node.region.statePorts ?? [] : [])
     const wireless = new Set(boundaryItems(input.document.graphs[graphId]!.boundary, 'inputs')
