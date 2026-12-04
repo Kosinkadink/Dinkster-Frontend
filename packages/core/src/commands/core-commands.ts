@@ -512,6 +512,32 @@ function deleteCascade(
     if (isRerouteRef(e)) return removedReroutes.has(e.reroute)
     return removed.has(e.node)
   }
+  for (const [key, topology] of Object.entries(tx.current.occurrenceTopologies ?? {})) {
+    let parent = doc.graphs[doc.root]
+    let ownerRemoved = false
+    for (const id of [...topology.owner.instancePath, topology.owner.node]) {
+      if (parent?.id === graphId && removed.has(id)) {
+        ownerRemoved = true
+        break
+      }
+      const node = parent?.nodes[id]
+      const childId = node && subgraphDefIdOf(node.type)
+      parent = childId === undefined ? undefined : doc.graphs[childId]
+    }
+    if (ownerRemoved) {
+      tx.remove(['occurrenceTopologies', key])
+      if (tx.current.view.occurrenceReroutes?.[key] !== undefined) tx.remove(['view', 'occurrenceReroutes', key])
+      continue
+    }
+    for (const [id, link] of Object.entries(topology.links)) {
+      if ([link.from, link.to].some((endpoint) => endpoint.kind === 'body'
+        ? topology.bodyGraph === graphId && touchesRemoved(endpoint.endpoint)
+        : endpoint.route.some((leg) => leg.graph === graphId && (
+          leg.binding.node !== undefined && removed.has(leg.binding.node) ||
+          leg.binding.viaReroute !== undefined && removedReroutes.has(leg.binding.viaReroute)
+        )))) tx.remove(['occurrenceTopologies', key, 'links', id])
+    }
+  }
   const dropLinks = new Set(linkIds)
   for (const [linkId, link] of Object.entries(def.links)) {
     if (touchesRemoved(link.from) || touchesRemoved(link.to)) dropLinks.add(linkId)
@@ -734,8 +760,6 @@ const nodeRemove: CommandDefinition = {
         }
       }
     }
-    if (occurrenceDeletionConflict(tx.current, graphId, new Set(ids)))
-      return [err('occurrence.topology.definitionReferenced', 'node.remove: an occurrence-local link references a selected node')]
     deleteCascade(tx.current, tx.current.graphs[graphId]!, graphId, ids, [], [], [], tx)
     return []
   },
@@ -789,13 +813,6 @@ const graphDeleteItems: CommandDefinition = {
           `graph.deleteItems: no net sink feeds ${missingSinks.map((p) => `${p.node}.${p.port}`).join(', ')}`,
         ),
       ]
-
-    if (occurrenceDeletionConflict(
-      doc,
-      graphId,
-      new Set(nodeIds),
-      new Set(rerouteIds),
-    )) return [err('occurrence.topology.definitionReferenced', 'graph.deleteItems: occurrence-local topology references a selected entity')]
 
     deleteCascade(doc, def, graphId, nodeIds, linkIds, netSinks, rerouteIds, tx)
     return []

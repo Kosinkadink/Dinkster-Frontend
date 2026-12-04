@@ -417,16 +417,60 @@ describe('occurrence-local link commands', () => {
     expect(store.doc.view.graphs.body?.nodes.sink?.editors?.in).toEqual({ unfolded: true })
   })
 
-  it('rejects definition deletion while a local endpoint references the node', () => {
-    const store = new DocumentStore(document(), coreCommandRegistry())
-    expect(store.dispatch(localConnect(store.doc, owner('a')).invocation).ok).toBe(true)
-    const outcome = store.dispatch({ command: 'node.remove', params: { graphId: 'body', nodeIds: ['sink'] } })
-    expect(outcome.ok).toBe(false)
-    expect(outcome.diagnostics[0]!.code).toBe('occurrence.topology.definitionReferenced')
-    expect(store.doc.graphs.body!.nodes.sink).toBeDefined()
+  it('deletes occurrence-owned bends with their source or owner and restores them with Undo', () => {
+    for (const command of ['node.remove', 'graph.deleteItems']) for (const target of ['source', 'sink', 'owner', 'ancestor']) {
+      const nested = target === 'ancestor'
+      const initial = document(nested)
+      ;(initial.graphs.body!.nodes as Record<string, NodeData>).survivor = { id: asNodeId('survivor'), type: 'Sink', values: {} }
+      const store = new DocumentStore(initial, coreCommandRegistry())
+      const owners = nested ? [owner('inner', ['outer'])] : [owner('a'), owner('b')]
+      for (const use of owners) {
+        expect(store.dispatch(localConnect(store.doc, use).invocation).ok).toBe(true)
+        expect(store.dispatch({ command: 'occurrence.reroute.insert', params: {
+          owner: use as unknown as Json, linkId: 'l0', position: { x: 137, y: 249 },
+        } }).ok).toBe(true)
+        const dot = Object.keys(store.doc.occurrenceTopologies![occurrenceKey(use)]!.reroutes!)[0]!
+        expect(store.dispatch(planned(store.doc, { command: 'occurrence.link.connect', owner: use, bodyGraph: 'body',
+          from: body({ reroute: dot }), to: body({ node: 'survivor', port: 'in' }),
+        }).invocation).ok).toBe(true)
+      }
+      const before = store.doc
+      const graphId = target === 'owner' || target === 'ancestor' ? 'root' : 'body'
+      const nodeId = target === 'source' ? 'producerTwo' : target === 'sink' ? 'sink' : nested ? 'outer' : 'a'
+      const outcome = store.dispatch({ command, params: { graphId, nodeIds: [nodeId] } })
+      expect(outcome.ok, JSON.stringify(outcome.diagnostics)).toBe(true)
+      expect(store.doc.graphs[graphId]!.nodes[nodeId]).toBeUndefined()
+      const key = occurrenceKey(owners[0]!)
+      if (target === 'owner' || target === 'ancestor') {
+        expect(store.doc.occurrenceTopologies?.[key]).toBeUndefined()
+        expect(store.doc.view.occurrenceReroutes?.[key]).toBeUndefined()
+        if (!nested) {
+          expect(store.doc.occurrenceTopologies?.b).toEqual(before.occurrenceTopologies?.b)
+          expect(store.doc.view.occurrenceReroutes?.b).toEqual(before.view.occurrenceReroutes?.b)
+        }
+      } else for (const use of owners) {
+        const key = occurrenceKey(use)
+        if (target === 'sink') {
+          expect(store.doc.occurrenceTopologies![key]!.reroutes).toEqual(before.occurrenceTopologies![key]!.reroutes)
+          expect(store.doc.view.occurrenceReroutes![key]).toEqual(before.view.occurrenceReroutes![key])
+          expect(Object.values(store.doc.occurrenceTopologies![key]!.links)).toHaveLength(2)
+          expect(Object.values(store.doc.occurrenceTopologies![key]!.links).some((link) =>
+            link.to.kind === 'body' && 'node' in link.to.endpoint && link.to.endpoint.node === 'survivor')).toBe(true)
+        } else {
+          expect(store.doc.occurrenceTopologies?.[key]?.reroutes).toEqual({})
+          expect(store.doc.occurrenceTopologies?.[key]?.links).toEqual({})
+          expect(store.doc.view.occurrenceReroutes?.[key]).toEqual({})
+        }
+      }
+      expect(loadDocument(JSON.parse(JSON.stringify(store.doc))).document).toBeDefined()
+      expect(store.undo()).toBe(true)
+      expect(store.doc).toEqual(before)
+      expect(store.redo()).toBe(true)
+      expect(store.doc.graphs[graphId]!.nodes[nodeId]).toBeUndefined()
+    }
   })
 
-  it('guards every occurrence-referenced definition entity deletion path', () => {
+  it('deletes referenced definition nodes but keeps reconnecting reroute dissolution guarded', () => {
     const cases: Array<{
       command: string
       params: Record<string, Json>
@@ -461,9 +505,16 @@ describe('occurrence-local link commands', () => {
       const store = new DocumentStore(initial, coreCommandRegistry())
       const before = store.doc
       const outcome = store.dispatch({ command: testCase.command, params: testCase.params } as never)
-      expect(outcome.ok, testCase.command).toBe(false)
-      expect(outcome.diagnostics[0]!.code, testCase.command).toBe('occurrence.topology.definitionReferenced')
-      expect(store.doc, testCase.command).toBe(before)
+      if (testCase.command === 'graph.deleteItems') {
+        expect(outcome.ok, JSON.stringify(outcome.diagnostics)).toBe(true)
+        expect(store.doc.occurrenceTopologies!.a!.links).toEqual({})
+        expect(store.undo()).toBe(true)
+        expect(store.doc).toEqual(before)
+      } else {
+        expect(outcome.ok).toBe(false)
+        expect(outcome.diagnostics[0]!.code).toBe('occurrence.topology.definitionReferenced')
+        expect(store.doc).toBe(before)
+      }
     }
   })
 
