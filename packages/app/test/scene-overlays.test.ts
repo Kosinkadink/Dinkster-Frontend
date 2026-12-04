@@ -1521,7 +1521,7 @@ describe('deriveSceneOverlays', () => {
     const m = deriveSceneOverlays({
       ...base,
       scene: { ...previewScene, nodes: previewScene.nodes.map((node) => ({ ...node, previewCapable: true })) },
-      loader: { ...noLoader, sourceFor: () => ({ key: 'pending', load: async () => undefined }) },
+      loader: { ...noLoader, sourceFor: () => ({ key: 'pending', load: async () => ({ status: 'loading' }) }) },
       exec: exec({
         blockedNodes: { consumer: { origin: 'source/value', message: 'source produced no value' } },
         expandedNodes: { parent: { children: ['parent/left', 'parent/right'], childCount: 2 } },
