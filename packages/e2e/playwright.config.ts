@@ -71,7 +71,6 @@ const BACKEND_SERIAL_SPECS = [
   'audio-recording-live.spec.ts',
   'recording-3d-editors-live.spec.ts',
   'painter-live.spec.ts',
-  'bounding-box-live.spec.ts',
   'image-compare-live.spec.ts',
   'camera-angle-live.spec.ts',
   'save-target-live.spec.ts',
