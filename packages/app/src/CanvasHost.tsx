@@ -91,7 +91,7 @@ import { buttonKey, createButtonPresses, type ButtonBox, type ButtonPlace, type 
 import { ButtonAskForm, ButtonBoxView, ButtonLinkConfirm, type ScreenRect } from './ButtonOverlays.js'
 import { canvasMeasures } from './canvas-measures.js'
 import { VideoPreview } from './VideoPreview.js'
-import type { VideoPreferences } from './video-preview.js'
+import { videoInspectionOf, type VideoPreferences } from './video-preview.js'
 import { AudioTransport } from './AudioTransport.js'
 import { PreviewDownload } from './PreviewDownload.js'
 import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
@@ -1144,7 +1144,10 @@ export function NodeMediaOverlay(props: {
   const download = () => props.media.kind === 'video' ? videoDownload() : props.media.download
   const facts = (): string | undefined => {
     if (props.media.kind === 'audio') return length() > 0 || props.media.audio?.meta['duration'] === 0 ? mediaClock(length()) : undefined
-    return videoFacts()
+    // Preview names a list of videos as it names a list of pictures: "list of 2 videos, 128 x 120, 8 fps".
+    const count = props.strip === true ? videoInspectionOf(props.media)?.count ?? 1 : 1
+    const list = count > 1 ? message('preview.value.listOf.video', { count, amount: String(count) }) : undefined
+    return list === undefined ? videoFacts() : videoFacts() === undefined ? list : `${list}, ${videoFacts()}`
   }
   const hovered = () => {
     const pointer = props.pointer
