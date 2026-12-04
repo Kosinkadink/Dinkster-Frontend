@@ -163,6 +163,7 @@ interface DinksterBridgeTab {
       graphs: Record<
         string,
         {
+          keepUnusedPins?: boolean
           nodes: Record<
             string,
             {
@@ -668,9 +669,11 @@ interface DinksterTestBridge {
         from:
           | { kind: 'port'; node: string; port: string }
           | { kind: 'reroute'; reroute: string }
+          | { kind: 'boundary'; side: 'inputs' | 'outputs'; item: string }
         to:
           | { kind: 'port'; node: string; port: string }
           | { kind: 'reroute'; reroute: string }
+          | { kind: 'boundary'; side: 'inputs' | 'outputs'; item: string }
         x1: number
         y1: number
         x2: number

@@ -509,6 +509,7 @@ describe('BoundaryPanel rows and settings', () => {
   it('removes disconnected pins from the entered view without moving either open frame body, with one Undo', async () => {
     const original = blendDocument()
     const source: WorkflowDocument = { ...original, graphs: { ...original.graphs, sub: { ...original.graphs.sub!,
+      keepUnusedPins: true,
       boundary: { body: [...original.graphs.sub!.boundary!.body, {
         kind: 'output', id: 'unused', displayName: 'a much longer unused result',
         binds: { kind: 'unbound', type: { kind: 'concrete', name: 'IMAGE' } },

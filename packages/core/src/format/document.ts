@@ -535,8 +535,9 @@ export const boundaryItems = (boundary: Boundary | undefined, side: 'inputs' | '
   boundaryItemsWithPaths(boundary, side).map(({ item }) => item)
 
 /** An item without any wire to the subgraph's contents, regardless of outside wires. */
-export const isDisconnectedBoundaryItem = (item: BoundaryItem): boolean =>
-  item.binds.kind === 'unbound' && item.binds.viaReroute === undefined && (item.alsoBinds?.length ?? 0) === 0
+export const isDisconnectedBoundaryItem = (graph: GraphDef, item: BoundaryItem): boolean =>
+  ![item.binds, ...item.alsoBinds ?? []].some((binding) => binding.viaReroute !== undefined
+    ? graph.reroutes[binding.viaReroute] !== undefined : binding.kind !== 'unbound' && graph.nodes[binding.node] !== undefined)
 
 /** Buttons in body order, including those inside layout sections. */
 export const boundaryButtons = (boundary: Boundary | undefined): readonly BoundaryButtonEntry[] =>
@@ -719,6 +720,8 @@ export interface GraphDef {
   readonly reroutes: Readonly<Record<string, RerouteData>>
   /** Present only on subgraph definitions (absent on the root graph). */
   readonly boundary?: Boundary
+  /** Keep wall pins after their last inside wire is disconnected, for all uses. */
+  readonly keepUnusedPins?: boolean
   /** Monotonic ID allocation cursor; IDs are never reused within a definition. */
   readonly nextOrdinal: number
   /**
