@@ -419,13 +419,14 @@ export function solveGraphTypes(
         if (!set) wholeListInputs.set(node.id, (set = new Set()))
         set.add(key)
       }
+      const selectedSlot = item.spec.sharedKind ?? (item.origin.kind === 'slot' ? item.origin : undefined)
       if (item.origin.kind === 'slot' && (item.origin.selected === undefined || options.unboundSlot?.(node.id, key)) &&
           item.origin.typeTemplateId !== undefined && item.origin.variants !== undefined) {
         unselectedChoices.add(varKeyOf(node.id, item.origin.typeTemplateId))
         inputs.set(key, { kind: 'variable', templateId: item.origin.typeTemplateId, allowedTypes: item.origin.variants.map(({ type }) => type) })
-      } else if (item.origin.kind === 'slot' && item.origin.selected !== undefined) {
-        const selected = item.origin.selected
-        const variant = item.origin.variants?.find(
+      } else if (selectedSlot?.selected !== undefined) {
+        const selected = selectedSlot.selected
+        const variant = selectedSlot.variants?.find(
           (candidate) => candidate.key === selected,
         )
         if (variant) {
@@ -437,9 +438,9 @@ export function solveGraphTypes(
             node: node.id,
             ref,
             selectedType: variant.type,
-            variants: item.origin.variants!,
+            variants: selectedSlot.variants!,
           })
-          if (item.origin.typeTemplateId !== undefined) {
+          if (item.origin.kind === 'slot' && item.origin.typeTemplateId !== undefined) {
             slotBindings.push({
               templateId: item.origin.typeTemplateId,
               type: variant.type,

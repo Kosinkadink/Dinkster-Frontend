@@ -3725,6 +3725,9 @@ export class InteractionController {
         : frameCrossing(scene, from, to, direction === 'in' ? type : targetType).type
       const target = to === undefined ? undefined : scene.nodes.find((node) => node.id === to.node)
       const pin = target?.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === to?.port)
+      if (pin?.dynamicSlot !== undefined && crossed !== undefined) {
+        return pin.dynamicSlot.variants.some((variant) => linkTypesCompatible(scene, crossed, variant.type))
+      }
       if (target?.regionKind === 'repeat' && pin !== undefined && target.node.region?.countPort !== pin.portId &&
           pin.repeatControl === undefined && !target.node.region?.statePorts?.includes(pin.portId) && crossed !== undefined) {
         const declared = target.elaborated === undefined ? pin.type
@@ -3741,9 +3744,6 @@ export class InteractionController {
       }
       if (crossed === undefined) return false
       const list = direction === 'in' ? targetAcceptsList : acceptsList
-      if (pin?.dynamicSlot !== undefined) {
-        return pin.dynamicSlot.variants.some((variant) => linkTypesCompatible(scene, crossed, variant.type))
-      }
       if (linkTypesCompatible(scene, crossed, direction === 'in' ? targetType : type, list)) return true
       if (!target || !pin) return false
       if (pin.matchVariable === undefined) return false
@@ -5195,7 +5195,8 @@ export class InteractionController {
     if (type === undefined) return []
     const variant = autoSpecialization(type, slot.variants, slot.selected)
     return variant === undefined ? [] : [{ command: 'dynamic.specializeSlot', params: {
-      graphId: node.source?.graphId ?? scene.graphId, nodeId: node.source?.nodeId ?? node.id,
+      graphId: slot.owner?.graphId ?? node.source?.graphId ?? scene.graphId,
+      nodeId: slot.owner?.nodeId ?? node.source?.nodeId ?? node.id,
       construct: slot.construct, variant,
     } }]
   }

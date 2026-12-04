@@ -171,6 +171,7 @@ export interface DynamicAnnotations {
     readonly construct: string
     readonly variants: readonly { readonly key: string; readonly type: TypeExpr }[]
     readonly selected?: string
+    readonly owner?: { readonly graphId: string; readonly nodeId: string }
   }
   /** The branch the stored pick of a document-time selector names; display-only. */
   readonly picked?: true
@@ -1495,7 +1496,10 @@ export function layoutNode(
       (item.origin.kind === 'member' && item.origin.ghost === true) ||
       item.ancestry?.some((a) => a.ghost) === true
     const frames = materializeFramesOf(items, item)
-    const dynamicSlot = item.origin.kind === 'slot' && item.origin.variants !== undefined
+    const sharedKind = item.kind === 'input' ? item.spec.sharedKind : undefined
+    const dynamicSlot = sharedKind !== undefined
+      ? { ...sharedKind, owner: { graphId: sharedKind.graphId, nodeId: sharedKind.nodeId } }
+      : item.origin.kind === 'slot' && item.origin.variants !== undefined
       ? {
           construct: item.origin.construct,
           variants: item.origin.variants,
