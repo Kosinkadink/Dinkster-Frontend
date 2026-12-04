@@ -940,6 +940,60 @@ test('flatten is one undoable and redoable operation', async ({ page }) => {
     .toEqual(withoutAllocatorCursors(flattened))
 })
 
+nativeTest('keyboard flatten explains bypass and repeat without exposing other refusal details', async ({ page }, testInfo) => {
+  await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$))).*/, (route) => route.fulfill({ status: 503, json: {} }))
+  await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'flatten-refusal-fixture', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  for (const mode of ['map', 'repeat', 'bypassed'] as const) {
+    expect(await page.evaluate((mode) => {
+      const app = window.__dinksterTest!.app
+      app.registerSchemas([{
+        type: 'FlattenImage', displayName: 'Image', category: 'test', source: 'v3', isOutputNode: false,
+        body: [{ kind: 'input', id: 'image', type: { kind: 'concrete', name: 'IMAGE' }, optional: true },
+          { kind: 'output', id: 'image', type: { kind: 'concrete', name: 'IMAGE' } }],
+      }])
+      return app.openDocument({
+        format: 'dinkster-workflow', formatVersion: 1, lineage: `flatten-${mode}`, root: 'root',
+        graphs: {
+          root: { id: 'root', name: 'Root', nextOrdinal: 1, nets: {}, reroutes: {}, links: {}, nodes: {
+            box: { id: 'box', type: '#sub', values: { image: [], $times: 2 }, ...(mode === 'bypassed' ? { mode }
+              : { region: mode === 'repeat' ? { kind: 'repeat', countPort: '$times' } : { kind: 'map', elementPorts: ['image'] } }) },
+          } },
+          sub: { id: 'sub', name: 'Image tools', nextOrdinal: 1, nets: {}, reroutes: {}, links: {}, nodes: {
+            inner: { id: 'inner', type: 'FlattenImage', values: {} },
+          }, boundary: { body: [
+            { kind: 'input', id: 'image', binds: { kind: 'port', node: 'inner', port: 'image' } },
+            { kind: 'output', id: 'result', binds: { kind: 'port', node: 'inner', port: 'image' } },
+          ] } },
+        },
+        view: { graphs: { root: { nodes: { box: { position: { x: 300, y: 250 } } } } } },
+      }, 'Flatten refusal')
+    }, mode)).toEqual([])
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(1)
+    await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 }))
+    await selectNode(page)
+    const before = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
+    await page.keyboard.press('Control+Shift+F')
+    const refusal = page.locator('.dinkster-toast-message')
+    await expect(refusal).toBeVisible()
+    await page.screenshot({ path: testInfo.outputPath(`flatten-${mode}.png`) })
+    if (mode === 'map') {
+      await expect(refusal).toContainText('Cannot make that change: it is not supported here.')
+      await expect(refusal).not.toContainText('region')
+    } else {
+      await expect(refusal).toContainText(mode === 'bypassed'
+        ? 'A bypassed subgraph cannot be flattened.' : 'A repeating subgraph cannot be flattened.')
+    }
+    expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)).toEqual(before)
+    await refusal.getByRole('button').click()
+    await expect(refusal).toBeHidden()
+  }
+})
+
 test('region occurrence flatten refusal is displayed with its code and anchor', async ({ page }) => {
   await ready(page, true)
   await page.evaluate(async () => {
