@@ -11,6 +11,7 @@
 import { createEffect, createMemo, createSignal as createSolidSignal, on, onCleanup, onMount, Show, For, Index, Switch, Match, untrack, type JSX } from 'solid-js'
 import type { ExecutionLogEntry, ExecutionState, LookupClient, PreviewData } from '@dinkster/client'
 import {
+  autoSpecialization,
   buildScene,
   groupItemGeometry,
   GROUP_HEADER_HEIGHT,
@@ -219,7 +220,6 @@ import { catalogNodeKey, runSearchAction } from './universal-search.js'
 import { isNativeTextScopeTarget, shortcutSuppressed } from './settings.js'
 import { bookmarkJumpMode, bookmarkJumpPlan, bookmarkMarkerWorldPoint, bookmarkSaveMode, bookmarkViewFromViewport, bookmarkViewportForView, createCameraAnimator, viewportCenteredOnNode, type BookmarkJumpPlan } from './bookmark-camera.js'
 import { Icon } from './Icon.js'
-import { autoSpecialization } from './dynamic-slot.js'
 import { cornerMenuMaxHeight, setupMinimap, type MinimapMarker } from './minimap.js'
 import { CanvasCornerControls, CanvasGraphPath, MINIMAP_SWITCHES, type CanvasCornerMenu } from './CanvasChrome.js'
 import { NodePalette, type PaletteAnchor, type PaletteEntry } from './NodePalette.js'
@@ -3641,9 +3641,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const target = endpointPin(connectParams['to'], 'in')
       const slot = target?.dynamicSlot
       if (!producer || !slot) return invocation
-      const variant = autoSpecialization(producer.type, slot.variants, slot.selected)
-      if (variant === undefined) return invocation
       const to = connectParams['to'] as JsonObject
+      const occupied = renderer.getScene().links.some(({ to: sink, drivesValue }) => drivesValue !== false && sink.kind === 'port' && sink.node === to['node'] && sink.port === to['port'])
+      const variant = autoSpecialization(producer.type, slot.variants, occupied ? undefined : slot.selected)
+      if (variant === undefined || variant === slot.selected) return invocation
       const specialization = {
         command: 'dynamic.specializeSlot',
         params: {
