@@ -1815,9 +1815,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     }
   }
 
-  const reportGestureRefusal = (diagnostics: readonly Diagnostic[]): void => {
+  const reportGestureRefusal = (diagnostics: readonly Diagnostic[], input?: WireDropPin): void => {
     logGestureRefusal(diagnostics)
-    showGestureRefusal(diagnostics)
+    showGestureRefusal(diagnostics, input)
   }
 
   onCleanup(() => {
@@ -9136,8 +9136,18 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         props.app.dispatchTo(tab, commandForScene(scene, { command: 'node.setMode', params: {
           graphId: currentGraphId(tab), nodeIds: selected.map((node) => node.id), mode: nextMode,
         } }), (diagnostics) => {
-          if (diagnostics[0]?.code === 'compile.region.bypassUnsupported') reportGestureRefusal(diagnostics)
-          else props.app.reportProblems(tab.id, diagnostics)
+          if (diagnostics[0]?.code === 'compile.region.bypassUnsupported') {
+            const node = selected.find((node) => node.node.region?.kind === 'repeat')!
+            const rect = canvasEl.getBoundingClientRect()
+            const viewport = editorViewport()
+            const bottom = rect.top + viewport.y + (node.y + node.layout.height) * viewport.scale
+            reportGestureRefusal(diagnostics, {
+              x: rect.left + viewport.x + node.x * viewport.scale,
+              y: bottom,
+              nodeTop: rect.top + viewport.y + node.y * viewport.scale,
+              nodeBottom: bottom,
+            })
+          } else props.app.reportProblems(tab.id, diagnostics)
         })
       },
       toggleSelectedCollapsed: () => {

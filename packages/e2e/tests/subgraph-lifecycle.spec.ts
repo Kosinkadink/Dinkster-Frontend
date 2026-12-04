@@ -245,7 +245,7 @@ nativeTest('keyboard and menu mode changes across frames edit selected definitio
   await page.screenshot({ path: testInfo.outputPath('frame-keyboard-mode-restored.png') })
 })
 
-nativeTest('Repeat bypass shortcut shows its refusal without adding a workflow Problem', async ({ page }) => {
+nativeTest('Repeat bypass shortcut shows its refusal without adding a workflow Problem', async ({ page }, testInfo) => {
   await page.route('**/api/**', (route) => route.fulfill({ status: 503, json: {} }))
   await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'repeat-mode', schemaWire: 2 }, nodes: {},
@@ -281,6 +281,15 @@ nativeTest('Repeat bypass shortcut shows its refusal without adding a workflow P
   await page.keyboard.press('Control+b')
   const refusal = page.getByTestId('gesture-refusal-toast')
   await expect(refusal).toHaveText('A repeating frame cannot be bypassed. Mute it instead.')
+  const nodeBottom = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes[0]!
+    const viewport = renderer.getViewport()
+    const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    return canvas.top + viewport.y + (node.y + node.layout.height) * viewport.scale
+  })
+  await expect.poll(async () => (await refusal.boundingBox())!.y).toBeGreaterThan(nodeBottom)
+  await page.screenshot({ path: testInfo.outputPath('repeat-bypass-refusal-below.png') })
   expect(await page.evaluate(() => ({ document: window.__dinksterTest!.app.activeTab()!.store.doc,
     problems: window.__dinksterTest!.app.problems.get() }))).toEqual(before)
   await refusal.getByRole('button', { name: 'Dismiss refusal message' }).click()
