@@ -48,7 +48,8 @@ body,
 /* The one app: the editor under the projects page, and the frame colour over both. */
 .app-shell { position: relative; height: 100%; }
 
-.app-shell > .dinkster-toast {
+.app-shell > .dinkster-toast,
+.projects-page-content > .dinkster-toast {
   left: calc(var(--dinkster-icon-bar-width) + var(--dinkster-space-12));
   bottom: calc(var(--app-statusbar-height) + var(--dinkster-space-12));
   max-width: calc(100vw - var(--dinkster-icon-bar-width) - var(--dinkster-space-24));
