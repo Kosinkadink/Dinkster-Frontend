@@ -26,6 +26,7 @@ import {
   problemBadge,
   regionIterationBadge,
   subgraphBadge,
+  subgraphOccurrenceCounts,
   UNAVAILABLE_BADGE,
   type CompanionMap,
   type NodeBadge,
@@ -1070,24 +1071,7 @@ export function deriveSceneOverlays(args: {
   }
   const derived = { companions, sources }
 
-  const subgraphOccurrences = new Map<string, number>()
-  if (args.doc !== undefined) {
-    const visited = new Set<string>()
-    const pending: string[] = [args.doc.root]
-    while (pending.length > 0) {
-      const graphId = pending.pop()!
-      if (visited.has(graphId)) continue
-      visited.add(graphId)
-      const graph = args.doc.graphs[graphId]
-      if (graph === undefined) continue
-      for (const node of Object.values(graph.nodes)) {
-        const defId = subgraphDefIdOf(node.type)
-        if (defId === undefined) continue
-        subgraphOccurrences.set(defId, (subgraphOccurrences.get(defId) ?? 0) + 1)
-        pending.push(defId)
-      }
-    }
-  }
+  const subgraphOccurrences = args.doc === undefined ? undefined : subgraphOccurrenceCounts(args.doc)
 
   const badges: Record<string, NodeBadge[]> = {}
   for (const n of scene.nodes) {
@@ -1133,7 +1117,7 @@ export function deriveSceneOverlays(args: {
     if (warningLines.length > 0) list.push(problemBadge(PROBLEM_WARNING_BADGE, warningLines.length))
     if (n.isSubgraph) {
       const defId = subgraphDefIdOf(n.node.type)
-      const occurrences = defId === undefined || args.doc === undefined ? 1 : subgraphOccurrences.get(defId) ?? 0
+      const occurrences = defId === undefined || subgraphOccurrences === undefined ? 1 : subgraphOccurrences.get(defId) ?? 0
       list.push(subgraphBadge(occurrences))
     }
     else if (args.reviewReplacements === true && (args.replacementNodes?.has(n.id) || s !== undefined && isDeprecated(s))) list.push(DEPRECATED_BADGE)
