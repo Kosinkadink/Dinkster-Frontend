@@ -249,7 +249,7 @@ function planRepeatReplacementWithResults(
     const id = allocator.mint('n')
     helpers.set(name, id)
     const node: NodeData = { id: asNodeId(id), type: helper.type,
-      values: { ...defaultValuesOf(schema), ...helper.values } as Record<string, Json>, dynamic: initialDynamicStateOf(schema) }
+      values: { ...defaultValuesOf(schema), ...helper.values } as Record<string, Json>, dynamic: initialDynamicStateOf(schema, helper.values) }
     if (helper.scope === 'body') { bodyNodes[id] = node; inside.add(id) }
     else parentNodes[id] = node
   }

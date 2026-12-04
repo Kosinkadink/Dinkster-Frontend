@@ -6287,7 +6287,8 @@ export class InteractionController {
       // delivery noodles are excluded because their ids are synthetic and
       // splicing them has no document command to lower to.
       this.host.onLinkDoubleClick?.(linkMenuContext(hit.link, w), e.clientX, e.clientY)
-    } else if (hit.kind === 'empty' && !this.clickMoved && !this.previousClickMoved) {
+    } else if ((hit.kind === 'empty' || hit.kind === 'body' && hit.node.frame !== undefined &&
+      placementDestination(scene, w).frameId === hit.node.id) && !this.clickMoved && !this.previousClickMoved) {
       this.host.onOpenPalette?.(w.x, w.y, e.clientX, e.clientY)
     }
   }

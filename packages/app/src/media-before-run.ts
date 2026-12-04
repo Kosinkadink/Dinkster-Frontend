@@ -17,7 +17,7 @@ export type MediaEdit =
    * `count` frames from `start` (0 keeps the rest), then `pick`; `width` and
    * `height` (0 keeps the size) resize the result.
    */
-  | { readonly kind: 'frames'; readonly start: number; readonly count: number; readonly pick: FramePick; readonly fps: number; readonly width: number; readonly height: number }
+  | { readonly kind: 'frames'; readonly start: number; readonly count: number; readonly pick: FramePick; readonly fps: number; readonly width: number; readonly height: number; readonly fit?: readonly [number, number, number] }
 
 /** Which frames of a window are kept. */
 export type FramePick =
@@ -37,6 +37,7 @@ export interface MediaBeforeRun {
 
 /** The fields of a node's editor, by the editor's own part names, as known before a run. */
 export interface MediaEditorParts {
+  readonly params?: Readonly<Record<string, unknown>>
   /** A part's stored, default or known wired value; undefined when only a run knows it. */
   readonly field: (part: string) => Json | undefined
   /** The option one of the node's choices is set to. */
@@ -123,6 +124,7 @@ export function mediaBeforeRun(graph: GraphDef, resolve: (type: string) => NodeS
     const through = editor === undefined ? undefined : passThroughs.get(editor.widget.widgetType)!
     const row = (part: string): string | undefined => editor!.parts.writes[part] ?? editor!.parts.reads[part]
     const edit = through?.edit({
+      params: editor!.widget.options,
       field: (part) => { const id = row(part); return id === undefined ? undefined : literal(producer.id, id) },
       choice,
     })
@@ -417,6 +419,15 @@ export function applyMediaEdits(facts: { readonly width: number; readonly height
           }
         }
         size = { width, height }
+      }
+      if (edit.fit) {
+        const [multiple, step, extra] = edit.fit
+        const kept = base.length - ((base.length - extra) % step + step) % step
+        if (kept < Math.max(1, extra)) return 'The video has too few frames for this rule.'
+        base = base.slice(0, kept)
+        size = { width: Math.floor(size.width / multiple + 0.5) * multiple,
+          height: Math.floor(size.height / multiple + 0.5) * multiple }
+        baseDuration = fps !== undefined && fps > 0 ? ratio(BigInt(base.length) * pictureRate(fps)[1], pictureRate(fps)[0]) : undefined
       }
       if (base.length === 0) return 'the edits keep no frames'
     }

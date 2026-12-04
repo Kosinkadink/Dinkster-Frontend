@@ -410,6 +410,8 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
     <div class="board-page-canvas"><ProductBoard
     fill
     store={props.entry.session}
+    initialViewport={props.app.boards.viewport(props.entry.id)}
+    onViewportChange={(viewport) => props.app.boards.setViewport(props.entry.id, viewport)}
     start={{ hint: t('board.start.message'), or: t('templatesEntry.or'), workflow: t('board.start.addWorkflow') }}
     wheelNavigationMode={wheelNavigationMode()}
     pendingRuns={pendingRuns()}
