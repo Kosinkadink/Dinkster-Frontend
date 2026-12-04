@@ -272,6 +272,8 @@ test('the subgraph node shows the whole group and choice; entering shows definit
   await expect.poll(async () => boundaryItems((await activeDoc(page)).graphs['sub']!.boundary as Boundary, 'inputs')
     .find((item) => item.id === 'look')?.alsoBinds).toEqual([{ kind: 'construct', node: 'spare', port: 'mode' }])
   await expect.poll(() => widgetRows(page, 'spare')).toContainEqual({ key: 'mode', label: expect.any(String), value: 'text' })
+  const canvas = (await page.getByTestId('graph-canvas').boundingBox())!
+  await page.mouse.move(canvas.x + canvas.width / 2, canvas.y + canvas.height - 140)
   await shot(page, 'choice-fanout')
   await page.getByTestId('graph-canvas').focus()
   await page.keyboard.press('Control+z')
@@ -328,7 +330,7 @@ test('group and choice child taps refuse Outputs drops at the pin without changi
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.85 }))
   for (const [nodeId, tap, reason] of [
     ['n', 'weights.w0', /is inside Weights, so it cannot be a subgraph output on its own\./],
-    ['m', 'mode.words', /words is part of the "Mode" choice, so it cannot be a subgraph output on its own\./],
+    ['m', 'mode.words', /words is part of the Mode choice, so it cannot be a subgraph output on its own\./],
   ] as const) {
     await widgetPoint(page, nodeId, tap)
     const before = await activeDoc(page)

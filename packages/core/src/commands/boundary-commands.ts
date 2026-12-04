@@ -394,7 +394,7 @@ function validateOutputTap(doc: WorkflowDocument, params: Json, context: Command
   const label = enclosing?.label ?? (section?.kind === 'section' ? section.spec.displayName ?? section.spec.id : undefined)
   const field = input?.displayName ?? params.tap.split('.').at(-1)!.replaceAll('_', ' ').toLowerCase()
   return label === undefined ? [] : [err('boundary.tapUnsupported', enclosing?.kind === 'choice'
-    ? `${field} is part of the "${label}" choice, so it cannot be a subgraph output on its own.`
+    ? `${field} is part of the ${label} choice, so it cannot be a subgraph output on its own.`
     : `${field} is inside ${label}, so it cannot be a subgraph output on its own.`)]
 }
 
