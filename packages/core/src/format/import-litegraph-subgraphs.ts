@@ -288,7 +288,7 @@ export function importLitegraphSubgraphs(
     }))
   }
 
-  const prepareInstances = (raw: Mutable): void => {
+  const prepareInstances = (raw: Mutable, graphId: string): void => {
     for (const node of raw['nodes'] ?? []) {
       const def = definitions.get(node?.['type'])
       if (!def?.schema) continue
@@ -305,7 +305,9 @@ export function importLitegraphSubgraphs(
           if (controllerId !== undefined && typeof value === 'boolean') controllers[controllerId] = value ? 'randomize' : 'fixed'
           else if (controllerId !== undefined && ['fixed', 'increment', 'decrement', 'randomize'].includes(value)) controllers[controllerId] = value
           else if (id !== undefined && controllerId === undefined) values[id] = value
-          else diagnostics.push(diag('warning', 'import', 'import.subgraphs.widgetUnresolved', `Subgraph ${node['id']}: promoted widget ${index} has no matching input`))
+          else diagnostics.push(diag('warning', 'import', 'import.subgraphs.widgetUnresolved', `Subgraph ${node['id']}: promoted widget ${index} has no matching input`, {
+            refs: [{ graphId, nodeId: `n${node['id']}` }],
+          }))
         }
       } else if (object(rawValues)) {
         for (const slot of def.raw['inputs']) {
@@ -331,7 +333,7 @@ export function importLitegraphSubgraphs(
   }
 
   const translate = (raw: Mutable, graphId = 'g0'): WorkflowDocument | undefined => {
-    prepareInstances(raw)
+    prepareInstances(raw, graphId)
     const result = importFlat(raw as JsonObject, localResolve, graphs)
     diagnostics.push(...result.diagnostics.map((entry) => entry.refs === undefined ? entry : { ...entry,
       refs: entry.refs.map((ref) => ref.graphId === 'g0' ? { ...ref, graphId } : ref),

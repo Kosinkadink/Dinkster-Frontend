@@ -765,6 +765,7 @@ describe('LiteGraph subgraphs', () => {
     const before = JSON.stringify(raw)
     const result = importLitegraph(raw as JsonObject, resolver)
     expect(result.diagnostics.map((item) => item.code)).toEqual(warnings)
+    if (value === null) expect(result.diagnostics[0]!.refs).toEqual([{ graphId: 'g0', nodeId: 'n10' }])
     expect(result.document!.graphs.g0!.nodes.n10!.controllers).toEqual(controllers)
     expect(result.document!.graphs.g0!.nodes.n10!.values).toEqual({ in: 29 })
     expect(result.document!.graphs.inner!.nodes.n1!.controllers).toEqual({ value: 'decrement' })
