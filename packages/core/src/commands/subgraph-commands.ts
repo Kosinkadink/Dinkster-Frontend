@@ -2300,15 +2300,52 @@ const occurrenceLocalize: CommandDefinition = {
         if (binding.kind === 'widgetTap') return { node: binding.node, tap: binding.tap }
         return undefined
       }
-      for (const link of Object.values(topology.links)) {
-        const from = bodyEndpoint(link.from)
-        const to = bodyEndpoint(link.to)
+      const localBend = (endpoint: LinkEndpoint | undefined): string | undefined =>
+        endpoint !== undefined && isRerouteRef(endpoint) && topology.reroutes?.[endpoint.reroute] !== undefined
+          ? endpoint.reroute : undefined
+      const retainedBends = new Set<string>()
+      const bodyLinks = Object.values(topology.links).map((link) => ({ link,
+        from: bodyEndpoint(link.from), to: bodyEndpoint(link.to),
+      }))
+      for (const { from, to } of bodyLinks) {
         if (from === undefined || to === undefined ||
+            isPortEndpoint(from) && from.node === '$region' || isPortEndpoint(to) && to.node === '$region') {
+          for (const end of [from, to]) {
+            const id = localBend(end)
+            if (id !== undefined) retainedBends.add(id)
+          }
+        }
+      }
+      // Region and unresolved boundary chains must remain wholly occurrence-owned.
+      for (const id of retainedBends) for (const { from, to } of bodyLinks) {
+        const a = localBend(from)
+        const b = localBend(to)
+        if (a === id && b !== undefined) retainedBends.add(b)
+        if (b === id && a !== undefined) retainedBends.add(a)
+      }
+      const bendIds = new Map<string, string>()
+      for (const [oldId, bend] of Object.entries(topology.reroutes ?? {})) {
+        if (retainedBends.has(oldId)) continue
+        const id = allocator.mint('r')
+        bendIds.set(oldId, id)
+        tx.set(['graphs', parentId, 'reroutes', id], { ...bend, id } as unknown as Json)
+        const view = tx.current.view.occurrenceReroutes?.[key]?.[oldId]
+        if (view !== undefined) {
+          tx.set(['view', 'graphs', parentId, 'reroutes', id], view as unknown as Json)
+          tx.remove(['view', 'occurrenceReroutes', key, oldId])
+        }
+        tx.remove(['occurrenceTopologies', key, 'reroutes', oldId])
+      }
+      const remapBend = (end: LinkEndpoint): LinkEndpoint => isRerouteRef(end) && bendIds.has(end.reroute)
+        ? { reroute: asRerouteId(bendIds.get(end.reroute)!) } : end
+      for (const { link, from, to } of bodyLinks) {
+        if (from === undefined || to === undefined ||
+            retainedBends.has(localBend(from) ?? '') || retainedBends.has(localBend(to) ?? '') ||
             isPortEndpoint(from) && from.node === '$region' ||
             isPortEndpoint(to) && to.node === '$region') continue
         const id = allocator.mint('l')
         tx.remove(['occurrenceTopologies', key, 'links', link.id])
-        tx.set(['graphs', parentId, 'links', id], { id, from, to,
+        tx.set(['graphs', parentId, 'links', id], { id, from: remapBend(from), to: remapBend(to),
           ...(link.ext === undefined ? {} : { ext: link.ext }) } as unknown as Json)
       }
       allocator.commit()

@@ -776,6 +776,15 @@ describe('region compile lowering', () => {
     const bent = run(loadDocument(JSON.parse(JSON.stringify(session.doc))).document!)
     expect(bent.ok, JSON.stringify(!bent.ok && bent.diagnostics)).toBe(true)
     if (bent.ok) expect(bent.artifact.dinksterGraph).toEqual(result.artifact.dinksterGraph)
+    const localized = createLocalSession(session.doc, coreCommandRegistry(), { schemaResolverFor: () => resolve })
+    expect(localized.dispatch({ command: 'occurrence.localize', params: {
+      graphId: 'body', instancePath: ['n0'], materializeBodyLinks: true,
+    } }).ok).toBe(true)
+    expect(localized.doc.occurrenceTopologies!.n0!.reroutes).toEqual(session.doc.occurrenceTopologies!.n0!.reroutes)
+    expect(localized.doc.view.occurrenceReroutes).toEqual(session.doc.view.occurrenceReroutes)
+    const localizedRun = run(localized.doc)
+    expect(localizedRun.ok, JSON.stringify(!localizedRun.ok && localizedRun.diagnostics)).toBe(true)
+    if (localizedRun.ok) expect(localizedRun.artifact.dinksterGraph).toEqual(result.artifact.dinksterGraph)
     expect(session.dispatch({ command: 'occurrence.reroute.move', params: {
       owner, positions: { [bend]: { x: 444, y: 222 } },
     } }).ok).toBe(true)
@@ -952,6 +961,16 @@ describe('region compile lowering', () => {
     expect(bent.ok, JSON.stringify(!bent.ok && bent.diagnostics)).toBe(true)
     if (bent.ok) expect(bent.artifact.dinksterGraph).toEqual(result.artifact.dinksterGraph)
     const ids = Object.keys(session.doc.occurrenceTopologies!.n0!.reroutes!)
+    const localized = createLocalSession(session.doc, coreCommandRegistry(), { schemaResolverFor: () => schema })
+    expect(localized.dispatch({ command: 'occurrence.localize', params: {
+      graphId: 'body', instancePath: ['n0'], materializeBodyLinks: true,
+    } }).ok).toBe(true)
+    expect(localized.doc.occurrenceTopologies!.n0!.reroutes).toEqual(session.doc.occurrenceTopologies!.n0!.reroutes)
+    expect(localized.doc.view.occurrenceReroutes).toEqual(session.doc.view.occurrenceReroutes)
+    const localizedRun = compile({ document: localized.doc, revision: 1, resolve: schema, scope: { kind: 'full' },
+      connection: asConnectionId('index'), schemaHash: 'index', graphFeatures: ['regions'] })
+    expect(localizedRun.ok, JSON.stringify(!localizedRun.ok && localizedRun.diagnostics)).toBe(true)
+    if (localizedRun.ok) expect(localizedRun.artifact.dinksterGraph).toEqual(result.artifact.dinksterGraph)
     const fanOut = planOccurrenceLinkCommand(session.doc, schema, { command: 'occurrence.link.connect', owner, bodyGraph: 'body',
       from: { kind: 'body', endpoint: { reroute: ids[0] as never } },
       to: { kind: 'body', endpoint: { node: 'indexTwin' as never, port: 'index' as never } } })

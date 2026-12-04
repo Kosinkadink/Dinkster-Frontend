@@ -1739,6 +1739,24 @@ describe('subgraph.flatten L5-L6 core command', () => {
       connection: asConnectionId('occurrence-flatten-before'), schemaHash: 'occurrence-flatten',
     })
     expect(before.ok, JSON.stringify(!before.ok && before.diagnostics)).toBe(true)
+    const localized = trustedFlattenSession(bent.doc)
+    const localization = localized.dispatch({ command: 'occurrence.localize', params: {
+      graphId: 'body', instancePath: ['occurrence'], materializeBodyLinks: true,
+    } })
+    expect(localization.ok, JSON.stringify(!localization.ok && localization.diagnostics)).toBe(true)
+    const uniqueBody = localized.doc.graphs.root!.nodes.occurrence!.type.slice(1)
+    expect(Object.values(localized.doc.view.graphs[uniqueBody]!.reroutes!).some((bend) =>
+      bend.position?.x === 137 && bend.position?.y === 49)).toBe(true)
+    expect(localized.doc.view.occurrenceReroutes?.occurrence?.[bendId]).toBeUndefined()
+    const localizedCompile = compile({
+      document: localized.doc, revision: 1, resolve: flattenResolver, scope: { kind: 'full' },
+      connection: asConnectionId('occurrence-localize'), schemaHash: 'occurrence-flatten',
+    })
+    expect(localizedCompile.ok, JSON.stringify(!localizedCompile.ok && localizedCompile.diagnostics)).toBe(true)
+    if (before.ok && localizedCompile.ok) expect(localizedCompile.artifact.prompt).toEqual(before.artifact.prompt)
+    expect(JSON.stringify(localized.doc.occurrenceTopologies?.sibling)).toBe(siblingTopologyBytes)
+    expect(localized.undo()).toBe(true)
+    expect(localized.doc).toEqual(bent.doc)
     const session = trustedFlattenSession(bent.doc)
     const invocation = flattenInvocation(bent.doc)
     invocation.params.resolvedGeometry.body.push({ id: bendId, kind: 'reroute', x: 137, y: 49, width: 0, height: 0 })
