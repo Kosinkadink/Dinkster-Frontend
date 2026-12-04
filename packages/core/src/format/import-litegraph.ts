@@ -817,7 +817,8 @@ export function importLitegraph(
     mapped.add(graphId)
     for (const node of Object.values(document.graphs[graphId]!.nodes))
       if (node.type.startsWith('#')) convertLists(node.type.slice(1))
-    convertLitegraphListConsumers(mutable, documentResolver(mutable as unknown as WorkflowDocument, resolveForImport), graphId)
+    convertLitegraphListConsumers(mutable, documentResolver(mutable as unknown as WorkflowDocument, resolveForImport), graphId,
+      repeated.keptNodes.get(graphId))
   }
   for (const graphId of Object.keys(document.graphs)) convertLists(graphId)
   document = mutable as unknown as WorkflowDocument
@@ -826,7 +827,7 @@ export function importLitegraph(
     for (let index = 0; index < pending.length; index++) {
       const { nodeId, sources, sourceClass } = pending[index]!
       const node = document.graphs[graphId]!.nodes[nodeId]
-      if (node === undefined) continue
+      if (node === undefined || repeated.keptNodes.get(graphId)?.has(nodeId)) continue
       const record = bySource.get(node.type)
       if (record === undefined) continue
       if (isImportRule(record.rule)) {

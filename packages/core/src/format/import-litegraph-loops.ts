@@ -33,6 +33,7 @@ export function convertLitegraphListConsumers(
   document: JsonObject,
   resolve: (type: string) => NodeSchema | undefined,
   graphId = 'g0',
+  keptNodes: ReadonlySet<string> = new Set(),
 ): void {
   const doc = document as Mutable
   const graph = doc['graphs'][graphId] as Mutable
@@ -118,6 +119,7 @@ export function convertLitegraphListConsumers(
       string,
       Mutable,
     ][]) {
+      if (keptNodes.has(id)) continue
       // Create List consumes each execution list; the map joins iterations.
       const concat = localResolve('CreateList')
       const lists = concat && scopeRowsOf(concat.body).find((row) => row.kind === 'group' && row.id === 'inputs')

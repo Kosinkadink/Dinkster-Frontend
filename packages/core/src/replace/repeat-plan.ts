@@ -26,11 +26,14 @@ export function convertRepeatPairs(
   schemas: Iterable<NodeSchema>,
   resolve: SchemaResolver,
   layout?: (before: WorkflowDocument, after: WorkflowDocument, graphId: string, pair: RepeatPair) => WorkflowDocument,
-): { readonly document: WorkflowDocument; readonly diagnostics: readonly Diagnostic[] } {
+): { readonly document: WorkflowDocument; readonly diagnostics: readonly Diagnostic[]; readonly keptNodes: ReadonlyMap<string, ReadonlySet<string>> } {
   const available = [...schemas]
   const diagnostics: Diagnostic[] = []
+  const keptNodes = new Map<string, Set<string>>()
   for (const graphId of Object.keys(document.graphs)) {
     const topology = findRepeatPairs(document.graphs[graphId]!, rules, documentResolver(document, resolve))
+    const kept = new Set(topology.refusals.flatMap(refusal => refusal.nodes))
+    keptNodes.set(graphId, kept)
     for (const refusal of topology.refusals) diagnostics.push(diag('warning', 'import', `import.repeat.${refusal.reason}`,
       'This loop cannot be matched safely. Its nodes and wires were kept.', {
         refs: refusal.nodes.map((nodeId) => ({ graphId, nodeId })),
@@ -74,9 +77,10 @@ export function convertRepeatPairs(
         severity: entry.severity === 'error' ? 'warning' as const : entry.severity,
       })))
       if (!refused) document = candidate
+      else for (const node of unit.nodes) kept.add(node)
     }
   }
-  return { document, diagnostics }
+  return { document, diagnostics, keptNodes }
 }
 
 /** Build on scratch records; publish one transaction only after every cut is accounted for. */
