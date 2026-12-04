@@ -51,7 +51,7 @@ describe('static first-party node catalog', () => {
     expect(mirrorFetch.mock.calls.map(([url]) => url)).toEqual([`${mirror}/schemas/index.json`, `${mirror}/${path}`])
   })
 
-  it('revalidates cached bodies with ETags, reads them immediately offline, and isolates mirror caches', async () => {
+  it('revalidates the index but reuses immutable schemas across refreshes and catalog instances', async () => {
     const cache = storage()
     const fetchFn = serve(prefix)
     const catalog = new RemoteNodeCatalog(`${prefix}/`, cache, fetchFn)
@@ -60,8 +60,11 @@ describe('static first-party node catalog', () => {
     fetchFn.mockImplementation(async () => new Response(null, { status: 304 }))
     expect(await catalog.refresh()).toEqual(first)
     expect(fetchFn.mock.calls.slice(2).map(([, init]) => init?.headers)).toEqual([
-      { 'If-None-Match': '"index-1"' }, { 'If-None-Match': '"schema-1"' },
+      { 'If-None-Match': '"index-1"' },
     ])
+    const reopened = await new RemoteNodeCatalog(prefix, cache, fetchFn).refresh()
+    expect(reopened[0]!.schema).toBe(first[0]!.schema)
+    expect(fetchFn.mock.calls.filter(([url]) => url === `${prefix}/${path}`)).toHaveLength(1)
     fetchFn.mockRejectedValue(new TypeError('offline'))
     expect(await new RemoteNodeCatalog(prefix, cache, fetchFn).refresh()).toEqual(first)
     expect(await new RemoteNodeCatalog('https://different.example/static', cache, fetchFn).refresh()).toEqual([])
@@ -111,8 +114,11 @@ describe('static first-party node catalog', () => {
     const a = catalog.refresh()
     const b = catalog.refresh()
     expect(a).toBe(b)
-    expect(await a).toHaveLength(1)
-    expect(fetchFn).toHaveBeenCalledTimes(2)
+    const [first, second] = await Promise.all([a, new RemoteNodeCatalog(prefix, cache, fetchFn).refresh()])
+    expect(first).toHaveLength(1)
+    expect(second).toEqual(first)
+    expect(second[0]!.schema).toBe(first[0]!.schema)
+    expect(fetchFn.mock.calls.filter(([url]) => url === `${prefix}/${path}`)).toHaveLength(1)
     expect(await new RemoteNodeCatalog('', cache, fetchFn).refresh()).toEqual([])
   })
   it('accepts canonical epoch versions and stops oversized streamed responses without replacing valid cache', async () => {
