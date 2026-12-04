@@ -121,6 +121,7 @@ import {
   reroutesInGroup,
   sceneEndId,
   previewFoldedOf,
+  replacementInputType,
   type Scene,
   type SceneBoundaryNode,
   type SceneLink,
@@ -3667,8 +3668,11 @@ export class InteractionController {
         const declared = elabInputsOf(target.elaborated).find((input) => input.address.port === to?.port)?.spec.type
         if (declared !== undefined) return linkTypesCompatible(scene, crossed, declared, targetAcceptsList)
       }
-      return crossed !== undefined && linkTypesCompatible(scene, crossed,
-        direction === 'in' ? targetType : type, direction === 'in' ? targetAcceptsList : acceptsList)
+      if (crossed === undefined) return false
+      const list = direction === 'in' ? targetAcceptsList : acceptsList
+      if (linkTypesCompatible(scene, crossed, direction === 'in' ? targetType : type, list)) return true
+      const replacement = target && pin?.matchVariable !== undefined ? replacementInputType(target, pin.portId) : undefined
+      return replacement !== undefined && linkTypesCompatible(scene, crossed, replacement, list)
     }
     for (const node of scene.nodes) {
       if (node.id === excludeNode) continue
@@ -3774,6 +3778,9 @@ export class InteractionController {
     const ranked = [...lineFirst(pins.filter((pin) => !isOccupied(pin))), ...lineFirst(pins.filter(isOccupied))]
     for (const pin of ranked) {
       if (!legal(pin)) continue
+      // Replacing a wire with a different type needs a drop on its socket or
+      // field. A body drop must not displace it on behalf of another field.
+      if (isOccupied(pin) && !linkTypesCompatible(scene, g.anchorType, pin.type, pin.acceptsList)) continue
       g.bodyCandidate = hitOf(pin)
       if (g.bodyCandidate) break
     }
