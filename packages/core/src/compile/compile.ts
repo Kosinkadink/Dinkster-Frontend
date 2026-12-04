@@ -2087,14 +2087,12 @@ function compileImpl(
   }
 
   /**
-   * The type a primitive typed by a type variable holds: the one the fields
-   * it feeds bind the variable to. Its value is a plain literal, so it is
-   * stamped with that type, as the engine binds the variable from it. A
-   * backend without typed literals keeps receiving the plain value.
+   * A generic input's literal uses the type established by its connections.
+   * Stamp it so the engine does not have to infer a type from its value,
+   * including empty lists that carry no element-type evidence.
    */
-  const primitiveValueTypeOf = (fn: FlatNode, input: ElaboratedInput, value: Json): string | undefined => {
+  const boundLiteralTypeOf = (fn: FlatNode, input: ElaboratedInput, value: Json): string | undefined => {
     if (!emitTypedLiterals || input.spec.type.kind !== 'variable' || parseTypedLiteralWire(value) !== undefined) return undefined
-    if (!fn.elab.outputs.some((output) => output.spec.knownValue?.input === input.spec.id)) return undefined
     const bound = solvedTypesOf(fn.graphId, fn.occ.instancePath)?.portTypeOf(fn.node.id, 'input', input.address.port)
     return bound === undefined ? undefined : canonicalTypeIdOf(bound)
   }
@@ -2146,7 +2144,7 @@ function compileImpl(
       sink.push(diag('error', 'compile', 'compile.value.decimalIntUnsupported', `${fn.node.type}.${input.spec.id}: backend cannot preserve this large integer`, { anchor: { occurrence: fn.occ, port: { node: fn.occ.node, port: input.address.port } as PortRef } }))
       return undefined
     }
-    const sourceType = assetSourceTypeOf(input, value) ?? primitiveValueTypeOf(fn, input, value)
+    const sourceType = assetSourceTypeOf(input, value) ?? boundLiteralTypeOf(fn, input, value)
     if (sourceType === undefined) return value
     if (emitTypedLiterals) return typedLiteralWire(sourceType, value) as Json
     sink.push(diag('error', 'compile', 'compile.value.assetSourceUnsupported', `${fn.node.type}.${input.spec.id}: backend cannot preserve the asset source type`, { anchor: { occurrence: fn.occ, port: { node: fn.occ.node, port: input.address.port } as PortRef } }))

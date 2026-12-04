@@ -124,6 +124,7 @@ function planChain(
   sourceType: string,
   registry: ReplacementRegistry,
   resolve: ReplacementSchemaResolver,
+  schemas: readonly NodeSchema[],
 ): ReplacementScanItem {
   const hops: ReplacementChainHop[] = []
   const diagnostics: Diagnostic[] = []
@@ -143,7 +144,7 @@ function planChain(
     const failures: Diagnostic[] = []
     let hop: ReplacementChainHop | undefined
     for (const rule of rules) {
-      const out = planReplacement(scratch, graphId, nodeId, rule, resolve)
+      const out = planReplacement(scratch, graphId, nodeId, rule, resolve, schemas)
       if (out.plan) {
         hop = { rule, plan: out.plan, diagnostics: out.diagnostics }
         break
@@ -191,7 +192,7 @@ function planChain(
       scratch,
       { plan: hop.plan } as unknown as Json,
       tx,
-      { kind: 'initial', schemaResolverFor: () => (type) => resolve(type, 'target') },
+      { kind: 'initial', schemaResolverFor: () => Object.assign((type: string) => resolve(type, 'target'), resolve) },
     )
     if (applyDiags.some((d) => d.severity === 'error')) {
       // Defensive: the plan was computed against this exact scratch state,
@@ -249,7 +250,9 @@ export function scanReplacements(
   document: WorkflowDocument,
   registry: ReplacementRegistry,
   resolve: ReplacementSchemaResolver,
+  schemas: Iterable<NodeSchema> = [],
 ): readonly ReplacementScanItem[] {
+  const available = [...schemas]
   const items: ReplacementScanItem[] = []
   const sourceTypes = registry.sourceTypes()
   for (const [graphId, def] of Object.entries(document.graphs)) {
@@ -257,7 +260,7 @@ export function scanReplacements(
       if (node.type.startsWith('#') || !sourceTypes.has(node.type)) continue
       // Undecoded positional widgets cannot safely become replacement defaults.
       if (node.ext?.['importer.unmarkedWidgets'] === true) continue
-      const item = planChain(document, graphId, node.id, node.type, registry, resolve)
+      const item = planChain(document, graphId, node.id, node.type, registry, resolve, available)
       if (item.hops.length > 0 || item.diagnostics.length > 0 || item.status !== 'terminal') items.push(item)
     }
   }

@@ -690,7 +690,8 @@ export function solveGraphTypes(
     rememberEdge({ from, to, fromType, toType, fromSide, source })
     // Runtime types flow from inputs to outputs. A destination accepting a
     // counterpart must not rename the producer's generic output upstream.
-    if (typeAcceptance !== undefined && hasVariable(fromType)) return
+    if (hasVariable(fromType) && (typeAcceptance !== undefined || wholeListInputs.get(to.node)?.has(to.port) ||
+      toType.kind === 'list' && toType.element.kind === 'wildcard')) return
     unify(fromType, toType, from, to, source)
   }
 
@@ -894,7 +895,9 @@ export function solveGraphTypes(
     if (fromType.kind === toType.kind && (fromType.kind === 'list' || fromType.kind === 'asset' || fromType.kind === 'stream')) {
       const a = atomNamesOf(fromType)
       const b = atomNamesOf(toType)
-      if (a === undefined || b === undefined || containsRecord(fromType) || containsRecord(toType) || typeAcceptance !== undefined && (hasVariable(fromType) || hasVariable(toType))) {
+      if (a === undefined || b === undefined || containsRecord(fromType) || containsRecord(toType) ||
+        toType.kind === 'list' && toType.element.kind === 'wildcard' ||
+        typeAcceptance !== undefined && (hasVariable(fromType) || hasVariable(toType))) {
         // Shared-constructor peel is free: the coercion budget is inherited
         // (that is the elementwise lift when a list element then decodes).
         // A closed heterogeneous list binds its runtime element marker, not
