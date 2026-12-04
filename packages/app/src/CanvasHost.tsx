@@ -1372,7 +1372,7 @@ export function NodeOutputPager(props: {
   const [actionFocused, setActionFocused] = createSolidSignal(false)
   const actionsShown = () => props.hovered === true || actionFocused() || globalThis.matchMedia?.('(hover: hover)').matches !== true
   const fit = () => pictureHeadingFit(props.count, props.index, props.download !== undefined, props.onOpen !== undefined,
-    actionsShown(), heading().state, heading().size, heading().color, props.rect.width / props.scale)
+    actionsShown(), heading().size, heading().color, props.rect.width / props.scale)
   const savedPaths = () => props.savedPaths ?? []
   const filename = (path: string) => path.split(/[\\/]/).at(-1) ?? path
   const style = () => ({
@@ -1447,7 +1447,6 @@ export function NodeOutputPager(props: {
       <Show when={props.refusal}>{(reason) => <span class="visually-hidden" role="alert">{reason()}</span>}</Show>
       <Show when={inHeading()}>
         <div class="node-output-heading" role="group" aria-label={`${props.title} execution images`}
-          data-tooltip-label={fit().state === undefined ? heading().state : undefined}
           data-actions-at-rest={actionsShown() ? undefined : ''}
           data-actions-after={fit().actionsAfter ? '' : undefined}
           style={{ left: `${fit().left}px`, right: `${fit().padRight}px`, height: `${defaultTokens.previewCaptionHeight}px`, font: previewHeadingFonts().detail }}
@@ -1456,7 +1455,7 @@ export function NodeOutputPager(props: {
             setActionFocused(target.matches('.node-output-heading-download, .node-output-open') && target.matches(':focus-visible'))
           }}
           onFocusOut={() => setActionFocused(false)}>
-          <Show when={fit().state}>{(state) => <span class="node-output-heading-state">{state()}</span>}</Show>
+          <Show when={heading().state}>{(state) => <span class="node-output-heading-state">{state()}</span>}</Show>
           <Show when={props.download}>
             {(download) => <PreviewDownload class="node-output-heading-download" download={download()} label={message('appView.images.download')} icon={Download} />}
           </Show>
@@ -1524,30 +1523,26 @@ function pictureHeadingFit(
   download: boolean,
   open: boolean,
   shown: boolean,
-  state: string | undefined,
   size: string | undefined,
   color: string | undefined,
   width: number,
-): { readonly left: number; readonly state: string | undefined; readonly detail: string | undefined; readonly actionsAfter: boolean; readonly padRight: number } {
+): { readonly left: number; readonly detail: string | undefined; readonly actionsAfter: boolean; readonly padRight: number } {
   const fonts = previewHeadingFonts()
   const label = previewHeadingTextWidth('Preview', fonts.label)
   const countWidth = count > 1 ? previewHeadingTextWidth(`${index + 1}/${count}`, fonts.detail) : undefined
   const rest = pictureCaptionControls(defaultTokens.previewCaptionHeight, label, { countWidth, download: false, open: false })
   const withActions = pictureCaptionControls(defaultTokens.previewCaptionHeight, label, { countWidth, download, open })
   const spacing = canvasPaintTokens.preview.caption.controls
-  const actions = withActions.width - rest.width
-  const available = width - rest.start - rest.width - spacing.gap - (shown ? actions : 0)
-  const fittedState = state !== undefined && previewHeadingTextWidth(state, fonts.detail) <= available ? state : undefined
-  const stateWidth = fittedState === undefined ? 0 : previewHeadingTextWidth(fittedState, fonts.detail) + spacing.gap
-  const room = width - rest.start - rest.width - spacing.gap - spacing.detailMargin * 2 - stateWidth
+  const room = width - rest.start - rest.width - spacing.gap - spacing.detailMargin * 2
   const full = [size, color === undefined ? undefined : `Preview color: ${color}`].filter((text) => text !== undefined).join(' | ')
   const fits = (space: number) => [full, size].find((text) => text !== undefined && text !== '' && previewHeadingTextWidth(text, fonts.detail) <= space)
   const detail = fits(room)
+  const actions = withActions.width - rest.width
   if (!shown || actions === 0 || detail === undefined || fits(room - actions) === detail) {
-    return { left: rest.start, state: fittedState, detail, actionsAfter: false, padRight: 0 }
+    return { left: rest.start, detail, actionsAfter: false, padRight: 0 }
   }
   const sizeRoom = previewHeadingTextWidth(detail, fonts.detail) + spacing.detailMargin * 2 + spacing.gap
-  return { left: rest.start, state: fittedState, detail: undefined, actionsAfter: true, padRight: Math.max(0, sizeRoom - actions) }
+  return { left: rest.start, detail: undefined, actionsAfter: true, padRight: Math.max(0, sizeRoom - actions) }
 }
 
 export function visibleOutputPagerRect(
