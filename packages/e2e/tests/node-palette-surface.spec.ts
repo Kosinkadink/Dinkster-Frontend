@@ -188,8 +188,10 @@ test('paste and palette placement use the pointed frame body and the containing 
     }, 'Pointer placement')
     if (result.length > 0) throw new Error(JSON.stringify(result))
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.8 })
-    window.__dinksterTest!.controller!.setSelection(['copy'])
   })
+  await expect.poll(() => page.evaluate(() => ['first', 'second', 'copy'].every((id) =>
+    window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === id)))).toBe(true)
+  await page.evaluate(() => window.__dinksterTest!.controller!.setSelection(['copy']))
   await page.keyboard.press('Control+c')
   const documentState = () => page.evaluate(() => {
     const doc = window.__dinksterTest!.app.activeTab()!.store.doc

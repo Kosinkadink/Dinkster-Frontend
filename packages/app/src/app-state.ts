@@ -7775,7 +7775,7 @@ export class AppState {
   /** Prepare each input after its predecessor commits; pending input never enters session history or publication. */
   dispatchEditInBackground(tab: Tab, invocation: CommandInvocation,
     reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics)): Promise<CommandOutcome> {
-    if (isReadOnlyTab(tab)) return Promise.resolve(this.refuseFrozenEdit(tab))
+    if (isReadOnlyTab(tab)) return Promise.resolve(this.dispatchTo(tab, invocation, reportFailure))
     const order = this.restoringPendingEdits.delete(invocation)
       ? this.pendingEditAuthority.get(invocation)!.order : ++this.pendingEditOrder
     const owned = ownJson(invocation, { undefinedProps: 'reject' })
