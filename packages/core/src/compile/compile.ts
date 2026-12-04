@@ -950,7 +950,9 @@ function compileImpl(
   const elabCache = new Map<string, Map<NodeId, NodeElab>>()
   const occElabCache = new Map<string, NodeElab>()
   const elabAt = (ctx: OccCtx, node: NodeData, schema: NodeSchema): NodeElab => {
-    const overlay = ctx.overlays.get(node.id)
+    typeSolver ??= occurrenceTypeSolver(doc, resolve)
+    const projected = ctx.path.length === 0 ? undefined : typeSolver.solve(ctx.defId, ctx.path)?.graph.nodes[node.id]
+    const overlay = projected?.dynamic ?? ctx.overlays.get(node.id)
     const valuesOverlay = ctx.values.get(node.id)
     const extraIn = ctx.extraIn.get(node.id)
     const extraOut = ctx.extraOut.get(node.id)

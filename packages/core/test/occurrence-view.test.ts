@@ -32,6 +32,55 @@ const docOf = (graphs: Record<string, unknown>): WorkflowDocument => ({
 } as unknown as WorkflowDocument)
 
 describe('occurrenceDynamicView', () => {
+  it('compiles independent kinds and dependent values from parent wires and Repeat items without editing the body', () => {
+    const media: NodeSchema = {
+      type: 'Media', displayName: 'Media', category: 'test', source: 'v3', isOutputNode: true,
+      body: [{ kind: 'typeChoice', id: 'source', required: true, default: 'video', rows: [], variants: [
+        { key: 'video', type: { kind: 'concrete', name: 'VIDEO' }, rows: [] },
+        { key: 'image', type: { kind: 'concrete', name: 'IMAGE' }, rows: [
+          { kind: 'input', id: 'fps', type: { kind: 'concrete', name: 'FLOAT' }, optional: true,
+            widget: { widgetType: 'FLOAT', options: {}, default: 37.5 } },
+        ] },
+      ] }],
+    }
+    for (const repeated of [false, true]) {
+      const producer = (name: string): NodeSchema => ({ type: name, displayName: name, category: 'test', source: 'v3', isOutputNode: false,
+        body: [{ kind: 'output', id: 'out', type: repeated && name === 'IMAGE'
+          ? { kind: 'list', element: { kind: 'concrete', name } } : { kind: 'concrete', name } }] })
+      const resolver = (type: string) => type === 'Media' ? media : ['IMAGE', 'VIDEO'].includes(type) ? producer(type) : undefined
+      const doc = docOf({
+        g0: { ...graph('g0', {
+          image: { id: 'image', type: 'IMAGE', values: {} }, video: { id: 'video', type: 'VIDEO', values: {} },
+          a: { id: 'a', type: '#body', values: {}, ...(repeated ? { region: { kind: 'map', elementPorts: ['feed'] } } : {}) },
+          b: { id: 'b', type: '#body', values: {} },
+        }), links: {
+          a: { id: 'a', from: { node: 'image', port: 'out' }, to: { node: 'a', port: 'feed' } },
+          b: { id: 'b', from: { node: 'video', port: 'out' }, to: { node: 'b', port: 'feed' } },
+        } },
+        body: graph('body', { save: { id: 'save', type: 'Media', values: {} } }, {
+          body: [{ kind: 'input', id: 'feed', binds: { kind: 'port', node: 'save', port: 'source' } }],
+        }),
+      })
+      const before = structuredClone(doc)
+      const result = compile({ document: doc, revision: 0, resolve: resolver, scope: { kind: 'full' },
+        connection: asConnectionId('media'), schemaHash: 'media', graphFeatures: ['regions'] })
+      expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+      if (!result.ok) throw new Error('media compilation failed')
+      if (repeated) {
+        const entry = result.artifact.dinksterGraph!.nodes.a!
+        expect('region' in entry && entry.region.body.nodes.save).toMatchObject({
+          slotVariants: { source: 'image' }, inputs: { 'source.fps': 37.5 },
+        })
+      } else {
+        expect(result.artifact.prompt['a.save']).toMatchObject({ slotVariants: { source: 'image' },
+          inputs: { source: ['image', 0], 'source.fps': 37.5 } })
+      }
+      expect(result.artifact.prompt['b.save']).toMatchObject({ slotVariants: { source: 'video' }, inputs: { source: ['video', 0] } })
+      expect(result.artifact.prompt['b.save']!.inputs).not.toHaveProperty('source.fps')
+      expect(doc).toEqual(before)
+    }
+  })
+
   it('preserves socket-only stored values beside promoted fields through nested instances', () => {
     const sink: NodeSchema = { type: 'Sink', displayName: 'Sink', category: 'test', source: 'v3', isOutputNode: true,
       body: [{ kind: 'input', id: 'count', type: { kind: 'concrete', name: 'INT' }, optional: false,

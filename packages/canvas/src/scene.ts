@@ -1583,7 +1583,7 @@ export function buildScene(input: BuildSceneInput): Scene {
       ...node, ...(values !== undefined ? { values } : {}), ...(dynamic !== undefined ? { dynamic } : {}),
     }]
   }))
-  const effectiveGraph: GraphDef = effective === undefined ? (occurrenceNodes === def.nodes ? def : { ...def, nodes: occurrenceNodes }) : (() => {
+  let effectiveGraph: GraphDef = effective === undefined ? (occurrenceNodes === def.nodes ? def : { ...def, nodes: occurrenceNodes }) : (() => {
     const occupied = new Set([
       ...Object.keys(def.nodes), ...Object.keys(def.reroutes),
     ])
@@ -1640,9 +1640,10 @@ export function buildScene(input: BuildSceneInput): Scene {
   // visible pin receives the solver's display type. Keeping this substitution
   // here (rather than teaching layout about graph constraints) preserves the
   // document -> elaboration -> solving -> rendering dependency direction.
-  const { constraints: parentConstraints, types: parentInputTypes, boundaryTypes } = effective === undefined
-    ? { constraints: [], types: new Map<EffectiveLinkIdentity, TypeExpr>(), boundaryTypes: [] }
+  const { constraints: parentConstraints, types: parentInputTypes, boundaryTypes, nodes: projectedNodes } = effective === undefined
+    ? { constraints: [], types: new Map<EffectiveLinkIdentity, TypeExpr>(), boundaryTypes: [], nodes: undefined }
     : projectedParentTypes(input.document, input.resolve, effective, def.id, input.occurrence?.owner)
+  if (projectedNodes !== undefined) effectiveGraph = { ...effectiveGraph, nodes: projectedNodes }
   const solveOptions = {
     resolveNode: (node: NodeData) => resolveNode(input.graphId, node, sourcePath),
     connectivityOf,
@@ -1755,7 +1756,7 @@ export function buildScene(input: BuildSceneInput): Scene {
     const lineFolds = view?.lines
       ? Object.fromEntries(Object.entries(view.lines).map(([id, line]) => [id, line.folded]))
       : undefined
-    const occurrenceDynamic = input.occurrenceView?.dynamic.get(node.id)
+    const occurrenceDynamic = projectedNodes?.[node.id]?.dynamic ?? input.occurrenceView?.dynamic.get(node.id)
     const occurrenceValues = input.occurrenceView?.values?.get(node.id)
     const occurrenceControllers = input.occurrenceView?.controllers?.get(node.id)
     const occurrenceNode = occurrenceDynamic === undefined && occurrenceValues === undefined && occurrenceControllers === undefined
