@@ -146,6 +146,7 @@ function mountWidget(ed: WidgetEditorState) {
   const [open, setOpen] = createSignal(true)
   const [viewport, setViewport] = createSignal({ x: 0, y: 0, scale: 1 })
   const app = {
+    backendsTick: createCoreSignal(0),
     commands: { get: (id: string) => id === 'workflow.queue' ? queue : undefined },
     modelDownloadJobsFor: noDownloads, backendForTab: () => ({
       protocol: 'v1',
