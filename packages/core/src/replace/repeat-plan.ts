@@ -98,7 +98,7 @@ function planRepeatReplacementWithResults(
   resolve: SchemaResolver,
   keepClosingResults: boolean,
 ): { readonly document?: WorkflowDocument; readonly diagnostics: readonly Diagnostic[] } {
-  const resolved = resolveRepeatRecipe(document, graphId, pair, keepClosingResults)
+  const resolved = resolveRepeatRecipe(document, graphId, pair, resolve, keepClosingResults)
   if (resolved.recipe === undefined) return { diagnostics: resolved.diagnostics }
   const recipe = resolved.recipe, branch = recipe.branch, repeat = branch.repeat
   const diagnostics = [...resolved.diagnostics]

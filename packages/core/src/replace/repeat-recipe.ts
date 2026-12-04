@@ -1,9 +1,14 @@
 import { diag, type Diagnostic } from '../diagnostics.js'
+import { documentNodeResolver, documentResolver } from '../compile/compile.js'
 import { boundaryItems, type ControllerMode, type Json, type JsonObject, type WorkflowDocument } from '../format/document.js'
 import { ownJson } from '../format/json.js'
 import { asPortId, isPortEndpoint, isRerouteRef, type LinkEndpoint } from '../ids.js'
 import { buildGraphConnectivity, elabInputsOf, elabOutputsOf, elaborateInterface } from '../schema/elaborate.js'
 import { parseDinksterSchema } from '../schema/dinkster-wire.js'
+import type { SchemaResolver } from '../schema/derive-boundary.js'
+import { canonicalTypeIdOf } from '../schema/model.js'
+import { netSinkKey, solveGraphTypes, type SolveResult } from '../schema/solve.js'
+import { buildRerouteIndex, rerouteBoundaryInput, traceEndpointAll } from '../reroute.js'
 import { readWhenUnset } from '../schema/widget-defaults.js'
 import type { LoopMapping, LoopOutput, LoopPredicate, RepeatReplacementCase } from './import-model.js'
 import { evaluatePredicate, sourceStateOf } from './plan.js'
@@ -34,6 +39,7 @@ export function resolveRepeatRecipe(
   document: WorkflowDocument,
   graphId: string,
   pair: RepeatPair,
+  resolve: SchemaResolver,
   keepClosingResults = false,
 ): { readonly recipe?: ResolvedRepeatRecipe; readonly diagnostics: readonly Diagnostic[] } {
   const diagnostics: Diagnostic[] = []
@@ -67,9 +73,53 @@ export function resolveRepeatRecipe(
     return { diagnostics }
   }
   const states = { open: sourceStateOf(graph, open), close: sourceStateOf(graph, close) }
+  const connectivity = buildGraphConnectivity(graph)
+  const interfaces = {
+    open: elaborateInterface(schemas.open, open, connectivity(open.id)),
+    close: elaborateInterface(schemas.close, close, connectivity(close.id)),
+  }
+  let solved: SolveResult | undefined
+  const inputTypeIs = (predicate: Extract<LoopPredicate, { kind: 'inputTypeIs' }>): boolean => {
+    const node = nodes[predicate.node]
+    if (!elabInputsOf(interfaces[predicate.node]).some((field) => field.address.port === predicate.input)) return false
+    if (solved === undefined) {
+      const historicalResolve: SchemaResolver = Object.assign((type: string) =>
+        type === open.type ? schemas.open : type === close.type ? schemas.close : resolve(type), resolve)
+      const nodeResolve = documentNodeResolver(document, historicalResolve)
+      solved = solveGraphTypes(graph, documentResolver(document, historicalResolve), {
+        resolveNode: (node) => nodeResolve(graphId, node),
+      })
+    }
+    const incoming = Object.values(graph.links).filter((link) => isPortEndpoint(link.to) &&
+      link.to.node === node.id && link.to.port === predicate.input)
+    const nets = Object.values(graph.nets).flatMap((net) => net.sinks.flatMap((sink, index) =>
+      sink.node === node.id && sink.port === predicate.input ? [{ net, index }] : []))
+    const exposed = boundaryItems(graph.boundary, 'inputs').filter((item) =>
+      [item.binds, ...(item.alsoBinds ?? [])].some((binding) =>
+        binding.kind === 'port' && binding.node === node.id && binding.port === predicate.input))
+    if (incoming.length + nets.length + exposed.length > 1) return false
+    if (incoming.some((link) => solved!.linkVerdicts.get(link.id) !== 'ok') ||
+        nets.some(({ net, index }) => solved!.netSinkVerdicts.get(netSinkKey(net.id, index)) !== 'ok')) return false
+    const sameType = (type: ReturnType<SolveResult['portTypeOf']>): boolean =>
+      type !== undefined && canonicalTypeIdOf(type) === predicate.type
+    const from = incoming[0]?.from ?? nets[0]?.net.source
+    if (from === undefined) return sameType(solved.portTypeOf(node.id, 'input', predicate.input))
+    const producers = traceEndpointAll(graph, from, buildRerouteIndex(graph))
+    return producers.length > 0 && producers.every((producer) => {
+      if (producer.kind === 'output') return sameType(solved!.portTypeOf(producer.ref.node, 'output', producer.ref.port))
+      if (producer.kind === 'tapValue') return sameType(solved!.portTypeOf(producer.node, 'input', producer.input))
+      if (producer.kind === 'undriven') {
+        const item = rerouteBoundaryInput(graph, producer.reroute)
+        if (item?.binds.kind !== 'port') return false
+        return sameType(solved!.fanTypeOf(item.id, false) ?? solved!.portTypeOf(item.binds.node, 'input', item.binds.port))
+      }
+      return false
+    })
+  }
   const matches = (predicate: LoopPredicate): boolean => {
     switch (predicate.kind) {
       case 'always': return true
+      case 'inputTypeIs': return inputTypeIs(predicate)
       case 'not': return !matches(predicate.of)
       case 'all': return predicate.of.every(matches)
       case 'any': return predicate.of.some(matches)
@@ -83,11 +133,6 @@ export function resolveRepeatRecipe(
   if (branch === undefined || 'unsupported' in branch) {
     fail('unsupported', branch?.unsupported ?? 'These loop settings cannot be imported as Repeat. The nodes were kept.')
     return { diagnostics }
-  }
-  const connectivity = buildGraphConnectivity(graph)
-  const interfaces = {
-    open: elaborateInterface(schemas.open, open, connectivity(open.id)),
-    close: elaborateInterface(schemas.close, close, connectivity(close.id)),
   }
   const input = (source: 'open' | 'close', id: string): RepeatValue => {
     const node = nodes[source]

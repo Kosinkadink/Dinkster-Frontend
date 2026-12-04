@@ -22,6 +22,7 @@ export type LoopPredicate =
   | { readonly kind: 'always' }
   | { readonly kind: 'inputConnected' | 'valuePresent'; readonly node: 'open' | 'close'; readonly input: string }
   | { readonly kind: 'valueEquals'; readonly node: 'open' | 'close'; readonly input: string; readonly value: Json }
+  | { readonly kind: 'inputTypeIs'; readonly node: 'open' | 'close'; readonly input: string; readonly type: string }
   | { readonly kind: 'not'; readonly of: LoopPredicate }
   | { readonly kind: 'all' | 'any'; readonly of: readonly LoopPredicate[] }
 
@@ -108,11 +109,24 @@ const mapping = (v: unknown, helpers: ReadonlySet<string>): boolean => {
     (v.node === 'open' || v.node === 'close') && text(v.input) && (!('transform' in v) || transform(v.transform))
 }
 
-const predicate = (v: unknown): boolean => {
+const historicalInput = (rows: readonly unknown[], path: readonly string[]): boolean => rows.some((row) => {
+  if (!object(row)) return false
+  if (row.kind === 'section' || row.kind === 'row') return Array.isArray(row.rows) && historicalInput(row.rows, path)
+  if (row.id !== path[0]) return false
+  if (path.length === 1) return row.kind === 'input' || row.kind === 'state' || row.kind === 'typeChoice'
+  const nested = row.kind === 'choice' ? [row.shared, ...(Array.isArray(row.options) ? row.options.map((option) => object(option) ? option.rows : []) : [])]
+    : row.kind === 'typeChoice' ? [row.rows, ...(Array.isArray(row.variants) ? row.variants.map((variant) => object(variant) ? variant.rows : []) : [])] : []
+  return nested.some((children) => Array.isArray(children) && historicalInput(children, path.slice(1)))
+})
+
+const predicate = (v: unknown, bodies: { open: readonly unknown[]; close: readonly unknown[] }): boolean => {
   if (!object(v)) return false
   if (v.kind === 'always') return fields(v, ['kind'])
-  if (v.kind === 'not') return fields(v, ['kind', 'of']) && predicate(v.of)
-  if (v.kind === 'all' || v.kind === 'any') return fields(v, ['kind', 'of']) && Array.isArray(v.of) && v.of.every(predicate)
+  if (v.kind === 'not') return fields(v, ['kind', 'of']) && predicate(v.of, bodies)
+  if (v.kind === 'all' || v.kind === 'any') return fields(v, ['kind', 'of']) && Array.isArray(v.of) && v.of.every((child) => predicate(child, bodies))
+  if (v.kind === 'inputTypeIs') return fields(v, ['kind', 'node', 'input', 'type']) &&
+    (v.node === 'open' || v.node === 'close') && text(v.input) && text(v.type) && !/[*,\s]/.test(v.type) &&
+    historicalInput(bodies[v.node], v.input.split('.'))
   return ['inputConnected', 'valuePresent', 'valueEquals'].includes(String(v.kind)) &&
     fields(v, v.kind === 'valueEquals' ? ['kind', 'node', 'input', 'value'] : ['kind', 'node', 'input']) &&
     (v.node === 'open' || v.node === 'close') && text(v.input)
@@ -121,9 +135,9 @@ const predicate = (v: unknown): boolean => {
 const uniqueIds = (v: readonly unknown[]): boolean =>
   v.every((row) => object(row) && text(row.id)) && new Set(v.map((row) => (row as { id: string }).id)).size === v.length
 
-const repeatCase = (v: unknown): boolean => {
+const repeatCase = (v: unknown, bodies: { open: readonly unknown[]; close: readonly unknown[] }): boolean => {
   if (!object(v) || !fields(v, [], ['when', 'warning', 'unsupported', 'repeat', 'nodes', 'links'])) return false
-  if ('when' in v && !predicate(v.when)) return false
+  if ('when' in v && !predicate(v.when, bodies)) return false
   if ('warning' in v && !text(v.warning)) return false
   if ('unsupported' in v) return fields(v, ['unsupported'], ['when']) && text(v.unsupported)
   if (!object(v.repeat)) return false
@@ -173,7 +187,8 @@ export const isRepeatReplacementRule = (v: unknown): v is RepeatReplacementRule 
   if (v.pairing.kind === 'dataflow') { if (!fields(v.pairing, ['kind'])) return false }
   else if (v.pairing.kind !== 'link' || !fields(v.pairing, ['kind', 'input', 'output']) || !text(v.pairing.input) || !text(v.pairing.output)) return false
   for (const key of ['sourceBody', 'openBody']) if (!Array.isArray(v[key]) || !v[key].every((row: unknown) => object(row) && text(row.kind))) return false
-  if (!Array.isArray(v.cases) || v.cases.length === 0 || !v.cases.every(repeatCase)) return false
+  if (!Array.isArray(v.cases) || v.cases.length === 0 || !v.cases.every((branch) =>
+    repeatCase(branch, { open: v.openBody as unknown[], close: v.sourceBody as unknown[] }))) return false
   const last = v.cases.at(-1) as { when?: { kind: string } }
   return last.when === undefined || last.when.kind === 'always'
 }
