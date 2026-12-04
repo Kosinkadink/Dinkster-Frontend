@@ -5679,7 +5679,7 @@ describe('subgraph wall pin creation and search', () => {
       harness.fire('pointermove', use.x, use.y + input.y)
       harness.fire('pointerup', use.x, use.y + input.y)
       expect(store.doc).toBe(before)
-      expect(refusal).toHaveBeenCalledExactlyOnceWith(mask, image)
+      expect(refusal).toHaveBeenCalledExactlyOnceWith(mask, image, use, 'image')
       expect(search).not.toHaveBeenCalled()
       expect(store.undo()).toBe(false)
       harness.controller.dispose()
