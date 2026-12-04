@@ -4936,13 +4936,26 @@ export class AppState {
           })
       }))
       if (!isCurrent()) return
-      await Promise.all([...new Set(rows.filter((row) => row.status === 'available').map((row) => row.digest))].map((digest) =>
-        backend.connection.fetchAssetLocations(digest, signal).then((paths) => {
-          if (!isCurrent() || signal.aborted || paths.length === 0) return
-          let observed = this.workflowAssetLocations.get(tab.store)
-          if (!observed) this.workflowAssetLocations.set(tab.store, observed = new Map())
-          observed.set(digest, { machine: backend.label, paths: [...paths] })
-        }).catch(() => undefined))) // Operator location access is optional; presence remains authoritative.
+      const availableDigests = [...new Set(rows.filter((row) => row.status === 'available').map((row) => row.digest))]
+      if (availableDigests.length === 0) return
+      const recordLocations = (digest: string, paths: readonly string[]) => {
+        if (!isCurrent() || signal.aborted || paths.length === 0) return
+        let observed = this.workflowAssetLocations.get(tab.store)
+        if (!observed) this.workflowAssetLocations.set(tab.store, observed = new Map())
+        observed.set(digest, { machine: backend.label, paths: [...paths] })
+      }
+      if (availableDigests.length > 1 && typeof backend.connection.fetchAssetLocationsBatch === 'function') {
+        await backend.connection.fetchAssetLocationsBatch(availableDigests, signal).then((batch) => {
+          for (const [digest, locations] of batch) {
+            recordLocations(digest, locations.map((location) => location.path))
+          }
+        }).catch(() => undefined) // Operator location access is optional; presence remains authoritative.
+      } else {
+        await Promise.all(availableDigests.map((digest) =>
+          backend.connection.fetchAssetLocations(digest, signal).then((paths) => {
+            recordLocations(digest, paths)
+          }).catch(() => undefined))) // Operator location access is optional; presence remains authoritative.
+      }
     }, unchecked)
     // Cancellation also settles saves when a transport ignores its signal.
     check.completion = new Promise<void>((resolve) => {
@@ -6751,9 +6764,9 @@ export class AppState {
           continue
         }
         fixed.push(entry)
-        invocations.push({ command: selected === null ? 'dynamic.specializeSlot' : 'dynamic.selectOption', params: {
+        invocations.push({ command: 'dynamic.selectOption', params: {
           graphId: graph.id, nodeId: node.id, construct: entry.data['construct'],
-          ...(selected === null ? { variant: null } : { option: selected }),
+          option: selected,
         } as Json })
       }
       if (fixed.length > 0) adjustments.push({

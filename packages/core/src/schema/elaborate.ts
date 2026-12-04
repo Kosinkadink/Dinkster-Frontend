@@ -2899,8 +2899,8 @@ function elaboratePass(
   }
 
   const variantKey = (row: TypeChoiceSpec, path: string, scope: Scope): string | undefined =>
-    row.default !== undefined && !stored(path) && !shownWhole(scope)
-      ? row.default : stateOf(path)?.selected ?? row.default
+    !view && row.default !== undefined && !stored(path) && !shownWhole(scope)
+      ? row.default : stateOf(path)?.selected ?? row.default ?? (view ? row.variants?.[0]?.key : undefined)
 
   const readingVariants = new Set<string>()
   /** Follow effective declarations, including Use overrides, without depending on emitted row order. */
@@ -2971,6 +2971,7 @@ function elaboratePass(
         ...scope,
         prefix: `${path}.`,
         dormant: scope.dormant || dormant,
+        ...(dormant ? { inactiveOption: true as const } : {}),
         ...(kept !== undefined ? { kept } : {}),
         origin: { kind: 'dependent', construct: path, ...(variant !== undefined ? { variant } : {}) },
         formulaFrames: [...scope.formulaFrames, {
@@ -2986,7 +2987,6 @@ function elaboratePass(
       return
     }
     const variants = row.variants.map(({ key, type }) => ({ key, type }))
-    const defaulted = row.default !== undefined && !stored(path) && !shownWhole(scope)
     const key = variantKey(row, path, scope)
     const variant = row.variants.find((item) => item.key === key)
     if (key !== undefined && variant === undefined) {
@@ -3000,30 +3000,32 @@ function elaboratePass(
     }
     const active = stored(path)
     const inRun = !scope.ghost && !scope.dormant
+    if (variant !== undefined && inRun && stateOf(path)?.selected === undefined) unstoredChoices[path] = variant.key
     if (variant !== undefined && active && inRun) choices[path] = variant.key
     if ((variant !== undefined && active) || row.required || view || census || linked(path)) {
       emitInput(
-        { ...base, type: defaulted ? base.type : variant?.type ?? base.type,
-          ...((defaulted || variant === undefined) && base.type.kind === 'concrete' && row.variants.some((item) => item.type.kind === 'list') ? { acceptsList: true } : {}),
+        { ...base, type: variant?.type ?? base.type,
+          ...(variant === undefined && base.type.kind === 'concrete' && row.variants.some((item) => item.type.kind === 'list') ? { acceptsList: true } : {}),
           optional: variant === undefined || !active ? !row.required : false },
         path,
-        (variant === undefined && !census && !linked(path)) || (!active && !row.required) ? { ...scope, dormant: true } : scope,
+        (variant === undefined && !census && !linked(path)) || (!active && !row.required && !view) ? { ...scope, dormant: true } : scope,
         undefined,
         {
           origin: {
             kind: 'slot',
             construct: path,
             variants,
-            ...(variant !== undefined ? { selected: variant.key } : {}),
+            ...(variant !== undefined && (stateOf(path)?.selected !== undefined || row.default !== undefined)
+              ? { selected: variant.key } : {}),
             ...(row.typeVariable !== undefined ? { typeTemplateId: row.typeVariable } : {}),
-            ...(defaulted ? { defaulted: true } : {}),
+            ...(!view && row.default !== undefined && !stored(path) && !shownWhole(scope) ? { defaulted: true } : {}),
           },
         },
       )
     }
     const disconnectedReason = t('canvas.hover.kept.unwired', { label })
     if (variant !== undefined) {
-      if (active || census) dependents([...row.rows, ...variant.rows], variant.key, !active)
+      if (active || census || view) dependents([...row.rows, ...variant.rows], variant.key, !active && !view)
       else keep(() => dependents([...row.rows, ...variant.rows], variant.key, true, disconnectedReason))
     }
     // After the current type's rows: rows of other types that keep a wire.

@@ -165,7 +165,7 @@ const dynamicSelectOption: CommandDefinition = {
       typeof params.nodeId !== 'string' ||
       typeof params.construct !== 'string' ||
       params.construct.length === 0 ||
-      typeof params.option !== 'string'
+      (params.option !== null && typeof params.option !== 'string')
     )
       return [
         err(
@@ -178,7 +178,7 @@ const dynamicSelectOption: CommandDefinition = {
     const node = def.nodes[params.nodeId]
     if (!node) return [err('node.missing', `dynamic.selectOption: unknown node '${params.nodeId}'`)]
 
-    const next = editState(node.dynamic, params.construct, { selected: params.option })
+    const next = editState(node.dynamic, params.construct, { selected: params.option as string | null })
     // Idempotent: re-selecting the current option records no transaction.
     if (JSON.stringify(next) === JSON.stringify(node.dynamic ?? {})) return []
     tx.set(['graphs', params.graphId as string, 'nodes', params.nodeId, 'dynamic'], next as unknown as Json)
@@ -377,13 +377,13 @@ const dynamicSpecializeSlot: CommandDefinition = {
   id: 'dynamic.specializeSlot',
   run(doc, params, tx) {
     if (!isObj(params) || typeof params.nodeId !== 'string' || typeof params.construct !== 'string' ||
-      params.construct.length === 0 || (params.variant !== null && typeof params.variant !== 'string'))
-      return [err('params.invalid', 'dynamic.specializeSlot: params must be {graphId, nodeId, construct, variant: string|null}')]
+      params.construct.length === 0 || typeof params.variant !== 'string')
+      return [err('params.invalid', 'Input kind requires a graph, node, input and choice.')]
     const def = graphOf(doc, params.graphId)
     if (!def) return [err('graph.missing', `dynamic.specializeSlot: unknown graph '${String(params.graphId)}'`)]
     const node = def.nodes[params.nodeId]
     if (!node) return [err('node.missing', `dynamic.specializeSlot: unknown node '${params.nodeId}'`)]
-    const next = editState(node.dynamic, params.construct, { selected: params.variant as string | null })
+    const next = editState(node.dynamic, params.construct, { selected: params.variant })
     if (JSON.stringify(next) === JSON.stringify(node.dynamic ?? {})) return []
     tx.set(['graphs', params.graphId as string, 'nodes', params.nodeId, 'dynamic'], next as unknown as Json)
     return []

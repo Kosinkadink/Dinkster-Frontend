@@ -416,4 +416,22 @@ describe('metadata inspection ownership (AP10)', () => {
     expect(apply).toHaveBeenCalledWith('Metadata could not be loaded.', undefined)
   })
 
+  it('mountAssetSources uses mount.kinds on ready mounts without per-mount probe requests', async () => {
+    const { mountAssetSources } = await import('../src/asset-browser/mountAssetSource.js')
+    const listMountEntries = vi.fn()
+    const connection = {
+      listMounts: vi.fn(),
+      listMountEntries,
+      principalGeneration: { get: () => 0, subscribe: () => () => {} },
+    } as unknown as Parameters<typeof mountAssetSources>[0]
+    const sources = await mountAssetSources(connection, 'media/image', [
+      { id: 'imports', mode: 'readwrite', state: 'ready', entryCount: 4, kinds: ['media/image', 'document/text'] },
+      { id: 'empty-dir', mode: 'read', state: 'ready', entryCount: 0, kinds: [] },
+      { id: 'audio-only', mode: 'read', state: 'ready', entryCount: 2, kinds: ['media/audio'] },
+      { id: 'checkpoints', mode: 'read', state: 'ready', kind: 'model/checkpoint', entryCount: 10, kinds: ['model/checkpoint'] },
+    ])
+    expect(sources.map((source) => source.id)).toEqual(['mount:imports'])
+    expect(listMountEntries).not.toHaveBeenCalled()
+  })
+
 })

@@ -6779,7 +6779,7 @@ describe('Inputs panel fields', () => {
         links: Object.fromEntries(Object.entries(root.links).filter(([id]) => id !== 'mask-first')),
       } } }
       expect(sceneOf(disconnected).boundaryNodes.find((node) => node.side === 'inputs')!.layout.rows
-        .some((row) => row.kind === 'widget' && row.valueKey === 'source.gain')).toBe(false)
+        .some((row) => row.kind === 'widget' && row.valueKey === 'source.gain')).toBe(true)
     }
   })
 

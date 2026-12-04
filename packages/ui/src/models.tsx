@@ -2,6 +2,7 @@ import {
   type JSX,
   For,
   Show,
+  createEffect,
   createMemo,
   createSignal,
   onCleanup,
@@ -87,6 +88,8 @@ export interface ProductModelListProps {
   readonly hideKind?: boolean
   /** The menu on the row under the pointer; versionId is absent on a model with several versions. No items, no button. */
   readonly menu?: (modelId: string, versionId: string | undefined) => readonly ProductMenuItem[]
+  /** Initial row count rendered per scroll chunk; defaults to 60 so large model libraries open without long tasks. */
+  readonly pageSize?: number
 }
 
 export interface ProductModelListHandle {
@@ -104,6 +107,27 @@ export function ProductModelList(props: ProductModelListProps) {
     ReadonlySet<string>
   >(new Set())
   const [focusedKey, setFocusedKey] = createSignal<string>()
+  const pageSize = () => Math.max(1, props.pageSize ?? 60)
+  const [renderedCount, setRenderedCount] = createSignal(pageSize())
+  let lastScope = ''
+  createEffect(() => {
+    const list = props.models
+    const chunk = pageSize()
+    const scope = `${chunk}:${list.length}:${list[0]?.id ?? ''}:${list[1]?.id ?? ''}`
+    if (scope !== lastScope) {
+      lastScope = scope
+      setRenderedCount(chunk)
+    }
+  })
+  const renderedModels = createMemo(() => props.models.slice(0, renderedCount()))
+  const hasMore = () => renderedCount() < props.models.length
+  const loadMore = (target?: number) => {
+    setRenderedCount((current) => Math.min(props.models.length, Math.max(target ?? current + pageSize(), current)))
+  }
+  const selectedVersionSet = createMemo(() => new Set(
+    (props.selected ?? []).map((item) => `${item.modelId}\0${item.versionId}`),
+  ))
+  const selectedModelSet = createMemo(() => new Set((props.selected ?? []).map((item) => item.modelId)))
   const controls = new Map<
     string,
     { button: HTMLButtonElement; inspect?: () => void }
@@ -112,7 +136,7 @@ export function ProductModelList(props: ProductModelListProps) {
   const versionKey = (model: ProductModel, version: ProductModelVersion) =>
     JSON.stringify([model.id, version.id])
   const visibleKeys = createMemo(() =>
-    props.models.flatMap((model) =>
+    renderedModels().flatMap((model) =>
       model.versions.length > 1
         ? [
             modelKey(model),
@@ -161,6 +185,16 @@ export function ProductModelList(props: ProductModelListProps) {
     let next: number
     switch (event.key) {
       case 'ArrowDown':
+        if (index >= keys.length - 1 && hasMore()) {
+          event.preventDefault()
+          loadMore()
+          queueMicrotask(() => {
+            const expanded = visibleKeys()
+            const target = expanded[Math.min(index + 1, expanded.length - 1)]
+            if (target !== undefined) controls.get(target)?.button.focus()
+          })
+          return
+        }
         next = Math.min(index + 1, keys.length - 1)
         break
       case 'ArrowUp':
@@ -170,6 +204,16 @@ export function ProductModelList(props: ProductModelListProps) {
         next = 0
         break
       case 'End':
+        if (hasMore()) {
+          event.preventDefault()
+          loadMore(props.models.length)
+          queueMicrotask(() => {
+            const expanded = visibleKeys()
+            const target = expanded[expanded.length - 1]
+            if (target !== undefined) controls.get(target)?.button.focus()
+          })
+          return
+        }
         next = keys.length - 1
         break
       default:
@@ -229,10 +273,7 @@ export function ProductModelList(props: ProductModelListProps) {
     )
     const title = () => (propsRow.grouped ? version().name : model().name)
     const selected = () =>
-      props.selected?.some(
-        (item) =>
-          item.modelId === model().id && item.versionId === version().id,
-      ) ?? false
+      selectedVersionSet().has(`${model().id}\0${version().id}`)
     const stateLabel = () => {
       switch (version().state) {
         case 'installed':
@@ -398,8 +439,7 @@ export function ProductModelList(props: ProductModelListProps) {
     const open = () => expandedModels().has(model().id)
     const installed = () =>
       model().versions.filter((version) => version.state === 'installed').length
-    const anySelected = () =>
-      props.selected?.some((item) => item.modelId === model().id) ?? false
+    const anySelected = () => selectedModelSet().has(model().id)
     return (
       <Show
         when={model().versions.length > 1}
@@ -466,11 +506,40 @@ export function ProductModelList(props: ProductModelListProps) {
       </Show>
     )
   }
+  const observeSentinel = (element: HTMLDivElement) => {
+    const checkScroll = () => {
+      if (!hasMore()) return
+      const rect = element.getBoundingClientRect()
+      const viewHeight = typeof window === 'undefined' ? 800 : window.innerHeight || 800
+      if (rect.top <= viewHeight + 300) loadMore()
+    }
+    let observer: IntersectionObserver | undefined
+    if (typeof IntersectionObserver !== 'undefined') {
+      observer = new IntersectionObserver((entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) loadMore()
+      }, { rootMargin: '300px 0px' })
+      observer.observe(element)
+    }
+    let scroller: HTMLElement | null = element.parentElement
+    while (scroller && scroller !== document.body) {
+      const overflowY = getComputedStyle(scroller).overflowY
+      if (overflowY === 'auto' || overflowY === 'scroll') break
+      scroller = scroller.parentElement
+    }
+    scroller?.addEventListener('scroll', checkScroll, { passive: true })
+    onCleanup(() => {
+      observer?.disconnect()
+      scroller?.removeEventListener('scroll', checkScroll)
+    })
+  }
   return (
     <div class="dinkster-models" onFocusIn={focus} onKeyDown={move}>
       <ProductList label={props.label} variant="plain">
-        <For each={props.models}>{(model) => <Model model={model} />}</For>
+        <For each={renderedModels()}>{(model) => <Model model={model} />}</For>
       </ProductList>
+      <Show when={hasMore()}>
+        <div ref={observeSentinel} aria-hidden="true" />
+      </Show>
     </div>
   )
 }
