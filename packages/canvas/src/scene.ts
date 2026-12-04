@@ -164,6 +164,7 @@ export function withReplacementInputTypes(scene: Scene): Scene {
       return type === undefined ? [] : [[pin.portId, type]]
     })),
   })) }
+}
 
 const snapshotGraph = (graph: GraphDef): Readonly<Record<string, unknown>> => Object.fromEntries(
   Object.entries(graph).map(([key, value]) => [
