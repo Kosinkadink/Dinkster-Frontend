@@ -4906,7 +4906,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             items: [
               ...slot.variants.map((variant) => ({
                 id: `core.slot.specialize.${variant.key}`,
-                label: `Set up for ${typeProblemWords(variant.type, 'name', (registry() ?? keptRegistry())?.typeDisplayNames).toLowerCase()}`,
+                label: `Set up for ${typeProblemWords(variant.type.kind === 'list' ? variant.type.element : variant.type,
+                  variant.type.kind === 'list' ? 'plural' : 'name', (registry() ?? keptRegistry())?.typeDisplayNames).toLowerCase()}`,
                 checked: slot.selected === variant.key,
                 action: { kind: 'command' as const, invocation: selectKind(variant.key) },
               })),
