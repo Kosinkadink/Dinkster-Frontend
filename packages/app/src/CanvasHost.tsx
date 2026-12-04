@@ -1768,7 +1768,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     if (diagnostic.code !== 'Frozen' && diagnostic.code !== 'subgraph.extract.mixedSurfaces' &&
       diagnostic.code !== 'replacement.unstable' && input === undefined) {
       props.app.showTransientStatus((diagnostic?.code.startsWith('solve.') || diagnostic?.code === 'subgraph.flatten.repeatUnsupported' ||
-        diagnostic?.code === 'subgraph.flatten.modeUnsupported') && diagnostic.message
+        diagnostic?.code === 'subgraph.flatten.modeUnsupported' || diagnostic?.code === 'clipboard.recursive') && diagnostic.message
         ? diagnostic.message : message(diagnostic?.code === 'dynamic.notReorderable'
           ? 'canvas.members.cannotReorder' : 'canvas.editRefused'), { tone: 'info' }, 'canvas-gesture-refusal')
       return
@@ -9072,7 +9072,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           graphStillOwned: () => !graphRetired && (frame === undefined || target.isCurrent() &&
             renderer.getScene().nodes.some((node) => node.id === frame.id && node.frame?.graphId === graphId)),
           doc: () => tab.store.doc,
-          dispatch: async (invocation) => (await dispatchInsertion(tab, invocation, destination)).ok,
+          dispatch: async (invocation) => (await dispatchInsertion(tab, invocation, destination, (diagnostics) => {
+            if (diagnostics.some((diagnostic) => diagnostic.code === 'clipboard.recursive')) {
+              if (target.isCurrent()) reportGestureRefusal(diagnostics)
+            } else props.app.reportProblems(tab.id, diagnostics)
+          })).ok,
           onPasted: (nodeIds, rerouteIds, groupIds) => {
             if (target.isCurrent()) controller.setSelection(nodeIds.map((id) => placedSceneItemId(frame, id, renderer.getScene())), [],
               rerouteIds.map((id) => placedSceneItemId(frame, id, renderer.getScene(), 'reroute')),

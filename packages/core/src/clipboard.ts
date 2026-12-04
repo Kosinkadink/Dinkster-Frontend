@@ -1038,7 +1038,7 @@ const clipboardPaste: CommandDefinition = {
     // interfaces from the staged definitions.
     const recursion = checkDocument(tx.current).find((diagnostic) => diagnostic.code === 'doc.subgraph.recursive')
     if (recursion !== undefined) return [diag('error', 'command', 'clipboard.recursive',
-      'A subgraph cannot be pasted inside itself or one of its children.')]
+      'A subgraph cannot be pasted inside itself.')]
     // Backstop (defense in depth behind normalizeEnvelope's per-record
     // validation): the staged document must still pass full shape
     // validation, so a paste can never commit a document loadDocument

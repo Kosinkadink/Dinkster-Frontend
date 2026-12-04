@@ -104,7 +104,7 @@ describe('Dinkster clipboard', () => {
       const before = store.doc
       expect(store.dispatch(plan.invocation)).toMatchObject({
         ok: false,
-        diagnostics: [{ code: 'clipboard.recursive', message: 'A subgraph cannot be pasted inside itself or one of its children.' }],
+        diagnostics: [{ code: 'clipboard.recursive', message: 'A subgraph cannot be pasted inside itself.' }],
       })
       expect(store.doc).toBe(before)
       expect(store.undo()).toBe(false)
