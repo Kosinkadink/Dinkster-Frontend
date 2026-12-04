@@ -971,10 +971,6 @@ export function deriveBoundarySchema(
     }
   }
   currentItem = undefined
-  if (region !== undefined && constructOwners.length > 0) {
-    fail('boundary.constructRegion', 'a repeated region shows single rows only, not a whole group, choice, type choice or described row')
-    return { diagnostics: diags }
-  }
 
   const exposedPathOf = (node: string, path: string): string | undefined => {
     const exact = shownRows.get(JSON.stringify([node, path]))
@@ -995,6 +991,10 @@ export function deriveBoundarySchema(
     if (!resolved) return undefined
     const { node, route } = resolved
     const row = constructRowOf(route)!
+    if (region !== undefined && !(region.kind === 'repeat' && side === 'input' && row.kind === 'group')) {
+      fail('boundary.constructRegion', 'a repeated region supports whole input groups only on Repeat')
+      return undefined
+    }
     if (side === 'output' && holdsInput([row])) {
       fail('boundary.sideMismatch', `boundary output '${item.id}' shows '${binds.port}', which holds a field or an input; it belongs among the inputs`)
       return undefined
@@ -1427,7 +1427,7 @@ export function deriveBoundarySchema(
 
   let derivedItems = items
   if (region !== undefined) {
-    const items = derivedItems as (InputSpec | OutputSpec)[]
+    const items = derivedItems
     if (!boundaryItems(def.boundary, 'outputs').some((output) => output.id !== region.continueOutput && output.id !== region.untilOutput) && !isOutputNode) {
       fail('doc.region.outputRequired', 'region requires an exported boundary output or a declared output node')
     }
@@ -1441,8 +1441,12 @@ export function deriveBoundarySchema(
     const stateInputTypes = new Map(
       items.flatMap((item) => item.kind === 'input' && state.has(item.id) ? [[item.id, item.type] as const] : []),
     )
-    const projected: (InputSpec | OutputSpec)[] = []
+    const projected: BodyRow[] = []
     for (const item of items) {
+      if (item.kind !== 'input' && item.kind !== 'output') {
+        projected.push(item)
+        continue
+      }
       if (item.kind === 'input') {
         const roleLabel = inputRoleLabels.get(item.id)
         const named = region.kind === 'repeat' || explicitInputLabels.has(item.id) || roleLabel === undefined ? item : { ...item, displayName: roleLabel }
