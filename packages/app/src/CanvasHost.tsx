@@ -4118,6 +4118,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const menuNodeIds = editTarget.kind === 'node'
         ? (ctx.selection.nodes.includes(editTarget.nodeId) ? ctx.selection.nodes : [editTarget.nodeId])
         : []
+      const subgraphId = targetSceneNode && subgraphDefIdOf(targetSceneNode.node.type)
+      const menuSubgraph = subgraphId === undefined ? undefined : tab.store.doc.graphs[subgraphId]
       const scopes = source === undefined && menuNodeIds.length > 0
         ? props.app.previewSelectionExecutionScopes(tab, menuNodeIds)
         : undefined
@@ -4194,6 +4196,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               id: 'core.repeatSelection', label: 'Repeat', icon: 'repeat',
               action: { kind: 'host' as const, action: 'repeatSelection' },
               disabled: isReadOnlyTab(tab) || !canExtractSubgraph(),
+            }]),
+            ...(menuSubgraph === undefined ? [] : [{
+              id: 'core.boundary.keepUnusedPins', label: message('boundaryPanel.keepUnusedPins'),
+              checked: menuSubgraph.keepUnusedPins === true, disabled: isReadOnlyTab(tab),
+              action: { kind: 'command' as const, invocation: { command: 'boundary.setKeepUnusedPins',
+                params: { graphId: menuSubgraph.id, keep: !menuSubgraph.keepUnusedPins } } },
             }]),
             // Repeating subgraphs keep the action pressable so its refusal is shown.
             ...(canFlattenSubgraph() ? [{

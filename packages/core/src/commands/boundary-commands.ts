@@ -1099,7 +1099,23 @@ const boundarySetVisible: CommandDefinition = {
   },
 }
 
+const boundarySetKeepUnusedPins: CommandDefinition = {
+  id: 'boundary.setKeepUnusedPins',
+  run(doc, params, tx) {
+    if (!isObj(params) || typeof params.graphId !== 'string' || typeof params.keep !== 'boolean')
+      return [err('params.invalid', 'boundary.setKeepUnusedPins: expected graphId and a boolean keep value')]
+    const def = doc.graphs[params.graphId]
+    if (!def?.boundary) return [err('graph.missing', 'Choose a subgraph to change its pin settings.')]
+    if (params.keep === (def.keepUnusedPins === true)) return []
+    const path = ['graphs', def.id, 'keepUnusedPins']
+    if (params.keep) tx.set(path, true)
+    else tx.remove(path)
+    return []
+  },
+}
+
 export const BOUNDARY_COMMANDS: readonly CommandDefinition[] = [
+  boundarySetKeepUnusedPins,
   boundaryShowButton,
   boundaryHideButton,
   boundaryArrange,

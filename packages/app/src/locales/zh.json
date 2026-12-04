@@ -2699,6 +2699,7 @@
   "boundaryPanel.unbound": "内部无连接",
   "boundaryPanel.aria.rows": "子图节点上的行",
   "boundaryPanel.aria.settings": "{name} 的设置",
+  "boundaryPanel.keepUnusedPins": "保留未使用的引脚",
   "boundaryPanel.usedIn": "用于 {count} 处",
   "boundaryPanel.promotion.title": "在 {name} 上显示\"{row}\"",
   "boundaryPanel.promotion.action": "显示在 {name} 上",

@@ -1525,6 +1525,10 @@ export function BoundaryPanel(props: { app: AppState }) {
               <span class="boundary-state-badge" data-tone="frozen">{message('boundaryPanel.readOnly')}</span>
             </Show>
           </header>
+          <UiCheckbox label={message('boundaryPanel.keepUnusedPins')}
+            checked={ctx().def.keepUnusedPins === true} disabled={editingDisabled()}
+            onChange={(event) => void dispatch('boundary.setKeepUnusedPins', { keep: event.currentTarget.checked }, 'keepUnusedPins')}
+          />
           <Show when={frozen()}>
             <p class="boundary-frozen" data-testid="boundary-frozen" role="status">{message('boundaryPanel.frozen')}</p>
           </Show>

@@ -715,6 +715,8 @@ export interface GraphDef {
   readonly reroutes: Readonly<Record<string, RerouteData>>
   /** Present only on subgraph definitions (absent on the root graph). */
   readonly boundary?: Boundary
+  /** Keep wall pins after their last inside wire is disconnected, for all uses. */
+  readonly keepUnusedPins?: boolean
   /** Monotonic ID allocation cursor; IDs are never reused within a definition. */
   readonly nextOrdinal: number
   /**

@@ -2699,6 +2699,7 @@
   "boundaryPanel.unbound": "Nothing inside",
   "boundaryPanel.aria.rows": "Rows on the subgraph node",
   "boundaryPanel.aria.settings": "Settings of {name}",
+  "boundaryPanel.keepUnusedPins": "Keep unused pins",
   "boundaryPanel.usedIn": "used in {count, plural, one {# place} other {# places}}",
   "boundaryPanel.promotion.title": "Show \"{row}\" on {name}",
   "boundaryPanel.promotion.action": "Show on {name}",
