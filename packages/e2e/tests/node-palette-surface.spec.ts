@@ -243,7 +243,7 @@ test('paste and palette placement use the pointed frame body and the containing 
         const node = Object.values(bridge.app.activeTab()!.store.doc.graphs[graphId]!.nodes)
           .find((node) => node.type === 'PlacementAmount' && node.id !== 'copy')!
         const scene = bridge.renderer!.getScene()
-        return scene.nodes.filter((item) => item.node.id === node.id && (item.source?.graphId ?? scene.graphId) === graphId).length
+        return scene.nodes.filter((item) => (item.source?.nodeId ?? item.id) === node.id && (item.source?.graphId ?? scene.graphId) === graphId).length
       }, target.graphId)).toBe(target.graphId === 'root' ? 1 : 2)
       const placed = await page.evaluate(({ graphId }) => {
         const bridge = window.__dinksterTest!
@@ -252,7 +252,7 @@ test('paste and palette placement use the pointed frame body and the containing 
         const scene = bridge.renderer!.getScene()
         return {
           position: tab.store.doc.view.graphs[graphId]!.nodes[node.id]!.position,
-          drawings: scene.nodes.filter((item) => item.node.id === node.id && (item.source?.graphId ?? scene.graphId) === graphId).map((item) => ({ id: item.id, x: item.x, y: item.y, width: item.layout.width, height: item.layout.height, header: item.layout.headerHeight })),
+          drawings: scene.nodes.filter((item) => (item.source?.nodeId ?? item.id) === node.id && (item.source?.graphId ?? scene.graphId) === graphId).map((item) => ({ id: item.id, x: item.x, y: item.y, width: item.layout.width, height: item.layout.height, header: item.layout.headerHeight })),
           selected: [...bridge.controller!.getSelection()],
           counts: Object.fromEntries(Object.entries(tab.store.doc.graphs).map(([id, graph]) => [id, Object.keys(graph.nodes).length])),
         }
