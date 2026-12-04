@@ -2277,6 +2277,8 @@ export class DinksterConnection {
    * compiled with).
    */
   private registry: SchemaRegistry | undefined
+  private schemaBody: string | undefined
+  private decodedSchemas: SchemaRegistry | undefined
   private schemaRequestGeneration = 0
   private newestSchemaFetch: { generation: number; promise: Promise<SchemaRegistry> } | undefined
   private localUploadSupported = false
@@ -2616,7 +2618,18 @@ export class DinksterConnection {
       if (gate) throw new EngineNotReadyError(gate.state)
     }
     if (!res.ok) throw await requestFailure(res)
-    const raw: unknown = await res.json()
+    const body = await res.text()
+    signal.throwIfAborted()
+    if (body === this.schemaBody && this.decodedSchemas !== undefined) {
+      const registry = this.decodedSchemas
+      if (generation === this.schemaRequestGeneration) {
+        this.registry = registry
+        const pair = registry.extensionSnapshotPair
+        if (pair) this.extensionSnapshots.set(pair.digest, pair.snapshot)
+      }
+      return registry
+    }
+    const raw: unknown = JSON.parse(body)
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
       throw new Error('GET /api/nodes: malformed schema payload')
     }
@@ -2684,6 +2697,8 @@ export class DinksterConnection {
     signal.throwIfAborted()
     if (generation === this.schemaRequestGeneration) {
       this.registry = registry
+      this.schemaBody = body
+      this.decodedSchemas = registry
       if (extensionSnapshotPair) this.extensionSnapshots.set(extensionSnapshotPair.digest, extensionSnapshotPair.snapshot)
       if (payload.composing !== true) {
         const persistentHeader = payload.dinkster as Record<string, unknown> | undefined

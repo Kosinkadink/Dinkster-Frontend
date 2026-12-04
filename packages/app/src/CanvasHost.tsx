@@ -2948,16 +2948,32 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   // each entry its boundary-derived schema for port filters and previews.
   const savedBlueprintsTick = useSignal(props.app.savedBlueprintsTick)
   const [savedBlueprints, setSavedBlueprints] = createSolidSignal<readonly SavedBlueprint[]>([])
+  const blueprintBackend = createMemo(() => {
+    tabs(); globalActiveTabId(); tabTargets(); backendsTick()
+    return props.app.libraryBackend()
+  })
+  const blueprintStatus = createMemo(() => {
+    const backend = blueprintBackend()
+    return backend === undefined ? () => 'disconnected' : useSignal(backend.connection.status)
+  })
+  const [blueprintChanges, setBlueprintChanges] = createSolidSignal(0)
+  createEffect(() => {
+    const backend = blueprintBackend()
+    if (backend === undefined) return
+    onCleanup(backend.connection.onLibraryChanged(() => setBlueprintChanges((revision) => revision + 1)))
+  })
   let savedBlueprintsGeneration = 0
   createEffect(() => {
     savedBlueprintsTick()
-    backendsTick()
-    const backend = props.app.libraryBackend()
+    blueprintChanges()
+    const backend = blueprintBackend()
+    const status = blueprintStatus()()
     const generation = ++savedBlueprintsGeneration
-    if (backend === undefined || backend.connection.status.get() !== 'connected') {
+    if (backend === undefined || status !== 'connected') {
       setSavedBlueprints([])
       return
     }
+    useSignal(backend.connection.principalGeneration)()
     void listSavedBlueprints(backend.connection, blueprintBodies, LIBRARY_SCOPE, BLUEPRINT_LABEL, activeProjectId())
       .then((list) => { if (generation === savedBlueprintsGeneration) setSavedBlueprints(list) })
       .catch(() => { if (generation === savedBlueprintsGeneration) setSavedBlueprints([]) })
