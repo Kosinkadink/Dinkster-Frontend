@@ -317,8 +317,14 @@ export function documentNodeResolver(
       return missing
     }
     const childPath = instancePath === undefined ? undefined : [...instancePath, node.id]
+    const projected = projectConstructs(def, node, (inner) => resolveNode(def.id, inner, childPath))
+    const effectiveDef = { ...def, nodes: Object.fromEntries(Object.entries(def.nodes).map(([id, inner]) => [id, {
+      ...inner,
+      dynamic: { ...inner.dynamic, ...Object.fromEntries(Object.entries(projected.dynamic.get(inner.id) ?? {})
+        .flatMap(([key, state]) => state.selected === undefined ? [] : [[key, { ...inner.dynamic?.[key], selected: state.selected }]])) },
+    }])) }
     const derived = deriveBoundarySchema(
-      def,
+      effectiveDef,
       definitionResolve,
       node.region,
       (inner) => resolveNode(def.id, inner, childPath),
@@ -3449,14 +3455,15 @@ function compileImpl(
       }
       const contract = region.node.region!
       const child = graphOf(region.childId)!
-      const boundarySchema = deriveBoundarySchema(child, resolve, undefined, (inner) => resolveNode(child.id, inner)).schema
+      const boundarySchema = deriveBoundarySchema(child, resolve, contract, (inner) => resolveNode(child.id, inner)).schema
       const ports: Record<string, Json> = {}
       if (contract.countPort !== undefined) ports[contract.countPort] = { kind: 'concrete', types: ['INT'] }
       for (const item of boundarySchema?.body ?? []) {
         if (item.kind !== 'input') continue
         const incoming = nativeInputType(fn, item.id)
         const bodyType = contract.elementPorts?.includes(item.id) && incoming?.kind === 'list' ? incoming.element : incoming
-        const encoded = typeExprToDinksterWire(canonicalTypeIdOf(item.type) === undefined && bodyType !== undefined && canonicalTypeIdOf(bodyType) !== undefined ? bodyType : item.type)
+        const declaredType = contract.elementPorts?.includes(item.id) && item.type.kind === 'list' ? item.type.element : item.type
+        const encoded = typeExprToDinksterWire(canonicalTypeIdOf(declaredType) === undefined && bodyType !== undefined && canonicalTypeIdOf(bodyType) !== undefined ? bodyType : declaredType)
         if (encoded === undefined) {
           diags.push(diag('error', 'compile', 'compile.region.portTypeUnsupported', `region port '${item.id}' has a type expression that cannot be emitted`, { anchor: { occurrence: region.occ } }))
           continue

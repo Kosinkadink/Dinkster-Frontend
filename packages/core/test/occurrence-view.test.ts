@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { compile, documentResolver } from '../src/compile/compile.js'
+import { compile, documentNodeResolver, documentResolver } from '../src/compile/compile.js'
 import { occurrenceDynamicView } from '../src/compile/occurrence-view.js'
 import type { WorkflowDocument } from '../src/format/document.js'
 import { asConnectionId } from '../src/ids.js'
@@ -78,6 +78,30 @@ describe('occurrenceDynamicView', () => {
       expect(result.artifact.prompt['b.save']).toMatchObject({ slotVariants: { source: 'video' }, inputs: { source: ['video', 0] } })
       expect(result.artifact.prompt['b.save']!.inputs).not.toHaveProperty('source.fps')
       expect(doc).toEqual(before)
+      if (!repeated) {
+        let exposed = docOf({
+          ...doc.graphs,
+          g0: { ...doc.graphs.g0, nodes: {
+            ...doc.graphs.g0!.nodes,
+            a: { ...doc.graphs.g0!.nodes.a, dynamic: { feed: { selected: 'image' } } },
+            b: { ...doc.graphs.g0!.nodes.b, dynamic: { feed: { selected: 'video' } } },
+          } },
+          body: { ...doc.graphs.body, boundary: { body: [
+            { kind: 'input', id: 'feed', binds: { kind: 'port', node: 'save', port: 'source' } },
+            { kind: 'input', id: 'fps', promoted: true, binds: { kind: 'port', node: 'save', port: 'source.fps' } },
+          ] } },
+        })
+        for (const plugged of [true, false]) {
+          if (!plugged) exposed = docOf({ ...exposed.graphs, g0: { ...exposed.graphs.g0, links: { b: exposed.graphs.g0!.links.b! } } })
+          const resolveNode = documentNodeResolver(exposed, resolver)
+          const fpsOf = (id: string) => elabInputsOf(elaborateInterface(resolveNode('g0', exposed.graphs.g0!.nodes[id]!, [])!,
+            exposed.graphs.g0!.nodes[id]!, { isInputConnected: () => false, isOutputConnected: () => false }, { includeDormant: true }))
+            .find(input => input.address.port === 'fps')!
+          expect(fpsOf('a').spec.unavailable).toBeUndefined()
+          expect(fpsOf('b').spec.unavailable?.inactive).toBe(true)
+          expect(occurrenceDynamicView(exposed, resolver, ['a']).dynamic.get('save')?.source?.selected).toBe('image')
+        }
+      }
     }
   })
 
