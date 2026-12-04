@@ -10812,9 +10812,13 @@ export class AppState {
       const input = this.compileInputForTab(tab, recorded.scope)
       // Compare upstream recipes without asking these same incoming facts recursively.
       const compiled = input && compile({ ...input, inputFacts: () => undefined })
-      // Legacy prompt recipes omit native region bodies, so their held facts
-      // require an unchanged semantic document as well as equal prompt recipes.
-      const result = compiled?.ok && recorded.dinksterGraph && compiled.artifact.semanticHash !== recorded.semanticHash
+      // Prompt recipes omit native region bodies and seed bindings. Compare
+      // those too, without invalidating sources when downstream controls change.
+      const regions = (graph: DinksterGraphWire | undefined): string => canonicalJson({
+        nodes: Object.fromEntries(Object.entries(graph?.nodes ?? {}).filter(([, entry]) => isDinksterRegionEntry(entry))),
+        seedFields: graph?.seedFields ?? {},
+      })
+      const result = compiled?.ok && regions(compiled.artifact.dinksterGraph) !== regions(recorded.dinksterGraph)
         ? undefined : compiled
       this.videoFactCompiles.set(tab, { document: tab.store.doc, registry, connection: backend.id, generation, extensions, recorded, result })
       return result
