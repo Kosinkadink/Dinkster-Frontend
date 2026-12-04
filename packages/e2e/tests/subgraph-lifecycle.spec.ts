@@ -44,7 +44,7 @@ for (const keep of [false, true]) nativeTest(`Shift-disconnecting subgraph fan-o
   await expect.poll(() => page.evaluate(() => 'settle' in window.__dinksterTest!.app.activeTab()!.store)).toBe(true)
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(9)
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.8 }))
-  const before = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs)
+  let before = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs)
   await openRailPanel(page, 'Problems')
   await page.screenshot({ path: testInfo.outputPath('wall-wires-before.png') })
   const other = await nodePoint(page, await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.findIndex((node) => node.id === 'other')))
@@ -53,6 +53,52 @@ for (const keep of [false, true]) nativeTest(`Shift-disconnecting subgraph fan-o
   await expect(switchItem).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('wall-pin-menu.png') })
   await page.keyboard.press('Escape')
+  await page.getByTestId('graph-canvas').click({ position: { x: 800, y: 650 } })
+  if (!keep) {
+    const point = (where: 'source' | 'bare' | 'pending' | 'inside') => page.evaluate((where) => {
+      const renderer = window.__dinksterTest!.renderer!
+      const scene = renderer.getScene()
+      const frame = scene.nodes.find((node) => node.id === 'box')!
+      const target = where === 'source' ? scene.nodes.find((node) => node.id === 'sink')!
+        : where === 'inside' ? scene.nodes.find((node) => node.source?.nodeId === 'target')! : frame
+      const pin = target.layout.pins.find((pin) => where === 'source' ? pin.direction === 'out'
+        : pin.portId === 'image' && pin.direction === 'in')
+      const x = target.x + (where === 'source' ? target.layout.width : 0)
+      const y = target.y + (where === 'bare' ? target.layout.height * 0.75 : pin!.y)
+      const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+      const viewport = renderer.getViewport()
+      return { x: rect.left + viewport.x + x * viewport.scale, y: rect.top + viewport.y + y * viewport.scale }
+    }, where)
+    const drag = async (from: Awaited<ReturnType<typeof point>>, to: Awaited<ReturnType<typeof point>>) => {
+      await page.mouse.move(from.x, from.y)
+      await page.mouse.down()
+      await page.mouse.move(to.x, to.y, { steps: 12 })
+      await page.mouse.up()
+    }
+    const binding = () => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.sub!.boundary!.body
+      .find((row) => row.kind === 'input' && row.id === 'image'))
+    await drag(await point('source'), await point('bare'))
+    await expect.poll(binding).toMatchObject({ binds: { kind: 'unbound' } })
+    await page.screenshot({ path: testInfo.outputPath('bare-wall-pending.png') })
+    await drag(await point('pending'), await point('inside'))
+    await expect.poll(binding).toMatchObject({ binds: { node: 'target', port: 'image' } })
+    await page.screenshot({ path: testInfo.outputPath('bare-wall-bound.png') })
+    const wall = await point('pending')
+    await page.keyboard.down('Shift')
+    await page.mouse.move(wall.x, wall.y)
+    await page.mouse.down()
+    await page.mouse.move(wall.x + 20, wall.y, { steps: 3 })
+    const canvas = (await page.getByTestId('graph-canvas').boundingBox())!
+    await page.mouse.move(canvas.x + 950, canvas.y + 650, { steps: 8 })
+    await page.mouse.up()
+    await page.keyboard.up('Shift')
+    await expect.poll(binding).toBeUndefined()
+    await page.screenshot({ path: testInfo.outputPath('bare-wall-gone.png') })
+    for (let undo = 0; undo < 3; undo++) await page.keyboard.press('Control+z')
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.sub!.boundary)).toEqual(before.sub!.boundary)
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.root!.links)).toEqual(before.root!.links)
+    before = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs)
+  }
   for (const source of ['source', 'inner', 'input-open', 'output-open', 'entered', 'input-entered', 'output-entered']) {
     if (source === 'entered') {
       const mark = await subgraphMarkPoint(page, 'box')
