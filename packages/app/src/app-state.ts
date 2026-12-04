@@ -252,7 +252,7 @@ import { layoutGroups, moveTabToGroup, repairEditorLayout } from './editor-layou
 import pkg from '../package.json'
 import { WorkflowPersistenceCodec } from './workflow-persistence-codec.js'
 import { WorkflowProblemWorker } from './workflow-problem-worker.js'
-import { commandGeometry } from './command-geometry.js'
+import { boundaryFrameGrowth, commandGeometry } from './command-geometry.js'
 import { WorkflowCommandWorker } from './workflow-command-worker.js'
 import type { WorkflowEditAnalysis } from './workflow-command.js'
 import { WorkflowViewWorker, type ViewRead } from './workflow-view-worker.js'
@@ -7618,6 +7618,27 @@ export class AppState {
   /** Dispatch to the tab's session; ordinary command failures append to Problems. */
   dispatchTo(tab: Tab, invocation: CommandInvocation, reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics)): CommandOutcome | Promise<CommandOutcome> {
     if (isReadOnlyTab(tab) && !this.frozenPresentationCommand(invocation)) return this.refuseFrozenEdit(tab)
+    const editsBoundary = (edit: CommandInvocation): boolean => edit.command.startsWith('boundary.') ||
+      edit.command === 'batch' && Array.isArray((edit.params as JsonObject)?.invocations) &&
+        ((edit.params as JsonObject).invocations as unknown as CommandInvocation[]).some(editsBoundary)
+    const before = tab.store.doc
+    if (editsBoundary(invocation) && Object.values(before.view.graphs).some((graph) =>
+      Object.values(graph.nodes).some((node) => node.frame?.open === true))) {
+      const prepared = tab.store.prepareDispatch?.(invocation)
+      if (prepared?.ok) {
+        const resolve = this.resolverWithVirtualNodes((this.registryForTab(tab) ?? this.keptRegistryForTab(tab))?.resolve ?? (() => undefined))
+        const measures = canvasMeasures(() => this.widgetRegistryForTab(tab), () => this.backendForTab(tab).protocol !== 'dinkster')
+        const growth = boundaryFrameGrowth(before, prepared.document, invocation, (document, graphId) => ({
+          document, graphId, resolve: documentResolver(document, resolve), tokens: defaultTokens, ...measures,
+          seedControllerEnabled: this.settings.get<boolean>('features.seedController.enabled'),
+        }))
+        if (growth.length > 0) {
+          const leading = invocation.command === 'batch'
+            ? (invocation.params as JsonObject)['invocations'] as readonly Json[] : [invocation as unknown as Json]
+          invocation = { ...invocation, command: 'batch', params: { invocations: [...leading, ...growth] as unknown as Json[] } }
+        }
+      }
+    }
     const outcome = tab.store.dispatch(invocation)
     if (!outcome.ok) reportFailure(outcome.diagnostics)
     return this.acceptPendingRedoBranch(tab, invocation, outcome)
