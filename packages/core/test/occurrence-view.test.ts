@@ -5,6 +5,8 @@ import type { WorkflowDocument } from '../src/format/document.js'
 import { asConnectionId } from '../src/ids.js'
 import type { InputSpec, NodeSchema } from '../src/schema/model.js'
 import { elaborateInterface, elabInputsOf } from '../src/schema/elaborate.js'
+import { createLocalSession } from '../src/commands/session.js'
+import { coreCommandRegistry } from '../src/commands/core-commands.js'
 
 const countOutputSchema: NodeSchema = {
   type: 'CountOutput', displayName: 'CountOutput', category: 'test', source: 'v3', isOutputNode: false,
@@ -54,8 +56,8 @@ describe('occurrenceDynamicView', () => {
           a: { id: 'a', type: '#body', values: {}, ...(repeated ? { region: { kind: 'repeat', elementPorts: ['feed'] } } : {}) },
           b: { id: 'b', type: '#body', values: {} },
         }), links: {
-          a: { id: 'a', from: { node: 'image', port: 'out' }, to: { node: 'a', port: 'feed' } },
-          b: { id: 'b', from: { node: 'video', port: 'out' }, to: { node: 'b', port: 'feed' } },
+          imageFeed: { id: 'imageFeed', from: { node: 'image', port: 'out' }, to: { node: 'a', port: 'feed' } },
+          videoFeed: { id: 'videoFeed', from: { node: 'video', port: 'out' }, to: { node: 'b', port: 'feed' } },
         } },
         body: graph('body', { save: { id: 'save', type: 'Media', values: {} } }, {
           body: [{ kind: 'input', id: 'feed', binds: { kind: 'port', node: 'save', port: 'source' } }],
@@ -78,6 +80,29 @@ describe('occurrenceDynamicView', () => {
       expect(result.artifact.prompt['b.save']).toMatchObject({ slotVariants: { source: 'video' }, inputs: { source: ['video', 0] } })
       expect(result.artifact.prompt['b.save']!.inputs).not.toHaveProperty('source.fps')
       expect(doc).toEqual(before)
+      if (repeated) {
+        const session = createLocalSession(doc, coreCommandRegistry(), { schemaResolverFor: () => resolver })
+        const original = session.doc
+        const refusal = session.dispatch({ command: 'region.setPortRole', params: {
+          graphId: 'g0', nodeId: 'a', side: 'input', portId: 'feed', role: 'broadcast',
+        } })
+        expect(refusal.ok).toBe(false)
+        expect(refusal.diagnostics.map(diagnostic => diagnostic.code)).toEqual(['region.listNeedsEachItem'])
+        expect(session.doc).toBe(original)
+        expect(session.canUndo).toBe(false)
+        const compatible = docOf({ ...doc.graphs, g0: { ...doc.graphs.g0, links: {
+          ...doc.graphs.g0!.links,
+          imageFeed: { id: 'imageFeed', from: { node: 'video', port: 'out' }, to: { node: 'a', port: 'feed' } },
+        } } })
+        const scalar = createLocalSession(compatible, coreCommandRegistry(), { schemaResolverFor: () => resolver })
+        const changed = scalar.dispatch({ command: 'region.setPortRole', params: {
+          graphId: 'g0', nodeId: 'a', side: 'input', portId: 'feed', role: 'broadcast',
+        } })
+        expect(changed.ok, JSON.stringify(changed.diagnostics)).toBe(true)
+        expect(scalar.doc.graphs.g0!.links).toEqual(compatible.graphs.g0!.links)
+        expect(scalar.doc.graphs.g0!.nodes.a!.region).toEqual({ kind: 'repeat', countPort: '$times' })
+        expect(scalar.canUndo).toBe(true)
+      }
       if (!repeated) {
         let exposed = docOf({
           ...doc.graphs,
@@ -92,7 +117,7 @@ describe('occurrenceDynamicView', () => {
           ] } },
         })
         for (const plugged of [true, false]) {
-          if (!plugged) exposed = docOf({ ...exposed.graphs, g0: { ...exposed.graphs.g0, links: { b: exposed.graphs.g0!.links.b! } } })
+          if (!plugged) exposed = docOf({ ...exposed.graphs, g0: { ...exposed.graphs.g0, links: { videoFeed: exposed.graphs.g0!.links.videoFeed! } } })
           const resolveNode = documentNodeResolver(exposed, resolver)
           const fpsOf = (id: string) => elabInputsOf(elaborateInterface(resolveNode('g0', exposed.graphs.g0!.nodes[id]!, [])!,
             exposed.graphs.g0!.nodes[id]!, { isInputConnected: () => false, isOutputConnected: () => false }, { includeDormant: true }))
