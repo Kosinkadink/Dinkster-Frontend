@@ -7623,15 +7623,22 @@ export class AppState {
     const run = async (): Promise<CommandOutcome> => {
       let outcome: CommandOutcome
       try {
-        // An acknowledgment replaces a shared session's evaluation store.
-        // The confirmed baseline includes any active catch-up, not only submissions.
-        if ('settle' in store) await (store as SharedDocumentSession).settle(0)
-        if (authority.cancelled) return { ok: false, diagnostics: [] }
-        if (!current()) outcome = { ok: false, diagnostics: [diag('error', 'command', 'command.candidate.stale', 'Command context changed')] }
-        else {
+        while (true) {
+          // An acknowledgment replaces a shared session's evaluation store.
+          // The confirmed baseline includes any active catch-up, not only submissions.
+          if ('settle' in store) await (store as SharedDocumentSession).settle(0)
+          if (authority.cancelled) return { ok: false, diagnostics: [] }
+          if (!current()) {
+            outcome = { ok: false, diagnostics: [diag('error', 'command', 'command.candidate.stale', 'Command context changed')] }
+            break
+          }
           const prepared = await this.prepareEditInBackground(tab, invocation)
           if (authority.cancelled) return { ok: false, diagnostics: [] }
           outcome = prepared.ok ? prepared.commit() : prepared
+          // Fact, lookup, schema or document updates arriving mid-evaluation invalidate the
+          // staged candidate, not the person's active edit in the same tab and view.
+          if (!outcome.ok && outcome.diagnostics.length > 0 &&
+            outcome.diagnostics.every((diagnostic) => diagnostic.code === 'command.candidate.stale') && current()) continue
           if (outcome.ok && prepared.ok && (prepared.history.undo.length !== prepared.currentHistory.undo.length ||
             prepared.history.undo.some((record, index) => record !== prepared.currentHistory.undo[index]))) {
             const remaining = this.undonePendingEdits.get(store)?.filter((edit) => edit !== 'accepted' &&
@@ -7639,6 +7646,7 @@ export class AppState {
             if (remaining !== undefined && remaining.length > 0) this.undonePendingEdits.set(store, remaining)
             else this.undonePendingEdits.delete(store)
           }
+          break
         }
       } catch (error) {
         if (authority.cancelled) return { ok: false, diagnostics: [] }

@@ -37,21 +37,25 @@ export class WorkflowProblemWorker {
         this.timers.delete(id)
         if (!this.pending.has(id)) return
         if (this.worker === undefined) {
-          this.worker = new Worker(new URL('./workflow-problem-worker-entry.ts', import.meta.url), { type: 'module' })
-          this.worker.onmessage = ({ data }: MessageEvent<ProblemWorkerReply>) => {
+          const worker = new Worker(new URL('./workflow-problem-worker-entry.ts', import.meta.url), { type: 'module' })
+          this.worker = worker
+          worker.onmessage = ({ data }: MessageEvent<ProblemWorkerReply>) => {
+            if (this.worker !== worker) return
             const pending = this.pending.get(data.id)
             if (pending === undefined) return
             if ('reads' in data) {
               const answers = new Map(data.reads.map((read) => [read.key, read.kind === 'file'
                 ? pending.reads.fileFacts?.(read.digest) : pending.reads.lookupAnswers?.(read.lookup, read.args)]))
-              this.worker!.postMessage({ id: data.id, answers } satisfies ProblemWorkerRequest)
+              worker.postMessage({ id: data.id, answers } satisfies ProblemWorkerRequest)
             } else {
               this.pending.delete(data.id)
               if ('error' in data) pending.reject(new Error(data.error))
               else pending.resolve(data.result)
             }
           }
-          this.worker.onerror = () => this.dispose()
+          worker.onerror = () => {
+            if (this.worker === worker) this.dispose()
+          }
         }
         this.sender.send(this.worker, id, input)
       }
@@ -64,7 +68,11 @@ export class WorkflowProblemWorker {
   }
 
   dispose(): void {
-    this.worker?.terminate()
+    if (this.worker !== undefined) {
+      this.worker.onmessage = null
+      this.worker.onerror = null
+      this.worker.terminate()
+    }
     this.worker = undefined
     this.sender = new WorkflowWorkerSender()
     for (const frame of this.frames.values()) cancelAnimationFrame(frame)

@@ -1000,6 +1000,31 @@ describe('background edit authority', () => {
     expect((await changingFacts).ok).toBe(false)
     expect(tab.store.doc).toEqual(before)
 
+    const prepare = app.prepareEditInBackground.bind(app)
+    let resets = 0
+    const spy = vi.spyOn(app, 'prepareEditInBackground').mockImplementation(async (owner, command) => {
+      const pending = prepare(owner, command)
+      if (resets === 0) {
+        resets += 1
+        backend.fileFacts.reset()
+      } else if (resets === 1) {
+        resets += 1
+        expect((await app.dispatchTo(owner, { command: 'node.setTitle', params: { graphId, nodeId, title: 'Concurrent' } })).ok).toBe(true)
+      }
+      return pending
+    })
+    const failures = vi.fn()
+    expect((await app.dispatchEditInBackground(tab, invocation, failures)).ok).toBe(true)
+    expect(resets).toBe(2)
+    expect(spy).toHaveBeenCalledTimes(3)
+    expect(failures).not.toHaveBeenCalled()
+    expect(tab.store.doc.view.graphs[graphId]!.nodes[nodeId]!.position).toEqual({ x: 43, y: -27 })
+    expect(tab.store.doc.graphs[graphId]!.nodes[nodeId]!.title).toBe('Concurrent')
+    spy.mockRestore()
+    expect(tab.store.undo()).toBe(true)
+    expect(tab.store.undo()).toBe(true)
+    expect(tab.store.doc).toEqual(before)
+
     backend.keptRegistry.set(backend.registry.get())
     backend.registry.set(undefined)
     const controller = { command: 'node.setController', params: { graphId, nodeId, inputId: 'missing', mode: 'increment' } }

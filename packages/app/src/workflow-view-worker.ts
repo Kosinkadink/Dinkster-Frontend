@@ -63,12 +63,14 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
       this.timers.delete(id)
       if (!this.pending.has(id)) return
       if (this.worker === undefined) {
-        this.worker = this.spawn()
-        this.worker.onmessage = ({ data }: MessageEvent<{ id: number; result?: Result; error?: string; reads?: readonly ViewRead[] }>) => {
+        const worker = this.spawn()
+        this.worker = worker
+        worker.onmessage = ({ data }: MessageEvent<{ id: number; result?: Result; error?: string; reads?: readonly ViewRead[] }>) => {
+          if (this.worker !== worker) return
           const slot = this.pending.get(data.id)
           if (slot === undefined) return
           if (data.reads !== undefined) {
-            this.worker!.postMessage({ id: data.id, answers: new Map(data.reads.map((query) => [query.key, slot.running!.read?.(query)])) })
+            worker.postMessage({ id: data.id, answers: new Map(data.reads.map((query) => [query.key, slot.running!.read?.(query)])) })
             return
           }
           this.pending.delete(data.id)
@@ -87,7 +89,9 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
           } else console.error('Workflow view evaluation failed', data.error)
           settle?.()
         }
-        this.worker.onerror = () => this.dispose()
+        worker.onerror = () => {
+          if (this.worker === worker) this.dispose()
+        }
       }
       slot.running = slot.desired
       this.sender.send(this.worker!, id, slot.running.input)
@@ -119,7 +123,11 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
   }
 
   dispose(): void {
-    this.worker?.terminate()
+    if (this.worker !== undefined) {
+      this.worker.onmessage = null
+      this.worker.onerror = null
+      this.worker.terminate()
+    }
     this.worker = undefined
     this.sender = new WorkflowWorkerSender()
     for (const frame of this.frames.values()) cancelAnimationFrame(frame)

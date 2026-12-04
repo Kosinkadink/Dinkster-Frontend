@@ -12,7 +12,6 @@ import Plus from 'lucide-solid/icons/plus'
 import { Crosshair, Eraser, Group } from 'lucide-solid'
 import Trash2 from 'lucide-solid/icons/trash-2'
 import TriangleAlert from 'lucide-solid/icons/triangle-alert'
-import { defaultTokens, typeColor } from '@dinkster/canvas'
 import {
   asNodeId,
   boundaryConditionScope,
@@ -21,7 +20,6 @@ import {
   boundaryInnerInput,
   boundaryButtons,
   boundaryItems,
-  canonicalTypeIdOf,
   defaultBoundaryLabels,
   deriveBoundarySchema,
   documentResolver,
@@ -263,11 +261,14 @@ export function BoundaryPanel(props: { app: AppState }) {
     return row.side === 'inputs' && spec?.kind === 'input' && spec.widget !== undefined && row.item.promoted === true
   }
 
-  const typeIdOf = (row: Row): string => {
+  const pinOf = (row: Row): NonNullable<BoundaryTreeRow['pin']> => {
     const spec = specOf(row)
-    if (spec !== undefined) return canonicalTypeIdOf(spec.type) ?? (spec.kind === 'input' ? spec.widget?.widgetType : undefined) ?? '*'
+    if (spec !== undefined) return {
+      type: spec.type,
+      ...(spec.kind === 'input' ? { optional: spec.optional, acceptsList: spec.acceptsList } : {}),
+    }
     const binds = row.item.binds
-    return (binds.kind === 'unbound' ? canonicalTypeIdOf(binds.type) : undefined) ?? '*'
+    return { type: binds.kind === 'unbound' ? binds.type : { kind: 'wildcard' } }
   }
 
   const innerNodeName = (nodeId: string): string => {
@@ -399,8 +400,6 @@ export function BoundaryPanel(props: { app: AppState }) {
             : message('boundaryPanel.kind.construct')
   }
 
-  const colorOf = (type: TypeExpr | undefined): string => typeColor(defaultTokens, (type === undefined ? undefined : canonicalTypeIdOf(type)) ?? '*')
-
   /** What each member or option of a construct holds, listed under its name. */
   const constructTemplate = (row: Row): BoundaryTreeTemplateRow[] => {
     const construct = constructOf(row)
@@ -409,7 +408,7 @@ export function BoundaryPanel(props: { app: AppState }) {
     const line = (entry: InputSpec | OutputSpec): BoundaryTreeTemplateRow => ({
       label: textOf(entry.displayName, entry.id),
       side: entry.kind,
-      color: colorOf(entry.type),
+      pin: { type: entry.type, ...(entry.kind === 'input' ? { optional: entry.optional, acceptsList: entry.acceptsList } : {}) },
     })
     if (construct === undefined) return []
     if (construct.kind === 'group') return plain(memberRowsOf(construct)).map(line)
@@ -420,7 +419,7 @@ export function BoundaryPanel(props: { app: AppState }) {
     return options.map((option) => ({
       label: option.rows.length === 0 ? option.key : `${option.key}: ${option.rows.map((entry) => textOf(entry.displayName, entry.id)).join(', ')}`,
       side: 'input',
-      color: colorOf(option.type ?? option.rows[0]?.type),
+      pin: { type: option.type ?? option.rows[0]?.type ?? { kind: 'wildcard' } },
     }))
   }
 
@@ -434,7 +433,7 @@ export function BoundaryPanel(props: { app: AppState }) {
     id: row.item.id,
     side: row.side === 'inputs' ? 'input' : 'output',
     label: itemName(row),
-    color: typeColor(defaultTokens, typeIdOf(row)),
+    pin: pinOf(row),
     target: quietNodeName(row),
     ...(row.item.visible !== undefined ? { condition: true } : {}),
     ...(problemOf(row) !== undefined ? { problem: problemOf(row)! } : {}),
@@ -483,7 +482,7 @@ export function BoundaryPanel(props: { app: AppState }) {
         return [keep({ kind: 'line', id: lineKey(entry), rows: fields })]
       }
       if (entry.kind === 'button') return [keep({ kind: 'row', id: entry.id, side: 'button',
-        label: buttonName(entry.id), color: typeColor(defaultTokens, '*'), target: innerNodeName(entry.node),
+        label: buttonName(entry.id), target: innerNodeName(entry.node),
         ...(boundaryDiags().some((diagnostic) => diagnostic.refs?.some((ref) => ref.portId === entry.id))
           ? { problem: message('boundaryPanel.button.unavailable') } : {}),
       })]
