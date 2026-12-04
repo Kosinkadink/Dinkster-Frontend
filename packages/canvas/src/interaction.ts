@@ -2047,15 +2047,7 @@ export class InteractionController {
         // replaces the WHOLE overlay, so carry the live marquee, drag
         // ghosts, and resize previews through (ids stayed same-graph valid;
         // the next pointermove refreshes them anyway).
-        const live = this.renderer.getOverlay()
-        this.pushOverlay({
-          ...(live.marquee !== undefined ? { marquee: live.marquee } : {}),
-          ...(live.dragOffsets !== undefined ? { dragOffsets: live.dragOffsets } : {}),
-          ...(live.receivingGroups !== undefined ? { receivingGroups: live.receivingGroups } : {}),
-          ...(live.resizePreview !== undefined ? { resizePreview: live.resizePreview } : {}),
-          ...(live.groupDragOffset !== undefined ? { groupDragOffset: live.groupDragOffset } : {}),
-          ...(live.groupResizeGhost !== undefined ? { groupResizeGhost: live.groupResizeGhost } : {}),
-        })
+        this.pushOverlay(this.liveGestureOverlay())
       }
     })
     canvas.addEventListener('wheel', onWheel, { passive: false })
@@ -2365,20 +2357,20 @@ export class InteractionController {
    */
   setPaletteGhost(ghost: GhostLink | undefined): void {
     this.paletteGhost = ghost
-    this.pushOverlay()
+    this.pushOverlay(this.liveGestureOverlay())
   }
 
   /** Set or clear the persistent paint-only preview for an armed node placement. */
   setPlacementGhost(ghost: PlacementGhost | undefined): void {
     this.placementGhost = ghost
-    this.pushOverlay()
+    this.pushOverlay(this.liveGestureOverlay())
   }
 
   /** Set or clear the node field a file dragged in from outside would fill. */
   setFileDropTarget(target: { readonly nodeId: string; readonly valueKey: string } | undefined): void {
     if (target?.nodeId === this.fileDropTarget?.nodeId && target?.valueKey === this.fileDropTarget?.valueKey) return
     this.fileDropTarget = target
-    this.pushOverlay()
+    this.pushOverlay(this.liveGestureOverlay())
   }
 
   /** Set or clear the paint-only keyboard-list location. */
@@ -2388,7 +2380,7 @@ export class InteractionController {
         target?.pin?.direction === this.focusedTarget?.pin?.direction &&
         target?.pin?.widgetTap === this.focusedTarget?.pin?.widgetTap) return
     this.focusedTarget = target
-    this.pushOverlay()
+    this.pushOverlay(this.liveGestureOverlay())
   }
 
   getLinkSelection(): ReadonlySet<string> {
@@ -2457,8 +2449,16 @@ export class InteractionController {
       groups.length !== this.groupSelection.size ||
       netViews.length !== this.netViewSelection.size
     ) {
-      this.setSelection(nodes, links, reroutes, groups, netViews)
-    } else this.pushOverlay()
+      this.selection = new Set(nodes)
+      this.linkSelection = new Set(links)
+      this.rerouteSelection = new Set(reroutes)
+      this.groupSelection = new Set(groups)
+      this.netViewSelection = new Set(netViews)
+      this.notifySelection()
+      this.pushOverlay(this.liveGestureOverlay())
+    } else {
+      this.pushOverlay(this.liveGestureOverlay())
+    }
   }
 
   private notifySelection(): void {
@@ -6349,6 +6349,26 @@ export class InteractionController {
   private toScreen(e: MouseEvent): { sx: number; sy: number } {
     const rect = this.canvas.getBoundingClientRect()
     return { sx: e.clientX - rect.left, sy: e.clientY - rect.top }
+  }
+
+  private liveGestureOverlay(): Parameters<InteractionController['pushOverlay']>[0] {
+    if (this.gesture.kind === 'idle') return {}
+    const live = this.renderer.getOverlay()
+    return {
+      ...(live.marquee !== undefined ? { marquee: live.marquee } : {}),
+      ...(live.dragOffsets !== undefined ? { dragOffsets: live.dragOffsets } : {}),
+      ...(live.receivingGroups !== undefined ? { receivingGroups: live.receivingGroups } : {}),
+      ...(live.resizePreview !== undefined ? { resizePreview: live.resizePreview } : {}),
+      ...(live.textBoxLines !== undefined ? { textBoxLines: live.textBoxLines } : {}),
+      ...(live.groupDragOffset !== undefined ? { groupDragOffset: live.groupDragOffset } : {}),
+      ...(live.groupResizeGhost !== undefined ? { groupResizeGhost: live.groupResizeGhost } : {}),
+      ...(live.ghostLink !== undefined ? { ghostLink: live.ghostLink } : {}),
+      ...(live.ghostLinks !== undefined ? { ghostLinks: live.ghostLinks } : {}),
+      ...(live.hiddenLinkIds !== undefined ? { hiddenLinkIds: live.hiddenLinkIds } : {}),
+      ...(live.dropTargets !== undefined ? { dropTargets: live.dropTargets } : {}),
+      ...(live.memberDrag !== undefined ? { memberDrag: live.memberDrag } : {}),
+      ...(live.pressedButton !== undefined ? { pressedButton: live.pressedButton } : {}),
+    }
   }
 
   private pushOverlay(
