@@ -1155,37 +1155,6 @@ const pinMaterialize = (nodeId: string, pin: PinLayout): MaterializeStep | undef
   pin.materialize !== undefined ? { nodeId, frames: pin.materialize } : undefined
 
 /**
- * Wrap a command with the dynamic.materialize steps it depends on: a plain
- * invocation when nothing is synthetic, else ONE batch so materialization is
- * atomic with its cause (one undo step; a rejected connect materializes
- * nothing).
- */
-function withMaterialize(
-  graphId: string,
-  steps: readonly (MaterializeStep | undefined)[],
-  action: CommandInvocation,
-): CommandInvocation {
-  const real = steps.filter((s): s is MaterializeStep => s !== undefined)
-  if (real.length === 0) return action
-  return {
-    command: 'batch',
-    params: {
-      invocations: [
-        ...real.map((s) => ({
-          command: 'dynamic.materialize',
-          params: {
-            graphId,
-            nodeId: s.nodeId,
-            frames: s.frames.map((f) => ({ ...f, members: [...f.members] })),
-          },
-        })),
-        { command: action.command, params: action.params },
-      ],
-    },
-  } as CommandInvocation
-}
-
-/**
  * Compose materialize steps + main ops + trailing dynamic.compact passes
  * into one invocation (a plain one when only a single op remains). Compact
  * rides the SAME batch as the edit that freed the member, so undo restores
@@ -1281,7 +1250,7 @@ export interface InteractionHost {
    */
   onLinkDropOnEmpty?(context: LinkDropContext, worldX: number, worldY: number): void
   /** A fresh wire released on a pin whose type does not fit; no edit is made. */
-  onLinkDropTypeMismatch?(from: TypeExpr, to: TypeExpr): void
+  onLinkDropTypeMismatch?(from: TypeExpr, to: TypeExpr, target?: SceneNode, port?: string): void
   onLinkDropRefused?(code: string, pin: WireDropPin, types?: { readonly from: TypeExpr; readonly to: TypeExpr }): void
   /** Double-click on an ordinary link; the host chooses reroute vs node splice. */
   onLinkDoubleClick?(context: LinkDoubleClickContext, screenX: number, screenY: number): void
@@ -3724,7 +3693,9 @@ export class InteractionController {
       if (pin.dynamicSlot !== undefined) {
         if (!freshConnect || !from || !('port' in from) || autoSpecialization(crossed, pin.dynamicSlot.variants, undefined) === undefined) return false
       } else if (pin.matchVariable === undefined) return false
-      const replacement = replacementInputType(target, pin.portId)
+      const inherited = freshConnect && origin?.source === undefined && target.source === undefined &&
+        this.enteredInputBinding(scene, target.id, pin.portId) !== undefined
+      const replacement = replacementInputType(target, pin.portId, inherited)
       return replacement !== undefined && linkTypesCompatible(scene, crossed, replacement, list)
     }
     for (const node of scene.nodes) {
@@ -4409,6 +4380,9 @@ export class InteractionController {
         if (passed) g.moved = true
         const w = this.renderer.toWorld(sx, sy)
         const scene = this.renderer.getScene()
+        // Moved wires reveal refusing field sockets before hit-testing.
+        if (g.rewireLinkId !== undefined || g.boundaryRewire !== undefined)
+          this.setHover(undefined, hoveredNodeAt(scene, w.x, w.y)?.id, undefined)
         const fanMove = g.moveSource ?? g.boundaryMoveSource
         if (fanMove !== undefined) {
           // The cursor drags the shared source end; every sink stays fixed.
@@ -5153,6 +5127,8 @@ export class InteractionController {
     // and node bodies beat reroute dots): a junction hidden behind a node
     // can never silently steal a drop aimed at the visible surface.
     const list = this.lineListAt(w)
+    if (g.rewireLinkId !== undefined || g.boundaryRewire !== undefined)
+      this.setHover(undefined, hoveredNodeAt(scene, w.x, w.y)?.id, undefined)
     const rawHit = selectedPin ?? (list !== undefined ? this.lineListPin(list, g.seeking) : undefined) ?? hitTest(scene, w.x, w.y, this.hitOptions({
       widgetTaps: this.widgetTapHits(scene, g.dropTargets),
       pinRevealed: this.pinRevealed(scene, g.dropTargets),
@@ -5746,7 +5722,7 @@ export class InteractionController {
         ? scene.nodes.filter((node) => node.frame !== undefined &&
           Math.abs(w.x - node.x) <= PIN_HIT_RADIUS &&
           w.y > node.y + node.layout.headerHeight && w.y < node.y + node.layout.height &&
-          (hit.kind === 'empty' || (hit.kind === 'body' || hit.kind === 'resize' || hit.kind === 'pin') && hit.node.id === node.id))
+          (hit.kind === 'empty' || (hit.kind === 'body' || hit.kind === 'resize') && hit.node.id === node.id))
           .sort((a, b) => b.frame!.depth - a.frame!.depth)[0]
         : undefined
       if (enteringFrame !== undefined && linkDropDestination(scene, w, fixedFrom).frameId === enteringFrame.id) {
@@ -5776,12 +5752,11 @@ export class InteractionController {
         const from = g.seeking === 'in' ? g.anchorType : hit.type
         const to = g.seeking === 'in' ? hit.type : g.anchorType
         const into = g.intoPort
-        const fixedInput = into === undefined ? undefined : scene.nodes
-          .find((node) => node.id === into.node)?.layout.pins
-          .find((pin) => pin.direction === 'in' && pin.portId === into.port)
-        const input = admittedInputType(to, (g.seeking === 'in' ? hit.pin : fixedInput)?.acceptsList === true, cardinalityOf(from))
+        const target = g.seeking === 'in' ? hit.node : scene.nodes.find((node) => node.id === into?.node)
+        const pin = g.seeking === 'in' ? hit.pin : target?.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === into?.port)
+        const input = admittedInputType(to, pin?.acceptsList === true, cardinalityOf(from))
         if (!linkTypesCompatible(scene, from, input)) {
-          this.host.onLinkDropTypeMismatch?.(from, input)
+          this.host.onLinkDropTypeMismatch?.(from, input, target, pin?.portId)
         }
       }
       const boundarySide = hit.kind === 'boundary-pin' ? hit.bnode.side : this.boundaryOfBodyHit(hit)?.side
@@ -5876,14 +5851,21 @@ export class InteractionController {
         return
       }
     }
-    // Either end (or both) may need materializing; a rejected connect then
-    // rolls back the whole batch, so no orphan member is ever persisted.
-    this.host.dispatch(
-      withMaterialize(scene.graphId, [g.fixedMaterialize, dropMaterialize], {
-        command: 'link.connect',
-        params: { graphId: scene.graphId, from, to },
-      }),
-    )
+    const ops: CommandInvocation[] = []
+    if (occurrence && 'node' in from && 'port' in to && scene.nodes.some((node) => node.id === from.node && node.source === undefined)) {
+      const itemId = this.enteredInputBinding(scene, to.node, to.port)
+      if (itemId !== undefined) ops.push({ command: 'boundary.unbind', params: { graphId, side: 'inputs', itemId, ...to, keepInput: true } })
+    }
+    ops.push({ command: 'link.connect', params: { graphId, from, to } })
+    this.host.dispatch(composeBatch(graphId, [g.fixedMaterialize, dropMaterialize], ops))
+  }
+
+  private enteredInputBinding(scene: Scene, node: string, port: string): string | undefined {
+    if (scene.occurrence === undefined) return undefined
+    const driver = scene.links.find((link) => link.from.kind === 'boundary' && link.from.side === 'inputs' &&
+      link.boundaryBinding?.kind === 'port' && link.boundaryBinding.node === node && link.boundaryBinding.port === port &&
+      link.to.kind === 'port' && link.to.node === node && link.to.port === port && link.drivesValue !== false)
+    return driver?.from.kind === 'boundary' ? driver.from.item : undefined
   }
 
   private occurrenceEndpoint(endpoint: JsonObject): OccurrenceLinkEndpoint {
