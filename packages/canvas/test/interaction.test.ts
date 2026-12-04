@@ -2120,7 +2120,7 @@ describe('occurrence region index pins', () => {
       type, displayName: type, category: 'test', source: 'v3', isOutputNode: false,
       body: type === 'ClosedList' ? [{ kind: 'section', id: 'box', collapsedByDefault: true,
         rows: [{ kind: 'output', id: 'result', type: list }] }] : [
-        { kind: 'input', id: 'value', type: type === 'List' ? list : int, optional: false },
+        { kind: 'input', id: 'value', type: type === 'List' ? list : type === 'Tap' ? { kind: 'variable', templateId: 'T' } : int, optional: false },
         { kind: 'output', id: 'result', type: type === 'List' ? list : int },
         ...(type === 'Tap' ? [{ kind: 'input' as const, id: 'number', type: int, optional: false,
           widget: { widgetType: 'INT', options: {}, default: 3 } }] : []),
@@ -2253,6 +2253,12 @@ describe('occurrence region index pins', () => {
       for (const reverse of [false, true]) {
         drag('source', 'loop', reverse)
         expect(store.doc.graphs.root!.nodes.loop!.region, JSON.stringify({ open, reverse })).toEqual({ kind: 'repeat', elementPorts: ['value'] })
+        const linkId = Object.values(store.doc.graphs.root!.links)[0]!.id
+        const unplugged = store.dispatch({ command: 'link.disconnect', params: { graphId: 'root', linkId } })
+        expect(unplugged.ok, JSON.stringify(unplugged.diagnostics)).toBe(true)
+        expect(store.doc.graphs.root!.links).toEqual({})
+        expect(store.doc.graphs.root!.nodes.loop!.region).toEqual({ kind: 'repeat', elementPorts: ['value'] })
+        expect(store.undo()).toBe(true)
         expect(store.undo()).toBe(true)
         expect(store.doc.graphs.root!.nodes).toEqual(broadcast.graphs.root!.nodes)
         expect(store.doc.graphs.root!.links).toEqual(broadcast.graphs.root!.links)

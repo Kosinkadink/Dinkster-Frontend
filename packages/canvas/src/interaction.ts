@@ -59,6 +59,7 @@ import {
   initialGroupMembership,
   groupBoxKey,
   dragNumericValue,
+  elabInputsOf,
   isIntegerWidgetValue,
   isNumberWidget,
   numericStepConstraints,
@@ -3654,9 +3655,17 @@ export class InteractionController {
       const pin = target?.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === to?.port)
       if (target?.regionKind === 'repeat' && pin !== undefined && target.node.region?.countPort !== pin.portId &&
           pin.repeatControl === undefined && !target.node.region?.statePorts?.includes(pin.portId) && crossed !== undefined) {
-        const inner = pin.innerType ?? (target.node.region?.elementPorts?.includes(pin.portId) && pin.type.kind === 'list'
-          ? pin.type.element : pin.type)
+        const declared = target.elaborated === undefined ? pin.type
+          : elabInputsOf(target.elaborated).find((input) => input.address.port === pin.portId)?.spec.type ?? pin.type
+        const inner = pin.innerType ?? (target.node.region?.elementPorts?.includes(pin.portId) && declared.kind === 'list'
+          ? declared.element : declared)
         return linkTypesCompatible(scene, crossed.kind === 'list' ? crossed.element : crossed, inner, targetAcceptsList)
+      }
+      if (target?.source !== undefined && origin?.source?.frameId !== target.source.frameId &&
+          scene.nodes.some((frame) => frame.id === target.source!.frameId && frame.regionKind === 'repeat') &&
+          target.elaborated !== undefined && crossed !== undefined) {
+        const declared = elabInputsOf(target.elaborated).find((input) => input.address.port === to?.port)?.spec.type
+        if (declared !== undefined) return linkTypesCompatible(scene, crossed, declared, targetAcceptsList)
       }
       return crossed !== undefined && linkTypesCompatible(scene, crossed,
         direction === 'in' ? targetType : type, direction === 'in' ? targetAcceptsList : acceptsList)
