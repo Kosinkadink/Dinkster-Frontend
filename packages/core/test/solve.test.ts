@@ -1070,6 +1070,20 @@ describe('type choice MatchType binding', () => {
     dynamic: { source: { selected } },
   })
 
+  it('uses an unselected choice to bound its output, and an output wire to narrow both pins', () => {
+    const pass = schemaOf('Pass', [schemas.MatchedSlot!.body[0]!, output('out', T('T'))])
+    const catalog = Object.assign((type: string) => type === 'Pass' ? pass : resolve(type), {
+      typeAcceptance: () => ({ atoms: {}, assetDecoders: [], batchMerges: [] }),
+    })
+    const nodes = { pass: { type: 'Pass' }, sink: { type: 'ImageSink' } }
+    const empty = solveGraphTypes(defOf({ nodes }), catalog)
+    const wired = solveGraphTypes(defOf({ nodes, links: { wire: { from: ['pass', 'out'], to: ['sink', 'in'] } } }), catalog)
+    for (const [side, port] of [['input', 'source'], ['output', 'out']] as const) {
+      expect(empty.portTypeOf(n('pass'), side, port)).toEqual(T('T', ['IMAGE', 'MASK']))
+      expect(wired.portTypeOf(n('pass'), side, port)).toEqual({ kind: 'concrete', name: 'IMAGE' })
+    }
+  })
+
   it('preserves scalar or list outputs and defaults an unplugged image choice to one image', () => {
     const parsed = parseDinksterSchema('ShapePass', {
       schemaVersion: 2,

@@ -137,7 +137,7 @@ interface PositionedSceneCacheEntry {
 
 const positionedSceneCache = new WeakMap<GraphDef, PositionedSceneCacheEntry>()
 const frameSceneInputs = new WeakMap<NonNullable<SceneNode['frame']>, () => BuildSceneInput>()
-const replacementTypesByInterface = new WeakMap<ElaboratedInterface, (port: string) => TypeExpr | undefined>()
+const replacementTypesByInterface = new WeakMap<ElaboratedInterface, (port: string, replaceBinding: boolean) => TypeExpr | undefined>()
 
 /** Reattach host capabilities to frame geometry received from a worker. */
 export function retainFrameSceneInput(scene: Scene, input: () => BuildSceneInput): void {
@@ -145,8 +145,9 @@ export function retainFrameSceneInput(scene: Scene, input: () => BuildSceneInput
 }
 
 /** The socket stays occupied, but its current driver does not constrain the replacement wire. */
-export function replacementInputType(node: SceneNode, port: string): TypeExpr | undefined {
-  return node.replacementInputTypes?.[port] ?? (node.elaborated && replacementTypesByInterface.get(node.elaborated)?.(port))
+export function replacementInputType(node: SceneNode, port: string, replaceBinding = false): TypeExpr | undefined {
+  return (replaceBinding ? node.replacementBindingInputTypes : node.replacementInputTypes)?.[port] ??
+    (node.elaborated && replacementTypesByInterface.get(node.elaborated)?.(port, replaceBinding))
 }
 
 /** Materialize lazy replacement answers before a worker's scene crosses structured clone. */
@@ -157,8 +158,12 @@ export function withReplacementInputTypes(scene: Scene): Scene {
       const type = replacementInputType(node, pin.portId)
       return type === undefined ? [] : [[pin.portId, type]]
     })),
+    replacementBindingInputTypes: Object.fromEntries(node.layout.pins.flatMap((pin) => {
+      if (pin.direction !== 'in' || (pin.matchVariable === undefined && pin.dynamicSlot === undefined)) return []
+      const type = replacementInputType(node, pin.portId, true)
+      return type === undefined ? [] : [[pin.portId, type]]
+    })),
   })) }
-}
 
 const snapshotGraph = (graph: GraphDef): Readonly<Record<string, unknown>> => Object.fromEntries(
   Object.entries(graph).map(([key, value]) => [
@@ -345,6 +350,7 @@ export interface SceneNode {
   /** Full effective interface, including inputs hidden by presentation state. */
   readonly elaborated?: ElaboratedInterface
   readonly replacementInputTypes?: Readonly<Record<string, TypeExpr>>
+  readonly replacementBindingInputTypes?: Readonly<Record<string, TypeExpr>>
   /**
    * Every field row of a minimized node or of a node with a folded section,
    * laid out open with its sections unfolded, so a problem on a field the
@@ -1295,10 +1301,9 @@ export function buildScene(input: BuildSceneInput): Scene {
   }
   const solvedTypes = solveGraphTypes(effectiveGraph, input.resolve, solveOptions)
   const replacementTypes = new Map<string, TypeExpr | undefined>()
-  const replacementInputType = (node: NodeId, port: string): TypeExpr | undefined => {
-    // A definition connect does not displace a driver projected from a parent.
-    if (!baseConnectivityOf(node).isInputConnected(port) || projectedInputs.get(node)?.has(port)) return undefined
-    const key = JSON.stringify([node, port])
+  const replacementInputType = (node: NodeId, port: string, replaceBinding: boolean): TypeExpr | undefined => {
+    if (!replaceBinding && (projectedInputs.get(node)?.has(port) || !baseConnectivityOf(node).isInputConnected(port))) return undefined
+    const key = JSON.stringify([node, port, replaceBinding])
     if (!replacementTypes.has(key)) {
       const displaced = (to: LinkEndpoint) => isPortEndpoint(to) && to.node === node && to.port === port
       // The socket remains occupied in the proposed edit. Drop the old
@@ -1306,7 +1311,8 @@ export function buildScene(input: BuildSceneInput): Scene {
       const next = solveGraphTypes({ ...effectiveGraph,
         links: Object.fromEntries(Object.entries(effectiveGraph.links).filter(([, link]) => !displaced(link.to))),
         nets: Object.fromEntries(Object.entries(effectiveGraph.nets).map(([id, net]) => [id, { ...net, sinks: net.sinks.filter((sink) => !displaced(sink)) }])),
-      }, input.resolve, { ...solveOptions, unboundSlot: (id, key) => id === node && key === port })
+      }, input.resolve, { ...solveOptions, ...(replaceBinding ? { projectedInputs: parentConstraints.filter(({ to }) => !displaced(to)) } : {}),
+        unboundSlot: (id, key) => id === node && key === port })
       replacementTypes.set(key, next.portTypeOf(node, 'input', port))
     }
     return replacementTypes.get(key)
@@ -1561,7 +1567,7 @@ export function buildScene(input: BuildSceneInput): Scene {
         }).rows.filter((row) => row.kind === 'widget')
       : undefined
     if (elaborated && layout.pins.some((pin) => pin.direction === 'in' && (pin.matchVariable !== undefined || pin.dynamicSlot !== undefined))) {
-      replacementTypesByInterface.set(elaborated, (port) => replacementInputType(node.id, port))
+      replacementTypesByInterface.set(elaborated, (port, replaceBinding) => replacementInputType(node.id, port, replaceBinding))
     }
     const previewOutputs = elaborated === undefined ? [] : elabOutputsOf(elaborated)
       .filter((item) => item.kept === undefined && item.wireable !== false && item.spec.preview === true)
@@ -2879,6 +2885,25 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
       y: headerHeight + stripHeight + verticalPad,
       type: { kind: 'concrete', name: 'BOOLEAN' },
     }]
+    const occupied = { in: [] as number[], out: [] as number[] }
+    for (const pin of layout.pins.filter((pin) => pin.repeatControl !== undefined)) {
+      occupied[pin.repeatControl === 'round' ? 'in' : 'out'].push(pin.y)
+    }
+    layout.pins = layout.pins.map((pin) => {
+      if (pin.repeatControl !== undefined || pin.portId === countPort) return pin
+      const places = occupied[pin.direction]
+      let y = pin.y
+      // Keep earlier pins in place; another pin at the same inner socket fans
+      // down to the next name line on this wall.
+      for (const other of [...places].sort((a, b) => a - b)) {
+        if (Math.abs(y - other) < input.tokens.rowHeight) y = other + input.tokens.rowHeight
+      }
+      places.push(y)
+      return { ...pin, y }
+    })
+    layout.minHeight = Math.max(layout.minHeight,
+      ...layout.pins.map((pin) => pin.y + verticalPad + returnRoom))
+    layout.height = Math.max(layout.height, layout.minHeight)
     layout.rows = layout.pins.flatMap((pin): LayoutRow[] => {
       if (pin.repeatChoice === undefined || pin.repeatChoice.choices.length < 2) return []
       const width = wallWidth - canvasPaintTokens.region.markInset * 2
@@ -3040,9 +3065,9 @@ function fallbackValueText(value: Json | undefined): string {
 
 /**
  * Best-effort layout for unknown node types: the schema is gone, but the
- * DOCUMENT still knows the node's title, size, stored values, and every
- * connected port - so render all of that instead of an empty shell. Rows:
- * inferred ports (labels = stored port ids) then read-only fallback value
+ * DOCUMENT still knows the node's title, size, stored values, and saved
+ * inputs - so render all of that instead of an empty shell. Rows:
+ * saved ports (labels = stored names or ids) then read-only fallback value
  * rows. The error itself is the renderer's red outline, not lost content.
  */
 function missingLayout(
@@ -3067,21 +3092,33 @@ function missingLayout(
   const pins: PinLayout[] = []
   let y = tokens.headerHeight
   let contentWidth = measure(title, titleRenamed ? 'renamedTitle' : 'title') + TITLE_START + tokens.padX + canvasPaintTokens.node.titleWidthPadding
-  const inputKeys = [...new Set([...Object.keys(node.values ?? {}), ...connections.inputs.map((ref) => ref.port)])]
+  const imported = node.ext?.['importer.inputs']
+  const importedLabels = imported !== null && typeof imported === 'object' && !Array.isArray(imported) &&
+    'type' in imported && imported['type'] === node.type && 'labels' in imported
+    ? imported['labels'] : undefined
+  const savedLabels = {
+    ...(importedLabels !== null && typeof importedLabels === 'object' && !Array.isArray(importedLabels)
+      ? Object.fromEntries(Object.entries(importedLabels).filter((entry): entry is [string, string] => typeof entry[1] === 'string')) : {}),
+    ...inputLabels,
+  }
+  const inputKeys = [...new Set([...Object.keys(node.values ?? {}), ...connections.inputs.map((ref) => ref.port),
+    ...Object.keys(savedLabels), ...(node.additionalInputs ?? [])])]
   const labels = Object.fromEntries(inputKeys.map((key, index) => [key,
-    inputLabels[key] ?? (/^field_[0-9a-f]+$/.test(key) ? `Field ${index + 1}` : key),
+    savedLabels[key] ?? (/^field_[0-9a-f]+$/.test(key) ? `Field ${index + 1}` : key),
   ]))
-
-  const pairs = Math.max(connections.inputs.length, connections.outputs.length)
+  // Append unwired inputs without moving existing pins or their noodles.
+  const inputPorts = [...new Set([...connections.inputs.map((ref) => ref.port),
+    ...inputKeys.filter((key) => !Object.hasOwn(node.values ?? {}, key))])]
+  const pairs = Math.max(inputPorts.length, connections.outputs.length)
   for (let i = 0; i < pairs; i++) {
-    const inRef = connections.inputs[i]
+    const inPort = inputPorts[i]
     const outRef = connections.outputs[i]
     const height = tokens.rowHeight
-    const input = inRef === undefined ? undefined : {
-      portId: inRef.port,
-      label: labels[inRef.port]!,
+    const input = inPort === undefined ? undefined : {
+      portId: asPortId(inPort),
+      label: labels[inPort]!,
       type: unknownType,
-      address: { port: inRef.port },
+      address: { port: inPort },
     }
     const output = outRef === undefined ? undefined : {
       portId: outRef.port,
@@ -3121,6 +3158,8 @@ function missingLayout(
     const lines = text.split('\n')
     const height = tokens.rowHeight * lines.length
     rows.push({ kind: 'fallback', y, height, valueKey: key, label, text })
+    if (!inputPorts.includes(key)) pins.push({ portId: asPortId(key), label, direction: 'in',
+      y: y + tokens.rowHeight / 2, type: unknownType, address: { port: key } })
     contentWidth = Math.max(
       contentWidth,
       tokens.padX * 2 + canvasPaintTokens.widget.fallback.textInset * 2 +

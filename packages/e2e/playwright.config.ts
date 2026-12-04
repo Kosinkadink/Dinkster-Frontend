@@ -63,7 +63,6 @@ const BACKEND_SERIAL_SPECS = [
   'gallery-live.spec.ts',
   'starter-templates-live.spec.ts',
   'collab-noodle-presence.spec.ts',
-  'dynamic-combo-native-live.spec.ts',
   'string-split-output-lifecycle.spec.ts',
   'text-preview-live.spec.ts',
   'curve-editor.spec.ts',
@@ -84,6 +83,7 @@ const BACKEND_SERIAL_SPECS = [
   'output-mount-live.spec.ts',
   'browser-mount-live.spec.ts',
   'local-assets-live.spec.ts',
+  'crop-input-live.spec.ts',
 ]
 
 const NATIVE_STARTUP_SPECS = ['startup-discovery.spec.ts', 'project-last-workflow.spec.ts']

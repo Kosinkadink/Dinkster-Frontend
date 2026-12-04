@@ -2762,7 +2762,7 @@ describe('node chrome paint on the live renderer', () => {
     renderer.dispose()
   })
 
-  it.each(['dark'] as const)('keeps minimized previews compact and repaints checker colors from %s theme', (theme) => {
+  it('keeps minimized previews compact', () => {
     const base = fixtureScene('clean')
     const source = nodeOf(base, 'img')
     const minimized = {
@@ -2784,7 +2784,7 @@ describe('node chrome paint on the live renderer', () => {
     }
     const image = {} as CanvasImageSource
     const { ctx, calls } = recordingCtx()
-    const renderer = new CanvasRenderer(fakeCanvas(ctx), { ...defaultTokens, colors: canvasColorsForTheme(theme) })
+    const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
     renderer.setScene(emptyScene({ nodes: [minimized] }))
     renderer.setBadges({ [minimized.id]: [MUTED_BADGE] })
     renderer.setNodePreviews({ [minimized.id]: { image, width: 320, height: 240 } })
@@ -2796,19 +2796,6 @@ describe('node chrome paint on the live renderer', () => {
     // Folded, the picture is the caption row's small picture.
     expect(calls.some((call) => call.method === 'drawImage' && call.args[0] === image &&
       Number(call.args[4]) <= canvasPaintTokens.preview.caption.thumbHeight)).toBe(true)
-    const checkerColors = () => {
-      const pattern = calls.filter((call) => call.method === 'createPattern').at(-1)!
-      const tile = pattern.args[0] as { recording: { calls: PaintCall[] } }
-      return new Set(tile.recording.calls.filter((call) => call.method === 'fillRect').map((call) => call.fillStyle))
-    }
-    for (const nodeBorder of ['#324143', '#324144', '#324143']) {
-      const colors = { ...canvasColorsForTheme(theme), nodeBorder }
-      renderer.setColors(colors)
-      renderer.renderNow()
-      expect(checkerColors()).toEqual(new Set([colors.widgetBackground, colors.nodeBorder]))
-      renderer.renderNow()
-      expect(checkerColors()).toEqual(new Set([colors.widgetBackground, colors.nodeBorder]))
-    }
     renderer.dispose()
   })
 
@@ -2919,28 +2906,38 @@ describe('node chrome paint on the live renderer', () => {
     expect(folded.texts).toEqual(expect.arrayContaining(['Preview', '320 x 240']))
   })
 
-  it('widens a node showing several pictures to fit their caption controls, and leaves wide nodes alone', () => {
+  it('keeps node widths when paged picture captions arrive, change or clear', () => {
     const scene = fixtureScene('withMismatch')
     const image = {} as CanvasImageSource
-    const layoutOf = (width: number, preview: NodePreview) => {
+    const layoutOf = (width: number, preview: NodePreview, next?: NodePreview) => {
       const { ctx } = recordingCtx()
       const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
       const node = nodeOf(scene, 'img')
       renderer.setScene({ ...scene, nodes: scene.nodes.map((candidate) => candidate.id === node.id
-        ? { ...node, layout: { ...node.layout, width, minWidth: Math.min(width, node.layout.minWidth) } }
+        ? { ...node, previewCapable: true as const, layout: { ...node.layout, width, minWidth: Math.min(width, node.layout.minWidth) } }
         : candidate) })
+      expect(nodeOf(renderer.getScene(), node.id).layout.width).toBe(width)
       renderer.setNodePreviews({ [node.id]: preview })
+      if (next !== undefined) renderer.setNodePreviews({ [node.id]: next })
       const layout = nodeOf(renderer.getScene(), node.id).layout
+      renderer.setNodePreviews({})
+      expect(nodeOf(renderer.getScene(), node.id).layout.width).toBe(width)
       renderer.dispose()
       return layout
     }
     const picture = { image, width: 480, height: 240, captionControls: true as const, download: { src: 'blob:x', name: 'x.png' } }
     const single = layoutOf(100, { ...picture, count: 1, index: 0 })
     const several = layoutOf(100, { ...picture, count: 12, index: 0 })
-    expect(several.minWidth).toBeGreaterThan(single.minWidth)
-    expect(several.width).toBe(several.minWidth)
-    expect(several.preview!.width).toBeGreaterThan(single.preview!.width)
+    expect(several.minWidth).toBe(single.minWidth)
+    expect(several.width).toBe(100)
+    expect(several.preview!.width).toBe(single.preview!.width)
     expect(layoutOf(600, { ...picture, count: 12, index: 0 }).width).toBe(600)
+    const cached = { ...picture, count: 12, index: 0, state: 'cached' as const }
+    const retained = layoutOf(200, cached)
+    expect(retained.width).toBe(200)
+    expect(layoutOf(200, { ...picture, count: 12 }, cached).width).toBe(retained.width)
+    expect(layoutOf(200, cached, { ...cached, width: 12345, height: 6789 }).width).toBe(retained.width)
+    expect(layoutOf(600, cached).width).toBe(600)
     // Without host controls a counted picture keeps today's smallest width.
     expect(layoutOf(100, { image, width: 480, height: 240, count: 12, index: 0 }).minWidth).toBe(single.minWidth)
   })

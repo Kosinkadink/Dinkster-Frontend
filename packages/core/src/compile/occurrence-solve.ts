@@ -1,13 +1,13 @@
-import type { GraphDef, WorkflowDocument } from '../format/document.js'
-import { asNodeId, isPortEndpoint, type LinkEndpoint, type LinkId, type NodeId, type OccurrenceRef, type PortRef } from '../ids.js'
+import { boundaryItems, type GraphDef, type WorkflowDocument } from '../format/document.js'
+import { asNodeId, asPortId, isPortEndpoint, isWidgetTapRef, type LinkEndpoint, type LinkId, type NodeId, type OccurrenceRef, type PortRef } from '../ids.js'
 import { subgraphDefIdOf } from '../invariants.js'
 import { buildRerouteIndex, traceEndpointAll } from '../reroute.js'
 import type { SchemaResolver } from '../schema/derive-boundary.js'
 import { buildGraphConnectivity } from '../schema/elaborate.js'
-import type { TypeExpr } from '../schema/model.js'
+import { cardinalityOf, type TypeExpr } from '../schema/model.js'
 import { solveGraphTypes, type SolveOptions, type SolveResult } from '../schema/solve.js'
 import { documentNodeResolver } from './compile.js'
-import { effectiveOccurrenceTopology, resolveOwner, type EffectiveLink, type EffectiveLinkIdentity, type EffectiveOccurrenceTopology } from './effective-topology.js'
+import { effectiveOccurrenceTopology, resolveOccurrenceLinkEndpoint, resolveOwner, type EffectiveLink, type EffectiveLinkIdentity, type EffectiveOccurrenceTopology } from './effective-topology.js'
 import { occurrenceDynamicView } from './occurrence-view.js'
 
 type ProjectedTypeConstraint = NonNullable<SolveOptions['projectedInputs']>[number] & { readonly variableSource: symbol }
@@ -72,12 +72,17 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
           ? solved.projectedInputs.filter((constraint) => constraint.to.node === ref.node && constraint.to.port === ref.port)
           : []
         const type = solved.result.portTypeOf(ref.node, trace.kind === 'output' ? 'output' : 'input', ref.port)
-        const producers = drivers.length > 0 ? drivers : type === undefined ? [] : [{ type, variableSource: solved.variableSources.get(ref.node)! }]
+        const producers = drivers.length > 0 ? drivers : type === undefined ? [] : [{ type,
+          itemCount: solved.result.itemCountOf(ref.node, trace.kind === 'output' ? 'output' : 'input', ref.port),
+          variableSource: solved.variableSources.get(ref.node)! }]
         return producers.flatMap((producer) => {
           const projected = projectTypeThroughRegionInputs(document, link, producer.type)
+          const itemCount = projected === producer.type ? producer.itemCount
+            : cardinalityOf(projected) === 'scalar' ? 1 : undefined
           types.set(link.identity, projected)
           return targets.map((to) => ({
             type: projected,
+            ...(itemCount === undefined ? {} : { itemCount }),
             to,
             label: `projected ${JSON.stringify(link.identity)}`,
             variableSource: producer.variableSource,
@@ -97,6 +102,27 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
       const type = consumer?.result.portTypeOf(to.endpoint.node, 'input', to.endpoint.port)
       return type === undefined ? [] : [{ ...from.endpoint, side: 'output' as const, type }]
     })
+  }
+  const outputListCountOf = (graph: GraphDef, path: readonly NodeId[]): NonNullable<SolveOptions['outputListCountOf']> => (nodeId, port) => {
+    const node = graph.nodes[nodeId]
+    const childId = node && subgraphDefIdOf(node.type)
+    const child = childId === undefined ? undefined : document.graphs[childId]
+    const item = child?.boundary && boundaryItems(child.boundary, 'outputs').find(item => item.id === port)
+    if (!node || node.region || !child || !item) return undefined
+    const owner = { instancePath: path, node: nodeId }
+    const resolved = resolveOccurrenceLinkEndpoint(document, resolve, owner, {
+      kind: 'boundary', occurrence: owner, address: { port: asPortId(item.id) },
+      route: [{ graph: child.id, boundaryId: item.id, binding: item.binds }],
+    }, 'from').endpoint
+    if (resolved === undefined) return undefined
+    const producer = solveProjectionGraph(resolved.graphId, resolved.instancePath)
+    if (producer === undefined) return undefined
+    if (isWidgetTapRef(resolved.endpoint))
+      return producer.result.listCountOf(resolved.endpoint.node, 'input', resolved.endpoint.tap)
+    const counts = traceEndpointAll(producer.graph, resolved.endpoint, buildRerouteIndex(producer.graph)).map(trace =>
+      trace.kind === 'output' ? producer.result.listCountOf(trace.ref.node, 'output', trace.ref.port)
+        : trace.kind === 'tapValue' ? producer.result.listCountOf(trace.node, 'input', trace.input) : undefined)
+    return counts.length > 0 && counts.every(count => count === counts[0]) ? counts[0] : undefined
   }
   const solveProjectionGraph = (sourceGraphId: string, instancePath: readonly NodeId[]): ProjectionSolve | undefined => {
     const key = JSON.stringify([sourceGraphId, instancePath])
@@ -160,6 +186,7 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
       connectivityOf,
       projectedInputs,
       boundaryTypes: boundaryTypesOf(owner, effective),
+      outputListCountOf: outputListCountOf(solveGraph, instancePath),
     })
     const variableSources = new Map(Object.keys(solveGraph.nodes).map((nodeId) => [asNodeId(nodeId), Symbol(nodeId)]))
     const solved = {

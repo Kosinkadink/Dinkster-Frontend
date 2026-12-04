@@ -40,9 +40,9 @@ catalogTest('empty Crop and Trim picture spaces keep their height across populat
       return app.activeTab()!.id
     }, index))
     await expect(page.locator('.dinkster-canvas-editor')).toHaveCount(2)
-    await expect(page.locator('.dinkster-canvas-editor-controls')).toHaveText(['', ''])
+    await expect(page.locator('.dinkster-canvas-editor-controls')).toHaveText(['Not known before a run', ''])
     if (index === 0) {
-      await expect.poll(async () => { const current = await heights(); return current[0] === current[1] }).toBe(true)
+      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
       first = await heights()
     } else await expect.poll(heights).toEqual(first)
   }

@@ -427,3 +427,29 @@ export function applyMediaEdits(facts: { readonly width: number; readonly height
   if (frames.length === 0) return 'the edits keep no frames'
   return { width: size.width, height: size.height, box, frames, fps }
 }
+
+/** Where a wired Points value comes from: a value known now, or the node to read it from after a run. */
+export type PointsBeforeRun = { readonly value: Json } | { readonly producer: string; readonly output: string }
+
+/**
+ * A Points value wired into `at`, known before a run when it was placed in a
+ * Points node's picture (or is a stored value); otherwise the node that gives
+ * it, whose output a finished run holds.
+ */
+export function pointsBeforeRun(graph: GraphDef, resolve: (type: string) => NodeSchema | undefined, at: { readonly nodeId: string; readonly inputId: string }): PointsBeforeRun | undefined {
+  const source = companionSourceOf(graph, { node: asNodeId(at.nodeId), tap: asPortId(at.inputId) }, undefined, undefined, resolve)
+  if (source?.kind === 'literal') return { value: (parseTypedLiteralWire(source.value)?.value ?? source.value) as Json }
+  if (source?.kind !== 'producer') return undefined
+  const producer = graph.nodes[source.node]
+  const schema = producer === undefined ? undefined : resolve(producer.type)
+  if (producer === undefined || schema === undefined) return undefined
+  const elaborated = elaborateInterface(schema, producer)
+  // A picture that places points alone writes them to its "points" part.
+  const editor = elaborated.items.find((item): item is ElaboratedEditor => item.kind === 'editor' && item.inactiveOption !== true
+    && item.widget.options['points'] === true)
+  const row = editor?.parts.writes['points']
+  if (row === undefined) return { producer: source.node, output: source.output }
+  const input = elabInputsOf(elaborated).find((item) => valueKeyOf(item) === row)
+  const value = producer.values[row] ?? input?.spec.ext?.['default']
+  return value === undefined ? undefined : { value: value as Json }
+}

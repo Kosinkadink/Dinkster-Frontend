@@ -22,6 +22,7 @@ import {
   connectSharedSession,
   coreCommandRegistry,
   compile,
+  importLitegraph,
   DocumentStore,
   effectiveOccurrenceTopology,
   occurrenceDynamicView,
@@ -59,6 +60,53 @@ const readJson = (rel: string): unknown => JSON.parse(readFileSync(join(coreRoot
 const measure: TextMeasurer = (text) => text.length * 6
 const widgetMeasure: WidgetMeasure = (spec) =>
   spec.options['multiline'] === true ? { viewId: 'core.text', rows: 2 } : { viewId: 'core.line', rows: 1 }
+
+it('keeps duplicate wall pins individually targetable and fans their wires without moving earlier pins', () => {
+  const type: TypeExpr = { kind: 'concrete', name: 'INT' }
+  const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'input', id: 'in', type, optional: true }, { kind: 'output', id: 'out', type }] }
+  for (const repeat of [false, true]) {
+    const doc = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'wall-spacing', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 1, nets: {}, reroutes: {}, links: {}, nodes: {
+        use: { id: 'use', type: '#body', values: {}, ...(repeat ? { region: { kind: 'repeat', countPort: '$times' } } : {}) },
+      } },
+      body: { id: 'body', name: 'Body', nextOrdinal: 1, nets: {}, reroutes: {}, links: {}, boundary: { body: [
+        { kind: 'input', id: 'enter', binds: { kind: 'port', node: 'inner', port: 'in' } },
+        { kind: 'output', id: 'leave', binds: { kind: 'port', node: 'inner', port: 'out' } },
+      ] }, nodes: { inner: { id: 'inner', type: 'Pass', values: {} }, other: { id: 'other', type: 'Pass', values: {} } } },
+    }, view: { graphs: { root: { nodes: { use: { position: { x: 100, y: 80 }, frame: { open: true } } } },
+      body: { nodes: { inner: { position: { x: 120, y: 95 } }, other: { position: { x: 320, y: 95 } } } } } } }).document!
+    const store = new DocumentStore(doc, coreCommandRegistry())
+    const build = () => buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, () => schema),
+      tokens: defaultTokens, measure, widgetMeasure })
+    const before = build().nodes.find((node) => node.frame)!
+    for (const side of ['inputs', 'outputs'] as const) {
+      expect(store.dispatch({ command: 'boundary.addItem', params: {
+        graphId: 'body', side, node: side === 'inputs' ? 'other' : 'inner', port: side === 'inputs' ? 'in' : 'out',
+      } }).ok).toBe(true)
+    }
+    const scene = build()
+    const frame = scene.nodes.find((node) => node.frame)!
+    for (const direction of ['in', 'out'] as const) {
+      const pins = frame.layout.pins.filter((pin) => pin.direction === direction && pin.repeatControl === undefined && pin.portId !== '$times')
+      expect(pins).toHaveLength(2)
+      expect(pins[0]!.y).toBe(before.layout.pins.find((pin) => pin.portId === pins[0]!.portId)!.y)
+      expect(pins[1]!.y - pins[0]!.y).toBe(26)
+      for (const pin of pins) {
+        const x = frame.x + (pin.x ?? (direction === 'in' ? 0 : frame.layout.width))
+        expect(hitTestPin(scene, x, frame.y + pin.y)).toMatchObject({ node: { id: 'use' }, portId: pin.portId })
+        const wire = scene.links.find((link) => direction === 'in'
+          ? link.from.kind === 'port' && link.from.node === 'use' && link.from.port === pin.portId
+          : link.to.kind === 'port' && link.to.node === 'use' && link.to.port === pin.portId)!
+        expect(direction === 'in' ? wire.y1 : wire.y2).toBe(frame.y + pin.y)
+        expect(pin.y).toBeLessThan(frame.layout.height)
+      }
+    }
+    expect(store.undo()).toBe(true)
+    expect(store.undo()).toBe(true)
+    expect(build().nodes.find((node) => node.frame)!.layout.pins).toEqual(before.layout.pins)
+  }
+})
 
 it('fits closed subgraph titles beside their controls and preserves hand-set widths', () => {
   const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
@@ -1282,6 +1330,19 @@ describe('buildScene', () => {
     ])
     expect(missingRows(stored).map((row) => row.label)).toEqual(['Field 1', 'Field 2'])
     expect(reopened.graphs).toEqual(stored.graphs)
+    const inputPins = (document: WorkflowDocument) => buildScene({ document, graphId: 'g0', resolve: () => undefined,
+      tokens: defaultTokens, measure, widgetMeasure }).nodes[0]!.layout.pins.filter((pin) => pin.direction === 'in')
+    expect(inputPins(reopened).map((pin) => [pin.portId, pin.label])).toEqual([
+      ['field_73656564', 'renamed seed'], ['field_67756964616e6365', 'guidance'],
+    ])
+    const imported = importLitegraph({ nodes: [{ id: 0, type: 'MissingImageEffect',
+      inputs: [{ name: 'source_image', type: 'IMAGE', link: null }, { name: 'strength', type: 'FLOAT', link: null }],
+      widgets_values_named: { strength: 0.375 },
+    }], links: [] }, () => undefined).document!
+    const reloaded = loadDocument(JSON.parse(JSON.stringify(imported))).document!
+    expect(inputPins(reloaded).map((pin) => pin.portId)).toEqual(['source_image', 'strength'])
+    expect(reloaded.graphs.g0!.nodes.n0!.values).toEqual({ strength: 0.375 })
+    expect(reloaded.graphs).toEqual(imported.graphs)
   })
 
   it('an unresolved node keeps its manual size override (never snaps back to natural size)', () => {

@@ -319,6 +319,7 @@ export const canvasPaintTokens = {
     markInset: 4,
     markLineGap: 4.5,
     stroke: 1,
+    wallLabelCasingStroke: 4,
     glyphInset: 6,
     glyphRadius: 5,
     glyphStartAngle: 0.25,
@@ -947,6 +948,8 @@ export interface DesignTokens {
     /** The two squares of the pattern under a color square with opacity. */
     readonly swatchChecker: string
     readonly swatchCheckerAlt: string
+    readonly previewChecker: string
+    readonly previewCheckerAlt: string
     /** The one-pixel edge inside a color square, so white, black and colors near the node still show. */
     readonly swatchEdge: string
     readonly value: string
@@ -1203,6 +1206,8 @@ export function canvasColorsForTheme(theme: 'dark' | 'light'): DesignTokens['col
     valueMark: tokens.text.muted,
     swatchChecker: tokens.checker.dark,
     swatchCheckerAlt: tokens.checker.light,
+    previewChecker: tokens.transparency.base,
+    previewCheckerAlt: tokens.transparency.square,
     swatchEdge: tokens.border.strong,
     value: tokens.text.primary,
     widgetBackground: tokens.surface.field,

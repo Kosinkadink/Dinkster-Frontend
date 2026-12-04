@@ -18,16 +18,33 @@ const space = (shape: string, values: Record<string, Json>, commit: (value: Read
   return svg
 }
 
-it('puts a point clicked on an edge between its neighbours, in the form the field holds', () => {
+it('puts a point clicked on an edge between its neighbours, and one clicked elsewhere after the last', () => {
   let written: Readonly<Record<string, Json>> | undefined
-  const svg = space('polygon', { points: '100,100;400,100;400,400' }, (value) => { written = value })
+  const triangle = { width: 512, height: 512, frames: [[{ x: 100, y: 100 }, { x: 400, y: 100 }, { x: 400, y: 400 }]] }
+  const svg = space('polygon', { points: triangle }, (value) => { written = value })
   svg.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1, clientX: page(250), clientY: page(102) }))
-  expect(written).toEqual({ points: '100,100;250,100;400,100;400,400' })
+  expect(written).toEqual({ points: { width: 512, height: 512, frames: [[
+    { x: 100, y: 100, visible: true }, { x: 250, y: 100, visible: true }, { x: 400, y: 100, visible: true }, { x: 400, y: 400, visible: true }]] } })
   dispose?.()
-  space('polygon', { points: { width: 512, height: 512, frames: [[{ x: 100, y: 100 }, { x: 400, y: 100 }, { x: 400, y: 400 }]] } }, (value) => { written = value })
+  space('polygon', { points: triangle }, (value) => { written = value })
     .dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1, clientX: page(300), clientY: page(300) }))
   expect(written).toEqual({ points: { width: 512, height: 512, frames: [[
     { x: 100, y: 100, visible: true }, { x: 400, y: 100, visible: true }, { x: 400, y: 400, visible: true }, { x: 300, y: 300, visible: true }]] } })
+})
+
+it('follows wired positions: one frame for each point of a single frame, with no box to drag', () => {
+  // Placed on a 256 x 256 frame, so each position doubles on this 512 x 512 one.
+  const path = { width: 256, height: 256, frames: [[{ x: 10, y: 10 }, { x: 100, y: 50 }, { x: 200, y: 200, visible: false }]] }
+  const element = root()
+  dispose = render(() => <ShapeSpace source={undefined} color="green" wireColor={(part) => part === 'position' ? 'pink' : undefined}
+    field={(part) => ({ frame_width: 512, frame_height: 512, x: 256, y: 256, shape_width: 100, shape_height: 60, origin: 'center', frames: 9, position: path } as Record<string, Json>)[part]}
+    choice={(id) => id === 'shape' ? 'ellipse' : 'typed'} fixed={() => false} commit={() => {}} />, element)
+  expect(element.querySelector('[role="slider"]')!.getAttribute('aria-valuemax')).toBe('2')
+  expect(element.querySelector('[data-edge="move"]')).toBeNull()
+  const dots = [...element.querySelectorAll('.dinkster-shape-path circle')]
+  expect(dots).toHaveLength(2)
+  // The picture is drawn 1000 pixels wide when its size is not measured.
+  expect(Number(dots[1]!.getAttribute('cx'))).toBeCloseTo(page(200))
 })
 
 it('writes a centred box by its middle, rounded down as the node draws it', () => {
