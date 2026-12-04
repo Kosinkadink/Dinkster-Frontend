@@ -141,6 +141,14 @@ it('keeps inactive wall connections dimmed and warns only the wired use until Un
   expect(store.undo()).toBe(true)
   expect(build().links).toEqual(before.links)
   expect(store.doc.graphs).toEqual(document.graphs)
+  expect(store.dispatch({ command: 'node.remove', params: { graphId: 'body', nodeIds: ['choice'] } }).ok).toBe(true)
+  expect(build().links.find((link) => link.id === 'outside')).toMatchObject({ dimmed: true })
+  const missingInput = compile({ document: store.doc, revision: 3, resolve: base, scope: { kind: 'full' },
+    connection: asConnectionId('retained-wall-wire'), schemaHash: 'missing-input' })
+  if (!missingInput.ok) throw new Error(JSON.stringify(missingInput.diagnostics))
+  expect(missingInput.artifact.prompt['receiver']!.inputs['image']).toEqual(['wired.image', 0])
+  expect(store.undo()).toBe(true)
+  expect(store.doc.graphs).toEqual(document.graphs)
 })
 
 it('colours projected wall wires from their solved producer without specializing Any', () => {

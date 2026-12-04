@@ -1178,7 +1178,10 @@ function compileImpl(
       }
       const item = match.item
       const problem = boundaryProblem(defId, node, item.id)
-      if (problem !== undefined) {
+      // Follow single routes through nested walls; malformed fan-out still fails at its own wall.
+      const missingSingleTarget = problem?.code === 'boundary.danglingNode' && item.alsoBinds === undefined
+      if (missingSingleTarget && item.binds.kind !== 'unbound' && child.nodes[item.binds.node] === undefined) return []
+      if (problem !== undefined && !missingSingleTarget) {
         if (problem.inactive) {
           markMuted(defId, node)
           lastMutedReason = problem.message
