@@ -441,18 +441,22 @@ export function StorageFolders(props: {
     return mounts.length === ids.length ? folderBytes(mounts) : undefined
   }
   const placeFiles = (place: Place) => {
-    if (place.mount?.entryCount !== undefined) return place.mount.entryCount
+    const size = place.mount?.state === 'ready' && place.mount.folderSize?.status === 'available' ? place.mount.folderSize : undefined
+    if (place.mount) return size?.files
     if (!place.location) return undefined
     const ids = modelMountsOf(place.location)
     const mounts = counts(ids)
-    if (mounts.length !== ids.length || mounts.some((mount) => mount.entryCount === undefined)) return undefined
     const folders = new Set<string>()
-    return mounts.reduce((sum, mount) => {
-      const folder = normalizedPath(path(mount) ?? mount.id)
-      if (folders.has(folder)) return sum
-      folders.add(folder)
-      return sum + mount.entryCount!
-    }, 0)
+    if (mounts.length !== ids.length) return undefined
+    let total = 0
+    for (const mount of mounts) {
+      const size = mount.folderSize
+      if (mount.state !== 'ready' || size?.status !== 'available' || size.files === undefined) return undefined
+      if (folders.has(size.folder)) continue
+      folders.add(size.folder)
+      total += size.files
+    }
+    return total
   }
   // Places of equal or unknown size keep the engine's order, which is the mounts' preference order.
   const bySize = (places: readonly Place[]) => places.map((place) => ({ place, bytes: placeBytes(place) }))

@@ -1056,11 +1056,25 @@ export interface MountDescriptor {
   /** The kinds of the files a ready mount holds, such as media/image. */
   readonly kinds?: readonly string[]
   readonly folderSize?:
-    | { readonly status: 'available'; readonly bytes: number; readonly folder: string; readonly hardlinks?: Readonly<Record<string, number>> }
+    | { readonly status: 'available'; readonly bytes: number; readonly files?: number; readonly folder: string; readonly hardlinks?: Readonly<Record<string, number>> }
     | { readonly status: 'unavailable' }
   readonly scanProgress?: MountScanProgress
   readonly error?: string
   readonly saveError?: string
+}
+
+function validFolderSize(value: unknown): value is MountDescriptor['folderSize'] {
+  if (value === undefined) return true
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const size = value as Record<string, unknown>
+  if (size['status'] === 'unavailable') return size['bytes'] === undefined && size['files'] === undefined && size['folder'] === undefined
+  return size['status'] === 'available' &&
+    typeof size['bytes'] === 'number' && Number.isSafeInteger(size['bytes']) && size['bytes'] >= 0 &&
+    (size['files'] === undefined || (typeof size['files'] === 'number' && Number.isSafeInteger(size['files']) && size['files'] >= 0)) &&
+    typeof size['folder'] === 'string' && size['folder'] !== '' &&
+    (size['hardlinks'] === undefined || (typeof size['hardlinks'] === 'object' && size['hardlinks'] !== null &&
+      !Array.isArray(size['hardlinks']) && Object.entries(size['hardlinks']).every(([file, bytes]) =>
+        file !== '' && typeof bytes === 'number' && Number.isSafeInteger(bytes) && bytes >= 0 && bytes <= (size['bytes'] as number))))
 }
 
 export interface MountGrantOptions {
@@ -4311,17 +4325,7 @@ export class DinksterConnection {
     const mounts = rows.filter((value): value is MountDescriptor => {
       if (typeof value !== 'object' || value === null) return false
       const row = value as Record<string, unknown>
-      const folderSize = row['folderSize']
-      const size = typeof folderSize === 'object' && folderSize !== null
-        ? folderSize as Record<string, unknown> : undefined
-      const validSize = folderSize === undefined || (size !== undefined && (
-        size['status'] === 'available'
-          ? typeof size['bytes'] === 'number' && Number.isSafeInteger(size['bytes']) && size['bytes'] >= 0 &&
-            typeof size['folder'] === 'string' && size['folder'] !== '' &&
-            (size['hardlinks'] === undefined || (typeof size['hardlinks'] === 'object' && size['hardlinks'] !== null &&
-              !Array.isArray(size['hardlinks']) && Object.entries(size['hardlinks']).every(([file, bytes]) =>
-                file !== '' && typeof bytes === 'number' && Number.isSafeInteger(bytes) && bytes >= 0 && bytes <= (size['bytes'] as number))))
-          : size['status'] === 'unavailable' && size['bytes'] === undefined && size['folder'] === undefined))
+      const validSize = validFolderSize(row['folderSize'])
       const scanProgress = row['scanProgress']
       const progress = typeof scanProgress === 'object' && scanProgress !== null
         ? scanProgress as Record<string, unknown>
@@ -4426,6 +4430,7 @@ export class DinksterConnection {
       if (row === null || typeof row !== 'object' || typeof row['id'] !== 'string' || typeof row['path'] !== 'string') throw new Error('GET /api/mounts/locations: malformed location')
       if ((row['mode'] !== undefined && row['mode'] !== 'read' && row['mode'] !== 'readwrite') ||
         ['state', 'source', 'kind', 'error', 'saveError'].some((key) => row[key] !== undefined && typeof row[key] !== 'string') ||
+        !validFolderSize(row['folderSize']) ||
         (row['entryCount'] !== undefined && (typeof row['entryCount'] !== 'number' || !Number.isSafeInteger(row['entryCount']) || row['entryCount'] < 0))) {
         throw new Error('GET /api/mounts/locations: malformed location facts')
       }
@@ -4437,6 +4442,7 @@ export class DinksterConnection {
         ...(typeof row['source'] === 'string' ? { source: row['source'] } : {}),
         ...(typeof row['kind'] === 'string' ? { kind: row['kind'] } : {}),
         ...(typeof row['entryCount'] === 'number' ? { entryCount: row['entryCount'] } : {}),
+        ...(row['folderSize'] !== undefined ? { folderSize: row['folderSize'] as NonNullable<MountDescriptor['folderSize']> } : {}),
       }
     }
     if (payload.activeMounts !== undefined && !Array.isArray(payload.activeMounts)) throw new Error('GET /api/mounts/locations: malformed active mounts')
