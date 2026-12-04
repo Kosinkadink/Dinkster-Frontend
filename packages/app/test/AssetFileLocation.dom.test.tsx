@@ -238,4 +238,50 @@ describe('exact asset location actions', () => {
       expect(root.textContent).not.toContain('/old-server/stale')
     } finally { dispose() }
   })
+
+  it('compact mode shows pending text, publishes Copy path before reveal settles, and retries inline on failure', async () => {
+    let resolveLoc!: (v: readonly AssetLocation[]) => void
+    let rejectLoc!: (e: Error) => void
+    let resolveCap!: (v: { nativeFolderChoice: boolean; reveal: boolean }) => void
+    let attempt = 0
+    ;(window as unknown as { dinksterDesktop?: unknown }).dinksterDesktop = {
+      fileCapabilities: () => new Promise((res) => { resolveCap = res }),
+      revealFile: async () => {},
+    }
+    const connection = locationConnection(() => new Promise((res, rej) => {
+      attempt++
+      resolveLoc = res
+      rejectLoc = rej
+    }))
+    const root = document.createElement('div')
+    const dispose = render(() => <AssetFileLocation compact connection={connection} backendUrl="http://example.test" digest={digest} project="studio" />, root)
+    try {
+      expect(root.textContent).toContain('Finding location')
+      resolveLoc([{ storage: 'mount', mount: 'inputs', path: '/inputs/a.png', virtualPath: 'mounts/inputs/a.png' }])
+      await vi.waitFor(() => expect(root.textContent).toContain('Copy path'))
+      expect(root.textContent).not.toContain('Show in folder')
+      resolveCap({ nativeFolderChoice: false, reveal: true })
+      await vi.waitFor(() => expect(root.textContent).toContain('Show in folder'))
+
+      const failing = locationConnection(() => new Promise((res, rej) => {
+        attempt++
+        resolveLoc = res
+        rejectLoc = rej
+      }))
+      const root2 = document.createElement('div')
+      document.body.append(root2)
+      const dispose2 = render(() => <AssetFileLocation compact connection={failing} backendUrl="http://example.test" digest={digest} project="studio" />, root2)
+      try {
+        rejectLoc(new Error('offline'))
+        await vi.waitFor(() => expect(root2.querySelector('.dinkster-inline-problem')).not.toBeNull())
+        const retry = root2.querySelector<HTMLButtonElement>('.dinkster-inline-problem button')!
+        const before = attempt
+        retry.click()
+        expect(attempt).toBe(before + 1)
+      } finally { dispose2(); root2.remove() }
+    } finally {
+      dispose()
+      delete (window as unknown as { dinksterDesktop?: unknown }).dinksterDesktop
+    }
+  })
 })

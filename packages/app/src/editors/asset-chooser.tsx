@@ -41,6 +41,7 @@ export function ChooserPlaces(props: {
   readonly folder: string
   /** The folders of the open folder. */
   readonly folders: readonly AssetFolderRow[]
+  readonly status?: JSX.Element
   readonly onSelect: (id: string) => void
   readonly onFolder: (path: string) => void
   readonly onOpenFolder: (id: string) => void
@@ -76,6 +77,7 @@ export function ChooserPlaces(props: {
         <Show when={open()}><div class="asset-chooser-nest"><Trail index={0} /></div></Show>
       </>
     }}</For>
+    <Show when={props.status}><div class="asset-chooser-places-status">{props.status}</div></Show>
   </nav><ProductScrollbar /></>
 }
 

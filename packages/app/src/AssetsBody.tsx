@@ -85,7 +85,10 @@ export function AssetsBody(props: {
   const [widenSearch, setWidenSearch] = createSignal<(() => void)>()
   const [widerLabel, setWiderLabel] = createSignal<string>()
   let finishDiscovery!: () => void
-  const firstDiscovery = new Promise<void>((resolve) => { finishDiscovery = resolve })
+  let discoveryGate = new Promise<void>((resolve) => { finishDiscovery = resolve })
+  const resetDiscoveryGate = () => {
+    discoveryGate = new Promise<void>((resolve) => { finishDiscovery = resolve })
+  }
 
   createEffect(() => {
     retryTick()
@@ -95,6 +98,7 @@ export function AssetsBody(props: {
     let timer: ReturnType<typeof setTimeout> | undefined
     let generation = 0
     let scanning = false
+    if (untrack(() => discovery.value()) === undefined) resetDiscoveryGate()
     const discover = async (): Promise<void> => {
       const request = ++generation
       if (timer !== undefined) clearTimeout(timer)
@@ -156,7 +160,7 @@ export function AssetsBody(props: {
       return {
         ...source,
         page: async (request) => {
-          await firstDiscovery
+          await discoveryGate
           return { ...await source.page(request), owner }
         },
         label: adapter.id === 'all-mounts' ? message('assets.place.all') : placeLabel(adapter.label),
@@ -165,8 +169,8 @@ export function AssetsBody(props: {
     })
   })
 
-  return <div class="assets-panel" data-testid="assets-overlay">
-    <Show when={discoveryError()} keyed>{(failure) =>
+  const DiscoveryStatus = () => <>
+    <Show when={discoveryError() && mounts().length > 0 ? discoveryError() : undefined} keyed>{(failure) =>
       <ProductPanelMessage testId="assets-error" tone="error" message={failure.message} action={failure.retryable
         ? <ProductFilledButton density="panel" icon={RotateCcw} data-testid="assets-retry" onClick={() => setRetryTick((tick) => tick + 1)}>{message('common.tryAgain')}</ProductFilledButton> : undefined} />
     }</Show>
@@ -180,9 +184,17 @@ export function AssetsBody(props: {
           ? mount.scanProgress.filesDone / mount.scanProgress.filesTotal : undefined} />
       </div>
     }}</For>
+  </>
+
+  return <div class="assets-panel" data-testid="assets-overlay">
     <Show when={kindId() !== 'models'} fallback={<AssetModels connection={props.connection} kinds={<KindRow />} onOpenStorage={props.onOpenStorage}
       onAddModelFolder={props.onAddModelFolder} downloadJobs={props.modelDownloads} onDownload={props.onModelDownload} focus={props.modelsFocus} />}>
-    <Show when={!discoveryError() || mounts().length > 0}>
+    <Show when={!discoveryError() || mounts().length > 0} fallback={
+      <Show when={discoveryError()} keyed>{(failure) =>
+        <ProductPanelMessage testId="assets-error" tone="error" message={failure.message} action={failure.retryable
+          ? <ProductFilledButton density="panel" icon={RotateCcw} data-testid="assets-retry" onClick={() => setRetryTick((tick) => tick + 1)}>{message('common.tryAgain')}</ProductFilledButton> : undefined} />
+      }</Show>
+    }>
       <CollectionPanel sources={sources()} pageSize={60} pagination="scroll" virtualize recursive={recursive()} sort={assetSort()}
         hostFolders hideCount hostFilters={kind().kind === undefined ? {} : { kind: kind().kind! }}
         drag={{
@@ -253,6 +265,7 @@ export function AssetsBody(props: {
         detailPlacement="inline" detailRail={(entry) => <Show when={entry}>{(selected) => <AssetEntrySelection entry={selected()} adapters={adapters()}
           backendId={props.backendId} connection={props.connection} backendUrl={props.baseUrl ?? ''} backendLabel={props.backendLabel} />}</Show>}
       />
+      <DiscoveryStatus />
     </Show>
     </Show>
   </div>

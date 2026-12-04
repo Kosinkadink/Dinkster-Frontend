@@ -1,8 +1,9 @@
 import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
 import Folder from 'lucide-solid/icons/folder'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import type { Json } from '@dinkster/core'
 import type { DinksterConnection } from '@dinkster/client'
-import { ProductLoading, ProductPanelMessage } from '@dinkster/ui'
+import { ProductButton as SharedButton, ProductInlineProblem, ProductLoading, ProductPanelMessage } from '@dinkster/ui'
 import { CollectionPanel } from '../CollectionPanel.js'
 import { AssetBrowserNavigation } from '../asset-browser/AssetBrowserNavigation.js'
 import { assetCollectionSource } from '../asset-browser/collection-adapter.js'
@@ -12,6 +13,11 @@ import { ProductButton } from '../ProductControls.js'
 import { ProductActionFooter } from '../ProductForm.js'
 import { failureMessage } from '../request-failure.js'
 import { useAppMessage } from '../locale.js'
+
+type PlaceCountState =
+  | { readonly kind: 'pending'; readonly source: string; readonly folder: string }
+  | { readonly kind: 'ready'; readonly source: string; readonly folder: string; readonly count: number }
+  | { readonly kind: 'error'; readonly source: string; readonly folder: string; readonly message: string }
 
 export function ImagePlacePicker(props: {
   readonly connection: DinksterConnection
@@ -25,37 +31,68 @@ export function ImagePlacePicker(props: {
   const discovery = createAssetSourceDiscovery(() => props.connection, () => 'media/image')
   const sources = () => discovery.sources() ?? []
   const ready = () => discovery.sources() !== undefined
-  const [place, setPlace] = createSignal<{ source: string; folder: string; count: number }>()
-  const [error, setError] = createSignal<string>()
+  const discoveryError = () => {
+    const failure = discovery.page.error()
+    return failure === undefined ? undefined : failureMessage(failure, message('assets.place.loadFailed'))
+  }
+  const [countState, setCountState] = createSignal<PlaceCountState>()
   let request: AbortController | undefined
   onCleanup(() => request?.abort())
-  createEffect(() => {
-    const failure = discovery.page.error()
-    if (failure) setError(failureMessage(failure, message('assets.place.loadFailed')))
-  })
+
   const navigate = (source: string, folder: string) => {
     request?.abort()
     const abort = new AbortController()
     request = abort
-    setPlace(undefined)
-    setError(undefined)
-    if (!source.startsWith('mount:')) return
+    if (!source.startsWith('mount:')) {
+      setCountState(undefined)
+      return
+    }
+    setCountState({ kind: 'pending', source, folder })
     void props.connection.listMountEntries(source.slice(6), {
       path: folder, kind: 'media/image', recursive: false, limit: 1, signal: abort.signal,
     }).then((page) => {
       if (!abort.signal.aborted && props.current() && page.total !== undefined) {
-        setPlace({ source, folder, count: page.total })
+        setCountState({ kind: 'ready', source, folder, count: page.total })
       }
-    }).catch((reason) => { if (!abort.signal.aborted) setError(failureMessage(reason, message('assets.place.countFailed'))) })
+    }).catch((reason) => {
+      if (!abort.signal.aborted) {
+        setCountState({ kind: 'error', source, folder, message: failureMessage(reason, message('assets.place.countFailed')) })
+      }
+    })
   }
+
+  const retryCount = () => {
+    const state = countState()
+    if (state !== undefined) navigate(state.source, state.folder)
+  }
+
   const collectionSources = () => sources().map((source) => assetCollectionSource(source, {
     fixedKind: 'media/image', assetUrl: (digest) => props.connection.assetUrl(digest),
   }))
-  return <div class="widget-editor asset-editor widget-modal-editor">
-    <Show when={error()}>{(message) => <ProductPanelMessage tone="error" message={message()} />}</Show>
+
+  const readyPlace = () => {
+    const state = countState()
+    return state?.kind === 'ready' ? state : undefined
+  }
+  const countError = () => {
+    const state = countState()
+    return state?.kind === 'error' ? state.message : undefined
+  }
+  const useButtonLabel = () => {
+    const state = countState()
+    if (state?.kind === 'ready') return message('assets.place.useAll', { count: state.count })
+    if (state?.kind === 'error' || discoveryError() !== undefined) return message('assets.place.useAllUnknown')
+    return message('assets.place.counting')
+  }
+
+  return <div class="widget-editor asset-editor widget-modal-editor image-place-picker">
     <div class="asset-editor-body" data-connected="false">
       <section class="asset-browser-section" aria-label={message('assets.place.label')}>
-        <Show when={discovery.page.loading()}><ProductLoading label={message('assets.state.loading.title')} /></Show>
+        <Show when={!ready() && discovery.page.pending()}><ProductLoading label={message('assets.state.loading.title')} /></Show>
+        <Show when={!ready() && discoveryError() !== undefined ? discoveryError() : undefined}>{(failure) =>
+          <ProductPanelMessage tone="error" message={failure()}
+            action={<SharedButton density="panel" icon={RotateCcw} disabled={discovery.page.pending()} onClick={() => void discovery.load()}>{message('common.tryAgain')}</SharedButton>} />
+        }</Show>
         <Show when={ready()}><CollectionPanel sources={collectionSources()}
           {...(initial === null || !collectionSources().some((source) => source.id === `mount:${initial[1]}`)
             ? {} : { initialSourceId: `mount:${initial[1]}`, initialFolder: initial[2] ?? '' })}
@@ -73,12 +110,14 @@ export function ImagePlacePicker(props: {
           entryContent={(entry) => <AssetEntryContent entry={entry()} />} /></Show>
       </section>
     </div>
-    <ProductActionFooter>
+    <ProductActionFooter status={<Show when={countError()}>{(failure) =>
+      <ProductInlineProblem message={failure()} onRetry={retryCount} />
+    }</Show>}>
       <ProductButton onClick={props.close}>{message('choiceList.cancel')}</ProductButton>
-      <ProductButton variant="primary" icon={Folder} disabled={!place() || place()!.count === 0} onClick={() => {
-        const selected = place()
+      <ProductButton variant="primary" icon={Folder} disabled={!readyPlace() || readyPlace()!.count === 0} onClick={() => {
+        const selected = readyPlace()
         if (selected && props.current()) props.commit(`mounts/${selected.source.slice(6)}${selected.folder ? `/${selected.folder}` : ''}`)
-      }}>{message('assets.place.useAll', { count: place()?.count ?? 0 })}</ProductButton>
+      }}>{useButtonLabel()}</ProductButton>
     </ProductActionFooter>
   </div>
 }

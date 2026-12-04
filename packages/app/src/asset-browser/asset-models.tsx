@@ -183,28 +183,33 @@ export function AssetModels(props: {
       <AssetFolderRows rows={types()} icon={ASSET_FAMILY_ICONS.model} label={message('assets.models.types')}
         more={(count) => message('assets.models.moreTypes', { count })} scope={JSON.stringify([folder(), query()])} onOpen={setType} />
     </Show>
+    <Show when={error()}><ProductErrorBanner onDismiss={() => setError(false)}>{message('modelVisibility.error')}</ProductErrorBanner></Show>
+    <div class="collection-content asset-model-rows" id={resultsId}>
+      <Show when={!models.loading()} fallback={<Show when={models.page.loading()}><ProductLoading label={message('library.models.loading')} /></Show>}>
+        <Show when={rows().length > 0} fallback={
+          <Show when={failure()} keyed fallback={<Show when={!models.reading()}>
+            <Show when={models.locations().length === 0 && props.onAddModelFolder} fallback={
+              <ProductEmptyState title={message(query() === '' && type() === '' ? 'library.models.empty' : 'library.models.noMatch')} />
+            }>{(add) => <ProductEmptyState title={message('library.models.empty')}
+              action={<ProductButton density="panel" icon={Folder} onClick={() => add()()}>{message('library.models.addFolder')}</ProductButton>} />}</Show>
+          </Show>}>
+            {(err) => <ProductPanelMessage tone="error" message={err.message}
+              action={err.retryable ? <ProductButton density="panel" icon={RotateCcw} onClick={() => { void models.load() }}>{message('common.tryAgain')}</ProductButton> : undefined} />}
+          </Show>
+        }>
+          <ProductModelList label={message('assets.kind.models')} models={rows()} icon={ASSET_FAMILY_ICONS.model} factsLine
+            menu={menu} {...(props.onDownload ? { onDownload: download } : {})} />
+        </Show>
+      </Show>
+    </div>
     <Show when={models.reading()}>{(progress) => <div class="asset-scan-progress" role="status">
       <span>{message('library.models.reading')}{progress().waitingForRun
         ? `: ${message('library.models.waitingForRun')}`
         : progress().filesTotal > 0 ? `: ${message('library.models.readCount', { done: progress().filesDone, total: progress().filesTotal })}` : ''}</span>
       <ProductProgress label={message('library.models.reading')} value={progress().bytesTotal > 0 ? progress().bytesDone / progress().bytesTotal : undefined} />
     </div>}</Show>
-    <Show when={error()}><ProductErrorBanner onDismiss={() => setError(false)}>{message('modelVisibility.error')}</ProductErrorBanner></Show>
-    <Show when={failure()} keyed>{(error) => <ProductPanelMessage tone="error" message={error.message}
-      action={error.retryable ? <ProductButton density="panel" icon={RotateCcw} onClick={() => { void models.load() }}>{message('common.tryAgain')}</ProductButton> : undefined} />}</Show>
-    <div class="collection-content asset-model-rows" id={resultsId}>
-      <Show when={!models.loading()} fallback={<Show when={models.page.loading()}><ProductLoading label={message('library.models.loading')} /></Show>}>
-        <Show when={rows().length > 0} fallback={<Show when={!models.loadFailed() && !models.reading()}>
-          <Show when={models.locations().length === 0 && props.onAddModelFolder} fallback={
-            <ProductEmptyState title={message(query() === '' && type() === '' ? 'library.models.empty' : 'library.models.noMatch')} />
-          }>{(add) => <ProductEmptyState title={message('library.models.empty')}
-            action={<ProductButton density="panel" icon={Folder} onClick={() => add()()}>{message('library.models.addFolder')}</ProductButton>} />}</Show>
-        </Show>}>
-          <ProductModelList label={message('assets.kind.models')} models={rows()} icon={ASSET_FAMILY_ICONS.model} factsLine
-            menu={menu} {...(props.onDownload ? { onDownload: download } : {})} />
-        </Show>
-      </Show>
-    </div>
+    <Show when={rows().length > 0 ? failure() : undefined} keyed>{(err) => <ProductPanelMessage tone="error" message={err.message}
+      action={err.retryable ? <ProductButton density="panel" icon={RotateCcw} onClick={() => { void models.load() }}>{message('common.tryAgain')}</ProductButton> : undefined} />}</Show>
     <ProductScrollbar />
     <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
   </div>
