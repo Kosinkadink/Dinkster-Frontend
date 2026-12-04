@@ -4250,7 +4250,10 @@ export class InteractionController {
     if (g.moved && pin !== undefined && dropEnd === undefined && !boundaryLegal) {
       const from = g.seeking === 'in' ? g.anchorType : hit.kind === 'pin' || hit.kind === 'widgetTap' || hit.kind === 'boundary-pin' ? hit.type : g.anchorType
       const to = g.seeking === 'out' ? g.anchorType : hit.kind === 'pin' || hit.kind === 'widgetTap' || hit.kind === 'boundary-pin' ? hit.type : g.anchorType
-      const acceptsList = hit.kind === 'pin' && hit.direction === 'in' && hit.pin.acceptsList === true
+      const fixedInput = g.intoPort === undefined ? undefined : scene.nodes
+        .find((node) => node.id === g.intoPort!.node)?.layout.pins
+        .find((pin) => pin.direction === 'in' && pin.portId === g.intoPort!.port)
+      const acceptsList = (g.seeking === 'in' && hit.kind === 'pin' ? hit.pin : fixedInput)?.acceptsList === true
       const input = admittedInputType(to, acceptsList, cardinalityOf(from))
       this.host.onLinkDropRefused?.(linkTypesCompatible(scene, from, input) ? 'wire.refused' : 'wire.typeRefused', pin, { from, to: input })
       return
