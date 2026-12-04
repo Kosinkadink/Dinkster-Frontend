@@ -1914,7 +1914,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-region-tag { display: inline-block; max-width: 100%; box-sizing: border-box; padding: var(--dinkster-space-2) var(--dinkster-space-4); border-radius: var(--dinkster-radius-small); background: currentColor; font-family: var(--dinkster-font-family); font-size: var(--dinkster-type-body-size); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dinkster-region-tag span { color: var(--dinkster-surface-canvas); }
 .dinkster-region-draft { fill: var(--dinkster-accent-border); fill-opacity: 0.08; stroke: var(--dinkster-accent-border); stroke-width: 1.5; }
-.dinkster-regions-empty { fill: var(--dinkster-text-muted); text-anchor: middle; font-family: var(--dinkster-font-family); font-size: var(--dinkster-type-body-size); pointer-events: none; }
+.dinkster-regions-empty { fill: var(--dinkster-text-secondary); stroke: var(--dinkster-media-backdrop); stroke-width: var(--dinkster-space-4); paint-order: stroke; text-anchor: middle; font-family: var(--dinkster-font-family); font-size: var(--dinkster-type-body-size); pointer-events: none; }
 .dinkster-regions .dinkster-crop-overlay { pointer-events: none; }
 .dinkster-regions .dinkster-crop-box, .dinkster-regions .dinkster-crop-handle { pointer-events: auto; }
 .dinkster-region-colors-label { flex: 1; padding-left: var(--dinkster-space-8); color: var(--dinkster-text-secondary); }
