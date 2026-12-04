@@ -1855,6 +1855,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-closed-row-open { display: flex; flex: 1; align-items: center; min-width: 0; height: 100%; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .dinkster-canvas-closed-row[data-steppers='true'] .dinkster-canvas-field-label { padding-left: 0; }
 .dinkster-canvas-closed-row-value { flex: 0 1 auto; min-width: 0; margin-left: auto; padding: 0 calc(var(--dinkster-space-4) / 2); overflow: hidden; color: var(--dinkster-text-primary); white-space: nowrap; text-overflow: ellipsis; }
+.dinkster-canvas-closed-row[data-steppers='false'] > .dinkster-canvas-closed-row-value:last-child { padding-right: var(--dinkster-space-8); }
 .dinkster-canvas-closed-row-chevron { display: grid; flex: none; place-items: center; width: var(--dinkster-space-24); height: 100%; color: var(--dinkster-text-secondary); }
 .dinkster-canvas-closed-row-chevron .dinkster-canvas-field-step-glyph { stroke-width: 1.5; }
 /* The outer row carries the accent. Controls inside it use their own ordinary border, brighter only for the keyboard. */
@@ -1908,11 +1909,13 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-crop-overlay[data-disabled='true'] { pointer-events: none; }
 .dinkster-regions { position: absolute; inset: 0; }
 .dinkster-regions-boxes { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; user-select: none; outline: none; cursor: crosshair; }
+.dinkster-regions-boxes[tabindex]:focus { outline: none; }
+:root:not([data-control-focus='pointer']) .dinkster-regions-boxes[tabindex]:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: calc(-1 * var(--dinkster-focus-ring-width)); }
 .dinkster-region rect { fill-opacity: 0.08; stroke-width: 1.5; }
 .dinkster-region[data-selected='true'] rect { fill: var(--dinkster-accent-border); stroke: var(--dinkster-accent-border); }
 .dinkster-region[data-selected='true'] { color: var(--dinkster-accent-border); }
 .dinkster-region-tag { display: inline-block; max-width: 100%; box-sizing: border-box; padding: var(--dinkster-space-2) var(--dinkster-space-4); border-radius: var(--dinkster-radius-small); background: currentColor; font-family: var(--dinkster-font-family); font-size: var(--dinkster-type-body-size); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.dinkster-region-tag span { color: var(--dinkster-surface-canvas); }
+.dinkster-region-tag span { display: block; overflow: hidden; text-overflow: ellipsis; color: var(--dinkster-surface-canvas); }
 .dinkster-region-draft { fill: var(--dinkster-accent-border); fill-opacity: 0.08; stroke: var(--dinkster-accent-border); stroke-width: 1.5; }
 .dinkster-regions-empty { fill: var(--dinkster-text-secondary); stroke: var(--dinkster-media-backdrop); stroke-width: var(--dinkster-space-4); paint-order: stroke; text-anchor: middle; font-family: var(--dinkster-font-family); font-size: var(--dinkster-type-body-size); pointer-events: none; }
 .dinkster-regions .dinkster-crop-overlay { pointer-events: none; }
