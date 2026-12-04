@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
 
-import { asNodeId, asPortId, boundaryItems, registerCatalog, setLocale, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
+import { buildScene, defaultTokens } from '@dinkster/canvas'
+import { asGraphDefId, asNodeId, asPortId, boundaryItems, documentResolver, registerCatalog, setLocale, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import { render } from 'solid-js/web'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppState, pushGraph, truncateGraphStack } from '../src/app-state.js'
 import { BoundaryPanel } from '../src/BoundaryPanel.js'
+import { canvasMeasures } from '../src/canvas-measures.js'
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 
 const apps: AppState[] = []
@@ -122,6 +124,55 @@ const delayDispatch = (app: AppState) => {
 }
 
 describe('BoundaryPanel rows and settings', () => {
+  it.each(['direct', 'background'] as const)('keeps open shared frame contents fixed through %s wall-label edits and Undo', async (mode) => {
+    const source = blendDocument()
+    const workflow = { ...source, graphs: { ...source.graphs, sub: { ...source.graphs.sub!,
+      nodes: { ...source.graphs.sub!.nodes, nest: { id: asNodeId('nest'), type: '#inner', values: {} } }, boundary: {
+      body: [{ kind: 'output' as const, id: asPortId('out'), displayName: 'value',
+        binds: { kind: 'port' as const, node: asNodeId('n1'), port: asPortId('out') } }],
+    } }, inner: { ...source.graphs.sub!, id: asGraphDefId('inner'), boundary: { body: [] } } }, view: { ...source.view, graphs: { ...source.view.graphs,
+      g0: { nodes: Object.fromEntries(Object.entries(source.view.graphs.g0!.nodes).map(([id, view]) =>
+        [id, { ...view, frame: { open: true, width: 600, height: 800 } }])) },
+      sub: { nodes: { ...source.view.graphs.sub!.nodes,
+        nest: { position: { x: 30, y: 500 }, frame: { open: true, width: 420, height: 500 } } } },
+      inner: source.view.graphs.sub!,
+    } } }
+    const { app, tab, unmount } = await mountPanel({ document: workflow })
+    const dispatch = mode === 'direct' ? app.dispatchTo.bind(app) : app.dispatchEditInBackground.bind(app)
+    const scene = () => buildScene({ document: tab.store.doc, graphId: 'g0',
+      resolve: app.registryForTab(tab)!.resolve, tokens: defaultTokens,
+      ...canvasMeasures(() => app.widgetRegistryForTab(tab)) })
+    const positions = () => scene().nodes.filter((node) => node.source !== undefined)
+      .map((node) => ({ id: node.id, x: node.x, y: node.y }))
+    const before = tab.store.doc
+    const original = positions()
+    expect(original).toHaveLength(10)
+    expect((await dispatch(tab, { command: 'boundary.addItem', params: {
+      graphId: 'sub', side: 'outputs', node: 'n2', port: 'out', itemId: 'second', displayName: 'value 2',
+    } })).ok).toBe(true)
+    expect(positions()).toEqual(original)
+    const added = tab.store.doc
+    expect((await dispatch(tab, { command: 'boundary.renameItem', params: {
+      graphId: 'sub', side: 'outputs', itemId: 'second', displayName: 'a much longer wall label',
+    } })).ok).toBe(true)
+    expect(positions()).toEqual(original)
+    const renamed = tab.store.doc
+    const widths = scene().nodes.filter((node) => node.frame !== undefined).map((node) => node.layout.width)
+    const removed = await dispatch(tab, { command: 'boundary.unbind', params: {
+      graphId: 'sub', side: 'outputs', itemId: 'second', node: 'n2', port: 'out',
+    } })
+    expect(removed.ok, JSON.stringify(removed.diagnostics)).toBe(true)
+    expect(positions()).toEqual(original)
+    expect(scene().nodes.filter((node) => node.frame !== undefined).map((node) => node.layout.width)).toEqual(widths)
+    for (const expected of [renamed, added, before]) {
+      expect(tab.store.undo()).toBe(true)
+      expect(tab.store.doc.graphs.sub!.boundary).toEqual(expected.graphs.sub!.boundary)
+      expect(tab.store.doc.view).toEqual(expected.view)
+      expect(positions()).toEqual(original)
+    }
+    unmount()
+  })
+
   it('opens an existing broken row with its explanation and keeps valid rows editable', async () => {
     const source = blendDocument()
     const sub = source.graphs.sub!
@@ -504,6 +555,39 @@ describe('BoundaryPanel rows and settings', () => {
     unmount()
   })
 
+  it('removes disconnected pins from the entered view without moving either open frame body, with one Undo', async () => {
+    const original = blendDocument()
+    const source: WorkflowDocument = { ...original, graphs: { ...original.graphs, sub: { ...original.graphs.sub!,
+      keepUnusedPins: true,
+      boundary: { body: [...original.graphs.sub!.boundary!.body, {
+        kind: 'output', id: 'unused', displayName: 'a much longer unused result',
+        binds: { kind: 'unbound', type: { kind: 'concrete', name: 'IMAGE' } },
+      }] },
+    } }, view: { ...original.view, graphs: { ...original.view.graphs, g0: { nodes: {
+      occ: { position: { x: 100, y: 80 }, frame: { open: true } },
+      occ2: { position: { x: 800, y: 120 }, frame: { open: true } },
+    } } } } }
+    const { app, tab, root, unmount } = await mountPanel({ document: source })
+    const positions = () => buildScene({ document: tab.store.doc, graphId: 'g0',
+      resolve: documentResolver(tab.store.doc, app.registryForTab(tab)!.resolve), tokens: defaultTokens,
+      ...canvasMeasures(() => app.widgetRegistryForTab(tab)),
+    }).nodes.map((node) => ({ id: node.id, x: node.x, y: node.y }))
+    const before = tab.store.doc
+    const painted = positions()
+    app.boundaryRemoval.set({ tabId: tab.id, graphId: 'sub' })
+    const confirmation = root.querySelector('[data-testid="boundary-remove-disconnected-confirm"]')!
+    expect(confirmation).not.toBeNull()
+    ;[...confirmation.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Remove')!.click()
+    await idle(root)
+    expect(itemOf(app, 'unused')).toBeUndefined()
+    expect(positions()).toEqual(painted)
+    expect(tab.store.doc.graphs.sub!.nodes).toEqual(before.graphs.sub!.nodes)
+    expect(tab.store.undo()).toBe(true)
+    expect(tab.store.doc).toEqual(before)
+    expect(positions()).toEqual(painted)
+    unmount()
+  })
+
   it('removes a complete row after confirmation and restores its fan-out with one Undo', async () => {
     const { app, tab, root, unmount } = await mountPanel()
     const before = tab.store.doc
@@ -512,7 +596,7 @@ describe('BoundaryPanel rows and settings', () => {
     root.querySelector<HTMLButtonElement>('[data-testid="boundary-remove"]')!.click()
     expect(tab.store.doc).toEqual(before)
     expect(root.querySelector('[data-testid="boundary-remove-confirm"] h2')?.textContent).toBe('Remove "image" from Soften?')
-    expect(root.querySelector('[data-testid="boundary-remove-confirm"]')?.textContent).toContain('The row is removed in 2 places; the nodes inside stay unchanged.')
+    expect(root.querySelector('[data-testid="boundary-remove-confirm"]')?.textContent).toContain('The row is removed in 2 places, with any wires plugged into it outside; the nodes inside stay unchanged.')
     const buttons = [...root.querySelectorAll<HTMLButtonElement>('[data-testid="boundary-remove-confirm"] button')]
     await Promise.resolve()
     expect(document.activeElement).toBe(buttons.find((button) => button.textContent === 'Cancel'))

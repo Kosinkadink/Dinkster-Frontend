@@ -79,7 +79,7 @@ import { ImportAssetResolutionDialog } from './ImportAssetResolutionDialog.js'
 import { ModalSurface } from './ModalSurface.js'
 import { attachDomTooltips, resolveCanvasTooltip, TooltipController, type DomTooltipTarget } from './tooltips.js'
 import { activateProblem, ProblemsPanel, type ProblemFixActions } from './ProblemsPanel.js'
-import { problemFixIcon, problemFixIsImmediate, problemFixLabel, problemFixLabels } from './problem-fixes.js'
+import { problemFixIcon, problemFixIsImmediate, problemFixLabel, problemFixLabels, problemFixMessage } from './problem-fixes.js'
 import { useSelectionContext } from './selection-context.js'
 import { RegionIterationInspector } from './RegionIterationInspector.js'
 import { regionIterationInventory } from './region-iteration.js'
@@ -1480,6 +1480,7 @@ export function App(props: {
     }
     return <RunRow entry={p.exec} name={runName(p.exec)} workflow={runName(p.exec)}
       statusInNote all={p.all} testId="execution-row" nodeTitle={runtimeNodeTitle}
+      unconfirmed={app.store.isUnconfirmed(p.exec.ref)}
       cancelling={cancelling().has(executionKey(p.exec.ref))}
       onCancel={() => { void app.cancelExecution(p.exec.ref) }}
       onOpen={() => { void app.openExecutionView(p.exec.ref) }}
@@ -2030,6 +2031,8 @@ export function App(props: {
         label: problemFixLabel(fix, message),
         icon: problemFixIcon(fix),
         labels: problemFixLabels(fix, message),
+        message: problemFixMessage(fix),
+        intent: fix.offered.kind === 'import-join' && fix.state === 'offered' ? 'remove' : undefined,
         disabled: fix.state === 'storing',
         run: () => {
           if (fix.state === 'stale') app.problemFixes.recheck(tab, fix.key)

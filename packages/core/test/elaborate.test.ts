@@ -1788,6 +1788,39 @@ describe('formula properties', () => {
     expect(rules('1 // 0 > 5')({ w: 3 })).toEqual([])
   })
 
+  it('names differing group sizes in stored order only when every active member is known', () => {
+    const { schema, diagnostics } = parseDinksterSchema('Batch', {
+      body: [{ kind: 'choice', id: 'media', required: true, default: 'pictures', options: [
+        { key: 'pictures', rows: [{ kind: 'group', id: 'items',
+          value: { kind: 'input', id: 'item', required: true, type: { kind: 'concrete', types: ['IMAGE'] } },
+          keys: { numbered: { prefix: 'item', start: 0 } }, grows: 'link', minMembers: 1, optionalAfterMinimum: true }] },
+        { key: 'none', rows: [] },
+      ] }],
+      validate: [{ check: { formula: 'all([s == sizes(media.items)[0] for s in sizes(media.items)])' },
+        message: { formula: 'kind(media.items) + ": " + sizes(media.items)[0] + " and " + [s for s in sizes(media.items) if s != sizes(media.items)[0]][0]' } }],
+    } as never)
+    expect(diagnostics).toEqual([])
+    const messages = (facts: Record<string, { kind: 'image' | 'mask'; sizes: string[] }>, selected = 'pictures', lastLinked = true) =>
+      elaborateInterface(schema!, { values: {}, dynamic: { media: { selected },
+        'media.items': { members: ['item4', 'item1', 'item2'] } } } as never,
+      connectedInputs('media.items.item4', 'media.items.item1', ...(lastLinked ? ['media.items.item2'] : [])), {
+        inputFacts: (path) => facts[path],
+      }).diagnostics.filter((item) => item.code === 'node.rule.failed').map((item) => item.message)
+    const facts = {
+      'media.items.item4': { kind: 'image' as const, sizes: ['312 x 404'] },
+      'media.items.item1': { kind: 'image' as const, sizes: ['312 x 404', '512 x 512'] },
+      'media.items.item2': { kind: 'image' as const, sizes: ['768 x 512'] },
+    }
+    expect(messages(facts)).toEqual(['image: 312 x 404 and 512 x 512'])
+    expect(messages({ ...facts, 'media.items.item1': { kind: 'image', sizes: ['312 x 404'] },
+      'media.items.item2': { kind: 'image', sizes: ['312 x 404'] } })).toEqual([])
+    expect(messages({ 'media.items.item4': facts['media.items.item4'] })).toEqual([])
+    expect(messages({ ...facts, 'media.items.item2': { kind: 'mask', sizes: ['768 x 512'] } })).toEqual([])
+    expect(messages({ 'media.items.item4': facts['media.items.item4'], 'media.items.item1': facts['media.items.item1'] },
+      'pictures', false)).toEqual(['image: 312 x 404 and 512 x 512'])
+    expect(messages(facts, 'none')).toEqual([])
+  })
+
   it('names the actual failed values in rule messages, falling back without hiding the problem', () => {
     const messages = (width: number, height: number, linked = false) => {
       const { schema, diagnostics } = parseDinksterSchema('Sizes', {

@@ -23,6 +23,9 @@
 
 import { createTransactionBuilder, type CommandInvocation } from '../commands/contract.js'
 import { REPLACE_COMMANDS } from '../commands/replace-commands.js'
+import type { OutputJoinPlan } from '../commands/join-commands.js'
+import { planReplacementJoins } from './join-plan.js'
+import { parseDinksterSchema } from '../schema/dinkster-wire.js'
 import type { Diagnostic } from '../diagnostics.js'
 import { canonicalJson, fnv1a64 } from '../compile/hash.js'
 import type { BoundaryBinding, DynamicPortState, GraphDef, Json, JsonObject, NodeData, WorkflowDocument } from '../format/document.js'
@@ -66,6 +69,7 @@ import {
 } from './model.js'
 import type { ReplacementScanItem } from './scan.js'
 import { boundaryItems } from '../format/document.js'
+import type { SchemaResolver } from '../schema/derive-boundary.js'
 
 // ---------------------------------------------------------------------------
 // Plan shape (command params for node.replace - plain Json by construction)
@@ -90,6 +94,8 @@ export const replacementSourceStateHash = (graph: GraphDef, node: NodeData): str
 export interface NodeReplacePlan {
   readonly graphId: string
   readonly nodeId: string
+  /** Joined outputs are redirected before replacing the source, in this transaction. */
+  readonly outputJoins?: OutputJoinPlan
   /** Expected CURRENT type - the staleness guard at apply time. */
   readonly from: string
   readonly to: string
@@ -221,10 +227,10 @@ export interface ReplacementPlanResult {
   readonly diagnostics: readonly Diagnostic[]
 }
 
-export type ReplacementSchemaResolver = (
+export type ReplacementSchemaResolver = ((
   type: string,
   role: 'source' | 'target',
-) => NodeSchema | undefined
+) => NodeSchema | undefined) & Pick<SchemaResolver, 'typeAcceptance' | 'typeDisplayNames'>
 
 // ---------------------------------------------------------------------------
 // Predicate evaluation (document state only)
@@ -273,7 +279,7 @@ const memberOutputAddress = (key: string): { family: string; suffix: string } =>
   return { family, suffix }
 }
 
-const sourceStateOf = (def: GraphDef, node: NodeData): SourceState => {
+export const sourceStateOf = (def: GraphDef, node: NodeData): SourceState => {
   const boundaryInputs = new Set((boundaryItems(def.boundary, 'inputs') ?? [])
     .flatMap((item) => [item.binds, ...(item.alsoBinds ?? [])])
     .flatMap((binding) => binding.kind === 'port' && binding.node === node.id ? [binding.port] : []))
@@ -603,8 +609,9 @@ export function planReplacement(
   nodeId: string,
   rule: ReplacementRule,
   resolve: ReplacementSchemaResolver,
+  schemas: Iterable<NodeSchema> = [],
 ): ReplacementPlanResult {
-  return planReplacementForCase(document, graphId, nodeId, ordinaryUnlessSameType(rule), resolve)
+  return planReplacementForCase(document, graphId, nodeId, ordinaryUnlessSameType(rule), resolve, undefined, [...schemas])
 }
 
 /**
@@ -625,6 +632,7 @@ function planReplacementForCase(
   rule: ReplacementRule,
   resolve: ReplacementSchemaResolver,
   selectedCaseIndex?: number,
+  schemas: readonly NodeSchema[] = [],
 ): ReplacementPlanResult {
   const def = document.graphs[graphId]
   const node = def?.nodes[nodeId]
@@ -800,6 +808,32 @@ function planReplacementForCase(
     return {
       diagnostics: [diag('error', 'replace.target.unknown', `replace: target type '${matched.to}' has no schema on this backend`)],
     }
+
+  if (matched.joins !== undefined && matched.joins.length > 0) {
+    const historical = rule.sourceBody === undefined ? undefined : parseDinksterSchema(rule.from, { body: rule.sourceBody }).schema
+    const source = historical ?? sourceSchema
+    if (source === undefined) return { diagnostics: [diag('error', 'replace.join.source', 'The original node definition is needed before its wires can be joined.')] }
+    const available = [...schemas, source, target, ...Object.values(document.graphs).flatMap((graph) =>
+      Object.values(graph.nodes).flatMap((node) => {
+        const schema = resolve(node.type, 'target')
+        return schema === undefined ? [] : [schema]
+      }))]
+    const retained = new Set(Object.values(matched.outputs ?? {}))
+    const sourceOutputs = elabOutputsOf(elaborateInterface(source, node, buildGraphConnectivity(def)(node.id)))
+    for (const mapping of Object.values(matched.outputFamilies ?? {})) {
+      if (mapping.kind === 'members') for (const member of mapping.members) retained.add(member.output)
+      else for (const output of sourceOutputs) if (output.address.port.startsWith(`${mapping.sourceFamily}.`)) retained.add(output.address.port)
+    }
+    const joined = planReplacementJoins(document, graphId, nodeId, source, matched.joins, available,
+      Object.assign((type: string) => resolve(type, 'target'), resolve), retained)
+    if (joined.plan === undefined || joined.document === undefined) return { diagnostics: joined.diagnostics }
+    const { joins: _joins, ...replacementCase } = matched
+    const next = planReplacementForCase(joined.document, graphId, nodeId,
+      { ...rule, cases: rule.cases.map((branch, index) => index === caseIndex ? replacementCase : branch) },
+      resolve, caseIndex, schemas)
+    return { ...next, diagnostics: [...joined.diagnostics, ...next.diagnostics],
+      ...(next.plan === undefined ? {} : { plan: { ...next.plan, outputJoins: joined.plan } }) }
+  }
 
   const errors: Diagnostic[] = []
   const warnings: Diagnostic[] = []
@@ -1272,7 +1306,13 @@ function planReplacementForCase(
     let out: Json = raw
     if (mapping.kind === 'value' && mapping.transform) {
       const t = mapping.transform
-      if (t.kind === 'enumRename') {
+      if (t.kind === 'prefix') {
+        if (typeof raw !== 'string') {
+          errors.push(diag('error', 'replace.transform.prefix', `replace: '${mapping.input}' is not text; cannot prefix`))
+          return
+        }
+        out = t.text + raw
+      } else if (t.kind === 'enumRename') {
         if (typeof raw !== 'string' || t.map[raw] === undefined) {
           errors.push(
             diag('error', 'replace.transform.enum', `replace: value '${String(raw)}' of '${mapping.input}' has no rename mapping`),
@@ -2238,18 +2278,20 @@ export function replacementInvocation(
   items: readonly ReplacementScanItem[],
   document: WorkflowDocument,
   resolve: ReplacementSchemaResolver,
+  schemas: Iterable<NodeSchema> = [],
 ): CommandInvocation | undefined {
+  const available = [...schemas]
   const nodeReplaceCommand = REPLACE_COMMANDS.find((command) => command.id === 'node.replace')!
   // Each scanned chain must still apply independently to the supplied source.
   // Recomposition must not turn stale reviewed evidence into fresh authority.
   for (const item of items) {
     let reviewed = document
     for (const hop of item.hops) {
-      const selected = planReplacement(reviewed, item.graphId, item.nodeId, hop.rule, resolve)
+      const selected = planReplacement(reviewed, item.graphId, item.nodeId, hop.rule, resolve, available)
       if (selected.plan === undefined || canonicalJson(selected.plan as unknown as Json) !== canonicalJson(hop.plan as unknown as Json)) return undefined
       const tx = createTransactionBuilder(reviewed)
       const diagnostics = nodeReplaceCommand.run(reviewed, { plan: hop.plan } as unknown as Json, tx, {
-        kind: 'initial', schemaResolverFor: () => (type) => resolve(type, 'target'),
+        kind: 'initial', schemaResolverFor: () => Object.assign((type: string) => resolve(type, 'target'), resolve),
       })
       if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return undefined
       reviewed = tx.result().doc
@@ -2260,7 +2302,7 @@ export function replacementInvocation(
   for (const item of items) {
     for (const hop of item.hops) {
       if (scratch.graphs[item.graphId]?.nodes[item.nodeId]?.type !== hop.plan.from) return undefined
-      const planned = planReplacementForCase(scratch, item.graphId, item.nodeId, ordinaryUnlessSameType(hop.rule), resolve, hop.plan.caseIndex)
+      const planned = planReplacementForCase(scratch, item.graphId, item.nodeId, ordinaryUnlessSameType(hop.rule), resolve, hop.plan.caseIndex, available)
       if (planned.plan === undefined) return undefined
       // Archive the originally reviewed source, but guard against the exact
       // intermediate state that this hop will see inside the atomic batch.
@@ -2270,7 +2312,7 @@ export function replacementInvocation(
       const params = { plan } as unknown as Json
       const tx = createTransactionBuilder(scratch)
       const diagnostics = nodeReplaceCommand.run(scratch, params, tx, {
-        kind: 'initial', schemaResolverFor: () => (type) => resolve(type, 'target'),
+        kind: 'initial', schemaResolverFor: () => Object.assign((type: string) => resolve(type, 'target'), resolve),
       })
       if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return undefined
       scratch = tx.result().doc

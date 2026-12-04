@@ -1265,6 +1265,27 @@ describe('small flow nodes', () => {
     graphFeatures: ['regions', 'typedLiteral'],
   })
 
+  it('stamps an empty Or else fallback from its linked list type, not the literal contents', () => {
+    const source = dynSchemaOf('ListSource', [{ ...dynOutput('items'), type: { kind: 'list', element: INT } }])
+    for (const linked of [true, false]) {
+      const document = dynDoc({
+        nodes: {
+          source: { type: source.type },
+          flow: { type: 'dinkster.utilities.or_else', values: { 'values.2': [] }, dynamic: { values: { members: ['1', '2'] } } },
+        },
+        links: linked ? [[['source', 'items'], ['flow', 'values.1']]] : [],
+      })
+      const result = compile({
+        ...compileInput(document, { kind: 'partial', targets: [{ instancePath: [], node: asNodeId('flow') }] }),
+        resolve: (type) => type === source.type ? source : resolve(type),
+        graphFeatures: ['regions', 'typedLiteral'],
+      })
+      expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(linked)
+      if (result.ok) expect(result.artifact.prompt.flow!.inputs['values.2']).toEqual({ $typed: { type: 'list<INT>', value: [] } })
+      else expect(result.diagnostics.map((item) => item.code)).toContain('dinksterGraph.literalOnNonConcrete')
+    }
+  })
+
   it('submits Unpack output members from the stored count without inventing document state', () => {
     for (const count of [0, 3, 512]) {
       const document = dynDoc({ nodes: { unpack: { type: 'dinkster.utilities.unpack', values: { count } } } })
@@ -2377,6 +2398,19 @@ describe('dynamic interfaces', () => {
 
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.diagnostics.some((diagnostic) => diagnostic.code === 'compile.port.unknownOutput')).toBe(true)
+  })
+
+  it('keeps declared UI-only state out of the run without warning about it', () => {
+    const schema = dynSchemaOf('UIState', [
+      { kind: 'state', id: 'follow_run', type: { kind: 'concrete', name: 'STRING' }, default: '', partOfRun: false },
+      { kind: 'state', id: 'boxes', type: { kind: 'concrete', name: 'STRING' }, default: '', partOfRun: true },
+    ])
+    const doc = dynDoc({ nodes: { editor: { type: 'UIState', values: { follow_run: 'run-7', boxes: 'drawn', removed: 3 } } } })
+    const result = compile({ ...compileInput(doc), resolve: () => schema })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.artifact.prompt['editor']?.inputs).toEqual({ boxes: 'drawn' })
+    expect(result.artifact.diagnostics.filter((item) => item.code === 'compile.value.unknownInput').map((item) => item.data?.['input'])).toEqual(['removed'])
   })
 
   it('scopes staged value diagnostics to the partial closure', () => {

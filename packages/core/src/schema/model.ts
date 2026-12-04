@@ -12,6 +12,7 @@
  */
 
 import type { ReplacementRule } from '../replace/model.js'
+import type { ImportRule } from '../replace/import-model.js'
 import type { GraphDef, Json, NodeData } from '../format/document.js'
 import { t } from '../i18n/index.js'
 
@@ -917,6 +918,7 @@ export interface GroupSpec {
 export interface OptionSpec {
   readonly key: string
   readonly label?: string
+  readonly info?: string
   readonly rows: readonly OptionRow[]
 }
 
@@ -1354,6 +1356,8 @@ export interface NodeSchema {
   readonly deprecation?: DeprecationInfo
   /** Rules shipped by the successor; source node schemas need not be served. */
   readonly replacements?: readonly ReplacementRule[]
+  /** Foreign workflow rewrites, excluded from native document migrations. */
+  readonly importRules?: readonly ImportRule[]
   /** Explicit search demotion; omitted = normal. See searchVisibilityOf. */
   readonly searchVisibility?: SearchVisibility
   readonly experimental?: boolean
