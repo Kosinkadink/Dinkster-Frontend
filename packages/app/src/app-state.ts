@@ -48,9 +48,6 @@ import {
   ownJson,
   predictAllocatedId,
   initializeBoundaryViews,
-  type BoundaryPositionResolver,
-  type NodeHeightResolver,
-  type GroupGeometryResolver,
   coreMenuContributions,
   createMenuRegistry,
   createReplacementRegistry,
@@ -3153,9 +3150,9 @@ export class AppState {
   readonly boundaryFocus: Signal<{ readonly tabId: string; readonly graphId: string; readonly item: string } | undefined> =
     createSignal<{ readonly tabId: string; readonly graphId: string; readonly item: string } | undefined>(undefined)
 
-  /** A wall-pin removal awaiting the Boundary panel's existing confirmation. */
-  readonly boundaryRemoval: Signal<{ readonly tabId: string; readonly graphId: string; readonly item: string } | undefined> =
-    createSignal<{ readonly tabId: string; readonly graphId: string; readonly item: string } | undefined>(undefined)
+  /** A removal awaiting the Boundary panel; no item means all disconnected pins. */
+  readonly boundaryRemoval: Signal<{ readonly tabId: string; readonly graphId: string; readonly item?: string } | undefined> =
+    createSignal<{ readonly tabId: string; readonly graphId: string; readonly item?: string } | undefined>(undefined)
 
   /** Default backend's schema registry (single-backend code path). */
   readonly registry: Signal<SchemaRegistry | undefined>
@@ -7241,7 +7238,12 @@ export class AppState {
     return editorKind === APP_EDITOR_KIND && !this.appViewEnabled ? GRAPH_EDITOR_KIND : editorKind
   }
 
-  private geometryResolvers(resolve: SchemaResolver): { boundaryPositionsFor: BoundaryPositionResolver; nodeHeightFor: NodeHeightResolver; groupGeometryFor: GroupGeometryResolver } {
+  boundaryFrameCommands(tab: Tab, graphId: string): readonly CommandInvocation[] {
+    const resolve = this.registryForTab(tab)?.resolve ?? this.keptRegistryForTab(tab)?.resolve ?? (() => undefined)
+    return this.geometryResolvers(resolve).boundaryFrameCommands(tab.store.doc, graphId)
+  }
+
+  private geometryResolvers(resolve: SchemaResolver): ReturnType<typeof commandGeometry> {
     const input = (document: WorkflowDocument, graphId: string): Parameters<typeof buildScene>[0] => {
       const tab = this.tabs.get().find((candidate) => !isReadOnlyTab(candidate) && candidate.store.doc.lineage === document.lineage)
       const measurements = canvasMeasures(() => this.widgetRegistryForTab(tab), () =>
@@ -10812,9 +10814,13 @@ export class AppState {
       const input = this.compileInputForTab(tab, recorded.scope)
       // Compare upstream recipes without asking these same incoming facts recursively.
       const compiled = input && compile({ ...input, inputFacts: () => undefined })
-      // Legacy prompt recipes omit native region bodies, so their held facts
-      // require an unchanged semantic document as well as equal prompt recipes.
-      const result = compiled?.ok && recorded.dinksterGraph && compiled.artifact.semanticHash !== recorded.semanticHash
+      // Prompt recipes omit native region bodies and seed bindings. Compare
+      // those too, without invalidating sources when downstream controls change.
+      const regions = (graph: DinksterGraphWire | undefined): string => canonicalJson({
+        nodes: Object.fromEntries(Object.entries(graph?.nodes ?? {}).filter(([, entry]) => isDinksterRegionEntry(entry))),
+        seedFields: graph?.seedFields ?? {},
+      })
+      const result = compiled?.ok && regions(compiled.artifact.dinksterGraph) !== regions(recorded.dinksterGraph)
         ? undefined : compiled
       this.videoFactCompiles.set(tab, { document: tab.store.doc, registry, connection: backend.id, generation, extensions, recorded, result })
       return result

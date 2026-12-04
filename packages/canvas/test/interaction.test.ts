@@ -1981,6 +1981,18 @@ describe('canvas hover targets', () => {
     )
   })
 
+  it('refreshes source hover at wire release without another pointer move', () => {
+    const harness = interactionHarness(sceneWithPins())
+    harness.fire('pointermove', 110, 30)
+    harness.fire('pointerdown', 110, 30)
+    harness.fire('pointermove', 200, 30, { buttons: 1 })
+    expect((harness.overlays.at(-1) as any).dropTargets).toContain('n2:input:in')
+    harness.fire('pointerup', 200, 30)
+    expect(harness.overlays.at(-1)).toMatchObject({ hoveredNode: 'n2' })
+    harness.fire('pointermove', 50, 35)
+    expect(harness.overlays.at(-1)).toMatchObject({ hoveredNode: 'n1' })
+  })
+
   it('toolbox separator and padding suppress graph hover targets underneath', () => {
     const hover = vi.fn()
     const nodeHover = vi.fn()

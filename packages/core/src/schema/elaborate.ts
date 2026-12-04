@@ -1434,13 +1434,13 @@ function elaboratePass(
    * the members the node stores, with each Use's override, as the engine
    * gives a formula reading a field with nothing stored.
    */
-  const defaultsUnder = (list: readonly OptionRow[], prefix: string, found: Map<string, unknown>, shared?: ReadonlyMap<string, BodyRow>): void => {
+  const defaultsUnder = (list: readonly OptionRow[], prefix: string, found: Map<string, unknown>, groups: Map<string, GroupSpec>, shared?: ReadonlyMap<string, BodyRow>): void => {
     for (const row of list) {
       if (row.kind === 'use') {
         const target = shared?.get(row.id)
-        if (target !== undefined) defaultsUnder([applyUse(target, row)], prefix, found)
+        if (target !== undefined) defaultsUnder([applyUse(target, row)], prefix, found, groups)
       } else if (row.kind === 'section' || row.kind === 'row') {
-        defaultsUnder(row.rows, prefix, found, shared)
+        defaultsUnder(row.rows, prefix, found, groups, shared)
       } else if (row.kind === 'input') {
         found.set(prefix + row.id, row.unavailable === undefined ? readWhenUnset(row) : undefined)
       } else if (row.kind === 'state') {
@@ -1450,18 +1450,19 @@ function elaboratePass(
         const key = chosen.has(path) ? chosen.get(path) : unsettledKey(path)
         const option = row.options.find((item) => item.key === key)
         if (option !== undefined) {
-          defaultsUnder(option.rows, `${path}.`, found,
+          defaultsUnder(option.rows, `${path}.`, found, groups,
             new Map(row.shared.filter((item) => item.kind !== 'row').map((item) => [(item as { id: string }).id, item])))
         }
       } else if (row.kind === 'typeChoice') {
         const path = prefix + row.id
         const variant = row.variants?.find((item) => item.key === stateOf(path)?.selected)
-        defaultsUnder([...row.rows, ...(variant?.rows ?? [])], `${path}.`, found)
+        defaultsUnder([...row.rows, ...(variant?.rows ?? [])], `${path}.`, found, groups)
       } else if (row.kind === 'group') {
         const path = prefix + row.id
+        groups.set(path, row)
         for (const key of membersFor(path)) {
           if (row.value !== undefined) found.set(`${path}.${key}`, row.value.kind === 'input' && row.value.unavailable === undefined ? readWhenUnset(row.value) : undefined)
-          else defaultsUnder(row.member ?? [], `${path}.${key}.`, found)
+          else defaultsUnder(row.member ?? [], `${path}.${key}.`, found, groups)
         }
       }
     }
@@ -1585,7 +1586,8 @@ function elaboratePass(
     const names = framesNamesOf(scope.formulaFrames.map((frame) => frame.rows), scopeNames)
     const { where, unknown, fixed } = namesAt(scope)
     const defaults = new Map<string, unknown>()
-    defaultsUnder(schema.body, '', defaults)
+    const groups = new Map<string, GroupSpec>()
+    defaultsUnder(schema.body, '', defaults, groups)
     for (const frame of scope.formulaFrames) {
       // A member the node shows but does not store reads its own rows' defaults.
       for (const row of scopeRowsOf(frame.rows)) {
@@ -1677,6 +1679,23 @@ function elaboratePass(
         const members = membersFor(path)
         sizes.set(name, members.length)
         keys.set(name, members)
+        for (const fact of ['sizes', 'kind'] as const) facts.setLazy(`${fact}(${name})`, () => {
+          const group = groups.get(path)
+          if (group?.value?.kind !== 'input') return undefined
+          const ordered: string[] = []
+          let mediaKind: string | undefined
+          for (const [index, key] of members.entries()) {
+            const memberPath = `${path}.${key}`
+            const optional = group.value.optional || (group.optionalAfterMinimum && index >= group.minMembers)
+            if (optional && !linked(memberPath) && (node.values[memberPath] ?? defaults.get(memberPath)) == null) continue
+            const held = options.inputFacts?.(memberPath)
+            if (held?.kind === undefined || held.sizes === undefined) return undefined
+            if (mediaKind !== undefined && mediaKind !== held.kind) return undefined
+            mediaKind = held.kind
+            ordered.push(...held.sizes)
+          }
+          return fact === 'sizes' ? ordered : mediaKind
+        })
       } else if (kind.endsWith('[]')) {
         const dot = path.lastIndexOf('.')
         const group = path.slice(0, dot)
