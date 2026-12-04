@@ -403,12 +403,14 @@ const fixtureSchema = (node: JsonObject): NodeSchema => {
 }
 
 describe('explicit imported list utilities', () => {
-  const listWorkflow = (second: 'PrimitiveInt' | 'PrimitiveString', index: number): JsonObject => ({
+  const listWorkflow = (second: 'PrimitiveInt' | 'PrimitiveString' | 'LoadImage', index: number): JsonObject => ({
     nodes: [
       { id: 1, type: 'PrimitiveInt', outputs: [{ name: 'INT' }], widgets_values: [7] },
       second === 'PrimitiveInt'
         ? { id: 2, type: 'PrimitiveInt', outputs: [{ name: 'INT' }], widgets_values: [9] }
-        : { id: 2, type: 'PrimitiveString', outputs: [{ name: 'STRING' }], widgets_values: ['label'] },
+        : second === 'PrimitiveString'
+          ? { id: 2, type: 'PrimitiveString', outputs: [{ name: 'STRING' }], widgets_values: ['label'] }
+          : { id: 2, type: 'LoadImage', outputs: [{ name: 'IMAGE' }], widgets_values: ['example.png'] },
       {
         id: 3,
         type: 'CreateList',
@@ -426,7 +428,7 @@ describe('explicit imported list utilities', () => {
     ],
     links: [
       [1, 1, 0, 3, 0, 'INT'],
-      [2, 2, 0, 3, 1, second === 'PrimitiveInt' ? 'INT' : 'STRING'],
+      [2, 2, 0, 3, 1, second === 'PrimitiveInt' ? 'INT' : second === 'PrimitiveString' ? 'STRING' : 'IMAGE'],
       [3, 3, 0, 4, 0, '*'],
       [4, 4, 0, 5, 0, '*'],
     ],
@@ -469,10 +471,9 @@ describe('explicit imported list utilities', () => {
     }
   })
 
-  it('marks a ComfyUI CreateList of mixed types as mismatched and types no joined list', () => {
-    // ComfyUI joins an INT and a STRING; Create List matches one type, so
-    // both wires into it mismatch and its list output gets no element type.
-    const imported = importLitegraph(listWorkflow('PrimitiveString', 0), listResolve)
+  it.each(['PrimitiveString', 'LoadImage'] as const)('refuses an imported CreateList joining INT and %s', (second) => {
+    const imported = importLitegraph(listWorkflow(second, 0), listResolve)
+    expect(imported.diagnostics.filter((item) => item.severity === 'error')).toEqual([])
     const graph = imported.document!.graphs.g0!
     expect(graph.nodes.n3!.type).toBe('CreateList')
     const solved = solveGraphTypes(graph, listResolve)
@@ -485,6 +486,22 @@ describe('explicit imported list utilities', () => {
       kind: 'list',
       element: { kind: 'variable', templateId: 'T' },
     })
+    const compiled = compile({
+      document: imported.document!,
+      revision: 1,
+      resolve: listResolve,
+      scope: { kind: 'full' },
+      connection: asConnectionId('list-import'),
+      schemaHash: 'list',
+      graphFeatures: ['regions', 'typedLiteral'],
+    })
+    expect(compiled.ok).toBe(false)
+    if (!compiled.ok) {
+      expect(compiled.diagnostics).toContainEqual(expect.objectContaining({
+        code: 'compile.typeVariableConflict',
+        anchor: expect.objectContaining({ occurrence: expect.objectContaining({ node: 'n3' }) }),
+      }))
+    }
   })
 
   it.each([
