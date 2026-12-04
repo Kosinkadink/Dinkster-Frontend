@@ -7,26 +7,30 @@
  * transition fires onReady exactly once so the
  * app can retry a 503-gated schema fetch.
  */
-import { describe, expect, it } from 'vitest'
-import type { SupervisorProbe, SupervisorStatus } from '@dinkster/client'
-import { POLL_MS, pollSupervisor } from '../src/supervisor-poll.js'
+import { describe, expect, it } from "vitest";
+import type { SupervisorProbe, SupervisorStatus } from "@dinkster/client";
+import { POLL_MS, pollSupervisor } from "../src/supervisor-poll.js";
 
 /** Let pending probe promises settle. */
-const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
+const flush = (): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, 0));
 
-const status = (state: SupervisorStatus['state'], extra?: Partial<SupervisorStatus>): SupervisorProbe => ({
-  kind: 'status',
+const status = (
+  state: SupervisorStatus["state"],
+  extra?: Partial<SupervisorStatus>,
+): SupervisorProbe => ({
+  kind: "status",
   status: { protocol: 1, state, ...extra },
-})
+});
 
 interface Harness {
-  readonly set: SupervisorStatus | undefined
-  readonly scheduled: { fn: () => void; ms: number }[]
-  readonly readyCalls: number
-  readonly probes: number
-  cancel: () => void
+  readonly set: SupervisorStatus | undefined;
+  readonly scheduled: { fn: () => void; ms: number }[];
+  readonly readyCalls: number;
+  readonly probes: number;
+  cancel: () => void;
   /** Run the next scheduled poll step and settle it. */
-  tick: () => Promise<void>
+  tick: () => Promise<void>;
 }
 
 const harness = (
@@ -40,171 +44,205 @@ const harness = (
     probes: 0,
     cancel: () => {},
     tick: async () => {
-      const next = state.scheduled.shift()
-      if (!next) throw new Error('nothing scheduled')
-      next.fn()
-      await flush()
+      const next = state.scheduled.shift();
+      if (!next) throw new Error("nothing scheduled");
+      next.fn();
+      await flush();
     },
-  }
+  };
   state.cancel = pollSupervisor({
     probe: async () => {
-      state.probes += 1
-      const probe = results.shift()
-      if (!probe) throw new Error('probe called past the scripted results')
-      return probe
+      state.probes += 1;
+      const probe = results.shift();
+      if (!probe) throw new Error("probe called past the scripted results");
+      return probe;
     },
     connected: opts?.connected ?? (() => false),
     get: () => state.set,
     set: (s) => {
-      state.set = s
+      state.set = s;
     },
     onReady: () => {
-      state.readyCalls += 1
+      state.readyCalls += 1;
     },
     schedule: (fn, ms) => {
-      state.scheduled.push({ fn, ms })
-      return state.scheduled.length
+      state.scheduled.push({ fn, ms });
+      return state.scheduled.length;
     },
     cancel: () => {},
-  })
-  return state
-}
+  });
+  return state;
+};
 
-describe('pollSupervisor', () => {
-  it('absent (standalone dinkster-serve): clears and stops for good', async () => {
-    const h = harness([{ kind: 'absent' }])
-    await flush()
-    expect(h.set).toBeUndefined()
-    expect(h.scheduled).toHaveLength(0)
-    expect(h.probes).toBe(1)
-  })
+describe("pollSupervisor", () => {
+  it("absent (standalone dinkster-serve): clears and stops for good", async () => {
+    const h = harness([{ kind: "absent" }]);
+    await flush();
+    expect(h.set).toBeUndefined();
+    expect(h.scheduled).toHaveLength(0);
+    expect(h.probes).toBe(1);
+  });
 
-  it('unreachable while disconnected: keeps a slow probe going', async () => {
+  it("unreachable while disconnected: keeps a slow probe going", async () => {
     const h = harness([
-      { kind: 'unreachable', error: 'ECONNREFUSED' },
-      status('starting', { detail: 'spawning engine' }),
-    ])
-    await flush()
-    expect(h.scheduled[0]?.ms).toBe(POLL_MS.unreachable)
-    await h.tick()
-    expect(h.set?.state).toBe('starting')
-    expect(h.set?.detail).toBe('spawning engine')
-  })
+      { kind: "unreachable", error: "ECONNREFUSED" },
+      status("starting", { detail: "spawning engine" }),
+    ]);
+    await flush();
+    expect(h.scheduled[0]?.ms).toBe(POLL_MS.unreachable);
+    await h.tick();
+    expect(h.set?.state).toBe("starting");
+    expect(h.set?.detail).toBe("spawning engine");
+  });
 
-  it('unreachable while the WS is connected: stops (no supervisor to find)', async () => {
-    const h = harness([{ kind: 'unreachable', error: 'nope' }], { connected: () => true })
-    await flush()
-    expect(h.set).toBeUndefined()
-    expect(h.scheduled).toHaveLength(0)
-  })
+  it("unreachable while the WS is connected: stops (no supervisor to find)", async () => {
+    const h = harness([{ kind: "unreachable", error: "nope" }], {
+      connected: () => true,
+    });
+    await flush();
+    expect(h.set).toBeUndefined();
+    expect(h.scheduled).toHaveLength(0);
+  });
 
-  it('FR10 rejected probe is contained and the poll keeps running', async () => {
-    const scheduled: { fn: () => void; ms: number }[] = []
-    let probes = 0
-    let current: SupervisorStatus | undefined
+  it("FR10 rejected probe is contained and the poll keeps running", async () => {
+    const scheduled: { fn: () => void; ms: number }[] = [];
+    let probes = 0;
+    let current: SupervisorStatus | undefined;
     pollSupervisor({
       probe: async () => {
-        probes += 1
-        if (probes === 1) throw new Error('unexpected probe bug')
-        return status('starting')
+        probes += 1;
+        if (probes === 1) throw new Error("unexpected probe bug");
+        return status("starting");
       },
       connected: () => false,
       get: () => current,
-      set: (value) => { current = value },
+      set: (value) => {
+        current = value;
+      },
       onReady: () => {},
-      schedule: (fn, ms) => { scheduled.push({ fn, ms }); return scheduled.length },
+      schedule: (fn, ms) => {
+        scheduled.push({ fn, ms });
+        return scheduled.length;
+      },
       cancel: () => {},
-    })
-    await flush()
-    expect(scheduled[0]?.ms).toBe(POLL_MS.unreachable)
-    scheduled.shift()!.fn()
-    await flush()
-    expect(probes).toBe(2)
-    expect(current?.state).toBe('starting')
-  })
+    });
+    await flush();
+    expect(scheduled[0]?.ms).toBe(POLL_MS.unreachable);
+    scheduled.shift()!.fn();
+    await flush();
+    expect(probes).toBe(2);
+    expect(current?.state).toBe("starting");
+  });
 
-  it('starting -> ready without progress: fires onReady and keeps watching', async () => {
-    const h = harness([status('starting'), status('ready'), status('ready')])
-    await flush()
-    expect(h.set?.state).toBe('starting')
-    expect(h.scheduled[0]?.ms).toBe(POLL_MS.starting)
-    await h.tick()
-    expect(h.set?.state).toBe('ready')
-    expect(h.readyCalls).toBe(1)
-    expect(h.scheduled[0]?.ms).toBe(POLL_MS.ready)
-    await h.tick()
-    expect(h.readyCalls).toBe(1)
-  })
+  it("starting -> ready without progress: fires onReady and keeps watching", async () => {
+    const h = harness([status("starting"), status("ready"), status("ready")]);
+    await flush();
+    expect(h.set?.state).toBe("starting");
+    expect(h.scheduled[0]?.ms).toBe(POLL_MS.starting);
+    await h.tick();
+    expect(h.set?.state).toBe("ready");
+    expect(h.readyCalls).toBe(1);
+    expect(h.scheduled[0]?.ms).toBe(POLL_MS.ready);
+    await h.tick();
+    expect(h.readyCalls).toBe(1);
+  });
 
-  it('ready with progress: keeps polling until composition clears', async () => {
+  it("ready with progress: keeps polling until composition clears", async () => {
     const h = harness([
-      status('ready', { progress: { done: 2, total: 5, phase: 'packs' } }),
-      status('ready', { progress: { done: 4, total: 5 } }),
-      status('ready', { engine: { pid: 41 } }),
-      status('ready', { engine: { pid: 41 } }),
-      status('ready', { engine: { pid: 42 } }),
-    ])
-    await flush()
-    expect(h.set?.progress).toEqual({ done: 2, total: 5, phase: 'packs' })
-    expect(h.readyCalls).toBe(1)
-    await h.tick()
-    expect(h.set?.progress).toEqual({ done: 4, total: 5 })
-    expect(h.readyCalls).toBe(1) // still the same ready, not a new transition
-    await h.tick()
-    expect(h.set?.progress).toBeUndefined()
-    expect(h.scheduled[0]?.ms).toBe(POLL_MS.ready)
-    const first = h.set
-    await h.tick()
-    expect(h.set).toBe(first)
-    expect(h.scheduled[0]?.ms).toBe(POLL_MS.ready)
-    await h.tick()
-    expect(h.set?.engine?.pid).toBe(42)
-    expect(h.readyCalls).toBe(1)
-  })
+      status("ready", { progress: { done: 2, total: 5, phase: "packs" } }),
+      status("ready", { progress: { done: 4, total: 5 } }),
+      status("ready", { engine: { pid: 41 } }),
+      status("ready", { engine: { pid: 41 } }),
+      status("ready", { engine: { pid: 42 } }),
+    ]);
+    await flush();
+    expect(h.set?.progress).toEqual({ done: 2, total: 5, phase: "packs" });
+    expect(h.readyCalls).toBe(1);
+    await h.tick();
+    expect(h.set?.progress).toEqual({ done: 4, total: 5 });
+    expect(h.readyCalls).toBe(1); // still the same ready, not a new transition
+    await h.tick();
+    expect(h.set?.progress).toBeUndefined();
+    expect(h.scheduled[0]?.ms).toBe(POLL_MS.ready);
+    const first = h.set;
+    await h.tick();
+    expect(h.set).toBe(first);
+    expect(h.scheduled[0]?.ms).toBe(POLL_MS.ready);
+    await h.tick();
+    expect(h.set?.engine?.pid).toBe(42);
+    expect(h.readyCalls).toBe(1);
+  });
 
-  it('failed: slow cadence, and a later ready fires onReady again', async () => {
+  it("failed: slow cadence, and a later ready fires onReady again", async () => {
     const h = harness([
-      status('failed', { detail: 'engine exited during startup (exit code 3)' }),
-      status('starting'),
-      status('ready'),
-    ])
-    await flush()
-    expect(h.set?.state).toBe('failed')
-    expect(h.scheduled[0]?.ms).toBe(POLL_MS.failed)
-    await h.tick()
-    expect(h.set?.state).toBe('starting')
-    await h.tick()
-    expect(h.set?.state).toBe('ready')
-    expect(h.readyCalls).toBe(1)
-  })
+      status("failed", {
+        detail: "engine exited during startup (exit code 3)",
+      }),
+      status("starting"),
+      status("ready"),
+    ]);
+    await flush();
+    expect(h.set?.state).toBe("failed");
+    expect(h.scheduled[0]?.ms).toBe(POLL_MS.failed);
+    await h.tick();
+    expect(h.set?.state).toBe("starting");
+    await h.tick();
+    expect(h.set?.state).toBe("ready");
+    expect(h.readyCalls).toBe(1);
+  });
 
-  it('ready -> failed -> starting -> ready surfaces death and recovery', async () => {
+  it("ready -> failed -> starting -> ready surfaces death and recovery", async () => {
     const h = harness([
-      status('ready'),
-      status('failed', { detail: 'engine exited with code 3' }),
-      status('starting'),
-      status('ready'),
-    ])
-    await flush()
-    expect(h.set?.state).toBe('ready')
-    await h.tick()
-    expect(h.set).toMatchObject({ state: 'failed', detail: 'engine exited with code 3' })
-    await h.tick()
-    expect(h.set?.state).toBe('starting')
-    await h.tick()
-    expect(h.set?.state).toBe('ready')
-    expect(h.readyCalls).toBe(2)
-  })
+      status("ready"),
+      status("failed", { detail: "engine exited with code 3" }),
+      status("starting"),
+      status("ready"),
+    ]);
+    await flush();
+    expect(h.set?.state).toBe("ready");
+    await h.tick();
+    expect(h.set).toMatchObject({
+      state: "failed",
+      detail: "engine exited with code 3",
+    });
+    await h.tick();
+    expect(h.set?.state).toBe("starting");
+    await h.tick();
+    expect(h.set?.state).toBe("ready");
+    expect(h.readyCalls).toBe(2);
+  });
 
-  it('cancel stops future steps, including one already scheduled', async () => {
-    const h = harness([status('starting'), status('ready')])
-    await flush()
-    expect(h.scheduled).toHaveLength(1)
-    h.cancel()
-    h.scheduled[0]!.fn() // fires, but the loop is cancelled
-    await flush()
-    expect(h.set?.state).toBe('starting') // never advanced to ready
-    expect(h.readyCalls).toBe(0)
-  })
+  it("ready libraryPause polls quickly and fires onReady once when the pause clears", async () => {
+    const h = harness([
+      status("ready"),
+      status("ready", { libraryPause: "moving" }),
+      status("ready", { libraryPause: "moving" }),
+      status("ready"),
+    ]);
+    await flush();
+    expect(h.readyCalls).toBe(1);
+    expect(h.scheduled[0]?.ms).toBe(POLL_MS.ready);
+    await h.tick();
+    expect(h.set?.libraryPause).toBe("moving");
+    expect(h.readyCalls).toBe(1);
+    expect(h.scheduled[0]?.ms).toBe(POLL_MS.composing);
+    await h.tick();
+    expect(h.readyCalls).toBe(1);
+    expect(h.scheduled[0]?.ms).toBe(POLL_MS.composing);
+    await h.tick();
+    expect(h.set?.libraryPause).toBeUndefined();
+    expect(h.readyCalls).toBe(2);
+    expect(h.scheduled[0]?.ms).toBe(POLL_MS.ready);
+  });
 
-})
+  it("cancel stops future steps, including one already scheduled", async () => {
+    const h = harness([status("starting"), status("ready")]);
+    await flush();
+    expect(h.scheduled).toHaveLength(1);
+    h.cancel();
+    h.scheduled[0]!.fn(); // fires, but the loop is cancelled
+    await flush();
+    expect(h.set?.state).toBe("starting"); // never advanced to ready
+    expect(h.readyCalls).toBe(0);
+  });
+});
