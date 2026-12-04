@@ -13,7 +13,10 @@ export function removeDefinitionLink(graphId: string, linkId: string, tx: Transa
 export function pruneDetachedBoundaryReroutes(before: WorkflowDocument, tx: TransactionBuilder): void {
   for (const [graphId, old] of Object.entries(before.graphs)) {
     let graph = tx.current.graphs[graphId]
-    if (graph === undefined || graph === old || old.boundary === undefined) continue
+    const changedLocalLinks = Object.entries(before.occurrenceTopologies ?? {}).flatMap(([key, topology]) =>
+      topology.bodyGraph !== graphId ? [] : Object.values(topology.links).filter((link) =>
+        tx.current.occurrenceTopologies?.[key]?.links[link.id] !== link))
+    if (graph === undefined || graph === old && changedLocalLinks.length === 0 || old.boundary === undefined) continue
     const inputIds = new Set(boundaryItems(graph.boundary, 'inputs').map((item) => item.id))
     const outputs = boundaryItems(graph.boundary, 'outputs')
     if (outputs.some((item) => item.binds.kind === 'unbound' && item.binds.fromInput !== undefined && !inputIds.has(item.binds.fromInput))) {
@@ -26,7 +29,7 @@ export function pruneDetachedBoundaryReroutes(before: WorkflowDocument, tx: Tran
     }
     const items = new Map((['inputs', 'outputs'] as const).flatMap((side) =>
       boundaryItems(graph.boundary, side)).map((item) => [item.id, item]))
-    if (!Object.keys(old.links).some((id) => graph.links[id] === undefined) &&
+    if (changedLocalLinks.length === 0 && !Object.keys(old.links).some((id) => graph.links[id] === undefined) &&
         !Object.keys(old.nodes).some((id) => graph.nodes[id] === undefined) &&
         !Object.keys(old.reroutes).some((id) => graph.reroutes[id] === undefined) &&
         !(['inputs', 'outputs'] as const).some((side) => boundaryItems(old.boundary, side).some((item) => {
@@ -36,12 +39,38 @@ export function pruneDetachedBoundaryReroutes(before: WorkflowDocument, tx: Tran
         }))) continue
     const candidates = new Set<string>()
     for (const side of ['inputs', 'outputs'] as const) for (const item of boundaryItems(old.boundary, side)) {
+      const current = items.get(item.id)
+      const retained = current === undefined ? [] : [current.binds, ...(current.alsoBinds ?? [])]
       for (const binding of [item.binds, ...(item.alsoBinds ?? [])]) {
-        if (binding.viaReroute !== undefined) candidates.add(binding.viaReroute)
+        if (binding.viaReroute !== undefined && !retained.some((next) => next.viaReroute === binding.viaReroute))
+          candidates.add(binding.viaReroute)
       }
     }
+    for (const link of changedLocalLinks) for (const end of [link.from, link.to]) {
+      if (end.kind === 'body' && isRerouteRef(end.endpoint) && old.reroutes[end.endpoint.reroute] !== undefined)
+        candidates.add(end.endpoint.reroute)
+    }
+    for (const link of Object.values(old.links)) if (graph.links[link.id] !== link) {
+      if (isRerouteRef(link.from)) candidates.add(link.from.reroute)
+      if (isRerouteRef(link.to)) candidates.add(link.to.reroute)
+    }
+    for (const id of Object.keys(old.reroutes)) if (graph.reroutes[id] === undefined) candidates.add(id)
     if (candidates.size === 0) continue
     const oldIndex = buildRerouteIndex(old)
+    const wallComponents = new Set<string>()
+    for (const side of ['inputs', 'outputs'] as const) for (const item of boundaryItems(old.boundary, side))
+      for (const binding of [item.binds, ...(item.alsoBinds ?? [])])
+        if (binding.viaReroute !== undefined) wallComponents.add(binding.viaReroute)
+    for (const topology of Object.values(before.occurrenceTopologies ?? {})) if (topology.bodyGraph === graphId)
+      for (const link of Object.values(topology.links)) for (const end of [link.from, link.to])
+        if (end.kind === 'body' && isRerouteRef(end.endpoint) && old.reroutes[end.endpoint.reroute] !== undefined)
+          wallComponents.add(end.endpoint.reroute)
+    for (const id of wallComponents) {
+      const from = oldIndex.driverOf.get(id)?.from
+      if (from !== undefined && isRerouteRef(from)) wallComponents.add(from.reroute)
+      for (const link of oldIndex.successorsOf.get(id) ?? []) if (isRerouteRef(link.to)) wallComponents.add(link.to.reroute)
+    }
+    for (const id of candidates) if (!wallComponents.has(id)) candidates.delete(id)
     for (const id of candidates) {
       const from = oldIndex.driverOf.get(id)?.from
       if (from !== undefined && isRerouteRef(from)) candidates.add(from.reroute)

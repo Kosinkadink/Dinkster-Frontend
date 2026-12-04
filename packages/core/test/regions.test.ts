@@ -794,6 +794,15 @@ describe('region compile lowering', () => {
       graphId: 'body', side: 'outputs', itemId: 'stop', removeItem: true,
     } }).ok).toBe(true)
     expect(exposed.doc.graphs.body!.reroutes[sharedBend]).toBeDefined()
+    const disconnectedExport = createLocalSession(exposed.doc, coreCommandRegistry(), { schemaResolverFor: () => resolve })
+    const removeUntil = planOccurrenceLinkCommand(disconnectedExport.doc, resolve, {
+      command: 'occurrence.link.disconnect', owner, bodyGraph: 'body',
+      link: { kind: 'occurrence', owner, linkId: 'l0' as never },
+    })!
+    expect(disconnectedExport.dispatch(removeUntil.invocation).ok).toBe(true)
+    expect(disconnectedExport.doc.graphs.body!.reroutes[sharedBend]).toBeUndefined()
+    expect(disconnectedExport.undo()).toBe(true)
+    expect(disconnectedExport.doc).toEqual(exposed.doc)
     expect(exposed.dispatch({ command: 'reroute.remove', params: { graphId: 'body', rerouteIds: [sharedBend] } }).ok).toBe(true)
     const dissolvedExport = run(exposed.doc)
     expect(dissolvedExport.ok, JSON.stringify(!dissolvedExport.ok && dissolvedExport.diagnostics)).toBe(true)
