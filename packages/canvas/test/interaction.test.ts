@@ -2477,7 +2477,7 @@ describe('occurrence region index pins', () => {
     harness.fire('pointermove', 1400, 1000)
     harness.fire('pointerup', 1400, 1000)
     expect(boundaryItems(store.doc.graphs.body!.boundary, 'outputs')).toEqual([
-      { kind: 'output', id: 'result', displayName: 'result', binds: { kind: 'unbound', type: FLOAT } },
+      { kind: 'output', id: 'result', displayName: 'result', binds: { kind: 'unbound', type: { kind: 'concrete', name: 'FLOAT' } } },
     ])
     expect(store.undo()).toBe(true)
     expect(store.doc.graphs.body).toEqual(document.graphs.body)
@@ -3469,7 +3469,7 @@ it('keeps a subgraph output on its fed reroute through compilation, reopen, and 
   disconnect.fire('pointermove', 950, 500)
   disconnect.fire('pointerup', 950, 500)
   expect(boundaryItems(store.doc.graphs.body!.boundary, 'outputs')).toEqual([
-    { id: 'amount', displayName: 'Amount', kind: 'output', binds: { kind: 'unbound', type: FLOAT } },
+    { id: 'amount', displayName: 'Amount', kind: 'output', binds: { kind: 'unbound', type: { kind: 'concrete', name: 'FLOAT' } } },
   ])
   expect(store.doc.graphs.body!.links).toEqual(before.graphs.body!.links)
   expect(store.undo()).toBe(true)
