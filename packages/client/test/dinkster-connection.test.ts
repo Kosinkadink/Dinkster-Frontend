@@ -2058,11 +2058,11 @@ describe('targetsForArtifact', () => {
 // Submit
 // ---------------------------------------------------------------------------
 
-function submitHarness(respond: (url: string, init?: RequestInit) => Response | undefined, project?: string) {
+function submitHarness(respond: (url: string, init?: RequestInit) => Response | Promise<Response> | undefined, project?: string, jobIdFactory = () => 'job-fixed') {
   const requests: { url: string; init?: RequestInit }[] = []
   const fetchFn: FetchLike = async (url, init) => {
     requests.push({ url, ...(init ? { init } : {}) })
-    const res = respond(url, init)
+    const res = await respond(url, init)
     if (!res) throw new Error(`unexpected fetch: ${url}`)
     return res
   }
@@ -2071,7 +2071,7 @@ function submitHarness(respond: (url: string, init?: RequestInit) => Response | 
     baseUrl: 'http://test',
     clientId: 'cid',
     fetchFn,
-    jobIdFactory: () => 'job-fixed',
+    jobIdFactory,
     ...(project !== undefined ? { project } : {}),
   })
   return { conn, requests }
@@ -2691,8 +2691,9 @@ describe('submit', () => {
   it.each([
     { action: 'warn', runtime: false }, { action: 'refuse', runtime: false },
     { action: 'warn', runtime: true }, { action: 'refuse', runtime: true },
-  ] as const)('retries the same job only after explicit license review: $action, runtime=$runtime', async ({ action, runtime }) => {
+  ] as const)('retries reviewed licenses with a fresh identity only after runtime failure: $action, runtime=$runtime', async ({ action, runtime }) => {
     let jobs = 0
+    let identities = 0
     let acknowledged = false
     const decision = { category: 'unknown', action, source: null, evidence: '', token: 'a'.repeat(64), acknowledged: false, permitted: false }
     const failure = { type: 'job_state', jobId: 'job-fixed', runId: 'run-1', state: 'failed',
@@ -2707,9 +2708,11 @@ describe('submit', () => {
       jobs++
       if (jobs === 1 && !runtime) return jsonResponse(409, { error: 'model-license-required', models: [decision] })
       if (jobs === 1 && runtime && action === 'warn') conn.ingest(failure)
-      return jsonResponse(202, { clientId: 'cid', jobId: 'job-fixed', jobRef: `run-${jobs}`, state: 'queued' })
-    })
+      return jsonResponse(202, { clientId: 'cid', jobId: JSON.parse(init.body as string).jobId, jobRef: `run-${jobs}`, state: 'queued' })
+    }, undefined, () => ++identities === 1 ? 'job-fixed' : 'job-retried')
     await conn.fetchSchemas()
+    const completed: string[] = []
+    conn.onEvent((event) => { if (event.kind === 'completed') completed.push(event.execution.prompt) })
     const reviews: Extract<Awaited<ReturnType<DinksterConnection['submit']>>, { licensesRequired: unknown }>[] = []
     let result = await conn.submit(chainArtifact(), { onModelLicenseRequired: (review) => reviews.push(review) })
     expect(result.ok).toBe(runtime)
@@ -2731,13 +2734,43 @@ describe('submit', () => {
     expect(acknowledged).toBe(action === 'warn')
     const bodies = requests.filter((request) => request.url.endsWith('/api/jobs')).map((request) => JSON.parse(request.init!.body as string))
     expect(bodies).toHaveLength(action === 'warn' ? 2 : 1)
-    if (action === 'warn') expect(bodies[1]).toEqual(bodies[0])
+    if (action === 'warn') {
+      const expectedId = runtime ? 'job-retried' : 'job-fixed'
+      expect(bodies[1]).toEqual({ ...bodies[0], jobId: expectedId })
+      if (!retry.ok) throw new Error('expected accepted retry')
+      expect(retry.execution.prompt).toBe(expectedId)
+      conn.ingest({ type: 'job_state', jobId: expectedId, runId: 'run-2', state: 'completed' })
+      expect(completed).toEqual([expectedId])
+    }
     if (runtime) {
       conn.ingest({ type: 'job_state', jobId: 'job-fixed', runId: 'run-1', state: 'failed',
         error: { kind: 'model-license', message: 'Old failure', models: [decision] } })
       await Promise.resolve()
       expect(reviews).toHaveLength(1)
     }
+  })
+
+  it('does not submit a captured graph when ownership changes during license acknowledgement', async () => {
+    let owned = true
+    let finishAcknowledgement!: (response: Response) => void
+    const acknowledgement = new Promise<Response>((resolve) => { finishAcknowledgement = resolve })
+    const decision = { category: 'unknown', action: 'warn', source: null, evidence: '', token: 'a'.repeat(64), acknowledged: false, permitted: false }
+    const { conn, requests } = submitHarness((url, init) => {
+      if (nodesRoute(url)) return nodesRoute(url)
+      if (url.includes('/api/models/licenses/acknowledge')) return acknowledgement
+      if (url.endsWith('/api/jobs') && init?.method === 'POST')
+        return jsonResponse(409, { error: 'model-license-required', models: [decision] })
+      return undefined
+    })
+    await conn.fetchSchemas()
+    const result = await conn.submit(chainArtifact())
+    if (result.ok || !('retryWithLicenses' in result)) throw new Error('expected license warning')
+    const retry = result.retryWithLicenses(() => owned)
+    await vi.waitFor(() => expect(requests.some((request) => request.url.includes('/acknowledge'))).toBe(true))
+    owned = false
+    finishAcknowledgement(jsonResponse(200, { acknowledged: true }))
+    expect((await retry).ok).toBe(false)
+    expect(requests.filter((request) => request.url.endsWith('/api/jobs'))).toHaveLength(1)
   })
 
   it('POSTs the converted graph with explicit targets and client-owned job id', async () => {

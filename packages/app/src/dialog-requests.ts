@@ -302,7 +302,8 @@ export function installAssetConsent(p: {
           if (!owned() || p.signal?.aborted) return
           if (p.beforeRetry !== undefined && !p.beforeRetry()) { clearIfOwned(); return }
         }
-        const retried = 'retryWithLicenses' in result ? await result.retryWithLicenses() : await result.retryWithAssets(digests.filter((digest) =>
+        const retried = 'retryWithLicenses' in result ? await result.retryWithLicenses(() =>
+          owned() && !p.signal?.aborted && (p.beforeRetry?.() ?? true)) : await result.retryWithAssets(digests.filter((digest) =>
           !exact.some((requirement) => requirement.asset?.digest === digest)))
         if (retried.ok) {
           clearIfOwned()

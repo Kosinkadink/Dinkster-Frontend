@@ -1425,7 +1425,7 @@ export type DinksterSubmitResult = SubmitResult | {
   readonly ok: false
   readonly diagnostics: readonly Diagnostic[]
   readonly licensesRequired: readonly ModelLicenseDecision[]
-  readonly retryWithLicenses: () => Promise<DinksterSubmitResult>
+  readonly retryWithLicenses: (beforeRetry?: () => boolean) => Promise<DinksterSubmitResult>
 }
 
 /** Strictly decode the machine-readable job preflight rejection. */
@@ -3209,15 +3209,18 @@ export class DinksterConnection {
       ...(placementNodeIds.length > 0 ? { placement } : {}),
     }
     const principal = this.principalRequests.signal
-    const post = async (acquireAssets?: readonly string[]): Promise<DinksterSubmitResult> => {
+    const post = async (acquireAssets?: readonly string[], jobId = body.jobId): Promise<DinksterSubmitResult> => {
       principal.throwIfAborted()
-      const licenseReview = (decisions: readonly ModelLicenseDecision[], diagnostics: readonly Diagnostic[]): Extract<DinksterSubmitResult, { licensesRequired: unknown }> => ({
+      const licenseReview = (decisions: readonly ModelLicenseDecision[], diagnostics: readonly Diagnostic[], runtime = false): Extract<DinksterSubmitResult, { licensesRequired: unknown }> => ({
         ok: false, diagnostics, licensesRequired: decisions,
-        retryWithLicenses: async () => {
+        retryWithLicenses: async (beforeRetry) => {
           principal.throwIfAborted()
           if (decisions.some((decision) => decision.action === 'refuse')) return { ok: false, diagnostics }
+          if (beforeRetry && !beforeRetry()) return { ok: false, diagnostics: [] }
           await this.acknowledgeModelLicenses(decisions.filter((decision) => decision.action === 'warn').map((decision) => decision.token))
-          return post(acquireAssets)
+          principal.throwIfAborted()
+          if (beforeRetry && !beforeRetry()) return { ok: false, diagnostics: [] }
+          return post(acquireAssets, runtime ? this.jobIdFactory() : jobId)
         },
       })
       let accept: (jobRef: string | undefined) => void = () => {}
@@ -3234,14 +3237,14 @@ export class DinksterConnection {
           try { models = error['models'].map(decodeModelLicenseDecision) }
           catch { this.reportProtocolError('invalid runtime model license decisions'); return }
           if (models.length > 0) options.onModelLicenseRequired!(licenseReview(models, [diag('error', 'validation',
-            'submit.modelLicenseRequired', 'Review the model license rules before running')]))
+            'submit.modelLicenseRequired', 'Review the model license rules before running')], true))
         }) }
         this.runtimeLicenseReviews.set(jobId, review)
       }
       const res = await this.fetchFn(`${this.baseUrl}/api/jobs`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...body, ...(acquireAssets !== undefined ? { acquireAssets } : {}) }),
+        body: JSON.stringify({ ...body, jobId, ...(acquireAssets !== undefined ? { acquireAssets } : {}) }),
       }).catch((error: unknown) => { this.runtimeLicenseReviews.delete(jobId); accept(undefined); throw error })
       if (!res.ok) {
         this.runtimeLicenseReviews.delete(jobId)
@@ -3258,7 +3261,7 @@ export class DinksterConnection {
             ok: false,
             diagnostics: rejection.diagnostics,
             assetsMissing: rejection.assetsMissing,
-            retryWithAssets: post,
+            retryWithAssets: (digests) => post(digests, jobId),
           }
         }
         return { ok: false, diagnostics: rejection.diagnostics }
