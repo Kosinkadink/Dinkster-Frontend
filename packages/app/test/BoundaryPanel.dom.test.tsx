@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
 import { buildScene, defaultTokens } from '@dinkster/canvas'
-import { asGraphId, asNodeId, asPortId, boundaryItems, documentResolver, registerCatalog, setLocale, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
+import { asGraphDefId, asNodeId, asPortId, boundaryItems, documentResolver, registerCatalog, setLocale, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import { render } from 'solid-js/web'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppState, pushGraph, truncateGraphStack } from '../src/app-state.js'
@@ -130,7 +130,7 @@ describe('BoundaryPanel rows and settings', () => {
       nodes: { ...source.graphs.sub!.nodes, nest: { id: asNodeId('nest'), type: '#inner', values: {} } }, boundary: {
       body: [{ kind: 'output' as const, id: asPortId('out'), displayName: 'value',
         binds: { kind: 'port' as const, node: asNodeId('n1'), port: asPortId('out') } }],
-    } }, inner: { ...source.graphs.sub!, id: asGraphId('inner'), boundary: { body: [] } } }, view: { ...source.view, graphs: { ...source.view.graphs,
+    } }, inner: { ...source.graphs.sub!, id: asGraphDefId('inner'), boundary: { body: [] } } }, view: { ...source.view, graphs: { ...source.view.graphs,
       g0: { nodes: Object.fromEntries(Object.entries(source.view.graphs.g0!.nodes).map(([id, view]) =>
         [id, { ...view, frame: { open: true, width: 600, height: 800 } }])) },
       sub: { nodes: { ...source.view.graphs.sub!.nodes,
