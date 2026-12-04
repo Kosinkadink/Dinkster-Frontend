@@ -150,7 +150,17 @@ it.each([false, true])('moves a wired selection with its reroute and group, pres
     expect(command).toBeDefined()
     expect(store.dispatch(command!.invocation)).toMatchObject({ ok: true })
   }
+  const bounds = () => {
+    const frame = sceneOf(store.doc).nodes.find((node) => node.id === 'box')!
+    return { x: frame.x, y: frame.y, width: frame.layout.width, height: frame.layout.height }
+  }
+  const originalBounds = bounds()
   drop(true)
+  const grownBounds = bounds()
+  expect(grownBounds.width).toBeGreaterThan(originalBounds.width)
+  expect(grownBounds.x).toBeLessThanOrEqual(originalBounds.x)
+  expect(grownBounds.y).toBeLessThanOrEqual(originalBounds.y)
+  expect(grownBounds.height).toBeGreaterThanOrEqual(originalBounds.height)
   if (named) {
     for (const link of Object.values(store.doc.graphs.root!.links)) {
       expect(store.dispatch({ command: 'link.disconnect', params: { graphId: 'root', linkId: link.id } }).ok).toBe(true)
@@ -177,6 +187,7 @@ it.each([false, true])('moves a wired selection with its reroute and group, pres
     { from: { reroute: dot }, to: { node: b, port: 'in' } },
   ])
   drop(false)
+  expect(bounds()).toEqual(grownBounds)
   expect(Object.keys(store.doc.graphs.body!.nodes)).toEqual([])
   expect(Object.keys(store.doc.graphs.body!.reroutes)).toEqual([])
   expect(Object.keys(store.doc.view.graphs.body!.groups!)).toEqual([])
