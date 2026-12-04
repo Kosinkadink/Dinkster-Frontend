@@ -512,6 +512,8 @@ const OWN_SENTENCES: Readonly<Record<string, string>> = {
   'compile.schema.unknown': 'problemBox.nodeNotInstalled',
   'compile.link.danglingNode': 'problemBox.wireToMissingNode',
   'compile.link.invalidTarget': 'problemBox.wireIntoFieldOutput',
+  'boundary.branchInactive': 'problemBox.boundaryOptionInactive',
+  'boundary.slotDisconnected': 'problemBox.boundaryTypeDisconnected',
   'compile.port.unknownOutput': 'problemBox.bypassOutputNotPassed',
   'compile.port.unwirable': 'problemBox.rowNotInRun',
   'compile.port.unmaterialized': 'problemBox.rowNotSetUp',

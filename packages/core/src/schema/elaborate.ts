@@ -1933,7 +1933,7 @@ function elaboratePass(
 
   /**
    * Walk rows that are no longer part of the node for the ones a wire on
-   * their output keeps. The walk settles nothing and reports
+   * their input or output keeps. The walk settles nothing and reports
    * nothing: what it reads is not the node's.
    */
   const keep = (walk: () => void, duringCompile = false): void => {
@@ -2010,7 +2010,7 @@ function elaboratePass(
 
   const emitInput = (row: InputSpec, path: string, scope: Scope, label?: string, extra: Partial<ElaboratedInput> = {}): void => {
     if (scope.kept !== undefined &&
-      (!view || emittedInputs.has(path) || !connectivity.isOutputConnected(path))) return
+      (!view || emittedInputs.has(path) || !connectivity.isInputConnected(path) && !connectivity.isOutputConnected(path))) return
     if (!claim(emittedInputs, activeInputs, path, scope)) {
       exhaust('elab.projectedNamespaceCollision', `projected input namespace collision at '${path}'`)
       return
@@ -2172,7 +2172,8 @@ function elaboratePass(
     if ((row.kind === 'input' || row.kind === 'output') && row.unavailable !== undefined) {
       const path = raw.prefix + row.id
       const { code, message, inactive } = row.unavailable
-      if (inactive && !census && !connectivity.isInputConnected(path) && !connectivity.isOutputConnected(path)) return
+      if ((inactive || row.kind === 'output' && code === 'boundary.danglingNode') && !census &&
+        !connectivity.isInputConnected(path) && !connectivity.isOutputConnected(path)) return
       problems.add(path)
       diagnostics.push(diag('warning', 'schema', code, message, {
         refs: [{ portId: path, direction: row.kind }],

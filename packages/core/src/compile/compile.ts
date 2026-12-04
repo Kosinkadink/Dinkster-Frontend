@@ -1327,6 +1327,7 @@ function compileImpl(
       const item = match.item
       const problem = boundaryProblem(defId, node, item.id)
       if (problem !== undefined) {
+        if (problem.code === 'boundary.danglingNode') return 'absent'
         if (problem.inactive) {
           markMuted(defId, node)
           lastMutedReason = problem.message

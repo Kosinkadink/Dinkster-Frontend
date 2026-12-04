@@ -1792,7 +1792,7 @@ export function buildScene(input: BuildSceneInput): Scene {
     for (const diagnostic of elaborated?.diagnostics ?? []) {
       const boundaryRef = diagnostic.refs?.find((ref) => ref.portId !== undefined && ref.direction !== undefined)
       if (diagnostic.code.startsWith('boundary.') && boundaryRef?.portId !== undefined) {
-        const anchored = { ...diagnostic,
+        const anchored = { ...diagnostic, origin: 'compile' as const,
           anchor: { port: { node: asNodeId(node.id), port: asPortId(boundaryRef.portId) } },
           refs: [{ ...boundaryRef, graphId: input.graphId, nodeId: node.id }],
         }
@@ -2827,7 +2827,7 @@ export function buildScene(input: BuildSceneInput): Scene {
     const innerAnchor = (
       binds: BoundaryItem['binds'],
       direction: 'in' | 'out',
-    ): { x: number; y: number; end: Extract<SceneLinkEnd, { kind: 'port' | 'widgetTap' | 'reroute' }> } | undefined => {
+    ): { x: number; y: number; kept?: boolean; end: Extract<SceneLinkEnd, { kind: 'port' | 'widgetTap' | 'reroute' }> } | undefined => {
       if (binds.viaReroute !== undefined) {
         const reroute = rerouteById.get(binds.viaReroute)
         return reroute && { x: reroute.x, y: reroute.y, end: { kind: 'reroute', reroute: reroute.id } }
@@ -2858,7 +2858,7 @@ export function buildScene(input: BuildSceneInput): Scene {
           : row.kind === 'widget' && row.inputId === key)
         return row === undefined ? undefined : { x: edgeX, y: node.y + row.y + row.height / 2, end }
       }
-      return { x: edgeX, y: node.y + pin.y, end }
+      return { x: edgeX, y: node.y + pin.y, end, ...(pin.kept === undefined ? {} : { kept: true }) }
     }
 
     const boundaryPin = (bnode: SceneBoundaryNode, itemId: string): { x: number; y: number } | undefined => {
@@ -2961,6 +2961,7 @@ export function buildScene(input: BuildSceneInput): Scene {
             ...(typeName !== undefined ? { typeName } : {}),
             boundary: true,
             boundaryBinding: b,
+            ...(to.kept === true ? { dimmed: true as const } : {}),
             ...(boundaryFields === undefined ? {} : { boundaryFields }),
             ...(item.wireHidden === true ? { hidden: true as const } : {}),
             ...(item.wireHidden === true && !Object.hasOwn(wiredFields, item.id) ? { drivesValue: false as const } : {}),
@@ -3028,6 +3029,7 @@ export function buildScene(input: BuildSceneInput): Scene {
           ...(sourceMuted ? { sourceMuted: true as const } : {}),
           boundary: true,
           boundaryBinding: item.binds,
+          ...(from.kept === true ? { dimmed: true as const } : {}),
           ...(identities.length === 1 ? { effectiveIdentity: identities[0] } : {}),
           ...(identities.length > 0 ? { effectiveIdentities: identities } : {}),
         })

@@ -68,6 +68,7 @@ it('keeps inactive wall connections dimmed and warns only the wired use until Un
   })
   const schemas = [
     schema('Source', [{ kind: 'output', id: 'image', type: image }]),
+    { ...schema('Receiver', [{ kind: 'input', id: 'image', type: image, optional: true }]), isOutputNode: true },
     schema('Choice', [{ kind: 'choice', id: 'mode', default: 'picture', required: true, shared: [], options: [
       { key: 'picture', rows: [{ kind: 'input', id: 'image', type: image, optional: true }] },
       { key: 'empty', rows: [] },
@@ -77,11 +78,21 @@ it('keeps inactive wall connections dimmed and warns only the wired use until Un
   const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'retained-wall-wire', root: 'root', graphs: {
     root: { id: 'root', name: 'Root', nextOrdinal: 1, nets: {}, reroutes: {}, nodes: {
       source: { id: 'source', type: 'Source', values: {} },
+      receiver: { id: 'receiver', type: 'Receiver', values: {} },
       wired: { id: 'wired', type: '#body', values: {} }, peer: { id: 'peer', type: '#body', values: {} },
-    }, links: { outside: { id: 'outside', from: { node: 'source', port: 'image' }, to: { node: 'wired', port: 'picture' } } } },
+    }, links: {
+      outside: { id: 'outside', from: { node: 'source', port: 'image' }, to: { node: 'wired', port: 'picture' } },
+      result: { id: 'result', from: { node: 'wired', port: 'result' }, to: { node: 'receiver', port: 'image' } },
+    } },
     body: { id: 'body', name: 'Picture tools', nextOrdinal: 1, nets: {}, reroutes: {}, links: {},
-      nodes: { choice: { id: 'choice', type: 'Choice', values: {} } },
-      boundary: { body: [{ kind: 'input', id: 'picture', displayName: 'Picture', binds: { kind: 'port', node: 'choice', port: 'mode.image' } }] },
+      nodes: {
+        choice: { id: 'choice', type: 'Choice', values: {}, dynamic: { mode: { selected: 'picture' } } },
+        image: { id: 'image', type: 'Source', values: {} },
+      },
+      boundary: { body: [
+        { kind: 'input', id: 'picture', displayName: 'Picture', binds: { kind: 'port', node: 'choice', port: 'mode.image' } },
+        { kind: 'output', id: 'result', displayName: 'Result', binds: { kind: 'port', node: 'image', port: 'image' } },
+      ] },
     },
   }, view: { graphs: {} } }).document!
   const store = new DocumentStore(document, coreCommandRegistry())
@@ -91,15 +102,41 @@ it('keeps inactive wall connections dimmed and warns only the wired use until Un
   const after = build()
   expect(after.links.find((link) => link.id === 'outside')).toMatchObject({ dimmed: true })
   expect(after.nodes.find((node) => node.id === 'wired')!.layout.pins.find((pin) => pin.portId === 'picture')!.kept).toBeDefined()
-  expect(after.nodes.find((node) => node.id === 'peer')!.layout.pins).toHaveLength(0)
+  expect(after.nodes.find((node) => node.id === 'peer')!.layout.pins.some((pin) => pin.portId === 'picture')).toBe(false)
   expect(after.diagnostics.filter((diagnostic) => diagnostic.code === 'boundary.branchInactive')).toMatchObject([
     { severity: 'warning', anchor: { port: { node: 'wired', port: 'picture' } } },
   ])
+  const entered = buildScene({ document: store.doc, graphId: 'body', resolve: documentResolver(store.doc, base),
+    tokens: defaultTokens, measure, widgetMeasure,
+    occurrence: { owner: { instancePath: [], node: asNodeId('wired') }, plannerAvailable: true } })
+  expect(entered.nodes.find((node) => node.id === 'choice')!.layout.pins.find((pin) => pin.portId === 'mode.image')!.kept).toBeDefined()
+  expect(entered.links.some((link) => link.dimmed && link.to.kind === 'port' && link.to.node === 'choice')).toBe(true)
   const result = compile({ document: store.doc, revision: 1, resolve: base, scope: { kind: 'full' },
     connection: asConnectionId('retained-wall-wire'), schemaHash: 'retained-wall-wire' })
   const diagnostics = result.ok ? result.artifact.diagnostics : result.diagnostics
   expect(diagnostics.filter((diagnostic) => diagnostic.code === 'boundary.branchInactive').map((diagnostic) =>
     [diagnostic.severity, diagnostic.refs?.[0]?.nodeId, diagnostic.refs?.[0]?.portId])).toEqual([['warning', 'wired', 'picture']])
+  expect(store.undo()).toBe(true)
+  expect(build().links).toEqual(before.links)
+  expect(store.doc.graphs).toEqual(document.graphs)
+  expect(store.dispatch({ command: 'node.remove', params: { graphId: 'body', nodeIds: ['image'] } }).ok).toBe(true)
+  const missing = build()
+  expect(missing.links.find((link) => link.id === 'result')).toMatchObject({ dimmed: true })
+  expect(missing.nodes.find((node) => node.id === 'wired')!.layout.pins.find((pin) => pin.portId === 'result')!.kept).toBeDefined()
+  expect(missing.nodes.find((node) => node.id === 'peer')!.layout.pins.some((pin) => pin.portId === 'result')).toBe(false)
+  expect(missing.diagnostics.filter((diagnostic) => diagnostic.code === 'boundary.danglingNode')).toMatchObject([
+    { severity: 'warning', anchor: { port: { node: 'wired', port: 'result' } } },
+  ])
+  const absent = compile({ document: store.doc, revision: 2, resolve: base, scope: { kind: 'full' },
+    connection: asConnectionId('retained-wall-wire'), schemaHash: 'retained-wall-wire', graphFeatures: ['absentInput'] })
+  if (!absent.ok) throw new Error(JSON.stringify(absent.diagnostics))
+  expect(absent.artifact.prompt['receiver']!.inputs['image']).toEqual({ $absent: { reason: expect.any(String) } })
+  const required = compile({ document: store.doc, revision: 2, scope: { kind: 'full' },
+    resolve: (type) => type === 'Receiver' ? { ...base(type)!, body: [{ kind: 'input', id: 'image', type: image, optional: false }] } : base(type),
+    connection: asConnectionId('retained-wall-wire'), schemaHash: 'required-wall-wire', graphFeatures: ['absentInput'] })
+  if (required.ok) throw new Error('The only requested output requires a missing value')
+  expect(required.diagnostics.filter((diagnostic) => diagnostic.severity === 'error').map((diagnostic) => diagnostic.code)).toEqual(['compile.run.allSkipped'])
+  expect(required.diagnostics.some((diagnostic) => diagnostic.code === 'compile.input.skipped')).toBe(true)
   expect(store.undo()).toBe(true)
   expect(build().links).toEqual(before.links)
   expect(store.doc.graphs).toEqual(document.graphs)
