@@ -1267,6 +1267,8 @@ const nodeSetMode: CommandDefinition = {
     for (const nodeId of params.nodeIds) {
       if (typeof nodeId !== 'string' || !def.nodes[nodeId])
         return [err('node.missing', `node.setMode: unknown node '${String(nodeId)}'`)]
+      if (mode === 'bypassed' && def.nodes[nodeId]!.region?.kind === 'repeat')
+        return [err('compile.region.bypassUnsupported', 'A repeating frame cannot be bypassed. Mute it instead.')]
       tx.set(['graphs', graphId, 'nodes', nodeId, 'mode'], mode)
     }
     return []

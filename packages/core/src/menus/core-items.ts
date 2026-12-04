@@ -73,7 +73,8 @@ const nodeMode: MenuContribution = {
     if (!def) return []
     const nodeIds = targetNodeIds(ctx, ctx.target.nodeId).filter((id) => def.nodes[id])
     if (nodeIds.length === 0) return []
-    const children = NODE_MODES.map(({ mode, label, icon, command }): MenuItem => {
+    const hasRepeat = nodeIds.some((id) => def.nodes[id]!.region?.kind === 'repeat')
+    const children = NODE_MODES.filter(({ mode }) => mode !== 'bypassed' || !hasRepeat).map(({ mode, label, icon, command }): MenuItem => {
       const checked = nodeIds.every((id) => (def.nodes[id]!.mode ?? 'active') === mode)
       return {
         id: `core.node.mode.${mode}`,
