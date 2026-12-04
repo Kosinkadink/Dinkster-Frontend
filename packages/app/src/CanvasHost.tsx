@@ -1559,14 +1559,27 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     if (wire?.read === undefined) gestureRefusalTimer = setTimeout(() => dismissRefusal(), 4_000)
   }
 
+  const wireTypeRefusalText = (from: TypeExpr, to: TypeExpr, pin: WireDropPin): string => {
+    const tab = activeTab()
+    const names = tab === undefined ? undefined : props.app.registryForTab(tab)?.typeDisplayNames
+    if (pin.receiverName === undefined || pin.sourceName === undefined)
+      return `Expected ${typeProblemWords(to, 'value', names)}; got ${typeProblemWords(from, 'value', names)}.`
+    const fromList = cardinalityOf(from) === 'list'
+    const toList = cardinalityOf(to) === 'list'
+    return message('canvas.wire.typeRefused', {
+      receiver: pin.inputName === undefined ? pin.receiverName : `${pin.receiverName} ${pin.inputName}`,
+      sender: pin.sourceName,
+      expected: fromList && !toList ? 'one value' : typeProblemWords(to, 'value', names),
+      actual: fromList && !toList ? 'a list' : !fromList && toList ? 'one value' : typeProblemWords(from, 'value', names),
+    })
+  }
+
   const showWireRefusal = (diagnostics: readonly Diagnostic[], pin: WireDropPin, types?: { readonly from: TypeExpr; readonly to: TypeExpr }): void => {
     const diagnostic = diagnostics[0]
     if (diagnostic === undefined) return
     if (diagnostic.code === 'Frozen') { showGestureRefusal(diagnostics); return }
-    const tab = activeTab()
-    const names = tab === undefined ? undefined : props.app.registryForTab(tab)?.typeDisplayNames
     const text = diagnostic.code === 'wire.typeRefused' && types !== undefined
-      ? `Expected ${typeProblemWords(types.to, 'value', names)}; got ${typeProblemWords(types.from, 'value', names)}.`
+      ? wireTypeRefusalText(types.from, types.to, pin)
       : message(diagnostic.code === 'wire.direction' ? 'canvas.wire.direction'
         : diagnostic.code === 'link.selfLoop' ? 'canvas.wire.selfLoop'
         : diagnostic.code === 'boundary.duplicateBind' ? 'canvas.wire.boundaryDriven'
@@ -3875,7 +3888,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }
         let committing = false
         showGestureRefusal([diag('warning', 'command', 'wire.typeRefused',
-          `Expected ${typeProblemWords(context.toType, 'value', reg.typeDisplayNames)}; got ${typeProblemWords(context.fromType, 'value', reg.typeDisplayNames)}.`)], {
+          wireTypeRefusalText(context.fromType, context.toType, context.input))], {
           input,
           ...(choices.length === 0 ? {} : { read: {
             choices, valid,

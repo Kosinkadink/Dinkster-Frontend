@@ -3062,6 +3062,7 @@
   "canvas.wire.fieldCycle": "These fields would feed each other in a circle.",
   "canvas.wire.fieldThroughOutputs": "A field's value leaves a subgraph through Outputs.",
   "canvas.wire.refused": "This wire cannot go here.",
+  "canvas.wire.typeRefused": "{receiver} needs {expected}, but {sender} sends {actual}.",
   "listCount.retained.known": "Some outputs are outside the list count. Their wires give nothing.",
   "listCount.retained.estimated": "Some outputs are outside the estimated list count. Their wires give nothing.",
   "listCount.estimate.run": "Estimated count: {count}, from the last run.",

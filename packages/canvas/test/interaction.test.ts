@@ -1792,7 +1792,8 @@ describe('small flow node wire gestures', () => {
         expect(store.doc).toEqual(before)
         expect(refusal?.from).toEqual({ node: 'source', port: 'value' })
         expect(refusal?.to).toEqual({ node: 'sink', port: 'value' })
-        expect(refusal?.input).toEqual({ x: sink.x, y: sink.y + input.y, nodeTop: sink.y, nodeBottom: sink.y + sink.layout.height })
+        expect(refusal?.input).toEqual({ x: sink.x, y: sink.y + input.y, nodeTop: sink.y, nodeBottom: sink.y + sink.layout.height,
+          sourceName: 'source', receiverName: 'sink', inputName: 'value' })
       }
       harness.controller.dispose()
     }
@@ -2185,7 +2186,7 @@ describe('modifier parity across link endpoint kinds', () => {
     expect(harness.dispatched).toEqual([])
     expect(refused).toHaveBeenCalledWith(
       'wire.rerouteUnfed',
-      { x: 800, y: 145, nodeTop: 100, nodeBottom: 180 },
+      { x: 800, y: 145, nodeTop: 100, nodeBottom: 180, receiverName: 'Outputs' },
     )
   })
 

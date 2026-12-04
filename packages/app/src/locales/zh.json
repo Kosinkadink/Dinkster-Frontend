@@ -3058,6 +3058,7 @@
   "canvas.wire.fieldCycle": "这些字段会相互输入，形成循环。",
   "canvas.wire.fieldThroughOutputs": "字段值通过输出离开子图。",
   "canvas.wire.refused": "此连线不能连接到这里。",
+  "canvas.wire.typeRefused": "{receiver} 需要 {expected}，但 {sender} 发送的是 {actual}。",
   "listCount.retained.known": "部分输出超出列表数量。它们的连线不提供值。",
   "listCount.retained.estimated": "部分输出超出预计的列表数量。它们的连线不提供值。",
   "listCount.estimate.run": "预计数量：{count}，来自上次运行。",

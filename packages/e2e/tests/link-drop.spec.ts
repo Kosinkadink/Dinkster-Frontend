@@ -140,11 +140,12 @@ nativeTest('record type refusals use display words and preserve the existing wir
       if (reverse) await page.keyboard.down('Shift')
       await drag(page, reverse ? sink : source, reverse ? source : sink)
       if (reverse) await page.keyboard.up('Shift')
-      const refusal = page.locator('.dinkster-toast-message').filter({
-        hasText: `Expected a whole number; got a ${displayName === undefined ? '' : `${displayName} `}record.`,
+      const refusal = page.locator('.dinkster-refusal').filter({
+        hasText: `Use seed seed needs a whole number, but Settings sends a ${displayName === undefined ? '' : `${displayName} `}record.`,
       })
       await expect(refusal).toBeVisible()
       await expect(refusal).not.toContainText('pack.bundle')
+      await expect(page.locator('.dinkster-toast-message')).toHaveCount(0)
       expect(await activeDoc(page)).toEqual(before)
       await refusal.getByRole('button').click()
       await expect(refusal).toBeHidden()
