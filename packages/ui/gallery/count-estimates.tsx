@@ -9,10 +9,9 @@ import {
 } from '@dinkster/canvas'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import flowSchemas from '../../core/test/fixtures/flow_schemas.json'
-import { listCountOffers, useListCountEstimate } from '../../app/src/list-count-offers.js'
 import { deriveProblemProjection } from '../../app/src/problem-display.js'
 import { problemBoxLines, problemBoxRows } from '../../app/src/problem-box.js'
-import { CountEstimateBox, ProblemBox, type ProblemBoxViewLine } from '../src/index.js'
+import { ProblemBox, type ProblemBoxViewLine } from '../src/index.js'
 
 const parsed = parseDinksterSchema('dinkster.utilities.unpack', flowSchemas['dinkster.utilities.unpack'] as never).schema!
 const unpack = { ...parsed, body: parsed.body.map(row => row.kind === 'input' && row.id === 'count'
@@ -22,7 +21,7 @@ const source: NodeSchema = { ...parsed, type: 'gallery.list', displayName: 'List
 ] }
 const sink = parseDinksterSchema('dinkster.utilities.has_value', flowSchemas['dinkster.utilities.has_value'] as never).schema!
 const resolve = (type: string) => type === unpack.type ? unpack : type === source.type ? source : type === sink.type ? sink : undefined
-const states = ['ready', 'limit', 'reading', 'unavailable', 'problem', 'drop'] as const
+const states = ['drop'] as const
 type State = typeof states[number]
 
 function CountEstimateCard(props: { state: State; theme: 'dark' | 'light'; width: number }) {
@@ -45,13 +44,8 @@ function CountEstimateCard(props: { state: State; theme: 'dark' | 'light'; width
   const [placement, setPlacement] = createSignal({ x: 240, y: 0, width: 280 })
   const [problemHeight, setProblemHeight] = createSignal(0)
   const [shrinkLines, setShrinkLines] = createSignal<readonly ProblemBoxViewLine[]>([])
-  const [used, setUsed] = createSignal(false)
-  const count = () => props.state === 'limit' ? 900 : props.state === 'drop' ? 1 : 85
-  const estimates = () => props.state === 'reading' || props.state === 'unavailable' ? undefined
-    : { kind: 'estimate' as const, count: count(), sources: ['last-run'] as const }
-  const offer = () => { revision(); return listCountOffers(session.doc, documentResolver(session.doc, resolve), 'root', [], { estimateOf: estimates })[0] }
-  const isProblem = () => props.state === 'problem' || shrinkLines().length > 0
-  const hasOffer = () => props.state === 'reading' || props.state === 'unavailable' || offer() !== undefined
+  const estimates = () => ({ kind: 'estimate' as const, count: 1, sources: ['last-run'] as const })
+  const isProblem = () => shrinkLines().length > 0
   const registry = createWidgetRegistry()
   registerCoreWidgets(widgetRegistrationDoors(registry))
   createEffect(() => {
@@ -79,8 +73,7 @@ function CountEstimateCard(props: { state: State; theme: 'dark' | 'light'; width
     const scale = width / (props.state === 'drop' ? 800 : 560)
     const y = (node.y + node.layout.height) * scale + 24
     setPlacement({ x: node.x * scale, y, width: node.layout.width * scale })
-    const height = props.state === 'drop' ? y + (isProblem() ? problemHeight() : 0) + 24
-      : y + (hasOffer() || isProblem() ? 170 : 20)
+    const height = y + (isProblem() ? problemHeight() : 0) + 24
     canvas.style.width = `${width}px`
     canvas.style.height = `${height}px`
     frame.style.height = `${height}px`
@@ -97,8 +90,6 @@ function CountEstimateCard(props: { state: State; theme: 'dark' | 'light'; width
       renderer.dispose()
     })
   })
-  const message = () => props.state === 'reading' ? 'Reading count...' : props.state === 'unavailable' ? 'Count unavailable'
-    : props.state === 'limit' ? 'Estimated count: 900. This node allows 512 outputs.' : 'Estimated count: 85, from the last run.'
   return <figure class="dinkster-canvas-example" data-testid={`count-estimate-${props.state}`}>
     <div ref={frame} class="dinkster-canvas-example-stage" data-fixed-surfaces="true">
       <canvas ref={canvas} role="img" aria-label={`Unpack estimate ${props.state}`} />
@@ -117,28 +108,10 @@ function CountEstimateCard(props: { state: State; theme: 'dark' | 'light'; width
           observer.observe(element)
           onCleanup(() => observer.disconnect())
         }} /></Show>
-      <Show when={hasOffer()}><CountEstimateBox x={placement().x}
-        y={placement().y + (isProblem() ? problemHeight() + 8 : 0)} width={placement().width}
-        message={message()} {...(props.state === 'reading' || props.state === 'limit' ? {} : { action: props.state === 'unavailable' ? 'Try again' : `Use ${count()}` })}
-        onAction={() => {
-          if (props.state === 'unavailable') return
-          const current = offer()
-          const invocation = current && useListCountEstimate('root', [], current)
-          if (invocation && session.dispatch(invocation).ok) {
-            setUsed(true)
-            setRevision(value => value + 1)
-          }
-        }} /></Show>
     </div>
-    <figcaption class="dinkster-metadata">{used() ? 'After Use 85: 85 outputs, no estimate box.'
-      : props.state === 'reading' || props.state === 'unavailable'
-        ? `${props.state}: visual fixture; no asset provider connected.`
-        : props.state === 'drop' ? shrinkLines().length > 0
+    <figcaption class="dinkster-metadata">{shrinkLines().length > 0
           ? '1 estimated, 3 stored: the wired third output stays dimmed and gives nothing. Clear unused slots removes it and its wire.'
-          : 'Unused output and wire cleared; 3 stays stored. This gallery does not run the downstream node.'
-        : props.state === 'limit' ? 'Above declared limit: the count is shown without an action.'
-        : props.state === 'problem' ? 'Problem first, neutral offer 8px below.'
-        : '3 stored, 85 estimated. Press Use 85 to add outputs.'}</figcaption>
+          : 'Unused output and wire cleared; 3 stays stored. This gallery does not run the downstream node.'}</figcaption>
   </figure>
 }
 
