@@ -520,20 +520,18 @@ export function solveGraphTypes(
     return (side === 'input' ? entry.inputs : entry.outputs).get(key)
   }
 
+  const outward: { key: VarKey; atoms: readonly string[]; type: TypeExpr }[] = []
   const constrainBoundary = (node: NodeId, inner: TypeExpr | undefined, outer: TypeExpr): void => {
     if (inner?.kind === 'variable') {
+      const key = varKeyOf(node, inner.templateId)
       const atoms = atomNamesOf(outer)
-      if (atoms !== undefined) vars.constrain(varKeyOf(node, inner.templateId), atoms, undefined, outer)
+      if (atoms !== undefined && vars.resolutionOf(key).kind !== 'resolved') outward.push({ key, atoms, type: outer })
     } else if ((inner?.kind === 'list' || inner?.kind === 'asset' || inner?.kind === 'stream') && inner.kind === outer.kind) {
       constrainBoundary(node, inner.element, outer.element)
     } else if (inner?.kind === 'tuple' && outer.kind === 'tuple' && inner.elements.length === outer.elements.length) {
       inner.elements.forEach((element, i) => constrainBoundary(node, element, outer.elements[i]!))
     }
   }
-  for (const pin of options.boundaryTypes ?? []) {
-    constrainBoundary(pin.node, typeAt({ node: pin.node, port: asPortId(pin.port) }, pin.side), pin.type)
-  }
-
   const substitute = (type: TypeExpr, node: NodeId, variableKeys?: ReadonlyMap<string, VarKey>, namespaceVariables = false): TypeExpr => {
     if (namespaceVariables && type.kind === 'record' && type.templateId !== undefined) return { ...type, templateId: `${node}:${type.templateId}` }
     if (type.kind === 'tuple') return { ...type, elements: type.elements.map((element) => substitute(element, node, variableKeys, namespaceVariables)) }
@@ -1054,6 +1052,14 @@ export function solveGraphTypes(
     if (typeAcceptance !== undefined && edge.signature === undefined && hasVariable(edge.fromType))
       unify(edge.fromType, edge.toType, edge.from, edge.to, edge.source)
   }
+  // Keep a known producer's type even if its consumer decodes it (for
+  // example asset<IMAGE> into IMAGE). Only unresolved variables need the
+  // outward constraint. Snapshot them before applying any consumer so two
+  // consumers constrain the same variable independently of edge order.
+  for (const pin of options.boundaryTypes ?? []) {
+    constrainBoundary(pin.node, typeAt({ node: pin.node, port: asPortId(pin.port) }, pin.side), pin.type)
+  }
+  for (const { key, atoms, type } of outward) vars.constrain(key, atoms, undefined, type)
   for (const [node, ports] of portTypes) {
     for (const [port, type] of ports.outputs) {
       const resolved = substitute(type, node)
