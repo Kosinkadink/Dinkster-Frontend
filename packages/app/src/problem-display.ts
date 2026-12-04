@@ -49,6 +49,14 @@ export interface ProblemProjection {
   readonly rows: RowProblemMap
 }
 
+/** Obsolete display data is cleaned on open and needs no user action. */
+export function isObsoleteLayoutDiagnostic(diagnostic: Diagnostic): boolean {
+  return diagnostic.origin === 'invariant' && [
+    'doc.view.danglingGraph', 'doc.view.danglingNode', 'doc.view.danglingReroute',
+    'doc.view.danglingNet', 'doc.view.guideNotCollapsed', 'doc.view.danglingGroupMember',
+  ].includes(diagnostic.code)
+}
+
 /** Run problems share occurrence attribution without making a warning a failed run. */
 export function executionProblemDiagnostics(execution: ExecutionState): readonly Diagnostic[] {
   return [...execution.errors, ...(execution.warnings ?? []).flatMap((entry) => {
@@ -93,10 +101,7 @@ export function uniqueProblemDiagnostics(diagnostics: readonly Diagnostic[], doc
   const notInstalled = new Set(diagnostics.filter((d) => d.code === 'compile.schema.unknown').map((d) => d.data?.['nodeType']))
   const seen = new Set<string>()
   return diagnostics.filter((diagnostic) => {
-    if (diagnostic.origin === 'invariant' && [
-      'doc.view.danglingGraph', 'doc.view.danglingNode', 'doc.view.danglingReroute',
-      'doc.view.danglingNet', 'doc.view.guideNotCollapsed', 'doc.view.danglingGroupMember',
-    ].includes(diagnostic.code)) return false
+    if (isObsoleteLayoutDiagnostic(diagnostic)) return false
     if (engineCheck(diagnostic) && diagnosticNodeTargets(diagnostic, document)
       .some((target) => blockedNodes.has(occurrenceKey(target) ?? ''))) return false
     if (diagnostic.code === 'schema.unresolvedType' && notInstalled.has(diagnostic.data?.['nodeType'])) return false
