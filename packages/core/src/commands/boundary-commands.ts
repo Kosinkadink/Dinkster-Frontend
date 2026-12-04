@@ -373,14 +373,16 @@ const boundaryAddItem: CommandDefinition = {
       const def = graphOf(doc, params.graphId)
       const binding = { kind: 'unbound', type: params.type,
         ...(params.viaReroute === undefined ? {} : { viaReroute: params.viaReroute }) }
-      if (!def || typeof params.itemId !== 'string' || params.itemId.length === 0 ||
+      if (!def || (params.itemId !== undefined && (typeof params.itemId !== 'string' || params.itemId.length === 0)) ||
           typeof params.displayName !== 'string' ||
           (params.viaReroute !== undefined && (typeof params.viaReroute !== 'string' || def.reroutes[params.viaReroute] === undefined)) ||
           validateBoundaryBindingShape(binding).length > 0)
-        return [err('params.invalid', 'boundary.addItem: an unbound slot needs its type, name, item id and, if supplied, an existing junction')]
-      if (idTaken(def, binding as BoundaryBinding, params.itemId))
+        return [err('params.invalid', 'boundary.addItem: an unbound slot needs its type, name and, if supplied, an existing junction and a nonempty item id')]
+      if (typeof params.itemId === 'string' && idTaken(def, binding as BoundaryBinding, params.itemId))
         return [err('boundary.duplicateId', `boundary.addItem: boundary item '${params.itemId}' already exists`)]
-      appendItem(tx, def, params.side, binding as BoundaryBinding, { itemId: params.itemId, displayName: params.displayName })
+      appendItem(tx, def, params.side, binding as BoundaryBinding, {
+        ...(typeof params.itemId === 'string' ? { itemId: params.itemId } : {}), displayName: params.displayName,
+      })
       return []
     }
     if (

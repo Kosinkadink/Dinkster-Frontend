@@ -5856,6 +5856,31 @@ export class InteractionController {
         } }]))
         return
       }
+      const junction = g.fromReroute === undefined ? undefined : scene.reroutes.find((dot) => dot.id === g.fromReroute)
+      const junctionFrame = scene.nodes.find((node) => node.id === junction?.source?.frameId)
+      if (g.moved && junction?.source !== undefined && junctionFrame?.frame !== undefined &&
+          Math.abs(w.x - junctionFrame.x - junctionFrame.layout.width) <= PIN_HIT_RADIUS &&
+          w.y > junctionFrame.y + junctionFrame.layout.headerHeight && w.y < junctionFrame.y + junctionFrame.layout.height &&
+          (hit.kind === 'empty' || (hit.kind === 'body' || hit.kind === 'resize') && hit.node.id === junctionFrame.id) &&
+          (this.rerouteOutputEndpoint(scene, junction.id) !== undefined || this.rerouteBoundarySource(scene, junction.id) !== undefined)) {
+        const endpoint = this.rerouteOutputEndpoint(scene, junction.id)
+        const source = endpoint && scene.nodes.find((node) => node.id === endpoint.node)?.source
+        if (endpoint !== undefined && source !== undefined) {
+          this.host.dispatch({ command: 'boundary.addItem', params: {
+            graphId: junction.source.graphId, side: 'outputs', ...endParams(endpoint),
+            node: source.nodeId, viaReroute: junction.source.id,
+          } })
+          return
+        }
+        const entering = this.rerouteBoundarySource(scene, junction.id)!
+        const sourceItem = entering.from.kind === 'port' ? entering.from.port : 'value'
+        const pin = junctionFrame.layout.pins.find((pin) => pin.portId === sourceItem)
+        this.host.dispatch({ command: 'boundary.addItem', params: {
+          graphId: junction.source.graphId, side: 'outputs', kind: 'unbound', displayName: pin?.label ?? sourceItem,
+          type: g.anchorType as unknown as Json, viaReroute: junction.source.id,
+        } })
+        return
+      }
       const fixed = g.seeking === 'in' ? g.fromPort ?? g.fromTap : g.intoPort
       const source = fixed && scene.nodes.find((node) => node.id === fixed.node)?.source
       const frame = source && scene.nodes.find((node) => node.id === source.frameId)

@@ -1302,7 +1302,8 @@ export function deriveBoundarySchema(
       continue
     }
     if (item.binds.kind === 'unbound') {
-      const fromInput = item.binds.fromInput
+      const fromInput = item.binds.fromInput ?? (item.binds.viaReroute === undefined
+        ? undefined : rerouteBoundaryInput(graph, item.binds.viaReroute)?.id)
       const input = fromInput === undefined ? undefined : items.find((row) => row.kind === 'input' && row.id === fromInput)
       if (item.binds.fromInput !== undefined && input?.kind !== 'input') {
         fail('boundary.missingInput', `boundary output '${item.id}' passes through a missing input '${item.binds.fromInput}'`)
