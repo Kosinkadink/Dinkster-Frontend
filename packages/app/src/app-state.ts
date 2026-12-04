@@ -7507,7 +7507,7 @@ export class AppState {
   async prepareEditInBackground(tab: Tab, invocation: CommandInvocation): Promise<PreparedDocumentDispatch> {
     if (isReadOnlyTab(tab)) return this.refuseFrozenEdit(tab)
     const store = tab.store
-    const registry = this.registryForTab(tab)
+    const registry = this.registryForTab(tab) ?? this.keptRegistryForTab(tab)
     const extensionRevision = this.extensionRevision.get()
     const locale = activeLocale.get().tag
     const seedControllerEnabled = this.settings.get<boolean>('features.seedController.enabled')
@@ -7515,7 +7515,7 @@ export class AppState {
     const stack = tab.graphStack.get()
     const path = tab.instancePath.get()
     const current = (): boolean => !this.disposed && this.tabs.get().includes(tab) && tab.store === store &&
-      this.registryForTab(tab) === registry && this.extensionRevision.get() === extensionRevision &&
+      (this.registryForTab(tab) ?? this.keptRegistryForTab(tab)) === registry && this.extensionRevision.get() === extensionRevision &&
       activeLocale.get().tag === locale && this.settings.get<boolean>('features.seedController.enabled') === seedControllerEnabled &&
       this.backendForTab(tab) === backend && tab.graphStack.get() === stack && tab.instancePath.get() === path
     const stale = (): Extract<CommandOutcome, { ok: false }> => ({ ok: false,

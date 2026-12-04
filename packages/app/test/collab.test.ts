@@ -946,7 +946,7 @@ describe('background edit authority', () => {
   it('publishes a checked edit once and refuses candidates after schemas or navigation change', async () => {
     const app = makeApp(new FakeCollabServer())
     const tab = activeTab(app)
-    expect(addNode(app, tab).ok).toBe(true)
+    expect((await addNode(app, tab, 'PreviewImage')).ok).toBe(true)
     const graphId = tab.store.doc.root
     const nodeId = Object.keys(tab.store.doc.graphs[graphId]!.nodes)[0]!
     const invocation = { command: 'node.move', params: { graphId, positions: { [nodeId]: { x: 43, y: -27 } } } }
@@ -971,6 +971,13 @@ describe('background edit authority', () => {
     const pending = app.prepareEditInBackground(tab, invocation)
     tab.instancePath.set([...tab.instancePath.get()])
     expect((await pending).ok).toBe(false)
+    expect(tab.store.doc).toEqual(before)
+
+    backend.keptRegistry.set(backend.registry.get())
+    backend.registry.set(undefined)
+    const controller = { command: 'node.setController', params: { graphId, nodeId, inputId: 'missing', mode: 'increment' } }
+    expect(tab.store.prepareDispatch!(controller).ok).toBe(false)
+    expect((await app.prepareEditInBackground(tab, controller)).ok).toBe(false)
     expect(tab.store.doc).toEqual(before)
   })
 })

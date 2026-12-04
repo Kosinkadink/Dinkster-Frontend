@@ -33,23 +33,28 @@ export class WorkflowCommandWorker {
         }
         try {
           if (this.worker === undefined) {
-            this.worker = new Worker(new URL('./workflow-command-worker-entry.ts', import.meta.url), { type: 'module' })
-            this.worker.onmessage = ({ data }: MessageEvent<{ id: number; reads?: readonly ViewRead[]; result?: WorkflowCommandResult; error?: string }>) => {
+            const worker = new Worker(new URL('./workflow-command-worker-entry.ts', import.meta.url), { type: 'module' })
+            this.worker = worker
+            worker.onmessage = ({ data }: MessageEvent<{ id: number; reads?: readonly ViewRead[]; result?: WorkflowCommandResult; error?: string }>) => {
+              if (this.worker !== worker) return
               const pending = this.pending.get(data.id)
               if (pending === undefined) return
               try {
                 if (data.reads !== undefined) {
-                  this.worker!.postMessage({ id: data.id, answers: new Map(data.reads.map((query) => [query.key, pending.read(query)])) })
+                  const answers = new Map(data.reads.map((query) => [query.key, pending.read(query)]))
+                  if (this.worker === worker && this.pending.get(data.id) === pending) worker.postMessage({ id: data.id, answers })
                 } else {
                   this.pending.delete(data.id)
                   if (data.result !== undefined) pending.resolve(data.result)
                   else pending.reject(new Error(data.error ?? 'Command evaluation failed'))
                 }
               } catch (error) {
-                this.dispose(error instanceof Error ? error : new Error(String(error)))
+                if (this.worker === worker) this.dispose(error instanceof Error ? error : new Error(String(error)))
               }
             }
-            this.worker.onerror = () => this.dispose(new Error('Command worker failed'))
+            worker.onerror = () => {
+              if (this.worker === worker) this.dispose(new Error('Command worker failed'))
+            }
           }
           this.sender.send(this.worker, id, captured)
         } catch (error) {
@@ -65,7 +70,11 @@ export class WorkflowCommandWorker {
   }
 
   dispose(error = new Error('Command worker stopped')): void {
-    this.worker?.terminate()
+    if (this.worker !== undefined) {
+      this.worker.onmessage = null
+      this.worker.onerror = null
+      this.worker.terminate()
+    }
     this.worker = undefined
     this.sender = new WorkflowWorkerSender()
     for (const frame of this.frames.values()) cancelAnimationFrame(frame)
