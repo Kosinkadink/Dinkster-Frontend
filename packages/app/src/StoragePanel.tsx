@@ -122,7 +122,7 @@ export function StorageFolders(props: {
   const [leaving, setLeaving] = createSignal<{ readonly id: string; readonly model: boolean; readonly saving?: boolean; readonly location?: string }>()
   const [replacement, setReplacement] = createSignal('')
   const [notification, setNotification] = createSignal<{ readonly message: string; readonly tone?: 'error' | 'success' }>()
-  const [deleting, setDeleting] = createSignal<FolderRemovalPreview>()
+  const [deleting, setDeleting] = createSignal<{ readonly folder: FolderRemovalPreview; readonly name: string }>()
   const [openedModels, setOpenedModels] = createSignal<readonly string[]>([])
   const [openedOtherChildren, setOpenedOtherChildren] = createSignal<readonly string[]>([])
   let generation = 0
@@ -284,12 +284,12 @@ export function StorageFolders(props: {
   const removalBlocked = (folder: FolderRemovalPreview) => !folder.writable ? message('storagePanel.delete.readOnly')
     : folder.usedBy.length ? message('storagePanel.delete.usedBy', { projects: folder.usedBy.map((project) => `"${project.name}"`).join(', ') })
     : !folder.available ? message('storagePanel.delete.unavailable') : undefined
-  const deleteItems = (id: string): MenuEntry[] => {
+  const deleteItems = (id: string, name = placeLabel(message, id)): MenuEntry[] => {
     const folder = removal(id)
     const reason = folder && removalBlocked(folder)
     return folder ? [{ label: message('storagePanel.delete.action'), icon: Trash2, intent: 'remove',
       disabled: disabled(), ...(reason ? { disabledReason: reason } : {}),
-      onSelect: () => setDeleting(folder) }] : []
+      onSelect: () => setDeleting({ folder, name }) }] : []
   }
   const counts = (ids: readonly string[]) => ids.map((id) => all().find((row) => row.id === id)).filter((row): row is MountDescriptor => row !== undefined)
   const reading = (mounts: readonly MountDescriptor[]) => {
@@ -534,7 +534,7 @@ export function StorageFolders(props: {
       setReplacement('')
       setLeaving({ id: mount.id, model: false, ...(location?.enabled && location.visibility !== 'always-on' ? { location: location.id } : {}) })
     } },
-    ...deleteItems(mount.id),
+    ...deleteItems(mount.id, placeLabel(message, location?.id ?? mount.id)),
   ]
   const modelRow = (location: ModelLocation, mount: MountDescriptor | undefined, color: string | undefined, used: boolean): JSX.Element => {
     const place: Place = mount ? { location, mount } : { location }
@@ -618,7 +618,7 @@ export function StorageFolders(props: {
       ...(location.mode === 'readwrite' && models()?.settings.downloadLocation !== location.id
         ? [{ label: message('storagePanel.downloadHere'), disabled: disabled(), onSelect: () => { const state = models()!; void perform(() => props.connection.updateModelSettings({ ...state.settings, downloadLocation: location.id }, state.revision)) } }] : []),
     ]
-    const items = (): MenuEntry[] => mount ? [...modelItems(), ...(used ? mountItems(mount, location) : deleteItems(mount.id))]
+    const items = (): MenuEntry[] => mount ? [...modelItems(), ...(used ? mountItems(mount, location) : deleteItems(mount.id, placeName(place)))]
       : [...modelItems(), ...(location.enabled && location.visibility !== 'always-on'
         ? ['separator' as const, { label: message('projectFolders.remove'), disabled: disabled(), onSelect: () => setLeaving({ id: location.id, model: true }) }] : [])]
     const leavingHere = () => mount ? leaving()?.model === false && leaving()?.id === mount.id && !leaving()?.saving : leaving()?.model === true && leaving()?.id === location.id
@@ -764,14 +764,15 @@ export function StorageFolders(props: {
         </PanelPage>}
       </Show>
     </ProductPageLoad>
-    <Show when={deleting()}>{(folder) => <DeleteFolderDialog folder={folder()} connection={props.connection}
-      blocked={removalBlocked} onCancel={() => setDeleting(undefined)} onDeleted={async (folder, result) => {
+    <Show when={deleting()}>{(selection) => <DeleteFolderDialog folder={selection().folder} name={selection().name} connection={props.connection}
+      blocked={removalBlocked} onCancel={() => setDeleting(undefined)} onDeleted={async (_folder, result) => {
         const owner = generation
+        const name = selection().name
         setDeleting(undefined)
         await load()
         if (owner !== generation) return
         setNotification({ message: message(result.removed ? 'storagePanel.delete.done' : 'storagePanel.delete.remaining', {
-          folder: folder.name, count: result.remainingFiles,
+          folder: name, count: result.remainingFiles,
         }), ...(result.removed ? {} : { tone: 'error' }) })
       }} />}</Show>
     <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
