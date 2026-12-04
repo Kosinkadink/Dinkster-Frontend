@@ -3,8 +3,9 @@ import { asNodeId, asPortId, isPortEndpoint, isWidgetTapRef, type LinkEndpoint, 
 import { subgraphDefIdOf } from '../invariants.js'
 import { buildRerouteIndex, traceEndpointAll } from '../reroute.js'
 import type { SchemaResolver } from '../schema/derive-boundary.js'
-import { buildGraphConnectivity } from '../schema/elaborate.js'
-import { cardinalityOf, type OuterSource, type TypeExpr } from '../schema/model.js'
+import { buildGraphConnectivity, elaborateInterface, elabInputsOf } from '../schema/elaborate.js'
+import { canonicalTypeIdOf, cardinalityOf, type OuterSource, type TypeExpr } from '../schema/model.js'
+import { typesCompatible } from '../schema/type-relations.js'
 import { solveGraphTypes, type SolveOptions, type SolveResult } from '../schema/solve.js'
 import { documentNodeResolver } from './compile.js'
 import { effectiveOccurrenceTopology, resolveOccurrenceLinkEndpoint, resolveOwner, type EffectiveLink, type EffectiveLinkIdentity, type EffectiveOccurrenceTopology } from './effective-topology.js'
@@ -140,7 +141,7 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
     }
     const effective = owner === undefined ? undefined : effectiveOccurrenceTopology(document, resolve, owner)
     const occurrenceView = occurrenceDynamicView(document, resolve, instancePath)
-    const solveGraph: GraphDef = {
+    let solveGraph: GraphDef = {
       ...graph,
       nodes: Object.fromEntries(Object.entries(graph.nodes).map(([id, node]) => {
         const dynamic = occurrenceView?.dynamic.get(id)
@@ -157,6 +158,31 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
     }
     const baseConnectivity = buildGraphConnectivity(solveGraph)
     const projectedInputs = constraintsOf(effective, graph.id)
+    const nodes = { ...solveGraph.nodes }
+    for (const node of Object.values(nodes)) {
+      const incoming = projectedInputs.filter(({ to }) => to.node === node.id)
+      if (incoming.length === 0) continue
+      const schema = resolveDocumentNode(sourceGraphId, node)
+      if (schema === undefined) continue
+      let dynamic = node.dynamic
+      const slots = elabInputsOf(elaborateInterface(schema, node, baseConnectivity(node.id), { includeDormant: true }))
+      for (const slot of slots) {
+        if (slot.origin.kind !== 'slot' || slot.origin.variants === undefined) continue
+        const owner = occurrenceView.valueOwners.get(node.id)?.get(slot.origin.construct)
+        if (owner !== undefined && document.graphs[owner.graphId]?.nodes[owner.nodeId]?.dynamic?.[owner.valueKey]?.selected !== undefined) continue
+        const producers = incoming.filter(({ to }) => to.port === slot.address.port)
+        if (producers.length === 0 || producers.some(({ type }) => {
+          const id = canonicalTypeIdOf(type)
+          return id === undefined || id.includes('*')
+        })) continue
+        const matches = slot.origin.variants.filter((variant) => producers.every(({ type }) => typesCompatible(type, variant.type)))
+        if (matches.length !== 1) continue
+        const selected = matches[0]!.key
+        dynamic = { ...dynamic, [slot.origin.construct]: { ...dynamic?.[slot.origin.construct], selected } }
+      }
+      if (dynamic !== undefined && dynamic !== node.dynamic) nodes[node.id] = { ...node, dynamic }
+    }
+    solveGraph = { ...solveGraph, nodes }
     const projectedInputKeys = new Map<string, Set<string>>()
     const projectedOutputKeys = new Map<string, Set<string>>()
     for (const constraint of projectedInputs) {
@@ -217,7 +243,9 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
 /** Resolve parent producers outward for occurrence-local solving and boundary display. */
 export function projectedParentTypes(document: WorkflowDocument, resolve: SchemaResolver, topology: EffectiveOccurrenceTopology, graphId: string, owner?: OccurrenceRef) {
   const solver = occurrenceTypeSolver(document, resolve)
-  return { constraints: solver.constraintsOf(topology, graphId), types: solver.types, boundaryTypes: solver.boundaryTypesOf(owner, topology) }
+  const path = owner === undefined ? [] : [...owner.instancePath, owner.node]
+  return { constraints: solver.constraintsOf(topology, graphId), types: solver.types, boundaryTypes: solver.boundaryTypesOf(owner, topology),
+    nodes: solver.solve(graphId, path)?.graph.nodes }
 }
 
 /** Solve one occurrence without sharing its incoming constraints with sibling instances. */

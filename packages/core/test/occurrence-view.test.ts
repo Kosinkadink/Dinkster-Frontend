@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { compile, documentResolver } from '../src/compile/compile.js'
+import { compile, documentNodeResolver, documentResolver } from '../src/compile/compile.js'
 import { occurrenceDynamicView } from '../src/compile/occurrence-view.js'
 import type { WorkflowDocument } from '../src/format/document.js'
 import { asConnectionId } from '../src/ids.js'
 import type { InputSpec, NodeSchema } from '../src/schema/model.js'
 import { elaborateInterface, elabInputsOf } from '../src/schema/elaborate.js'
+import { createLocalSession } from '../src/commands/session.js'
+import { coreCommandRegistry } from '../src/commands/core-commands.js'
 
 const countOutputSchema: NodeSchema = {
   type: 'CountOutput', displayName: 'CountOutput', category: 'test', source: 'v3', isOutputNode: false,
@@ -32,6 +34,102 @@ const docOf = (graphs: Record<string, unknown>): WorkflowDocument => ({
 } as unknown as WorkflowDocument)
 
 describe('occurrenceDynamicView', () => {
+  it('compiles independent kinds and dependent values from parent wires and Repeat items without editing the body', () => {
+    const media: NodeSchema = {
+      type: 'Media', displayName: 'Media', category: 'test', source: 'v3', isOutputNode: true,
+      body: [{ kind: 'typeChoice', id: 'source', required: true, default: 'video', rows: [], variants: [
+        { key: 'video', type: { kind: 'concrete', name: 'VIDEO' }, rows: [] },
+        { key: 'image', type: { kind: 'concrete', name: 'IMAGE' }, rows: [
+          { kind: 'input', id: 'fps', type: { kind: 'concrete', name: 'FLOAT' }, optional: true,
+            widget: { widgetType: 'FLOAT', options: {}, default: 37.5 } },
+        ] },
+      ] }],
+    }
+    for (const repeated of [false, true]) {
+      const producer = (name: string): NodeSchema => ({ type: name, displayName: name, category: 'test', source: 'v3', isOutputNode: false,
+        body: [{ kind: 'output', id: 'out', type: repeated && name === 'IMAGE'
+          ? { kind: 'list', element: { kind: 'concrete', name } } : { kind: 'concrete', name } }] })
+      const resolver = (type: string) => type === 'Media' ? media : ['IMAGE', 'VIDEO'].includes(type) ? producer(type) : undefined
+      const doc = docOf({
+        g0: { ...graph('g0', {
+          image: { id: 'image', type: 'IMAGE', values: {} }, video: { id: 'video', type: 'VIDEO', values: {} },
+          a: { id: 'a', type: '#body', values: {}, ...(repeated ? { region: { kind: 'repeat', elementPorts: ['feed'] } } : {}) },
+          b: { id: 'b', type: '#body', values: {} },
+        }), links: {
+          imageFeed: { id: 'imageFeed', from: { node: 'image', port: 'out' }, to: { node: 'a', port: 'feed' } },
+          videoFeed: { id: 'videoFeed', from: { node: 'video', port: 'out' }, to: { node: 'b', port: 'feed' } },
+        } },
+        body: graph('body', { save: { id: 'save', type: 'Media', values: {} } }, {
+          body: [{ kind: 'input', id: 'feed', binds: { kind: 'port', node: 'save', port: 'source' } }],
+        }),
+      })
+      const before = structuredClone(doc)
+      const result = compile({ document: doc, revision: 0, resolve: resolver, scope: { kind: 'full' },
+        connection: asConnectionId('media'), schemaHash: 'media', graphFeatures: ['regions'] })
+      expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+      if (!result.ok) throw new Error('media compilation failed')
+      if (repeated) {
+        const entry = result.artifact.dinksterGraph!.nodes.a!
+        expect('region' in entry && entry.region.body.nodes.save).toMatchObject({
+          slotVariants: { source: 'image' }, inputs: { 'source.fps': 37.5 },
+        })
+      } else {
+        expect(result.artifact.prompt['a.save']).toMatchObject({ slotVariants: { source: 'image' },
+          inputs: { source: ['image', 0], 'source.fps': 37.5 } })
+      }
+      expect(result.artifact.prompt['b.save']).toMatchObject({ slotVariants: { source: 'video' }, inputs: { source: ['video', 0] } })
+      expect(result.artifact.prompt['b.save']!.inputs).not.toHaveProperty('source.fps')
+      expect(doc).toEqual(before)
+      if (repeated) {
+        const session = createLocalSession(doc, coreCommandRegistry(), { schemaResolverFor: () => resolver })
+        const original = session.doc
+        const refusal = session.dispatch({ command: 'region.setPortRole', params: {
+          graphId: 'g0', nodeId: 'a', side: 'input', portId: 'feed', role: 'broadcast',
+        } })
+        expect(refusal.ok).toBe(false)
+        expect(refusal.diagnostics.map(diagnostic => diagnostic.code)).toEqual(['region.listNeedsEachItem'])
+        expect(session.doc).toBe(original)
+        expect(session.canUndo).toBe(false)
+        const compatible = docOf({ ...doc.graphs, g0: { ...doc.graphs.g0, links: {
+          ...doc.graphs.g0!.links,
+          imageFeed: { id: 'imageFeed', from: { node: 'video', port: 'out' }, to: { node: 'a', port: 'feed' } },
+        } } })
+        const scalar = createLocalSession(compatible, coreCommandRegistry(), { schemaResolverFor: () => resolver })
+        const changed = scalar.dispatch({ command: 'region.setPortRole', params: {
+          graphId: 'g0', nodeId: 'a', side: 'input', portId: 'feed', role: 'broadcast',
+        } })
+        expect(changed.ok, JSON.stringify(changed.diagnostics)).toBe(true)
+        expect(scalar.doc.graphs.g0!.links).toEqual(compatible.graphs.g0!.links)
+        expect(scalar.doc.graphs.g0!.nodes.a!.region).toEqual({ kind: 'repeat', countPort: '$times' })
+        expect(scalar.canUndo).toBe(true)
+      }
+      if (!repeated) {
+        let exposed = docOf({
+          ...doc.graphs,
+          g0: { ...doc.graphs.g0, nodes: {
+            ...doc.graphs.g0!.nodes,
+            a: { ...doc.graphs.g0!.nodes.a, dynamic: { feed: { selected: 'image' } } },
+            b: { ...doc.graphs.g0!.nodes.b, dynamic: { feed: { selected: 'video' } } },
+          } },
+          body: { ...doc.graphs.body, boundary: { body: [
+            { kind: 'input', id: 'feed', binds: { kind: 'port', node: 'save', port: 'source' } },
+            { kind: 'input', id: 'fps', promoted: true, binds: { kind: 'port', node: 'save', port: 'source.fps' } },
+          ] } },
+        })
+        for (const plugged of [true, false]) {
+          if (!plugged) exposed = docOf({ ...exposed.graphs, g0: { ...exposed.graphs.g0, links: { videoFeed: exposed.graphs.g0!.links.videoFeed! } } })
+          const resolveNode = documentNodeResolver(exposed, resolver)
+          const fpsOf = (id: string) => elabInputsOf(elaborateInterface(resolveNode('g0', exposed.graphs.g0!.nodes[id]!, [])!,
+            exposed.graphs.g0!.nodes[id]!, { isInputConnected: () => false, isOutputConnected: () => false }, { includeDormant: true }))
+            .find(input => input.address.port === 'fps')!
+          expect(fpsOf('a').spec.unavailable).toBeUndefined()
+          expect(fpsOf('b').spec.unavailable?.inactive).toBe(true)
+          expect(occurrenceDynamicView(exposed, resolver, ['a']).dynamic.get('save')?.source?.selected).toBe('image')
+        }
+      }
+    }
+  })
+
   it('preserves socket-only stored values beside promoted fields through nested instances', () => {
     const sink: NodeSchema = { type: 'Sink', displayName: 'Sink', category: 'test', source: 'v3', isOutputNode: true,
       body: [{ kind: 'input', id: 'count', type: { kind: 'concrete', name: 'INT' }, optional: false,
