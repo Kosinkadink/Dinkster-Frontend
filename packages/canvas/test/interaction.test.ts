@@ -2488,9 +2488,7 @@ describe('occurrence region index pins', () => {
     harness.fire('pointerdown', frame.x + output.innerX!, frame.y + output.y)
     harness.fire('pointermove', 1400, 1000)
     harness.fire('pointerup', 1400, 1000)
-    expect(boundaryItems(store.doc.graphs.body!.boundary, 'outputs')).toEqual([
-      { kind: 'output', id: 'result', displayName: 'result', binds: { kind: 'unbound', type: { kind: 'concrete', name: 'FLOAT' } } },
-    ])
+    expect(boundaryItems(store.doc.graphs.body!.boundary, 'outputs')).toEqual([])
     expect(store.undo()).toBe(true)
     expect(store.doc.graphs.body).toEqual(document.graphs.body)
     harness.controller.dispose()
@@ -2510,7 +2508,7 @@ describe('occurrence region index pins', () => {
         loop: { id: 'loop', type: '#body', values: { feed: 2 }, region: { kind: 'repeat', countPort: '$times' } },
         sibling: { id: 'sibling', type: '#body', values: { feed: 7 }, region: { kind: 'repeat', countPort: '$times' } },
       }, links: {}, nets: {}, reroutes: {} },
-      body: { id: 'body', name: 'Body', nextOrdinal: 1, nodes: { work: { id: 'work', type: 'Pass', values: {} } },
+      body: { id: 'body', name: 'Body', keepUnusedPins: true, nextOrdinal: 1, nodes: { work: { id: 'work', type: 'Pass', values: {} } },
         links: {}, nets: {}, reroutes: {}, boundary: { body: [
           { kind: 'input', id: 'feed', displayName: 'Starting value', binds: { kind: 'port', node: 'work', port: 'value' } },
           { kind: 'output', id: 'result', binds: { kind: 'port', node: 'work', port: 'result' } },
@@ -3290,6 +3288,62 @@ describe('small flow node wire gestures', () => {
     }
   })
 
+  it('keeps a moved wire on refused pins but disconnects when released away from a pin', () => {
+    const schemas = new Map(['source', 'sink', 'other'].map((id) => [id, parseDinksterSchema(id, {
+      schemaVersion: 2, nodeType: id, version: 1, displayName: id, interface: [],
+      body: [{ kind: id === 'source' ? 'output' : 'input', id: 'value',
+        type: { kind: 'concrete', types: [id === 'other' ? 'native.other' : 'native.value'] } }],
+    } as DinksterWireSchema).schema!]))
+    const resolve = (type: string) => schemas.get(type)
+    for (const target of ['wrong-type', 'wrong-direction', 'body', 'empty'] as const) {
+      const loaded = loadDocument({
+        format: 'dinkster-workflow', formatVersion: 1, lineage: 'moved-pin-refusal', root: 'g0',
+        graphs: { g0: { id: 'g0', name: 'Refusal', nextOrdinal: 4, nodes: {
+          source: { id: 'source', type: 'source', values: {} },
+          sink: { id: 'sink', type: 'sink', values: {} },
+          other: { id: 'other', type: 'other', values: {} },
+        }, links: { original: { id: 'original', from: { node: 'source', port: 'value' }, to: { node: 'sink', port: 'value' } } }, nets: {}, reroutes: {} } },
+        view: { graphs: { g0: { nodes: {
+          source: { position: { x: 20, y: 20 } }, sink: { position: { x: 400, y: 20 } },
+          other: { position: { x: 400, y: 200 } },
+        } } } },
+      })
+      const store = new DocumentStore(loaded.document!, coreCommandRegistry(), 200, undefined,
+        () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+      const before = store.doc
+      const scene = buildScene({ document: before, graphId: 'g0', resolve, tokens: defaultTokens,
+        measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+      const source = scene.nodes.find((node) => node.id === 'source')!
+      const sink = scene.nodes.find((node) => node.id === 'sink')!
+      const other = scene.nodes.find((node) => node.id === 'other')!
+      const input = sink.layout.pins.find((pin) => pin.direction === 'in')!
+      const output = source.layout.pins.find((pin) => pin.direction === 'out')!
+      const otherInput = other.layout.pins.find((pin) => pin.direction === 'in')!
+      const end = target === 'wrong-type' ? { x: other.x, y: other.y + otherInput.y }
+        : target === 'wrong-direction' ? { x: source.x + source.layout.width, y: source.y + output.y }
+        : target === 'body' ? { x: other.x + other.layout.width / 2, y: other.y + other.layout.headerHeight / 2 }
+        : { x: 800, y: 500 }
+      let reason: string | undefined
+      const harness = interactionHarness(scene, {
+        dispatch: (invocation) => store.dispatch(invocation),
+        onLinkDropRefused: (code) => { reason = code },
+      })
+      harness.fire('pointerdown', sink.x, sink.y + input.y)
+      harness.fire('pointermove', end.x, end.y)
+      harness.fire('pointerup', end.x, end.y)
+      if (target === 'wrong-type' || target === 'wrong-direction') {
+        expect(store.doc, target).toEqual(before)
+        expect(reason).toBe(target === 'wrong-type' ? 'wire.typeRefused' : 'wire.direction')
+      } else {
+        expect(store.doc.graphs.g0!.links, target).toEqual({})
+        expect(reason).toBeUndefined()
+        store.undo()
+        expect(store.doc.graphs.g0!.links).toEqual(before.graphs.g0!.links)
+      }
+      harness.controller.dispose()
+    }
+  })
+
   it.each([
     ['dinkster.utilities.or_else', 'values.2', 'PrimitiveInt', false],
     ['dinkster.utilities.or_else', 'values.2', 'EmptyImage', true],
@@ -3487,9 +3541,7 @@ it('keeps a subgraph output on its fed reroute through compilation, reopen, and 
   disconnect.fire('pointerdown', exposedOutputs.x, exposedOutputs.y + exposedPin.y)
   disconnect.fire('pointermove', 950, 500)
   disconnect.fire('pointerup', 950, 500)
-  expect(boundaryItems(store.doc.graphs.body!.boundary, 'outputs')).toEqual([
-    { id: 'amount', displayName: 'Amount', kind: 'output', binds: { kind: 'unbound', type: { kind: 'concrete', name: 'FLOAT' } } },
-  ])
+  expect(boundaryItems(store.doc.graphs.body!.boundary, 'outputs')).toEqual([])
   expect(store.doc.graphs.body!.links).toEqual(before.graphs.body!.links)
   expect(store.undo()).toBe(true)
   expect(store.doc).toEqual(exposed)
@@ -3641,7 +3693,7 @@ describe('modifier parity across link endpoint kinds', () => {
     connected, startX, altKey, dropX, dropY, itemId,
   }) => {
     const refused = vi.fn()
-    const harness = interactionHarness(tapBoundaryScene(connected), { onBoundaryExposureRefused: refused })
+    const harness = interactionHarness(tapBoundaryScene(connected), { onLinkDropRefused: refused })
     harness.fire('pointermove', 50, 30)
     harness.fire('pointerdown', startX, 32, { altKey })
     harness.fire('pointermove', dropX, dropY, { altKey })

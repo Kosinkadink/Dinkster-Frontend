@@ -32,6 +32,7 @@ import {
 } from './contract.js'
 import { applyOwnedOps, getAtPath, invertOps, type PatchOp } from './patch.js'
 import { nodesChangedBy, pruneOccurrenceListCounts, storeKnownListCounts, storeStartState } from './start-state.js'
+import { pruneUnusedBoundaryPins } from './unused-boundary-pins.js'
 import { groupMembershipAfter, type GroupGeometryResolver } from '../group-membership.js'
 
 export type BoundaryPositionResolver = (
@@ -539,6 +540,7 @@ export class DocumentStore implements DocumentStoreContract {
     try {
       const context = this.executionContext()
       commandDiags = executeCommand(def, this.doc, ownedInvocation.params, tx, context)
+      if (!def.replaysHistory && !hasErrors(commandDiags)) pruneUnusedBoundaryPins(this.doc, tx)
       if (context.kind === 'initial' && !hasErrors(commandDiags) && !def.replaysHistory) pruneOccurrenceListCounts(tx)
       // The last part of every command: a required choice that now exists
       // with nothing stored gets its start key, and a group that grows by hand

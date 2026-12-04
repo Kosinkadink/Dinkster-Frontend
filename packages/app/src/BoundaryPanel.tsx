@@ -101,6 +101,7 @@ import {
 } from './app-state.js'
 import { useSignal } from './solid-adapter.js'
 import { ProductNumberInput } from './ProductNumberInput.js'
+import { showUnusedPinNotices } from './unused-pin-notices.js'
 
 type Side = 'inputs' | 'outputs'
 
@@ -745,8 +746,12 @@ export function BoundaryPanel(props: { app: AppState }) {
     const request = {}
     setPending(request)
     try {
+      const before = store.doc
+      const path = [...ctx.tab.instancePath.get(), ...ctx.outsideNode ? [ctx.outsideNode] : []]
       const outcome = await props.app.dispatchTo(ctx.tab, invocation)
       if (lifetime !== owner || activeTab() !== ctx.tab || ctx.tab.store !== store) return false
+      if (outcome.ok && invocation.command === 'boundary.setKeepUnusedPins')
+        showUnusedPinNotices(props.app, ctx.tab, before, outcome.doc, path)
       if (outcome.ok) setNotice((current) => current?.key.startsWith('show:') && current.key !== key ? current : undefined)
       else if (outcome.diagnostics[0]) setNotice({ key, text: outcome.diagnostics[0].message })
       return outcome.ok
@@ -836,9 +841,12 @@ export function BoundaryPanel(props: { app: AppState }) {
   const bulkRemoval = (): boolean => {
     const request = removal()
     const ctx = context()
-    return request !== undefined && request.item === undefined && request.tabId === ctx?.tab.id && request.graphId === ctx?.def.id
+    return ctx?.def.keepUnusedPins === true && request !== undefined && request.item === undefined && request.tabId === ctx.tab.id && request.graphId === ctx.def.id
   }
-  const disconnectedCount = (): number => rows().filter((row) => isDisconnectedBoundaryItem(row.item)).length
+  const disconnectedCount = (): number => {
+    const def = context()?.def
+    return def?.keepUnusedPins ? rows().filter((row) => isDisconnectedBoundaryItem(def, row.item)).length : 0
+  }
   const removeDisconnected = async (): Promise<void> => {
     const ctx = context()
     if (!ctx || !bulkRemoval()) return
@@ -1546,6 +1554,10 @@ export function BoundaryPanel(props: { app: AppState }) {
               <span class="boundary-state-badge" data-tone="frozen">{message('boundaryPanel.readOnly')}</span>
             </Show>
           </header>
+          <UiCheckbox label={message('boundaryPanel.keepUnusedPins')}
+            checked={ctx().def.keepUnusedPins === true} disabled={editingDisabled()}
+            onChange={(event) => void dispatch('boundary.setKeepUnusedPins', { keep: event.currentTarget.checked }, 'keepUnusedPins')}
+          />
           <Show when={frozen()}>
             <p class="boundary-frozen" data-testid="boundary-frozen" role="status">{message('boundaryPanel.frozen')}</p>
           </Show>

@@ -13,7 +13,7 @@ import { lastRunListCountChoices, lastRunListCounts } from './scene-overlays.js'
 import { regionsSwitchEdit } from './regions-edit.js'
 import { DUPLICATE_BOARD_NAME, DUPLICATE_WORKFLOW_NAME, lowestFreeName, savedDocumentNames } from './document-names.js'
 import type { HomeRecovery } from './home-recovery.js'
-import { failureMessage, failureReason, schemaLoadFailure, type SchemaFailureReason } from './request-failure.js'
+import { failureMessage, failureReason, ProjectNeedsCheckError, schemaLoadFailure, type SchemaFailureReason } from './request-failure.js'
 import { missingAssetText } from './asset-browser/helpers.js'
 import { createAppPageTabs } from './app-page-tabs.js'
 import type { ProductToastItem, ProductToastNotification } from '@dinkster/ui'
@@ -199,6 +199,7 @@ import { editorInputSource } from './in-node-editor-source.js'
 import {
   DINKSTER_GRAPH_FEATURE_PLACEMENT,
   DinksterConnection,
+  RequestFailure,
   EngineNotReadyError,
   PackInstallError,
   ExecutionStore,
@@ -256,7 +257,7 @@ import { layoutGroups, moveTabToGroup, repairEditorLayout } from './editor-layou
 import pkg from '../package.json'
 import { WorkflowPersistenceCodec } from './workflow-persistence-codec.js'
 import { WorkflowProblemWorker } from './workflow-problem-worker.js'
-import { commandGeometry } from './command-geometry.js'
+import { boundaryFrameGrowth, commandGeometry } from './command-geometry.js'
 import { WorkflowCommandWorker } from './workflow-command-worker.js'
 import type { WorkflowEditAnalysis } from './workflow-command.js'
 import { WorkflowViewWorker, type ViewRead } from './workflow-view-worker.js'
@@ -2809,7 +2810,8 @@ export class AppState {
   readonly projectNeedsReview = createSignal<ProjectNeedsReview | undefined>(undefined)
   readonly projectPackNotification = createSignal<{ readonly message: string } | undefined>(undefined)
   readonly blueprintLibraryRequest = createSignal<object | undefined>(undefined)
-  private readonly projectNeedsChecks = new WeakMap<Backend, object>()
+  private readonly projectNeedsChecks = new Map<Backend, AbortController>()
+  private readonly projectNeedsFailureOwners = new WeakMap<Backend, symbol>()
   private readonly projectNeedsNotices = new WeakMap<Backend, Map<string, { readonly shown: Set<string>; readonly owner: symbol }>>()
   private readonly projectPackReviews = new WeakMap<ProjectPackInstallationReview, {
     readonly review: ProjectNeedsReview
@@ -4039,6 +4041,8 @@ export class AppState {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    for (const controller of this.projectNeedsChecks.values()) controller.abort()
+    this.projectNeedsChecks.clear()
     this.flushPersistTabs(true)
     this.unsubscribeBoardRecovery()
     this.unsubscribeBoardResults()
@@ -5692,6 +5696,10 @@ export class AppState {
         startRefresh('reconnect')
       }
       const handleStatusChange = (status: ConnectionStatus): void => {
+        if (status !== 'connected') {
+          this.projectNeedsChecks.get(nativeBackend)?.abort()
+          this.clearProjectNeedsFailure(nativeBackend)
+        }
         fileFacts.reset(status === 'connected')
         this.problemFixes.invalidateMounts(nativeBackend)
         this.assetConnectionGenerations.set(connection, (this.assetConnectionGenerations.get(connection) ?? 0) + 1)
@@ -7648,7 +7656,29 @@ export class AppState {
   /** Dispatch to the tab's session; ordinary command failures append to Problems. */
   dispatchTo(tab: Tab, invocation: CommandInvocation, reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics), origin: 'edit' | 'automatic' = 'edit'): CommandOutcome | Promise<CommandOutcome> {
     if (isReadOnlyTab(tab) && !this.frozenPresentationCommand(invocation)) return this.refuseFrozenEdit(tab)
-    const outcome = tab.store.dispatch(origin === 'edit' ? this.withListCountAnswers(tab, invocation) : invocation)
+    if (origin === 'edit') invocation = this.withListCountAnswers(tab, invocation)
+    const editsBoundary = (edit: CommandInvocation): boolean => edit.command.startsWith('boundary.') ||
+      edit.command === 'batch' && Array.isArray((edit.params as JsonObject)?.invocations) &&
+        ((edit.params as JsonObject).invocations as unknown as CommandInvocation[]).some(editsBoundary)
+    const before = tab.store.doc
+    if (editsBoundary(invocation) && Object.values(before.view.graphs).some((graph) =>
+      Object.values(graph.nodes).some((node) => node.frame?.open === true))) {
+      const prepared = tab.store.prepareDispatch?.(invocation)
+      if (prepared?.ok) {
+        const resolve = this.resolverWithVirtualNodes((this.registryForTab(tab) ?? this.keptRegistryForTab(tab))?.resolve ?? (() => undefined))
+        const measures = canvasMeasures(() => this.widgetRegistryForTab(tab), () => this.backendForTab(tab).protocol !== 'dinkster')
+        const growth = boundaryFrameGrowth(before, prepared.document, invocation, (document, graphId) => ({
+          document, graphId, resolve: documentResolver(document, resolve), tokens: defaultTokens, ...measures,
+          seedControllerEnabled: this.settings.get<boolean>('features.seedController.enabled'),
+        }))
+        if (growth.length > 0) {
+          const leading = invocation.command === 'batch'
+            ? (invocation.params as JsonObject)['invocations'] as readonly Json[] : [invocation as unknown as Json]
+          invocation = { ...invocation, command: 'batch', params: { invocations: [...leading, ...growth] as unknown as Json[] } }
+        }
+      }
+    }
+    const outcome = tab.store.dispatch(invocation)
     if (!outcome.ok) reportFailure(outcome.diagnostics)
     return this.acceptPendingRedoBranch(tab, invocation, outcome)
   }
@@ -9017,6 +9047,33 @@ export class AppState {
     } }
   }
 
+  private clearProjectNeedsFailure(backend: Backend): void {
+    const owner = this.projectNeedsFailureOwners.get(backend)
+    if (owner !== undefined) this.clearProblems(owner)
+  }
+
+  private showProjectNeedsFailure(backend: Backend, checking = false): void {
+    const owner = this.projectNeedsFailureOwners.get(backend) ?? Symbol('project-needs-check')
+    this.projectNeedsFailureOwners.set(backend, owner)
+    this.replaceProblems(owner, [diag('warning', 'validation', 'project.needsCheck',
+      t(checking ? 'projectNeeds.checking' : 'projectNeeds.checkFailed'),
+      { data: { backendId: backend.id, checking } })])
+  }
+
+  async retryProjectNeeds(backendId: string): Promise<void> {
+    const backend = this.backends.get().find((candidate) => candidate.id === backendId)
+    if (backend === undefined || backend.connection.status.get() !== 'connected' || this.projectPackInstallations.get(backend) === 'applying') return
+    const check = this.checkProjectNeeds(backend)
+    const request = this.projectNeedsChecks.get(backend)
+    this.showProjectNeedsFailure(backend, true)
+    try { await check }
+    catch { this.showProjectNeedsFailure(backend) }
+    finally {
+      if (this.projectNeedsChecks.get(backend) === request && this.problems.get().some((entry) =>
+        entry.owner === this.projectNeedsFailureOwners.get(backend) && entry.data?.['checking'] === true)) this.clearProjectNeedsFailure(backend)
+    }
+  }
+
   async checkProjectNeeds(backend: Backend, requestedPacks?: ProjectNeeds['packs'], stillWanted: () => boolean = () => true, automatic = false): Promise<void> {
     if (backend.connection.status.get() !== 'connected' || this.projectPackInstallations.get(backend) === 'applying') return
     const previous = this.projectNeedsReview.get()
@@ -9025,7 +9082,9 @@ export class AppState {
     const projectId = activeProjectId()
     const registry = backend.registry.get()
     const generation = this.assetConnectionGenerations.get(backend.connection)
-    const request = {}
+    if (this.problems.get().some((entry) => entry.owner === this.projectNeedsFailureOwners.get(backend) && entry.data?.['checking'] === true)) this.clearProjectNeedsFailure(backend)
+    this.projectNeedsChecks.get(backend)?.abort()
+    const request = new AbortController()
     this.projectNeedsChecks.set(backend, request)
     const documents = this.tabs.get().filter((tab) => this.backendForTab(tab) === backend)
       .map((tab) => ({ tab, store: tab.store, revision: tab.store.revision, document: tab.store.doc, title: tab.title }))
@@ -9037,15 +9096,44 @@ export class AppState {
         return tab !== undefined && this.backendForTab(tab) === backend && tab.store.revision === revision &&
           (tab.store.doc === document || tab.store !== store && canonicalJson(tab.store.doc) === canonicalJson(document))
       })
-    const current = (): boolean => owned() && backend.connection.status.get() === 'connected' &&
+    const current = (): boolean => !request.signal.aborted && owned() && backend.connection.status.get() === 'connected' &&
       this.projectPackInstallations.get(backend) !== 'applying' && this.assetConnectionGenerations.get(backend.connection) === generation && backend.registry.get() === registry &&
       this.projectNeedsChecks.get(backend) === request
-    if (!automatic && this.projectNeedsReview.get()?.backend === backend) this.projectNeedsReview.set(undefined)
     try {
-      const project = await backend.connection.getProject(projectId)
-      const needs = await backend.connection.projectNeeds(projectId)
+      let facts: { project: LibraryProject; needs: ProjectNeeds } | undefined
+      for (let attempt = 0; attempt < (automatic ? 3 : 1); attempt += 1) {
+        if (!current() || !stillWanted()) return
+        try {
+          const project = await backend.connection.getProject(projectId, request.signal)
+          if (!current() || !stillWanted()) return
+          const needs = await backend.connection.projectNeeds(projectId, request.signal)
+          if (needs.installed === undefined) throw new Error('The engine did not supply installed pack facts')
+          facts = { project, needs }
+          break
+        } catch (error) {
+          if (!current() || !stillWanted()) return
+          this.log('warn', 'Project needs', error instanceof Error ? error.message : String(error))
+          if (error instanceof RequestFailure && error.status === 404 || error instanceof Error && error.message === 'Project is unavailable') {
+            this.clearProjectNeedsFailure(backend)
+            return
+          }
+          if (!automatic || attempt === 2) throw error
+          await new Promise<void>((resolve) => {
+            const finish = (): void => {
+              clearTimeout(timer)
+              request.signal.removeEventListener('abort', finish)
+              resolve()
+            }
+            const timer = setTimeout(finish, attempt === 0 ? 3000 : 6000)
+            request.signal.addEventListener('abort', finish, { once: true })
+          })
+        }
+      }
+      if (facts === undefined) return
+      const { project, needs } = facts
       if (!current() || !stillWanted()) return
       if (needs.installed === undefined) throw new Error('The engine did not supply installed pack facts')
+      this.clearProjectNeedsFailure(backend)
       const required = new Map<string, { pack: string; version: string | null }>()
       const add = (pack: string, version: string | null): void => { required.set(JSON.stringify([pack, version]), { pack, version }) }
       for (const pack of needs.packs) add(pack.pack, pack.version)
@@ -9122,9 +9210,9 @@ export class AppState {
       this.projectNeedsReview.set({ backend, project, needs: { ...needs, installed: needs.installed }, enable, changes, errors: [...errors].sort(), unknownWorkflows, current, owned,
         ...(requested === undefined ? {} : { requested }) })
     } catch (error) {
-      if (!current()) return
-      this.reportProblems(GLOBAL_PROBLEMS_OWNER, [diag('warning', 'validation', 'project.needsUnavailable',
-        failureMessage(error, 'Project needs unavailable.'))])
+      if (!current() || !stillWanted()) return
+      if (automatic) this.showProjectNeedsFailure(backend)
+      else throw new ProjectNeedsCheckError()
     }
   }
 
