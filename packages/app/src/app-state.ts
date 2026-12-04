@@ -252,7 +252,7 @@ import { layoutGroups, moveTabToGroup, repairEditorLayout } from './editor-layou
 import pkg from '../package.json'
 import { WorkflowPersistenceCodec } from './workflow-persistence-codec.js'
 import { WorkflowProblemWorker } from './workflow-problem-worker.js'
-import { boundaryFrameGrowth, commandGeometry } from './command-geometry.js'
+import { frameEditGeometry, commandGeometry } from './command-geometry.js'
 import { WorkflowCommandWorker } from './workflow-command-worker.js'
 import type { WorkflowEditAnalysis } from './workflow-command.js'
 import { WorkflowViewWorker, type ViewRead } from './workflow-view-worker.js'
@@ -7645,17 +7645,16 @@ export class AppState {
   /** Dispatch to the tab's session; ordinary command failures append to Problems. */
   dispatchTo(tab: Tab, invocation: CommandInvocation, reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics)): CommandOutcome | Promise<CommandOutcome> {
     if (isReadOnlyTab(tab) && !this.frozenPresentationCommand(invocation)) return this.refuseFrozenEdit(tab)
-    const editsBoundary = (edit: CommandInvocation): boolean => edit.command.startsWith('boundary.') ||
+    const editsFrame = (edit: CommandInvocation): boolean => edit.command.startsWith('boundary.') || edit.command === 'view.setSubgraphFrame' ||
       edit.command === 'batch' && Array.isArray((edit.params as JsonObject)?.invocations) &&
-        ((edit.params as JsonObject).invocations as unknown as CommandInvocation[]).some(editsBoundary)
+        ((edit.params as JsonObject).invocations as unknown as CommandInvocation[]).some(editsFrame)
     const before = tab.store.doc
-    if (editsBoundary(invocation) && Object.values(before.view.graphs).some((graph) =>
-      Object.values(graph.nodes).some((node) => node.frame?.open === true))) {
+    if (editsFrame(invocation)) {
       const prepared = tab.store.prepareDispatch?.(invocation)
       if (prepared?.ok) {
         const resolve = this.resolverWithVirtualNodes((this.registryForTab(tab) ?? this.keptRegistryForTab(tab))?.resolve ?? (() => undefined))
         const measures = canvasMeasures(() => this.widgetRegistryForTab(tab), () => this.backendForTab(tab).protocol !== 'dinkster')
-        const growth = boundaryFrameGrowth(before, prepared.document, invocation, (document, graphId) => ({
+        const growth = frameEditGeometry(before, prepared.document, invocation, (document, graphId) => ({
           document, graphId, resolve: documentResolver(document, resolve), tokens: defaultTokens, ...measures,
           seedControllerEnabled: this.settings.get<boolean>('features.seedController.enabled'),
         }))

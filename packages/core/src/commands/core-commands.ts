@@ -817,6 +817,16 @@ const graphDeleteItems: CommandDefinition = {
 // node.move {graphId, positions: {nodeId: {x,y}}}  (multi-node: one undo step per drag)
 // ---------------------------------------------------------------------------
 
+/** A deliberate move takes precedence over restoration when an open frame closes. */
+function keepMovedNeighbour(tx: TransactionBuilder, graphId: string, nodeId: string, position: { x: number; y: number }): void {
+  const current = tx.current.view.graphs[graphId]?.nodes[nodeId]?.position
+  if (current?.x === position.x && current.y === position.y) return
+  for (const [frameId, view] of Object.entries(tx.current.view.graphs[graphId]?.nodes ?? {})) {
+    if (view.frame?.neighbours?.[nodeId] !== undefined)
+      tx.remove(['view', 'graphs', graphId, 'nodes', frameId, 'frame', 'neighbours', nodeId])
+  }
+}
+
 const nodeMove: CommandDefinition = {
   id: 'node.move',
   run(doc, params, tx) {
@@ -829,6 +839,7 @@ const nodeMove: CommandDefinition = {
     for (const [nodeId, pos] of Object.entries(params.positions)) {
       if (!def.nodes[nodeId]) return [err('node.missing', `node.move: unknown node '${nodeId}'`)]
       if (!isVec2(pos)) return [err('params.invalid', `node.move: position for '${nodeId}' must be {x,y}`)]
+      keepMovedNeighbour(tx, graphId, nodeId, pos)
       const existing = tx.current.view.graphs[graphId]?.nodes[nodeId]
       if (existing) {
         tx.set(['view', 'graphs', graphId, 'nodes', nodeId, 'position'], { x: pos.x, y: pos.y })
@@ -929,6 +940,7 @@ const selectionMove: CommandDefinition = {
       if (!positions) continue
       for (const [id, pos] of Object.entries(positions)) {
         const path = paths[kind]
+        if (kind === 'nodes') keepMovedNeighbour(tx, graphId, id, pos)
         const existing = tx.current.view.graphs[graphId]?.[path]?.[id]
         if (existing) tx.set(['view', 'graphs', graphId, path, id, 'position'], { x: pos.x, y: pos.y })
         else tx.set(['view', 'graphs', graphId, path, id], { position: { x: pos.x, y: pos.y } })
@@ -1929,7 +1941,6 @@ const viewSetAllNetsDisplay: CommandDefinition = {
 
 const viewSetSubgraphFrame: CommandDefinition = {
   id: 'view.setSubgraphFrame',
-  history: 'omit',
   run(doc, params, tx) {
     if (!isObj(params) || typeof params.graphId !== 'string' || typeof params.nodeId !== 'string' || typeof params.open !== 'boolean')
       return [err('params.invalid', 'view.setSubgraphFrame: expected graphId, nodeId and open')]
@@ -1937,10 +1948,33 @@ const viewSetSubgraphFrame: CommandDefinition = {
     const body = node && subgraphDefIdOf(node.type)
     if (!body || !doc.graphs[body]) return [err('subgraph.missing', 'view.setSubgraphFrame: expected a subgraph node')]
     const view = doc.view.graphs[params.graphId]?.nodes[params.nodeId]
-    if ((view?.frame?.open === true) === params.open) return []
+    if (params.neighbours !== undefined && (!params.open || !isObj(params.neighbours) ||
+      Object.entries(params.neighbours).some(([id, position]) => id === params.nodeId ||
+        !doc.graphs[params.graphId as string]?.nodes[id] || !isVec2(position))))
+      return [err('params.invalid', 'view.setSubgraphFrame: neighbours must be node positions while opening')]
+    if ((view?.frame?.open === true) === params.open && params.neighbours === undefined) return []
     ensureViewGraph(tx, params.graphId)
-    if (view === undefined) tx.set(['view', 'graphs', params.graphId, 'nodes', params.nodeId], { frame: { open: params.open } })
-    else tx.set(['view', 'graphs', params.graphId, 'nodes', params.nodeId, 'frame'], { ...view.frame, open: params.open })
+    const { neighbours: previous, ...frame } = view?.frame ?? {}
+    const neighbours: Record<string, Json> = {}
+    if (params.open) {
+      for (const [id, position] of Object.entries(params.neighbours ?? {})) {
+        const current = tx.current.view.graphs[params.graphId]?.nodes[id]
+        neighbours[id] = { ...(current?.position === undefined ? {} : { before: { ...current.position } }), after: position }
+        if (current === undefined) tx.set(['view', 'graphs', params.graphId, 'nodes', id], { position })
+        else tx.set(['view', 'graphs', params.graphId, 'nodes', id, 'position'], position)
+      }
+    } else {
+      for (const [id, displaced] of Object.entries(previous ?? {})) {
+        const current = tx.current.view.graphs[params.graphId]?.nodes[id]
+        if (!doc.graphs[params.graphId]?.nodes[id] || current?.position?.x !== displaced.after.x ||
+          current.position.y !== displaced.after.y) continue
+        if (displaced.before === undefined) tx.remove(['view', 'graphs', params.graphId, 'nodes', id, 'position'])
+        else tx.set(['view', 'graphs', params.graphId, 'nodes', id, 'position'], displaced.before)
+      }
+    }
+    const next = { ...frame, open: params.open, ...(Object.keys(neighbours).length === 0 ? {} : { neighbours }) }
+    if (view === undefined) tx.set(['view', 'graphs', params.graphId, 'nodes', params.nodeId], { frame: next })
+    else tx.set(['view', 'graphs', params.graphId, 'nodes', params.nodeId, 'frame'], next)
     return []
   },
 }
@@ -2047,8 +2081,10 @@ const viewSetNodeSize: CommandDefinition = {
         height: params.size.height,
       })
     }
-    if (params.position !== undefined)
+    if (params.position !== undefined) {
+      keepMovedNeighbour(tx, graphId, params.nodeId, params.position)
       tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId, 'position'], params.position)
+    }
     return []
   },
 }
@@ -2581,6 +2617,7 @@ const viewMoveGroup: CommandDefinition = {
     for (const [nodeId, pos] of Object.entries(params.positions)) {
       if (!def.nodes[nodeId]) return [err('node.missing', `view.moveGroup: unknown node '${nodeId}'`)]
       if (!isVec2(pos)) return [err('params.invalid', `view.moveGroup: position for '${nodeId}' must be {x,y}`)]
+      keepMovedNeighbour(tx, graphId, nodeId, pos)
       const existing = tx.current.view.graphs[graphId]?.nodes[nodeId]
       if (existing) {
         tx.set(['view', 'graphs', graphId, 'nodes', nodeId, 'position'], { x: pos.x, y: pos.y })

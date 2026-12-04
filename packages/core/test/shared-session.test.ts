@@ -383,11 +383,16 @@ describe('shared DocumentSession', () => {
     await session.settle()
     expect(session.undo()).toBe(true)
     await session.settle()
+    expect(session.doc.view.graphs.g0?.nodes[frame.id]?.frame?.open).not.toBe(true)
+    expect(session.undo()).toBe(true)
+    await session.settle()
     expect(session.doc.graphs.g0!.nodes).toEqual(original.graphs.g0!.nodes)
     expect(session.doc.view.graphs.g0?.nodes[frame.id]).toBeUndefined()
     expect(session.redo()).toBe(true)
     await session.settle()
     expect(session.doc.graphs).toEqual(extracted.graphs)
+    expect(session.redo()).toBe(true)
+    await session.settle()
     expect(conflicts).toEqual([])
     const envelope = JSON.parse(JSON.stringify(
       serializeSelection(session.doc, 'g0', { nodes: [frame.id], reroutes: [] }),
@@ -412,6 +417,8 @@ describe('shared DocumentSession', () => {
     expect(session.dispatch({ command: 'view.setSubgraphFrame', params: { graphId: 'g0', nodeId: frame.id, open: true } }).ok).toBe(true)
     await session.settle()
     conn.appendForeign('peer', [{ op: 'replace', path: ['view', 'graphs', 'g0', 'nodes', frame.id, 'position'], value: { x: 120, y: 85 } }])
+    expect(session.undo()).toBe(true)
+    await session.settle()
     expect(session.undo()).toBe(false)
     expect(session.doc.view.graphs.g0!.nodes[frame.id]!.position).toEqual({ x: 120, y: 85 })
     expect(conflicts).toHaveLength(1)
@@ -419,7 +426,7 @@ describe('shared DocumentSession', () => {
     session.close()
   })
 
-  it('keeps frame navigation outside edit history while sharing and undoing its size', async () => {
+  it('shares and undoes frame opening, size and close separately without overwriting foreign movement', async () => {
     const document = doc({
       g0: graph({ id: 'g0', nodes: { frame: { ...node('frame'), type: '#body' } } }),
       body: graph({ id: 'body', nodes: { inner: node('inner') } }),
@@ -428,19 +435,23 @@ describe('shared DocumentSession', () => {
     const open = (open: boolean) => session.dispatch({ command: 'view.setSubgraphFrame', params: { graphId: 'g0', nodeId: 'frame', open } })
     expect(open(true).ok).toBe(true)
     await session.settle()
-    expect(session.canUndo).toBe(false)
+    expect(session.canUndo).toBe(true)
     expect(session.dispatch({ command: 'view.setNodeSize', params: { graphId: 'g0', nodeId: 'frame', size: { width: 610, height: 340 } } }).ok).toBe(true)
     await session.settle()
     expect(open(false).ok).toBe(true)
     await session.settle()
     expect(session.undo()).toBe(true)
     await session.settle()
-    expect(session.doc.view.graphs.g0!.nodes.frame!.frame).toEqual({ open: false })
-    expect(open(true).ok).toBe(true)
+    expect(session.doc.view.graphs.g0!.nodes.frame!.frame).toEqual({ open: true, width: 610, height: 340 })
+    expect(session.undo()).toBe(true)
     await session.settle()
+    expect(session.doc.view.graphs.g0!.nodes.frame!.frame).toEqual({ open: true })
     expect(session.redo()).toBe(true)
     await session.settle()
     expect(session.doc.view.graphs.g0!.nodes.frame!.frame).toEqual({ open: true, width: 610, height: 340 })
+    expect(session.redo()).toBe(true)
+    await session.settle()
+    expect(session.doc.view.graphs.g0!.nodes.frame!.frame).toEqual({ open: false, width: 610, height: 340 })
     expect(conflicts).toEqual([])
     expect(errors).toEqual([])
     session.close()
@@ -451,8 +462,8 @@ describe('shared DocumentSession', () => {
     await moved.session.settle()
     expect(moved.session.undo()).toBe(true)
     await moved.session.settle()
-    expect(moved.session.doc.view.graphs.g0!.nodes.frame!.position).toBeUndefined()
-    expect(moved.session.doc.view.graphs.g0!.nodes.frame!.frame?.open).toBe(true)
+    expect(moved.session.doc.view.graphs.g0!.nodes.frame!.position).toEqual({ x: 75, y: 40 })
+    expect(moved.session.doc.view.graphs.g0!.nodes.frame!.frame).toBeUndefined()
     expect(moved.conflicts).toEqual([])
     expect(moved.session.redo()).toBe(true)
     await moved.session.settle()
@@ -461,6 +472,8 @@ describe('shared DocumentSession', () => {
     moved.conn.appendForeign('peer', [
       { op: 'replace', path: ['view', 'graphs', 'g0', 'nodes', 'frame', 'position'], value: { x: 120, y: 85 } },
     ])
+    expect(moved.session.undo()).toBe(true)
+    await moved.session.settle()
     expect(moved.session.undo()).toBe(false)
     expect(moved.session.doc.view.graphs.g0!.nodes.frame!.position).toEqual({ x: 120, y: 85 })
     expect(moved.conflicts).toHaveLength(1)

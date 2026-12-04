@@ -90,7 +90,7 @@ function doc(graphs: Record<string, GraphDef>, root = 'g0'): WorkflowDocument {
 
 const node = (id: string, type = 'KSampler') => ({ id: asNodeId(id), type, values: {} })
 
-it('opens only the placed subgraph without consuming edit undo or redo, and persists that view', () => {
+it('opens only the placed subgraph as an undoable view edit and persists its size', () => {
   const store = new DocumentStore(doc({
     g0: graph({ id: 'g0', nodes: { first: node('first', '#body'), second: node('second', '#body') } }),
     body: graph({ id: 'body', nodes: { inner: node('inner') } }),
@@ -98,15 +98,11 @@ it('opens only the placed subgraph without consuming edit undo or redo, and pers
   const semantic = semanticHashOf(store.doc)
   const open = (value: boolean) => store.dispatch({ command: 'view.setSubgraphFrame', params: { graphId: 'g0', nodeId: 'first', open: value } })
   expect(open(true).ok).toBe(true)
-  expect(store.canUndo).toBe(false)
-  expect(store.dispatch({ command: 'node.setTitle', params: { graphId: 'body', nodeId: 'inner', title: 'Detail' } }).ok).toBe(true)
-  expect(open(false).ok).toBe(true)
+  expect(store.canUndo).toBe(true)
   expect(store.undo()).toBe(true)
-  expect(store.doc.graphs.body!.nodes.inner!.title).toBeUndefined()
-  expect(open(true).ok).toBe(true)
+  expect(store.doc.view.graphs.g0?.nodes.first?.frame).toBeUndefined()
   expect(store.canRedo).toBe(true)
   expect(store.redo()).toBe(true)
-  expect(store.doc.graphs.body!.nodes.inner!.title).toBe('Detail')
   expect(store.doc.view.graphs.g0!.nodes.first!.frame?.open).toBe(true)
   expect(store.doc.view.graphs.g0!.nodes.second?.frame).toBeUndefined()
   expect(semanticHashOf(store.doc)).toBe(semantic)
@@ -114,8 +110,10 @@ it('opens only the placed subgraph without consuming edit undo or redo, and pers
   expect(store.dispatch({ command: 'view.setNodeSize', params: { graphId: 'g0', nodeId: 'first', size: { width: 650, height: 380 } } }).ok).toBe(true)
   expect(open(false).ok).toBe(true)
   expect(store.undo()).toBe(true)
-  expect(store.doc.view.graphs.g0!.nodes.first!.frame?.open).toBe(false)
-  expect(store.doc.view.graphs.g0!.nodes.first!.frame?.width).toBeUndefined()
+  expect(store.doc.view.graphs.g0!.nodes.first!.frame).toEqual({ open: true, width: 650, height: 380 })
+  expect(store.undo()).toBe(true)
+  expect(store.doc.view.graphs.g0!.nodes.first!.frame).toEqual({ open: true })
+  expect(store.redo()).toBe(true)
   expect(store.redo()).toBe(true)
   expect(store.doc.view.graphs.g0!.nodes.first!.frame).toEqual({ open: false, width: 650, height: 380 })
   const moved = new DocumentStore(doc({ g0: store.doc.graphs.g0!, body: store.doc.graphs.body! }), coreCommandRegistry())
@@ -124,8 +122,8 @@ it('opens only the placed subgraph without consuming edit undo or redo, and pers
     expect(moved.dispatch({ command: 'view.setSubgraphFrame', params: { graphId: 'g0', nodeId, open: true } }).ok).toBe(true)
   expect(moved.undo()).toBe(true)
   expect(moved.doc.view.graphs.g0!.nodes.first!.frame?.open).toBe(true)
-  expect(moved.doc.view.graphs.g0!.nodes.second!.frame?.open).toBe(true)
-  expect(moved.doc.view.graphs.g0!.nodes.first!.position).toBeUndefined()
+  expect(moved.doc.view.graphs.g0!.nodes.second?.frame).toBeUndefined()
+  expect(moved.doc.view.graphs.g0!.nodes.first!.position).toEqual({ x: 50, y: 60 })
   expect(moved.redo()).toBe(true)
   expect(moved.doc.view.graphs.g0!.nodes.first!.frame?.open).toBe(true)
 })
