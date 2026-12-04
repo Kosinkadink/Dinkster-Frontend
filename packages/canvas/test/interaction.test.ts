@@ -6193,6 +6193,12 @@ describe('link double-click interaction', () => {
         const created = boundaryItems(store.doc.graphs.detail!.boundary, 'outputs').at(-1)!
         expect(boundaryItems(store.doc.graphs.detail!.boundary, 'outputs')).toHaveLength(outputCount + 1)
         expect(created.binds.viaReroute).toBe(id)
+        const outputWire = scene().links.find((link) => link.to.kind === 'boundary' && link.to.item === created.id)!
+        expect(store.dispatch(commandForScene(scene(), { command: 'reroute.insert', params: {
+          graphId: scene().graphId, linkId: outputWire.id, position: { x: 600, y: 350 },
+        } }, store.doc)).ok).toBe(true)
+        expect(deriveBoundarySchema(store.doc.graphs.detail!, resolveBoundarySample).diagnostics).toEqual([])
+        expect(store.undo()).toBe(true)
         expect(store.dispatch({ command: 'reroute.remove', params: { graphId: 'detail', rerouteIds: [id] } }).ok).toBe(true)
         expect(boundaryItems(store.doc.graphs.detail!.boundary, 'outputs').at(-1)!.binds)
           .toEqual({ kind: 'unbound', type: { kind: 'concrete', name: 'IMAGE' }, fromInput: 'image' })
