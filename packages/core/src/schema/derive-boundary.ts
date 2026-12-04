@@ -545,6 +545,7 @@ function freshenRow<T extends OptionRow>(row: T, nodeId: string, bindings: Reado
     case 'typeChoice':
       return {
         ...r,
+        ...(r.typeVariable !== undefined ? { typeVariable: `${nodeId}:${r.typeVariable}` } : {}),
         rows: rows(r.rows),
         ...(r.type !== undefined ? { type: type(r.type) } : {}),
         ...(r.variants !== undefined ? { variants: r.variants.map((variant) => ({ ...variant, type: type(variant.type), rows: rows(variant.rows) })) } : {}),
@@ -743,8 +744,13 @@ export function deriveBoundarySchema(
   const def = { ...graph, boundary: mapBoundaryItems(graph.boundary, (_item, side, index) =>
     (side === 'inputs' ? inputs : outputs)[index]) }
 
+  // A choice forwarded whole is selected by each instance. Its stored
+  // default is not a definition-wide constraint on the matching outputs.
+  const forwardedSlots = new Set(inputs.flatMap((item) => [item.binds, ...(item.alsoBinds ?? [])]
+    .flatMap((binding) => binding.kind === 'construct' ? [JSON.stringify([binding.node, binding.port])] : [])))
+  const forwardedSlot = (node: string, port: string): boolean => forwardedSlots.has(JSON.stringify([node, port]))
   const definitionTypes = () => solved ??= solveGraphTypes(def, resolve, {
-    resolveNode, connectivityOf: connectivityOf ??= buildGraphConnectivity(graph),
+    resolveNode, connectivityOf: connectivityOf ??= buildGraphConnectivity(graph), unboundSlot: forwardedSlot,
   })
 
   const items: BodyRow[] = []
@@ -771,7 +777,7 @@ export function deriveBoundarySchema(
       const elaborated = schema === undefined ? undefined : interfaceOf(node)
       for (const item of elaborated === undefined ? [] : elabInputsOf(elaborated)) {
         const origin = item.origin
-        if (origin.kind !== 'slot' || origin.typeTemplateId === undefined) continue
+        if (origin.kind !== 'slot' || origin.typeTemplateId === undefined || forwardedSlot(node.id, item.address.port)) continue
         const variant = origin.variants?.find((candidate) => candidate.key === origin.selected)
         if (variant !== undefined) bindings.set(origin.typeTemplateId, variant.type)
       }
@@ -800,7 +806,7 @@ export function deriveBoundarySchema(
     }, (connectivityOf ??= buildGraphConnectivity(graph))(node.id), { hypotheticalChoices: choices })
     for (const item of hypothetical === undefined ? [] : elabInputsOf(hypothetical)) {
       const origin = item.origin
-      if (origin.kind !== 'slot' || origin.typeTemplateId === undefined) continue
+      if (origin.kind !== 'slot' || origin.typeTemplateId === undefined || forwardedSlot(node.id, item.address.port)) continue
       const variant = origin.variants?.find((candidate) => candidate.key === origin.selected)
       if (variant !== undefined) bindings.set(origin.typeTemplateId, variant.type)
     }
