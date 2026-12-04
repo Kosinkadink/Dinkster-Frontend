@@ -44,9 +44,36 @@ export interface NodeProblemLine {
 /** Problem lines per node, strongest first; the host orders rows top to bottom. */
 export type NodeProblemMap = Readonly<Record<string, readonly NodeProblemLine[]>>
 
+/** An outer wire and its bound inner input can report the same mismatch. */
+function hasOuterInputProblem(diagnostic: Diagnostic, diagnostics: readonly Diagnostic[], document: WorkflowDocument): boolean {
+  const occurrence = diagnostic.anchor?.occurrence
+  const port = diagnostic.anchor?.port?.port
+  if (diagnostic.code !== 'solve.linkMismatch' || occurrence === undefined || port === undefined ||
+    occurrence.instancePath.length === 0 || diagnostic.anchor?.link !== undefined ||
+    diagnostic.data?.['sourceNode'] !== occurrence.node || diagnostic.data?.['sourcePort'] !== port) return false
+  const ownerNode = occurrence.instancePath.at(-1)!
+  const ownerPath = occurrence.instancePath.slice(0, -1)
+  const owner = resolveNodeOccurrence(document, { instancePath: ownerPath, node: ownerNode })
+  const child = owner === undefined ? undefined : subgraphDefIdOf(document.graphs[owner.graphId]?.nodes[ownerNode]?.type ?? '')
+  return boundaryItems(child === undefined ? undefined : document.graphs[child]?.boundary, 'inputs').some((input) =>
+    [input.binds, ...(input.alsoBinds ?? [])].some((binding) => binding?.kind === 'port' &&
+      binding.node === occurrence.node && binding.port === port) &&
+    diagnostics.some((outer) => outer.code === diagnostic.code && outer.anchor?.port?.node === ownerNode &&
+      outer.anchor.port.port === input.id && outer.anchor.occurrence?.instancePath.length === ownerPath.length &&
+      outer.anchor.occurrence.instancePath.every((id, index) => id === ownerPath[index])))
+}
+
 export interface ProblemProjection {
   readonly nodes: NodeProblemMap
   readonly rows: RowProblemMap
+}
+
+/** Obsolete display data is cleaned on open and needs no user action. */
+export function isObsoleteLayoutDiagnostic(diagnostic: Diagnostic): boolean {
+  return diagnostic.origin === 'invariant' && [
+    'doc.view.danglingGraph', 'doc.view.danglingNode', 'doc.view.danglingReroute',
+    'doc.view.danglingNet', 'doc.view.guideNotCollapsed', 'doc.view.danglingGroupMember',
+  ].includes(diagnostic.code)
 }
 
 /** Run problems share occurrence attribution without making a warning a failed run. */
@@ -93,6 +120,7 @@ export function uniqueProblemDiagnostics(diagnostics: readonly Diagnostic[], doc
   const notInstalled = new Set(diagnostics.filter((d) => d.code === 'compile.schema.unknown').map((d) => d.data?.['nodeType']))
   const seen = new Set<string>()
   return diagnostics.filter((diagnostic) => {
+    if (isObsoleteLayoutDiagnostic(diagnostic)) return false
     if (engineCheck(diagnostic) && diagnosticNodeTargets(diagnostic, document)
       .some((target) => blockedNodes.has(occurrenceKey(target) ?? ''))) return false
     if (diagnostic.code === 'schema.unresolvedType' && notInstalled.has(diagnostic.data?.['nodeType'])) return false
@@ -337,7 +365,8 @@ export function deriveProblemProjection(args: {
         nodeIds.set(node.id, source.nodeId)
       }
     }
-    if (args.document !== undefined && args.instancePath !== undefined) {
+    if (args.document !== undefined && args.instancePath !== undefined &&
+      !hasOuterInputProblem(diagnostic, args.diagnostics, args.document)) {
       for (const group of groups) {
         if (!group.lines.some((line) => line.diagnostic === diagnostic)) continue
         const path = group.instancePath
@@ -644,6 +673,72 @@ export function compilerProblemMessage(
   document: WorkflowDocument | undefined,
   registry: ProblemSchemaRegistry | undefined,
 ): MessageParts | undefined {
+  if (diagnostic.severity === 'warning') {
+    const workflowSentences: Readonly<Record<string, string>> = {
+      'doc.view.groupCycle': 'layoutGroupCycle',
+      'doc.boundary.dangling': 'innerNodeGone',
+      'env.stamp-malformed': 'savedPacksUnreadable',
+      'env.node-missing': 'savedNodeMissing',
+      'env.node-drift': 'savedNodeChanged',
+      'doc.region.gatherNonConcrete': 'collectedTypeUnknown',
+      'doc.region.flattenNonConcrete': 'collectedTypeUnknown',
+      'doc.region.lastNonConcrete': 'outputTypeUnknown',
+      'import.link.malformed': 'importConnectionUnreadable',
+      'import.node.malformed': 'importNodeUnreadable',
+      'import.reroute.cycle': 'importRerouteCycle',
+      'import.schema.missing': 'importNodeUnavailable',
+      'import.widgets.missing': 'importDefault',
+      'import.widgets.excess': 'importExtraValues',
+      'import.widgets.unknownKeys': 'importExtraValues',
+      'import.dynamic.autogrowUnsupported': 'importGroupValues',
+      'import.dynamic.ledChoice': 'importChoiceValues',
+      'import.dynamic.unknownSelector': 'importChoiceValues',
+      'import.dynamic.autogrowWireUnknown': 'importGroupConnection',
+      'import.dynamic.autogrowWireAmbiguous': 'importGroupConnection',
+      'import.node.mode': 'importNodeActive',
+      'import.reroute.netFed': 'importRerouteNet',
+      'import.reroute.absorbed': 'importRerouteNet',
+      'import.primitive.dropped': 'importValueDropped',
+      'import.link.dangling': 'importConnectionNodeGone',
+      'import.link.slot': 'importConnectionRowGone',
+      'import.group.malformed': 'importGroupUnreadable',
+      'import.reroute.nativeDropped': 'importReroutePositions',
+      'import.translation.ambiguous': 'importReplacementAmbiguous',
+      'import.translation.unmarkedWidgets': 'importReplacementValues',
+      'import.translation.cycle': 'importReplacementCycle',
+      'import.translation.sourceBody': 'importReplacementUnavailable',
+      'import.subgraphs.boundaryTypeConflict': 'importSubgraphTypes',
+      'import.subgraphs.obsoleteInput': 'importSubgraphRowGone',
+      'import.subgraphs.boundaryUnresolved': 'importSubgraphRows',
+      'import.subgraphs.widgetUnresolved': 'importExtraValues',
+      'replace.value.dropped': 'replacementValuesDropped',
+      'replace.spread.dropped': 'replacementValuesDropped',
+      'replace.controller.dropped': 'replacementControlDropped',
+      'replace.dynamic.dropped': 'replacementGroupDropped',
+      'replace.link.dropped': 'replacementConnectionDropped',
+      'replace.net.sinkDropped': 'replacementConnectionDropped',
+      'replace.output.dropped': 'replacementOutputDropped',
+      'replace.net.dropped': 'replacementNetDropped',
+      'subgraph.extract.placementFallback': 'subgraphPlacementFallback',
+      'subgraph.extract.groupEmptied': 'subgraphGroupEmptied',
+      'extension.uses-missing': 'extensionDependencyMissing',
+      'extension.contribution-kind-skipped': 'extensionPartUnsupported',
+      'extension.node-decoration-failed': 'extensionDecorationFailed',
+      'workspace.tabs.reconnecting': 'workspaceReconnecting',
+      'collab.conflict.rebase': 'sharedEditConflict',
+      'collab.conflict.undo': 'sharedUndoConflict',
+      'collab.conflict.redo': 'sharedRedoConflict',
+    }
+    const sentence = diagnostic.data?.['replacementFailed'] === true ? 'importReplacementFailed' : workflowSentences[diagnostic.code]
+    const key = sentence === undefined ? OWN_SENTENCES[diagnostic.code] : `problemBox.${sentence}`
+    if (key !== undefined) {
+      const rowName = diagnostic.data?.['rowName']
+      const parts = tNames(key)
+      const row = typeof rowName === 'string' ? messageName('input', rowName)
+        : typeof diagnostic.data?.['groupName'] === 'string' ? messageName('node', diagnostic.data['groupName']) : undefined
+      return row === undefined ? parts : [row, ' ', ...parts]
+    }
+  }
   if (diagnostic.code === 'compile.schema.unknown' || diagnostic.code === 'validation.unknown-node-type') {
     const target = document === undefined ? undefined : diagnosticNodeTargets(diagnostic, document)[0]
     const nodeType = diagnostic.data?.['nodeType'] ?? (target?.graphId === undefined ? undefined
@@ -797,6 +892,8 @@ export function groupNodeProblems(diagnostics: readonly Diagnostic[], document: 
   }
   visit(document.root, [], new Set())
   for (const diagnostic of uniqueProblemDiagnostics(withoutSupersededTypeProblems(diagnostics), document)) {
+    if (diagnostic.anchor?.occurrence !== undefined && resolveNodeOccurrence(document, diagnostic.anchor.occurrence) === undefined) continue
+    if (mergeShared && hasOuterInputProblem(diagnostic, diagnostics, document)) continue
     const targets = diagnosticNodeTargets(diagnostic, document)
     const places = targets.length === 0 ? [{ nodeId: undefined,
       graphId: diagnostic.refs?.find((ref) => ref.graphId !== undefined)?.graphId ?? document.root,
@@ -809,6 +906,7 @@ export function groupNodeProblems(diagnostics: readonly Diagnostic[], document: 
     })
     const seen = new Set<string>()
     for (const place of places) {
+      if (place.nodeId !== undefined && document.graphs[place.graphId]?.nodes[place.nodeId] === undefined) continue
       const key = JSON.stringify([place.graphId, place.instancePath ?? null, place.nodeId ?? null])
       if (seen.has(key)) continue
       seen.add(key)

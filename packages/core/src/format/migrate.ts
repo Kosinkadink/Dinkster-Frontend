@@ -410,6 +410,29 @@ export function loadDocument(json: unknown, opts?: LoadOptions): LoadResult {
   const invariantDiags = checkDocument(document)
   const all = [...diagnostics, ...invariantDiags]
   if (invariantDiags.some((d) => d.severity === 'error')) return { diagnostics: all }
+  // Layout cannot restore deleted graph items. Keep the diagnostics for Log,
+  // but do not carry these obsolete display settings into the next save.
+  const graphs = Object.fromEntries(Object.entries(document.view.graphs).flatMap(([id, view]) => {
+    const graph = document.graphs[id]
+    if (graph === undefined) return []
+    const collapsedNets = view.collapsedNets?.filter((net) => graph.nets[net] !== undefined)
+    const membership = view.groupMembership
+    const live = { nodes: graph.nodes, reroutes: graph.reroutes, groups: view.groups ?? {}, boundary: view.boundary ?? {} }
+    return [[id, {
+      ...view,
+      nodes: Object.fromEntries(Object.entries(view.nodes).filter(([node]) => graph.nodes[node] !== undefined)),
+      ...(view.reroutes === undefined ? {} : { reroutes: Object.fromEntries(Object.entries(view.reroutes).filter(([reroute]) => graph.reroutes[reroute] !== undefined)) }),
+      ...(collapsedNets === undefined ? {} : { collapsedNets }),
+      ...(view.guideNets === undefined ? {} : { guideNets: view.guideNets.filter((net) => collapsedNets?.includes(net)) }),
+      ...(membership === undefined ? {} : { groupMembership: Object.fromEntries(
+        (['nodes', 'reroutes', 'groups', 'boundary'] as const).map((kind) => [kind,
+          Object.fromEntries(Object.entries(membership[kind]).filter(([item, parent]) =>
+            Object.hasOwn(live[kind], item) && Object.hasOwn(live.groups, parent))),
+        ]),
+      ) }),
+    }]]
+  }))
+  docJson = { ...docJson, view: { ...docJson['view'] as JsonObject, graphs: graphs as unknown as Json } }
   // Ownership (CO1): the returned document is a deep-frozen copy detached
   // from the caller's JSON - consumers (blueprint caches, stores) share it
   // freely. canonicalizeJson clones lazily, so without this an unchanged
