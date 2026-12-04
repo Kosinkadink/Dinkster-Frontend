@@ -4910,9 +4910,9 @@ describe('wire dashes', () => {
     expect(wire({ maybeAbsent: true }).lineDash).toEqual(maybeDash)
   })
 
-  it('draws a wire from an inactive field solid and faded', () => {
+  it('draws a retained inactive wire dashed and faded', () => {
     const curve = wire({ dimmed: true })
-    expect(curve.lineDash).toEqual([])
+    expect(curve.lineDash).toEqual(maybeDash)
     expect(curve.globalAlpha).toBeCloseTo(canvasPaintTokens.widget.inactiveOpacity)
   })
 

@@ -13,7 +13,7 @@
 import {
   companionText,
   DEPRECATED_BADGE,
-  executionBlockedBadge,
+  EXECUTION_BLOCKED_BADGE,
   executionExpandedBadge,
   executionErrorBadge,
   isCanvasIconName,
@@ -21,6 +21,7 @@ import {
   LOG_INFO_BADGE,
   logWarningBadge,
   mediaDiagnosticBadge,
+  outputRowKey,
   PROBLEM_ERROR_BADGE,
   PROBLEM_WARNING_BADGE,
   problemBadge,
@@ -918,6 +919,14 @@ export function deriveSceneOverlays(args: {
     }
     rowProblems = rows
   }
+  for (const node of scene.nodes) {
+    for (const item of node.elaborated?.items ?? []) {
+      if ((item.kind !== 'input' && item.kind !== 'output') || item.spec.unavailable?.code !== 'boundary.danglingNode') continue
+      const key = item.kind === 'output' ? outputRowKey(item.address.port) : item.address.port
+      const rows = rowProblems[node.id] ?? {}
+      rowProblems[node.id] = { ...rows, [key]: rows[key] ?? 'warning' }
+    }
+  }
 
   const sourceSnapshot = (
     def: GraphDef | undefined,
@@ -1068,8 +1077,7 @@ export function deriveSceneOverlays(args: {
     if (runErrors !== undefined && args.dismissedErrorNodes?.has(n.id) !== true) {
       list.push(lastRunNodes.has(n.id) ? LAST_RUN_BADGE : executionErrorBadge(runErrors.length))
     }
-    const blocked = blockedByNode.get(n.id)
-    if (blocked !== undefined) list.push(executionBlockedBadge(blocked))
+    if (blockedByNode.has(n.id)) list.push(EXECUTION_BLOCKED_BADGE)
     const expanded = expandedByNode.get(n.id)
     if (expanded !== undefined) list.push(executionExpandedBadge(expanded))
     // Execution errors own their runtime tab; warnings still belong to Problems.
@@ -1164,6 +1172,10 @@ export function deriveSceneOverlays(args: {
     return source !== undefined && args.exactProducer?.(source) === true
   }
   for (const n of scene.nodes) {
+    if (blockedByNode.has(n.id) && n.previewCapable === true) {
+      previews[n.id] = { status: 'unavailable', statusMessage: 'blocked' }
+      continue
+    }
     const runtimeIds = previewRuntimeIds(n, false)
     const previewRuntimeIdsOf = (nodeId: string): readonly string[] =>
       previewRuntimeIds(n, true, nodeId === n.id ? n.source?.nodeId ?? n.id : nodeId)

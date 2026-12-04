@@ -22,6 +22,7 @@ import type { FetchLike } from './connection-contract.js'
 import { requestFetch, requestFailure, requestFailureReason } from './request-failure.js'
 
 export type SupervisorState = 'starting' | 'ready' | 'failed' | 'stopped'
+export type LibraryPause = 'updating' | 'moving'
 
 export interface SupervisorProgress {
   readonly done: number
@@ -33,6 +34,7 @@ export interface SupervisorStatus {
   readonly protocol: number
   readonly state: SupervisorState
   readonly detail?: string
+  readonly libraryPause?: LibraryPause
   readonly reason?: { readonly code: string; readonly detail?: string }
   readonly engine?: { readonly pid?: number; readonly exitCode?: number }
   /**
@@ -89,6 +91,7 @@ export const parseSupervisorStatus = (raw: unknown): SupervisorStatus | undefine
     protocol?: unknown
     state?: unknown
     detail?: unknown
+    libraryPause?: unknown
     reason?: unknown
     engine?: unknown
     progress?: unknown
@@ -115,6 +118,7 @@ export const parseSupervisorStatus = (raw: unknown): SupervisorStatus | undefine
     protocol: s.protocol,
     state: s.state as SupervisorState,
     ...(typeof s.detail === 'string' ? { detail: s.detail } : {}),
+    ...(s.libraryPause === 'updating' || s.libraryPause === 'moving' ? { libraryPause: s.libraryPause } : {}),
     ...(s.state === 'failed' && typeof reason === 'object' && reason !== null
       && typeof reason.code === 'string'
       ? { reason: { code: reason.code, ...(typeof reason.detail === 'string' ? { detail: reason.detail } : {}) } }
