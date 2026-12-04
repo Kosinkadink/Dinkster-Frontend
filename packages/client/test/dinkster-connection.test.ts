@@ -2597,7 +2597,10 @@ describe('submit', () => {
     ])
   })
 
-  it.each(['warn', 'refuse'] as const)('retries the same job only after an explicit %s license decision', async (action) => {
+  it.each([
+    { action: 'warn', runtime: false }, { action: 'refuse', runtime: false },
+    { action: 'warn', runtime: true }, { action: 'refuse', runtime: true },
+  ] as const)('retries the same job only after explicit license review: $action, runtime=$runtime', async ({ action, runtime }) => {
     let jobs = 0
     let acknowledged = false
     const decision = { category: 'unknown', action, source: null, evidence: '', token: 'a'.repeat(64), acknowledged: false, permitted: false }
@@ -2605,14 +2608,28 @@ describe('submit', () => {
       (url.includes('/api/models/licenses/acknowledge') && init?.method === 'POST'
         ? (acknowledged = true, jsonResponse(200, { acknowledged: true }))
         : url.endsWith('/api/jobs') && init?.method === 'POST'
-          ? ++jobs === 1
+          ? ++jobs === 1 && !runtime
             ? jsonResponse(409, { error: 'model-license-required', models: [decision] })
-            : jsonResponse(202, { clientId: 'cid', jobId: 'job-fixed', state: 'queued' })
+            : jsonResponse(202, { clientId: 'cid', jobId: 'job-fixed', jobRef: `run-${jobs}`, state: 'queued' })
           : undefined))
     await conn.fetchSchemas()
-    const result = await conn.submit(chainArtifact())
-    expect(result.ok).toBe(false)
+    const reviews: Extract<Awaited<ReturnType<DinksterConnection['submit']>>, { licensesRequired: unknown }>[] = []
+    let result = await conn.submit(chainArtifact(), { onModelLicenseRequired: (review) => reviews.push(review) })
+    expect(result.ok).toBe(runtime)
     expect(acknowledged).toBe(false)
+    if (runtime) {
+      const failure = { type: 'job_state', jobId: 'job-fixed', runId: 'run-1', state: 'failed',
+        error: { kind: 'model-license', message: 'Review model license', models: [decision] } }
+      conn.ingest({ ...failure, jobId: 'another-job' })
+      conn.ingest({ ...failure, runId: 'previous-run' })
+      await Promise.resolve()
+      expect(reviews).toHaveLength(0)
+      conn.ingest(failure)
+      conn.ingest(failure)
+      await Promise.resolve()
+      expect(reviews).toHaveLength(1)
+      result = reviews[0]!
+    }
     if (result.ok || !('retryWithLicenses' in result)) throw new Error('expected model license review')
     const retry = await result.retryWithLicenses()
     expect(retry.ok).toBe(action === 'warn')
@@ -2620,6 +2637,12 @@ describe('submit', () => {
     const bodies = requests.filter((request) => request.url.endsWith('/api/jobs')).map((request) => JSON.parse(request.init!.body as string))
     expect(bodies).toHaveLength(action === 'warn' ? 2 : 1)
     if (action === 'warn') expect(bodies[1]).toEqual(bodies[0])
+    if (runtime) {
+      conn.ingest({ type: 'job_state', jobId: 'job-fixed', runId: 'run-1', state: 'failed',
+        error: { kind: 'model-license', message: 'Old failure', models: [decision] } })
+      await Promise.resolve()
+      expect(reviews).toHaveLength(1)
+    }
   })
 
   it('POSTs the converted graph with explicit targets and client-owned job id', async () => {

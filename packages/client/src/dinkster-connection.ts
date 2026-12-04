@@ -2268,6 +2268,7 @@ export class DinksterConnection {
   private readonly resumedListeners = new Set<() => void>()
   private readonly problemListeners = new Set<(problem: Diagnostic) => void>()
   private readonly liveTerminalListeners = new Set<(execution: ExecutionRef) => void>()
+  private readonly runtimeLicenseReviews = new Map<string, (event: DinksterRawJson) => void>()
   private readonly memoryListeners = new Set<(status: MemoryStatus) => void>()
   private readonly mountListeners = new Set<() => void>()
   private readonly libraryListeners = new Set<(kinds: readonly string[] | undefined) => void>()
@@ -2468,6 +2469,11 @@ export class DinksterConnection {
     if (live && !(raw instanceof ArrayBuffer)) this.noteLiveJobEvent(raw)
     const events = this.normalizer.normalize(raw)
     this.emit(events)
+    if (!(raw instanceof ArrayBuffer) && raw.type === 'job_state' &&
+      (raw['state'] === 'completed' || raw['state'] === 'failed' || raw['state'] === 'cancelled') &&
+      typeof raw['jobId'] === 'string') {
+      this.runtimeLicenseReviews.get(raw['jobId'])?.(raw)
+    }
     if (!live || raw instanceof ArrayBuffer || raw.type !== 'job_state' ||
       (raw['state'] !== 'completed' && raw['state'] !== 'failed' && raw['state'] !== 'cancelled')) return
     const jobId = raw['jobId']
@@ -3059,6 +3065,8 @@ export class DinksterConnection {
       }
       /** Transient top-level node placement by configured worker name. */
       readonly placement?: Readonly<Record<string, string>>
+      /** Review a model selected only during execution; retry retains this submission body. */
+      readonly onModelLicenseRequired?: (result: Extract<DinksterSubmitResult, { licensesRequired: unknown }>) => void
     },
   ): Promise<DinksterSubmitResult> {
     if (artifact.connection !== this.id) {
@@ -3151,28 +3159,50 @@ export class DinksterConnection {
       ...(options?.previews !== undefined ? { previews: options.previews } : {}),
       ...(placementNodeIds.length > 0 ? { placement } : {}),
     }
+    const principal = this.principalRequests.signal
     const post = async (acquireAssets?: readonly string[]): Promise<DinksterSubmitResult> => {
+      principal.throwIfAborted()
+      const licenseReview = (decisions: readonly ModelLicenseDecision[], diagnostics: readonly Diagnostic[]): Extract<DinksterSubmitResult, { licensesRequired: unknown }> => ({
+        ok: false, diagnostics, licensesRequired: decisions,
+        retryWithLicenses: async () => {
+          principal.throwIfAborted()
+          if (decisions.some((decision) => decision.action === 'refuse')) return { ok: false, diagnostics }
+          await this.acknowledgeModelLicenses(decisions.filter((decision) => decision.action === 'warn').map((decision) => decision.token))
+          return post(acquireAssets)
+        },
+      })
+      let accept: (jobRef: string | undefined) => void = () => {}
+      if (options?.onModelLicenseRequired) {
+        const accepted = new Promise<string | undefined>((resolve) => { accept = resolve })
+        const review = (event: DinksterRawJson): void => { void accepted.then((jobRef) => {
+          if (this.runtimeLicenseReviews.get(jobId) !== review ||
+            (event['clientId'] !== undefined && event['clientId'] !== this.clientId) ||
+            (jobRef !== undefined && event['runId'] !== jobRef && event['jobRef'] !== jobRef)) return
+          this.runtimeLicenseReviews.delete(jobId)
+          const error = event['error']
+          if (!record(error) || error['kind'] !== 'model-license' || !Array.isArray(error['models'])) return
+          let models: readonly ModelLicenseDecision[]
+          try { models = error['models'].map(decodeModelLicenseDecision) }
+          catch { this.reportProtocolError('invalid runtime model license decisions'); return }
+          if (models.length > 0) options.onModelLicenseRequired!(licenseReview(models, [diag('error', 'validation',
+            'submit.modelLicenseRequired', 'Review the model license rules before running')]))
+        }) }
+        this.runtimeLicenseReviews.set(jobId, review)
+      }
       const res = await this.fetchFn(`${this.baseUrl}/api/jobs`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...body, ...(acquireAssets !== undefined ? { acquireAssets } : {}) }),
-      })
+      }).catch((error: unknown) => { this.runtimeLicenseReviews.delete(jobId); accept(undefined); throw error })
       if (!res.ok) {
+        this.runtimeLicenseReviews.delete(jobId)
+        accept(undefined)
         const rejection = await rejectionDetails(res, artifact)
         if (res.status === 401 || res.status === 403) {
           for (const problem of rejection.diagnostics) this.emitProblem(problem)
         }
         if (rejection.licensesRequired !== undefined) {
-          const decisions = rejection.licensesRequired
-          return {
-            ok: false, diagnostics: rejection.diagnostics, licensesRequired: decisions,
-            retryWithLicenses: async () => {
-              if (decisions.some((decision) => decision.action === 'refuse'))
-                return { ok: false, diagnostics: rejection.diagnostics }
-              await this.acknowledgeModelLicenses(decisions.filter((decision) => decision.action === 'warn').map((decision) => decision.token))
-              return post(acquireAssets)
-            },
-          }
+          return licenseReview(rejection.licensesRequired, rejection.diagnostics)
         }
         if (rejection.assetsMissing !== undefined) {
           return {
@@ -3192,6 +3222,7 @@ export class DinksterConnection {
         | Record<string, unknown>
         | undefined
       const jobRef = typeof accepted?.['jobRef'] === 'string' ? accepted['jobRef'] : undefined
+      accept(jobRef)
       const submittedBy = decodeExecutionSubmitter(accepted?.['submittedBy'])
       return {
         ok: true,
@@ -4981,6 +5012,7 @@ export class DinksterConnection {
       this.docsPages.clear()
       this.packLocaleCatalogs.clear()
       this.seenLiveJobs.clear()
+      this.runtimeLicenseReviews.clear()
       this.runLogBackfills.clear()
       this.runLogCursors.clear()
       this.normalizer.reset()
@@ -5323,6 +5355,7 @@ export class DinksterConnection {
 
   disconnect(): void {
     this.valuesClient = undefined
+    this.runtimeLicenseReviews.clear()
     this.cancelLocalUpload()
     this.socket.disconnect()
   }
