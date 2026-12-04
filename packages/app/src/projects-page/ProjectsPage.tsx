@@ -17,7 +17,6 @@ import FolderOpen from 'lucide-solid/icons/folder-open'
 import ExternalLink from 'lucide-solid/icons/external-link'
 import LayoutTemplate from 'lucide-solid/icons/layout-template'
 import X from 'lucide-solid/icons/x'
-import Trash2 from 'lucide-solid/icons/trash-2'
 import ImageIcon from 'lucide-solid/icons/image'
 import LayoutGrid from 'lucide-solid/icons/layout-grid'
 import Server from 'lucide-solid/icons/server'
@@ -34,12 +33,14 @@ import {
   type LibraryRecord,
   type LocalAssetCatalogEntry,
   type ProjectCreation,
+  type ProjectDeletion,
+  type ProjectRemoval,
   type ProjectNeeds,
 } from '@dinkster/client'
 import {
   ProductBrandMark,
   ProductButton,
-  ProductConfirmationDialog,
+  ProductToast,
   ProductErrorBanner,
   ProductField,
   ProductFieldError,
@@ -74,7 +75,7 @@ import { AccountControl, createAccountSession } from '../AccountControl.js'
 import { ActivityBarButton, IconBar, ShellTooltip, windowBarPlatform } from '../ShellChrome.js'
 import { attachDomTooltips, TooltipController, type DomTooltipTarget } from '../tooltips.js'
 import { useSignal } from '../solid-adapter.js'
-import { DEFAULT_PROJECT_ID } from '../projects.js'
+import { clearProjectBrowserState, DEFAULT_PROJECT_ID } from '../projects.js'
 import { readProjectInstallation } from '../shell-route.js'
 import '@dinkster/ui/styles.css'
 import './projects-page.css'
@@ -83,6 +84,7 @@ import { WorkflowPicture } from './workflow-picture.js'
 import { EngineLogDialog } from '../EngineRunControl.js'
 import { InstallationsView } from './InstallationsPage.js'
 import { RenameDialog } from './RenameDialog.js'
+import { DeleteProjectDialog } from './DeleteProjectDialog.js'
 import { failureMessage } from '../request-failure.js'
 import { templateCollectionSource, type TemplateCollectionRef } from '../collections.js'
 import { RemoteTemplateCatalog } from '../template-catalog.js'
@@ -107,14 +109,14 @@ export interface PageInstallation {
 
 /** What the page reads; the process in the app, a stand-in in tests. */
 export interface ProjectsSource {
-  /** Every project, deleted ones included. */
+  /** Every live project. */
   listProjects(): Promise<readonly LibraryProject[]>
   /** Recoverable unsaved workflows in this browser for the current person. */
   unsavedWorkflows(projects: readonly string[]): Promise<ReadonlyMap<string, number>>
   registerProject(id: string, name: string, creation?: ProjectCreation): Promise<LibraryProject>
   renameProject(project: LibraryProject, name: string): Promise<LibraryProject>
-  deleteProject(project: LibraryProject): Promise<LibraryProject>
-  restoreProject(project: LibraryProject): Promise<LibraryProject>
+  projectRemoval(project: LibraryProject): Promise<ProjectRemoval>
+  deleteProject(project: LibraryProject, folders?: Pick<ProjectRemoval, 'folderRevision' | 'projectFoldersRevision'>): Promise<ProjectDeletion>
   projectInstallation(project: string): Promise<string | null>
   selectInstallation(project: LibraryProject, root: string): Promise<LibraryProject>
   listWorkflows(project: string): Promise<readonly LibraryRecord[]>
@@ -155,6 +157,8 @@ export interface ProjectsPageShell {
     | undefined
   readonly selectedProjectId: () => string | undefined
   readonly editorProjectName: () => string | undefined
+  readonly unsavedBoards?: (projectId: string) => number
+  readonly projectDeleted?: (projectId: string) => Promise<void>
   openProject(projectId: string, installation?: PageInstallation, projectName?: string): void
   showProjects(options?: { readonly newProject?: boolean; readonly installationRoot?: string }): void
   returnToEditor(): void
@@ -225,7 +229,7 @@ export function processSource(connection: DinksterConnection = processConnection
       const projects: LibraryProject[] = []
       let cursor: string | undefined
       do {
-        const page = await connection.listProjects(cursor, undefined, true)
+        const page = await connection.listProjects(cursor)
         projects.push(...page.items)
         cursor = page.cursor ?? undefined
       } while (cursor !== undefined)
@@ -233,8 +237,8 @@ export function processSource(connection: DinksterConnection = processConnection
     },
     registerProject: (id, name, creation) => connection.registerProject(id, name, creation),
     renameProject: (project, name) => connection.renameProject(project.id, name, project.revision),
-    deleteProject: (project) => connection.deleteProject(project.id, project.revision),
-    restoreProject: (project) => connection.restoreProject(project.id, project.revision),
+    projectRemoval: (project) => connection.projectRemoval(project.id),
+    deleteProject: (project, folders) => connection.deleteProject(project.id, project.revision, folders),
     async projectInstallation(project) {
       return (await readProjectInstallation(project))?.root ?? null
     },
@@ -588,13 +592,8 @@ export function ProjectsView(props: {
   createEffect(on(() => props.shell.view().kind, (kind, previous) => {
     if (kind === 'projects' && previous === 'editor') void rereadPage()
   }))
-  // The list holds deleted projects too; they show only under "Deleted projects".
   const live = () => projects()?.filter((project) => !project.deleted)
-  const setupOnly = () => firstRun() && !projects()?.length
-  const gone = () =>
-    projects()
-      ?.filter((project) => project.deleted)
-      .sort((a, b) => deletedAt(b) - deletedAt(a))
+  const setupOnly = () => firstRun() && !live()?.length
   createEffect(() => {
     const list = live()
     if (painted() && list && !setupOnly()) props.onCount?.(list.length)
@@ -610,7 +609,7 @@ export function ProjectsView(props: {
   const [installationChanging, setInstallationChanging] = createSignal(false)
   const [installationError, setInstallationError] = createSignal<string>()
   const [hiddenChange, setHiddenChange] = createSignal(0)
-  const [restoreFailed, setRestoreFailed] = createSignal<string>()
+  const [notification, setNotification] = createSignal<{ readonly message: string; readonly tone?: 'success' | 'error' }>()
 
   const selected = createMemo(() => live()?.find((project) => project.id === (chosen() ?? props.shell.selectedProjectId())) ?? live()?.[0])
   const selectedId = () => selected()?.id
@@ -688,26 +687,11 @@ export function ProjectsView(props: {
   })
 
   const [dialog, setDialog] = createSignal<'rename' | 'delete'>()
-  const [dialogError, setDialogError] = createSignal<string>()
-  const [busy, setBusy] = createSignal(false)
   const [logProject, setLogProject] = createSignal<string>()
   const closeDialog = () => {
     setDialog(undefined)
-    setDialogError(undefined)
   }
   createEffect(on(selectedId, closeDialog, { defer: true }))
-  const act = async (work: () => Promise<void>) => {
-    setBusy(true)
-    setDialogError(undefined)
-    try {
-      await work()
-      closeDialog()
-    } catch (error) {
-      setDialogError(failureMessage(error))
-    } finally {
-      setBusy(false)
-    }
-  }
   const replace = (changed: LibraryProject) =>
     setProjects((list) => list && byProjectTime(list.map((entry) => (entry.id === changed.id ? changed : entry))))
   const selectInstallation = async (project: LibraryProject, root: string) => {
@@ -724,23 +708,18 @@ export function ProjectsView(props: {
     }
   }
   // After Delete the next project down is selected, or the one above when it was the last.
-  const remove = (project: LibraryProject) =>
-    act(async () => {
-      const list = live() ?? []
-      const index = list.findIndex((entry) => entry.id === project.id)
-      await replace(await props.source.deleteProject(project))
-      setChosen((list[index + 1] ?? list[index - 1])?.id)
-    })
-  const restore = async (project: LibraryProject) => {
-    setRestoreFailed(undefined)
-    try {
-      await replace(await props.source.restoreProject(project))
-      setChosen(project.id)
-      setNarrowDetail(true)
-      if (newProject()) props.shell.showProjects()
-    } catch {
-      setRestoreFailed(project.name)
-    }
+  const removed = async (project: LibraryProject, result: ProjectDeletion) => {
+    const list = live() ?? []
+    const index = list.findIndex((entry) => entry.id === project.id)
+    if (props.shell.projectDeleted) await props.shell.projectDeleted(project.id)
+    else clearProjectBrowserState(project.id)
+    await setProjects((current) => current?.filter((entry) => entry.id !== project.id))
+    setChosen((list[index + 1] ?? list[index - 1])?.id)
+    closeDialog()
+    const remaining = result.folders?.filter((folder) => !folder.removed)
+    setNotification({ message: remaining?.length ? message('projects.delete.remaining', {
+      project: project.name, count: remaining.reduce((total, folder) => total + folder.remainingFiles, 0),
+    }) : message('projects.delete.done', { project: project.name }), ...(remaining?.length ? { tone: 'error' as const } : {}) })
   }
 
   const open = (project: LibraryProject) => {
@@ -889,13 +868,6 @@ export function ProjectsView(props: {
         </Show>
         <Show when={logProject() === project().id}>
           <EngineLogDialog baseUrl="" onDismiss={() => setLogProject(undefined)} />
-        </Show>
-        <Show when={restoreFailed()}>
-          {(name) => (
-            <ProductErrorBanner onDismiss={() => setRestoreFailed(undefined)}>
-              {message('projects.restore.failed', { project: name() })}
-            </ProductErrorBanner>
-          )}
         </Show>
         <Show when={folderFailed() === project().id}>
           <ProductErrorBanner onDismiss={() => setFolderFailed(undefined)}>
@@ -1049,16 +1021,9 @@ export function ProjectsView(props: {
             }} />
         </Show>
         <Show when={dialog() === 'delete'}>
-          <ProductConfirmationDialog
-            title={message('projects.delete.title', { project: project().name })}
-            consequence={message('projects.delete.consequence')}
-            error={dialogError()}
-            actionIcon={Trash2} actionLabel={message('projects.delete.action')}
-            intent="remove"
-            pending={busy()}
-            onConfirm={() => void remove(project())}
-            onCancel={closeDialog}
-          />
+          <DeleteProjectDialog project={project()} unsavedWorkflows={page.value()?.unsaved.get(project().id) ?? 0}
+            unsavedBoards={props.shell.unsavedBoards?.(project().id) ?? 0}
+            read={props.source.projectRemoval} remove={props.source.deleteProject} onDeleted={removed} onCancel={closeDialog} />
         </Show>
       </>
     )
@@ -1334,7 +1299,7 @@ export function ProjectsView(props: {
             <ProductPanelMessage tone="error" message={message('projects.unreadable')}
               action={<ProductButton density="panel" icon={RotateCcw} disabled={page.pending()} onClick={() => void rereadPage()}>{message('projects.action.tryAgain')}</ProductButton>} />
           }>
-          <Show when={projects()?.length === 0}>
+          <Show when={live()?.length === 0}>
             <ProductPanelMessage message={message('projects.empty')} />
           </Show>
           <ProductProjectRows
@@ -1347,21 +1312,6 @@ export function ProjectsView(props: {
               if (newProject()) props.shell.showProjects()
             }}
             loadingLabel={message('projects.loading')}
-            deleted={{
-              title: message('projects.deleted.title', { count: gone()?.length ?? 0 }),
-              restoreLabel: message('projects.deleted.restore'),
-              rows: (gone() ?? []).map((project) => ({
-                id: project.id,
-                name: project.name,
-                detail: Date.now() - deletedAt(project) < 60_000
-                  ? message('projects.deleted.justNow')
-                  : message('projects.deleted.when', { when: when(deletedAt(project)) }),
-              })),
-              onRestore: (id) => {
-                const project = gone()?.find((entry) => entry.id === id)
-                if (project) void restore(project)
-              },
-            }}
           />
           </Show>
           </ProductPageLoad>
@@ -1379,12 +1329,10 @@ export function ProjectsView(props: {
       </ProductProjectsView>
     </Show>
     </Show>
+    <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
     </div>
   )
 }
-
-/** A deleted project's record changes no more, so its last change is when it was deleted. */
-const deletedAt = (project: LibraryProject) => Date.parse(project.modified ?? project.created)
 
 const widgets = createWidgetRegistry()
 registerCoreWidgets(widgetRegistrationDoors(widgets))

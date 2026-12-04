@@ -526,8 +526,8 @@ body.panel-drag-not-allowed * { cursor: not-allowed !important; }
   align-items: center;
   justify-content: space-between;
   gap: var(--dinkster-space-16);
-  height: 22px;
-  min-height: 22px;
+  height: var(--app-statusbar-height);
+  min-height: var(--app-statusbar-height);
   flex: none;
   padding: 0 var(--dinkster-space-12);
   overflow-x: auto;

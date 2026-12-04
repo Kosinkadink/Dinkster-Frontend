@@ -681,6 +681,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-dialog[data-size='confirmation'] { width: min(var(--dinkster-confirmation-max-width), calc(100vw - var(--dinkster-space-32))); }
 .dinkster-dialog[data-growth='down'] { margin-block: calc(var(--dinkster-space-32) * 3) auto; max-height: calc(100dvh - var(--dinkster-space-32) * 3 - var(--dinkster-space-16)); }
 .dinkster-dialog[data-growth='down'] .dinkster-panel-message { width: 100%; }
+.dinkster-dialog[data-size='confirmation'] .dinkster-message { width: 100%; }
 .dinkster-dialog .dinkster-stack { gap: var(--dinkster-space-12); }
 .dinkster-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--dinkster-space-8); }
 .dinkster-dialog-secondary-action { flex-shrink: 0; margin-inline-end: auto; }
