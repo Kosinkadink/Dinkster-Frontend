@@ -288,7 +288,7 @@ export function importLitegraphSubgraphs(
     }))
   }
 
-  const prepareInstances = (raw: Mutable): void => {
+  const prepareInstances = (raw: Mutable, graphId: string): void => {
     for (const node of raw['nodes'] ?? []) {
       const def = definitions.get(node?.['type'])
       if (!def?.schema) continue
@@ -305,7 +305,9 @@ export function importLitegraphSubgraphs(
           if (controllerId !== undefined && typeof value === 'boolean') controllers[controllerId] = value ? 'randomize' : 'fixed'
           else if (controllerId !== undefined && ['fixed', 'increment', 'decrement', 'randomize'].includes(value)) controllers[controllerId] = value
           else if (id !== undefined && controllerId === undefined) values[id] = value
-          else diagnostics.push(diag('warning', 'import', 'import.subgraphs.widgetUnresolved', `Subgraph ${node['id']}: promoted widget ${index} has no matching input`))
+          else diagnostics.push(diag('warning', 'import', 'import.subgraphs.widgetUnresolved', `Subgraph ${node['id']}: promoted widget ${index} has no matching input`, {
+            refs: [{ graphId, nodeId: `n${node['id']}` }],
+          }))
         }
       } else if (object(rawValues)) {
         for (const slot of def.raw['inputs']) {
@@ -330,10 +332,12 @@ export function importLitegraphSubgraphs(
     }
   }
 
-  const translate = (raw: Mutable): WorkflowDocument | undefined => {
-    prepareInstances(raw)
+  const translate = (raw: Mutable, graphId = 'g0'): WorkflowDocument | undefined => {
+    prepareInstances(raw, graphId)
     const result = importFlat(raw as JsonObject, localResolve, graphs)
-    diagnostics.push(...result.diagnostics)
+    diagnostics.push(...result.diagnostics.map((entry) => entry.refs === undefined ? entry : { ...entry,
+      refs: entry.refs.map((ref) => ref.graphId === 'g0' ? { ...ref, graphId } : ref),
+    }))
     if (!result.document) return undefined
     const doc: Mutable = JSON.parse(JSON.stringify(result.document))
     for (const [id, node] of Object.entries(doc['graphs']['g0']['nodes']) as [string, Mutable][]) {
@@ -433,7 +437,8 @@ export function importLitegraphSubgraphs(
         JSON.stringify(importedSlotType(link[5])) !== JSON.stringify(importedSlotType(primary[5])))
       if (conflicts.length) diagnostics.push(diag('warning', 'import', 'import.subgraphs.boundaryTypeConflict',
         `Input '${slot['id']}' promotes link ${primary[0]}; retained unlisted links have conflicting types`,
-        { data: { graphId: id, boundaryId: slot['id'], promotedLink: primary[0], conflictingLinks: conflicts.map((link: any[]) => link[0]) } }))
+        { refs: [{ graphId: id, portId: slot['id'], direction: 'input' }],
+          data: { graphId: id, boundaryId: slot['id'], rowName: slot['label'] ?? slot['name'], promotedLink: primary[0], conflictingLinks: conflicts.map((link: any[]) => link[0]) } }))
       const first = def.raw['links'].findIndex((link: any[]) => link[1] === def.inputNode && link[2] === index)
       def.raw['links'].splice(def.raw['links'].indexOf(primary), 1)
       def.raw['links'].splice(first, 0, primary)
@@ -442,7 +447,7 @@ export function importLitegraphSubgraphs(
       { id: def.inputNode, type: probeType, outputs: def.raw['inputs'].map((_: unknown, index: number) => ({ name: `i${index}` })) },
       { id: def.outputNode, type: probeType, inputs: def.raw['outputs'].map((_: unknown, index: number) => ({ name: `o${index}` })) },
     )
-    const doc = translate(def.raw)
+    const doc = translate(def.raw, id)
     if (!doc) return
     retainGeneratedGraphs(doc, id)
     const body = JSON.parse(JSON.stringify(doc.graphs['g0'])) as Mutable
@@ -566,7 +571,8 @@ export function importLitegraphSubgraphs(
           if (route.ok || route.code !== 'boundary.unknownPort') return true
           diagnostics.push(diag('warning', 'import', 'import.subgraphs.obsoleteInput',
             `Subgraph ${id}: '${item.displayName}' targets absent '${node.type}.${binding.port}'; left unconnected`,
-            { data: { graphId: id, boundaryId: item.id, nodeId: binding.node, port: binding.port } }))
+            { refs: [{ graphId: id, nodeId: binding.node, portId: binding.port, direction: 'input' }],
+              data: { graphId: id, boundaryId: item.id, nodeId: binding.node, port: binding.port, rowName: item.displayName } }))
           return false
         })
         if (bindings.length === 1 && bindings[0] === item.binds && !item.alsoBinds) return item
@@ -613,6 +619,7 @@ export function importLitegraphSubgraphs(
         'import',
         'import.subgraphs.boundaryUnresolved',
         `Subgraph ${id}: boundary does not resolve against current node schemas`,
+        { refs: [{ graphId: id }] },
       ))
     }
     graphs[id] = candidate

@@ -227,6 +227,61 @@ describe('workflow-open requirements', () => {
     expect(rows.filter((entry) => entry.code.startsWith('workflow.requirements') || entry.message.startsWith('Requirements:'))).toEqual([])
   })
 
+  it('retries automatic project needs quietly and keeps manual failures local until a successful check clears the warning', async () => {
+    app = prepareWorkflowApp(new AppState())
+    loadDinksterSchemas()
+    const backend = app.backends.get()[0]!
+    vi.spyOn(backend.connection.status, 'get').mockReturnValue('connected')
+    vi.spyOn(backend.connection, 'getProject').mockResolvedValue({ id: 'default', name: 'Film', created: '2026-11-18T12:00:00Z', revision: 7, deleted: false })
+    const facts = { packs: [], extra: [], unknown: [], installed: [] }
+    const needs = vi.spyOn(backend.connection, 'projectNeeds').mockRejectedValue(new Error('private server detail'))
+    vi.useFakeTimers()
+    const failed = app.checkProjectNeeds(backend, undefined, undefined, true)
+    await vi.advanceTimersByTimeAsync(2999)
+    expect(app.problems.get().filter((entry) => entry.code === 'project.needsCheck')).toEqual([])
+    expect(needs).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(needs).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(5999)
+    expect(app.problems.get().filter((entry) => entry.code === 'project.needsCheck')).toEqual([])
+    await vi.advanceTimersByTimeAsync(1)
+    await failed
+    expect(needs).toHaveBeenCalledTimes(3)
+    expect(app.problems.get().filter((entry) => entry.code === 'project.needsCheck').map((entry) => entry.message))
+      .toEqual(['Could not check which node packs this project needs. Nothing was changed.'])
+    expect(app.logs.get().some((entry) => entry.message === 'private server detail')).toBe(true)
+    await app.retryProjectNeeds(backend.id)
+    expect(needs).toHaveBeenCalledTimes(4)
+    expect(app.problems.get().filter((entry) => entry.code === 'project.needsCheck')).toHaveLength(1)
+    let resolve!: (value: typeof facts) => void
+    needs.mockImplementationOnce(() => new Promise((done) => { resolve = done }))
+    const retry = app.retryProjectNeeds(backend.id)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(app.problems.get().find((entry) => entry.code === 'project.needsCheck')?.message)
+      .toBe('Checking which node packs this project needs')
+    resolve(facts)
+    await retry
+    expect(app.problems.get().filter((entry) => entry.code === 'project.needsCheck')).toEqual([])
+    await expect(app.checkProjectNeeds(backend)).rejects.toThrow('Could not check which node packs this project needs. Nothing was changed.')
+    expect(app.problems.get().filter((entry) => entry.code === 'project.needsCheck')).toEqual([])
+    const superseded = app.checkProjectNeeds(backend, undefined, undefined, true)
+    await vi.advanceTimersByTimeAsync(0)
+    needs.mockResolvedValueOnce(facts)
+    await app.checkProjectNeeds(backend)
+    await vi.advanceTimersByTimeAsync(9000)
+    await superseded
+    expect(app.problems.get().filter((entry) => entry.code === 'project.needsCheck')).toEqual([])
+    needs.mockResolvedValueOnce({ ...facts, packs: [{ pack: 'missing-pack', version: '2.0' }] })
+    await app.checkProjectNeeds(backend)
+    const review = app.projectNeedsReview.get()
+    expect(review?.changes).toEqual([{ pack: 'missing-pack', version: '2.0' }])
+    await expect(app.checkProjectNeeds(backend)).rejects.toThrow('Could not check')
+    expect(app.projectNeedsReview.get()).toBe(review)
+    needs.mockResolvedValueOnce(facts)
+    await app.checkProjectNeeds(backend)
+    expect(app.projectNeedsReview.get()).toBeUndefined()
+  })
+
   it('shows unknown workflow needs only alongside real pack needs without interrupting empty workflows', async () => {
     app = prepareWorkflowApp(new AppState())
     const configure = () => {
@@ -742,8 +797,9 @@ describe('workflow-open requirements', () => {
     vi.spyOn(backend.connection, 'projectNeeds').mockResolvedValue({
       packs: [{ pack: 'absent', version: '3.0' }], extra: [], unknown: [],
     })
-    await app.checkProjectNeeds(backend)
-    expect(app.projectNeedsReview.get()).toBeUndefined()
+    const previousReview = app.projectNeedsReview.get()
+    await expect(app.checkProjectNeeds(backend)).rejects.toThrow('Could not check which node packs this project needs. Nothing was changed.')
+    expect(app.projectNeedsReview.get()).toBe(previousReview)
     expect(prepared).toBe(false)
   })
 

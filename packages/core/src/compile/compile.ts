@@ -1040,8 +1040,11 @@ function compileImpl(
       // field), so the editor's copy and this one read as one cause.
       const rule = d.code === 'node.rule.failed'
       const keepsMessage = d.code.startsWith('boundary.') || d.code === 'record-field-removed'
+      const occurrence = owner.instancePath === undefined ? undefined : { instancePath: owner.instancePath, node: owner.nodeId }
+      const anchor = d.anchor === undefined && occurrence === undefined ? undefined
+        : { ...d.anchor, ...(occurrence === undefined || d.anchor?.occurrence !== undefined ? {} : { occurrence }) }
       const diagnostic = diag(d.severity, 'compile', d.code, `[${where}] ${d.message}`, {
-        ...(d.anchor !== undefined ? { anchor: d.anchor } : {}),
+        ...(anchor !== undefined ? { anchor } : {}),
         ...(rule ? { refs: ruleProblemRefs(d, owner.graphId, owner.nodeId), data: { ...d.data, nodeMessage: d.message } }
           : { refs: (d.refs ?? [{}]).map((ref) => ({ ...ref, graphId: owner.graphId, nodeId: owner.nodeId })),
             ...(keepsMessage ? { data: { ...d.data, compilerMessage: d.message } } : d.data === undefined ? {} : { data: d.data }) }),
@@ -1180,7 +1183,10 @@ function compileImpl(
       }
       const item = match.item
       const problem = boundaryProblem(defId, node, item.id)
-      if (problem !== undefined) {
+      // Follow single routes through nested walls; malformed fan-out still fails at its own wall.
+      const missingSingleTarget = problem?.code === 'boundary.danglingNode' && item.alsoBinds === undefined
+      if (missingSingleTarget && item.binds.kind !== 'unbound' && child.nodes[item.binds.node] === undefined) return []
+      if (problem !== undefined && !missingSingleTarget) {
         if (problem.inactive) {
           markMuted(defId, node)
           lastMutedReason = problem.message
@@ -1329,6 +1335,7 @@ function compileImpl(
       const item = match.item
       const problem = boundaryProblem(defId, node, item.id)
       if (problem !== undefined) {
+        if (problem.code === 'boundary.danglingNode') return 'absent'
         if (problem.inactive) {
           markMuted(defId, node)
           lastMutedReason = problem.message

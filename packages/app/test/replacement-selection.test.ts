@@ -3565,7 +3565,7 @@ describe('replace a node or selection', () => {
     expect(plan.callerLosses).toEqual([])
     expect(plan.rowLosses.map((row) => row.itemId)).toEqual(['dropped'])
     const unused = test.document.graphs.unused!
-    expect(test.store.doc.graphs.unused).toEqual({ ...unused, nodes: { ...unused.nodes,
+    expect(test.store.doc.graphs.unused).toEqual({ ...unused, links: { incoming: unused.links.incoming }, nodes: { ...unused.nodes,
       instance: { ...unused.nodes.instance!, region: { ...unused.nodes.instance!.region!, outputRoles: { kept: { kind: 'last' } } } },
     } })
     test.undo()

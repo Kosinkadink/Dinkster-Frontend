@@ -291,6 +291,7 @@ describe('occurrence-local link commands', () => {
           ...base.graphs.body!,
           links: {},
           nets: {},
+          keepUnusedPins: true,
           boundary: {
             body: [{
               kind: 'input',
