@@ -1214,6 +1214,7 @@ export interface WireDropPin {
   readonly receiverName?: string
   readonly inputName?: string
   readonly receiver?: DiagnosticRef
+  readonly receiverInstancePath?: readonly string[]
 }
 
 export interface InteractionHost {
@@ -5291,8 +5292,9 @@ export class InteractionController {
       ...(sourceName === undefined ? {} : { sourceName }),
       ...(receiverName === undefined ? {} : { receiverName }),
       ...(inputName === undefined ? {} : { inputName }),
+      ...(receiverNode?.source === undefined ? {} : { receiverInstancePath: receiverNode.source.instancePath }),
       ...(receiverNode === undefined ? {} : { receiver: {
-        graphId: scene.graphId, nodeId: receiverNode.id,
+        graphId: receiverNode.source?.graphId ?? scene.graphId, nodeId: receiverNode.source?.nodeId ?? receiverNode.id,
         ...(receiverPin === undefined ? {} : { portId: receiverPin.portId, direction: 'input' as const }),
       } }),
     }
