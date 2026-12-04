@@ -289,21 +289,13 @@ const bindingFromParams = (params: JsonObject, side: Side): NodeBoundaryBinding 
  * the subgraph node shows it as a field instead of a pin.
  */
 const newBindingParams = (doc: WorkflowDocument, params: JsonObject, context: CommandExecutionContext): JsonObject => {
-  if (!isSide(params.side) || context.kind !== 'initial') return params
+  if (params.side !== 'inputs' || context.kind !== 'initial') return params
   const binding = bindingFromParams(params, params.side)
   if (binding !== undefined && typeof params.graphId === 'string' && params.displayName === undefined) {
-    let label = newBoundaryDisplayName(doc, params.graphId, binding, params.side, context)
+    const label = newBoundaryDisplayName(doc, params.graphId, binding, params.side, context)
     const base = binding.kind === 'widgetTap' ? binding.tap : binding.port
-    if (params.side === 'outputs') {
-      const names = new Set(boundaryItems(doc.graphs[params.graphId]?.boundary, 'outputs').map((item) =>
-        item.displayName ?? (item.binds.kind === 'unbound' ? item.id : item.binds.kind === 'widgetTap' ? item.binds.tap : item.binds.port)))
-      const original = label ?? base
-      label = original
-      for (let suffix = 2; names.has(label); suffix++) label = `${original} ${suffix}`
-    }
     if (label !== undefined && label !== base) params = { ...params, displayName: label }
   }
-  if (params.side !== 'inputs') return params
   const graph = typeof params.graphId === 'string' ? doc.graphs[params.graphId] : undefined
   const node = binding && graph?.nodes[binding.node]
   const resolve = context.schemaResolverFor?.(doc)

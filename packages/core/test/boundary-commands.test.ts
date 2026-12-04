@@ -118,14 +118,16 @@ describe('boundary item lifecycle commands', () => {
     const expose = (displayName?: string) => store.dispatch({ command: 'boundary.addItem', params: {
       graphId: 'sub', side: 'outputs', node: 'n1', port: 'result', ...(displayName === undefined ? {} : { displayName }),
     } })
+    const names = () => deriveBoundarySchema(store.doc.graphs.sub!, () => schema).schema!.body
+      .filter((row) => row.kind === 'output').map((row) => row.displayName)
     expect(expose().ok).toBe(true)
     expect(expose('int 2').ok).toBe(true)
     expect(expose().ok).toBe(true)
-    expect(boundaryItems(store.doc.graphs.sub!.boundary, 'outputs').map((item) => item.displayName)).toEqual(['int', 'int 2', 'int 3'])
+    expect(names()).toEqual(['int', 'int 2', 'int 3'])
     expect(store.undo()).toBe(true)
-    expect(boundaryItems(store.doc.graphs.sub!.boundary, 'outputs').map((item) => item.displayName)).toEqual(['int', 'int 2'])
+    expect(names()).toEqual(['int', 'int 2'])
     expect(expose('int').ok).toBe(true)
-    expect(boundaryItems(store.doc.graphs.sub!.boundary, 'outputs').at(-1)!.displayName).toBe('int')
+    expect(names().at(-1)).toBe('int')
   })
 
   it('retargets a whole construct without changing its exposed identity, deterministically and undoably', () => {
