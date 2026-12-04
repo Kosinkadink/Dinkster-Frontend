@@ -3624,9 +3624,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (typeof end !== 'object' || end === null || Array.isArray(end)) return undefined
       const e = end as JsonObject
       if (typeof e['node'] !== 'string' || typeof e['port'] !== 'string') return undefined
-      return renderer.getScene().nodes.find((node) => node.id === e['node'])?.layout.pins.find((pin) =>
+      const node = renderer.getScene().nodes.find((node) => node.id === e['node'])
+      const pin = node?.layout.pins.find((pin) =>
         pin.direction === direction && pin.address.port === e['port'] && pin.widgetTap !== true,
       )
+      return pin === undefined ? undefined : { pin, frame: node?.source?.frameId }
     }
     const specializeFreshConnect = (invocation: CommandInvocation): CommandInvocation => {
       const params = invocation.params as JsonObject
@@ -3637,13 +3639,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (connectIndex < 0) return invocation
       const connect = invocations[connectIndex]!
       const connectParams = connect['params'] as JsonObject
-      const producer = endpointPin(connectParams['from'], 'out')
-      const target = endpointPin(connectParams['to'], 'in')
-      const slot = target?.dynamicSlot
-      if (!producer || !slot) return invocation
       const to = connectParams['to'] as JsonObject
+      const producer = endpointPin(connectParams['from'], 'out')
+      const target = endpointPin(to, 'in')
+      const slot = target?.pin.dynamicSlot
+      if (!producer || !slot) return invocation
+      // A wire across a frame belongs to the use. Its solved type must not
+      // become a stored selection on the shared body node.
+      if (target.frame !== undefined && target.frame !== producer.frame) return invocation
       const occupied = renderer.getScene().links.some(({ to: sink, drivesValue }) => drivesValue !== false && sink.kind === 'port' && sink.node === to['node'] && sink.port === to['port'])
-      const variant = autoSpecialization(producer.type, slot.variants, occupied ? undefined : slot.selected)
+      const variant = autoSpecialization(producer.pin.type, slot.variants, occupied ? undefined : slot.selected)
       if (variant === undefined || variant === slot.selected) return invocation
       const specialization = {
         command: 'dynamic.specializeSlot',
