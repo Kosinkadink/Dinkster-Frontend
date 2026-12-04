@@ -2513,6 +2513,37 @@ describe('fetchCompositionFailures', () => {
 
 describe('submit', () => {
 
+  it('submits repeating seed field readers without losing their shared binding', async () => {
+    const { conn, requests } = submitHarness((url, init) =>
+      regionNodesRoute(url) ?? (url.endsWith('/api/jobs') && init?.method === 'POST'
+        ? jsonResponse(202, { clientId: 'cid', jobId: 'job-fixed', state: 'queued' }) : undefined))
+    await conn.fetchSchemas()
+    const artifact: CompileArtifact = {
+      ...chainArtifact(),
+      schemaHash: buildDinksterRegistry(C0, regionNodesPayload).hash,
+      dinksterTargets: ['rounds'],
+      dinksterGraph: { nodes: { rounds: { region: {
+        kind: 'repeat', ports: { times: concrete('INT') }, countPort: 'times', inputs: { times: 3 },
+        body: {
+          nodes: {
+            seed: { nodeType: 'Seed', inputs: { seed: { $link: { node: '$seeds', output: 'shared-seed' } } } },
+            reader: { nodeType: 'std.math.add_ints', inputs: {
+              a: { $link: { node: '$seeds', output: 'shared-seed' } }, b: 7,
+            } },
+          },
+          seedFields: { 'shared-seed': { node: 'seed', nodeType: 'Seed', input: 'seed', value: 11 } },
+        },
+        outputs: { result: { source: { node: 'reader', output: 'sum' } } },
+      } } } },
+    }
+    const result = await conn.submit(artifact)
+    expect(result.ok).toBe(true)
+    const post = requests.find((request) => request.init?.method === 'POST')
+    expect(post).toBeDefined()
+    const body = JSON.parse(post!.init!.body as string)
+    expect(body.graph).toEqual(artifact.dinksterGraph)
+  })
+
   it('refuses placement locally when capability is absent or a hinted node is not top-level', async () => {
     const unsupported = submitHarness(nodesRoute)
     await unsupported.conn.fetchSchemas()
