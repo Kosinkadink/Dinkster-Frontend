@@ -973,6 +973,20 @@ describe('background edit authority', () => {
     expect((await pending).ok).toBe(false)
     expect(tab.store.doc).toEqual(before)
 
+    const queued = [app.dispatchEditInBackground(tab, invocation), app.dispatchEditInBackground(tab, invocation)]
+    tab.instancePath.set([...tab.instancePath.get()])
+    expect((await Promise.all(queued)).map((outcome) => outcome.ok)).toEqual([false, false])
+    expect(tab.store.doc).toEqual(before)
+    expect(app.pendingEdits.get().has(tab.store)).toBe(false)
+
+    const oldCompanion = await app.prepareEditInBackground(tab, invocation)
+    expect(oldCompanion.ok).toBe(true)
+    const companion = () => undefined
+    app.editCompanions.add(companion)
+    if (oldCompanion.ok) expect(oldCompanion.commit().ok).toBe(false)
+    app.editCompanions.delete(companion)
+    expect(tab.store.doc).toEqual(before)
+
     const oldPolicy = await app.prepareEditInBackground(tab, invocation)
     expect(oldPolicy.ok).toBe(true)
     app.settings.set('automaticFixes.numberOutsideLimits', 'ask')
@@ -1066,10 +1080,35 @@ describe('the notice of the editor\'s own fixes in a shared workflow', () => {
       expect(await appA.shareActiveTab()).toBeUndefined()
       await sharedSession(appA, tabA.id).settle()
       const sharedTab = activeTab(appA)
-      const candidate = await appA.prepareEditInBackground(sharedTab, edit('cap', 13))
-      expect(candidate.ok, candidate.ok ? undefined : JSON.stringify(candidate.diagnostics)).toBe(true)
-      if (!candidate.ok) return
-      expect(candidate.commit().ok).toBe(true)
+      const connection = [...server.sessions.get(appA.collabFor(tabA.id)!.descriptor.sessionId)!.connections][0]!
+      const post = connection.postOp.bind(connection)
+      let release!: () => void
+      let began!: () => void
+      const blocked = new Promise<void>((resolve) => { release = resolve })
+      const started = new Promise<void>((resolve) => { began = resolve })
+      const hold = vi.spyOn(connection, 'postOp').mockImplementationOnce(async (op) => {
+        began()
+        await blocked
+        return post(op)
+      })
+      const first = appA.dispatchEditInBackground(sharedTab, edit('cap', 24))
+      const second = appA.dispatchEditInBackground(sharedTab, edit('cap', 20))
+      await started
+      expect((await first).ok).toBe(true)
+      expect(sharedTab.store.doc.graphs.g0!.nodes.n1!.values).toEqual({ amount: 16, cap: 24 })
+      expect(appA.pendingEdits.get().get(sharedTab.store)).toHaveLength(1)
+      release()
+      expect((await second).ok).toBe(true)
+      await sharedSession(appA, tabA.id).settle()
+      expect(sharedTab.store.doc.graphs.g0!.nodes.n1!.values).toEqual({ amount: 16, cap: 20 })
+      expect(sharedTab.store.undo()).toBe(true)
+      expect(sharedTab.store.doc.graphs.g0!.nodes.n1!.values).toEqual({ amount: 16, cap: 24 })
+      expect(sharedTab.store.undo()).toBe(true)
+      await sharedSession(appA, tabA.id).settle()
+      expect(sharedTab.store.doc.graphs.g0!.nodes.n1!.values).toEqual({ amount: 16, cap: 20 })
+      hold.mockRestore()
+      const outcome = await appA.dispatchEditInBackground(sharedTab, edit('cap', 13))
+      expect(outcome.ok, outcome.ok ? undefined : JSON.stringify(outcome.diagnostics)).toBe(true)
       await sharedSession(appA, tabA.id).settle()
       expect(sharedTab.store.doc.graphs.g0!.nodes.n1!.values).toEqual({ amount: 12, cap: 13 })
     } else expect((await appA.dispatchEditTo(tabA, edit('cap', 13))).ok).toBe(true)

@@ -45,6 +45,7 @@ import {
   compile,
   documentResolver,
   coreCommandRegistry,
+  ownJson,
   predictAllocatedId,
   initializeBoundaryViews,
   type BoundaryPositionResolver,
@@ -7508,13 +7509,71 @@ export class AppState {
   readonly editCompanions = new Set<(tab: Tab, invocation: CommandInvocation, after: WorkflowDocument) => CommandInvocation | undefined>()
 
   private readonly workflowCommandWorker = new WorkflowCommandWorker()
+  private readonly backgroundEdits = new WeakMap<DocumentSession, Promise<CommandOutcome>>()
+  readonly pendingEdits = createSignal<ReadonlyMap<DocumentSession, readonly CommandInvocation[]>>(new Map())
+
+  /** Prepare each input after its predecessor commits; pending input never enters session history or publication. */
+  dispatchEditInBackground(tab: Tab, invocation: CommandInvocation,
+    reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics)): Promise<CommandOutcome> {
+    if (isReadOnlyTab(tab)) return Promise.resolve(this.refuseFrozenEdit(tab))
+    const owned = ownJson(invocation, { undefinedProps: 'reject' })
+    if (!owned.ok) {
+      const diagnostics = [diag('error', 'command', 'command.params.notJson', `${invocation.command}: invocation is not JSON: ${owned.reason}`)]
+      reportFailure(diagnostics)
+      return Promise.resolve({ ok: false, diagnostics })
+    }
+    invocation = owned.value as unknown as CommandInvocation
+    const store = tab.store
+    const stack = tab.graphStack.get()
+    const path = tab.instancePath.get()
+    const current = (): boolean => !this.disposed && this.tabs.get().includes(tab) && tab.store === store &&
+      tab.graphStack.get() === stack && tab.instancePath.get() === path
+    const run = async (): Promise<CommandOutcome> => {
+      let outcome: CommandOutcome
+      try {
+        // An acknowledgment replaces a shared session's evaluation store.
+        // The confirmed baseline includes any active catch-up, not only submissions.
+        if ('settle' in store) await (store as SharedDocumentSession).settle(0)
+        if (!current()) outcome = { ok: false, diagnostics: [diag('error', 'command', 'command.candidate.stale', 'Command context changed')] }
+        else {
+          const prepared = await this.prepareEditInBackground(tab, invocation)
+          outcome = prepared.ok ? prepared.commit() : prepared
+        }
+      } catch (error) {
+        outcome = { ok: false, diagnostics: [diag('error', 'command', 'command.threw',
+          `${invocation.command}: ${error instanceof Error ? error.message : String(error)}`)] }
+      }
+      if (!outcome.ok) reportFailure(outcome.diagnostics)
+      return outcome
+    }
+    const previous = this.backgroundEdits.get(store)
+    const result = (previous === undefined ? Promise.resolve().then(run) : previous.then(run, run)).finally(() => {
+      this.pendingEdits.update((pending) => {
+        const next = new Map(pending)
+        const remaining = (pending.get(store) ?? []).filter((edit) => edit !== invocation)
+        if (remaining.length > 0) next.set(store, remaining)
+        else next.delete(store)
+        return next
+      })
+      if (this.backgroundEdits.get(store) === result) this.backgroundEdits.delete(store)
+    })
+    this.backgroundEdits.set(store, result)
+    this.pendingEdits.update((pending) => new Map(pending).set(store, [...(pending.get(store) ?? []), invocation]))
+    return result
+  }
 
   /** Capture command authority now; evaluate and publish only against that same schema and view context. */
   async prepareEditInBackground(tab: Tab, invocation: CommandInvocation): Promise<PreparedDocumentDispatch & {
     readonly analysis?: { readonly parts: WorkflowEditAnalysis['parts']; readonly numberFixes: readonly StoredNumberFix[] }
   }> {
     if (isReadOnlyTab(tab)) return this.refuseFrozenEdit(tab)
+    const owned = ownJson(invocation, { undefinedProps: 'reject' })
+    if (!owned.ok) return { ok: false, diagnostics: [diag('error', 'command', 'command.params.notJson',
+      `${invocation.command}: invocation is not JSON: ${owned.reason}`)] }
+    invocation = owned.value as unknown as CommandInvocation
     const store = tab.store
+    const document = store.doc
+    const companions = [...this.editCompanions]
     const activeRegistry = this.registryForTab(tab)
     const registry = activeRegistry ?? this.keptRegistryForTab(tab)
     const extensionRevision = this.extensionRevision.get()
@@ -7527,7 +7586,8 @@ export class AppState {
     const kept = new Map(this.keptNumberFixes.get(store))
     const stack = tab.graphStack.get()
     const path = tab.instancePath.get()
-    const current = (): boolean => !this.disposed && this.tabs.get().includes(tab) && tab.store === store &&
+    const current = (): boolean => !this.disposed && this.tabs.get().includes(tab) && tab.store === store && store.doc === document &&
+      this.editCompanions.size === companions.length && companions.every((companion) => this.editCompanions.has(companion)) &&
       this.registryForTab(tab) === activeRegistry &&
       (this.registryForTab(tab) ?? this.keptRegistryForTab(tab)) === registry && this.extensionRevision.get() === extensionRevision &&
       activeLocale.get().tag === locale && this.settings.get<boolean>('features.seedController.enabled') === seedControllerEnabled &&
@@ -7574,10 +7634,24 @@ export class AppState {
         default: return undefined
       }
     }).then((result) => { if (result.analysis !== undefined) analysis = result.analysis; return result })
-    let prepared = await store.prepareDispatchAsync?.(invocation, (document, command) => evaluate(document, command, true))
+    let prepared = await store.prepareDispatchAsync?.(invocation, (document, command) => evaluate(document, command, companions.length === 0))
     if (!current()) return stale()
     if (prepared === undefined) return store.prepareDispatch?.(invocation) ?? stale()
     if (!prepared.ok) return prepared
+    if (companions.length > 0) {
+      // Like the direct path, each companion sees only the person's edit,
+      // before either other companions or declared field steps run.
+      const after = prepared.document
+      const additions = companions.flatMap((companion) => companion(tab, invocation, after) ?? [])
+      if (additions.length > 0) invocation = { ...invocation, command: 'batch', params: { invocations: [
+        ...(invocation.command === 'batch' ? (invocation.params as JsonObject)['invocations'] as readonly Json[]
+          : [{ command: invocation.command, params: invocation.params } as unknown as Json]),
+        ...additions.map((companion) => ({ command: companion.command, params: companion.params }) as unknown as Json),
+      ] } }
+      prepared = await store.prepareDispatchAsync!(invocation, (document, command) => evaluate(document, command, true))
+      if (!current()) return stale()
+      if (!prepared.ok) return prepared
+    }
     if (analysis?.edit !== undefined) {
       // The session must own the actual batch, not publish corrected patches
       // while sending peers only the original, uncorrected intention.

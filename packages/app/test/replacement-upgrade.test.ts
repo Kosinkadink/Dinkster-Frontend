@@ -248,6 +248,8 @@ describe('native open-time replacement', () => {
         widget: { type: 'NUMBER', min: 0 }, onEdit: [{ step: 'set', field: 'offset', value: { value: 999 } }] },
       { kind: 'input', id: 'offset', type: { kind: 'concrete', types: ['FLOAT'] }, default: 0,
         widget: { type: 'NUMBER', min: 0 } },
+      { kind: 'input', id: 'remembered', type: { kind: 'concrete', types: ['FLOAT'] }, default: 0,
+        widget: { type: 'NUMBER', min: 0 } },
     ] } } }))
     const source = document()
     await app.openDocument({ ...source, graphs: { g0: { ...source.graphs.g0, links: {}, nodes: {
@@ -294,6 +296,57 @@ describe('native open-time replacement', () => {
     expect(offline.ok).toBe(true)
     expect(offline.analysis).toEqual({ parts: [], numberFixes: [] })
     expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127 })
+
+    backend.registry.set(backend.keptRegistry.get())
+    expect(tab.store.undo()).toBe(true)
+    const original = values()
+    app.editCompanions.add((owner, _invocation, after) => owner === tab ? { command: 'node.setValue', params: {
+      graphId: 'g0', nodeId: 'first', inputId: 'remembered', value: after.graphs.g0!.nodes.first!.values.amount!,
+    } } : undefined)
+    const directParams = { graphId: 'g0', nodeId: 'first', inputId: 'unit', value: 'percent' }
+    const direct = app.prepareEditInBackground(tab, { command: 'node.setValue', params: directParams })
+    directParams.value = 'pixels'
+    const captured = await direct
+    expect(captured.ok).toBe(true)
+    if (!captured.ok) return
+    expect(captured.commit().ok).toBe(true)
+    expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127, remembered: 120 })
+    expect(tab.store.undo()).toBe(true)
+    expect(values()).toEqual(original)
+    let release!: () => void
+    let began!: () => void
+    const blocked = new Promise<void>((resolve) => { release = resolve })
+    const started = new Promise<void>((resolve) => { began = resolve })
+    const prepare = tab.store.prepareDispatchAsync!.bind(tab.store)
+    let hold = true
+    const gate = vi.spyOn(tab.store as { prepareDispatchAsync: typeof prepare }, 'prepareDispatchAsync').mockImplementation((invocation, evaluate) =>
+      prepare(invocation, async (...args) => {
+        if (hold) { hold = false; began(); await blocked }
+        return evaluate(...args)
+      }))
+    const params = { graphId: 'g0', nodeId: 'first', inputId: 'unit', value: 'percent' }
+    const first = app.dispatchEditInBackground(tab, { command: 'node.setValue', params })
+    params.value = 'pixels'
+    const second = app.dispatchEditInBackground(tab, backToPixels)
+    await started
+    expect(values()).toEqual(original)
+    expect(app.pendingEdits.get().get(tab.store)?.map((edit) => (edit.params as JsonObject).value)).toEqual(['percent', 'pixels'])
+    release()
+    expect((await first).ok).toBe(true)
+    expect((await second).ok).toBe(true)
+    expect(values()).toEqual({ unit: 'pixels', amount: 120, offset: 187, remembered: 60 })
+    expect(app.pendingEdits.get().has(tab.store)).toBe(false)
+    expect(tab.store.undo()).toBe(true)
+    expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127, remembered: 120 })
+    expect(tab.store.undo()).toBe(true)
+    expect(values()).toEqual(original)
+    expect(tab.store.canUndo).toBe(false)
+    const refused = app.dispatchEditInBackground(tab, { command: 'unknown', params: {} })
+    const following = app.dispatchEditInBackground(tab, { command: 'node.setValue', params: { ...params, value: 'percent' } })
+    expect((await refused).ok).toBe(false)
+    expect((await following).ok).toBe(true)
+    expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127, remembered: 120 })
+    gate.mockRestore()
   })
 
   it('uses the active placement edit action, including inherited and explicitly cleared nested actions', async () => {
