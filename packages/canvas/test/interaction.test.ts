@@ -4939,6 +4939,40 @@ describe('presence egress callbacks (onDragOffsets / onNodeHover / onLinkDragPre
     expect(calls).toHaveLength(3)
   })
 
+  it('coalesces high-rate pointermove bursts to at most one onDragOffsets update per animation frame', () => {
+    const prevRaf = globalThis.requestAnimationFrame
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { void cb; return 1 })
+    try {
+      const calls: (ReadonlyMap<string, { dx: number; dy: number }> | undefined)[] = []
+      const beforePaint = new Set<() => void>()
+      const harness = interactionHarness(interactionScene(), {
+        onDragOffsets: (offsets) => calls.push(offsets as ReadonlyMap<string, { dx: number; dy: number }> | undefined),
+      })
+      ;(harness.renderer as unknown as { scheduleBeforePaint: (cb: () => void) => void }).scheduleBeforePaint = (cb) => {
+        beforePaint.add(cb)
+      }
+      ;(harness.renderer as unknown as { cancelBeforePaint: (cb: () => void) => void }).cancelBeforePaint = (cb) => {
+        beforePaint.delete(cb)
+      }
+      harness.fire('pointerdown', 30, 15)
+      harness.fire('pointermove', 40, 25)
+      harness.fire('pointermove', 55, 35)
+      harness.fire('pointermove', 70, 50)
+      expect(calls).toHaveLength(0)
+      for (const cb of [...beforePaint]) {
+        beforePaint.delete(cb)
+        cb()
+      }
+      expect(calls).toHaveLength(1)
+      expect(calls[0]!.get('n1')).toEqual({ dx: 40, dy: 35 })
+      harness.fire('pointerup', 70, 50)
+      expect(calls).toHaveLength(2)
+      expect(calls[1]).toBeUndefined()
+    } finally {
+      vi.stubGlobal('requestAnimationFrame', prevRaf)
+    }
+  })
+
   it('cancelling a drag (Escape) also clears the offsets exactly once', () => {
     const calls: unknown[] = []
     const harness = interactionHarness(interactionScene(), {

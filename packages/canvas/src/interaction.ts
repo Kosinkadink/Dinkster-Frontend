@@ -1716,6 +1716,17 @@ export class InteractionController {
     | undefined
   private lastResizePreview: OverlayState['resizePreview']
   private lastLinkDragPresence: LinkDragPresenceOrigin | undefined
+  private pendingDragMove: (() => void) | undefined
+  private cachedGroupDragGeometry: {
+    readonly scene: Scene
+    readonly geometry: ReturnType<typeof groupItemGeometry>
+    readonly membership: NonNullable<Scene['groupMembership']>
+  } | undefined
+  private readonly flushPendingDragMove = (): void => {
+    const run = this.pendingDragMove
+    this.pendingDragMove = undefined
+    run?.()
+  }
   private readonly pointerTrace = new PointerTrace()
   private clickPress: { pointerId: number; x: number; y: number } | undefined
   private clickMoved = false
@@ -2064,6 +2075,7 @@ export class InteractionController {
     window.addEventListener('keyup', onKeyUp)
     window.addEventListener('blur', onBlur)
     this.detach = () => {
+      this.clearPendingDragMove()
       detachScene()
       canvas.removeEventListener('wheel', onWheel)
       canvas.removeEventListener('pointerdown', onPointerDown)
@@ -2124,7 +2136,23 @@ export class InteractionController {
    * cancellation triggers (Escape, blur, an invalid terminal event, scene
    * replacement, disposal) in any order.
    */
+  private clearPendingDragMove(): void {
+    this.pendingDragMove = undefined
+    this.cachedGroupDragGeometry = undefined
+    this.renderer.cancelBeforePaint?.(this.flushPendingDragMove)
+  }
+
+  private scheduleDragMove(apply: () => void): void {
+    if (typeof requestAnimationFrame === 'function' && typeof this.renderer.scheduleBeforePaint === 'function') {
+      this.pendingDragMove = apply
+      this.renderer.scheduleBeforePaint(this.flushPendingDragMove)
+      return
+    }
+    apply()
+  }
+
   cancelGesture(reason: PointerTraceReason = 'pointercancel-cancel'): void {
+    this.clearPendingDragMove()
     this.lineDrop = undefined
     this.hoveredLine = undefined
     this.hoveredTextEdge = undefined
@@ -4374,49 +4402,69 @@ export class InteractionController {
       case 'node': {
         if (!passed && !g.moved) return
         g.moved = true
-        const w = this.renderer.toWorld(sx, sy)
-        const dx = w.x - g.startWX
-        const dy = w.y - g.startWY
-        const ids = [...g.nodeIds, ...g.rerouteIds, ...g.boundarySides.map(boundarySceneId), ...g.groupIds, ...g.netViewIds]
-        const offsets = new Map(ids.map((id) => [id, { dx, dy }]))
-        const scene = this.renderer.getScene()
-        for (const node of scene.nodes) {
-          let parent = node.source?.frameId
-          while (parent !== undefined) {
-            if (offsets.has(parent)) { offsets.set(node.id, { dx, dy }); break }
-            parent = scene.nodes.find((candidate) => candidate.id === parent)?.source?.frameId
+        this.scheduleDragMove(() => {
+          if (this.gesture !== g) return
+          const w = this.renderer.toWorld(sx, sy)
+          const dx = w.x - g.startWX
+          const dy = w.y - g.startWY
+          const ids = [...g.nodeIds, ...g.rerouteIds, ...g.boundarySides.map(boundarySceneId), ...g.groupIds, ...g.netViewIds]
+          const offsets = new Map(ids.map((id) => [id, { dx, dy }]))
+          const scene = this.renderer.getScene()
+          for (const node of scene.nodes) {
+            let parent = node.source?.frameId
+            while (parent !== undefined) {
+              if (offsets.has(parent)) { offsets.set(node.id, { dx, dy }); break }
+              parent = scene.nodes.find((candidate) => candidate.id === parent)?.source?.frameId
+            }
           }
-        }
-        const geometry = groupItemGeometry(scene)
-        const membership = scene.groupMembership ?? initialGroupMembership(geometry)
-        const snap = (v: number) => Math.round(v * 100) / 100
-        const preview = geometry.map((item) => (item.kind === 'nodes' && g.nodeIds.includes(item.id)) || (item.kind === 'groups' && g.groupIds.includes(item.id))
-          ? { ...item, x: snap(item.x + dx), y: snap(item.y + dy) } : item)
-        const receivingGroups = new Set(preview.flatMap((item) => {
-          if (item.kind !== 'nodes' || !g.nodeIds.includes(item.id) ||
-            g.groupIds.some((group) => belongsToGroup(membership, 'nodes', item.id, group))) return []
-          const parent = containingGroup(item, preview, membership)
-          return parent === undefined ? [] : [parent]
-        }))
-        this.pushOverlay({ dragOffsets: offsets, receivingGroups })
+          let receivingGroups: Set<string>
+          if (scene.groups.length === 0) {
+            receivingGroups = new Set()
+          } else {
+            let cached = this.cachedGroupDragGeometry
+            if (cached?.scene !== scene) {
+              const geometry = groupItemGeometry(scene)
+              const membership = scene.groupMembership ?? initialGroupMembership(geometry)
+              cached = { scene, geometry, membership }
+              this.cachedGroupDragGeometry = cached
+            }
+            const { geometry, membership } = cached
+            const snap = (v: number) => Math.round(v * 100) / 100
+            const preview = geometry.map((item) => (item.kind === 'nodes' && g.nodeIds.includes(item.id)) || (item.kind === 'groups' && g.groupIds.includes(item.id))
+              ? { ...item, x: snap(item.x + dx), y: snap(item.y + dy) } : item)
+            receivingGroups = new Set(preview.flatMap((item) => {
+              if (item.kind !== 'nodes' || !g.nodeIds.includes(item.id) ||
+                g.groupIds.some((group) => belongsToGroup(membership, 'nodes', item.id, group))) return []
+              const parent = containingGroup(item, preview, membership)
+              return parent === undefined ? [] : [parent]
+            }))
+          }
+          this.pushOverlay({ dragOffsets: offsets, receivingGroups })
+        })
         return
       }
       case 'reroute-move': {
         if (!passed && !g.moved) return
         g.moved = true
-        const w = this.renderer.toWorld(sx, sy)
-        const dx = w.x - g.startWX
-        const dy = w.y - g.startWY
-        this.pushOverlay({ dragOffsets: new Map(g.rerouteIds.map((id) => [id, { dx, dy }])) })
+        this.scheduleDragMove(() => {
+          if (this.gesture !== g) return
+          const w = this.renderer.toWorld(sx, sy)
+          const dx = w.x - g.startWX
+          const dy = w.y - g.startWY
+          this.pushOverlay({ dragOffsets: new Map(g.rerouteIds.map((id) => [id, { dx, dy }])) })
+        })
         return
       }
       case 'boundary-move': {
         if (!passed && !g.moved) return
         g.moved = true
-        const w = this.renderer.toWorld(sx, sy)
-        const dx = w.x - g.startWX
-        const dy = w.y - g.startWY
-        this.pushOverlay({ dragOffsets: new Map([[boundarySceneId(g.side), { dx, dy }]]) })
+        this.scheduleDragMove(() => {
+          if (this.gesture !== g) return
+          const w = this.renderer.toWorld(sx, sy)
+          const dx = w.x - g.startWX
+          const dy = w.y - g.startWY
+          this.pushOverlay({ dragOffsets: new Map([[boundarySceneId(g.side), { dx, dy }]]) })
+        })
         return
       }
       case 'link': {
@@ -4570,42 +4618,51 @@ export class InteractionController {
       case 'resize': {
         if (!passed && !g.moved) return
         g.moved = true
-        const w = this.renderer.toWorld(sx, sy)
-        const bounds = resizedNodeBounds(
-          g.start,
-          g.anchorX, g.anchorY, w.x + g.grabOffsetX, w.y + g.grabOffsetY,
-          g.handle, g.minW, g.minH,
-        )
-        this.pushOverlay({ resizePreview: { nodeId: g.nodeId, ...bounds } })
+        this.scheduleDragMove(() => {
+          if (this.gesture !== g) return
+          const w = this.renderer.toWorld(sx, sy)
+          const bounds = resizedNodeBounds(
+            g.start,
+            g.anchorX, g.anchorY, w.x + g.grabOffsetX, w.y + g.grabOffsetY,
+            g.handle, g.minW, g.minH,
+          )
+          this.pushOverlay({ resizePreview: { nodeId: g.nodeId, ...bounds } })
+        })
         return
       }
       case 'group': {
         if (!passed && !g.moved) return
         g.moved = true
-        const w = this.renderer.toWorld(sx, sy)
-        const dx = w.x - g.startWX
-        const dy = w.y - g.startWY
-        this.pushOverlay({
-          dragOffsets: new Map([
-            ...g.memberIds.map((id) => [id, { dx, dy }] as const),
-            ...g.rerouteIds.map((id) => [id, { dx, dy }] as const),
-            ...g.groupIds.map((id) => [id, { dx, dy }] as const),
-            ...g.boundarySides.map((side) => [boundarySceneId(side), { dx, dy }] as const),
-          ]),
-          groupDragOffset: { groupId: g.groupId, dx, dy },
+        this.scheduleDragMove(() => {
+          if (this.gesture !== g) return
+          const w = this.renderer.toWorld(sx, sy)
+          const dx = w.x - g.startWX
+          const dy = w.y - g.startWY
+          this.pushOverlay({
+            dragOffsets: new Map([
+              ...g.memberIds.map((id) => [id, { dx, dy }] as const),
+              ...g.rerouteIds.map((id) => [id, { dx, dy }] as const),
+              ...g.groupIds.map((id) => [id, { dx, dy }] as const),
+              ...g.boundarySides.map((side) => [boundarySceneId(side), { dx, dy }] as const),
+            ]),
+            groupDragOffset: { groupId: g.groupId, dx, dy },
+          })
         })
         return
       }
       case 'group-resize': {
         if (!passed && !g.moved) return
         g.moved = true
-        const w = this.renderer.toWorld(sx, sy)
-        const bounds = resizedNodeBounds(
-          g.start,
-          g.anchorX, g.anchorY, w.x + g.grabOffsetX, w.y + g.grabOffsetY,
-          g.handle, GROUP_MIN_SIZE, GROUP_MIN_SIZE,
-        )
-        this.pushOverlay({ groupResizeGhost: { groupId: g.groupId, ...bounds } })
+        this.scheduleDragMove(() => {
+          if (this.gesture !== g) return
+          const w = this.renderer.toWorld(sx, sy)
+          const bounds = resizedNodeBounds(
+            g.start,
+            g.anchorX, g.anchorY, w.x + g.grabOffsetX, w.y + g.grabOffsetY,
+            g.handle, GROUP_MIN_SIZE, GROUP_MIN_SIZE,
+          )
+          this.pushOverlay({ groupResizeGhost: { groupId: g.groupId, ...bounds } })
+        })
         return
       }
     }
@@ -4647,6 +4704,7 @@ export class InteractionController {
     requireLegalLinkTarget = false,
     reason: PointerTraceReason = 'pointerup',
   ): void {
+    this.clearPendingDragMove()
     const g = this.gesture
     const gestureGraphId = this.gestureGraphId
     this.gesture = { kind: 'idle' }
@@ -6278,9 +6336,12 @@ export class InteractionController {
       ctrlKey: e.ctrlKey,
     }
     const update = (viewport: ReturnType<CanvasRenderer['getViewport']>) => wheelNavigationViewport(viewport, input, mode)
-    if ((mode === 'zoom' || e.ctrlKey) && this.host.smoothWheelZoom?.() === true)
-      this.renderer.animateViewport(update)
-    else this.renderer.setViewport(update(this.renderer.getViewport()))
+    if (mode === 'zoom' || e.ctrlKey) {
+      if (this.host.smoothWheelZoom?.() === true) this.renderer.animateViewport(update)
+      else this.renderer.setViewport(update(this.renderer.getViewport()), { interactiveZoom: true })
+    } else {
+      this.renderer.setViewport(update(this.renderer.getViewport()))
+    }
   }
 
   // -- helpers ---------------------------------------------------------------

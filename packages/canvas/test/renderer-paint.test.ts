@@ -1228,6 +1228,21 @@ describe('viewport animation', () => {
       renderer.animateViewport(() => ({ x: 0, y: 0, scale: 2 }))
       tick(1203)
       expect(renderer.getViewport().scale).toBeGreaterThan(0.75)
+
+      // A 13 ms paint fits inside a 16.7 ms 60 Hz vsync budget and must not skip the next frame.
+      renderer.cancelViewportAnimation()
+      ctx.fillRect = (...args) => {
+        fill(...args)
+        if (!charged) { clock += 13; charged = true }
+      }
+      clock = 1400
+      renderer.animateViewport(() => ({ x: -120, y: -60, scale: 3 }))
+      tick(1416)
+      const scaleAfterFirst = renderer.getViewport().scale
+      const callsAfterFirst = calls.length
+      tick(1433)
+      expect(calls.length).toBeGreaterThan(callsAfterFirst)
+      expect(renderer.getViewport().scale).toBeGreaterThan(scaleAfterFirst)
     } finally {
       renderer.dispose()
       vi.restoreAllMocks()
@@ -1657,25 +1672,38 @@ describe('graph image reuse', () => {
         expect(painted.calls).toHaveLength(0)
         expect(output.calls.filter((call) => call.method === 'drawImage').length).toBeLessThanOrEqual(12)
       }
-      for (const overlay of [
-        { selection: new Set(['cached-2']) },
-        { selection: new Set(['cached-2']), dragOffsets: new Map([['cached-2', { dx: 703, dy: 19 }]]) },
-        { selection: new Set(['cached-2']), dragOffsets: new Map([['cached-2', { dx: -37, dy: 41 }]]) },
-        { selection: new Set(['cached-2']) },
-      ]) {
+      for (const [step, overlay] of [
+        ['select', { selection: new Set(['cached-2']) }],
+        ['drag-start', { selection: new Set(['cached-2']), dragOffsets: new Map([['cached-2', { dx: 703, dy: 19 }]]), receivingGroups: new Set<string>() }],
+        ['drag-move', { selection: new Set(['cached-2']), dragOffsets: new Map([['cached-2', { dx: -37, dy: 41 }]]), receivingGroups: new Set(['g-target']) }],
+        ['drag-end', { selection: new Set(['cached-2']) }],
+      ] as const) {
         const live = images.filter((image) => image.close.mock.calls.length === 0)
         const beforeEdit = images.length
+        painted.calls.length = 0
+        output.calls.length = 0
         renderer.setOverlay(overlay)
         renderer.renderNow()
-        expect(images.length - beforeEdit).toBeGreaterThan(0)
-        expect(images.length - beforeEdit).toBeLessThan(live.length)
-        expect(live.some((image) => image.close.mock.calls.length === 0)).toBe(true)
+        if (step === 'drag-move') {
+          expect(images.length).toBe(beforeEdit)
+          expect(live.every((image) => image.close.mock.calls.length === 0)).toBe(true)
+          expect(painted.calls.some((call) => call.method === 'fillText')).toBe(true)
+          expect(painted.calls.some((call) => call.method === 'bezierCurveTo')).toBe(true)
+          expect(output.calls.some((call) => call.method === 'drawImage')).toBe(true)
+        } else {
+          expect(images.length - beforeEdit).toBeGreaterThan(0)
+          expect(images.length - beforeEdit).toBeLessThan(live.length)
+          expect(live.some((image) => image.close.mock.calls.length === 0)).toBe(true)
+        }
       }
       const draggedScene = renderer.getScene()
       const draggedNode = draggedScene.nodes.find((node) => node.id === 'cached-2')!
       renderer.setOverlay({ selection: new Set(['cached-2']), dragOffsets: new Map([['cached-2', { dx: 24, dy: 12 }]]) })
       renderer.renderNow()
-      const afterDragMove = images.length
+      const afterDragStart = images.length
+      renderer.setOverlay({ selection: new Set(['cached-2']), dragOffsets: new Map([['cached-2', { dx: 48, dy: 24 }]]) })
+      renderer.renderNow()
+      expect(images.length).toBe(afterDragStart)
       renderer.setPendingEdits([{
         command: 'node.move',
         params: {
@@ -1685,7 +1713,8 @@ describe('graph image reuse', () => {
       }])
       renderer.setOverlay({ selection: new Set(['cached-2']) })
       renderer.renderNow()
-      expect(images.length).toBe(afterDragMove)
+      const afterReleaseCommit = images.length
+      expect(afterReleaseCommit).toBeGreaterThan(afterDragStart)
       const acceptedMovedScene: typeof draggedScene = {
         ...draggedScene,
         nodes: draggedScene.nodes.map((node) => node.id === 'cached-2'
@@ -1707,7 +1736,7 @@ describe('graph image reuse', () => {
       renderer.setPendingEdits([])
       renderer.setScene(acceptedMovedScene)
       renderer.renderNow()
-      expect(images.length).toBe(afterDragMove)
+      expect(images.length).toBe(afterReleaseCommit)
       const beforeCommit = images.length
       const committedScene = renderer.getScene()
       renderer.setScene({
@@ -1737,11 +1766,76 @@ describe('graph image reuse', () => {
       expect(painted.calls.some((call) => call.method === 'fillText')).toBe(true)
       expect(images.length).toBeGreaterThan(beforeLoss)
       expect(images.slice(0, beforeLoss).every((image) => image.close.mock.calls.length === 1)).toBe(true)
-      const beforeZoom = images.length
+
+      const beforeProgrammaticZoom = images.length
       renderer.setViewport({ x: -513.25, y: -1, scale: 1.1 })
       renderer.renderNow()
-      expect(images.length).toBeGreaterThan(beforeZoom)
-      expect(images.slice(0, beforeZoom).every((image) => image.close.mock.calls.length === 1)).toBe(true)
+      expect(images.length).toBeGreaterThan(beforeProgrammaticZoom)
+      expect(images.slice(0, beforeProgrammaticZoom).every((image) => image.close.mock.calls.length === 1)).toBe(true)
+
+      // Canvas resize keeps valid tiles and only rasterizes newly exposed columns, even at fractional DPR.
+      lost = false
+      const prevDpr = globalThis.devicePixelRatio
+      globalThis.devicePixelRatio = 1.25
+      try {
+        const resizeCanvas = fakeCanvas(output.ctx)
+        ;(resizeCanvas as { clientWidth: number }).clientWidth = 720
+        ;(resizeCanvas as { clientHeight: number }).clientHeight = 540
+        const resizeRenderer = new CanvasRenderer(resizeCanvas, defaultTokens)
+        try {
+          resizeRenderer.setScene(renderer.getScene())
+          resizeRenderer.setOverlay({ selection: new Set(['cached-2']) })
+          resizeRenderer.setViewport({ x: 0, y: 0, scale: 1 })
+          resizeRenderer.renderNow()
+          const liveBeforeResize = images.filter((image) => image.close.mock.calls.length === 0)
+          const countBeforeResize = images.length
+          ;(resizeCanvas as { clientWidth: number }).clientWidth = 1280
+          resizeRenderer.renderNow()
+          expect(liveBeforeResize.every((image) => image.close.mock.calls.length === 0)).toBe(true)
+          expect(images.length).toBeGreaterThan(countBeforeResize)
+          expect(images.length - countBeforeResize).toBeLessThanOrEqual(6)
+        } finally {
+          resizeRenderer.dispose()
+        }
+      } finally {
+        globalThis.devicePixelRatio = prevDpr
+      }
+
+      // Active zoom paints directly without rebuilding tiles until zoom settles; settled >50% zoom skips empty tiles.
+      vi.useFakeTimers()
+      try {
+        const zoomCanvas = fakeCanvas(output.ctx)
+        ;(zoomCanvas as { clientWidth: number }).clientWidth = 1920
+        ;(zoomCanvas as { clientHeight: number }).clientHeight = 1080
+        const zoomRenderer = new CanvasRenderer(zoomCanvas, defaultTokens)
+        try {
+          zoomRenderer.setScene({ ...base, nodes: [node], links: [] })
+          zoomRenderer.setOverlay({ selection: new Set([node.id]) })
+          zoomRenderer.setViewport({ x: 100, y: 100, scale: 1 })
+          const beforeSingle = images.length
+          zoomRenderer.renderNow()
+          const settledAt100 = images.length - beforeSingle
+          expect(settledAt100).toBeGreaterThan(0)
+          expect(settledAt100).toBeLessThanOrEqual(4)
+
+          const beforeActiveZoom = images.length
+          output.calls.length = 0
+          zoomRenderer.setViewport({ x: 100, y: 100, scale: 1.25 }, { interactiveZoom: true })
+          zoomRenderer.renderNow()
+          expect(images.length).toBe(beforeActiveZoom)
+          expect(output.calls.some((call) => call.method === 'fillText')).toBe(true)
+
+          vi.advanceTimersByTime(canvasPaintTokens.graphCache.scaleSettleMs + 10)
+          zoomRenderer.renderNow()
+          const settledAt125 = images.length - beforeActiveZoom
+          expect(settledAt125).toBeGreaterThan(0)
+          expect(settledAt125).toBeLessThanOrEqual(4)
+        } finally {
+          zoomRenderer.dispose()
+        }
+      } finally {
+        vi.useRealTimers()
+      }
     } finally {
       renderer.dispose()
       vi.stubGlobal('OffscreenCanvas', fallback)
