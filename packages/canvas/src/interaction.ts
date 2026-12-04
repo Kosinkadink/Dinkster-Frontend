@@ -5023,6 +5023,8 @@ export class InteractionController {
               : 'lostpointercapture-cancel',
           )
         } else this.pointerTrace.recordGesture(g.kind, 'commit', reason)
+        this.idlePointer = { clientX, clientY }
+        this.refreshHover()
         this.pushOverlay()
         return
       }

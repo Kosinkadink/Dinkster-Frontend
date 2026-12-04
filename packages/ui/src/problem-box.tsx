@@ -1,8 +1,8 @@
 /**
  * The node's problem box, drawn as a part of the node: one row-high line per
  * problem with the kind's icon, its row's name, the message and its action at
- * the right end, the action drawn as a quiet neutral button. Only the
- * icon and the message take the problem's color. It hangs below the node
+ * the right end, the action drawn as a quiet button in its product role.
+ * The icon and the message take the problem's color. It hangs below the node
  * as wide as its longest line up to a limit, where its lines wrap; the caller
  * places it and sets the limit.
  */
@@ -13,7 +13,7 @@ import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import type { LucideIcon } from 'lucide-solid'
 import { canvasPaintTokens } from '@dinkster/canvas'
 import type { MessageName, MessageParts } from '@dinkster/core'
-import { ProductButton } from './controls.js'
+import { ProductButton, type ProductRole } from './controls.js'
 import { ProductMessageText } from './name-chip.js'
 import { ProductScrollbar } from './scroll.js'
 
@@ -25,6 +25,7 @@ export interface ProblemBoxViewAction {
   readonly icon?: LucideIcon | undefined
   readonly labels?: readonly string[]
   readonly disabled?: boolean
+  readonly intent?: ProductRole | undefined
 }
 
 export interface ProblemBoxViewLine {
@@ -195,6 +196,7 @@ export function ProblemLines(props: {
                   {(id) => {
                     const action = () => line().actions.find((candidate) => candidate.id === id)!
                     return <ProductButton density="panel"
+                      intent={action().intent ?? 'neutral'}
                       icon={action().icon} labels={action().labels}
                       data-testid={`problem-box-${id}`} disabled={action().disabled}
                       onClick={() => props.onAction?.(line(), id)}>{action().label}</ProductButton>
