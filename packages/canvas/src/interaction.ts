@@ -228,8 +228,39 @@ function routeCommandForScene(
   const { command, params } = invocation
   if (!object(params)) return invocation
   if (command === 'batch' && Array.isArray(params.invocations)) {
-    const invocations = params.invocations.flatMap((item) => {
+    const original = params.invocations
+    const invocations = original.flatMap((item) => {
       if (!object(item) || typeof item.command !== 'string') return [item]
+      if (item.command === 'dynamic.materialize' && object(item.params) && Array.isArray(item.params.frames)) {
+        const materialize = item.params
+        const target = scene.nodes.find((node) => materialize.graphId === scene.graphId && node.id === materialize.nodeId ||
+          node.source?.graphId === materialize.graphId && node.source?.nodeId === materialize.nodeId)
+        const frame = scene.nodes.find((node) => node.id === target?.source?.frameId)
+        const child = frame?.frame === undefined ? undefined : document?.graphs[frame.frame.graphId]
+        const crossed = original.some((connection) => {
+          if (!object(connection) || connection.command !== 'link.connect' || !object(connection.params)) return false
+          const { from, to } = connection.params
+          if (!object(from) || !object(to)) return false
+          const other = from.node === target?.id ? to : to.node === target?.id ? from : undefined
+          if (other === undefined || frame === undefined) return false
+          let parent = scene.nodes.find((node) => node.id === other.node)?.source?.frameId
+          while (parent !== undefined) {
+            if (parent === frame.id) return false
+            parent = scene.nodes.find((node) => node.id === parent)?.source?.frameId
+          }
+          return true
+        })
+        // Keep the occurrence identity until the host can resolve its boundary ownership.
+        if (crossed && document === undefined) return [item]
+        if (crossed && child !== undefined) {
+          const frames = item.params.frames.filter((entry) => !object(entry) ||
+            ![...boundaryItems(child.boundary, 'inputs'), ...boundaryItems(child.boundary, 'outputs')].some((boundary) =>
+              boundary.binds.kind === 'construct' && boundary.binds.node === target?.source?.nodeId &&
+              boundary.binds.port === entry.construct))
+          if (frames.length === 0) return []
+          item = { ...item, params: { ...item.params, frames } }
+        }
+      }
       const routed = commandForScene(scene, item as unknown as CommandInvocation, document, addedSources)
       return routed.command === 'batch' && object(routed.params) && Array.isArray(routed.params.invocations)
         ? routed.params.invocations : [routed as unknown as Json]
@@ -649,6 +680,14 @@ function routeCommandForScene(
         const toEnd = expose(toEndpoint, toFrames, 'inputs', common, originalSource(fromEndpoint), sourcePin, eachFrames)
         if (fromEnd === undefined || toEnd === undefined) return invocation
         const graphId = common === undefined ? scene.graphId : scene.nodes.find((node) => node.id === common)!.frame!.graphId
+        for (const [end, direction] of [[fromEnd, 'out'], [toEnd, 'in']] as const) {
+          const owner = scene.nodes.find((node) => (node.source?.graphId ?? scene.graphId) === graphId &&
+            (node.source?.nodeId ?? node.id) === end.node)
+          const pin = owner?.layout.pins.find((pin) => pin.direction === direction && pin.portId === end.port)
+          if (pin?.materialize !== undefined) invocations.push({ command: 'dynamic.materialize', params: {
+            graphId, nodeId: end.node!, frames: pin.materialize as unknown as Json,
+          } })
+        }
         const moving = connection.movingLink
         if (moving !== undefined) {
           const oldGraphId = moving.source?.graphId ?? scene.graphId
