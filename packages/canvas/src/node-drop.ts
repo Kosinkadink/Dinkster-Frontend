@@ -120,6 +120,8 @@ export function planNodeDrop(
           if (!('node' in binding) || !ids.includes(binding.node) || binding.kind === 'construct') continue
           const frame = scene.nodes.find((node) => node.frame?.graphId === graphId)
           const pin = frame?.layout.pins.find((pin) => pin.direction === (side === 'inputs' ? 'in' : 'out') && pin.portId === item.id)
+            ?? (graphId === scene.graphId ? scene.boundaryNodes.find((node) => node.side === side)?.layout.pins
+              .find((pin) => pin.portId === item.id) : undefined)
           if (pin === undefined) return
           const unbind = commandForScene(scene, { command: 'boundary.unbind', params: {
             graphId, side, itemId: item.id, ...binding, keepItem: true, retainType: pin.type as unknown as Json,
@@ -132,6 +134,37 @@ export function planNodeDrop(
     }
     if (!append({ command: 'graph.deleteItems', params: { graphId, nodeIds: ids } })) return
   }
+  const detached = new Set<string>()
+  let detachedAncestor: boolean
+  do {
+    detachedAncestor = false
+    for (const link of traversed.values()) {
+      const binding = link.boundaryBinding
+      if (!link.boundary || binding?.kind !== 'port' || binding.viaReroute !== undefined) continue
+      const graphId = link.source?.graphId ?? scene.graphId
+      const graph = current.document.graphs[graphId]!
+      const child = graph.nodes[binding.node]
+      if (child === undefined || !emptiedPins.some((pin) => child.type === `#${String(pin.graphId)}` && pin.itemId === binding.port)) continue
+      const boundary = link.from.kind === 'boundary' ? link.from : link.to.kind === 'boundary' ? link.to : undefined
+      const end = link.from.kind === 'port' && link.from.node === link.source?.frameId ? link.from : link.to
+      if (boundary === undefined && end.kind !== 'port') continue
+      const params: JsonObject = { graphId, side: boundary?.side ?? (end === link.from ? 'inputs' : 'outputs'),
+        itemId: boundary?.item ?? (end.kind === 'port' ? end.port : ''), ...binding }
+      const id = JSON.stringify([graphId, params.side, params.itemId, binding.node, binding.port])
+      if (detached.has(id)) continue
+      const type = link.fromType ?? link.toType
+      if (type === undefined) return
+      if (!append(commandForScene(scene, { command: 'boundary.unbind',
+        params: { ...params, keepItem: true, retainType: type as unknown as Json },
+      }, document))) return
+      detached.add(id)
+      const side = params.side as 'inputs' | 'outputs'
+      if (boundaryItems(current.document.graphs[graphId]!.boundary, side).find((item) => item.id === params.itemId)?.binds.kind === 'unbound') {
+        emptiedPins.push({ graphId, side, itemId: params.itemId! })
+        detachedAncestor = true
+      }
+    }
+  } while (detachedAncestor)
   for (const link of traversed.values()) {
     if (link.boundary || link.netId !== undefined) continue
     const emptied = [link.from, link.to].some((end) => {

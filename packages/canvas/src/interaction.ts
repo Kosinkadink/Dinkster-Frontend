@@ -312,7 +312,9 @@ function routeCommandForScene(
   }
   if (addedSources.size === 0 && !scene.nodes.some((node) => node.source !== undefined) &&
     !scene.groups.some((item) => item.source !== undefined) &&
-    !scene.reroutes.some((item) => item.source !== undefined) && !scene.links.some((item) => item.source !== undefined)) return invocation
+    !scene.reroutes.some((item) => item.source !== undefined) && !scene.links.some((item) => item.source !== undefined) &&
+    !(command === 'link.connect' && (object(params.from) && params.from.boundary === 'inputs' ||
+      object(params.to) && params.to.boundary === 'outputs'))) return invocation
   const sourceOf = (id: string) => addedSources.get(id) ?? scene.nodes.find((node) => node.id === id)?.source
   const endpointSource = (end: JsonObject) => typeof end.node === 'string' ? sourceOf(end.node)
     : typeof end.reroute === 'string' ? scene.reroutes.find((item) => item.id === end.reroute)?.source : undefined
@@ -460,11 +462,12 @@ function routeCommandForScene(
     : [{ from: fromEndpoint, to: params.to, movingLink }]
   if ((command === 'link.connect' || movingLink !== undefined || sourceLinks !== undefined) &&
     connections.every((connection) => object(connection.from) && object(connection.to) &&
-      (typeof connection.from.node === 'string' || typeof connection.from.reroute === 'string') &&
-      (typeof connection.to.node === 'string' || typeof connection.to.reroute === 'string'))) {
+      (typeof connection.from.node === 'string' || typeof connection.from.reroute === 'string' || connection.from.boundary === 'inputs') &&
+      (typeof connection.to.node === 'string' || typeof connection.to.reroute === 'string' || connection.to.boundary === 'outputs'))) {
     if (document !== undefined && connections.some((connection) =>
       endpointSource(connection.from as JsonObject) !== undefined ||
-      endpointSource(connection.to as JsonObject) !== undefined)) {
+      endpointSource(connection.to as JsonObject) !== undefined ||
+      (connection.from as JsonObject).boundary === 'inputs' || (connection.to as JsonObject).boundary === 'outputs')) {
       const ancestors = (frameId: string | undefined): string[] => {
         const ids: string[] = []
         while (frameId !== undefined) {
@@ -492,6 +495,8 @@ function routeCommandForScene(
         const key = endpointKey(end)
         if (visited.has(key)) return undefined
         visited.add(key)
+        if (end.boundary === 'inputs') return scene.boundaryNodes.find((node) => node.side === 'inputs')
+          ?.layout.pins.find((pin) => pin.portId === end.item)
         if (typeof end.reroute === 'string') {
           const link = scene.links.find((link) => link.to.kind === 'reroute' && link.to.reroute === end.reroute)
           return link === undefined ? undefined : sourcePinOf(endpointOf(link.from), visited)
@@ -683,7 +688,11 @@ function routeCommandForScene(
         if (fromEnd === undefined || toEnd === undefined) return invocation
         const graphId = common === undefined ? scene.graphId : scene.nodes.find((node) => node.id === common)!.frame!.graphId
         const moving = connection.movingLink
-        if (moving !== undefined) {
+        if (fromEnd.boundary === 'inputs' && typeof fromEnd.item === 'string') {
+          invocations.push({ command: 'boundary.addBinding', params: { graphId, itemId: fromEnd.item, ...toEnd } })
+        } else if (toEnd.boundary === 'outputs' && typeof toEnd.item === 'string') {
+          invocations.push({ command: 'boundary.setBinding', params: { graphId, side: 'outputs', itemId: toEnd.item, ...fromEnd } })
+        } else if (moving !== undefined) {
           const oldGraphId = moving.source?.graphId ?? scene.graphId
           const linkId = moving.source?.id ?? moving.id
           if (oldGraphId === graphId) invocations.push(command === 'link.rewireSource'

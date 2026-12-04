@@ -7,7 +7,10 @@ import { buildScene } from '../src/scene.js'
 import { planNodeDrop } from '../src/node-drop.js'
 import { defaultTokens } from '../src/tokens.js'
 
-it.each([false, true])('moves wired nodes into and out of shared frames in one undoable drop (Repeat: %s)', (repeat) => {
+it.each([[false, false, false], [true, false, false], [false, true, false], [true, true, false],
+  [false, false, true], [true, false, true], [false, true, true], [true, true, true]])(
+  'moves wired nodes into and out of shared frames in one undoable drop (Repeat: %s, nested: %s, boundary view: %s)', (repeat, nested, entered) => {
+  const owner = nested ? 'nested' : 'body'
   const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: true,
     body: [{ kind: 'input', id: 'in', type: { kind: 'concrete', name: 'INT' }, optional: true },
       { kind: 'output', id: 'out', type: { kind: 'concrete', name: 'INT' } }] }
@@ -18,16 +21,28 @@ it.each([false, true])('moves wired nodes into and out of shared frames in one u
       box: { id: 'box', type: '#body', values: repeat ? { $times: 3 } : {},
         ...(repeat ? { region: { kind: 'repeat', countPort: '$times' } } : {}) },
       copy: { id: 'copy', type: '#body', values: {} },
-    }, links: { before: { id: 'before', from: { node: 'source', port: 'out' }, to: { node: 'moving', port: 'in' } },
-      after: { id: 'after', from: { node: 'moving', port: 'out' }, to: { node: 'sink', port: 'in' } } }, nets: {}, reroutes: {} },
-    body: { id: 'body', name: 'Body', nextOrdinal: 0,
-      nodes: repeat ? { retained: { id: 'retained', type: 'Pass', values: {} } } : {},
+    }, links: entered ? {} : { before: { id: 'before', from: { node: 'source', port: 'out' }, to: { node: 'moving', port: 'in' } },
+      after: { id: 'after', from: { node: 'moving', port: 'out' }, to: { node: 'sink', port: 'in' } } }, nets: {}, reroutes: {},
+      ...(entered ? { boundary: { body: [
+        { id: 'outer_in', kind: 'input', binds: { kind: 'port', node: 'moving', port: 'in' } },
+        { id: 'outer_out', kind: 'output', binds: { kind: 'port', node: 'moving', port: 'out' } },
+      ] } } : {}),
+    },
+    body: { id: 'body', name: 'Body', nextOrdinal: nested ? 10 : 0,
+      nodes: nested ? { nest: { id: 'nest', type: '#nested', values: {} } }
+        : repeat ? { retained: { id: 'retained', type: 'Pass', values: {} } } : {},
       links: {}, nets: {}, reroutes: {}, boundary: { body: [] } },
+    ...(nested ? { nested: { id: 'nested', name: 'Nested', nextOrdinal: 0,
+      nodes: repeat ? { retained: { id: 'retained', type: 'Pass', values: {} } } : {},
+      links: {}, nets: {}, reroutes: {}, boundary: { body: [] } } } : {}),
   }, view: { graphs: { root: { nodes: {
     source: { position: { x: 0, y: 100 } }, moving: { position: { x: 250, y: 100 } }, sink: { position: { x: 1100, y: 100 } },
     box: { position: { x: 500, y: 100 }, frame: { open: true, width: 500, height: 400 } },
     copy: { position: { x: 500, y: 700 }, frame: { open: true, width: 500, height: 400 } },
-  } }, body: { nodes: repeat ? { retained: { position: { x: 220, y: 220 } } } : {} } } } })
+  } }, body: { nodes: nested ? { nest: { position: { x: 20, y: 20 }, frame: { open: true, width: 350, height: 280 } } }
+    : repeat ? { retained: { position: { x: 220, y: 220 } } } : {} },
+    ...(nested ? { nested: { nodes: repeat ? { retained: { position: { x: 220, y: 160 } } } : {} } } : {}),
+  } } })
   expect(loaded.diagnostics).toEqual([])
   const initial = loaded.document!
   const registry = coreCommandRegistry()
@@ -48,27 +63,36 @@ it.each([false, true])('moves wired nodes into and out of shared frames in one u
     const result = store.dispatch(command!.invocation)
     expect(result).toMatchObject({ ok: true })
   }
-  drop('moving', 650, 230)
+  const destination = sceneOf(initial).nodes.find((node) => node.frame?.graphId === owner)!.frame!
+  drop('moving', destination.offsetX + 60, destination.offsetY + 55)
   expect(store.doc.graphs.root!.nodes.moving).toBeUndefined()
-  expect(Object.keys(store.doc.graphs.body!.nodes)).toHaveLength(repeat ? 2 : 1)
+  expect(Object.keys(store.doc.graphs[owner]!.nodes)).toHaveLength(repeat ? 2 : 1)
   const inside = store.doc
-  const shared = sceneOf(inside).nodes.filter((node) => node.source?.graphId === 'body')
+  const shared = sceneOf(inside).nodes.filter((node) => node.source?.graphId === owner)
   expect(shared).toHaveLength(repeat ? 4 : 2)
-  expect(Object.values(inside.graphs.root!.links).map((link) => ({ from: link.from, to: link.to }))).toEqual([
+  expect(Object.values(inside.graphs.root!.links).map((link) => ({ from: link.from, to: link.to }))).toEqual(entered ? [] : [
     { from: { node: 'source', port: 'out' }, to: { node: 'box', port: 'in' } },
     { from: { node: 'box', port: 'out' }, to: { node: 'sink', port: 'in' } },
   ])
+  if (entered) expect(inside.graphs.root!.boundary).toMatchObject({ body: [
+    { id: 'outer_in', binds: { kind: 'port', node: 'box', port: 'in' } },
+    { id: 'outer_out', binds: { kind: 'port', node: 'box', port: 'out' } },
+  ] })
   expect(store.undo()).toBe(true)
   expect(store.doc).toEqual({ ...initial, graphs: {
-    root: { ...initial.graphs.root!, nextOrdinal: 12 }, body: { ...initial.graphs.body!, nextOrdinal: 1 },
+    ...initial.graphs, root: { ...initial.graphs.root!, nextOrdinal: entered ? 10 : 12 }, [owner]: { ...initial.graphs[owner]!, nextOrdinal: 1 },
   } })
   expect(store.redo()).toBe(true)
-  const inner = sceneOf(store.doc).nodes.find((node) => node.source?.frameId === 'box' && node.source.nodeId !== 'retained')!
+  const inner = sceneOf(store.doc).nodes.find((node) => node.source?.graphId === owner && node.source.nodeId !== 'retained')!
   drop(inner.id, 220, 300)
-  expect(Object.keys(store.doc.graphs.body!.nodes)).toEqual(repeat ? ['retained'] : [])
-  expect(Object.values(store.doc.graphs.root!.links)).toHaveLength(2)
-  expect(Object.values(store.doc.graphs.root!.links).some((link) => 'node' in link.from && link.from.node === 'source' &&
+  expect(Object.keys(store.doc.graphs[owner]!.nodes)).toEqual(repeat ? ['retained'] : [])
+  expect(Object.values(store.doc.graphs.root!.links)).toHaveLength(entered ? 0 : 2)
+  if (entered) expect(store.doc.graphs.root!.boundary).toMatchObject({ body: [
+    { id: 'outer_in', binds: { kind: 'port', node: 'n10', port: 'in' } },
+    { id: 'outer_out', binds: { kind: 'port', node: 'n10', port: 'out' } },
+  ] })
+  else expect(Object.values(store.doc.graphs.root!.links).some((link) => 'node' in link.from && link.from.node === 'source' &&
     'node' in link.to && store.doc.graphs.root!.nodes[link.to.node]?.type === 'Pass')).toBe(true)
   expect(store.undo()).toBe(true)
-  expect(store.doc).toEqual({ ...inside, graphs: { ...inside.graphs, root: { ...inside.graphs.root!, nextOrdinal: 15 } } })
+  expect(store.doc).toEqual({ ...inside, graphs: { ...inside.graphs, root: { ...inside.graphs.root!, nextOrdinal: entered ? 11 : 15 } } })
 })
