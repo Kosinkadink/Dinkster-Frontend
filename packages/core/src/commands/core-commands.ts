@@ -396,7 +396,7 @@ const regionSetPortRole: CommandDefinition = {
         const solved = solveGraphTypes(tx.current.graphs[graphId]!, resolve, { resolveNode: (node) => resolveNode(graphId, node) })
         if (solved.diagnostics.some((diagnostic) => diagnostic.code === 'solve.listIntoScalar' &&
             diagnostic.refs?.some((ref) => ref.nodeId === nodeId && ref.portId === params.portId))) {
-          return [err('region.listNeedsEachItem', 'A list is wired here, so this input repeats for each item.')]
+          return [err('region.listNeedsEachItem', 'Cannot use the same value every time: a list is wired here, so this input repeats for each item.')]
         }
       }
     }
