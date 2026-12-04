@@ -4787,11 +4787,21 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         // fixed anchor to drop point, oriented by what the drag was seeking.
         controller.setPaletteGhost(linkDropPaletteGhost(context, worldX, worldY))
       },
-      onLinkDropTypeMismatch: (from, to) => {
+      onLinkDropTypeMismatch: (from, to, target, port) => {
         if (refuseFrozenEdit()) return
-        const names = (registry() ?? keptRegistry())?.typeDisplayNames
+        const schemas = registry() ?? keptRegistry()
+        const names = schemas?.typeDisplayNames
+        const row = target?.elaborated && elabInputsOf(target.elaborated).find((input) => input.address.port === port)
+        const defId = subgraphDefIdOf(target?.node.type ?? '')
+        const def = defId === undefined ? undefined : activeTab()?.store.doc.graphs[defId]
+        const item = boundaryItems(def?.boundary, 'inputs').find((input) => input.id === port)
+        const receiver = def && item && !item.alsoBinds?.length && (item.binds.kind === 'construct' || item.binds.kind === 'port')
+          ? def.nodes[item.binds.node] : target?.node
+        const title = row?.origin.kind === 'slot' && receiver ? receiver.title ?? schemas?.resolve(receiver.type)?.displayName : undefined
+        const expected = typeProblemWords(to, 'value', names)
+        const actual = typeProblemWords(from, 'value', names)
         reportGestureRefusal([diag('warning', 'schema', 'solve.linkMismatch',
-          `Expected ${typeProblemWords(to, 'value', names)}; got ${typeProblemWords(from, 'value', names)}.`)])
+          title ? `${title} needs ${expected} here; ${actual} cannot be used.` : `Expected ${expected}; got ${actual}.`)])
       },
       onContextMenu: (hit, worldX, worldY) => {
         const tab = activeTab()
