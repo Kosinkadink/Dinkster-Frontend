@@ -8,8 +8,6 @@ import { AppState, pushGraph, truncateGraphStack } from '../src/app-state.js'
 import { BoundaryPanel } from '../src/BoundaryPanel.js'
 import { canvasMeasures } from '../src/canvas-measures.js'
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
-import { buildScene, defaultTokens } from '@dinkster/canvas'
-import { canvasMeasures } from '../src/canvas-measures.js'
 
 const apps: AppState[] = []
 
