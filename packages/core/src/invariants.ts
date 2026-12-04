@@ -762,7 +762,7 @@ function checkRegion(
   if (region.untilOutput !== undefined && !outputIds.has(region.untilOutput)) {
     report('error', 'doc.region.untilUndeclared', `until output '${region.untilOutput}' is not a boundary output`, region.untilOutput, 'output')
   }
-  if (![...outputIds].some((id) => id !== region.continueOutput) && Object.keys(body.nodes).length === 0) {
+  if (region.kind !== 'repeat' && ![...outputIds].some((id) => id !== region.continueOutput) && Object.keys(body.nodes).length === 0) {
     report('error', 'doc.region.outputRequired', 'region requires an exported boundary output or a declared output node')
   }
   if (region.maxIterations !== undefined && region.maxIterations < 1) {

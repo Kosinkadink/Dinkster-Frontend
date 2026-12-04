@@ -285,9 +285,12 @@ function routeCommandForScene(
     const frameEnd = link?.from.kind === 'port' && link.from.node === link.source?.frameId ? link.from
       : link?.to.kind === 'port' && link.to.node === link.source?.frameId ? link.to : undefined
     const item = boundary?.item ?? frameEnd?.port
-    if (link?.boundary && link.effectiveIdentity === undefined && link.effectiveIdentities === undefined &&
+    const graphId = link?.source?.graphId ?? scene.graphId
+    if (link?.boundary && (document !== undefined ||
+        link.effectiveIdentity === undefined && link.effectiveIdentities === undefined) &&
         binding !== undefined && binding.kind !== 'unbound' && item !== undefined)
-      return { command: 'boundary.unbind', params: { graphId: link.source?.graphId ?? scene.graphId,
+      return { command: 'boundary.unbind', params: { graphId,
+        ...(document?.graphs[graphId]?.keepUnusedPins ? { keepItem: true } : {}),
         side: boundary?.side ?? (frameEnd === link.from ? 'inputs' : 'outputs'), itemId: item, ...binding,
       } }
   }
