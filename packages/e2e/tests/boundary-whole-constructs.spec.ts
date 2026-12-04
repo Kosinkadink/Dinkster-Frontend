@@ -266,7 +266,7 @@ test('the subgraph node shows the whole group and choice; entering shows definit
   await expect(page.locator('[data-item-id="core.boundary.showWhole.mode"]')).toHaveCount(0)
   const blockedChild = page.locator('[data-item-id="core.widget.subgraphNode.show"]')
   await expect(blockedChild).toHaveAttribute('aria-disabled', 'true')
-  await expect(blockedChild).toHaveAttribute('data-tooltip-label', /already shown as part of the whole/)
+  await expect(blockedChild).toHaveAttribute('data-tooltip-label', 'This field is already shown as part of "Mode". Remove that first.')
   await shot(page, 'overlapping-child-menu')
   await page.keyboard.press('Escape')
 

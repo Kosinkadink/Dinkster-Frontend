@@ -971,13 +971,17 @@ const widgetSubgraphNode: MenuContribution = {
     // A row of a construct shown whole is that construct's.
     const wholly = [...(boundaryItems(def.boundary, 'inputs') ?? []), ...(boundaryItems(def.boundary, 'outputs') ?? [])]
       .flatMap((item) => [item.binds, ...(item.alsoBinds ?? [])])
-      .some((binding) => binding.kind === 'construct' && binding.node === target.node && target.port.startsWith(`${binding.port}.`))
-    if (wholly) return [{
+      .find((binding) => binding.kind === 'construct' && binding.node === target.node && target.port.startsWith(`${binding.port}.`))
+    const node = def.nodes[t.nodeId]!
+    const schema = ctx.resolve?.(node.type)
+    const wholeLabel = schema && wholly?.kind === 'construct'
+      ? constructsAround(schema, wholly.port).at(-1)?.label : undefined
+    if (wholly?.kind === 'construct') return [{
       id: 'core.widget.subgraphNode.show',
       label: 'Show on subgraph node',
       disabled: true,
       keepWhenDisabled: true,
-      disabledReason: 'This field is already shown as part of the whole group or choice. Remove that exposure first.',
+      disabledReason: `This field is already shown as part of "${wholeLabel ?? wholly.port.replaceAll('_', ' ').toLowerCase()}". Remove that first.`,
       action: { kind: 'command', invocation: { command: 'boundary.showOnSubgraphNode', params: { graphId: ctx.graphId, ...target } } },
     }]
     if (t.owner !== undefined) return []
@@ -1074,7 +1078,7 @@ const showConstructOnSubgraphNode: MenuContribution = {
         id: `core.boundary.showWhole.${construct.path}`,
         label: `Show ${construct.label} on subgraph node`,
         ...(overlapping ? { disabled: true, keepWhenDisabled: true,
-          disabledReason: 'Part of this group or choice is already shown on the subgraph node. Remove that exposure first.' } : {}),
+          disabledReason: `Part of "${construct.label}" is already shown on the subgraph node. Remove that first.` } : {}),
         action: {
           kind: 'command' as const,
           invocation: {
