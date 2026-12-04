@@ -151,6 +151,7 @@ export interface RegionProgress {
   readonly iterations: number | null
   /** Actual terminal count from region_finished. */
   readonly finishedIterations?: number
+  readonly stoppedAtLimit?: boolean
   /** Per-iteration lifecycle keyed by zero-based iteration index. */
   readonly iterationStates?: Readonly<Record<number, 'running' | 'completed'>>
 }
@@ -237,6 +238,7 @@ export type NormalizedEvent =
       readonly timestamp: number
       readonly runtimeNodeId: string
       readonly iterations: number
+      readonly stoppedAtLimit?: boolean
     }
   | {
       /**

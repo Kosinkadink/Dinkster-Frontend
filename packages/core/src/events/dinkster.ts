@@ -365,7 +365,9 @@ export class DinksterNormalizer implements EventNormalizer {
           return this.malformed('region_finished with malformed detail')
         }
         return [
-          { kind: 'regionFinished', execution, timestamp, runtimeNodeId: nodeId, iterations },
+          { kind: 'regionFinished', execution, timestamp, runtimeNodeId: nodeId, iterations,
+            ...(typeof detail?.['stoppedAtLimit'] === 'boolean' ? { stoppedAtLimit: detail['stoppedAtLimit'] } : {}),
+          },
           ...(detail?.['unmadeOutputs'] === undefined ? [] : nodeState({
             state: 'done', ...outputSummariesOf(detail?.['outputs'], detail?.['unmadeOutputs']),
           })),

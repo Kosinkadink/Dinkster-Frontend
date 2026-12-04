@@ -710,6 +710,7 @@ const decodeWorkspaceExecutionEvent = (value: unknown): NormalizedEvent | undefi
       return {
         kind: 'regionFinished', execution, timestamp,
         runtimeNodeId: value['runtimeNodeId'], iterations: value['iterations'],
+        ...(typeof value['stoppedAtLimit'] === 'boolean' ? { stoppedAtLimit: value['stoppedAtLimit'] } : {}),
       }
     case 'regionIteration': {
       const state = value['state']

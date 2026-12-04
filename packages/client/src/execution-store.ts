@@ -636,7 +636,9 @@ export class ExecutionStore {
           ...state,
           regions: {
             ...state.regions,
-            [event.runtimeNodeId]: { ...region, finishedIterations: event.iterations },
+            [event.runtimeNodeId]: { ...region, finishedIterations: event.iterations,
+              ...(event.stoppedAtLimit === undefined ? {} : { stoppedAtLimit: event.stoppedAtLimit }),
+            },
           },
         })
         return
