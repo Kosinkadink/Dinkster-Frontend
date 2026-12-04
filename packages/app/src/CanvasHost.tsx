@@ -2816,7 +2816,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly initial: string
   }
   const [boundaryPrompt, setBoundaryPrompt] = createSolidSignal<BoundaryPromptState | undefined>(undefined)
-  let lifecycleSelectNodes: ((ids: readonly string[]) => void) | undefined
+  let lifecycleSelectNodes: ((ids: readonly string[], reroutes?: readonly string[], groups?: readonly string[]) => void) | undefined
 
   const boundaryPromptCommit = (name: string): CommandOutcome | Promise<CommandOutcome> | undefined => {
     const p = boundaryPrompt()
@@ -3819,7 +3819,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         tab.graphStack.get() === stack && tab.instancePath.get() === path && currentGraphId(tab) === graphId
       return {
         isCurrent,
-        selectNodes: (nodeIds: readonly string[]) => { if (isCurrent()) select!(nodeIds) },
+        selectNodes: (nodeIds: readonly string[], reroutes?: readonly string[], groups?: readonly string[]) => {
+          if (isCurrent()) select!(nodeIds, reroutes, groups)
+        },
         dispose: unsubscribe,
       }
     }
@@ -3829,7 +3831,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (invocation.command === 'node.drop' && sceneBuildInput !== undefined) {
           const before = tab.store.doc
           const reg = props.app.registryForTab(tab)
-          const params = invocation.params as { positions: Record<string, { x: number; y: number }>; point: { x: number; y: number } }
+          const params = invocation.params as { positions: Record<string, { x: number; y: number }>; point: { x: number; y: number };
+            reroutes?: Record<string, { x: number; y: number }>; groups?: Record<string, { x: number; y: number }> }
           const planned = planNodeDrop(renderer.getScene(), before, params.positions, params.point, (candidate) => {
             const tx = createTransactionBuilder(before, tab.store.allocationActor)
             const diagnostics = executeCommand(coreCommandRegistry().get(candidate.command)!, before, candidate.params, tx, {
@@ -3840,10 +3843,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             return { document: tx.current, scene: buildScene({ ...sceneBuildInput!, document: tx.current, resolve,
               occurrenceView: occurrenceDynamicView(tx.current, resolve, viewInstancePath(tab) ?? []),
             }) }
-          }, tab.store.allocationActor)
+          }, tab.store.allocationActor, params)
           if (planned === undefined) return { ok: false, diagnostics: [] }
           const outcome = await props.app.dispatchEditInBackground(tab, planned.invocation, logGestureRefusal)
-          if (outcome.ok) target.selectNodes(planned.nodeIds)
+          if (outcome.ok) target.selectNodes(planned.nodeIds, planned.rerouteIds, planned.groupIds)
           else if (target.isCurrent()) showGestureRefusal(outcome.diagnostics)
           return outcome
         }
@@ -4046,7 +4049,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         } },
       }
     }
-    lifecycleSelectNodes = (ids) => controller.setSelection(ids)
+    lifecycleSelectNodes = (ids, reroutes, groups) => controller.setSelection(ids, [], reroutes, groups)
     /** A node's own menu buttons share the body button availability rules. */
     const nodeMenuButtonGroups = (tab: Tab, target: MenuTarget, schema: NodeSchema | undefined): ResolvedMenuGroup[] => {
       if (target.kind !== 'node' || schema?.menu === undefined) return []

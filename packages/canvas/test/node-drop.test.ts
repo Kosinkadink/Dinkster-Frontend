@@ -99,3 +99,80 @@ it.each([[false, false, false], [true, false, false], [false, true, false], [tru
   expect(store.undo()).toBe(true)
   expect(store.doc).toEqual({ ...inside, graphs: { ...inside.graphs, root: { ...inside.graphs.root!, nextOrdinal: entered ? 11 : 15 } } })
 })
+
+it('moves a wired selection with its reroute and group, preserving its internal path and Undo', () => {
+  const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: true,
+    body: [{ kind: 'input', id: 'in', type: { kind: 'concrete', name: 'INT' }, optional: true },
+      { kind: 'output', id: 'out', type: { kind: 'concrete', name: 'INT' } }] }
+  const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'mixed-drop', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 10, nodes: {
+      source: { id: 'source', type: 'Pass', values: {} }, a: { id: 'a', type: 'Pass', values: { label: 'a' } },
+      b: { id: 'b', type: 'Pass', values: { label: 'b' } }, sink: { id: 'sink', type: 'Pass', values: {} },
+      box: { id: 'box', type: '#body', values: {} },
+    }, links: {
+      input: { id: 'input', from: { node: 'source', port: 'out' }, to: { node: 'a', port: 'in' } },
+      first: { id: 'first', from: { node: 'a', port: 'out' }, to: { reroute: 'dot' } },
+      second: { id: 'second', from: { reroute: 'dot' }, to: { node: 'b', port: 'in' } },
+      output: { id: 'output', from: { node: 'b', port: 'out' }, to: { node: 'sink', port: 'in' } },
+    }, nets: {}, reroutes: { dot: { id: 'dot' } } },
+    body: { id: 'body', name: 'Body', nextOrdinal: 0, nodes: {}, links: {}, nets: {}, reroutes: {}, boundary: { body: [] } },
+  }, view: { graphs: { root: { nodes: {
+    source: { position: { x: 0, y: 0 } }, a: { position: { x: 200, y: 0 } }, b: { position: { x: 420, y: 0 } },
+    sink: { position: { x: 1200, y: 0 } }, box: { position: { x: 650, y: 100 }, frame: { open: true, width: 500, height: 400 } },
+  }, reroutes: { dot: { position: { x: 380, y: 40 } } }, groups: {
+    grp0: { id: 'grp0', title: 'Pair', bounds: { x: 180, y: -30, width: 400, height: 130 } },
+  } }, body: { nodes: {} } } } })
+  expect(loaded.diagnostics).toEqual([])
+  const initial = loaded.document!
+  const registry = coreCommandRegistry()
+  const store = new DocumentStore(initial, registry)
+  const sceneOf = (document: WorkflowDocument) => buildScene({ document, graphId: 'root',
+    resolve: documentResolver(document, () => schema), tokens: defaultTokens, measure: (text) => text.length * 7,
+    widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+  const drop = (inside: boolean) => {
+    const before = store.doc, scene = sceneOf(before)
+    const graphId = inside ? 'root' : 'body'
+    const selected = scene.nodes.filter((node) => (node.source?.graphId ?? 'root') === graphId && node.node.values.label !== undefined)
+    const reroute = scene.reroutes.find((item) => (item.source?.graphId ?? 'root') === graphId)!
+    const group = scene.groups.find((item) => (item.source?.graphId ?? 'root') === graphId)!
+    const frame = scene.nodes.find((node) => node.id === 'box')!.frame!
+    const dx = inside ? frame.offsetX : -frame.offsetX, dy = inside ? frame.offsetY + 90 : -frame.offsetY
+    const position = (item: { x: number; y: number }) => ({ x: item.x + dx, y: item.y + dy })
+    const command = planNodeDrop(scene, before, Object.fromEntries(selected.map((node) => [node.id, position(node)])),
+      inside ? { x: frame.offsetX + 50, y: frame.offsetY + 80 } : { x: 300, y: 40 }, (invocation) => {
+        const tx = createTransactionBuilder(before)
+        const diagnostics = executeCommand(registry.get(invocation.command)!, before, invocation.params, tx, { kind: 'initial' })
+        expect(diagnostics.filter((item) => item.severity === 'error')).toEqual([])
+        return { document: tx.current, scene: sceneOf(tx.current) }
+      }, undefined, { reroutes: { [reroute.id]: position(reroute) }, groups: { [group.id]: position(group) } })
+    expect(command).toBeDefined()
+    expect(store.dispatch(command!.invocation)).toMatchObject({ ok: true })
+  }
+  drop(true)
+  const inside = store.doc
+  expect(Object.keys(inside.graphs.root!.nodes)).toEqual(['source', 'sink', 'box'])
+  expect(Object.keys(inside.graphs.root!.reroutes)).toEqual([])
+  expect(Object.keys(inside.view.graphs.root!.groups!)).toEqual([])
+  expect(Object.values(inside.view.graphs.body!.groups!)).toMatchObject([{ title: 'Pair' }])
+  expect(Object.values(inside.graphs.body!.links)).toHaveLength(2)
+  const dot = Object.keys(inside.graphs.body!.reroutes)[0]!
+  const a = Object.values(inside.graphs.body!.nodes).find((node) => node.values.label === 'a')!.id
+  const b = Object.values(inside.graphs.body!.nodes).find((node) => node.values.label === 'b')!.id
+  expect(Object.values(inside.graphs.body!.links).map((link) => ({ from: link.from, to: link.to }))).toEqual([
+    { from: { node: a, port: 'out' }, to: { reroute: dot } },
+    { from: { reroute: dot }, to: { node: b, port: 'in' } },
+  ])
+  drop(false)
+  expect(Object.keys(store.doc.graphs.body!.nodes)).toEqual([])
+  expect(Object.keys(store.doc.graphs.body!.reroutes)).toEqual([])
+  expect(Object.keys(store.doc.view.graphs.body!.groups!)).toEqual([])
+  expect(Object.values(store.doc.graphs.root!.links)).toHaveLength(4)
+  expect(store.undo()).toBe(true)
+  expect(store.doc.graphs.body!.nodes).toEqual(inside.graphs.body!.nodes)
+  expect(store.doc.graphs.body!.links).toEqual(inside.graphs.body!.links)
+  expect(store.doc.graphs.root!.links).toEqual(inside.graphs.root!.links)
+  expect(store.undo()).toBe(true)
+  expect(store.doc.graphs.root!.nodes).toEqual(initial.graphs.root!.nodes)
+  expect(store.doc.graphs.root!.links).toEqual(initial.graphs.root!.links)
+  expect(store.doc.view.graphs.root!.groups).toEqual(initial.view.graphs.root!.groups)
+})

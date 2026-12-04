@@ -8,7 +8,7 @@ import {
   type WorkflowDocument,
 } from '@dinkster/core'
 import { commandForScene, frameInsertionGrowthCommands, nodeDropDestination } from './interaction.js'
-import { type Scene, type SceneLink, type SceneLinkEnd, type SceneNode } from './scene.js'
+import { type Scene, type SceneLink, type SceneLinkEnd } from './scene.js'
 
 /** Plan on private documents; commit the entire drop as one shared edit. */
 export function planNodeDrop(
@@ -18,27 +18,41 @@ export function planNodeDrop(
   point: { readonly x: number; readonly y: number },
   stage: (invocation: CommandInvocation) => { readonly document: WorkflowDocument; readonly scene: Scene } | undefined,
   actor?: string,
-): { readonly invocation: CommandInvocation; readonly nodeIds: readonly string[] } | undefined {
+  selection: {
+    readonly reroutes?: Readonly<Record<string, { readonly x: number; readonly y: number }>>
+    readonly groups?: Readonly<Record<string, { readonly x: number; readonly y: number }>>
+  } = {},
+): { readonly invocation: CommandInvocation; readonly nodeIds: readonly string[];
+  readonly rerouteIds: readonly string[]; readonly groupIds: readonly string[] } | undefined {
   const destination = nodeDropDestination(scene, point, Object.keys(positions))
   if (destination === undefined) return
-  const nodes = scene.nodes.filter((node) => {
-    if (positions[node.id] === undefined) return false
-    let parent = node.source?.frameId
+  const carried = (parent: string | undefined): boolean => {
     while (parent !== undefined) {
-      if (positions[parent] !== undefined) return false
+      if (positions[parent] !== undefined) return true
       parent = scene.nodes.find((item) => item.id === parent)?.source?.frameId
     }
-    return true
+    return false
+  }
+  const nodes = scene.nodes.filter((node) => {
+    if (positions[node.id] === undefined) return false
+    return !carried(node.source?.frameId)
   })
   const target = scene.nodes.find((node) => node.id === destination.frameId)?.frame
-  const retainedPositions = Object.fromEntries(nodes.map((node) => [node.id, {
-    x: positions[node.id]!.x + (node.source?.offsetX ?? 0) - (target?.offsetX ?? 0),
-    y: positions[node.id]!.y + (node.source?.offsetY ?? 0) - (target?.offsetY ?? 0),
-  }]))
+  const items = [
+    ...nodes.map((node) => ({ kind: 'nodes' as const, id: node.id, localId: node.source?.nodeId ?? node.id,
+      graphId: node.source?.graphId ?? scene.graphId, position: positions[node.id]! })),
+    ...scene.reroutes.filter((item) => selection.reroutes?.[item.id] !== undefined && !carried(item.source?.frameId))
+      .map((item) => ({ kind: 'reroutes' as const, id: item.id, localId: item.source?.id ?? item.id,
+        graphId: item.source?.graphId ?? scene.graphId, position: selection.reroutes![item.id]! })),
+    ...scene.groups.filter((item) => selection.groups?.[item.id] !== undefined && !carried(item.source?.frameId))
+      .map((item) => ({ kind: 'groups' as const, id: item.id, localId: item.source?.id ?? item.id,
+        graphId: item.source?.graphId ?? scene.graphId, position: selection.groups![item.id]! })),
+  ]
+  const localPosition = (item: typeof items[number]) => ({
+    x: item.position.x - (target?.offsetX ?? 0), y: item.position.y - (target?.offsetY ?? 0),
+  })
+  const movingItems = items.filter((item) => item.graphId !== destination.graphId)
   const moving = nodes.filter((node) => (node.source?.graphId ?? scene.graphId) !== destination.graphId)
-  if (moving.length === 0) return { invocation: commandForScene(scene, {
-    command: 'node.move', params: { graphId: scene.graphId, positions: retainedPositions },
-  }, document), nodeIds: nodes.map((node) => node.id) }
 
   const commands: CommandInvocation[] = []
   const batch = (): CommandInvocation => ({ command: 'batch', params: { invocations: commands as unknown as Json[] },
@@ -53,6 +67,7 @@ export function planNodeDrop(
     return true
   }
   const movedIds = new Set(moving.map((node) => node.id))
+  const movedReroutes = new Set(movingItems.filter((item) => item.kind === 'reroutes').map((item) => item.id))
   const traversed = new Map<string, SceneLink>()
   const key = (end: SceneLinkEnd): string => JSON.stringify(end)
   const isFrame = (end: SceneLinkEnd): boolean => end.kind === 'port' &&
@@ -71,53 +86,66 @@ export function planNodeDrop(
   }
   const connections = new Map<string, { from: SceneLinkEnd; to: SceneLinkEnd }>()
   for (const link of scene.links) {
-    if (![link.from, link.to].some((end) => (end.kind === 'port' || end.kind === 'widgetTap') && movedIds.has(end.node))) continue
+    if (![link.from, link.to].some((end) => end.kind === 'reroute' ? movedReroutes.has(end.reroute)
+      : (end.kind === 'port' || end.kind === 'widgetTap') && movedIds.has(end.node))) continue
     for (const from of terminals(link.from, 'from')) for (const to of terminals(link.to, 'to')) {
       connections.set(JSON.stringify([from, to]), { from, to })
     }
   }
 
-  const byGraph = new Map<string, SceneNode[]>()
-  for (const node of moving) {
-    const graphId = node.source?.graphId ?? scene.graphId
-    const entries = byGraph.get(graphId) ?? []
-    if (!entries.some((item) => (item.source?.nodeId ?? item.id) === (node.source?.nodeId ?? node.id))) entries.push(node)
-    byGraph.set(graphId, entries)
+  const byGraph = new Map<string, typeof movingItems>()
+  for (const item of movingItems) {
+    const entries = byGraph.get(item.graphId) ?? []
+    if (!entries.some((entry) => entry.kind === item.kind && entry.localId === item.localId)) entries.push(item)
+    byGraph.set(item.graphId, entries)
   }
   const replacements = new Map<string, string>()
   const emptiedPins: JsonObject[] = []
   for (const [graphId, entries] of byGraph) {
-    const ids = entries.map((node) => node.source?.nodeId ?? node.id)
-    const serialized = serializeSelection(current.document, graphId, { nodes: ids, reroutes: [], groups: [] }, '')
+    const ids = entries.filter((item) => item.kind === 'nodes').map((item) => item.localId)
+    const rerouteIds = entries.filter((item) => item.kind === 'reroutes').map((item) => item.localId)
+    const groupIds = entries.filter((item) => item.kind === 'groups').map((item) => item.localId)
+    const serialized = serializeSelection(current.document, graphId, { nodes: ids, reroutes: rerouteIds, groups: groupIds }, '')
     if (serialized === undefined) return
     // A move keeps linked definitions; a clipboard copy would import new ones.
     const { definitions: _definitions, ...records } = serialized
-    const envelope = { ...records, version: 4 as const, nets: serialized.nets ?? [], nodes: serialized.nodes.map((item, index) => {
-      const node = entries[index]!
-      const position = positions[node.id]!
-      return { ...item, view: { ...(item.view as JsonObject), position: {
-        x: position.x - (target?.offsetX ?? 0), y: position.y - (target?.offsetY ?? 0),
-      } } as Json }
-    }) }
-    const anchors = envelope.nodes.map((item) => (item.view as JsonObject).position as { x: number; y: number })
+    const place = (kind: 'nodes' | 'reroutes') => serialized[kind].map((item) => ({ ...item,
+      view: { ...(item.view as JsonObject), position: localPosition(entries.find((entry) => entry.kind === kind &&
+        entry.localId === (item.data as JsonObject).id)!) } as Json,
+    }))
+    const envelope = { ...records, version: 4 as const,
+      nets: (serialized.nets ?? []).filter((raw) => ids.includes(((raw as JsonObject).source as JsonObject).node as string)),
+      nodes: place('nodes'), reroutes: place('reroutes'), groups: serialized.groups.map((raw) => {
+        const group = raw as JsonObject
+        const item = entries.find((item) => item.kind === 'groups' && item.localId === group.id)!
+        return { ...group, bounds: { ...(group.bounds as JsonObject), ...localPosition(item) } }
+      }),
+    }
+    const anchors = [...envelope.nodes, ...envelope.reroutes].map((item) => (item.view as JsonObject).position as { x: number; y: number })
     const paste = planClipboardPaste(current.document, destination.graphId, envelope, {
-      x: Math.min(...anchors.map((p) => p.x)), y: Math.min(...anchors.map((p) => p.y)),
+      x: anchors.length === 0 ? 0 : Math.min(...anchors.map((p) => p.x)),
+      y: anchors.length === 0 ? 0 : Math.min(...anchors.map((p) => p.y)),
     }, actor)
     if (paste === undefined || !append(paste.invocation)) return
-    for (let index = 0; index < entries.length; index++) {
-      const localId = paste.nodeIds[index]!
-      const appearance = current.scene.nodes.find((node) =>
-        (node.source?.graphId ?? current.scene.graphId) === destination.graphId &&
-        (node.source?.nodeId ?? node.id) === localId && node.source?.frameId === destination.frameId)
-      if (appearance === undefined) return
-      for (const original of moving.filter((node) => (node.source?.graphId ?? scene.graphId) === graphId &&
-        (node.source?.nodeId ?? node.id) === ids[index])) replacements.set(original.id, appearance.id)
+    for (const kind of ['nodes', 'reroutes', 'groups'] as const) {
+      const selected = entries.filter((item) => item.kind === kind)
+      const pastedIds = kind === 'nodes' ? paste.nodeIds : kind === 'reroutes' ? paste.rerouteIds : paste.groupIds
+      for (let index = 0; index < selected.length; index++) {
+        const localId = pastedIds[index]!
+        const appearance = current.scene[kind].find((item) =>
+          (item.source?.graphId ?? current.scene.graphId) === destination.graphId &&
+          (item.source === undefined ? item.id : 'nodeId' in item.source ? item.source.nodeId : item.source.id) === localId &&
+          item.source?.frameId === destination.frameId)
+        if (appearance === undefined) return
+        for (const original of movingItems.filter((item) => item.graphId === graphId && item.kind === kind &&
+          item.localId === selected[index]!.localId)) replacements.set(original.id, appearance.id)
+      }
     }
     for (const side of ['inputs', 'outputs'] as const) {
       for (const item of boundaryItems(document.graphs[graphId]!.boundary, side)) {
         const bindings = [item.binds, ...(item.alsoBinds ?? [])]
         for (const binding of bindings) {
-          if (!('node' in binding) || !ids.includes(binding.node) || binding.kind === 'construct') continue
+          if (!('node' in binding) || !(ids.includes(binding.node) || binding.viaReroute !== undefined && rerouteIds.includes(binding.viaReroute)) || binding.kind === 'construct') continue
           const frame = scene.nodes.find((node) => node.frame?.graphId === graphId)
           const pin = frame?.layout.pins.find((pin) => pin.direction === (side === 'inputs' ? 'in' : 'out') && pin.portId === item.id)
             ?? (graphId === scene.graphId ? scene.boundaryNodes.find((node) => node.side === side)?.layout.pins
@@ -128,11 +156,12 @@ export function planNodeDrop(
           } }, document)
           if (!append(unbind)) return
         }
-        if (bindings.every((binding) => 'node' in binding && ids.includes(binding.node)))
+        if (bindings.every((binding) => 'node' in binding && (ids.includes(binding.node) || binding.viaReroute !== undefined && rerouteIds.includes(binding.viaReroute))))
           emptiedPins.push({ graphId, side, itemId: item.id })
       }
     }
-    if (!append({ command: 'graph.deleteItems', params: { graphId, nodeIds: ids } })) return
+    if (!append({ command: 'graph.deleteItems', params: { graphId, nodeIds: ids, rerouteIds } })) return
+    for (const groupId of groupIds) if (!append({ command: 'view.removeGroup', params: { graphId, groupId } })) return
   }
   const detached = new Set<string>()
   let detachedAncestor: boolean
@@ -179,24 +208,29 @@ export function planNodeDrop(
   }
   const endpoint = (end: SceneLinkEnd): JsonObject => end.kind === 'port' ? { node: replacements.get(end.node) ?? end.node, port: end.port }
     : end.kind === 'widgetTap' ? { node: replacements.get(end.node) ?? end.node, tap: end.input }
-      : end.kind === 'reroute' ? { reroute: end.reroute } : { boundary: end.side, item: end.item }
+      : end.kind === 'reroute' ? { reroute: replacements.get(end.reroute) ?? end.reroute } : { boundary: end.side, item: end.item }
   for (const connection of connections.values()) {
     const from = endpoint(connection.from)
     const to = endpoint(connection.to)
     // Internal copied wires already retain their authored records and nets.
-    if ('node' in from && 'node' in to && replacements.has('node' in connection.from ? connection.from.node : '') &&
-      replacements.has('node' in connection.to ? connection.to.node : '') &&
-      nodes.find((node) => node.id === ('node' in connection.from ? connection.from.node : ''))?.source?.graphId ===
-      nodes.find((node) => node.id === ('node' in connection.to ? connection.to.node : ''))?.source?.graphId) continue
+    const movedItem = (end: SceneLinkEnd) => movingItems.find((item) => item.id ===
+      (end.kind === 'reroute' ? end.reroute : 'node' in end ? end.node : undefined))
+    const originalFrom = movedItem(connection.from), originalTo = movedItem(connection.to)
+    if (originalFrom !== undefined && originalTo !== undefined && originalFrom.graphId === originalTo.graphId) continue
     const connect = commandForScene(current.scene, { command: 'link.connect', params: {
       graphId: current.scene.graphId, from, to, reuseEmptyPins: true, emptiedPins,
     } }, current.document)
     if (!append(connect)) return
   }
-  const retained = nodes.filter((node) => !movedIds.has(node.id))
-  if (retained.length > 0 && !append(commandForScene(current.scene, { command: 'node.move', params: {
-    graphId: scene.graphId, positions: Object.fromEntries(retained.map((node) => [node.id, retainedPositions[node.id]!])),
-  } }, current.document))) return
+  const retained = items.filter((item) => item.graphId === destination.graphId)
+  if (retained.length > 0 && !append({ command: 'selection.move', params: {
+    graphId: destination.graphId, ...Object.fromEntries(['nodes', 'reroutes', 'groups'].map((kind) => [kind,
+      Object.fromEntries(retained.filter((item) => item.kind === kind).map((item) => [item.localId, localPosition(item)])),
+    ])),
+  } })) return
   commands.push(...frameInsertionGrowthCommands(scene, current.scene))
-  return { invocation: batch(), nodeIds: nodes.map((node) => replacements.get(node.id) ?? node.id) }
+  return { invocation: batch(), nodeIds: nodes.map((node) => replacements.get(node.id) ?? node.id),
+    rerouteIds: items.filter((item) => item.kind === 'reroutes').map((item) => replacements.get(item.id) ?? item.id),
+    groupIds: items.filter((item) => item.kind === 'groups').map((item) => replacements.get(item.id) ?? item.id),
+  }
 }
