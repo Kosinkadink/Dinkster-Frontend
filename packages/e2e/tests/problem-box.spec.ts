@@ -50,8 +50,12 @@ async function rowPoint(page: Page, nodeId: string, inputId: string): Promise<{ 
   }, { nodeId, inputId })
 }
 
-const nodeHeight = (page: Page) => page.evaluate(() =>
-  window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'gen')!.layout.height)
+const nodeHeight = async (page: Page) => {
+  await page.waitForFunction(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.some((item) => item.id === 'gen'))
+  return page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'gen')!.layout.height)
+}
 
 test.beforeEach(async ({ page }) => {
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
@@ -59,6 +63,34 @@ test.beforeEach(async ({ page }) => {
   } }))
   await page.goto('/')
   await waitForWorkspaceReady(page)
+})
+
+test('import losses appear on the imported node', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{
+      type: 'ImportedNode', displayName: 'Imported node', category: 'test', source: 'v3', body: [],
+    }])
+    await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'import-loss', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'root', nodes: {
+        imported: { id: 'imported', type: 'ImportedNode', values: {} },
+      }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 } },
+      view: { graphs: { g0: { nodes: { imported: { position: { x: 200, y: 120 } } } } } },
+    }, 'Imported workflow')
+    app.reportProblems(app.activeTab()!.id, [{
+      severity: 'warning', origin: 'import', code: 'replace.case.warning',
+      message: 'The file must be chosen again.',
+      refs: [{ graphId: 'g0', nodeId: 'imported' }],
+    }])
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  })
+  await expect.poll(() => page.evaluate(() =>
+    (window.__dinksterTest!.renderer!.getBadges()['imported'] ?? []).map((badge) => badge.glyph))).toContain('Warning')
+  const point = await tabPoint(page, 'imported', 'core.problem.warning')
+  await page.mouse.click(point.x, point.y)
+  await expect(page.getByTestId('problem-box').getByTestId('problem-box-line'))
+    .toHaveText('The file must be chosen again.')
 })
 
 test('Problems removes retained input findings when their node is deleted', async ({ page }, testInfo) => {
@@ -309,6 +341,7 @@ test('numeric Ask me fixes keep other problems, recheck stale offers and undo on
   await expect.poll(values).toEqual({ amount: 12, other: 29 })
   await page.keyboard.press('Control+z')
   await expect.poll(values).toEqual({ amount: 14, other: 29 })
+  await expect(box.getByRole('button', { name: 'Use 12', exact: true })).toBeVisible()
 
   // A remote edit can change a cause without closing the box or granting
   // permission to silently replace the action the person already saw.
