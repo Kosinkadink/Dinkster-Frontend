@@ -175,6 +175,28 @@ export class ProblemFixes {
     })
   }
 
+  refreshImportJoins(tab: Tab): void {
+    const offers = this.offers.get(tab.store)
+    const registry = this.app.registryForTab(tab)
+    if (offers === undefined || registry === undefined) return
+    for (const [key, previous] of offers) {
+      if (previous.state !== 'stale' || previous.offered.kind !== 'import-join') continue
+      const { graphId, nodeId } = previous.offered.part
+      if (outputJoinSourceGuard(tab.store.doc, graphId) === previous.offered.stamp) continue
+      const node = tab.store.doc.graphs[graphId]?.nodes[nodeId]
+      const rule = node?.ext?.['importer.joinRule']
+      if (!isJoinReplacementRule(rule) || canonicalJson(rule) !== canonicalJson(previous.offered.rule)) continue
+      const source = parseDinksterSchema(node!.type, { body: rule.sourceBody }).schema!
+      const planned = planReplacementJoins(tab.store.doc, graphId, nodeId, source, rule.joins,
+        registry.schemas.values(), registry.resolve, new Set(), tab.store.allocationActor)
+      if (planned.plan === undefined) continue
+      offers.set(key, { key, offered: { ...previous.offered, stamp: planned.plan.sourceGuard }, state: 'offered' })
+      this.app.problems.update((problems) => problems.filter((problem) =>
+        problem.owner !== tab.id || this.forProblem(tab, problem)?.key !== key))
+      this.changed.update((value) => value + 1)
+    }
+  }
+
   /** Only a presentation overlay may rebase a still-current offer, never a workflow edit. */
   refreshRulePresentation(tab: Tab, before: readonly StoredProblemFix[]): void {
     const offers = this.offers.get(tab.store)

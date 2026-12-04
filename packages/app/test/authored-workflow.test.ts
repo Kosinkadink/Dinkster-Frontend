@@ -113,7 +113,7 @@ describe('authored workflows on a native backend', () => {
         const offer = app.problemFixes.scan(reopened).find((fix) => fix.offered.kind === 'import-join')!
         expect(offer).toBeDefined()
         expect(problemFixLabel(offer)).toBe('Remove and join wires')
-        expect(problemFixMessage(offer)).toBe('This node is not installed. Removing it and joining its wires changes the result.')
+        expect(problemFixMessage(offer)).toBe('This node is not installed. Joining its wires can change the result.')
         expect(problemFixIsImmediate(offer)).toBe(false)
         expect(app.scanTabProblemFixes(reopened)).toEqual([])
         const blocked = app.compileTab(reopened)!
@@ -128,6 +128,29 @@ describe('authored workflows on a native backend', () => {
         expect(reopened.store.doc.graphs.g0!.nodes.n2).toBeDefined()
         expect(app.problemFixes.scan(reopened).find((fix) => fix.key === offer.key)?.state).toBe('stale')
         app.problemFixes.recheck(reopened, offer.key)
+        const sourceLink = Object.values(reopened.store.doc.graphs.g0!.links).find((link) =>
+          'node' in link.to && link.to.node === 'n2')!
+        expect(reopened.store.dispatch({ command: 'link.disconnect', params: {
+          graphId: 'g0', linkId: sourceLink.id,
+        } }).ok).toBe(true)
+        app.problemFixes.recheck(reopened, offer.key)
+        app.replaceProblems(reopened.id, [missing, { severity: 'error', origin: 'runtime', code: 'unrelated', message: 'Keep me' }])
+        await app.problemFixes.apply(reopened, app.problemFixes.scan(reopened))
+        expect(problemFixMessage(app.problemFixes.scan(reopened).find((fix) => fix.key === offer.key)!))
+          .toContain('input has no source or value')
+        expect(reopened.store.dispatch({ command: 'node.setValue', params: {
+          graphId: 'g0', nodeId: 'n1', inputId: 'width', value: 81,
+        } }).ok).toBe(true)
+        expect(app.problemFixes.scan(reopened).find((fix) => fix.key === offer.key)?.state).toBe('stale')
+        expect(app.problems.get().some((problem) => problem.code === missing.code)).toBe(true)
+        expect(reopened.store.dispatch({ command: 'link.connect', params: {
+          graphId: 'g0', from: { ...sourceLink.from }, to: { ...sourceLink.to },
+        } }).ok).toBe(true)
+        expect(app.problemFixes.scan(reopened).find((fix) => fix.key === offer.key)?.state).toBe('offered')
+        expect(app.problems.get().filter((problem) => problem.owner === reopened.id).map((problem) => problem.code))
+          .toEqual(['unrelated'])
+        expect(reopened.store.doc.graphs.g0!.nodes.n2).toBeDefined()
+        expect(app.compileTab(reopened)?.ok).toBe(false)
         const before = reopened.store.doc
         await app.problemFixes.apply(reopened, app.problemFixes.scan(reopened))
         expect(reopened.store.doc.graphs.g0!.nodes.n2).toBeUndefined()

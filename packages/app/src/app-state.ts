@@ -4917,6 +4917,7 @@ export class AppState {
         this.markTabDirty(tab)
         this.schedulePersistTabs()
         this.refreshWorkflowAssets(tab)
+        this.problemFixes.refreshImportJoins(tab)
         if (this.problemWireChecks.has(tab.store)) this.refreshProblemWires(tab)
         if (this.registryForTab(tab)?.unreadableNodes?.size) this.reportUnresolvedTypes(tab)
       })
