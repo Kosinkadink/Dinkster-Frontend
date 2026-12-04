@@ -1244,6 +1244,7 @@ function compileImpl(
     }
     const ctx = occCtxByPath.get(pathKey(path))
     const elab = ctx ? elabAt(ctx, node, schema) : elabOf(defId, node, schema)
+    if (solvedTypesOf(defId, path)?.inputIsInactive(node.id, ref.port)) return []
     const input = elab.inputsByAddr.get(portAddressKey(ref.port))
     if (!input) {
       if (elab.isDormantInput(ref.port)) return []
