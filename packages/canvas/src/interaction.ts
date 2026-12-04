@@ -172,7 +172,7 @@ export function commandForScene(
   if (document === undefined) return routed
   const params = invocation.params
   const object = (value: Json | undefined): value is JsonObject => value !== null && typeof value === 'object' && !Array.isArray(value)
-  if (!object(params)) return routed
+  if (!object(params) || params.graphId !== scene.graphId) return routed
   const roles: CommandInvocation[] = []
   const choose = (from: Json | undefined, to: Json | undefined) => {
     if (!object(from) || !object(to) || typeof to.node !== 'string' || typeof to.port !== 'string') return
