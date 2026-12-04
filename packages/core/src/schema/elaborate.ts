@@ -642,6 +642,8 @@ export interface ElaboratedInterface {
   readonly chunkSafe?: Pick<NonNullable<NodeSchema['chunkSafe']>, 'inputs' | 'outputs'>
   /** Non-port values the run carries. */
   readonly submissionValues: readonly { readonly path: string; readonly apiPath: string; readonly value: Json }[]
+  /** Declared persisted state, including values that do not take part in the run. */
+  readonly statePaths?: readonly string[]
   /** Member keys in run order: stored groups and count-grown groups that hold outputs. */
   readonly outputMembers?: Readonly<Record<string, readonly string[]>>
   /** Display-only member order; unresolved or over-cap counts have no entry. */
@@ -3367,6 +3369,7 @@ function elaboratePass(
     ...(Object.keys(rowLookupDependencies).length ? { rowLookupDependencies } : {}),
     ...(schema.menu === undefined ? {} : { menu: schema.menu.map((button) => ({ id: button.id, label: labelOf(button.label, button.id, topScope) })) }),
     submissionValues: [],
+    ...(statePaths.size > 0 ? { statePaths: [...statePaths] } : {}),
     ...(chunkSafe && covered ? { chunkSafe: {
       inputs: chunkSafe.inputs.filter((id) => items.some((item) => item.kind === 'input' && item.apiName === id)),
       outputs: chunkSafe.outputs,
