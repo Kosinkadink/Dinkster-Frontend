@@ -1254,8 +1254,12 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
   onCleanup(() => { live = false })
 
   const ComboControl = (controlProps: { readonly row: Extract<ParamRow, { kind: 'live' }>; readonly problemId?: string | undefined }) => {
+    // Lookup elaboration clones unchanged specs; keep their request and error state.
+    const choiceSpec = createMemo(() => controlProps.row.spec!, undefined, {
+      equals: (previous, next) => JSON.stringify(previous) === JSON.stringify(next),
+    })
     const choices = createMemo(() => createComboChoices({
-      spec: controlProps.row.spec!, initial: undefined,
+      spec: choiceSpec(), initial: undefined,
       tick: props.app.backendsTick, client: () => props.app.backendForTab(activeTab()!).scopedClient,
       commitPending: () => false, loadOnMount: false,
     }))
