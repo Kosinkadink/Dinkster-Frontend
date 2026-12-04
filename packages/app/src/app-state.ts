@@ -3447,8 +3447,7 @@ export class AppState {
   private readonly handleBeforeUnload = (event: BeforeUnloadEvent): void => {
     this.flushPersistTabs(true)
     if (!this.tabs.get().some((tab) => this.pendingEditsFor(tab).length > 0) &&
-      !this.boards.entries.get().some((entry) => entry.shared !== undefined && this.boards.isDirty(entry.id)) &&
-      !this.problems.get().some((problem) => problem.owner === this.recoveryStorageProblemsOwner)) return
+      !this.boards.entries.get().some((entry) => entry.shared !== undefined && this.boards.isDirty(entry.id))) return
     event.preventDefault()
     event.returnValue = ''
   }
@@ -5064,7 +5063,8 @@ export class AppState {
       const previous = this.lastBoardRecovery.get(id)
       if (previous?.document !== snapshot.document || previous.title !== snapshot.title ||
         previous.baseUrl !== snapshot.baseUrl || previous.saved?.record !== snapshot.saved?.record ||
-        previous.saved?.snapshot !== snapshot.saved?.snapshot) this.boardRecovery.set(id, { id, revision, snapshot })
+        previous.saved?.snapshot !== snapshot.saved?.snapshot || previous.viewport !== snapshot.viewport)
+        this.boardRecovery.set(id, { id, revision, snapshot })
     }
     // A close must survive older window snapshots without reintroducing the Board.
     for (const id of this.lastBoardRecovery.keys()) {

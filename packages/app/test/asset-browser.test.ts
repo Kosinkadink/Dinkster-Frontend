@@ -90,7 +90,7 @@ describe('asset browser helpers', () => {
           expect(init?.body).toBe(source)
           const leaving = new Event('beforeunload', { cancelable: true })
           window.dispatchEvent(leaving)
-          expect(leaving.defaultPrevented).toBe(true)
+          expect(leaving.defaultPrevented).toBe(false)
           return Response.json({ kind: 'media/model3d', asset })
         },
       })
