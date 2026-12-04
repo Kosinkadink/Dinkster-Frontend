@@ -98,7 +98,7 @@ export function videoInputFacts(graph: GraphDef, resolve: (type: string) => Node
       if (!facts.pending?.length) return editFacts(facts, [edit])
     }
     if (facts && Object.values(facts).some(value => typeof value === 'number' && !Number.isFinite(value))) return undefined
-    if (facts && !facts.pending?.length && editor.widget.widgetType === 'VIDEO_FRAMES' && pendingControls.size > 0 &&
+    if (facts && !facts.pending?.length && through.edit === videoFramesEdit && pendingControls.size > 0 &&
         [...pendingControls].every(part => part === 'width' || part === 'height')) {
       // Resize does not affect the selected frames or their rate.
       const temporalEdit = through.edit({ ...parts, field: part => pendingControls.has(part) ? 0 : parts.field(part) })
