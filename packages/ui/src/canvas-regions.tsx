@@ -196,7 +196,7 @@ export function CanvasRegions(props: {
         { label: props.removeLabel, intent: 'remove', disabled: props.disabled === true, showWhenDisabled: true, onSelect: () => props.onRemove(index) }]
   }
   return <ProductContextMenu label={props.label} items={menu()}>
-    <div ref={root} class="dinkster-regions" onContextMenu={(event) => {
+    <div ref={root} class="dinkster-regions" data-own-menu="" onContextMenu={(event) => {
       const index = hit(point(event))
       setMenuBox(index)
       if (index !== undefined) props.onSelect(index)
