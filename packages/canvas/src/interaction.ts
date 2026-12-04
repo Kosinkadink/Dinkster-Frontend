@@ -5136,6 +5136,22 @@ export class InteractionController {
         : link.from.kind === 'port' && link.from.node === frame.id && (item === undefined || link.from.port === item)))
   }
 
+  private specializeBoundaryInput(scene: Scene, item: string | undefined, end: BoundaryEndpointJson, frame?: SceneNode): CommandInvocation[] {
+    if (item === undefined || !('port' in end)) return []
+    const node = scene.nodes.find((node) => node.id === end.node)
+    const slot = node?.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === end.port)?.dynamicSlot
+    if (node === undefined || slot === undefined) return []
+    const type = scene.links.find((link) => frame === undefined
+      ? link.from.kind === 'boundary' && link.from.side === 'inputs' && link.from.item === item
+      : link.from.kind === 'port' && link.from.node === frame.id && link.from.port === item)?.fromType
+    if (type === undefined) return []
+    const variant = autoSpecialization(type, slot.variants, slot.selected)
+    return variant === undefined ? [] : [{ command: 'dynamic.specializeSlot', params: {
+      graphId: node.source?.graphId ?? scene.graphId, nodeId: node.source?.nodeId ?? node.id,
+      construct: slot.construct, variant,
+    } }]
+  }
+
   private completeLink(
     g: Extract<Gesture, { kind: 'link' }>,
     scene: Scene,
@@ -5226,6 +5242,7 @@ export class InteractionController {
           ? [{ command: 'boundary.removeBinding', params: { graphId: frame.frame.graphId, itemId, ...g.boundaryRewire.prev } },
             { command: 'boundary.addBinding', params }]
           : [{ command: side === 'outputs' || g.boundaryRewire !== undefined ? 'boundary.setBinding' : 'boundary.addBinding', params }]
+        if (side === 'inputs' && g.boundaryRewire === undefined) ops.push(...this.specializeBoundaryInput(scene, itemId, endpoint, frame))
         this.host.dispatch(composeBatch(scene.graphId, [g.fixedMaterialize, pinLegal ? pinMaterialize(hit.node.id, hit.pin) : undefined], ops))
       } else if (g.frameBoundary !== undefined && g.moved &&
         (hit.kind === 'empty' || hit.kind === 'body' && hit.node.frame !== undefined) &&
@@ -5548,7 +5565,8 @@ export class InteractionController {
             } else removeDrivers.push({ command: 'link.disconnect', params: { graphId, linkId: link.id } } as CommandInvocation)
           }
         }
-        this.host.dispatch(composeBatch(graphId, [dropMaterialize], [...removeDrivers, op]))
+        const specialize = bs.side === 'inputs' ? this.specializeBoundaryInput(scene, bs.item, end) : []
+        this.host.dispatch(composeBatch(graphId, [dropMaterialize], [...removeDrivers, op, ...specialize]))
       } else if (g.moved && bs.side === 'outputs' && bs.item !== undefined && g.boundaryPrev !== undefined) {
         // Dragged an exposed output off into space: un-expose it.
         this.host.dispatch(

@@ -3,15 +3,20 @@ import { expect, test, waitForWorkspaceReady, type Page } from './fixtures.js'
 const activeDoc = (page: Page) => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
 
 async function pinPoint(page: Page, nodeId: string, portId: string, direction?: 'in' | 'out'): Promise<{ x: number; y: number }> {
+  await expect.poll(() => page.evaluate(({ nodeId, portId, direction }) =>
+    window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === nodeId)?.layout.pins.some((pin) =>
+      pin.portId === portId && !pin.widgetTap && (direction === undefined || pin.direction === direction)),
+  { nodeId, portId, direction })).toBe(true)
   return page.evaluate(({ nodeId, portId, direction }) => {
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === nodeId)!
     const pin = node.layout.pins.find((item) => item.portId === portId && !item.widgetTap &&
       (direction === undefined || item.direction === direction))!
     if (!pin) throw new Error(`no pin '${nodeId}/${portId}'`)
     const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    const viewport = window.__dinksterTest!.renderer!.getViewport()
     return {
-      x: rect.left + node.x + (pin.direction === 'out' ? node.layout.width : 0),
-      y: rect.top + node.y + pin.y,
+      x: rect.left + viewport.x + (node.x + (pin.direction === 'out' ? node.layout.width : 0)) * viewport.scale,
+      y: rect.top + viewport.y + (node.y + pin.y) * viewport.scale,
     }
   }, { nodeId, portId, direction })
 }
@@ -22,15 +27,18 @@ async function rowPoint(page: Page, inputId: string): Promise<{ x: number; y: nu
     const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === inputId)!
     if (!row) throw new Error(`no widget row '${inputId}'`)
     const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
-    return { x: rect.left + node.x + node.layout.width / 2, y: rect.top + node.y + row.y + row.height / 2 }
+    const viewport = window.__dinksterTest!.renderer!.getViewport()
+    return {
+      x: rect.left + viewport.x + (node.x + node.layout.width / 2) * viewport.scale,
+      y: rect.top + viewport.y + (node.y + row.y + row.height / 2) * viewport.scale,
+    }
   }, inputId)
 }
 
 async function drag(page: Page, from: { x: number; y: number }, to: { x: number; y: number }): Promise<void> {
   await page.mouse.move(from.x, from.y)
   await page.mouse.down()
-  await page.mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2)
-  await page.mouse.move(to.x, to.y)
+  await page.mouse.move(to.x, to.y, { steps: 15 })
   await page.mouse.up()
 }
 
@@ -136,6 +144,84 @@ test('concrete fresh connect auto-specializes atomically and one undo restores t
   expect(selectedVariant(doc)).toBeUndefined()
   expect(Object.keys(doc.graphs.g0!.links)).toHaveLength(0)
   expect(await visibleWidgetIds(page)).toEqual([])
+})
+
+test('fresh wall bindings select the image variant like ordinary wires and undo as one shared edit', async ({ page }) => {
+  for (const view of ['ordinary', 'entered', 'open'] as const) {
+    await page.evaluate(async (view) => {
+      const app = window.__dinksterTest!.app
+      app.registerSchemas([{
+        type: 'ImageOrVideoWallE2E', displayName: 'Save media', category: 'test', source: 'v3', isOutputNode: true,
+        body: [{ kind: 'typeChoice', id: 'slot', rows: [], required: true, typeVariable: 'T', default: 'video',
+          variants: [
+            { key: 'video', type: { kind: 'concrete', name: 'VIDEO' }, rows: [] },
+            { key: 'image', type: { kind: 'concrete', name: 'IMAGE' }, rows: [] },
+          ],
+        }, { kind: 'output', id: 'result', type: { kind: 'variable', templateId: 'T' } }],
+      }, {
+        type: 'ImageInfoWallE2E', displayName: 'Image info', category: 'test', source: 'v3', isOutputNode: false,
+        body: [{ kind: 'input', id: 'image', type: { kind: 'union', names: ['IMAGE', 'MASK'] }, optional: false }],
+      }])
+      const source = { id: 'image', type: 'ImageProducerE2E', values: {} }
+      const info = { id: 'info', type: 'ImageInfoWallE2E', values: {} }
+      const slot = { id: 'slot', type: 'ImageOrVideoWallE2E', values: {} }
+      const root = { id: 'g0', name: 'Root', nextOrdinal: 10, nets: {}, reroutes: {}, nodes: view === 'ordinary'
+        ? { image: source, info, slot }
+        : { image: source, box: { id: 'box', type: '#body', values: {} }, other: { id: 'other', type: '#body', values: {} } },
+        links: { original: { id: 'original', from: { node: 'image', port: 'out' },
+          to: view === 'ordinary' ? { node: 'info', port: 'image' } : { node: 'box', port: 'image' } } } }
+      await app.openDocument({
+        format: 'dinkster-workflow', formatVersion: 1, lineage: `wall-slot-${view}`, root: 'g0',
+        graphs: { g0: root, ...(view === 'ordinary' ? {} : { body: {
+          id: 'body', name: 'Shared image tools', nextOrdinal: 10, nodes: { info, slot }, links: {}, nets: {}, reroutes: {},
+          boundary: { body: [{ kind: 'input', id: 'image', binds: { kind: 'port', node: 'info', port: 'image' } }] },
+        } }) },
+        view: { graphs: { g0: { nodes: {
+          image: { position: { x: 20, y: 80 } }, ...(view === 'ordinary'
+            ? { info: { position: { x: 300, y: 80 } }, slot: { position: { x: 600, y: 80 } } }
+            : { box: { position: { x: 260, y: 80 }, frame: { open: true } }, other: { position: { x: 20, y: 450 } } }),
+        } }, ...(view === 'ordinary' ? {} : { body: { nodes: {
+          info: { position: { x: 100, y: 60 } }, slot: { position: { x: 370, y: 60 } },
+        } } }) } },
+      }, `Wall slot ${view}`)
+      if (view === 'entered') {
+        app.activeTab()!.graphStack.set(['g0', 'body'])
+        app.activeTab()!.instancePath.set(['box'])
+      }
+    }, view)
+    await expect.poll(() => page.evaluate((view) => {
+      const scene = window.__dinksterTest!.renderer!.getScene()
+      return scene.graphId === (view === 'entered' ? 'body' : 'g0') &&
+        scene.nodes.some((node) => (node.source?.nodeId ?? node.id) === 'slot' && (node.source !== undefined) === (view === 'open'))
+    }, view)).toBe(true)
+    await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 100, y: 50, scale: 0.8 }))
+    const before = (await activeDoc(page)).graphs
+    const points = await page.evaluate((view) => {
+      const renderer = window.__dinksterTest!.renderer!, scene = renderer.getScene(), vp = renderer.getViewport()
+      const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+      const point = (x: number, y: number) => ({ x: rect.left + vp.x + x * vp.scale, y: rect.top + vp.y + y * vp.scale })
+      const slot = scene.nodes.find((node) => (node.source?.nodeId ?? node.id) === 'slot')!
+      const pin = slot.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === 'slot')!
+      const original = scene.links.find((link) => view === 'ordinary' ? link.id === 'original' : link.boundary === true)!
+      return { from: point(original.x1, original.y1), to: point(slot.x, slot.y + pin.y) }
+    }, view)
+    await drag(page, points.from, points.to)
+    const graphId = view === 'ordinary' ? 'g0' : 'body'
+    await expect.poll(async () => (await activeDoc(page)).graphs[graphId]!.nodes.slot!.dynamic?.slot?.selected).toBe('image')
+    const graph = (await activeDoc(page)).graphs[graphId]!
+    if (view === 'ordinary') expect(Object.values(graph.links).map((link) => link.to)).toContainEqual({ node: 'slot', port: 'slot' })
+    else expect(graph.boundary!.body).toEqual([{ kind: 'input', id: 'image', binds: { kind: 'port', node: 'info', port: 'image' },
+      alsoBinds: [{ kind: 'port', node: 'slot', port: 'slot' }] }])
+    expect((await activeDoc(page)).graphs.g0!.links.original).toEqual(before.g0!.links.original)
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().diagnostics.filter((d) => d.severity === 'error'))).toEqual([])
+    await page.keyboard.press('Control+z')
+    await expect.poll(async () => {
+      const graph = (await activeDoc(page)).graphs[graphId]!
+      return { nodes: graph.nodes, links: graph.links, boundary: graph.boundary }
+    }).toEqual({ nodes: before[graphId]!.nodes, links: before[graphId]!.links, boundary: before[graphId]!.boundary })
+    await page.keyboard.press('Control+Shift+z')
+    await expect.poll(async () => (await activeDoc(page)).graphs[graphId]!.nodes.slot!.dynamic?.slot?.selected).toBe('image')
+  }
 })
 
 test('generic producer connects without selecting a variant', async ({ page }) => {
