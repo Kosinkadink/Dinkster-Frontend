@@ -1729,6 +1729,7 @@ describe('subgraph.flatten L5-L6 core command', () => {
       },
     }
     const siblingTopologyBytes = JSON.stringify(initial.occurrenceTopologies!.sibling)
+    delete initial.view.graphs.body.reroutes
     const bent = trustedFlattenSession(initial)
     expect(bent.dispatch({ command: 'occurrence.reroute.insert', params: {
       owner: { instancePath: [], node: 'occurrence' }, linkId: 'l7', position: { x: 137, y: 49 },
@@ -1760,6 +1761,15 @@ describe('subgraph.flatten L5-L6 core command', () => {
     const session = trustedFlattenSession(bent.doc)
     const invocation = flattenInvocation(bent.doc)
     invocation.params.resolvedGeometry.body.push({ id: bendId, kind: 'reroute', x: 137, y: 49, width: 0, height: 0 })
+    expect(session.dispatch({ command: 'occurrence.reroute.move', params: {
+      owner: { instancePath: [], node: 'occurrence' }, positions: { [bendId]: { x: 190, y: 73 } },
+    } }).ok).toBe(true)
+    const moved = session.doc
+    const stale = session.dispatch(invocation)
+    expect(stale.ok).toBe(false)
+    expect(stale.diagnostics.map((diagnostic) => diagnostic.code)).toContain('subgraph.lifecycle.stalePlan')
+    expect(session.doc).toBe(moved)
+    expect(session.undo()).toBe(true)
     const outcome = session.dispatch(invocation)
     expect(outcome.ok, JSON.stringify(!outcome.ok && outcome.diagnostics)).toBe(true)
     expect(session.doc.occurrenceTopologies?.occurrence).toBeUndefined()

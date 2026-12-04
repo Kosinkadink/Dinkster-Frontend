@@ -20,7 +20,7 @@ import { isNodeBoundaryBinding } from '../format/document.js'
 import { validateGraphDefShape, validateGraphViewShape } from '../format/validate.js'
 import { diag, type Diagnostic } from '../diagnostics.js'
 import type { CommandInvocation } from '../commands/contract.js'
-import { asGraphDefId, asNodeId, asPortId } from '../ids.js'
+import { asGraphDefId, asNodeId, asPortId, occurrenceKey, type OccurrenceRef } from '../ids.js'
 import {
   isPortEndpoint,
   isRerouteRef,
@@ -911,6 +911,8 @@ export function lifecycleFlattenProjection(
   const body = bodyId === undefined ? undefined : doc.graphs[bodyId]
   if (graph === undefined || occurrence === undefined || bodyId === undefined || body === undefined) return undefined
   const graphView = doc.view.graphs[graphId]
+  const topologyPlan = (boundaryRoutePlan as { occurrenceTopologyPlan?: { owner: OccurrenceRef } } | undefined)?.occurrenceTopologyPlan
+  const localBendView = topologyPlan === undefined ? undefined : doc.view.occurrenceReroutes?.[occurrenceKey(topologyPlan.owner)]
   const modePanelBindings = Object.values(doc.surfaces ?? {}).flatMap((surface) => {
     if (surface.type !== MODE_PANEL_TYPE) return []
     const decoded = decodeModePanelConfig(surface.config)
@@ -932,6 +934,7 @@ export function lifecycleFlattenProjection(
     body,
     bodyViewPresent: Object.hasOwn(doc.view.graphs, bodyId),
     ...(Object.hasOwn(doc.view.graphs, bodyId) ? { bodyView: doc.view.graphs[bodyId] } : {}),
+    ...(localBendView === undefined ? {} : { occurrenceReroutes: localBendView }),
     links: Object.values(graph.links)
       .filter((link) =>
         (isPortEndpoint(link.from) || isWidgetTapRef(link.from)) && link.from.node === occurrenceNodeId ||

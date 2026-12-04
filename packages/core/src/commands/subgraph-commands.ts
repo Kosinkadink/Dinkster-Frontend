@@ -2331,6 +2331,8 @@ const occurrenceLocalize: CommandDefinition = {
         tx.set(['graphs', parentId, 'reroutes', id], { ...bend, id } as unknown as Json)
         const view = tx.current.view.occurrenceReroutes?.[key]?.[oldId]
         if (view !== undefined) {
+          if (tx.current.view.graphs[parentId]?.reroutes === undefined)
+            tx.set(['view', 'graphs', parentId, 'reroutes'], {})
           tx.set(['view', 'graphs', parentId, 'reroutes', id], view as unknown as Json)
           tx.remove(['view', 'occurrenceReroutes', key, oldId])
         }
