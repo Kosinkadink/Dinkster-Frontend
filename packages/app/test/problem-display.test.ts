@@ -224,7 +224,7 @@ describe('problemDisplay', () => {
         .toEqual({ instance: 1, second: 1, unrelated: 1 })
       expect(projection.rows['instance']?.[direction === 'output' ? outputRowKey('exposed') : 'exposed'], direction).toBe('warning')
       if (direction === 'output') {
-        delete nested.graphs.g0!.links['second']
+        Object.assign(nested.graphs.g0!, { links: Object.fromEntries(Object.entries(nested.graphs.g0!.links).filter(([id]) => id !== 'second')) })
         const child = causes.find((entry) => entry.refs?.some((ref) => ref.graphId === 'middle' && ref.nodeId === 'child'))!
         const live = { ...child, anchor: { ...child.anchor,
           occurrence: { node: asNodeId('child'), instancePath: [asNodeId('second')] } } }
