@@ -7132,7 +7132,15 @@ describe('Inputs panel fields', () => {
         clicking.fire('pointerdown', x, y)
         clicking.fire('pointerup', x, y)
         expect(activate).not.toHaveBeenCalled()
-        expect(clicking.dispatched).toEqual([])
+        expect(clicking.dispatched).toHaveLength(1)
+        const beforeInnerEdit = store.doc
+        expect(store.dispatch(clicking.dispatched[0] as CommandInvocation).ok).toBe(true)
+        expect(store.doc.graphs.root!.nodes.first!.values['mode.mix']).toBeCloseTo(0.3)
+        expect(store.doc.graphs.root!.nodes.second).toEqual(document.graphs.root!.nodes.second)
+        expect(store.doc.graphs.detail).toEqual(beforeInnerEdit.graphs.detail)
+        expect(store.doc.graphs.portrait).toEqual(beforeInnerEdit.graphs.portrait)
+        expect(store.undo()).toBe(true)
+        expect(store.doc).toEqual(beforeInnerEdit)
         expect(store.undo()).toBe(true)
       }
   })
