@@ -339,7 +339,9 @@ function EditorBody(props: { row: SpaceRow; example: InNodeEditorExample; declar
           const box = boxes()[index]!, rest = boxes().filter((_, at) => at !== index)
           setBoxes(front ? [...rest, box] : [box, ...rest]); setPicked(front ? rest.length : 0)
         }} /></CanvasShapeFrame>)}
-        <CanvasEditorControls measured={props.measured}><Show when={picked() === undefined ? undefined : picked()! + 1} keyed>{(ordinal) => <CanvasRegionControls box={boxes()[ordinal - 1]!} frame={frame}
+        <CanvasEditorControls measured={props.measured}>
+          <Show when={added()}><CanvasMediaSummary stacked incoming="Changed by hand." kept="New wired regions will replace these boxes." /></Show>
+          <Show when={picked() === undefined ? undefined : picked()! + 1} keyed>{(ordinal) => <CanvasRegionControls box={boxes()[ordinal - 1]!} frame={frame}
           defaultColor={defaultTokens.typeColors['REGION'] ?? ''} focusLabel={added()}
           labels={{ label: 'Label', textAndColors: 'Text and colors', text: 'Text', colors: 'Colors', addColor: 'Add color', removeColor: 'Remove color',
             position: 'Position', x: 'x', y: 'y', width: 'Width', height: 'Height' }}

@@ -12,8 +12,8 @@ export function CanvasMediaPlayback(props: {
     <span class="dinkster-media-clock">{props.time}</span></>
 }
 
-export function CanvasMediaSummary(props: { incoming: string; kept: string }) {
-  return <div class="dinkster-media-summary"><span>{props.incoming}</span><span>{props.kept}</span></div>
+export function CanvasMediaSummary(props: { incoming: string; kept: string; stacked?: boolean }) {
+  return <div class="dinkster-media-summary" data-stacked={props.stacked ? 'true' : undefined}><span>{props.incoming}</span><Show when={props.kept}><span>{props.kept}</span></Show></div>
 }
 
 export interface CanvasCropBox { readonly x: number; readonly y: number; readonly width: number; readonly height: number }

@@ -91,7 +91,7 @@ export function RegionsSpace(props: RegionsSpaceProps) {
       </Show>
     </CanvasEditorPicture>
     <CanvasEditorControls measured={props.measured}>
-      <Show when={changed()}><CanvasMediaSummary incoming={message('inNodeRegions.changed')}
+      <Show when={changed()}><CanvasMediaSummary stacked incoming={message('inNodeRegions.changed')}
         kept={props.field('keep') === true ? '' : message('inNodeRegions.replace')} /></Show>
       <Show when={picked() === undefined || !boxes()[picked()!] ? undefined : picked()! + 1} keyed>{(key) =>
         <CanvasRegionControls box={boxes()[key - 1]!.fields} frame={frame()!} defaultColor={props.color} focusLabel={focusLabel()}

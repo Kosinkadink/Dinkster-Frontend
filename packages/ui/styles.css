@@ -1958,6 +1958,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-media-clock { position: absolute; right: calc(var(--dinkster-space-4) * 1.5); bottom: calc(var(--dinkster-space-4) * 1.5); padding: var(--dinkster-border-width) var(--dinkster-space-4); border-radius: var(--dinkster-radius-small); background: var(--dinkster-media-backdrop); color: var(--dinkster-text-secondary); font: var(--dinkster-type-metadata-size) / var(--dinkster-type-metadata-line) var(--dinkster-font-family); font-variant-numeric: tabular-nums; }
 .dinkster-media-summary { display: flex; justify-content: space-between; gap: var(--dinkster-space-4); margin-top: calc(var(--dinkster-space-4) - var(--dinkster-border-width)); color: var(--dinkster-text-muted); font: var(--dinkster-type-metadata-size) / var(--dinkster-type-metadata-line) var(--dinkster-font-family); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .dinkster-media-summary > :last-child { color: var(--dinkster-text-secondary); }
+.dinkster-media-summary[data-stacked='true'] { flex-direction: column; white-space: normal; overflow-wrap: anywhere; }
 .dinkster-canvas-curve { display: block; width: 100%; height: 100%; cursor: crosshair; touch-action: none; -webkit-user-select: none; user-select: none; }
 .dinkster-canvas-curve[tabindex]:focus { outline: none; }
 :root:not([data-control-focus='pointer']) .dinkster-canvas-curve:focus-visible:not([data-pointer-focus='true']) .dinkster-canvas-curve-border { stroke: var(--dinkster-border-keyboard-focus); }
