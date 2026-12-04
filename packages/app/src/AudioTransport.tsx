@@ -52,6 +52,7 @@ export function AudioTransport(props: {
   })
   const meta = () => props.media.audio?.meta ?? {}
   const duration = () => props.media.audio ? audioNumber(meta(), 'duration') ?? 0 : nativeDuration()
+  const empty = () => props.media.audio !== undefined && audioNumber(meta(), 'duration') === 0
   createEffect(() => props.onDuration?.(duration()))
   const batches = () => Math.max(1, Math.trunc(audioNumber(meta(), 'batch') ?? 1))
   const release = () => { for (const url of urls) URL.revokeObjectURL(url); urls = [] }
@@ -117,6 +118,8 @@ export function AudioTransport(props: {
     setBatch(media.audio?.initialBatch ?? 0); setTime(0); setNativeDuration(0); setWaveform(undefined); setWaveformPath(undefined); setPlaying(false)
     setFailure(''); setBusy(false)
     start = 0; span = 0; resume = false
+    setSrc(undefined)
+    if (empty()) return
     if (media.audio) {
       void detached.then(() => { if (current) void load(0, batch(), false) })
     }
@@ -207,7 +210,9 @@ export function AudioTransport(props: {
       onLoadedMetadata={() => { setNativeDuration(Number.isFinite(element?.duration) ? element!.duration : 0); if (element) element.volume = gain(); if (resume) { resume = false; void play() } }}
       onTimeUpdate={() => { if (!busy()) setTime(start + (element?.currentTime ?? 0)) }}
       onPlay={() => { setPlaying(true); active() }} onPause={() => { setPlaying(false); active() }} onEnded={ended} />
-    <Show when={!failure()} fallback={<ProductPanelMessage tone="error" message={failure()} />}>
+    <Show when={!empty() && !failure()} fallback={empty()
+      ? <ProductPanelMessage message={message('preview.value.nothing')} />
+      : <ProductPanelMessage tone="error" message={failure()} />}>
       <div class="audio-waveform">
         <ProductAudioWaveform image={waveform()} {...(waveformPath() ? { path: waveformPath()! } : {})} value={time()} duration={duration()} ariaLabel={message('audioPreview.position')}
           showTime={false} interactive={props.interactive !== false} disabled={!canSeek()} onImageError={() => setWaveform(undefined)} onSeek={seek} />

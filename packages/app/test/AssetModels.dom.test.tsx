@@ -362,7 +362,9 @@ describe('Models in the Assets panel', () => {
       document.body.append(root)
       const dispose = render(() => <AssetModels connection={current()} kinds={<></>} />, root)
       try {
-        await vi.advanceTimersByTimeAsync(0)
+        await vi.advanceTimersByTimeAsync(199)
+        expect(root.textContent).not.toContain('Reading models')
+        await vi.advanceTimersByTimeAsync(1)
         expect(root.textContent).toContain('Reading models')
         setCurrent(connection('current', false))
         await vi.advanceTimersByTimeAsync(0)

@@ -1,6 +1,6 @@
-import { createEffect, createUniqueId, onCleanup, Show, untrack, type JSX } from 'solid-js'
+import { createEffect, createMemo, createUniqueId, onCleanup, Show, untrack, type JSX } from 'solid-js'
 import type { DinksterConnection, MountLocations, MountSettings } from '@dinkster/client'
-import { createPageLoad, ProductPageLoad, ProductCheckbox as SharedCheckbox, ProductField as SharedField, ProductPanel, ProductButton, ProductSwitch, ProductTextInput as SharedTextInput } from '@dinkster/ui'
+import { createPageLoad, retainedPageRead, invalidatePageReads, ProductPageLoad, ProductCheckbox as SharedCheckbox, ProductField as SharedField, ProductPanel, ProductButton, ProductSwitch, ProductTextInput as SharedTextInput } from '@dinkster/ui'
 import { ProductTextInput } from './ProductControls.js'
 import { ProductField, ProductNotice } from './ProductForm.js'
 import { ProductSelect } from './ProductSelect.js'
@@ -8,9 +8,10 @@ import { useAppMessage } from './locale.js'
 import type { UploadDestinationChoice } from './upload-destination.js'
 import { pageLoadFailure } from './request-failure.js'
 import Pencil from 'lucide-solid/icons/pencil'
+import { useSignal } from './solid-adapter.js'
 
 export function UploadDestination(props: {
-  readonly connection: Pick<DinksterConnection, 'fetchMountSettings' | 'fetchMountLocations' | 'onMountsChanged'>
+  readonly connection: Pick<DinksterConnection, 'fetchMountSettings' | 'fetchMountLocations' | 'onMountsChanged' | 'principalGeneration'>
   readonly machine: string
   readonly multipleMachines?: boolean
   readonly value: UploadDestinationChoice
@@ -28,19 +29,24 @@ export function UploadDestination(props: {
   const page = createPageLoad<{ settings: MountSettings; locations: MountLocations }>()
   const settings = () => page.value()?.settings
   const locations = () => page.value()?.locations
-  const read = async () => {
+  const principal = createMemo(() => useSignal(props.connection.principalGeneration))
+  const read = createMemo(() => {
     const connection = props.connection
-    try {
-      const [settings, locations] = await Promise.all([connection.fetchMountSettings(), connection.fetchMountLocations()])
-      return { settings, locations }
-    } catch (cause) {
-      throw pageLoadFailure(cause, message('request.storageLoadFailed'))
-    }
-  }
+    const key = JSON.stringify(['upload-destination', principal()()])
+    return retainedPageRead(connection, key, async () => {
+      try {
+        const [settings, locations] = await Promise.all([connection.fetchMountSettings(), connection.fetchMountLocations()])
+        return { settings, locations }
+      } catch (cause) {
+        throw pageLoadFailure(cause, message('request.storageLoadFailed'))
+      }
+    })
+  })
   createEffect(() => {
     const connection = props.connection
-    onCleanup(connection.onMountsChanged(() => { void page.load(read) }))
-    untrack(() => { void page.load(read, { retainValue: false }) })
+    const request = read()
+    onCleanup(connection.onMountsChanged(() => { invalidatePageReads(connection); void page.load(request) }))
+    untrack(() => { void page.load(request) })
   })
   const writable = () => locations()?.activeMounts?.filter((mount) => mount.mode === 'readwrite' && mount.state === 'ready' && !mount.saveError &&
     settings()?.mounts.some((configured) => configured.id === mount.id && configured.mode === 'readwrite' && !configured.saveError)) ?? []
@@ -55,7 +61,7 @@ export function UploadDestination(props: {
   createEffect(() => props.onAvailabilityChange?.(available()))
   onCleanup(() => props.onAvailabilityChange?.(false))
   return <div class="upload-destination-load" data-picker={props.picker ? '' : undefined}>
-  <ProductPageLoad page={page} read={read} loadingLabel={message('uploadDestination.loading')} arrival="fade" inert={props.disabled === true}>
+  <ProductPageLoad page={page} read={read()} loadingLabel={message('uploadDestination.loading')} arrival="fade" inert={props.disabled === true}>
   <Show when={props.picker} keyed fallback={<section class="runtime-settings-body upload-destination" data-testid="upload-destination">
     <ProductField controlId={`${id}-mount`} label={message('uploadDestination.folder')} layout="stack"
       description={props.multipleMachines ? message('uploadDestination.machine', { machine: props.machine }) : undefined}>

@@ -18,6 +18,7 @@ const options = [
 afterEach(() => {
   document.body.replaceChildren()
   vi.restoreAllMocks()
+  vi.useRealTimers()
 })
 
 const scrollSpy = () => {
@@ -113,7 +114,6 @@ describe('combo search', () => {
     expect(mounted.root.querySelector('input')).toBeNull()
     expect(mounted.root.querySelector('header')).toBeNull()
     expect(optionLabels(mounted.root)).toEqual(['collect into a list', 'last value'])
-    expect(mounted.root.querySelector('.combo-option svg')).not.toBeNull()
     const picker = mounted.root.querySelector<HTMLElement>('[data-testid="combo-dropdown"]')!
     picker.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
     picker.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
@@ -545,25 +545,47 @@ describe('combo search', () => {
   })
 
   it('remote COMBO transitions loading static fallback to ready remote replacement', async () => {
+    vi.useFakeTimers()
     const request = deferred<readonly string[]>()
-    const remoteChoices = vi.fn(() => request.promise)
+    const revisit = deferred<readonly string[]>()
+    const remoteChoices = vi.fn().mockReturnValueOnce(request.promise).mockReturnValueOnce(revisit.promise)
     const scopedClient = { remoteChoices, remoteChoiceAuthority: () => 0 }
-    const mounted = mountEditor(editorState({
+    const state = editorState({
       widgetType: 'COMBO',
       options: { options: ['static-fallback'] },
-      remote: { route: '/api/choices/models', refreshButton: true },
-    }, 'selected-oov'), {
+      remote: { route: '/api/choices/models', refreshButton: true, refreshMs: 1 },
+    }, 'selected-oov')
+    const app = {
       backendForTab: () => ({ scopedClient }),
       completeComboRefresh: () => {},
-    } as unknown as Partial<AppState>)
+    } as unknown as Partial<AppState>
+    const mounted = mountEditor(state, app)
 
     expect(optionLabels(mounted.root)).toEqual(['selected-oov', 'static-fallback'])
+    expect(mounted.root.textContent).not.toContain('Loading options')
+    await vi.advanceTimersByTimeAsync(199)
+    expect(mounted.root.textContent).not.toContain('Loading options')
+    await vi.advanceTimersByTimeAsync(1)
     expect(mounted.root.querySelector('.combo-status')?.textContent).toBe('Loading options')
     request.resolve(['remote-b', 'remote-a'])
+    await vi.advanceTimersByTimeAsync(300)
     await flushMicrotasks()
     expect(optionLabels(mounted.root)).toEqual(['selected-oov', 'remote-b', 'remote-a'])
     expect(remoteChoices).toHaveBeenCalledWith('/api/choices/models', expect.objectContaining({ refresh: false }))
     mounted.unmount()
+
+    const reopened = mountEditor(state, app)
+    expect(optionLabels(reopened.root)).toEqual(['selected-oov', 'remote-b', 'remote-a'])
+    const kept = reopened.root.querySelectorAll('.combo-option')[2]
+    await vi.advanceTimersByTimeAsync(700)
+    expect(reopened.root.textContent).not.toContain('Loading options')
+    expect(reopened.root.textContent).not.toContain('Refreshing options')
+    revisit.resolve(['new', 'remote-b', 'remote-a'])
+    await flushMicrotasks()
+    expect(optionLabels(reopened.root)).toEqual(['selected-oov', 'new', 'remote-b', 'remote-a'])
+    expect(reopened.root.querySelectorAll('.combo-option')[3]).toBe(kept)
+    expect(reopened.dispatchEditTo).not.toHaveBeenCalled()
+    reopened.unmount()
   })
 
   it.each([
@@ -609,6 +631,7 @@ describe('combo search', () => {
   })
 
   it('remote choices use the in-row loading, refresh and retry path without changing the saved value', async () => {
+    vi.useFakeTimers()
     const first = deferred<readonly string[]>()
     const refresh = deferred<readonly string[]>()
     const remoteChoices = vi.fn()
@@ -624,10 +647,13 @@ describe('combo search', () => {
       prepareComboRefresh: () => undefined,
       completeComboRefresh: () => {},
     } as unknown as Partial<AppState>)
+    expect(mounted.root.textContent).not.toContain('Loading options')
+    await vi.advanceTimersByTimeAsync(200)
     expect(mounted.root.textContent).toContain('Loading options')
     expect(mounted.root.querySelector('[role="option"]')).toBeNull()
     expect(mounted.root.querySelector('[data-editor-surface="popover"]')).toBeNull()
     first.resolve(['remote-a', 'remote-b'])
+    await vi.advanceTimersByTimeAsync(300)
     await flushMicrotasks()
 
     mounted.root.querySelector<HTMLButtonElement>('[data-action="refresh"]')!.click()

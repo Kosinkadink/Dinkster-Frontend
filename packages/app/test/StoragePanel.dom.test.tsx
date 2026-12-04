@@ -12,6 +12,76 @@ import chinese from '../src/locales/zh.json'
 const disposers: (() => void)[] = []
 afterEach(() => { for (const dispose of disposers.splice(0)) dispose(); document.body.replaceChildren(); vi.restoreAllMocks() })
 
+it('guards permanent folder cleanup by use, access and typed name, and keeps partial failures listed', async () => {
+  let folders = ['user-folder', 'private', 'shared', 'read-only'].map((id) => ({
+    id, path: `/storage/${id}`, name: id, writable: id !== 'read-only', createdByProject: id === 'private' ? 'project-uuid' : null,
+    usedBy: id === 'shared' ? [{ id: 'harbour', name: 'Harbour at dawn' }] : [], files: 14, bytes: 96, available: true,
+  }))
+  let partial = true
+  let revision = 7
+  const connection = new DinksterConnection({ id: asConnectionId('storage-cleanup'), baseUrl: 'http://storage.test', clientId: 'browser',
+    fetchFn: async (url, init) => {
+      const path = new URL(url).pathname
+      const mounts = folders.map((folder) => ({ id: folder.id, path: folder.path, mode: folder.writable ? 'readwrite' : 'read', state: 'ready' }))
+      if (path === '/api/mounts') return Response.json({ mounts: [], mountChangesAllowed: true })
+      if (path === '/api/mounts/locations') return Response.json({ mounts })
+      if (path === '/api/models/settings') return Response.json({ settings: { version: 1, locations: [], downloadLocation: null },
+        locations: [], changesAllowed: true, project: 'default', revision: 'models', restartRequired: false, pendingRemovals: [] })
+      if (path.endsWith('/removal')) {
+        const id = path.split('/').at(-2)
+        const folder = folders.find((row) => row.id === id)
+        if (init?.method !== 'DELETE') return Response.json({ folders, revision })
+        const body = JSON.parse(String(init.body))
+        if (!folder || folder.usedBy.length || !folder.writable || body.revision !== revision ||
+          !folder.createdByProject && body.confirmation !== folder.name) return Response.json({ error: 'Not approved' }, { status: 409 })
+        if (partial) return Response.json({ removed: false, remainingFiles: 3 })
+        folders = folders.filter((row) => row !== folder)
+        revision++
+        return Response.json({ removed: true, remainingFiles: 0 })
+      }
+      throw new Error(`Unexpected request: ${path}`)
+    } })
+  const root = document.createElement('div'); document.body.append(root)
+  disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
+  await vi.waitFor(() => expect(root.querySelector('details')).not.toBeNull())
+  root.querySelector('details')!.open = true
+  const menu = (id: string) => root.querySelector<HTMLButtonElement>(`[data-mount-id="${id}"] [aria-haspopup="menu"]`)!.click()
+  const item = () => [...root.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((row) => row.textContent?.startsWith('Delete folder and files'))!
+  const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('dialog button')].find((row) => row.textContent === label)!
+  for (const [id, reason] of [['shared', 'Used by "Harbour at dawn"'], ['read-only', 'Dinkster can only read this folder']]) {
+    menu(id!)
+    expect(item().disabled).toBe(true)
+    expect(item().textContent).toContain(reason)
+    item().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  }
+  expect(root.querySelector('[data-mount-id="user-folder"]')?.textContent).toContain('Not used by any project')
+  menu('user-folder'); item().click()
+  await vi.waitFor(() => expect(document.querySelector('dialog')?.textContent).toContain('Dinkster did not make this folder.'))
+  const input = document.querySelector<HTMLInputElement>('dialog input')!
+  expect(button('Delete folder and files').disabled).toBe(true)
+  input.value = 'user-folder-wrong'; input.dispatchEvent(new Event('input', { bubbles: true }))
+  expect(button('Delete folder and files').disabled).toBe(true)
+  input.value = 'user-folder'; input.dispatchEvent(new Event('input', { bubbles: true }))
+  expect(button('Delete folder and files').disabled).toBe(false)
+  button('Cancel').click()
+  menu('user-folder'); item().click()
+  await vi.waitFor(() => expect(document.querySelector('dialog input')).not.toBeNull())
+  expect(document.querySelector<HTMLInputElement>('dialog input')!.value).toBe('')
+  button('Cancel').click()
+  menu('private'); item().click()
+  await vi.waitFor(() => expect(button('Delete folder and files').disabled).toBe(false))
+  expect(document.querySelector('dialog input')).toBeNull()
+  button('Delete folder and files').click()
+  await vi.waitFor(() => expect(document.body.textContent).toContain('3 files could not be removed. "private" stays listed'))
+  expect(root.querySelector('[data-mount-id="private"]')).not.toBeNull()
+  partial = false
+  menu('private'); item().click()
+  await vi.waitFor(() => expect(button('Delete folder and files').disabled).toBe(false))
+  button('Delete folder and files').click()
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Deleted "private".'))
+  expect(root.querySelector('[data-mount-id="private"]')).toBeNull()
+})
+
 it('shows free room only beside the folder downloads land in and never invents unavailable room', async () => {
   const locations = ['models', 'archive'].map((id) => ({ id, path: `/${id}`, mode: 'readwrite' as const, visibility: 'default-on' as const }))
   let destination = 'models'

@@ -1,5 +1,5 @@
 import type { GraphDef, WorkflowDocument } from '../format/document.js'
-import { asNodeId, isPortEndpoint, type LinkEndpoint, type LinkId, type NodeId, type PortRef } from '../ids.js'
+import { asNodeId, isPortEndpoint, type LinkEndpoint, type LinkId, type NodeId, type OccurrenceRef, type PortRef } from '../ids.js'
 import { subgraphDefIdOf } from '../invariants.js'
 import { buildRerouteIndex, traceEndpointAll } from '../reroute.js'
 import type { SchemaResolver } from '../schema/derive-boundary.js'
@@ -7,7 +7,7 @@ import { buildGraphConnectivity } from '../schema/elaborate.js'
 import type { TypeExpr } from '../schema/model.js'
 import { solveGraphTypes, type SolveOptions, type SolveResult } from '../schema/solve.js'
 import { documentNodeResolver } from './compile.js'
-import { effectiveOccurrenceTopology, type EffectiveLink, type EffectiveLinkIdentity, type EffectiveOccurrenceTopology } from './effective-topology.js'
+import { effectiveOccurrenceTopology, resolveOwner, type EffectiveLink, type EffectiveLinkIdentity, type EffectiveOccurrenceTopology } from './effective-topology.js'
 import { occurrenceDynamicView } from './occurrence-view.js'
 
 type ProjectedTypeConstraint = NonNullable<SolveOptions['projectedInputs']>[number] & { readonly variableSource: symbol }
@@ -86,6 +86,18 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
       })
     })
   }
+  const boundaryTypesOf = (owner: OccurrenceRef | undefined, effective: EffectiveOccurrenceTopology | undefined): NonNullable<SolveOptions['boundaryTypes']> => {
+    const at = owner === undefined ? undefined : resolveOwner(document, owner)
+    // A region can change cardinality at a wall. Its item deliveries are
+    // projected separately; its outer types are not body port constraints.
+    if (at === undefined || at.node.region !== undefined || effective === undefined) return []
+    return effective.projectedParentLinks.flatMap(({ from, to }) => {
+      if (from.graphId !== at.bodyGraph.id || !isPortEndpoint(from.endpoint) || !isPortEndpoint(to.endpoint) || to.instancePath.length >= at.bodyPath.length) return []
+      const consumer = solveProjectionGraph(to.graphId, to.instancePath)
+      const type = consumer?.result.portTypeOf(to.endpoint.node, 'input', to.endpoint.port)
+      return type === undefined ? [] : [{ ...from.endpoint, side: 'output' as const, type }]
+    })
+  }
   const solveProjectionGraph = (sourceGraphId: string, instancePath: readonly NodeId[]): ProjectionSolve | undefined => {
     const key = JSON.stringify([sourceGraphId, instancePath])
     const cached = cache.get(key)
@@ -147,6 +159,7 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
       resolveNode: (node) => resolveDocumentNode(sourceGraphId, node),
       connectivityOf,
       projectedInputs,
+      boundaryTypes: boundaryTypesOf(owner, effective),
     })
     const variableSources = new Map(Object.keys(solveGraph.nodes).map((nodeId) => [asNodeId(nodeId), Symbol(nodeId)]))
     const solved = {
@@ -158,13 +171,13 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
     cache.set(key, solved)
     return solved
   }
-  return { constraintsOf, types, solve: solveProjectionGraph }
+  return { constraintsOf, boundaryTypesOf, types, solve: solveProjectionGraph }
 }
 
 /** Resolve parent producers outward for occurrence-local solving and boundary display. */
-export function projectedParentTypes(document: WorkflowDocument, resolve: SchemaResolver, topology: EffectiveOccurrenceTopology, graphId: string) {
+export function projectedParentTypes(document: WorkflowDocument, resolve: SchemaResolver, topology: EffectiveOccurrenceTopology, graphId: string, owner?: OccurrenceRef) {
   const solver = occurrenceTypeSolver(document, resolve)
-  return { constraints: solver.constraintsOf(topology, graphId), types: solver.types }
+  return { constraints: solver.constraintsOf(topology, graphId), types: solver.types, boundaryTypes: solver.boundaryTypesOf(owner, topology) }
 }
 
 /** Solve one occurrence without sharing its incoming constraints with sibling instances. */

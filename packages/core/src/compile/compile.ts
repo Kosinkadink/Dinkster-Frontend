@@ -3016,6 +3016,8 @@ function compileImpl(
       }
       // A visible-hidden row is revealed; a declaration-hidden field belongs to the node.
       if (missingInputValue(input, value)) {
+        // A cleared file is missing, not a literal for native type validation.
+        delete fn.inputs[spec.id]
         // Server-side validation is authoritative; surface early as a warning.
         const hidden = input.hiddenByDeclaration === true
         const label = spec.displayName ?? spec.id

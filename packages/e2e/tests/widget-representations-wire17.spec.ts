@@ -228,11 +228,11 @@ test('multiline preview expands with node height while representation, editor, a
         command: 'view.setNodeSize',
         params: { graphId: tab.store.doc.root, nodeId: 'clip', size: { width, height } },
       })
-      const calls: Array<{ text: string; y: number }> = []
+      const calls: Array<{ text: string; x: number; y: number }> = []
       const restore = [CanvasRenderingContext2D.prototype, OffscreenCanvasRenderingContext2D.prototype].map((prototype) => {
         const original = prototype.fillText
         prototype.fillText = function (text, x, y, maxWidth) {
-          calls.push({ text, y })
+          calls.push({ text, x, y })
           if (maxWidth === undefined) return original.call(this, text, x, y)
           return original.call(this, text, x, y, maxWidth)
         }
@@ -292,7 +292,9 @@ test('multiline preview expands with node height while representation, editor, a
   expect(fourthLineY - secondLineY).toBe(40)
   const wider = await paintAt(natural.width + 240, natural.height + 96, 'multiline-wider')
   expect(wider.rowHeight).toBe(taller.rowHeight)
-  expect(wider.calls.filter((call) => call.text === 'sixth line')).toHaveLength(1)
+  // Intersecting raster tiles repaint the same world-space text placement.
+  expect(new Set(wider.calls.filter((call) => call.text === 'sixth line')
+    .map((call) => `${call.x}/${call.y}`)).size).toBe(1)
 
   const point = await textRow(page)
   await page.mouse.click(point.x, point.y, { button: 'right' })

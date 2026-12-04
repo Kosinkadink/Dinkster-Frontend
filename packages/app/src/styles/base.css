@@ -22,6 +22,7 @@ html,
 body,
 #root {
   --image-tool-rail-width: 150px;
+  --app-statusbar-height: 22px;
   margin: 0;
   height: 100%;
   /* Every load starts on the frame colour (index.html sets it before any
@@ -46,6 +47,13 @@ body,
 
 /* The one app: the editor under the projects page, and the frame colour over both. */
 .app-shell { position: relative; height: 100%; }
+
+.app-shell > .dinkster-toast,
+.projects-page-content > .dinkster-toast {
+  left: calc(var(--dinkster-icon-bar-width) + var(--dinkster-space-12));
+  bottom: calc(var(--app-statusbar-height) + var(--dinkster-space-12));
+  max-width: calc(100vw - var(--dinkster-icon-bar-width) - var(--dinkster-space-24));
+}
 
 .app-shell-layer { position: absolute; inset: 0; }
 

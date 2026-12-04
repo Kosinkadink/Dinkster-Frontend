@@ -27,7 +27,9 @@ export function widgetEditorTarget(
   const target = ed.target
   if (target.kind !== 'input') return undefined
   const node = nodes.find((item) => item.id === target.nodeId)
-  const row = node?.layout.rows.find((item) => item.kind === 'widget' && item.valueKey === target.valueKey)
+  const row = node?.layout.rows.find((item) => item.kind === 'widget' &&
+    JSON.stringify(item.parts ?? null) === JSON.stringify(target.parts ?? null) &&
+    (item.valueKey === target.valueKey || (item.editor === true && item.viewId === ed.viewId)))
   if (node === undefined || row?.kind !== 'widget' || row.readOnly || row.disabled) return undefined
   const sameContract = JSON.stringify(row.spec) === JSON.stringify(ed.anchorSpec ?? ed.spec) &&
     JSON.stringify(fileRowLiteralType(row)) === JSON.stringify(ed.declaredType) &&
@@ -42,7 +44,8 @@ export function widgetEditorTarget(
  * Whether an open editor's input row still exists with the same write
  * contract in a rebuilt scene. Rows match on valueKey (the persisted key
  * editors read and write), not inputId: dynamic rows elaborate the two
- * differently. Multiline STRING input drafts survive document changes and
+ * differently. An editor row matches its view and named parts instead of
+ * the input it writes. Multiline STRING input drafts survive document changes and
  * reconcile at commit. A field open in its row survives document changes,
  * such as a finishing run advancing a seed, while its row stays where the
  * field is drawn. ASSET staging can also survive document changes, but its

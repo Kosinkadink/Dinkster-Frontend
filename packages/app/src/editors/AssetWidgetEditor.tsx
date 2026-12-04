@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, untrack, type Component } from 'solid-js'
 import { assetMultiSelect, formatByteSize, type CollectionEntry, type CollectionSource, type Json, type JsonObject, type ReadonlySignal } from '@dinkster/core'
-import { ProductLoading, ProductModelList, ProductPanelMessage, ProductProgress, ProductButton as SharedButton, type PageLoadError, type ProductModel, ProductScrollbar } from '@dinkster/ui'
-import type { AssetGuessCandidate, AssetUploadDestination, ModelDownloadJob, MountDescriptor } from '@dinkster/client'
+import { ProductLoading, ProductModelList, ProductPanelMessage, ProductProgress, ProductButton as SharedButton, type ProductModel, ProductScrollbar } from '@dinkster/ui'
+import type { AssetGuessCandidate, AssetUploadDestination, ModelDownloadJob } from '@dinkster/client'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { FileImportError } from '../desktop-bridge.js'
 import Check from 'lucide-solid/icons/check'
@@ -17,7 +17,8 @@ import X from 'lucide-solid/icons/x'
 import { assetCollectionSource, assetEntryOf, assetEntryPickable, assetItemOf } from '../asset-browser/collection-adapter.js'
 import { assetSourcesStatus, assetUploadPolicy, committableAssetRef, mediaKindForAccept, VIEW_PREFERENCE_KEY } from '../asset-browser/helpers.js'
 import { importAssetFile } from '../asset-browser/import-file.js'
-import { mountAssetSource, mountAssetSources } from '../asset-browser/mountAssetSource.js'
+import { mountAssetSource } from '../asset-browser/mountAssetSource.js'
+import { createAssetSourceDiscovery } from '../asset-browser/asset-source-discovery.js'
 import type { LogicalModel, LogicalModelVariant } from '../asset-browser/logical-model.js'
 import type { LogicalModelPickDetail } from '../asset-browser/logical-model-collection-source.js'
 import { assetAgeLabel } from '../asset-browser/presentation.js'
@@ -32,7 +33,7 @@ import { AudioTransport } from '../AudioTransport.js'
 import { ProductActionFooter, ProductNotice } from '../ProductForm.js'
 import { ProductButton, ProductFileInput } from '../ProductControls.js'
 import { ProductEmptyState } from '../ProductSurfaces.js'
-import type { AssetBrowserItem, AssetSourceAdapter } from '../asset-browser/types.js'
+import type { AssetBrowserItem } from '../asset-browser/types.js'
 import { CollectionPanel, type CollectionPanelState } from '../CollectionPanel.js'
 import type { CollectionViewMode } from '../collections.js'
 import { Icon } from '../Icon.js'
@@ -199,15 +200,10 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   // too, or a stalled POST would outlive its editor indefinitely (the live
   // guard only suppresses the commit, not the network operation).
   onCleanup(() => assetUploadAbort?.abort())
-  // undefined = discovery not settled; [] = settled with nothing browsable.
-  const [assetSources, setAssetSources] = createSolidSignal<readonly AssetSourceAdapter[] | undefined>(undefined)
-  const [mounts, setMounts] = createSolidSignal<readonly MountDescriptor[]>([])
   const [recursive, setRecursive] = createSolidSignal(true)
   const [sort, setSort] = createSolidSignal<AssetSort>('newest')
   const [browse, setBrowse] = createSolidSignal<BrowseControls>()
   const [assetSourcesError, setAssetSourcesError] = createSolidSignal<string | undefined>(undefined)
-  const [mountDiscoveryError, setMountDiscoveryError] = createSolidSignal<PageLoadError>()
-  const [mountDiscoveryLoading, setMountDiscoveryLoading] = createSolidSignal(false)
   const [modelQuery, setModelQuery] = createSolidSignal('')
   const [modelSort, setModelSort] = createSolidSignal<AssetSort>('name')
   const modelResultsId = createUniqueId()
@@ -239,10 +235,11 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   // stays single-select: a pick stages one descriptor and the footer Apply
   // commits it. asset<list<T>> stays single-select (decoder multi-ness).
   const assetMulti = assetPickerMulti(ed)
-  const sourceUpload = ed.spec?.widgetType === 'ASSET' && ed.spec.allowUpload === true &&
+  const assetSpec = ed.spec?.widgetType === 'ASSET' ? ed.spec : undefined
+  const sourceUpload = assetSpec?.allowUpload === true &&
     ed.sourceFilename !== undefined
   const uploadKind = ed.sourceFilename?.kind ?? assetBrowseKind()
-  const classifiedMediaKind = ed.spec?.widgetType === 'ASSET' &&
+  const classifiedMediaKind = assetSpec !== undefined &&
     (uploadKind === 'media/image' || uploadKind === 'media/audio' || uploadKind === 'media/video')
     ? uploadKind
     : undefined
@@ -394,38 +391,21 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     ...(props.downloadJobs === undefined ? {} : { downloadJobs: props.downloadJobs }),
   }) : undefined
 
-  let sourceRequest = 0
-  const loadAssetSources = async (): Promise<void> => {
-    if (mountDiscoveryLoading() || usesLogicalModelSource()) return
-    const request = ++sourceRequest
-    const backend = props.backend()
-    if (backend.protocol !== 'dinkster') return
-    setMountDiscoveryLoading(true)
-    try {
-      const discovered = await backend.connection.listMounts()
-      const sources = await mountAssetSources(backend.connection, assetBrowseKind(), discovered)
-      if (!live || request !== sourceRequest || props.backend() !== backend || !props.current()) return
-      setMounts(discovered)
-      setAssetSources(sources)
-      setMountDiscoveryError(undefined)
-    } catch (reason) {
-      if (live && request === sourceRequest && props.backend() === backend && props.current()) {
-        setAssetSources([])
-        setMountDiscoveryError(pageLoadFailure(reason, message('assets.picker.loadFailed')))
-      }
-    } finally {
-      if (live && request === sourceRequest) setMountDiscoveryLoading(false)
-    }
-  }
+  const discovery = createAssetSourceDiscovery(() => props.backend().connection, assetBrowseKind,
+    () => connected() && assetSpec !== undefined && props.backend().protocol === 'dinkster' && !usesLogicalModelSource())
+  const assetSources = discovery.sources
+  const mounts = discovery.mounts
+  const mountDiscoveryLoading = discovery.page.pending
+  const mountDiscoveryError = createMemo(() => {
+    const failure = discovery.page.error()
+    return failure === undefined ? undefined : pageLoadFailure(failure, message('assets.picker.loadFailed'))
+  })
+  const loadAssetSources = () => discovery.load()
 
   createEffect(() => {
     const online = connected()
     untrack(() => {
-      sourceRequest++
       clearAssetPreview()
-      setAssetSources(undefined)
-      setMountDiscoveryError(undefined)
-      setMountDiscoveryLoading(false)
       if (!online || ed.spec?.widgetType !== 'ASSET') return
       const backend = props.backend()
       if (backend.protocol !== 'dinkster') {
@@ -434,7 +414,6 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       }
       const asset = assetSelection()[0]
       if (asset !== undefined && assetSelection().length === 1 && asset.digest !== ed.missingAssetDigest) void publishAssetRefPreview(asset)
-      void loadAssetSources()
     })
   })
 
@@ -831,7 +810,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     <Show when={assetSourcesError()}>{(text) => <ProductPanelMessage tone="error" message={text()} />}</Show>
     <Show when={mountDiscoveryError()}>{(failure) => <ProductPanelMessage tone="error" message={failure().message}
       action={failure().retryable ? <SharedButton density="panel" icon={RotateCcw} disabled={mountDiscoveryLoading()} onClick={() => void loadAssetSources()}>{message('common.tryAgain')}</SharedButton> : undefined} />}</Show>
-    <Show when={assetSourcesStatus(assetSources(), assetSourcesError()) === 'loading'}>
+    <Show when={discovery.page.loading()}>
       <ProductLoading label={message('assets.state.loading.title')} />
     </Show>
     <Show when={!mountDiscoveryError() && assetSourcesStatus(assetSources(), assetSourcesError()) === 'empty'}>
@@ -900,7 +879,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     <Show when={models?.loadFailed() ?? models?.partialError()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
       action={failure.retryable ? <SharedButton density="panel" icon={RotateCcw} onClick={() => { void models?.load() }}>{message('common.tryAgain')}</SharedButton> : undefined} />}</Show>
     <div class="collection-content asset-model-rows" id={modelResultsId}>
-      <Show when={!(models?.loading() ?? true)} fallback={<ProductLoading label={message('library.models.loading')} />}>
+      <Show when={!(models?.loading() ?? true)} fallback={<Show when={models?.page.loading()}><ProductLoading label={message('library.models.loading')} /></Show>}>
         <Show when={modelRows().length > 0} fallback={<Show when={!models?.loadFailed() && !models?.partialError() && !models?.reading()}>
           <ProductEmptyState title={message(modelQuery().trim() ? 'library.models.noMatch' : 'library.models.empty')} />
         </Show>}>

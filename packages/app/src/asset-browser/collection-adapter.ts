@@ -54,7 +54,7 @@ export function assetEntryOf(item: AssetBrowserItem, assetUrl?: (digest: string)
     // entries have no direct pixels, so they get a lazy poster render
     // instead of a URL.
     ...(assetUrl !== undefined && item.digest !== undefined && isBrowserPreviewable(item)
-      ? { thumbRender: async (signal?: AbortSignal) => {
+      ? { thumbKey: JSON.stringify([project, assetUrl(item.digest), item.mediaType]), thumbRender: async (signal?: AbortSignal) => {
           const response = await fetch(assetUrl(item.digest!), { cache: 'no-store', ...(signal === undefined ? {} : { signal }) })
           if (!response.ok) throw new Error(`Asset preview request failed (${response.status})`)
           const blob = new Blob([await response.blob()], { type: item.mediaType! })
@@ -65,6 +65,7 @@ export function assetEntryOf(item: AssetBrowserItem, assetUrl?: (digest: string)
         } }
       : assetUrl !== undefined && item.digest !== undefined && (item.availability === undefined || item.availability === 'available') && isModel3dMime(item.mediaType)
         ? {
+            thumbKey: JSON.stringify([project, assetUrl(item.digest), item.mediaType]),
             thumbRender: async (signal?: AbortSignal) => {
               signal?.throwIfAborted()
               const viewer = await import('../model3d-viewer.js')
@@ -127,6 +128,11 @@ export function assetCollectionSource(
   return {
     id: adapter.id,
     label: adapter.label,
+    ...(adapter.readIdentity === undefined ? {} : { readIdentity: () => {
+      const identity = adapter.readIdentity!()
+      return { owner: identity.owner, key: JSON.stringify([identity.key, opts.fixedKind]) }
+    } }),
+    ...(adapter.readRevision === undefined ? {} : { readRevision: adapter.readRevision }),
     ...(adapter.capabilities.folders ? { folders: true } : {}),
     ...(adapter.capabilities.kindFilter && opts.fixedKind === undefined
       ? {

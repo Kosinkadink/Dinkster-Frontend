@@ -1915,7 +1915,7 @@ function decodeGrows(value: unknown, where: string): GroupGrowsSpec {
  * found among `scope`, the rows the Use may name.
  */
 function decodeUse(nodeType: string, entry: Record<string, unknown>, where: string, diags: Diagnostic[], scope: readonly OptionRow[]): UseSpec {
-  rejectUnknownFields(entry, ['kind', 'id', 'label', 'tooltip', 'widget', 'default', 'required', 'only', 'inside'], where)
+  rejectUnknownFields(entry, ['kind', 'id', 'label', 'tooltip', 'widget', 'default', 'required', 'onEdit', 'only', 'inside'], where)
   const id = wireRowId(entry['id'], `${where}.id`)
   wireJson(entry['default'], `${where}.default`)
   const target = scope.find((row) => row.kind !== 'row' && row.kind !== 'use' && row.id === id)
@@ -1934,6 +1934,7 @@ function decodeUse(nodeType: string, entry: Record<string, unknown>, where: stri
     ...(widget !== undefined ? { widget } : {}),
     ...(entry['default'] !== undefined ? { default: entry['default'] } : {}),
     ...(entry['required'] !== undefined ? { required: wireBoolean(entry['required'], `${where}.required`, false) } : {}),
+    ...(entry['onEdit'] !== undefined ? { onEdit: wireOnEdit(entry['onEdit'], `${where}.onEdit`) } : {}),
     ...(entry['only'] !== undefined
       ? { only: wireList(entry['only'], `${where}.only`).map((key, index) => wireString(key, `${where}.only[${index}]`)) }
       : {}),

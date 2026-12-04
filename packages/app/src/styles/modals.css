@@ -19,6 +19,9 @@
 .modal-surface[data-modal='settings'] .dinkster-search-body { flex: 1; min-height: 0; }
 .modal-surface[data-modal='settings'] .dinkster-search-list { overflow: auto; }
 .modal-content { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.modal-surface[data-modal='projects'] { height: min(440px, calc(100vh - var(--dinkster-space-32))); max-height: calc(100vh - var(--dinkster-space-32)); }
+.modal-surface[data-modal='projects'] .projects-dialog { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.projects-dialog-results { flex: 1; min-height: 0; overflow: auto; }
 .modal-surface[data-modal='project-import'] { width: min(560px, calc(100vw - var(--dinkster-space-32))); min-width: 0; }
 .project-import { display: flex; flex-direction: column; min-height: 0; gap: var(--dinkster-space-16); padding: var(--dinkster-space-16); }
 .project-import-controls { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--dinkster-space-8); }

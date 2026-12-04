@@ -20,10 +20,8 @@ import Info from 'lucide-solid/icons/info'
 import Plus from 'lucide-solid/icons/plus'
 import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import { ProductButton, ProductIcon, ProductTextInput } from './controls.js'
-import { ProductDisclosure } from './account.js'
 import { ProductProgress } from './messages.js'
 import { ProductScrollbar } from './scroll.js'
-import Undo2 from 'lucide-solid/icons/undo-2'
 
 /** One project in the projects page's list. */
 export interface ProductProjectEntry {
@@ -149,16 +147,6 @@ export function ProductProjectList(props: {
   loadingLabel: string
   /** A separate action cell keeps controls out of selection options. */
   action?: ((project: ProductProjectEntry) => JSX.Element) | undefined
-  /**
-   * Deleted projects, under a closed disclosure after the last project. Their
-   * rows cannot be selected; only Restore acts. Absent when there are none.
-   */
-  deleted?: {
-    title: string
-    restoreLabel: string
-    rows: readonly { id: string; name: string; detail: string }[]
-    onRestore: (id: string) => void
-  }
 }) {
   const heading = createUniqueId()
   return (
@@ -176,7 +164,6 @@ export function ProductProjectList(props: {
         onSelect={props.onSelect}
         loadingLabel={props.loadingLabel}
         action={props.action}
-        deleted={props.deleted}
       />
     </>
   )
@@ -211,14 +198,6 @@ export function ProductProjectRows(props: {
   loadingLabel: string
   /** Present for the grid's lifetime, even when no row currently has an action. */
   action?: ((project: ProductProjectEntry) => JSX.Element) | undefined
-  deleted?:
-    | {
-        title: string
-        restoreLabel: string
-        rows: readonly { id: string; name: string; detail: string }[]
-        onRestore: (id: string) => void
-      }
-    | undefined
 }) {
   let list!: HTMLUListElement
   const entries = createMemo(
@@ -425,41 +404,6 @@ export function ProductProjectRows(props: {
               }}
             </For>
           </ul>
-        )}
-      </Show>
-      <Show when={props.deleted?.rows.length ? props.deleted : undefined}>
-        {(deleted) => (
-          <ProductDisclosure title={deleted().title}>
-            <ul
-              class="dinkster-projects-rows"
-              data-testid="deleted-projects"
-              aria-label={deleted().title}
-            >
-              <For each={deleted().rows}>
-                {(row) => {
-                  const name = createUniqueId()
-                  return (
-                    <li class="dinkster-project-row" data-state="deleted">
-                      <span id={name} class="dinkster-project-row-name">
-                        {row.name}
-                      </span>
-                      <span class="dinkster-project-row-detail">
-                        {row.detail}
-                      </span>
-                      <ProductButton
-                        density="panel"
-                        icon={Undo2}
-                        aria-describedby={name}
-                        onClick={() => deleted().onRestore(row.id)}
-                      >
-                        {deleted().restoreLabel}
-                      </ProductButton>
-                    </li>
-                  )
-                }}
-              </For>
-            </ul>
-          </ProductDisclosure>
         )}
       </Show>
     </div>
