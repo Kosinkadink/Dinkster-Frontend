@@ -3838,7 +3838,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (invocation.command === 'node.drop' && sceneBuildInput !== undefined) {
           const reg = props.app.registryForTab(tab)
           const params = invocation.params as { positions: Record<string, { x: number; y: number }>; point: { x: number; y: number };
-            reroutes?: Record<string, { x: number; y: number }>; groups?: Record<string, { x: number; y: number }> }
+            reroutes?: Record<string, { x: number; y: number }>; groups?: Record<string, { x: number; y: number }>;
+            boundary?: Partial<Record<'inputs' | 'outputs', { x: number; y: number }>>; netViews?: JsonObject[] }
           const planned = planNodeDrop(renderer.getScene(), before, params.positions, params.point, (candidate) => {
             const tx = createTransactionBuilder(before, tab.store.allocationActor)
             const diagnostics = executeCommand(coreCommandRegistry().get(candidate.command)!, before, candidate.params, tx, {

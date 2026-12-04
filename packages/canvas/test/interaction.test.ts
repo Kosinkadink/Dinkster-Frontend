@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  asNodeId, asPortId, compile, coreCommandRegistry, deriveBoundarySchema, documentResolver, DocumentStore, loadDocument, occurrenceDynamicView,
+  asNodeId, asPortId, compile, coreCommandRegistry, createTransactionBuilder, deriveBoundarySchema, documentResolver, DocumentStore, executeCommand, loadDocument, occurrenceDynamicView,
   parseDinksterSchema, planOccurrenceLinkCommand, type DinksterWireSchema,
   type CommandInvocation, type Json, type JsonObject, type NodeSchema, type TypeExpr, type WorkflowDocument,
   boundaryOf,
@@ -23,6 +23,7 @@ import { canvasPaintTokens, defaultTokens } from '../src/tokens.js'
 import type { ToolboxLayout } from '../src/toolbox.js'
 import { boundarySample, resolveBoundarySample } from '../../core/test/fixtures/boundary-sample.js'
 import { historicalSchemas } from './historical-schemas.js'
+import { planNodeDrop } from '../src/node-drop.js'
 
 function interactionHarness(
   scene: Scene,
@@ -3942,6 +3943,63 @@ describe('modifier parity across link endpoint kinds', () => {
 })
 
 describe('heterogeneous selection movement', () => {
+  it.each(['none', 'stationary', 'moving'])('moves node ownership with a selected boundary panel and wire tag (%s)', (tagOwner) => {
+    const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: true,
+      body: [{ kind: 'input', id: 'in', type: { kind: 'concrete', name: 'INT' }, optional: true },
+        { kind: 'output', id: 'out', type: { kind: 'concrete', name: 'INT' } }] }
+    const resolve = () => schema
+    const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'mixed-owner-drop', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 10, nodes: {
+        moving: { id: 'moving', type: 'Pass', values: {} }, box: { id: 'box', type: '#body', values: {} },
+        source: { id: 'source', type: 'Pass', values: {} }, sink: { id: 'sink', type: 'Pass', values: {} },
+      }, links: {}, nets: { wire: { id: 'wire', name: 'Number', source: { node: tagOwner === 'moving' ? 'moving' : 'source', port: 'out' }, sinks: [{ node: 'sink', port: 'in' }] } },
+      reroutes: {}, boundary: { body: [
+        { kind: 'input', id: 'amount', binds: { kind: 'port', node: 'moving', port: 'in' } },
+      ] } },
+      body: { id: 'body', name: 'Body', nextOrdinal: 0, nodes: {}, links: {}, nets: {}, reroutes: {}, boundary: { body: [] } },
+    }, view: { graphs: { root: { nodes: {
+      moving: { position: { x: 250, y: 100 } }, box: { position: { x: 600, y: 100 }, frame: { open: true, width: 500, height: 400 } },
+      source: { position: { x: 0, y: 600 } }, sink: { position: { x: 300, y: 600 } },
+    } } } } }).document!
+    const registry = coreCommandRegistry(), store = new DocumentStore(document, registry)
+    const sceneOf = (document: WorkflowDocument) => buildScene({ document, graphId: 'root', resolve: documentResolver(document, resolve),
+      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    const before = store.doc, scene = sceneOf(before)
+    const panel = scene.boundaryNodes.find((node) => node.side === 'inputs')!
+    const tag = scene.netStubs.find((stub) => stub.role === (tagOwner === 'moving' ? 'source' : 'sink'))!
+    const harness = interactionHarness(scene, { dispatch: (invocation) => {
+      if (invocation.command !== 'node.drop') return store.dispatch(commandForScene(scene, invocation, before))
+      const params = invocation.params as { positions: Record<string, { x: number; y: number }>; point: { x: number; y: number };
+        boundary?: Partial<Record<'inputs' | 'outputs', { x: number; y: number }>>; netViews?: JsonObject[] }
+      const planned = planNodeDrop(scene, before, params.positions, params.point, (candidate) => {
+        const tx = createTransactionBuilder(before)
+        const diagnostics = executeCommand(registry.get(candidate.command)!, before, candidate.params, tx, { kind: 'initial' })
+        expect(diagnostics.filter((item) => item.severity === 'error')).toEqual([])
+        return { document: tx.current, scene: sceneOf(tx.current) }
+      }, undefined, params, resolve)
+      expect(planned).toBeDefined()
+      return store.dispatch(planned!.invocation)
+    } })
+    harness.controller.setSelection(['moving', '@boundary:inputs', ...(tagOwner === 'moving' ? ['sink'] : [])], [], [], [], tagOwner === 'none' ? [] : [tag.id])
+    harness.fire('pointerdown', 280, 110)
+    harness.fire('pointermove', 730, 210)
+    harness.fire('pointerup', 730, 210)
+    expect(store.doc.graphs.root!.nodes.moving).toBeUndefined()
+    expect(Object.values(store.doc.graphs.body!.nodes).map((node) => node.type)).toEqual(tagOwner === 'moving' ? ['Pass', 'Pass'] : ['Pass'])
+    expect(sceneOf(store.doc).boundaryNodes.find((node) => node.side === 'inputs')).toMatchObject({ x: panel.x + 450, y: panel.y + 100 })
+    const movedOwner = sceneOf(store.doc).nodes.find((node) => node.source?.graphId === 'body')!
+    expect(sceneOf(store.doc).netStubs.find((stub) => stub.name === tag.name && stub.role === tag.role)).toMatchObject({
+      x: tagOwner === 'moving' ? movedOwner.x + tag.x - 250 : tag.x + (tagOwner === 'stationary' ? 450 : 0),
+      y: tagOwner === 'moving' ? movedOwner.y + tag.y - 100 : tag.y + (tagOwner === 'stationary' ? 100 : 0),
+    })
+    expect(store.doc.graphs.root!.nets).toEqual(tagOwner === 'moving' ? {} : before.graphs.root!.nets)
+    expect(store.undo()).toBe(true)
+    expect(store.doc.graphs.root!.nodes).toEqual(before.graphs.root!.nodes)
+    expect(store.doc.graphs.root!.boundary).toEqual(before.graphs.root!.boundary)
+    expect(store.doc.view.graphs.root).toEqual(before.view.graphs.root)
+    expect(store.doc.ext).toEqual(before.ext)
+  })
+
   it('moves selected nodes and reroutes in one selection.move command', () => {
     const harness = interactionHarness(interactionScene())
     harness.controller.setSelection(['n1', 'n2'], [], ['r1'])

@@ -26,6 +26,8 @@ export function planNodeDrop(
   selection: {
     readonly reroutes?: Readonly<Record<string, { readonly x: number; readonly y: number }>>
     readonly groups?: Readonly<Record<string, { readonly x: number; readonly y: number }>>
+    readonly boundary?: Readonly<Partial<Record<'inputs' | 'outputs', { readonly x: number; readonly y: number }>>>
+    readonly netViews?: readonly JsonObject[]
   } = {},
   resolve?: SchemaResolver,
 ): { readonly invocation: CommandInvocation; readonly nodeIds: readonly string[];
@@ -138,6 +140,21 @@ export function planNodeDrop(
   }
   const replacements = new Map<string, string>()
   const emptiedPins: JsonObject[] = []
+  if ((selection.boundary !== undefined || selection.netViews !== undefined) &&
+      !append(commandForScene(scene, { command: 'selection.move', params: {
+        graphId: scene.graphId, nodes: {},
+        ...(selection.boundary === undefined ? {} : { boundary: selection.boundary }),
+        ...(selection.netViews === undefined ? {} : { netViews: selection.netViews.map((view) => {
+          const stub = scene.netStubs.find((stub) => stub.netId === view.netId && stub.role === view.role &&
+            (stub.role === 'source' || (view.to as JsonObject)?.node === stub.nodeId && (view.to as JsonObject)?.port === stub.portId))
+          const node = scene.nodes.find((node) => node.id === stub?.nodeId)
+          const position = node === undefined ? undefined : positions[node.id]
+          if (node === undefined || position === undefined) return view
+          // Stage the offset before the owner moves, not the final world position.
+          const tag = view.position as { x: number; y: number }
+          return { ...view, position: { x: tag.x - (position.x - node.x), y: tag.y - (position.y - node.y) } }
+        }) }),
+      } }, document))) return
   for (const topology of Object.values(document.occurrenceTopologies ?? {})) {
     const affected = Object.values(topology.links).filter((link) => [link.from, link.to].some((end) => {
       if (end.kind === 'boundary') return movingItems.some((item) => item.kind === 'nodes' &&

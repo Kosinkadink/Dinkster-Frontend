@@ -241,7 +241,8 @@ function routeCommandForScene(
       }
       return (node?.source?.graphId ?? scene.graphId) !== destination.graphId || node?.source?.frameId !== destination.frameId
     })
-    if (!changesOwner && params.reroutes === undefined && params.groups === undefined) return commandForScene(scene, { command: 'node.move', params: {
+    if (!changesOwner && params.reroutes === undefined && params.groups === undefined &&
+        params.boundary === undefined && params.netViews === undefined) return commandForScene(scene, { command: 'node.move', params: {
       graphId: scene.graphId, positions: params.positions,
     } }, document, addedSources)
     return invocation
@@ -5035,11 +5036,12 @@ export class InteractionController {
                   command: 'view.moveBoundaryNode',
                   params: { graphId: scene.graphId, side: soloBoundary[0], position: soloBoundary[1] },
                 }
-              : Object.keys(positions).length > 0 && Object.keys(boundary).length === 0 && netViews.length === 0 &&
-                  scene.nodes.some((node) => node.frame !== undefined)
+              : Object.keys(positions).length > 0 && scene.nodes.some((node) => node.frame !== undefined)
                 ? { command: 'node.drop', params: { graphId: scene.graphId, positions, point: w,
                     ...(Object.keys(reroutes).length ? { reroutes } : {}),
                     ...(Object.keys(groups).length ? { groups } : {}),
+                    ...(Object.keys(boundary).length ? { boundary } : {}),
+                    ...(netViews.length ? { netViews } : {}),
                   } }
               : !onlyNodes
               ? {
