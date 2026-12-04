@@ -897,7 +897,9 @@ function compileImpl(
       const id = `__effective_${index}` as LinkId
       return [id, { id, from: connection.from, to: connection.to }]
     }))
-    return { ...def, links, nets: {} }
+    const owner = path.length === 0 ? undefined : { instancePath: path.slice(0, -1), node: path[path.length - 1]! }
+    const local = owner === undefined ? undefined : doc.occurrenceTopologies?.[occurrenceKey(owner)]?.reroutes
+    return { ...def, reroutes: local === undefined ? def.reroutes : { ...def.reroutes, ...local }, links, nets: {} }
   }
 
   // -- Elaborated interfaces (occurrence-aware, memoized) --------------------

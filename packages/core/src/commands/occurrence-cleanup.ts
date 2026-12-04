@@ -1,4 +1,4 @@
-import { boundaryItems, withBoundaryItems, type GraphDef, type Json, type WorkflowDocument } from '../format/document.js'
+import { boundaryItems, withBoundaryItems, type GraphDef, type Json, type OccurrenceLinkEndpoint, type WorkflowDocument } from '../format/document.js'
 import { NET_VIEWS_EXT_KEY, removeNetViewPositions, type NetViewPosition } from '../format/net-views.js'
 import { isPortEndpoint, isRerouteRef, sameEndpoint, samePortRef, type LinkEndpoint, type PortRef } from '../ids.js'
 import { buildRerouteIndex, rerouteInputTargets } from '../reroute.js'
@@ -11,6 +11,35 @@ export function removeDefinitionLink(graphId: string, linkId: string, tx: Transa
 
 /** Run after the whole edit, so a batch can reconnect a wire before its bends are pruned. */
 export function pruneDetachedBoundaryReroutes(before: WorkflowDocument, tx: TransactionBuilder): void {
+  for (const [key, topology] of Object.entries(tx.current.occurrenceTopologies ?? {})) {
+    if (topology === before.occurrenceTopologies?.[key] || before.occurrenceTopologies?.[key]?.reroutes === undefined) continue
+    const local = (end: OccurrenceLinkEndpoint): string | undefined =>
+      end.kind === 'body' && isRerouteRef(end.endpoint) && topology.reroutes?.[end.endpoint.reroute] !== undefined
+        ? end.endpoint.reroute : undefined
+    const links = Object.values(topology.links)
+    const sources = new Set<string>()
+    const sinks = new Set<string>()
+    for (const link of links) {
+      const from = local(link.from)
+      const to = local(link.to)
+      if (from === undefined && to !== undefined) sources.add(to)
+      if (to === undefined && from !== undefined) sinks.add(from)
+    }
+    for (const [reachable, forward] of [[sources, true], [sinks, false]] as const) {
+      for (const id of reachable) for (const link of links) {
+        if (local(forward ? link.from : link.to) !== id) continue
+        const next = local(forward ? link.to : link.from)
+        if (next !== undefined) reachable.add(next)
+      }
+    }
+    const removed = new Set(Object.keys(topology.reroutes ?? {}).filter((id) => !sources.has(id) || !sinks.has(id)))
+    for (const id of removed) {
+      tx.remove(['occurrenceTopologies', key, 'reroutes', id])
+      if (tx.current.view.occurrenceReroutes?.[key]?.[id] !== undefined) tx.remove(['view', 'occurrenceReroutes', key, id])
+    }
+    for (const link of links) if (removed.has(local(link.from) ?? '') || removed.has(local(link.to) ?? ''))
+      tx.remove(['occurrenceTopologies', key, 'links', link.id])
+  }
   for (const [graphId, old] of Object.entries(before.graphs)) {
     let graph = tx.current.graphs[graphId]
     if (graph === undefined || graph === old || old.boundary === undefined) continue

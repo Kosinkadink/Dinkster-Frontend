@@ -308,7 +308,16 @@ function checkOccurrenceTopologies(doc: WorkflowDocument, diags: Diagnostic[]): 
       ))
       continue
     }
-    const body = doc.graphs[topology.bodyGraph]!
+    const definition = doc.graphs[topology.bodyGraph]!
+    const body = { ...definition, reroutes: { ...definition.reroutes, ...topology.reroutes } }
+    for (const [id, reroute] of Object.entries(topology.reroutes ?? {})) {
+      const parsed = parseAllocatedId(id)
+      const cursor = parsed?.actor === undefined ? topology.nextOrdinal : actorCursorOf(topology.actorCursors, parsed.actor)
+      if (id !== reroute.id || containsNul(id) || definition.reroutes[id] !== undefined || definition.nodes[id] !== undefined ||
+          parsed !== undefined && parsed.ordinal >= cursor) {
+        diags.push(diag('error', 'invariant', 'doc.occurrenceTopology.rerouteIdentity', `${where} has an invalid or colliding junction '${id}'`))
+      }
+    }
     if (topologyIdentityContainsNul(key, topology)) {
       diags.push(diag(
         'error',

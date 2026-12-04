@@ -470,6 +470,9 @@ function checkOccurrenceTopology(c: ShapeChecker, v: unknown, path: string): voi
   if (!c.obj(v, path)) return
   checkOccurrenceRef(c, v['owner'], `${path}.owner`)
   c.str(v['bodyGraph'], `${path}.bodyGraph`, { nonEmpty: true })
+  if (v['reroutes'] !== undefined && c.obj(v['reroutes'], `${path}.reroutes`)) {
+    for (const [key, reroute] of Object.entries(v['reroutes'])) checkReroute(c, reroute, `${path}.reroutes.${key}`)
+  }
   if (c.obj(v['links'], `${path}.links`)) {
     for (const [key, link] of Object.entries(v['links'])) {
       const p = `${path}.links.${key}`
@@ -720,6 +723,12 @@ function checkView(c: ShapeChecker, v: unknown, path: string): void {
   if (!c.obj(v, path)) return
   if (c.obj(v['graphs'], `${path}.graphs`)) {
     for (const [k, g] of Object.entries(v['graphs'])) checkGraphView(c, g, `${path}.graphs.${k}`)
+  }
+  if (v['occurrenceReroutes'] !== undefined && c.obj(v['occurrenceReroutes'], `${path}.occurrenceReroutes`)) {
+    for (const [owner, reroutes] of Object.entries(v['occurrenceReroutes'])) {
+      const p = `${path}.occurrenceReroutes.${owner}`
+      if (c.obj(reroutes, p)) for (const [id, view] of Object.entries(reroutes)) checkRerouteView(c, view, `${p}.${id}`)
+    }
   }
   if (v['surfaces'] !== undefined && c.obj(v['surfaces'], `${path}.surfaces`)) {
     for (const [k, s] of Object.entries(v['surfaces'])) c.obj(s, `${path}.surfaces.${k}`)
