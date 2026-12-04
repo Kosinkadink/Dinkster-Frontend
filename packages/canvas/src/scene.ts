@@ -46,6 +46,7 @@ import {
   netSinkKey,
   netViewPositions,
   normalizedComboOptions,
+  occurrenceKey,
   occurrenceDynamicView,
   outerConstructAddress,
   portAddressKey,
@@ -311,6 +312,7 @@ export interface SceneNode {
     readonly offsetX: number
     readonly offsetY: number
     readonly stripHeight: number
+    readonly occurrence?: Scene['occurrence']
     readonly headerExtra?: number
     readonly padding?: { readonly x: number; readonly y: number; readonly bottom?: number }
   }
@@ -493,7 +495,7 @@ export interface SceneLink {
 
 export type OccurrenceLinkIntention =
   | { readonly kind: 'connect'; readonly owner: OccurrenceRef; readonly bodyGraph: GraphDefId; readonly from: OccurrenceLinkEndpoint; readonly to: OccurrenceLinkEndpoint }
-  | { readonly kind: 'disconnect'; readonly owner: OccurrenceRef; readonly bodyGraph: GraphDefId; readonly link: EffectiveLinkIdentity }
+  | { readonly kind: 'disconnect' | 'restore'; readonly owner: OccurrenceRef; readonly bodyGraph: GraphDefId; readonly link: EffectiveLinkIdentity }
   | { readonly kind: 'rewire'; readonly owner: OccurrenceRef; readonly bodyGraph: GraphDefId; readonly link: EffectiveLinkIdentity; readonly to: OccurrenceLinkEndpoint }
   | { readonly kind: 'rewireSource'; readonly owner: OccurrenceRef; readonly bodyGraph: GraphDefId; readonly links: readonly EffectiveLinkIdentity[]; readonly from: OccurrenceLinkEndpoint }
 
@@ -623,6 +625,7 @@ export interface Scene {
     readonly bodyGraph: GraphDefId
     readonly parentGraph?: GraphDefId
     readonly region?: RegionContract
+    readonly suppressedInputs?: readonly Extract<EffectiveLinkIdentity, { kind: 'parentLeg' }>[]
   }
 }
 
@@ -1384,6 +1387,9 @@ export function buildScene(input: BuildSceneInput): Scene {
           ...(elaborated !== undefined ? { elaborated } : {}),
         }).rows.filter((row) => row.kind === 'widget')
       : undefined
+    const previewOutputs = elaborated === undefined ? [] : elabOutputsOf(elaborated)
+      .filter((item) => item.kept === undefined && item.wireable !== false && item.spec.preview === true)
+      .map((item) => item.spec)
     const sceneNode: SceneNode = {
       id: node.id,
       x: pos.x,
@@ -1400,16 +1406,13 @@ export function buildScene(input: BuildSceneInput): Scene {
       ...(elaborated?.items.some((item) => item.kind === 'editor' && item.widget.options['preview'] === true)
         ? { previewInBody: true as const }
         : {}),
-      ...(schema !== undefined && outputsOf(schema).some((output) => output.preview === true) &&
-        outputsOf(schema).filter((output) => output.preview === true).every((output) => canonicalTypeIdOf(output.type) === 'AUDIO')
+      ...(previewOutputs.length > 0 && previewOutputs.every((output) => canonicalTypeIdOf(output.type) === 'AUDIO')
         ? { audioPreview: true as const }
         : {}),
-      ...(schema !== undefined && outputsOf(schema).some((output) =>
-        output.preview === true && canonicalTypeIdOf(output.type) === 'VIDEO')
+      ...(previewOutputs.some((output) => canonicalTypeIdOf(output.type) === 'VIDEO')
         ? { videoPreview: true as const }
         : {}),
-      ...(schema !== undefined && outputsOf(schema).some((output) =>
-        output.preview === true && output.type.kind === 'concrete' && output.type.name === 'STRING')
+      ...(previewOutputs.some((output) => output.type.kind === 'concrete' && output.type.name === 'STRING')
         ? { textPreview: true as const }
         : {}),
       ...(view?.previewFolded === true ? { previewFolded: true as const } : {}),
@@ -2374,7 +2377,12 @@ export function buildScene(input: BuildSceneInput): Scene {
             ? isRerouteRef(to) && to.reroute === fallback.end.reroute
             : fallback.end.kind === 'port' && isPortEndpoint(to) && to.node === fallback.end.node && to.port === fallback.end.port
         }) === true
-        const targets = projected.length > 0 ? projected : fallback === undefined || locallyDriven ? [] : [{ anchor: fallback, identities: [] }]
+        const suppressed = input.occurrence !== undefined && input.document.occurrenceTopologies?.[occurrenceKey(input.occurrence.owner)]
+          ?.suppressedDeliveries?.some((delivery) => {
+            const leg = delivery.kind === 'projectedLeg' ? delivery.route.at(-1) : undefined
+            return leg?.graph === def.id && leg.boundaryId === item.id && boundaryBindingKey(leg.binding) === boundaryBindingKey(b)
+          }) === true
+        const targets = projected.length > 0 ? projected : fallback === undefined || locallyDriven || suppressed ? [] : [{ anchor: fallback, identities: [] }]
         targets.forEach(({ anchor: to, identities }, aliasIndex) => {
           const type = identities.map((identity) => parentInputTypes.get(identity)).find((value) => value !== undefined) ?? pinType
           const typeName = type === undefined ? undefined : canonicalTypeIdOf(type)
@@ -2451,6 +2459,7 @@ export function buildScene(input: BuildSceneInput): Scene {
           ...(maybeAbsent ? { maybeAbsent: true as const } : {}),
           ...(sourceMuted ? { sourceMuted: true as const } : {}),
           boundary: true,
+          boundaryBinding: item.binds,
           ...(identities.length === 1 ? { effectiveIdentity: identities[0] } : {}),
           ...(identities.length > 0 ? { effectiveIdentities: identities } : {}),
         })
@@ -2466,6 +2475,12 @@ export function buildScene(input: BuildSceneInput): Scene {
     ...(input.occurrence !== undefined ? { occurrence: { owner: input.occurrence.owner, bodyGraph: def.id,
       ...(ownerGraph === undefined ? {} : { parentGraph: ownerGraph.id }),
       ...(ownerNode?.region === undefined ? {} : { region: ownerNode.region }),
+      suppressedInputs: (input.document.occurrenceTopologies?.[occurrenceKey(input.occurrence.owner)]?.suppressedDeliveries ?? [])
+        .flatMap((entry) => {
+          const leg = entry.kind === 'projectedLeg' ? entry.route.at(-1) : undefined
+          return entry.kind === 'projectedLeg' && leg?.graph === def.id && boundaryItems(def.boundary, 'inputs').some((item) => item.id === leg.boundaryId)
+            ? [{ kind: 'parentLeg' as const, delivery: entry.delivery, route: entry.route }] : []
+        }),
     } } : {}),
   }
   if (input.layoutGeneration !== undefined && input.occurrence === undefined && input.occurrenceView === undefined && view !== undefined) {
@@ -2623,6 +2638,17 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
       }
       if (link.to.kind === 'boundary') pinY.set(`out:${link.to.item}`, link.y1 + offsetY - node.y)
     }
+    for (const identity of body.occurrence?.suppressedInputs ?? []) {
+      const leg = identity.route.at(-1)
+      if (leg === undefined || leg.binding.kind !== 'port') continue
+      const target = body.nodes.find((child) => child.id === leg.binding.node)
+      const pin = target?.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === leg.binding.port)
+      const reroute = leg.binding.viaReroute === undefined ? undefined : body.reroutes.find((dot) => dot.id === leg.binding.viaReroute)
+      const y = reroute?.y ?? (target !== undefined && pin !== undefined ? target.y + pin.y : undefined)
+      if (y === undefined) continue
+      const key = `in:${leg.boundaryId}`
+      pinY.set(key, Math.min(pinY.get(key) ?? Infinity, y + offsetY - node.y))
+    }
     const carriedInputs = new Set(node.node.region?.kind === 'repeat'
       ? node.node.region.statePorts ?? [] : [])
     const wireless = new Set(boundaryItems(input.document.graphs[graphId]!.boundary, 'inputs')
@@ -2649,6 +2675,7 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
     }
     const frame: SceneNode = { ...node, y: node.y - stripHeight - headerExtra,
       frame: { graphId, instancePath, depth: 0, offsetX, offsetY, stripHeight, headerExtra,
+        ...(body.occurrence === undefined ? {} : { occurrence: body.occurrence }),
         padding: { x: edgePad, y: verticalPad, bottom: verticalPad + returnRoom } },
       layout: { ...node.layout, headerHeight, width, height: height + stripHeight + headerExtra, minWidth,
         minHeight: minHeight + stripHeight + headerExtra, rows: [], boxes: [], lines: [],
