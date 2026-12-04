@@ -1162,7 +1162,7 @@ export function ProjectsView(props: {
       if (trimmed === '' || !filesFolder().trim() || !startWith) return
       const installationRoot = newInstallation() ?? chosenInstallation()?.root
       setNewInstallation(installationRoot)
-      const attempt = creationAttempt() ?? { id: `p-${uuidv4()}`, creation: { filesFolder: filesFolder(), startWith } }
+      const attempt = creationAttempt() ?? { id: `p-${uuidv4()}`, creation: { filesFolder: filesFolder(), defaultFilesFolder: filesChoice() === undefined, startWith } }
       setCreationAttempt(attempt)
       if (startWith.kind === 'project') setCopySource(startWith.project)
       const registered = await props.source.registerProject(attempt.id, trimmed, attempt.creation)

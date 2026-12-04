@@ -1514,6 +1514,8 @@ export interface ProjectCreation {
   /** Automatic recovery of a legacy browser list cannot resurrect a deleted ID. */
   readonly browserImport?: true
   readonly filesFolder?: string
+  /** Only an automatically proposed Files directory may be removed when empty. */
+  readonly defaultFilesFolder?: boolean
   readonly startWith?:
     | { readonly kind: 'empty' }
     | { readonly kind: 'workflow'; readonly name: string; readonly content: string }
