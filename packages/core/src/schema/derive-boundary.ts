@@ -1469,7 +1469,8 @@ export function deriveBoundarySchema(
         const { isList: _isList, ...withoutLegacyList } = named
         projected.push({ ...withoutLegacyList, type: { kind: 'list', element: sourceType } })
       } else if (role.kind === 'flatten') {
-        if (sourceType.kind !== 'list') {
+        // A template's list shape is checked after incoming occurrence types resolve.
+        if (sourceType.kind !== 'list' && sourceType.kind !== 'variable') {
           fail('doc.region.flattenNonList', `region flatten output '${item.id}' requires a list-typed body output`)
         } else {
           if (canonicalTypeIdOf(sourceType) === undefined) {

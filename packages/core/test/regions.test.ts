@@ -520,6 +520,58 @@ describe('region occurrence boundary projection', () => {
 })
 
 describe('region compile lowering', () => {
+  it('resolves generic Join outputs from their input and still rejects scalar results', () => {
+    const variable = { kind: 'variable', templateId: 'T' } as const
+    const list = { kind: 'list', element: TYPE } as const
+    for (const sourceType of [list, { kind: 'list', element: list } as const, TYPE]) {
+      const passthrough: NodeSchema = {
+        ...bodySchema, type: 'Pass', body: [
+          { kind: 'input', id: 'value', type: variable, optional: false },
+          { kind: 'output', id: 'result', type: variable },
+        ],
+      }
+      const source: NodeSchema = { ...producerSchema, body: [{ kind: 'output', id: 'value', type: sourceType }] }
+      const sink: NodeSchema = { ...sinkSchema, body: [{ kind: 'input', id: 'in', type: sourceType.kind === 'list' ? sourceType : list, optional: false }] }
+      const document: WorkflowDocument = {
+        ...documentWith({ kind: 'repeat', countPort: '$times', outputRoles: { result: { kind: 'flatten' } } }),
+        graphs: {
+          root: {
+            id: 'root' as never, name: 'Root', nextOrdinal: 3, nets: {}, reroutes: {},
+            nodes: {
+              source: { id: 'source' as never, type: 'Producer', values: {} },
+              loop: { id: 'loop' as never, type: '#body', values: { $times: 2 }, region: { kind: 'repeat', countPort: '$times', outputRoles: { result: { kind: 'flatten' } } } },
+              sink: { id: 'sink' as never, type: 'Sink', values: {} },
+            },
+            links: {
+              input: { id: 'input' as never, from: { node: 'source' as never, port: 'value' as never }, to: { node: 'loop' as never, port: 'value' as never } },
+              output: { id: 'output' as never, from: { node: 'loop' as never, port: 'result' as never }, to: { node: 'sink' as never, port: 'in' as never } },
+            },
+          },
+          body: {
+            id: 'body' as never, name: 'Generic body', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
+            nodes: { pass: { id: 'pass' as never, type: 'Pass', values: {} } },
+            boundary: boundaryOf(
+              [{ id: 'value' as never, binds: { kind: 'port', node: 'pass' as never, port: 'value' as never } }],
+              [{ id: 'result' as never, binds: { kind: 'port', node: 'pass' as never, port: 'result' as never } }],
+            ),
+          },
+        },
+      }
+      const result = compile({ document, revision: 1, resolve: (type) => type === 'Pass' ? passthrough : type === 'Producer' ? source : type === 'Sink' ? sink : undefined,
+        scope: { kind: 'full' }, connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions'] })
+      if (sourceType.kind === 'list') {
+        expect(result.ok).toBe(true)
+        if (!result.ok) throw new Error(JSON.stringify(result.diagnostics))
+        expect(result.artifact.dinksterGraph?.nodes.loop).toMatchObject({ region: {
+          inputs: { $times: 2 }, outputs: { result: { mode: 'flatten', source: { node: 'pass', output: 'result' } } },
+        } })
+      } else {
+        expect(result.ok).toBe(false)
+        if (result.ok) throw new Error('Scalar Join unexpectedly compiled')
+        expect(result.diagnostics.map((problem) => problem.code)).toContain('dinksterGraph.flattenNonList')
+      }
+    }
+  })
   it('keeps an inlined wired seed fixed without exempting a typed seed beside it', () => {
     const decoded = parseDinksterSchema('Marked', { outputNode: true, body: [
       { kind: 'input', id: 'value', type: { kind: 'concrete', types: ['INT'] }, seed: true,
