@@ -286,7 +286,7 @@ function routeCommandForScene(
       : link?.to.kind === 'port' && link.to.node === link.source?.frameId ? link.to : undefined
     const item = boundary?.item ?? frameEnd?.port
     const graphId = link?.source?.graphId ?? scene.graphId
-    if (link?.boundary && (document !== undefined && !document.graphs[graphId]?.keepUnusedPins ||
+    if (link?.boundary && (document !== undefined ||
         link.effectiveIdentity === undefined && link.effectiveIdentities === undefined) &&
         binding !== undefined && binding.kind !== 'unbound' && item !== undefined)
       return { command: 'boundary.unbind', params: { graphId,

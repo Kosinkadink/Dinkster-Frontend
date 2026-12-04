@@ -190,6 +190,7 @@ test('the Boundary panel edits pin retention for the shared definition', {
   await page.getByText('Keep unused pins', { exact: true }).click()
   await expect(toggle).toBeChecked()
   await expect.poll(async () => (await activeDoc(page)).graphs.sub!.keepUnusedPins).toBe(true)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.8 }))
   await capture(page, 'keep-unused-pins-panel')
   await blurControls(page)
   await page.keyboard.press('Control+z')

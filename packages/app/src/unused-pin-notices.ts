@@ -1,10 +1,10 @@
 import { asNodeId, boundaryItems, occurrenceKey, subgraphDefIdOf, suppressedDeliveryKey, t,
   type LinkEndpoint, type OccurrenceLinkEndpoint, type SuppressedDelivery, type WorkflowDocument } from '@dinkster/core'
+import type { AppState, Tab } from './app-state.js'
 
 /** Count concrete uses that lost outside wires, not definitions, pins, or fan-out branches. */
-export function unusedPinNotices(before: WorkflowDocument, after: WorkflowDocument, editedPath: readonly string[]): string[] {
-  if (before.graphs === after.graphs) return []
-  const messages: string[] = []
+export function showUnusedPinNotices(app: AppState, tab: Tab, before: WorkflowDocument, after: WorkflowDocument, editedPath: readonly string[]): void {
+  if (before.graphs === after.graphs) return
   for (const def of Object.values(after.graphs)) {
     const previous = before.graphs[def.id]
     if (!previous?.boundary || !def.boundary || previous.boundary === def.boundary || def.keepUnusedPins) continue
@@ -47,8 +47,17 @@ export function unusedPinNotices(before: WorkflowDocument, after: WorkflowDocume
       }
       visit(before.root, [], new Set())
       for (let n = 1; n <= editedPath.length; n++) places.delete(JSON.stringify(editedPath.slice(0, n)))
-      if (places.size) messages.push(t(side === 'inputs' ? 'boundaryPanel.disconnectedInto' : 'boundaryPanel.disconnectedOutOf', { name: def.name, count: places.size }))
+      if (!places.size) continue
+      const text = t(side === 'inputs' ? 'boundaryPanel.disconnectedInto' : 'boundaryPanel.disconnectedOutOf', { name: def.name, count: places.size })
+      const id = app.showTransientStatus(text, { tone: 'info' })
+      const watchDocument = tab.store.document.subscribe((doc) => {
+        const current = boundaryItems(doc.graphs[def.id]?.boundary, side)
+        if (lost.every((item) => current.some((row) => row.id === item.id)))
+          app.toastNotifications.update((items) => items.filter((notice) => notice.id !== id))
+      })
+      const watchToast = app.toastNotifications.subscribe((items) => {
+        if (!items.some((notice) => notice.id === id)) { watchDocument(); watchToast() }
+      })
     }
   }
-  return messages
 }

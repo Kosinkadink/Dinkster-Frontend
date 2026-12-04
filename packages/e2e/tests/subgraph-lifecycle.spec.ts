@@ -124,12 +124,13 @@ for (const keep of [false, true]) nativeTest(`Shift-disconnecting subgraph fan-o
       await page.locator('[data-item-id="core.link.delete"]').click()
       await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.length)).toBeLessThan(linkCount)
       expect(await page.evaluate(() => !!window.__dinksterTest!.app.activeTab()!.store.doc.graphs.root!.links.otherOutput)).toBe(keep)
+      expect(await page.evaluate(() => !!window.__dinksterTest!.app.activeTab()!.store.doc.graphs.root!.links.outgoing)).toBe(keep)
       await page.screenshot({ path: testInfo.outputPath(`wall-delete-${source}-after.png`) })
-      if (!keep) await page.getByRole('button', { name: 'Dismiss notification' }).last().click()
       await page.getByTestId('graph-canvas').focus()
       await page.keyboard.press('Control+z')
       await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.length)).toBe(linkCount)
       expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs)).toEqual(before)
+      await expect(page.getByText(/was disconnected in 1 other place/)).toHaveCount(0)
     }
     const point = await page.evaluate((source) => {
       const renderer = window.__dinksterTest!.renderer!
@@ -182,11 +183,11 @@ for (const keep of [false, true]) nativeTest(`Shift-disconnecting subgraph fan-o
     }, inputWall)).toBe(point.y)
     await page.screenshot({ path: testInfo.outputPath(`wall-${source}-after.png`) })
     if (graph === 'sub' && !keep) {
-      await page.getByRole('button', { name: 'Dismiss notification' }).last().click()
       await page.getByTestId('graph-canvas').focus()
     }
     await page.keyboard.press('Control+z')
     await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs)).toEqual(before)
+    await expect(page.getByText(/was disconnected in 1 other place/)).toHaveCount(0)
     await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.length)).toBe(linkCount)
     if (source === 'inner') await page.screenshot({ path: testInfo.outputPath('wall-open-one-undo.png') })
   }
