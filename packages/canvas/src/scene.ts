@@ -2611,7 +2611,9 @@ export function buildScene(input: BuildSceneInput): Scene {
         return moved
       })
       outsideTrees.set(item.id, { ...source, headerHeight: 0, height: bottom - top,
-        rows, pins: [], boxes: boxes.map((box) => ({ ...box, y: box.y - top, first: box.first - first, last: box.last - first })),
+        rows, pins: source.pins.filter((pin) => pin.direction === 'in' && pin.familyMember && under(pin.portId)).map((pin) => ({
+          ...pin, portId: item.id, address: { port: panelKey(pin.address.port) }, direction: 'out', y: pin.y - top,
+        })), boxes: boxes.map((box) => ({ ...box, y: box.y - top, first: box.first - first, last: box.last - first })),
       })
       outsideRows.set(item.id, rows.filter((row): row is Extract<LayoutRow, { kind: 'widget' }> => row.kind === 'widget'))
       if (inner.elaborated !== undefined) {
@@ -3213,6 +3215,20 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
       if (y === undefined) continue
       const key = `in:${leg.boundaryId}`
       pinY.set(key, Math.min(pinY.get(key) ?? Infinity, y + offsetY - node.y))
+    }
+    const child = input.document.graphs[graphId]!
+    for (const item of boundaryItems(child.boundary, 'inputs')) {
+      const binding = item.binds
+      if (binding.kind !== 'construct') continue
+      const target = body.nodes.find((candidate) => candidate.id === binding.node)
+      if (target === undefined) continue
+      for (const pin of node.layout.pins) {
+        if (pin.direction !== 'in' || !pin.familyMember || pinY.has(`in:${pin.portId}`)) continue
+        const port = innerConstructAddress(child, binding, item.id, pin.portId,
+          (inner) => input.resolve(inner.type))
+        const inner = port === undefined ? undefined : target.layout.pins.find((candidate) => candidate.direction === 'in' && candidate.portId === port)
+        if (inner !== undefined) pinY.set(`in:${pin.portId}`, target.y + inner.y + offsetY - node.y)
+      }
     }
     // A disconnected span does not move the existing declared wall pin.
     for (const item of boundaryItems(input.document.graphs[graphId]!.boundary, 'outputs')) {

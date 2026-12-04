@@ -2746,7 +2746,10 @@ export function layoutBoundaryNode(
     if (slot.tree !== undefined && direction === 'out') {
       const tree = slot.tree
       const first = rows.length
-      if (slot.pinless !== true) pins.push({ address: { port: slot.id }, portId: slot.id, label: slot.label, direction, y: y + tokens.rowHeight / 2, type })
+      if (slot.pinless !== true) {
+        if (tree.pins.length > 0) pins.push(...tree.pins.map((pin) => ({ ...pin, y: pin.y + y })))
+        else pins.push({ address: { port: slot.id }, portId: slot.id, label: slot.label, direction, y: y + tokens.rowHeight / 2, type })
+      }
       rows.push(...tree.rows.map((row): LayoutRow => ({ ...row, y: row.y + y,
         ...('top' in row ? { top: row.top + y } : {}),
       })))
