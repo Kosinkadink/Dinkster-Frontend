@@ -1996,6 +1996,7 @@ button.dinkster-row-main { cursor: pointer; }
 .problem-box-icon { flex: none; width: var(--dinkster-space-12); height: var(--dinkster-space-12); margin-top: calc((var(--dinkster-input-canvas-height) - var(--dinkster-space-12)) / 2); stroke-width: 2; }
 .problem-box-line[data-kind='error'] .problem-box-icon { color: var(--dinkster-danger-foreground); }
 .problem-box-line[data-kind='warning'] .problem-box-icon { color: var(--dinkster-warning-foreground); }
+.problem-box-icon .dinkster-spinner { box-sizing: border-box; width: var(--dinkster-space-12); height: var(--dinkster-space-12); }
 .problem-box-text { flex: 1 1 50%; min-width: 0; margin: 0; padding: calc((var(--dinkster-input-canvas-height) - var(--dinkster-type-canvas-line)) / 2) 0; }
 .problem-box-line[data-measuring-action='true'] .problem-box-text { white-space: nowrap; }
 .problem-box-line[data-actions-below='false'] .problem-box-text { flex-basis: 0; }
@@ -2017,6 +2018,7 @@ button.dinkster-row-main { cursor: pointer; }
 .problem-box-quoted { display: inline-block; max-width: 100%; }
 .problem-box-line[data-kind='error'] .problem-box-message { color: var(--dinkster-danger-foreground); }
 .problem-box-line[data-kind='warning'] .problem-box-message { color: var(--dinkster-warning-foreground); }
+.problem-box-line[data-working='true'] .problem-box-message { color: var(--dinkster-text-primary); }
 .dinkster-problem-box-frame { position: relative; }
 .dinkster-problems { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--dinkster-space-8); min-width: 0; }
 .dinkster-problems-toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--dinkster-space-8); flex-wrap: wrap; }

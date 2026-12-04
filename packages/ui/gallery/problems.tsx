@@ -2,7 +2,7 @@ import { For, Show, createSignal } from 'solid-js'
 import { ProductProblems, type ProductProblemBlock, ProductScrollbar } from '../src/index.js'
 import Check from 'lucide-solid/icons/check'
 
-function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 'mixed' | 'empty' | 'many' }) {
+function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 'mixed' | 'empty' | 'many' | 'checking' }) {
   const [scope, setScope] = createSignal<'workflow' | 'selection'>('workflow')
   const [fixed, setFixed] = createSignal<ReadonlySet<string>>(new Set())
   const [lastAction, setLastAction] = createSignal('')
@@ -33,7 +33,10 @@ function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 
       message: index % 3 === 0 ? 'Stored value 12000 is outside 1 to 10000. Check the saved value before running this node.' : 'Stored value 12000 is outside 1 to 10000.',
       actions: [{ id: 'fix', label: 'Use 10000', icon: Check }] }],
   }))
-  const blocks = () => props.state === 'empty' ? [] : (props.state === 'many' ? many() : examples())
+  const blocks = () => props.state === 'checking' ? [{ key: 'project', title: 'Project', lines: [{
+    key: 'project-check', kind: 'warning' as const, working: true,
+    message: 'Checking which node packs this project needs', actions: [],
+  }] }] : props.state === 'empty' ? [] : (props.state === 'many' ? many() : examples())
     .filter((block) => scope() === 'workflow' || block.key === 'sampler')
     .map((block) => ({ ...block, lines: block.lines.filter((line) => !fixed().has(line.key)) }))
     .filter((block) => block.lines.length > 0)
@@ -53,14 +56,15 @@ function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 
     <figcaption class="dinkster-metadata">{props.width === 'compact' ? '300' : '520'} px. {props.state === 'fixable'
       ? 'All problems have a fix. Selection shows only Sampler.'
       : props.state === 'mixed' ? 'An error without a fix comes first; Fix all is absent.'
-        : props.state === 'many' ? '86 node cards with wrapping lines. Scroll to reach later problems.' : 'No problems in either scope.'}
+        : props.state === 'many' ? '86 node cards with wrapping lines. Scroll to reach later problems.'
+        : props.state === 'checking' ? 'A working line keeps its place without offering another action.' : 'No problems in either scope.'}
       <Show when={lastAction()}>{(action) => <span role="status">{action()}</span>}</Show>
     </figcaption>
   </figure><ProductScrollbar /></>
 }
 
 export function ProblemsGallery() {
-  return <For each={['compact', 'wide'] as const}>{(width) => <For each={['fixable', 'mixed', 'empty', 'many'] as const}>
+  return <For each={['compact', 'wide'] as const}>{(width) => <For each={['fixable', 'mixed', 'empty', 'many', 'checking'] as const}>
     {(state) => <ProblemsExample width={width} state={state} />}
   </For>}</For>
 }

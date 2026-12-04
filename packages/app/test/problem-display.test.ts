@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   asConnectionId,
   messagePlainText,
+  loadDocument,
   asGraphDefId,
   asLineageId,
   asLinkId,
@@ -13,8 +14,11 @@ import {
   asPromptId,
   compile,
   coreCommandRegistry,
+  documentResolver,
   DocumentStore,
+  elaborateInterface,
   effectiveOccurrenceTopology,
+  ruleProblemRefs,
   solveGraphTypes,
   DinksterNormalizer,
   diag,
@@ -85,6 +89,28 @@ const diagnostic = (refs?: Parameters<typeof diag>[4]) =>
   diag('error', 'command', 'link.connect', "link.connect: unknown port 'model'", refs)
 
 describe('problemDisplay', () => {
+  it('cleans obsolete layout on open without hiding actionable workflow warnings or their node names', () => {
+    const original = document('Image sampler')
+    const saved = { ...original, graphs: { g0: { ...original.graphs.g0!, actorCursors: { a1b2: 6, c3d4: 7 } } }, view: { graphs: { g0: {
+      nodes: { 'n5-a1b2': { position: { x: 40, y: 80 } }, sink: { position: { x: 90, y: 30 } } },
+      reroutes: { gone: { position: { x: 15, y: 25 } } }, collapsedNets: ['gone'], guideNets: ['gone'],
+    }, absent: { nodes: {} } } } }
+    const loaded = loadDocument(saved)
+    expect(loaded.diagnostics.filter((entry) => entry.severity === 'error')).toEqual([])
+    expect(loaded.document?.view.graphs).toEqual({ g0: {
+      nodes: { 'n5-a1b2': { position: { x: 40, y: 80 } } }, reroutes: {}, collapsedNets: [], guideNets: [],
+    } })
+    expect(loaded.diagnostics.some((entry) => entry.code === 'doc.view.danglingNode')).toBe(true)
+    expect(saved.view.graphs.g0.nodes.sink).toEqual({ position: { x: 90, y: 30 } })
+    const imported = diag('warning', 'import', 'import.link.slot', 'link 7: node 5 has no input slot 9; dropped', {
+      refs: [{ graphId: 'g0', nodeId: 'n5-a1b2' }],
+    })
+    expect(uniqueProblemDiagnostics([...loaded.diagnostics, imported], loaded.document)).toEqual([imported])
+    expect(problemDisplay(imported, loaded.document, registry)).toBe('A wire to an input this node no longer has was left out.')
+    expect(groupNodeProblems([imported], loaded.document!, 'g0', []).map((group) => group.nodeId)).toEqual(['n5-a1b2'])
+    expect(loadDocument(JSON.parse(JSON.stringify(loaded.document))).diagnostics).toEqual([])
+  })
+
   it('explains why a repeating frame cannot run with an unknown collected type or bypass', () => {
     for (const mode of ['gather', 'compact', 'flatten', 'bypass'] as const) {
       const doc: WorkflowDocument = {
@@ -953,6 +979,79 @@ describe('deriveNodeProblems', () => {
     const other = { ...runtime, anchor: { occurrence: { instancePath: [], node: asNodeId('n6-c3d4') } } }
     expect(groupNodeProblems([warning, other], document(), 'g0', []).flatMap((group) => group.lines.map((line) => line.diagnostic))).toContain(other)
     expect(problemDisplay(other, document(), { resolve: () => schema })).toBe('This input needs a value or a wire.')
+  })
+
+  it('matches Problems counts on closed, open-in-place, and entered subgraph badges for one and two uses', () => {
+    const ruleSchema = (type: string, messages: readonly [string, string, string]): NodeSchema => ({
+      type, displayName: 'Rule source', category: 'test', source: 'v3', isOutputNode: true,
+      body: [
+        { kind: 'input', id: 'w', type: { kind: 'concrete', name: 'INT' }, optional: false,
+          widget: { widgetType: 'INT', options: {}, default: 3 } },
+        { kind: 'input', id: 'h', type: { kind: 'concrete', name: 'INT' }, optional: false,
+          widget: { widgetType: 'INT', options: {}, default: 3 } },
+      ],
+      validate: (['w <= 6', 'w % 2 == 0', 'h % 2 == 0'] as const).map((formula, index) => ({
+        check: { formula }, message: messages[index]!, fix: [],
+      })),
+    })
+    const cases = [
+      { schema: ruleSchema('RepeatedRuleSource', ['Use a smaller even value', 'Use a smaller even value', 'Use a smaller even value']), expected: 2 },
+      { schema: ruleSchema('DistinctRuleSource', ['Width must be 6 or less', 'Width must be even', 'Height must be even']), expected: 3 },
+    ] as const
+    for (const { schema: nodeSchema, expected } of cases) {
+      for (const uses of [['first'], ['first', 'second']] as const) {
+        const doc: WorkflowDocument = {
+          format: 'dinkster-workflow', formatVersion: 1, lineage: asLineageId('badge-counts'), root: asGraphDefId('root'),
+          graphs: {
+            root: { id: asGraphDefId('root'), name: 'Root', links: {}, nets: {}, reroutes: {}, nextOrdinal: 4, nodes: {
+              ...Object.fromEntries(uses.map((id) => [id, { id: asNodeId(id), type: '#inner', title: id, values: {} }])),
+            } },
+            inner: { id: asGraphDefId('inner'), name: 'Detail pass', boundary: { body: [] }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2, nodes: {
+              target: { id: asNodeId('target'), type: nodeSchema.type, title: 'Inner source', values: { w: 9, h: 11 } },
+            } },
+          },
+          view: { graphs: {} },
+        }
+        const resolve = documentResolver(doc, (type) => type === nodeSchema.type ? nodeSchema : undefined)
+        const compiled = compile({ document: doc, revision: 0, resolve, scope: { kind: 'full' }, connection: asConnectionId('local'), schemaHash: 'test' })
+        expect(compiled.ok).toBe(false)
+        if (compiled.ok) throw new Error('Expected failed rules to refuse compile')
+        const target = doc.graphs['inner']!.nodes['target']!
+        const elab = elaborateInterface(nodeSchema, target, { isInputConnected: () => false, isOutputConnected: () => false }, { nodeId: target.id })
+        const scene = uses.flatMap((use) =>
+          elab.diagnostics.filter((entry) => entry.code === 'node.rule.failed').map((entry) => ({
+            ...entry, origin: 'compile' as const, message: `Inner source: ${entry.message}`,
+            refs: ruleProblemRefs(entry, 'inner', 'target'),
+            data: { ...entry.data, nodeMessage: entry.message },
+            anchor: { ...entry.anchor, occurrence: { instancePath: [asNodeId(use)], node: asNodeId('target') } },
+          })),
+        )
+        // Include an unanchored graph-ref copy as well to confirm projection does not double-count it against occurrence-anchored copies.
+        const unanchored = elab.diagnostics.filter((entry) => entry.code === 'node.rule.failed').map((entry) => ({
+          ...entry, origin: 'compile' as const, message: `[inner/target] ${entry.message}`,
+          refs: ruleProblemRefs(entry, 'inner', 'target'),
+          data: { ...entry.data, nodeMessage: entry.message },
+        }))
+        const diagnostics = composeCanvasProblemDiagnostics({ owned: [...compiled.diagnostics, ...unanchored], scene })
+        const listed = groupNodeProblems(diagnostics, doc, 'root', [])
+        expect(listed).toHaveLength(1)
+        expect(listed[0]!.lines).toHaveLength(expected)
+        expect(listed[0]!.places).toBe(uses.length > 1 ? uses.length : undefined)
+
+        const closed = deriveProblemProjection({ diagnostics, document: doc, graphId: 'root', instancePath: [] })
+        const open = deriveProblemProjection({
+          diagnostics, document: doc, graphId: 'root', instancePath: [],
+          visibleNodes: uses.map((use) => ({ id: `${use}/target`, source: { graphId: 'inner', nodeId: 'target', instancePath: [use] } })),
+        })
+        const entered = deriveProblemProjection({ diagnostics, document: doc, graphId: 'inner', instancePath: [uses[0]!] })
+        for (const use of uses) {
+          expect(closed.nodes[use]).toHaveLength(expected)
+          expect(open.nodes[use]).toHaveLength(expected)
+          expect(open.nodes[`${use}/target`]).toHaveLength(expected)
+        }
+        expect(entered.nodes['target']).toHaveLength(expected)
+      }
+    }
   })
 
 })
