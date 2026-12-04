@@ -6780,7 +6780,7 @@ export class AppState {
   }
 
   /** Node replacements found on open are applied in one batch and reported in the tab's notice. */
-  private upgradeOnOpen(tab: Tab): Promise<void> | undefined {
+  private upgradeOnOpen(tab: Tab, yieldControl?: () => Promise<void>): Promise<void> | undefined {
     if (this.settings.get<boolean>('execution.reviewUpgrades')) return
     const registry = this.registryForTab(tab)
     const items = this.scanTabReplacements(tab).filter((item) => item.hops.length > 0)
@@ -6788,8 +6788,12 @@ export class AppState {
     if (registry === undefined || invocation === undefined) return
     const store = tab.store
     const document = store.doc
-    return Promise.resolve(this.dispatchTo(tab, invocation)).then((outcome) => {
-      if (!outcome.ok || tab.store !== store) return
+    const dispatch = () => this.tabs.get().includes(tab) && tab.store === store && store.doc === document
+      ? this.dispatchTo(tab, invocation) : undefined
+    const dispatched = yieldControl === undefined ? dispatch() : yieldControl().then(dispatch)
+    return Promise.resolve(dispatched).then(async (outcome) => {
+      if (yieldControl !== undefined) await yieldControl()
+      if (!outcome?.ok || !this.tabs.get().includes(tab) || tab.store !== store) return
       // A shared definition has one line; it goes to its first reachable
       // occurrence, not an arbitrary sibling's instance path.
       const paths = firstOccurrencePaths(tab.store.doc)
@@ -6879,7 +6883,7 @@ export class AppState {
   }
 
   /** Report once when both the document and its target schemas are available. */
-  private drainSchemaDiagnostics(): Promise<void> {
+  private drainSchemaDiagnostics(yieldControl?: () => Promise<void>): Promise<void> {
     const completions: Promise<void>[] = []
     if (this.schemaDiagnosticsPending.size === 0) return Promise.resolve()
     for (const tab of this.tabs.get()) {
@@ -6893,10 +6897,11 @@ export class AppState {
       this.reportEnvironmentDrift(tab)
       const store = tab.store
       const adjustment = this.adjustRemovedPartsOnOpen(tab)
-      const upgrade = adjustment === undefined
+      const upgrade = adjustment === undefined && yieldControl === undefined
         ? this.upgradeOnOpen(tab)
-        : adjustment.then(() => {
-          if (this.tabs.get().includes(tab) && tab.store === store) return this.upgradeOnOpen(tab)
+        : Promise.resolve(adjustment).then(async () => {
+          if (yieldControl !== undefined) await yieldControl()
+          if (this.tabs.get().includes(tab) && tab.store === store) return this.upgradeOnOpen(tab, yieldControl)
         })
       const finish = async (): Promise<void> => {
         if (!this.tabs.get().includes(tab) || tab.store !== store) return
@@ -9001,7 +9006,7 @@ export class AppState {
       this.schemaDiagnosticsPending.add(tab.id)
       this.legacyBooleanPending.add(tab.id)
       this.drainLegacyBooleans() // immediate when schemas are already loaded
-      const diagnostics = this.drainSchemaDiagnostics()
+      const diagnostics = this.drainSchemaDiagnostics(legacy ? () => new Promise((resolve) => setTimeout(resolve, 0)) : undefined)
       if (legacy) await diagnostics
       if (this.disposed || this.liveTabContinuing(tab.store) === undefined) return tab
       if (legacy && importBackend?.protocol === 'dinkster') void this.offerImportAssetResolution(tab, importBackend, digestHints)

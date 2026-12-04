@@ -73,9 +73,14 @@ describe('static first-party node catalog', () => {
 
   it('rejects mismatched or malformed schema bodies even when a matching digest is advertised', async () => {
     for (const body of [schemaBody({ packName: 'other-pack' }), schemaBody({ version: '2.0.0' }), schemaBody({ schemas: [{ nodeType: 'bad', schemaWireVersion: 99 }] }), schemaBody({ schemas: [{ nodeType: 'bad', schemaVersion: 1, schemaWireVersion: 2, schemaSignature: 'x', schema: { body: 'invalid' } }] })]) {
-      const catalog = new RemoteNodeCatalog(prefix, storage(), serve(prefix, indexBody(body), body))
+      const fetchFn = serve(prefix, indexBody(body), body)
+      const cache = storage()
+      const catalog = new RemoteNodeCatalog(prefix, cache, fetchFn)
       expect(await catalog.refresh()).toEqual([])
       expect(catalog.cached()).toEqual([])
+      expect(await catalog.refresh()).toEqual([])
+      expect(await new RemoteNodeCatalog(prefix, cache, fetchFn).refresh()).toEqual([])
+      expect(fetchFn.mock.calls.filter(([url]) => url === `${prefix}/${path}`)).toHaveLength(1)
     }
     expect(await new RemoteNodeCatalog(prefix, storage(), serve(prefix, indexBody(), schemaBody({ version: '2.0.0' }))).refresh()).toEqual([])
   })

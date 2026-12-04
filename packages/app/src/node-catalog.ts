@@ -153,9 +153,9 @@ export class RemoteNodeCatalog {
       const body = this.session.bodies.get(url) ?? this.read(url)?.body
       if (body === undefined) return undefined
       try { schemas = decodeSchemas(body, pack).map((entry) => entry.schema) }
-      catch (error) {
-        if (this.session.bodies.has(url)) throw error
-        return undefined
+      catch {
+        if (!this.session.bodies.has(url)) return undefined
+        schemas = []
       }
       this.session.bodies.set(url, body)
       this.session.decoded.set(key, schemas)
@@ -173,10 +173,8 @@ export class RemoteNodeCatalog {
       return this.cachedPack(pack) ?? []
     }
     const request = this.load(url, (body) => {
-      const nodes = decodeSchemas(body, pack)
       this.session.bodies.set(url, body)
-      this.session.decoded.set(`${url}:${pack.digest}`, nodes.map((entry) => entry.schema))
-      return nodes
+      return this.cachedPack(pack) ?? []
     }).finally(() => { this.session.pending.delete(url) })
     this.session.pending.set(url, request)
     return request

@@ -351,8 +351,8 @@ export function NodePalette(props: {
       searchInput.focus({ preventScroll: true })
     }
     const label = () => message(direction === 'takes' ? 'palette.filter.takes' : 'palette.filter.gives')
-    const options = () => typeOptions(direction === 'takes' ? 'in' : 'out')
-    const owners = () => typeListOwners(options(), props.typeDisplayNames)
+    const options = createMemo(() => typeOptions(direction === 'takes' ? 'in' : 'out'))
+    const owners = createMemo(() => typeListOwners(options(), props.typeDisplayNames))
     return <ProductMenu fill="quiet" align="end"
       label={label()} title={label()}
       filter={{ label: message(direction === 'takes' ? 'palette.filter.inputTypes' : 'palette.filter.outputTypes'), placeholder: message('palette.filter.findType') }}
