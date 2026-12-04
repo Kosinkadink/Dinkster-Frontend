@@ -868,6 +868,8 @@ export interface GraphViewState {
   readonly guideNets?: readonly string[]
   /** Boundary pseudo-node positions (subgraph definitions only). */
   readonly boundary?: Readonly<Partial<Record<BoundarySide, BoundaryNodeViewState>>>
+  /** Body-local wall pin heights retained when their last binding is disconnected. */
+  readonly boundaryPinHeights?: Readonly<Partial<Record<BoundarySide, Readonly<Record<string, number>>>>>
   /**
    * The Inputs panel's editors shown in the panel (subgraph definitions
    * only), by field value key: which are folded out and the picture heights

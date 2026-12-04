@@ -806,14 +806,16 @@ const boundarySetBinding: CommandDefinition = {
 // boundary.unbind {graphId, side, itemId, node, port}
 //
 // Disconnects one boundary noodle, promoting input fan-out in stable order.
-// A carried output keeps its typed slot so no use loses its feedback pair.
+// Retained items and carried outputs keep their typed slot.
 // ---------------------------------------------------------------------------
 
 function unbindParams(doc: WorkflowDocument, params: JsonObject, context: CommandExecutionContext): JsonObject {
   if (params.removeItem === true || params.retainType !== undefined || context.kind !== 'initial') return params
   const def = graphOf(doc, params.graphId)
   if (def === undefined) return params
-  if (params.side === 'inputs') {
+  if (params.keepItem === true) {
+    if (!isSide(params.side)) return params
+  } else if (params.side === 'inputs') {
     if (params.keepInput !== true) return params
   } else if (params.side !== 'outputs' || !Object.values(doc.graphs).some((graph) => Object.values(graph.nodes).some((node) =>
     node.type === `#${def.id}` && node.region?.kind === 'repeat' && node.region.outputRoles?.[String(params.itemId)]?.kind === 'state'))) return params
@@ -852,7 +854,7 @@ const boundaryUnbind: CommandDefinition = {
     if (params.side === 'outputs' || also.length === 0) {
       if (!bindingMatchesEndpoint(found.item.binds, target)) return [err('boundary.bindMissing', `boundary.unbind: boundary ${side.slice(0, -1)} '${params.itemId}' does not bind '${params.node}/${params.port}'`)]
       const prepared = unbindParams(doc, params, context)
-      if (params.keepInput === true && prepared.retainType === undefined) return [err('params.invalid', 'boundary.unbind: cannot retain an input without its declared type')]
+      if ((params.keepItem === true || params.keepInput === true) && prepared.retainType === undefined) return [err('params.invalid', 'boundary.unbind: cannot retain a pin without its declared type')]
       if (prepared.retainType === undefined) removeItem()
       else {
         const binding = { kind: 'unbound', type: prepared.retainType }
@@ -863,6 +865,13 @@ const boundaryUnbind: CommandDefinition = {
         tx.set([...path, 'binds'], binding)
         if (found.item.displayName === undefined && typeof prepared.retainName === 'string')
           tx.set([...path, 'displayName'], prepared.retainName)
+        if (typeof params.pinHeight === 'number' && Number.isFinite(params.pinHeight)) {
+          const view = tx.current.view.graphs[params.graphId]
+          if (view === undefined) tx.set(['view', 'graphs', params.graphId], { nodes: {} })
+          if (view?.boundaryPinHeights === undefined) tx.set(['view', 'graphs', params.graphId, 'boundaryPinHeights'], {})
+          if (view?.boundaryPinHeights?.[side] === undefined) tx.set(['view', 'graphs', params.graphId, 'boundaryPinHeights', side], {})
+          tx.set(['view', 'graphs', params.graphId, 'boundaryPinHeights', side, params.itemId], params.pinHeight)
+        }
       }
       return []
     }

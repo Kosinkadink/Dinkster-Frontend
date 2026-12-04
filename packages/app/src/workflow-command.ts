@@ -8,7 +8,7 @@ import {
 } from '@dinkster/core'
 import { commandGeometry } from './command-geometry.js'
 import { scanWorkflowProblems } from './workflow-problem-scan.js'
-import type { ViewRead } from './workflow-view-worker.js'
+import { sameExecutionDocument, type ViewRead } from './workflow-view-worker.js'
 
 export interface WorkflowCommandInput {
   readonly document: WorkflowDocument
@@ -75,6 +75,10 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
   if (!result.ok) return result
   let analysis: WorkflowEditAnalysis | undefined
   if (input.analyzeEdit && result.forward.length > 0) {
+    if (sameExecutionDocument(input.document, result.doc)) {
+      analysis = { parts: [], beforeNumberFixes: [], afterNumberFixes: [] }
+      return { ok: true, forward: result.forward, inverse: result.inverse, diagnostics: result.diagnostics, analysis }
+    }
     const schemas = input.actionSchemasAvailable === false ? new Map<string, NodeSchema>() : input.schemas
     const actionBase = Object.assign((type: string) => schemas.get(type), {
       forEditorRole: (role: string) => schemaForEditorRole(schemas.values(), role),
@@ -117,7 +121,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
       }
       let numberFixes: readonly StoredNumberFix[] = []
       const correct = async (command: CommandInvocation): Promise<CommandOutcome> => {
-        const candidate = stage(command)
+        const candidate = command === invocation ? result : stage(command)
         if (!candidate.ok || candidate.forward.length === 0) return candidate
         const kept = (fix: StoredNumberFix): boolean => {
           const cause = input.keptNumberCauses?.get(JSON.stringify([fix.owner.graphId, fix.owner.nodeId, fix.owner.valueKey, fix.stamp]))

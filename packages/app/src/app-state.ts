@@ -252,7 +252,7 @@ import { commandGeometry } from './command-geometry.js'
 import { WorkflowCommandWorker } from './workflow-command-worker.js'
 import type { WorkflowEditAnalysis } from './workflow-command.js'
 import { WorkflowViewWorker, type ViewRead } from './workflow-view-worker.js'
-import { selectionExecutionScopes, type SelectionExecutionScopes, type SelectionScopesInput } from './selection-execution-scopes.js'
+import { comparisonCompile, selectionExecutionScopes, type ComparisonCompileInput, type SelectionExecutionScopes, type SelectionScopesInput } from './selection-execution-scopes.js'
 export type { SelectionExecutionScopes } from './selection-execution-scopes.js'
 import type { WorkflowProblems } from './workflow-problem-scan.js'
 import { parsePersistenceJson, persistenceJson, persistenceValuePrepared, persistedWorkflowDigest, persistedWorkflowDocument, withPersistenceSources } from './workflow-persistence-value.js'
@@ -4007,6 +4007,7 @@ export class AppState {
       if (request.timer !== undefined) clearTimeout(request.timer)
     }
     this.pendingComparisonCompiles.clear()
+    this.comparisonCompileWorker.dispose()
     this.selectionScopesWorker.dispose()
     this.unsubscribePackLocale()
     this.unsubscribeAppView()
@@ -4597,6 +4598,7 @@ export class AppState {
     readonly backend: Backend
     readonly registry: SchemaRegistry | undefined
     document: WorkflowDocument
+    models: readonly WorkflowModelOccurrence[]
     readonly signature: string
     readonly status: ConnectionStatus
     readonly controller: AbortController
@@ -4606,8 +4608,8 @@ export class AppState {
   private readonly workflowDependenciesWorker = new WorkflowViewWorker<WorkflowDependenciesInput, WorkflowDependencies>(
     () => new Worker(new URL('./workflow-dependencies-worker-entry.ts', import.meta.url), { type: 'module' }),
     workflowDependencies, () => {
-      if (!this.disposed) for (const tab of this.tabs.get()) this.refreshWorkflowAssets(tab)
-    })
+      if (!this.disposed) for (const tab of this.tabs.get()) void this.refreshWorkflowAssets(tab)
+    }, { executionOnly: true })
 
   private refreshWorkflowModels(tab: Tab, models: readonly WorkflowModelOccurrence[]): void {
     const backend = this.backendForTab(tab)
@@ -4621,16 +4623,19 @@ export class AppState {
     if (previous?.backend === backend && previous.registry === registry &&
         previous.signature === signature && previous.status === status) {
       previous.document = document
+      previous.models = models
       return
     }
     previous?.controller.abort()
-    const check = { backend, registry, document, signature, status, controller: new AbortController() }
+    const check = { backend, registry, document, models, signature, status, controller: new AbortController() }
     this.workflowModelChecks.set(tab.store, check)
     const isCurrent = (): boolean => !this.disposed && !check.controller.signal.aborted &&
       this.workflowModelChecks.get(tab.store) === check && this.tabs.get().includes(tab) &&
       tab.store.doc === check.document && this.backendForTab(tab) === backend && this.registryForTab(tab) === registry
     const publish = (diagnostics: readonly Diagnostic[]): void => {
       if (!isCurrent()) return
+      const existing = this.problems.get().filter((problem) => problem.owner === tab.id && problem.code.startsWith('model.availability.'))
+      if (JSON.stringify(existing.map(({ owner: _owner, ...problem }) => problem)) === JSON.stringify(diagnostics)) return
       this.problems.update((problems) => [
         ...problems.filter((problem) => problem.owner !== tab.id || !problem.code.startsWith('model.availability.')),
         ...diagnostics.map((diagnostic) => ({ ...diagnostic, owner: tab.id })),
@@ -4690,8 +4695,8 @@ export class AppState {
     const matches = (entry: Diagnostic, occurrence: WorkflowModelOccurrence): boolean => occurrence.asset !== undefined &&
       entry.data?.['digest'] === occurrence.asset.digest && entry.data['graph'] === occurrence.graph &&
       entry.data['node'] === occurrence.node && entry.data['input'] === occurrence.input
-    const exactOccurrences = registry === undefined ? [] : workflowModelOccurrences(tab.store.doc, registry.resolve,
-      lookupAnswersOf(backend.lookups)).filter((occurrence) => exactProblems.some((entry) => matches(entry, occurrence)))
+    const exactOccurrences = exactProblems.length === 0 ? [] : check!.models.filter((occurrence) =>
+      exactProblems.some((entry) => matches(entry, occurrence)))
     const exactModels = exactOccurrences.map((occurrence): ModelDownloadRequirement => ({
       name: occurrence.name, kind: occurrence.kind, asset: occurrence.asset!,
     }))
@@ -4807,6 +4812,17 @@ export class AppState {
     const registry = this.registryForTab(tab)
     const document = tab.store.doc
     const generation = backend.lookupGeneration.get()
+    const status = backend.connection.status.get()
+    const previous = this.workflowAssetChecks.get(tab.store)
+    if (previous?.backend === backend && previous.registry === registry && previous.generation === generation &&
+        previous.status === status && sameExecutionDocument(previous.document, document)) {
+      previous.document = document
+      const modelCheck = this.workflowModelChecks.get(tab.store)
+      if (modelCheck?.backend === backend && modelCheck.registry === registry && modelCheck.status === status) {
+        modelCheck.document = document
+      }
+      return previous.completion
+    }
     let lookupAnswers: ElaborateOptions['lookupAnswers']
     const snapshot = this.workflowDependenciesWorker.snapshot(tab.id, { document,
       schemas: registry?.schemas ?? this.emptyDependencySchemas,
@@ -4822,8 +4838,6 @@ export class AppState {
     const models = snapshot.result.models
     this.refreshWorkflowModels(tab, models)
     const signature = JSON.stringify([occurrences, models])
-    const status = backend.connection.status.get()
-    const previous = this.workflowAssetChecks.get(tab.store)
     if (previous?.backend === backend && previous.registry === registry && previous.generation === generation &&
         previous.signature === signature && previous.status === status) {
       previous.document = document
@@ -4904,8 +4918,13 @@ export class AppState {
         } }),
       })]
     })
-    const previous = owned.filter((problem) => problem.code === 'asset.facts.failed')
-    if (availability !== undefined || JSON.stringify(previous.map(({ owner: _owner, ...problem }) => problem)) !== JSON.stringify(diagnostics)) {
+    const nextManaged = [...(availability ?? owned.filter((problem) =>
+      problem.code === 'asset.availability.missing' || problem.code === 'asset.availability.unchecked')
+      .map(({ owner: _owner, ...problem }) => problem)), ...diagnostics]
+    const previousManaged = owned.filter((problem) =>
+      problem.code === 'asset.facts.failed' || problem.code === 'asset.availability.missing' || problem.code === 'asset.availability.unchecked')
+      .map(({ owner: _owner, ...problem }) => problem)
+    if (JSON.stringify(previousManaged) !== JSON.stringify(nextManaged)) {
       // Publish presence and read failures together so a missing file never counts twice.
       this.problems.update((problems) => [...problems.filter((problem) => problem.owner !== tab.id ||
         (problem.code !== 'asset.facts.failed' && (availability === undefined ||
@@ -4921,6 +4940,7 @@ export class AppState {
       if (live.get(id) === watcher.tab) continue // same session, still good
       watcher.unsubscribe()
       this.workflowDependenciesWorker.release(id)
+      this.comparisonCompileWorker.release(id)
       for (const key of this.selectionScopePreviews.get(watcher.tab)?.keys ?? []) this.selectionScopesWorker.release(key)
       this.workflowAssetChecks.get(watcher.tab.store)?.controller.abort()
       this.workflowAssetChecks.delete(watcher.tab.store)
@@ -5101,8 +5121,9 @@ export class AppState {
         this.schedulePersistTabs()
       }
     }, (retired, committed) => {
-      if (this.tabs.get().filter((tab) => !isReadOnlyTab(tab)).every((tab) => committed.tabs.some((saved) =>
-        persistedTabId(saved) === tab.id && canonicalJson(saved.doc) === canonicalJson(tab.store.doc)))) {
+      if (this.problems.get().some((problem) => problem.owner === this.recoveryStorageProblemsOwner) &&
+        this.tabs.get().filter((tab) => !isReadOnlyTab(tab)).every((tab) => committed.tabs.some((saved) =>
+          persistedTabId(saved) === tab.id && (saved.doc === tab.store.doc || canonicalJson(saved.doc) === canonicalJson(tab.store.doc))))) {
         this.clearProblems(this.recoveryStorageProblemsOwner)
       }
       for (const opId of retired) {
@@ -7750,7 +7771,7 @@ export class AppState {
         default: return undefined
       }
     }).then((result) => { if (result.analysis !== undefined) analysis = result.analysis; return result })
-    let prepared = await store.prepareDispatchAsync?.(invocation, (document, command) => evaluate(document, command, companions.length === 0))
+    let prepared = await store.prepareDispatchAsync?.(invocation, (document, command) => evaluate(document, command, true))
     if (!current()) return stale()
     if (prepared === undefined) return store.prepareDispatch?.(invocation) ?? stale()
     if (!prepared.ok) return prepared
@@ -7759,14 +7780,16 @@ export class AppState {
       // before either other companions or declared field steps run.
       const after = prepared.document
       const additions = companions.flatMap((companion) => companion(tab, invocation, after) ?? [])
-      if (additions.length > 0) invocation = { ...invocation, command: 'batch', params: { invocations: [
-        ...(invocation.command === 'batch' ? (invocation.params as JsonObject)['invocations'] as readonly Json[]
-          : [{ command: invocation.command, params: invocation.params } as unknown as Json]),
-        ...additions.map((companion) => ({ command: companion.command, params: companion.params }) as unknown as Json),
-      ] } }
-      prepared = await store.prepareDispatchAsync!(invocation, (document, command) => evaluate(document, command, true))
-      if (!current()) return stale()
-      if (!prepared.ok) return prepared
+      if (additions.length > 0) {
+        invocation = { ...invocation, command: 'batch', params: { invocations: [
+          ...(invocation.command === 'batch' ? (invocation.params as JsonObject)['invocations'] as readonly Json[]
+            : [{ command: invocation.command, params: invocation.params } as unknown as Json]),
+          ...additions.map((companion) => ({ command: companion.command, params: companion.params }) as unknown as Json),
+        ] } }
+        prepared = await store.prepareDispatchAsync!(invocation, (document, command) => evaluate(document, command, true))
+        if (!current()) return stale()
+        if (!prepared.ok) return prepared
+      }
     }
     if (analysis?.edit !== undefined) {
       // The session must own the actual batch, not publish corrected patches
@@ -10876,6 +10899,12 @@ export class AppState {
   >()
 
   readonly comparisonCompilesChanged = createSignal(0)
+  private readonly comparisonCompileWorker = new WorkflowViewWorker<ComparisonCompileInput, CompileResult>(
+    () => new Worker(new URL('./comparison-compile-worker-entry.ts', import.meta.url), { type: 'module' }),
+    comparisonCompile,
+    () => { if (!this.disposed) this.comparisonCompilesChanged.update((version) => version + 1) },
+    { executionOnly: true },
+  )
   private readonly pendingComparisonCompiles = new Map<Tab, {
     readonly document: WorkflowDocument
     readonly connection: ConnectionId
@@ -10919,10 +10948,40 @@ export class AppState {
     const registry = this.registryForTab(tab)
     if (!registry || this.disposed) return undefined
     const extensions = this.extensionRevision.get()
-    const connection = this.backendForTab(tab).id
+    const backend = this.backendForTab(tab)
+    const connection = backend.id
     const cached = this.comparisonCompiles.get(tab)
     if (cached && sameExecutionDocument(cached.document, tab.store.doc) && cached.connection === connection &&
       cached.registry === registry && cached.extensions === extensions) return cached.result
+    if (typeof Worker !== 'undefined') {
+      const input = this.selectionScopesInput(tab, [], tab.store.doc)
+      if (!input) return undefined
+      const { nodeIds: _nodeIds, ...compileInput } = input
+      const snapshot = this.comparisonCompileWorker.snapshot(
+        tab.id,
+        compileInput,
+        JSON.stringify([connection, registry.hash, extensions, compileInput.locale,
+          backend.lookupGeneration.get(), backend.fileFacts.generation.get(), tab.execution]),
+        this.selectionScopesReads(tab),
+      )
+      if (snapshot.pending || snapshot.result === undefined) return undefined
+      let result = snapshot.result
+      if (result.ok) {
+        const artifact = Object.freeze({ ...result.artifact, snapshot: tab.store.doc, revision: tab.store.revision })
+        this.retainedRegistries.set(artifact, registry)
+        result = { ok: true, artifact }
+      }
+      this.comparisonCompiles.set(tab, {
+        store: tab.store,
+        revision: tab.store.revision,
+        document: tab.store.doc,
+        connection,
+        registry,
+        extensions,
+        result,
+      })
+      return result
+    }
     const pending = this.pendingComparisonCompiles.get(tab)
     if (pending && sameExecutionDocument(pending.document, tab.store.doc) && pending.connection === connection &&
       pending.registry === registry && pending.extensions === extensions) return undefined
@@ -11037,7 +11096,7 @@ export class AppState {
     (input, read) => {
       const { analysis: _analysis, ...result } = selectionExecutionScopes(input, read) ?? { analysis: undefined }
       return result
-    }, () => { if (!this.disposed) this.selectionScopesChanged.update((version) => version + 1) })
+    }, () => { if (!this.disposed) this.selectionScopesChanged.update((version) => version + 1) }, { executionOnly: true })
 
   private selectionScopesInput(tab: Tab, nodeIds: readonly string[], document = tab.store.doc): SelectionScopesInput | undefined {
     const input = this.compileInputForTab(tab, { kind: 'full' })
