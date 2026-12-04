@@ -81,7 +81,10 @@ const boundaryAddBinding: CommandDefinition = {
     const resolveNode = (node: typeof def.nodes[string]) => documentNodeResolver(doc, resolve)(def.id, node)
     if ((found.item.binds.kind === 'port' || found.item.binds.kind === 'unbound') && binding.kind === 'port') {
       const resolver = documentResolver(doc, resolve)
-      const schema = deriveBoundarySchema(def, resolver, undefined, resolveNode).schema
+      // Adding a branch checks the authored field contract, not requirements
+      // inferred from the body's current wires. The resulting graph reports
+      // any incompatible shared demand without preventing the boundary edit.
+      const schema = deriveBoundarySchema({ ...def, links: {}, nets: {} }, resolver, undefined, resolveNode).schema
       const source = schema === undefined ? undefined : inputsOf(schema).find((input) => input.id === found.item.id)
       const from = source?.type
       const solved = solveGraphTypes(def, resolver, { resolveNode })
@@ -846,6 +849,7 @@ const boundaryUnbind: CommandDefinition = {
       boundaryItems(def.boundary, side).filter((_, index) => index !== found.index)) as unknown as Json)
     if (params.removeItem === true) {
       removeItem()
+      disconnectUses(tx, def, { inputs: side === 'inputs' ? [found.item] : [], outputs: side === 'outputs' ? [found.item] : [] })
       return []
     }
     const also = found.item.alsoBinds ?? []

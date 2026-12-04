@@ -684,6 +684,8 @@ export interface InputSpec extends PortSpecBase {
    * is found.
    */
   readonly automatic?: FormulaSpec | LookupSpec | UpstreamSpec
+  /** The runtime default safely handles facts deferred until execution. */
+  readonly automaticFallbackSafe?: boolean
   /**
    * Set by elaboration, never declared: the flattened id of the field drawn
    * before this one on a line of several fields.
@@ -761,6 +763,8 @@ export interface OutputSpec extends PortSpecBase {
   readonly knownValue?: OutputKnownValue
   /** Display-only estimate over held inputs, never an exact known value. */
   readonly mirror?: FormulaSpec
+  /** Pre-run media facts over held inputs, never values sent for execution. */
+  readonly mediaFacts?: Readonly<Partial<Record<'width' | 'height' | 'frames' | 'fps' | 'duration', FormulaSpec>>>
   /** Declared list count or count formula; file-derived answers remain estimates. */
   readonly listCount?: number | OutputListCount | FormulaSpec
 }
@@ -918,6 +922,7 @@ export interface GroupSpec {
 export interface OptionSpec {
   readonly key: string
   readonly label?: string
+  readonly info?: string
   readonly rows: readonly OptionRow[]
 }
 

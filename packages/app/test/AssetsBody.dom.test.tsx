@@ -563,11 +563,16 @@ describe('Models in the Assets panel', () => {
       'library-checkpoint': [['base.safetensors', 6_500_000_000]],
       'library-vae': [],
     }
-    const listMountEntries = vi.fn(async (mount: string) => ({ entries: (files[mount] ?? []).map(([name, size]) => ({
-      virtualPath: `mounts/${mount}/${name}`, name, size, digest: `blake3:${String(size).padStart(64, '0')}`, mediaType: 'application/octet-stream',
-      kind: mount === 'library-lora' ? 'model/lora' : mount === 'library-vae' ? 'model/vae' : 'model/checkpoint',
-      modifiedAt: ({ 'grain.safetensors': 1700000900, 'base.safetensors': 1700000500 } as Record<string, number>)[name] ?? 1700000000,
-    })) }))
+    const listMountEntries = vi.fn(async (mount: string | undefined, request?: { readonly mountIds?: readonly string[] }) => {
+      const selected = mount !== undefined ? [mount] : (request?.mountIds ?? Object.keys(files))
+      return {
+        entries: selected.flatMap((id) => (files[id] ?? []).map(([name, size]) => ({
+          virtualPath: `mounts/${id}/${name}`, name, size, digest: `blake3:${String(size).padStart(64, '0')}`, mediaType: 'application/octet-stream',
+          kind: id === 'library-lora' ? 'model/lora' : id === 'library-vae' ? 'model/vae' : 'model/checkpoint',
+          modifiedAt: ({ 'grain.safetensors': 1700000900, 'base.safetensors': 1700000500 } as Record<string, number>)[name] ?? 1700000000,
+        }))),
+      }
+    })
     const connection = stubConnection({
       listMounts: async () => [
         { id: 'input', mode: 'read', state: 'ready' },

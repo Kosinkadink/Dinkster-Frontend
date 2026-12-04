@@ -223,8 +223,10 @@ function holdsOutput(row: OptionRow): boolean {
   }
 }
 
-/** The pin type of a type choice before a variant is chosen. */
-function slotTypeOf(choice: TypeChoiceSpec): TypeExpr {
+/** An explicit choice narrows a port binding; otherwise preserve its match domain. */
+function slotTypeOf(choice: TypeChoiceSpec, selected?: string | null): TypeExpr {
+  const variant = choice.variants?.find((variant) => variant.key === selected)
+  if (variant !== undefined) return variant.type
   if (choice.typeVariable !== undefined && choice.default === undefined && choice.variants !== undefined) {
     return { kind: 'variable', templateId: choice.typeVariable, allowedTypes: choice.variants.map(({ type }) => type) }
   }
@@ -347,7 +349,7 @@ export function resolveBoundaryRoute(
         case 'typeChoice':
           if (last) {
             found = binding.kind !== 'construct'
-              ? { side: 'input', topItem: top, hops, terminal: { kind: 'port', slot: { kind: 'input', id: full, type: slotTypeOf(row), optional: true, ...(typeof row.displayName === 'string' ? { displayName: row.displayName } : {}) } } }
+              ? { side: 'input', topItem: top, hops, terminal: { kind: 'port', slot: { kind: 'input', id: full, type: slotTypeOf(row, choices?.[full] ?? _dynamic?.[full]?.selected), optional: true, ...(typeof row.displayName === 'string' ? { displayName: row.displayName } : {}) } } }
               : { side: 'input', topItem: top, hops, terminal: { kind: 'construct', row, constructPath: full } }
             break
           }
@@ -856,7 +858,7 @@ export function deriveBoundarySchema(
     if (cached != null) return cached
     const node = def.nodes[binds.node]
     if (!node) {
-      fail('boundary.danglingNode', `${describe} binds missing node '${binds.node}'`)
+      fail('boundary.danglingNode', `${describe} binds missing node '${binds.node}'`, { graphId: graph.id, nodeId: binds.node })
       return undefined
     }
     const schema = resolveNode(node)
@@ -1187,7 +1189,9 @@ export function deriveBoundarySchema(
     if (route.terminal.kind !== 'port') continue
     const inner = route.terminal.slot as InputSpec
     const promoted = (item.promoted === true || inner.secret === true) && inner.widget !== undefined
-    const primaryType = freshenType(inner.type, item.binds.node, typeBindingsFor(node, route))
+    const primaryType = inner.type.kind === 'concrete' ? inner.type :
+      definitionTypes().portTypeOf(node.id, 'input', item.binds.port, true) ??
+        freshenType(inner.type, item.binds.node, typeBindingsFor(node, route))
     const shared = item.alsoBinds?.length ? definitionTypes().fanTypeOf(item.id, primaryType.kind === 'variable') : undefined
     // Fan-out: the primary binding supplies the widget;
     // each additional target must resolve structurally (errors skip the
@@ -1315,7 +1319,7 @@ export function deriveBoundarySchema(
       const binding = item.binds
       const node = def.nodes[binding.node]
       if (node === undefined) {
-        fail('boundary.danglingNode', `boundary output '${item.id}' binds missing node '${binding.node}'`)
+        fail('boundary.danglingNode', `boundary output '${item.id}' binds missing node '${binding.node}'`, { graphId: graph.id, nodeId: binding.node })
         continue
       }
       const schema = resolveNode(node)

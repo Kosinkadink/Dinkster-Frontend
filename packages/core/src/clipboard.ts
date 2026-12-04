@@ -7,7 +7,7 @@ import { ensureCommandViewGraph } from './commands/command-support.js'
 import { createTransactionBuilder, type CommandDefinition, type CommandInvocation, type TransactionBuilder } from './commands/contract.js'
 import { diag, type Diagnostic } from './diagnostics.js'
 import { NET_VIEWS_EXT_KEY, netViewKey, netViewPositions, netViewToJson, parseNetViewPosition, updateNetViewPositions, type NetViewPosition } from './format/net-views.js'
-import { routeMatchesOwnerChain, subgraphDefIdOf } from './invariants.js'
+import { checkDocument, routeMatchesOwnerChain, subgraphDefIdOf } from './invariants.js'
 import { canonicalJson } from './compile/hash.js'
 import { remapGroupMembership } from './group-membership.js'
 import type { GroupMembership } from './format/document.js'
@@ -1035,6 +1035,11 @@ const clipboardPaste: CommandDefinition = {
       params.connectInputs === true ? validExternalIncoming(doc, params.graphId, envelope) : [],
     )
     if (failures.length > 0) return failures
+    // Reject cycles before the batch's next command or store geometry derives
+    // interfaces from the staged definitions.
+    const recursion = checkDocument(tx.current).find((diagnostic) => diagnostic.code === 'doc.subgraph.recursive')
+    if (recursion !== undefined) return [diag('error', 'command', 'clipboard.recursive',
+      'A subgraph cannot be pasted inside itself.')]
     // Backstop (defense in depth behind normalizeEnvelope's per-record
     // validation): the staged document must still pass full shape
     // validation, so a paste can never commit a document loadDocument
