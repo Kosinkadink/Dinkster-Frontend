@@ -225,6 +225,14 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
   return <ProductDialog title={message('modelDownloads.title')} onDismiss={props.onClose} size="wide">
     <ProductModelDownloads listLabel={message('modelDownloads.list')}
       destination={{ label: message('modelDownloads.saveTo'), selectedId: locationId(), emptyLabel: message('modelDownloads.chooseFolder'),
+        ...(!settings() && settingsConnection()?.fetchModelSettings ? { status: {
+          label: message(!settingsPage.pending() && settingsPage.error() ? 'modelDownloads.destinationFailed' : 'modelDownloads.destinationReading'),
+          ...(!settingsPage.pending() && settingsPage.error() ? { retry: { label: message('modelDownloads.tryAgain'), icon: RotateCw, onClick: () => {
+            const connection = settingsConnection()!
+            void settingsPage.load(retainedPageRead(connection, JSON.stringify(['model-download-settings', settingsOwner().principal()]),
+              () => connection.fetchModelSettings!()), { loading: false })
+          } } } : {}),
+        } } : {}),
         freeSpace: (() => {
           const observed = location()?.space
           const space = observed?.status === 'available' ? observed.freeBytes : undefined

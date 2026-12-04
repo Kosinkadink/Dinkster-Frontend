@@ -38,7 +38,7 @@ const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFi
 
 /** The same primitive editor for declared and document-resolved input types. */
 export function primitiveWidgetFor(type: TypeExpr, dflt?: unknown): WidgetSpec | undefined {
-  if (type.kind !== 'concrete' || !['INT', 'FLOAT', 'STRING', 'BOOLEAN'].includes(type.name)) return undefined
+  if (type.kind !== 'concrete' || !['INT', 'FLOAT', 'STRING', 'BOOLEAN', 'COLOR'].includes(type.name)) return undefined
   return { widgetType: type.name, options: {}, ...(dflt !== undefined ? { default: dflt } : {}) }
 }
 

@@ -516,6 +516,18 @@ export interface LookupSpec {
   readonly args: readonly (string | FormulaSpec)[]
 }
 
+export const UPSTREAM_SETTINGS = ['prompt', 'negative_prompt', 'seed', 'steps', 'cfg', 'sampler', 'scheduler', 'model'] as const
+export type UpstreamSetting = typeof UPSTREAM_SETTINGS[number]
+
+/** A generation setting the editor finds in the workflow feeding `input`, one of the node's own inputs. */
+export interface UpstreamSpec {
+  readonly upstream: UpstreamSetting
+  readonly input: string
+}
+
+export const isUpstreamSpec = (value: unknown): value is UpstreamSpec =>
+  typeof value === 'object' && value !== null && typeof (value as { upstream?: unknown }).upstream === 'string'
+
 /** A number field's limits and offset that may be worked out. */
 export type LookedNumberField = 'min' | 'max' | 'step' | 'offset'
 /** Widget fields that may be a formula or a lookup. */
@@ -548,7 +560,7 @@ export interface StepSpec {
 /** A validation rule: a formula that must be true, its message, and an optional fix. */
 export interface RuleSpec {
   readonly check: FormulaSpec
-  readonly message: string
+  readonly message: Formulated<string>
   readonly fix: readonly StepSpec[]
   readonly fixLabel?: string
 }
@@ -664,10 +676,13 @@ export interface InputSpec extends PortSpecBase {
   readonly disabledReason?: Formulated<string>
   /**
    * The value used while nothing is stored for this field: a formula the
-   * editor works out, or a lookup. A field that declares it always has a
-   * default, used when the value cannot be worked out.
+   * editor works out, or a lookup. A field that declares one of those always
+   * has a default, used when the value cannot be worked out. An upstream
+   * setting is found by the editor in the workflow feeding one of the node's
+   * inputs; its field has no default and is left out of a run when nothing
+   * is found.
    */
-  readonly automatic?: FormulaSpec | LookupSpec
+  readonly automatic?: FormulaSpec | LookupSpec | UpstreamSpec
   /**
    * Set by elaboration, never declared: the flattened id of the field drawn
    * before this one on a line of several fields.
@@ -712,6 +727,12 @@ export interface OutputKnownValue {
   readonly limits?: Readonly<Partial<Record<KnownValueLimit, string>>>
 }
 
+/** A top-level output preserves a list input's count or sums a joining group's contributions. */
+export interface OutputListCount {
+  readonly input: string
+  readonly group?: string
+}
+
 /** An output pin. Inside a group member or an option it exists only with it. */
 export interface OutputSpec extends PortSpecBase {
   readonly kind: 'output'
@@ -739,6 +760,8 @@ export interface OutputSpec extends PortSpecBase {
   readonly knownValue?: OutputKnownValue
   /** Display-only estimate over held inputs, never an exact known value. */
   readonly mirror?: FormulaSpec
+  /** Declared list count or count formula; file-derived answers remain estimates. */
+  readonly listCount?: number | OutputListCount | FormulaSpec
 }
 
 /** A stored value with no pin and no field, written by an editor or an action. */
@@ -907,6 +930,8 @@ export interface UseSpec {
   readonly widget?: WidgetSpec | null
   readonly default?: unknown
   readonly required?: boolean
+  /** For an input: replace its edit steps here; an empty list clears them. */
+  readonly onEdit?: readonly StepSpec[]
   /** For a shared choice: which of its option keys are offered here. */
   readonly only?: readonly string[]
   /** For a shared choice: overrides of rows inside it, by id. */

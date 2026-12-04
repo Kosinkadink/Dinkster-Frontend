@@ -1566,6 +1566,7 @@ export class InteractionController {
   private paletteGhost: GhostLink | undefined
   /** Host-owned pending node preview, preserved across every interaction overlay update. */
   private placementGhost: PlacementGhost | undefined
+  private fileDropTarget: { readonly nodeId: string; readonly valueKey: string } | undefined
   /** The reroute whose ghost sockets are revealed: pointer idling anywhere
    * in its socket halo (dot, either socket, or between). Renderer paints the
    * sockets; pointerdown routes socket grabs into link gestures. Ephemeral -
@@ -2251,6 +2252,13 @@ export class InteractionController {
   /** Set or clear the persistent paint-only preview for an armed node placement. */
   setPlacementGhost(ghost: PlacementGhost | undefined): void {
     this.placementGhost = ghost
+    this.pushOverlay()
+  }
+
+  /** Set or clear the node field a file dragged in from outside would fill. */
+  setFileDropTarget(target: { readonly nodeId: string; readonly valueKey: string } | undefined): void {
+    if (target?.nodeId === this.fileDropTarget?.nodeId && target?.valueKey === this.fileDropTarget?.valueKey) return
+    this.fileDropTarget = target
     this.pushOverlay()
   }
 
@@ -3927,10 +3935,11 @@ export class InteractionController {
       const fraction = Math.min(1, Math.max(0, (worldX - g.rowLeft) / Math.max(1, g.hit.width)))
       const step = constraints.integer ? Number(constraints.step) : constraints.step
       const raw = min + Math.round((fraction * (max - min)) / step) * step
-      const clamped = Math.min(max, Math.max(min, raw))
-      g.value = constraints.integer
-        ? Math.round(clamped)
-        : Number(clamped.toFixed(numericStepPrecision(step)))
+      const snapped = constraints.integer ? raw : Number(raw.toFixed(
+        Math.max(numericStepPrecision(Math.abs(min)), numericStepPrecision(step)),
+      ))
+      const clamped = Math.min(max, Math.max(min, snapped))
+      g.value = constraints.integer ? Math.round(clamped) : clamped
     } else {
       g.value = dragNumericValue(g.start, sx - this.downX, constraints, fast)
     }
@@ -4160,7 +4169,7 @@ export class InteractionController {
       : framePin
         ? { kind: 'pin', hit: framePin, x: clientX, y: clientY }
       : hit && (hit.kind === 'pin' || hit.kind === 'boundary-pin' && hit.item !== BOUNDARY_ADD_SLOT || hit.kind === 'widgetTap' || hit.kind === 'widget' && !hit.row.inert || hit.kind === 'button' || hit.kind === 'memberRemove' || hit.kind === 'header' || hit.kind === 'reroute' ||
-        hit.kind === 'link' && (hit.link.mismatch === true || hit.link.fromType?.kind === 'record'))
+        hit.kind === 'link')
         ? { kind: hit.kind, hit, x: clientX, y: clientY } as CanvasHoverTarget
         : undefined)
   }
@@ -4618,6 +4627,16 @@ export class InteractionController {
         this.renderer.setRowDrag(undefined)
         this.pushOverlay()
         // A drag that ends where it began stores nothing and leaves no undo step.
+        if (String(g.value) === String(g.start)) return
+        const row = g.hit.row
+        const precision = row.spec.options['precision']
+        if (row.spec.options['display'] === 'slider' && typeof g.value === 'number'
+          && typeof precision === 'number' && Number.isInteger(precision) && precision >= 0 && precision <= 100) {
+          const constraints = numericStepConstraints(row.spec)
+          if (!constraints.integer && Number.isFinite(constraints.min) && Number.isFinite(constraints.max) && constraints.max > constraints.min) {
+            g.value = Math.min(constraints.max, Math.max(constraints.min, Number(g.value.toFixed(precision))))
+          }
+        }
         if (String(g.value) === String(g.start)) return
         this.host.dispatch(rowValueCommand(g.hit.row, scene.graphId, g.hit.node.id, g.value))
         return
@@ -6056,6 +6075,7 @@ export class InteractionController {
       ...extra,
       ...(ghost !== undefined ? { ghostLink: ghost } : {}),
       ...(this.placementGhost !== undefined ? { placementGhost: this.placementGhost } : {}),
+      ...(this.fileDropTarget !== undefined ? { bodyDropNode: this.fileDropTarget.nodeId, dropRow: this.fileDropTarget } : {}),
     })
     // Announce drag-offset changes AFTER the overlay is installed, by map
     // identity: each move builds a fresh map (fires), the graph-churn

@@ -1,10 +1,8 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack, type JSX } from 'solid-js'
-import { RequestFailure, type DinksterConnection, type ModelLocationChildren, type ModelSettingsState, type MountDescriptor, type MountLocations, type MountSettings, type MountScanProgress } from '@dinkster/client'
+import { RequestFailure, type DinksterConnection, type FolderRemovalPreview, type ModelLocationChildren, type ModelSettingsState, type MountDescriptor, type MountLocations, type MountSettings, type MountScanProgress } from '@dinkster/client'
 import { canvasTypePaintForTheme, modelKindColorMap } from '@dinkster/canvas'
 import { formatByteProgress, formatByteSize, semanticTokensForTheme } from '@dinkster/core'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
-import ChevronLeft from 'lucide-solid/icons/chevron-left'
-import ChevronRight from 'lucide-solid/icons/chevron-right'
 import GripVertical from 'lucide-solid/icons/grip-vertical'
 import ListOrdered from 'lucide-solid/icons/list-ordered'
 import Download from 'lucide-solid/icons/download'
@@ -13,8 +11,9 @@ import Plus from 'lucide-solid/icons/plus'
 import Upload from 'lucide-solid/icons/upload'
 import Lock from 'lucide-solid/icons/lock'
 import Trash2 from 'lucide-solid/icons/trash-2'
-import { createPageLoad, retainedPageRead, invalidatePageReads, ProductButton, ProductConfirmation, ProductCountStrip, ProductDisclosure, ProductField, ProductFieldError, ProductIcon, ProductIconButton, ProductList, ProductListRow, ProductMenu, ProductNotice, ProductPageLoad, ProductPanelMessage, ProductProgress, ProductSection, ProductSelect, ProductToast, type ProductMenuItem } from '@dinkster/ui'
+import { createPageLoad, retainedPageRead, invalidatePageReads, ProductButton, ProductConfirmation, ProductCountStrip, ProductDisclosure, ProductField, ProductFieldError, ProductIcon, ProductIconButton, ProductList, ProductListRow, ProductMenu, ProductNotice, ProductPageLoad, ProductPanelMessage, ProductProgress, ProductSelect, ProductToast, type ProductMenuItem } from '@dinkster/ui'
 import type { AppState, Backend } from './app-state.js'
+import { PanelPage } from './PanelPage.js'
 import { useSignal } from './solid-adapter.js'
 import { useAppMessage, useModelKindLabel } from './locale.js'
 import { EngineRestartConfirmation, engineHasRunningOrQueuedWork } from './EngineRestartConfirmation.js'
@@ -23,6 +22,7 @@ import { MountFolderForm } from './MountFolderForm.js'
 import { failureMessage, folderFailureMessage, folderWriteFailureMessage } from './request-failure.js'
 import { FolderPath } from './FolderPath.js'
 import { normalizedPath, placeLabel } from './storage-places.js'
+import { DeleteFolderDialog } from './DeleteFolderDialog.js'
 import Ban from 'lucide-solid/icons/ban'
 import Boxes from 'lucide-solid/icons/boxes'
 import RefreshCw from 'lucide-solid/icons/refresh-cw'
@@ -32,6 +32,15 @@ type NativeBackend = Extract<Backend, { protocol: 'dinkster' }>
 type MenuEntry = ProductMenuItem | 'separator'
 type ModelLocation = ModelSettingsState['locations'][number]
 type Place = { readonly location?: ModelLocation; readonly mount?: MountDescriptor }
+
+/** The name of each page Storage shows in place of its place list. */
+const pageTitles = {
+  order: 'storagePanel.order',
+  folders: 'storagePanel.addMount',
+  'add-model': 'storagePanel.addModelFolder',
+  model: 'modelSettings.edit',
+  models: 'modelSettings.title',
+} as const
 
 /** Each place's square and its part of the size bar, biggest place first. */
 const placePalette = ['CONTROL_NET', 'IMAGE', 'CONDITIONING', 'MODEL', 'LATENT', 'MASK', 'CLIP', 'VAE'] as const
@@ -93,6 +102,7 @@ export function StorageFolders(props: {
     settings: MountSettings
     locations: MountLocations | undefined
     models: ModelSettingsState | undefined
+    removal: Awaited<ReturnType<DinksterConnection['folderRemovals']>> | undefined
     operatorNotice: boolean
   } | undefined>()
   const settings = () => page.value()?.settings
@@ -107,9 +117,12 @@ export function StorageFolders(props: {
   const [confirmRestart, setConfirmRestart] = createSignal(false)
   const [editing, setEditing] = createSignal<'model' | 'models' | 'add-model' | 'folders' | 'order'>()
   const [editModel, setEditModel] = createSignal<string>()
+  // A folder page opened from Model management returns there.
+  const [fromModels, setFromModels] = createSignal(false)
   const [leaving, setLeaving] = createSignal<{ readonly id: string; readonly model: boolean; readonly saving?: boolean; readonly location?: string }>()
   const [replacement, setReplacement] = createSignal('')
-  const [notification, setNotification] = createSignal<{ readonly message: string }>()
+  const [notification, setNotification] = createSignal<{ readonly message: string; readonly tone?: 'error' | 'success' }>()
+  const [deleting, setDeleting] = createSignal<FolderRemovalPreview>()
   const [openedModels, setOpenedModels] = createSignal<readonly string[]>([])
   const [openedOtherChildren, setOpenedOtherChildren] = createSignal<readonly string[]>([])
   let generation = 0
@@ -121,8 +134,9 @@ export function StorageFolders(props: {
     try {
       const next = await props.connection.fetchMountSettings()
       if (!current()) return page.value()
-      const [paths, modelState] = await Promise.allSettled([
+      const [paths, modelState, removal] = await Promise.allSettled([
         props.connection.fetchMountLocations(), props.connection.fetchModelSettings(),
+        Promise.resolve().then(() => props.connection.folderRemovals()),
       ])
       // A write invalidates an older refresh without removing its retained answer.
       if (!current()) return page.value()
@@ -134,6 +148,7 @@ export function StorageFolders(props: {
         settings: next,
         locations: paths.status === 'fulfilled' ? paths.value : undefined,
         models: modelState.status === 'fulfilled' ? modelState.value : undefined,
+        removal: removal.status === 'fulfilled' ? removal.value : undefined,
         operatorNotice: paths.status === 'rejected' || modelState.status === 'rejected',
       }
     } catch {
@@ -165,15 +180,26 @@ export function StorageFolders(props: {
     setRestartError(false)
     setConfirmRestart(false)
     setEditing(undefined)
+    setFromModels(false)
     setLeaving(undefined)
+    setDeleting(undefined)
     onCleanup(connection.onMountsChanged(() => { invalidatePageReads(connection); void load() }))
     onCleanup(() => { generation++; read++ })
     untrack(() => { void load() })
   })
   createEffect(() => {
     const request = props.focus
-    if (request !== undefined) setEditing(request.hiddenModels ? 'models' : request.addModelFolder ? 'add-model' : undefined)
+    if (request === undefined) return
+    setFromModels(false)
+    setEditing(request.hiddenModels ? 'models' : request.addModelFolder ? 'add-model' : undefined)
   })
+  const nested = () => fromModels() && (editing() === 'model' || editing() === 'add-model')
+  const close = (page: NonNullable<ReturnType<typeof editing>>) => {
+    const back = nested()
+    setFromModels(false)
+    setEditing(back ? 'models' : undefined)
+    if (page !== 'order') void load()
+  }
   const perform = async (action: () => Promise<unknown>, notify = true) => {
     if (busy()) return
     const owner = generation
@@ -254,6 +280,17 @@ export function StorageFolders(props: {
   const unusedCount = () => unusedModels().length + unusedFolders().length
   const path = (mount: MountDescriptor) => all().find((row) => row.id === mount.id)?.path ?? mount.path
   const disabled = () => busy() || settings()?.mountChangesAllowed !== true
+  const removal = (id: string) => page.value()?.removal?.folders.find((folder) => folder.id === id)
+  const removalBlocked = (folder: FolderRemovalPreview) => !folder.writable ? message('storagePanel.delete.readOnly')
+    : folder.usedBy.length ? message('storagePanel.delete.usedBy', { projects: folder.usedBy.map((project) => `"${project.name}"`).join(', ') })
+    : !folder.available ? message('storagePanel.delete.unavailable') : undefined
+  const deleteItems = (id: string): MenuEntry[] => {
+    const folder = removal(id)
+    const reason = folder && removalBlocked(folder)
+    return folder ? [{ label: message('storagePanel.delete.action'), icon: Trash2, intent: 'remove',
+      disabled: disabled(), ...(reason ? { disabledReason: reason } : {}),
+      onSelect: () => setDeleting(folder) }] : []
+  }
   const counts = (ids: readonly string[]) => ids.map((id) => all().find((row) => row.id === id)).filter((row): row is MountDescriptor => row !== undefined)
   const reading = (mounts: readonly MountDescriptor[]) => {
     const progress = mounts.filter((mount) => mount.state === 'scanning').flatMap((mount) => mount.scanProgress ? [mount.scanProgress] : [])
@@ -319,6 +356,8 @@ export function StorageFolders(props: {
       : (right.weight ?? right.count) - (left.weight ?? left.count) || left.label.localeCompare(right.label))
   }
   const setOutput = (mount: MountDescriptor) => void perform(() => props.connection.selectOutputMount(mount.id))
+  const setImports = (mount: MountDescriptor) => void perform(() => props.connection.updateProjectFolders(
+    selected().map((row) => row.id), settings()?.outputMount ?? null, mount.id))
   const changeAccess = (id: string, mode: 'read' | 'readwrite') => void perform(async () => {
     const connection = props.connection
     const owner = generation
@@ -472,6 +511,7 @@ export function StorageFolders(props: {
       <Show when={mount && mount.id === locations()?.importMount}><span class="storage-folder-role"><ProductIcon icon={Upload} />{message('storagePanel.imports')}</span></Show>
       <Show when={location && models()?.settings.downloadLocation === location.id}><span class="storage-folder-role"><ProductIcon icon={Download} />{message('storagePanel.downloads')}<Show when={location?.space?.status === 'available' ? location.space : undefined}>{(space) => <> - {message('modelDownloads.free', { size: formatByteSize(space().freeBytes) })}</>}</Show></span></Show>
       <Show when={readOnly()}><span class="storage-folder-role"><ProductIcon icon={Lock} />{message('storagePanel.readOnly')}</span></Show>
+      <Show when={mount && removal(mount.id)?.usedBy.length === 0}><span class="storage-folder-role">{message('storagePanel.delete.notUsed')}</span></Show>
       <Show when={mount && !['ready', 'failed', 'scanning'].includes(mount.state)}><span>{mount!.state}</span></Show>
     </span>
   }
@@ -481,6 +521,8 @@ export function StorageFolders(props: {
   }>{folderWriteFailureMessage(reason())}</ProductNotice>}</Show></>
   const mountItems = (mount: MountDescriptor, location?: ModelLocation): MenuEntry[] => [
     ...(mount.mode === 'readwrite' && !mount.saveError && mount.state !== 'failed' && mount.id !== settings()?.outputMount ? [{ label: message('storagePanel.saveHere'), disabled: disabled(), onSelect: () => setOutput(mount) }] : []),
+    ...(mount.mode === 'readwrite' && !mount.saveError && mount.state !== 'failed' && mount.id !== locations()?.importMount &&
+      selected().some((row) => row.id === mount.id) ? [{ label: message('storagePanel.importHere'), disabled: disabled(), onSelect: () => setImports(mount) }] : []),
     { label: message('storagePanel.readOnly'), checked: mount.mode === 'read', disabled: disabled() || settings()?.revision === undefined, onSelect: () => {
       if (mount.mode === 'read') changeAccess(mount.id, 'readwrite')
       else if (mount.id === settings()?.outputMount) { setReplacement(''); setLeaving({ id: mount.id, model: false, saving: true }) }
@@ -492,6 +534,7 @@ export function StorageFolders(props: {
       setReplacement('')
       setLeaving({ id: mount.id, model: false, ...(location?.enabled && location.visibility !== 'always-on' ? { location: location.id } : {}) })
     } },
+    ...deleteItems(mount.id),
   ]
   const modelRow = (location: ModelLocation, mount: MountDescriptor | undefined, color: string | undefined, used: boolean): JSX.Element => {
     const place: Place = mount ? { location, mount } : { location }
@@ -575,7 +618,7 @@ export function StorageFolders(props: {
       ...(location.mode === 'readwrite' && models()?.settings.downloadLocation !== location.id
         ? [{ label: message('storagePanel.downloadHere'), disabled: disabled(), onSelect: () => { const state = models()!; void perform(() => props.connection.updateModelSettings({ ...state.settings, downloadLocation: location.id }, state.revision)) } }] : []),
     ]
-    const items = (): MenuEntry[] => mount ? [...modelItems(), ...(used ? mountItems(mount, location) : [])]
+    const items = (): MenuEntry[] => mount ? [...modelItems(), ...(used ? mountItems(mount, location) : deleteItems(mount.id))]
       : [...modelItems(), ...(location.enabled && location.visibility !== 'always-on'
         ? ['separator' as const, { label: message('projectFolders.remove'), disabled: disabled(), onSelect: () => setLeaving({ id: location.id, model: true }) }] : [])]
     const leavingHere = () => mount ? leaving()?.model === false && leaving()?.id === mount.id && !leaving()?.saving : leaving()?.model === true && leaving()?.id === location.id
@@ -645,7 +688,7 @@ export function StorageFolders(props: {
       status={mount.state === 'failed' || mount.saveError || reading([mount]) ? <>{mountStatus(mount)}<Show when={reading([mount])}>{(progress) => scan(progress())}</Show></> : undefined}
       action={<ProductMenu icon={Ellipsis} iconOnly fill="quiet" label={message('storagePanel.actions', { folder: placeName(place) })} items={used
         ? [{ label: message('storagePanel.openAssets'), onSelect: () => props.onOpenAssets(mount.id) }, ...mountItems(mount)]
-        : [{ label: message('storagePanel.use'), intent: 'add', disabled: disabled(), onSelect: () => useFolder(mount.id) }]} />} />}>
+        : [{ label: message('storagePanel.use'), intent: 'add', disabled: disabled(), onSelect: () => useFolder(mount.id) }, ...deleteItems(mount.id)]} />} />}>
       <li class="dinkster-row" data-mount-id={mount.id}>{removalQuestion(mount.id, false, placeName(place))}</li>
     </Show>
   }
@@ -667,12 +710,6 @@ export function StorageFolders(props: {
     id: place.mount!.id, name: placeName(place), detail: placeFacts(place), size: placeBytes(place),
   })))
   const orderPage = () => <>
-    <nav class="storage-order-path">
-      <ProductIconButton icon={ChevronLeft} label={message('storagePanel.backToStorage')} onClick={() => setEditing(undefined)} />
-      <ProductButton fill="quiet" onClick={() => setEditing(undefined)}>{message('storagePanel.title')}</ProductButton>
-      <ProductIcon icon={ChevronRight} />
-      <strong aria-current="page">{message('storagePanel.order')}</strong>
-    </nav>
     <p class="dinkster-description">{message('storagePanel.orderNote')}</p>
     <Show when={modelOrder().length > 0}>
       <OrderList label={message('storagePanel.orderModelFolders')} rows={modelOrder()} disabled={busy() || models()?.changesAllowed !== true}
@@ -716,16 +753,27 @@ export function StorageFolders(props: {
           <ProductList label={message('storagePanel.unused', { count: unusedCount() })} variant="plain"><For each={unusedPlaces()}>{(place) => placeRow(place, undefined, false)}</For></ProductList>
         </ProductDisclosure></Show>
       </>}>
-        {(editor) => <>
+        {(editor) => <PanelPage title={message(pageTitles[editor()])} from={message(nested() ? pageTitles.models : 'storagePanel.title')}
+          onBack={() => close(editor())}>
           <Show when={editor() === 'order'}>{orderPage()}</Show>
-          <Show when={editor() !== 'order'}><ProductButton density="panel" icon={ChevronLeft} onClick={() => { setEditing(undefined); void load() }}>{message('storagePanel.title')}</ProductButton></Show>
-          <Show when={editor() === 'model'}><ProductSection title={message('modelSettings.edit')}><ModelSettings variant="storage" connection={props.connection} backendLabel="" backendUrl={props.backendUrl} editLocation={editModel()} onFailure={props.onFailure} onCancel={() => setEditing(undefined)} onChanged={() => { setEditing(undefined); void load() }} /></ProductSection></Show>
-          <Show when={editor() === 'add-model'}><ProductSection title={message('storagePanel.addModelFolder')}><ModelSettings variant="storage" connection={props.connection} backendLabel="" backendUrl={props.backendUrl} onFailure={props.onFailure} onCancel={() => setEditing(undefined)} onChanged={() => { setEditing(undefined); void load() }} /></ProductSection></Show>
-          <Show when={editor() === 'models'}><ModelSettings connection={props.connection} providerConnection={props.connection} visibilityConnection={props.connection} backendLabel="" backendUrl={props.backendUrl} focusHiddenModels={props.focus?.hiddenModels === true} onChanged={() => { void load() }} /></Show>
-          <Show when={editor() === 'folders'}><ProductSection title={message('storagePanel.addMount')}><MountFolderForm variant="storage" connection={props.connection} backendUrl={props.backendUrl} onFailure={props.onFailure} onCancel={() => setEditing(undefined)} onGranted={() => { setEditing(undefined); void load() }} /></ProductSection></Show>
-        </>}
+          <Show when={editor() === 'model'}><ModelSettings variant="storage" connection={props.connection} backendUrl={props.backendUrl} editLocation={editModel()} onFailure={props.onFailure} onCancel={() => close('model')} onChanged={() => close('model')} /></Show>
+          <Show when={editor() === 'add-model'}><ModelSettings variant="storage" connection={props.connection} backendUrl={props.backendUrl} onFailure={props.onFailure} onChanged={() => close('add-model')} /></Show>
+          <Show when={editor() === 'models'}><ModelSettings connection={props.connection} providerConnection={props.connection} visibilityConnection={props.connection} backendUrl={props.backendUrl} focusHiddenModels={props.focus?.hiddenModels === true} onChanged={() => { void load() }}
+            onAddFolder={() => { setFromModels(true); setEditing('add-model') }} onEditFolder={(id) => { setFromModels(true); setEditModel(id); setEditing('model') }} /></Show>
+          <Show when={editor() === 'folders'}><MountFolderForm variant="storage" connection={props.connection} backendUrl={props.backendUrl} onFailure={props.onFailure} onCancel={() => setEditing(undefined)} onGranted={() => { setEditing(undefined); void load() }} /></Show>
+        </PanelPage>}
       </Show>
     </ProductPageLoad>
+    <Show when={deleting()}>{(folder) => <DeleteFolderDialog folder={folder()} connection={props.connection}
+      blocked={removalBlocked} onCancel={() => setDeleting(undefined)} onDeleted={async (folder, result) => {
+        const owner = generation
+        setDeleting(undefined)
+        await load()
+        if (owner !== generation) return
+        setNotification({ message: message(result.removed ? 'storagePanel.delete.done' : 'storagePanel.delete.remaining', {
+          folder: folder.name, count: result.remainingFiles,
+        }), ...(result.removed ? {} : { tone: 'error' }) })
+      }} />}</Show>
     <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
   </div>
 }

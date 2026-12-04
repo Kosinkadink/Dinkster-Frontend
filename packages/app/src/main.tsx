@@ -4,9 +4,9 @@ import { syntheticWorkflow } from '@dinkster/core'
 import { uuidv4 } from '@dinkster/client'
 import { App } from './App.js'
 import { projectsPage, Shell, type ShellNavigation } from './Shell.js'
-import { readHomeStatus } from './shell-route.js'
+import { readHomeStatus, readInstallationFrontends, readProjectInstallation, type HomeStatus } from './shell-route.js'
 import { AppState, isReadOnlyTab } from './app-state.js'
-import { currentProjectPerson, restoreProjectEditor } from './project-editor.js'
+import { currentProjectPerson, recoverBrowserProjectId, restoreProjectEditor } from './project-editor.js'
 import { createBootIndicatorElement, startBootIndicator } from './boot-indicator.js'
 import { desktopBridge } from './desktop-bridge.js'
 import { bindLocale, bindPersistedLocale } from './locale.js'
@@ -75,7 +75,25 @@ declare global {
 }
 
 async function bootstrap(): Promise<void> {
+  let project = new URLSearchParams(location.search).get(PROJECT_URL_PARAM)
+  try {
+    const recovered = await recoverBrowserProjectId(projectIdFromSearch(location.search))
+    if (validProjectId(project) && recovered !== project) {
+      const url = new URL(location.href)
+      url.searchParams.set(PROJECT_URL_PARAM, recovered)
+      history.replaceState(null, '', url)
+      project = recovered
+      initializeProjectScope(recovered)
+    }
+  } catch (error) {
+    // An unavailable library must not hide Home's startup or recovery controls.
+    console.warn('Browser project recovery could not finish', error)
+  }
   const homeRead = projectsPage === undefined ? undefined : readHomeStatus()
+  // These reads choose the route, not the project scope or the person on its engine.
+  const installationRead = projectsPage !== undefined && validProjectId(project)
+    ? readProjectInstallation(project).then((installation) => ({ projectId: project, installation })).catch(() => undefined) : undefined
+  const frontendsRead = installationRead === undefined ? undefined : readInstallationFrontends().catch(() => undefined)
   // Canvas measurement must use the same loaded faces as DOM text.
   await Promise.all([
     document.fonts.load('400 13px "Noto Sans"'),
@@ -90,17 +108,20 @@ async function bootstrap(): Promise<void> {
     : undefined
   const home = await homeRead
   if (home !== undefined && projectsPage !== undefined) {
+    const [initialProject, frontends] = await Promise.all([installationRead, frontendsRead])
     // The projects page shares the editor's language.
     bindPersistedLocale(globalThis.localStorage, document.documentElement, navigator.language, desktopLocale)
-    render(() => <Shell home={home} page={projectsPage!} onContentReady={hideBoot} mountEditor={async (projectId, host, shell, projectName, onFrame) => {
-      const dispose = await startProjectEditor(host, projectId, desktopLocale, desktopWindow, shell, projectName, onFrame)
+    render(() => <Shell home={home} page={projectsPage!}
+      {...(initialProject !== undefined ? { initialProject } : {})}
+      {...(frontends !== undefined ? { initialFrontends: frontends } : {})}
+      onContentReady={hideBoot} mountEditor={async (projectId, host, shell, projectName, onFrame, currentHome) => {
+      const dispose = await startProjectEditor(host, projectId, desktopLocale, desktopWindow, currentHome?.state === 'ready' ? currentHome : await readHomeStatus(), shell, projectName, onFrame)
       return dispose
     }} />, root)
     revealRoot()
     return
   }
-  const project = new URLSearchParams(location.search).get(PROJECT_URL_PARAM)
-  if (validProjectId(project)) await startProjectEditor(root, project, desktopLocale, desktopWindow)
+  if (validProjectId(project)) await startProjectEditor(root, project, desktopLocale, desktopWindow, home)
   else await startEditor(root, desktopLocale, desktopWindow, undefined)
   hideBoot()
   revealRoot()
@@ -112,11 +133,23 @@ async function startProjectEditor(
   projectId: string,
   desktopLocale: string | undefined,
   desktopWindow: Parameters<typeof App>[0]['desktopWindow'],
+  home: HomeStatus | undefined,
   shell?: ShellNavigation,
   projectName?: string,
   onFrame?: (dispose: () => void) => void,
 ): Promise<() => void> {
-  const home = await readHomeStatus()
+  const recovered = await recoverBrowserProjectId(projectId)
+  if (recovered !== projectId) {
+    if (shell !== undefined) {
+      shell.openProject(recovered)
+      return () => {}
+    }
+    const url = new URL(location.href)
+    url.searchParams.set(PROJECT_URL_PARAM, recovered)
+    history.replaceState(null, '', url)
+    projectId = recovered
+    projectName = undefined
+  }
   if (home === undefined || home.state === 'ready') {
     const person = await currentProjectPerson()
     initializeProjectScope(projectId, person)
@@ -204,16 +237,25 @@ async function startEditor(
     app.dispose()
     return { app, dispose: () => {} }
   }
-  void app.loadKeptSchemas().catch((error: unknown) => console.warn('Kept node tables unavailable', error))
   const [projectOpening, setProjectOpening] = createSignal(options.restoreProject === true)
   let disposed = false
+  const emptyWorkspace = app.tabs.get().every((tab) =>
+    Object.values(tab.store.doc.graphs).every((graph) => Object.keys(graph.nodes).length === 0))
   const started = app.start()
   const opening = options.restoreProject ? restoreProjectEditor(app) : Promise.resolve(app)
   void opening.then(() => { if (!disposed) setProjectOpening(false) }, () => {})
+  // Empty canvases need document authority, not a synchronous node-table build.
+  const emptyFrame = options.restoreProject && emptyWorkspace
+    ? opening.then(() => new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+    }), () => undefined)
+    : undefined
+  void app.loadKeptSchemas(emptyFrame).catch((error: unknown) => console.warn('Kept node tables unavailable', error))
 
   const disposeRender = render(() => <App
     app={app}
     projectOpening={projectOpening()}
+    awaitNodeTables
     initialProjectName={projectName}
     {...(desktopWindow ? { desktopWindow } : {})}
     {...(shell ? { shell } : {})}

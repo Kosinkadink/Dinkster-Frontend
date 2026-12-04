@@ -18,7 +18,8 @@
 import { createSignal, onCleanup, onMount, Show, type Accessor, type JSX } from 'solid-js'
 import { asConnectionId } from '@dinkster/core'
 import { DinksterConnection, RequestFailure, requestFetch, requestFailure, requestFailureReason } from '@dinkster/client'
-import { activeProjectId } from './projects.js'
+import { activeProjectId, clearProjectBrowserState } from './projects.js'
+import { ProductToast } from '@dinkster/ui'
 import {
   openPath,
   readHomeStatus,
@@ -62,6 +63,9 @@ export interface ShellNavigation {
   readonly selectedProjectId: Accessor<string | undefined>
   readonly editorProjectName: Accessor<string | undefined>
   setEditorProjectName(name: string | undefined): void
+  readonly unsavedBoards: (projectId: string) => number
+  setEditorUnsavedBoards(count: number): void
+  projectDeleted(projectId: string, notify?: boolean): Promise<void>
   /** Reuse the current editor; otherwise read its saved installation from Home when absent. */
   openProject(projectId: string, installation?: ShellInstallation, projectName?: string): void
   showProjects(options?: { readonly newProject?: boolean; readonly installationRoot?: string }): void
@@ -75,7 +79,7 @@ export type ProjectsPageComponent = (props: { readonly shell: ShellNavigation })
 export const projectsPage: ProjectsPageComponent | undefined = ProjectsPage
 
 /** Mounts one project's editor into ``host``; resolves once it has drawn, with its disposer. */
-export type MountEditor = (projectId: string, host: HTMLElement, shell: ShellNavigation, initialProjectName?: string, onFrame?: (dispose: () => void) => void) => Promise<() => void>
+export type MountEditor = (projectId: string, host: HTMLElement, shell: ShellNavigation, initialProjectName?: string, onFrame?: (dispose: () => void) => void, home?: HomeStatus) => Promise<() => void>
 
 const reducedMotion = (): boolean => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
@@ -100,6 +104,8 @@ export function Shell(props: {
   readonly home: HomeStatus
   readonly page: ProjectsPageComponent
   readonly mountEditor: MountEditor
+  readonly initialProject?: { readonly projectId: string; readonly installation: ProjectInstallation | undefined }
+  readonly initialFrontends?: ReadonlyMap<string, InstallationFrontend>
   readonly onContentReady?: () => void
   /** Leaves this page for another address; a stand-in in tests. */
   readonly navigate?: (url: string) => void
@@ -113,22 +119,23 @@ export function Shell(props: {
   const [opening, setOpening] = createSignal<ProjectOpening>()
   const [editorProject, setEditorProject] = createSignal<string>()
   const [editorProjectName, setEditorProjectName] = createSignal<string>()
+  const [editorUnsavedBoards, setEditorUnsavedBoards] = createSignal(0)
+  const [notification, setNotification] = createSignal<{ readonly message: string; readonly tone: 'info' }>()
   let editorHost!: HTMLDivElement
   let heldHost!: HTMLDivElement
   let coverElement!: HTMLDivElement
   let disposeEditor: (() => void) | undefined
   let openInstallation: ProjectInstallation | undefined = props.home.open
+  let home: HomeStatus | undefined = view().kind === 'editor' ? props.home : undefined
   let editorInstallation: ProjectInstallation | undefined
-  let facts: Promise<ReadonlyMap<string, InstallationFrontend>> | undefined
+  let initialProject = props.initialProject
+  let facts = props.initialFrontends === undefined ? undefined : Promise.resolve(props.initialFrontends)
   let attempt = 0
   let pageFade = 0
   let mounting: Promise<void> = Promise.resolve()
 
-  const factsFor = async (root: string | undefined): Promise<InstallationFrontend | undefined> => {
-    if (root === undefined) return undefined
+  const readFacts = (): Promise<ReadonlyMap<string, InstallationFrontend>> =>
     facts ??= recovery.read(readInstallationFrontends).catch(() => new Map())
-    return (await facts).get(root)
-  }
 
   const push = (next: ShellView): void => {
     setView(next)
@@ -222,10 +229,12 @@ export function Shell(props: {
       setEditorProject(undefined)
       setEditorProjectName(undefined)
       try {
+        const openingHome = home
+        home = undefined
         const dispose = await props.mountEditor(projectId, editorHost, navigation, initialProjectName, (dispose) => {
           if (run !== attempt) dispose()
           else disposeEditor = dispose
-        })
+        }, openingHome)
         if (run !== attempt) dispose()
         else {
           disposeEditor = dispose
@@ -254,6 +263,7 @@ export function Shell(props: {
     if (run !== attempt || answer === undefined) return
     if (answer.error !== undefined) throw new RequestFailure('POST', '/supervisor/engine', 200, answer.message ?? answer.error)
     openInstallation = installation
+    home = answer
   }
 
   /** The page-load path: wait for the engine and the address, then leave on the frame colour. */
@@ -357,6 +367,7 @@ export function Shell(props: {
 
   const open = async (projectId: string, installation?: ShellInstallation, projectName?: string): Promise<void> => {
     const run = ++attempt
+    if (run !== 1) home = undefined
     if (projectId === editorProject() && openInstallation !== undefined &&
         sameInstallation(editorInstallation, openInstallation) &&
         (installation === undefined || sameInstallation(editorInstallation, installation))) {
@@ -369,9 +380,12 @@ export function Shell(props: {
       return
     }
     setOpening({ projectId, line: message('shell.opening.here') })
+    const installationFacts = readFacts()
+    const initial = initialProject
+    initialProject = undefined
     if (installation === undefined) {
       try {
-        installation = await recovery.read(() => readProjectInstallation(projectId))
+        installation = initial?.projectId === projectId ? initial.installation : await recovery.read(() => readProjectInstallation(projectId))
       } catch (error) {
         if (run !== attempt) return
         push({ kind: 'projects', newProject: false })
@@ -380,7 +394,7 @@ export function Shell(props: {
         return
       }
     }
-    const path = installation === undefined ? { kind: 'unavailable' as const } : openPath(await factsFor(installation.root))
+    const path = installation === undefined ? { kind: 'unavailable' as const } : openPath((await installationFacts).get(installation.root))
     if (run !== attempt) return
     const target = installation
     if (path.kind === 'own' && target !== undefined) return openElsewhere(projectId, { ...target, ...installation }, path.reason, run)
@@ -400,6 +414,21 @@ export function Shell(props: {
     selectedProjectId: () => opening()?.projectId ?? editorProject() ?? (view().kind === 'editor' ? activeProjectId() : undefined),
     editorProjectName: () => editorProject() === undefined ? undefined : editorProjectName(),
     setEditorProjectName,
+    unsavedBoards: (projectId) => editorProject() === projectId ? editorUnsavedBoards() : 0,
+    setEditorUnsavedBoards,
+    projectDeleted: async (projectId, notify = false) => {
+      const current = view()
+      if (editorProject() === projectId || opening()?.projectId === projectId || current.kind === 'editor' && current.projectId === projectId) {
+        navigation.showProjects()
+        disposeEditor?.()
+        disposeEditor = undefined
+        setEditorProject(undefined)
+        setEditorProjectName(undefined)
+        await mounting.catch(() => undefined)
+      }
+      clearProjectBrowserState(projectId)
+      if (notify) setNotification({ message: message('projects.delete.elsewhere'), tone: 'info' })
+    },
     openProject: (projectId, installation, projectName) => void open(projectId, installation, projectName),
     returnToEditor: () => {
       const projectId = editorProject()
@@ -484,6 +513,7 @@ export function Shell(props: {
         </div>
       </Show>
       <div class="app-shell-cover" ref={coverElement} classList={{ 'app-shell-covered': covered() }} data-testid="app-shell-cover" />
+      <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
     </div>
   )
 }

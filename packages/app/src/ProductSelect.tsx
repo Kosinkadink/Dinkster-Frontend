@@ -304,7 +304,7 @@ export function ProductSelect<T>(props: {
             aria-hidden={presence.closing() || undefined}
             data-density={trigger?.closest('[data-density]')?.getAttribute('data-density') ?? undefined}
             role="listbox"
-            onWheel={pointer.wheel}
+            on:wheel={{ handleEvent: pointer.wheel, capture: true }}
             onPointerLeave={pointer.leave}
             onScroll={() => { if (listbox) pointer.scroll(listbox) }}
             aria-busy={pending()}

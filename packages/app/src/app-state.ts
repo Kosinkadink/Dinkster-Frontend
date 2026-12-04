@@ -38,6 +38,7 @@ import {
   boardMediaKindOf,
   canonicalJson,
   canonicalTypeIdOf,
+  regionOutputMetadataOf,
   automaticValuesOfJob,
   companionSourcesOf,
   compile,
@@ -186,7 +187,7 @@ import {
 } from '@dinkster/core'
 import { lookupAnswersOf, recordRunAnswers } from './lookup-demand.js'
 import { FileFacts } from './file-facts.js'
-import { videoInputFacts } from './video-frames.js'
+import { pictureDescriptorFacts, videoInputFacts } from './video-frames.js'
 import { videoTiming } from './video-preview.js'
 import { editorInputSource } from './in-node-editor-source.js'
 import {
@@ -210,6 +211,7 @@ import {
   type ModelDownloadJob,
   type ModelDownloadRequirement,
   type ExecutionState,
+  type ExecutionSubmitter,
   type ExecutionStatus,
   type HistoryRunRecord,
   type LibraryRecord,
@@ -295,6 +297,8 @@ import { ProblemFixes, problemFixKey } from './problem-fixes.js'
 import { RemoteTemplateCatalog, type RemoteTemplateDescriptor } from './template-catalog.js'
 import type { CatalogNode } from './node-catalog.js'
 import { activeProjectId, migrateBrowserProjects, scopedSharedName, scopedStorageKey } from './projects.js'
+import { classifyDroppedFile } from './file-drop.js'
+import { RecentDocuments, type RecentDocument } from './recent-documents.js'
 import { keepSchemas, keptRegistry, newerKeptTable, readKeptSchemas } from './kept-schemas.js'
 import { ExtensionEditorHost, HostUiContributionRegistry, HostUiProviderHost } from './host-ui.js'
 import { ExtensionWorld } from './extension-world.js'
@@ -513,10 +517,12 @@ const decodeWorkspaceOutputSummary = (value: unknown): NodeOutputSummary | undef
   const inline = value['value']
   if (inline !== undefined &&
     typeof inline !== 'string' && typeof inline !== 'boolean' && !workspaceNumber(inline)) return undefined
+  const meta = value['typeId'] === 'REGION' ? regionOutputMetadataOf(value['meta']) : undefined
   return {
     typeId: value['typeId'],
     ...(length === undefined ? {} : { length }),
     ...(inline === undefined ? {} : { value: inline }),
+    ...(meta === undefined ? {} : { meta }),
   }
 }
 
@@ -3153,6 +3159,7 @@ export class AppState {
   readonly activeTabId: Signal<string> = createSignal('')
   readonly pages: ReturnType<typeof createAppPageTabs>
   readonly boards: BoardWorkspace
+  readonly recentDocuments = new RecentDocuments()
   readonly boardCardSubmissions = createSignal<ReadonlyMap<string, {
     readonly controller: AbortController
     readonly entry: BoardEntry
@@ -3506,6 +3513,7 @@ export class AppState {
     this.editorSplits = new EditorSplitStore(this.settings)
     this.pages = createAppPageTabs(this)
     this.uninstallBoardPages = installBoardPages(this)
+    this.boards.libraryChanged.subscribe(() => this.rememberActiveDocument())
     const resultSubscriptions = [this.store.executions, this.boards.entries, this.backendsTick]
       .map((signal) => signal.subscribe(() => this.deliverBoardResults()))
     resultSubscriptions.push(this.boards.entries.subscribe(() => this.refreshBoardWorkflowPresence()))
@@ -3904,6 +3912,7 @@ export class AppState {
       this.syncWorkspaceTabs()
     })
     this.activeTabId.subscribe((activeId) => {
+      this.rememberActiveDocument()
       this.workflowOpenIntent += 1
       this.boardWorkflowJump.set(undefined)
       this.clearBoardWorkflowPresence()
@@ -4765,14 +4774,16 @@ export class AppState {
 
   private refreshWorkflowAssets(tab: Tab): void {
     if (this.disposed || isReadOnlyTab(tab)) return
-    this.refreshWorkflowFileFacts(tab)
     this.refreshWorkflowModels(tab)
     const backend = this.backendForTab(tab)
-    const occurrences = workflowAssetOccurrences(tab.store.doc)
+    const occurrences = workflowAssetOccurrences(tab.store.doc, this.registryForTab(tab)?.resolve)
     const signature = JSON.stringify(occurrences)
     const status = backend.connection.status.get()
     const previous = this.workflowAssetChecks.get(tab.store)
-    if (previous?.backend === backend && previous.signature === signature && previous.status === status) return
+    if (previous?.backend === backend && previous.signature === signature && previous.status === status) {
+      this.refreshWorkflowFileFacts(tab)
+      return
+    }
     previous?.controller.abort()
     const check = { backend, signature, status, controller: new AbortController(), completion: Promise.resolve() }
     this.workflowAssetChecks.set(tab.store, check)
@@ -4781,18 +4792,13 @@ export class AppState {
       this.backendForTab(tab) === backend
     const publish = (diagnostics: readonly Diagnostic[]): void => {
       if (!isCurrent()) return
-      this.problems.update((problems) => problems.filter((problem) => problem.owner !== tab.id ||
-        (problem.code !== 'asset.availability.missing' && problem.code !== 'asset.availability.unchecked')))
-      this.reportProblems(tab.id, diagnostics)
+      this.refreshWorkflowFileFacts(tab, diagnostics)
     }
     publish([])
     if (backend.protocol !== 'dinkster' || occurrences.length === 0) return
     const unchecked = (): void => publish([diag('warning', 'validation', 'asset.availability.unchecked',
       `Could not check workflow asset presence on ${backend.label}. No files were acquired.`)])
-    if (status !== 'connected') {
-      unchecked()
-      return
-    }
+    if (status !== 'connected') return
     const signal = AbortSignal.any([check.controller.signal, AbortSignal.timeout(5000)])
     const observation = backend.connection.checkAssetAvailability(occurrences.map(({ asset }) => asset.digest), {
       scope: 'local', signal,
@@ -4834,25 +4840,32 @@ export class AppState {
     })
   }
 
-  private refreshWorkflowFileFacts(tab: Tab): void {
+  private refreshWorkflowFileFacts(tab: Tab, availability?: readonly Diagnostic[]): void {
     const backend = this.backendForTab(tab)
     const provider = backend.fileFacts
     const occurrences = workflowAssetOccurrences(tab.store.doc, this.registryForTab(tab)?.resolve)
+    const owned = this.problems.get().filter((problem) => problem.owner === tab.id)
+    const missing = new Set((availability ?? owned).filter((problem) => problem.code === 'asset.availability.missing')
+      .map((problem) => problem.data?.['digest']))
     if (backend.connection.status.get() === 'connected') {
       for (const digest of new Set(occurrences.map(({ asset }) => asset.digest))) void provider.ensure(digest)
     }
     const diagnostics = occurrences.flatMap(({ graph, node, input, asset, instancePath }) => {
       const reason = provider.reason(asset.digest)
-      return reason === undefined ? [] : [diag('warning', 'validation', 'asset.facts.failed', `${asset.name}: ${reason}`, {
+      return reason === undefined || missing.has(asset.digest) ? [] : [diag('warning', 'validation', 'asset.facts.failed', `${asset.name}: ${reason}`, {
         refs: [{ graphId: graph, nodeId: node, valueKey: input, direction: 'input' }],
         ...(instancePath === undefined ? {} : { anchor: {
           occurrence: { instancePath: instancePath.map(asNodeId), node: asNodeId(node) },
         } }),
       })]
     })
-    const previous = this.problems.get().filter((problem) => problem.owner === tab.id && problem.code === 'asset.facts.failed')
-    if (JSON.stringify(previous.map(({ owner: _owner, ...problem }) => problem)) !== JSON.stringify(diagnostics)) {
-      this.replaceProblems(tab.id, [...this.problems.get().filter((problem) => problem.owner === tab.id && problem.code !== 'asset.facts.failed'), ...diagnostics])
+    const previous = owned.filter((problem) => problem.code === 'asset.facts.failed')
+    if (availability !== undefined || JSON.stringify(previous.map(({ owner: _owner, ...problem }) => problem)) !== JSON.stringify(diagnostics)) {
+      // Publish presence and read failures together so a missing file never counts twice.
+      this.problems.update((problems) => [...problems.filter((problem) => problem.owner !== tab.id ||
+        (problem.code !== 'asset.facts.failed' && (availability === undefined ||
+          (problem.code !== 'asset.availability.missing' && problem.code !== 'asset.availability.unchecked')))),
+        ...[...(availability ?? []), ...diagnostics].map((problem) => ({ ...problem, owner: tab.id }))])
     }
   }
 
@@ -7429,7 +7442,7 @@ export class AppState {
     const alone = this.editCompanions.size > 0 ? tab.store.prepareDispatch?.(invocation) : undefined
     const after = alone === undefined ? tab.store.doc : alone.ok ? alone.document : undefined
     const companions = after === undefined ? [] : [...this.editCompanions].flatMap((companion) => companion(tab, invocation, after) ?? [])
-    if (companions.length > 0) invocation = { command: 'batch', params: { invocations: [
+    if (companions.length > 0) invocation = { ...invocation, command: 'batch', params: { invocations: [
       ...(invocation.command === 'batch' ? (invocation.params as JsonObject)['invocations'] as readonly Json[]
         : [{ command: invocation.command, params: invocation.params } as unknown as Json]),
       ...companions.map((companion) => ({ command: companion.command, params: companion.params }) as unknown as Json),
@@ -7449,7 +7462,7 @@ export class AppState {
       return runSteps(store, parts, host, {
         onEdit: true, noWait: true,
         lead: invocation.command === 'batch' ? (invocation.params as JsonObject)['invocations'] as unknown as readonly CommandInvocation[] : [invocation],
-        dispatch: (invocation) => this.dispatchCorrectedEditTo(tab, invocation, reportFailure),
+        dispatch: (batch) => this.dispatchCorrectedEditTo(tab, { ...batch, ...(invocation.historyGroup === undefined ? {} : { historyGroup: invocation.historyGroup }) }, reportFailure),
         unchanged: (document) => tab.store === store && document === prepared.currentDocument,
         stillCurrent: () => this.tabs.get().includes(tab) && tab.store === store,
         onStored: (record, document) => { stored = { ok: true, doc: document, ...record, diagnostics: [] } },
@@ -7497,6 +7510,7 @@ export class AppState {
     return this.applyProblemFixes(tab, fixes, true, {
       lead: invocation.command === 'batch'
         ? (invocation.params as JsonObject).invocations as unknown as readonly CommandInvocation[] : [invocation],
+      dispatch: (batch) => this.dispatchTo(tab, { ...batch, ...(invocation.historyGroup === undefined ? {} : { historyGroup: invocation.historyGroup }) }, reportFailure),
       unchanged: (document) => tab.store === store && document === prepared.currentDocument,
       onStored: (record, document) => { stored = { ok: true, doc: document, ...record, diagnostics: [] } },
     }).then((outcome): CommandOutcome => {
@@ -8935,7 +8949,7 @@ export class AppState {
    * ingress also detects full LiteGraph/ComfyUI workflows and imports them
    * through the schema-aware legacy translator.
    */
-  async importWorkflowFile(file: Pick<File, 'name' | 'text'>, stillOwned: () => boolean = () => true, originalPrompt?: JsonObject): Promise<boolean> {
+  async importWorkflowFile(file: Pick<File, 'name' | 'text'>, stillOwned: () => boolean = () => true, originalPrompt?: JsonObject, origin: 'open' | 'drop' = 'open'): Promise<boolean> {
     const current = this.beginDocumentOpen()
     const destination = this.activeTab()
     const backend = destination === undefined ? this.backends.get()[0]! : this.backendForTab(destination)
@@ -8946,11 +8960,12 @@ export class AppState {
       const title = file.name.replace(/\.json$/i, '') || 'Imported workflow'
       const text = await file.text()
       if (!stillWanted()) return false
-      if (!await this.openDocumentOnBackend(JSON.parse(text) as unknown, title, backend, stillWanted, true, originalPrompt, null)) {
+      const opened = await this.openDocumentOnBackend(JSON.parse(text) as unknown, title, backend, stillWanted, true, originalPrompt, null)
+      if (!opened) {
         if (stillWanted()) this.showTransientStatus(`Could not import ${file.name}: workflow was not opened`, { tone: 'error', persistent: true })
         return false
       }
-      this.showTransientStatus('Imported', { subject: { icon: Workflow, name: file.name } })
+      if (origin === 'drop') this.showTransientStatus('Dropped in', { subject: { icon: Workflow, name: opened.title } })
       return true
     } catch (error) {
       if (!stillWanted()) return false
@@ -8961,6 +8976,55 @@ export class AppState {
       this.showTransientStatus(`Could not import ${file.name}: ${message}`, { tone: 'error', persistent: true })
       return false
     }
+  }
+
+  private rememberActiveDocument(): void {
+    const tab = this.activeTab()
+    const saved = tab === undefined ? undefined : this.savedWorkflows.get(tab.id)
+    if (saved?.recordId !== undefined && saved.baseUrl !== undefined) {
+      this.recentDocuments.remember({ kind: 'workflow', recordId: saved.recordId, baseUrl: saved.baseUrl, title: tab!.title })
+      return
+    }
+    const board = this.boards.entries.get().find((entry) => `page:board:${entry.id}` === this.activeTabId.get())
+    const recordId = board === undefined ? undefined : this.boards.savedRecordId(board.id)
+    if (board !== undefined && recordId !== undefined)
+      this.recentDocuments.remember({ kind: 'board', recordId, baseUrl: board.baseUrl, title: board.title })
+  }
+
+  async openRecentDocument(entry: RecentDocument): Promise<boolean> {
+    const backend = this.backends.get().find((backend) => backend.baseUrl === entry.baseUrl && backend.protocol === 'dinkster')
+    if (!backend) {
+      this.showTransientStatus('The backend for this document is not connected.', { tone: 'error', persistent: true })
+      return false
+    }
+    if (entry.kind === 'workflow') return this.openFromLibrary(entry.recordId, backend.id)
+    const current = this.beginDocumentOpen()
+    try {
+      const board = await this.boards.openSaved(entry.recordId, backend.baseUrl, current)
+      return current() && this.pages.open(`board:${board.id}`) !== undefined
+    } catch (error) {
+      if (current()) this.showTransientStatus(failureMessage(error, 'The board could not be opened.'), { tone: 'error', persistent: true })
+      return false
+    }
+  }
+
+  async importWorkflowDrop(file: File, stillOwned: () => boolean): Promise<boolean> {
+    const current = this.beginDocumentOpen()
+    const project = activeProjectId()
+    const stillWanted = () => current() && stillOwned() && activeProjectId() === project
+    const classification = await classifyDroppedFile(file)
+    if (!stillWanted()) return false
+    const ownsDestination = () => stillOwned() && activeProjectId() === project
+    if (classification.kind === 'workflow') return this.importWorkflowFile(file, ownsDestination, undefined, 'drop')
+    if (classification.kind === 'image' && classification.embeddedWorkflow !== undefined) {
+      return this.importWorkflowFile({ name: file.name, text: async () => JSON.stringify(classification.embeddedWorkflow) },
+        ownsDestination, classification.embeddedPrompt, 'drop')
+    }
+    if (classification.kind === 'latent' && classification.metadata.workflow !== undefined)
+      return this.importWorkflowFile({ name: file.name, text: async () => JSON.stringify(classification.metadata.workflow) }, ownsDestination, undefined, 'drop')
+    this.showTransientStatus(classification.kind === 'rejected' ? classification.message : 'Drop a workflow file to open it.',
+      { tone: 'error', persistent: true })
+    return false
   }
 
   private openWorkflowFilePicker(): void {
@@ -9070,6 +9134,7 @@ export class AppState {
     }
     this.setSavedWorkflow(tab.id, saved)
     this.applySavedWorkflow(tab, saved)
+    this.rememberActiveDocument()
     this.syncWorkspaceTabs()
     await this.workspaceOperationSubmission
     this.schedulePersistTabs()
@@ -9910,13 +9975,14 @@ export class AppState {
    * answers: this browser's copy or the table the always-on process recorded
    * from the engine, whichever was recorded last.
    */
-  async loadKeptSchemas(): Promise<void> {
+  async loadKeptSchemas(readyToBuild?: Promise<unknown>): Promise<void> {
     const project = activeProjectId()
     await Promise.all(this.backends.get().map(async (backend) => {
       const kept = newerKeptTable(...await Promise.all([
         readKeptSchemas(backend.baseUrl, project),
         backend.connection.fetchProvisionalSchemas(),
       ]))
+      await readyToBuild
       if (this.disposed || activeProjectId() !== project || !this.backends.get().includes(backend) ||
           kept === undefined || backend.registry.get() !== undefined) return
       backend.keptRegistry.set(keptRegistry(backend.id, kept))
@@ -10031,10 +10097,12 @@ export class AppState {
           continue
         }
         const descriptor = peek.descriptor
+        const meta = descriptor.typeId === 'REGION' ? regionOutputMetadataOf(descriptor.meta) : undefined
         const summary: NodeOutputSummary = {
           typeId: descriptor.typeId,
           ...(descriptor.length === undefined ? {} : { length: descriptor.length }),
           ...(descriptor.value === undefined ? {} : { value: descriptor.value }),
+          ...(meta === undefined ? {} : { meta }),
         }
         nodes[nodeId] = {
           ...progress,
@@ -10309,7 +10377,7 @@ export class AppState {
   }
 
   /** Held media facts; reading never starts a request or decodes a picture. */
-  inputFactsForTab(tab: Tab, graphId: string, nodeId: string, path: string): ReturnType<NonNullable<ElaborateOptions['fileFacts']>> {
+  inputFactsForTab(tab: Tab, graphId: string, nodeId: string, path: string): ReturnType<NonNullable<ElaborateOptions['inputFacts']>> {
     const graph = tab.store.doc.graphs[graphId]
     const resolve = this.registryForTab(tab)?.resolve
     if (!graph || !resolve) return undefined
@@ -10317,7 +10385,8 @@ export class AppState {
     const chosen = videoInputFacts(graph, resolve, backend.fileFacts.read, nodeId, path)
     if (chosen) return chosen
     const execution = this.executionForTab(tab)
-    if (execution?.status !== 'completed') return undefined
+    if (execution?.status !== 'completed' || !execution.artifact) return undefined
+    const recorded = execution.artifact
     const source = editorInputSource(this, tab, { graphId, nodeId, inputId: path }, undefined, () => {
       const registry = this.registryForTab(tab)
       if (!registry) return undefined
@@ -10325,15 +10394,21 @@ export class AppState {
       const extensions = this.extensionRevision.get()
       const cached = this.videoFactCompiles.get(tab)
       if (cached?.document === tab.store.doc && cached.registry === registry && cached.connection === backend.id &&
-          cached.generation === generation && cached.extensions === extensions) return cached.result
-      const input = this.compileInputForTab(tab, { kind: 'full' })
+          cached.generation === generation && cached.extensions === extensions && cached.recorded === recorded) return cached.result
+      const input = this.compileInputForTab(tab, recorded.scope)
       // Compare upstream recipes without asking these same incoming facts recursively.
-      const result = input && compile({ ...input, inputFacts: () => undefined })
-      this.videoFactCompiles.set(tab, { document: tab.store.doc, registry, connection: backend.id, generation, extensions, result })
+      const compiled = input && compile({ ...input, inputFacts: () => undefined })
+      // Legacy prompt recipes omit native region bodies, so their held facts
+      // require an unchanged semantic document as well as equal prompt recipes.
+      const result = compiled?.ok && recorded.dinksterGraph && compiled.artifact.semanticHash !== recorded.semanticHash
+        ? undefined : compiled
+      this.videoFactCompiles.set(tab, { document: tab.store.doc, registry, connection: backend.id, generation, extensions, recorded, result })
       return result
     })
     if (source?.kind !== 'producer') return undefined
     const descriptor = execution.outputs[source.query.nodeId]?.[source.query.outputId]
+    const picture = pictureDescriptorFacts(descriptor)
+    if (picture) return picture
     if (!workspaceRecord(descriptor) || descriptor['typeId'] !== 'VIDEO' || !workspaceRecord(descriptor['meta'])) return undefined
     const facts = videoTiming(descriptor['meta'])
     const { frameCount, frameCountKind: _kind, ...numeric } = facts
@@ -10342,6 +10417,7 @@ export class AppState {
 
   private readonly videoFactCompiles = new WeakMap<Tab, {
     document: WorkflowDocument; registry: SchemaRegistry; connection: ConnectionId; generation: number; extensions: number
+    recorded: CompileArtifact
     result: CompileResult | undefined
   }>()
 
@@ -10961,7 +11037,7 @@ export class AppState {
     artifact: CompileArtifact,
     plan: AdvancementPlan | BoardAdvancementPlan | undefined,
     timestamp?: number,
-    identity?: { readonly jobRef?: string; readonly sourceDocument?: string; readonly workflowName?: string },
+    identity?: { readonly jobRef?: string; readonly sourceDocument?: string; readonly workflowName?: string; readonly submittedBy?: ExecutionSubmitter },
   ): void {
     if (plan) this.advancementPlans.set(executionKey(ref), plan)
     // Belt-and-braces retention for artifacts that did not come through
@@ -11815,6 +11891,7 @@ export class AppState {
         installed = true
         this.installRun(ok.execution, artifact, advancement, undefined, { ...identity,
           ...(ok.jobRef === undefined ? {} : { jobRef: ok.jobRef }),
+          ...(ok.submittedBy === undefined ? {} : { submittedBy: ok.submittedBy }),
         })
         // Closing a Board does not cancel an accepted run; an explicit Stop does.
         if (controller.signal.aborted && controller.signal.reason === 'stop') void this.cancelExecution(ok.execution)
@@ -12033,6 +12110,7 @@ export class AppState {
       }
       this.installRun(submitted.execution, result.artifact, plan, undefined, {
         ...(submitted.jobRef === undefined ? {} : { jobRef: submitted.jobRef }),
+        ...(submitted.submittedBy === undefined ? {} : { submittedBy: submitted.submittedBy }),
         ...(sourceDocument?.sourceDocument === undefined ? {} : { sourceDocument: sourceDocument.sourceDocument }),
         workflowName,
       })
@@ -12127,6 +12205,7 @@ export class AppState {
         if (this.disposed) return
         this.installRun(ok.execution, artifact, plan, undefined, {
           ...(ok.jobRef === undefined ? {} : { jobRef: ok.jobRef }),
+          ...(ok.submittedBy === undefined ? {} : { submittedBy: ok.submittedBy }),
           ...(sourceDocument === undefined ? {} : { sourceDocument: sourceDocument.sourceDocument }),
           workflowName,
         })

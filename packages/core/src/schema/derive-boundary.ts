@@ -1665,5 +1665,6 @@ export function boundaryConditionScope(schema: Pick<NodeSchema, 'body'>): Formul
     names: new Map([...own.names].filter(([name]) => nameable(name))),
     inputs: new Set([...own.inputs].filter(nameable)),
     assets: new Set([...own.assets].filter(nameable)),
+    typeChoices: new Set([...own.typeChoices].filter(nameable)),
   }
 }

@@ -12,6 +12,76 @@ import chinese from '../src/locales/zh.json'
 const disposers: (() => void)[] = []
 afterEach(() => { for (const dispose of disposers.splice(0)) dispose(); document.body.replaceChildren(); vi.restoreAllMocks() })
 
+it('guards permanent folder cleanup by use, access and typed name, and keeps partial failures listed', async () => {
+  let folders = ['user-folder', 'private', 'shared', 'read-only'].map((id) => ({
+    id, path: `/storage/${id}`, name: id, writable: id !== 'read-only', createdByProject: id === 'private' ? 'project-uuid' : null,
+    usedBy: id === 'shared' ? [{ id: 'harbour', name: 'Harbour at dawn' }] : [], files: 14, bytes: 96, available: true,
+  }))
+  let partial = true
+  let revision = 7
+  const connection = new DinksterConnection({ id: asConnectionId('storage-cleanup'), baseUrl: 'http://storage.test', clientId: 'browser',
+    fetchFn: async (url, init) => {
+      const path = new URL(url).pathname
+      const mounts = folders.map((folder) => ({ id: folder.id, path: folder.path, mode: folder.writable ? 'readwrite' : 'read', state: 'ready' }))
+      if (path === '/api/mounts') return Response.json({ mounts: [], mountChangesAllowed: true })
+      if (path === '/api/mounts/locations') return Response.json({ mounts })
+      if (path === '/api/models/settings') return Response.json({ settings: { version: 1, locations: [], downloadLocation: null },
+        locations: [], changesAllowed: true, project: 'default', revision: 'models', restartRequired: false, pendingRemovals: [] })
+      if (path.endsWith('/removal')) {
+        const id = path.split('/').at(-2)
+        const folder = folders.find((row) => row.id === id)
+        if (init?.method !== 'DELETE') return Response.json({ folders, revision })
+        const body = JSON.parse(String(init.body))
+        if (!folder || folder.usedBy.length || !folder.writable || body.revision !== revision ||
+          !folder.createdByProject && body.confirmation !== folder.name) return Response.json({ error: 'Not approved' }, { status: 409 })
+        if (partial) return Response.json({ removed: false, remainingFiles: 3 })
+        folders = folders.filter((row) => row !== folder)
+        revision++
+        return Response.json({ removed: true, remainingFiles: 0 })
+      }
+      throw new Error(`Unexpected request: ${path}`)
+    } })
+  const root = document.createElement('div'); document.body.append(root)
+  disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
+  await vi.waitFor(() => expect(root.querySelector('details')).not.toBeNull())
+  root.querySelector('details')!.open = true
+  const menu = (id: string) => root.querySelector<HTMLButtonElement>(`[data-mount-id="${id}"] [aria-haspopup="menu"]`)!.click()
+  const item = () => [...root.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((row) => row.textContent?.startsWith('Delete folder and files'))!
+  const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('dialog button')].find((row) => row.textContent === label)!
+  for (const [id, reason] of [['shared', 'Used by "Harbour at dawn"'], ['read-only', 'Dinkster can only read this folder']]) {
+    menu(id!)
+    expect(item().disabled).toBe(true)
+    expect(item().textContent).toContain(reason)
+    item().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  }
+  expect(root.querySelector('[data-mount-id="user-folder"]')?.textContent).toContain('Not used by any project')
+  menu('user-folder'); item().click()
+  await vi.waitFor(() => expect(document.querySelector('dialog')?.textContent).toContain('Dinkster did not make this folder.'))
+  const input = document.querySelector<HTMLInputElement>('dialog input')!
+  expect(button('Delete folder and files').disabled).toBe(true)
+  input.value = 'user-folder-wrong'; input.dispatchEvent(new Event('input', { bubbles: true }))
+  expect(button('Delete folder and files').disabled).toBe(true)
+  input.value = 'user-folder'; input.dispatchEvent(new Event('input', { bubbles: true }))
+  expect(button('Delete folder and files').disabled).toBe(false)
+  button('Cancel').click()
+  menu('user-folder'); item().click()
+  await vi.waitFor(() => expect(document.querySelector('dialog input')).not.toBeNull())
+  expect(document.querySelector<HTMLInputElement>('dialog input')!.value).toBe('')
+  button('Cancel').click()
+  menu('private'); item().click()
+  await vi.waitFor(() => expect(button('Delete folder and files').disabled).toBe(false))
+  expect(document.querySelector('dialog input')).toBeNull()
+  button('Delete folder and files').click()
+  await vi.waitFor(() => expect(document.body.textContent).toContain('3 files could not be removed. "private" stays listed'))
+  expect(root.querySelector('[data-mount-id="private"]')).not.toBeNull()
+  partial = false
+  menu('private'); item().click()
+  await vi.waitFor(() => expect(button('Delete folder and files').disabled).toBe(false))
+  button('Delete folder and files').click()
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Deleted "private".'))
+  expect(root.querySelector('[data-mount-id="private"]')).toBeNull()
+})
+
 it('shows free room only beside the folder downloads land in and never invents unavailable room', async () => {
   const locations = ['models', 'archive'].map((id) => ({ id, path: `/${id}`, mode: 'readwrite' as const, visibility: 'default-on' as const }))
   let destination = 'models'
@@ -453,7 +523,8 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   expect(root.textContent).toContain('Dinkster is not allowed to read this folder.')
 })
 
-it.each([true, false])('adds a model folder with download destination enabled: %s', async (download) => {
+it.each([true, false])('adds a model folder from Model management with download destination enabled: %s, and returns there', async (download) => {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ places: [] }))
   const existing = { id: 'models', path: '/existing/models', mode: 'readwrite' as const, visibility: 'default-on' as const }
   let state: ModelSettingsState = {
     settings: { version: 1, locations: [existing], downloadLocation: 'models' },
@@ -465,6 +536,7 @@ it.each([true, false])('adds a model folder with download destination enabled: %
     fetchMountSettings: async () => ({ mounts: [], mountChangesAllowed: true }),
     fetchMountLocations: async () => ({ mounts: [] }),
     fetchModelSettings: async () => state,
+    fetchModelProvider: async () => ({ provider: 'huggingface', configured: false }),
     onMountsChanged: () => () => {},
     updateModelSettings: async (settings: ModelSettingsState['settings'], revision: string) => {
       expect(revision).toBe('before')
@@ -474,7 +546,13 @@ it.each([true, false])('adds a model folder with download destination enabled: %
     },
   } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
-  disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} focus={{ addModelFolder: true }} />, root))
+  disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} focus={{ hiddenModels: true }} />, root))
+  const button = (text: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent === text)
+  await vi.waitFor(() => expect(button('Add a model folder')).toBeDefined())
+  expect(root.querySelector('h2')?.textContent).toBe('Model management')
+  button('Add a model folder')!.click()
+  expect(root.querySelector('h2')?.textContent).toBe('Add a model folder')
+  expect(root.querySelector('[aria-label="Back to Model management"]')).not.toBeNull()
   await vi.waitFor(() => expect(root.querySelector('[role="combobox"]')).not.toBeNull())
   const folderLabel = [...root.querySelectorAll('label')].find((label) => label.textContent === 'Folder')!
   const folder = root.querySelector<HTMLInputElement>(`#${folderLabel.htmlFor}`)!
@@ -495,6 +573,7 @@ it.each([true, false])('adds a model folder with download destination enabled: %
   refused = false
   root.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
   await vi.waitFor(() => expect(root.querySelector('[data-model-location="models-2"]')).not.toBeNull())
+  expect(root.querySelector('h2')?.textContent).toBe('Model management')
   expect(state.settings.locations).toEqual([existing, { id: 'models-2', path: '/archive/models', mode: download ? 'readwrite' : 'read', visibility: 'opt-in' }])
   expect(state.settings.downloadLocation).toBe(download ? 'models-2' : 'models')
 })
@@ -983,7 +1062,7 @@ it('orders places in the Order view: the downloads folder stays first, and only 
   const press = (id: string, key: string) => root.querySelector<HTMLButtonElement>(`[data-order-id="${id}"] button`)!
     .dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
   await vi.waitFor(() => expect(group('Model folders')).toEqual(['downloads', 'old', 'studio']))
-  expect(root.querySelector('[aria-current="page"]')?.textContent).toBe('Order')
+  expect(root.querySelector('h2')?.textContent).toBe('Order')
   expect(root.querySelector('[data-order-id="downloads"]')?.textContent).toContain('Model downloads land here')
   expect(root.querySelector('[data-order-id="downloads"] button')).toBeNull()
   press('studio', 'ArrowUp')
@@ -997,7 +1076,8 @@ it('orders places in the Order view: the downloads folder stays first, and only 
   press('alpha', 'ArrowDown')
   await vi.waitFor(() => expect(group('Other places')).toEqual(['beta', 'alpha']))
   expect(mounts.map((mount) => mount.id)).toEqual(['model-a', 'beta', 'model-b', 'alpha'])
-  ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.getAttribute('aria-label') === 'Back to Storage')!.click()
+  // Escape from inside the page goes back to the place list.
+  root.querySelector('h2')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
   await vi.waitFor(() => expect(root.querySelector('ul[aria-label="Places"]')).not.toBeNull())
 })
 

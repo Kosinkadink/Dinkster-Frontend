@@ -5,7 +5,7 @@
 
 import { createEffect, createMemo, createSignal as createSolidSignal, For, Index, on, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import { canvasPaintTokens, widgetValueText } from '@dinkster/canvas'
-import { copyText, ProductCanvasHint, animateProductNumber, createProductMenuPresence, createPageLoad, retainedPageRead, ProductDisclosure, ProductScrollbar } from '@dinkster/ui'
+import { copyText, ProductCanvasHint, ProductNoDocument, ProductList, ProductListRow, animateProductNumber, createProductMenuPresence, createPageLoad, retainedPageRead, ProductDisclosure, ProductScrollbar } from '@dinkster/ui'
 import { productMotion } from '@dinkster/core'
 import { BrandMark } from './BrandMark.js'
 import { failureMessage } from './request-failure.js'
@@ -13,6 +13,7 @@ import { StatusBar } from './StatusBar.js'
 import { AppToasts } from './AppToasts.js'
 import { activeLocale, asNodeId, asPromptId, diag, documentIdentityOf, documentResolver, executionKey, nodeStatesFromDinksterJob, parseDinksterRuntimePath, resolveImportedNodePacks, t, type CollectionEntry, type Diagnostic, type ExtensionHostUiContributionV1, type Json, type MenuItem, type MessageParams, type ReadonlySignal, type ResolvedMenuGroup, type SharedDocumentSession } from '@dinkster/core'
 import type { DinksterValuesClient, ExecutionState, ExecutionStatus, LibraryProject } from '@dinkster/client'
+import { RequestFailure } from '@dinkster/client'
 import { ProjectImportDialog, readImportProjects, type ProjectImportKind } from './ProjectImportDialog.js'
 import { BlueprintIcon, reportProductEvent } from '@dinkster/ui'
 import Database from 'lucide-solid/icons/database'
@@ -87,7 +88,7 @@ import { BackendsPanel } from './BackendsPanel.js'
 import { createAreaNavigation, type NavigationDirection } from './navigation-history.js'
 import { StoragePanel } from './StoragePanel.js'
 import { ProjectsDialog } from './ProjectsDialog.js'
-import { activeProjectId, DEFAULT_PROJECT_ID, PROJECT_URL_PARAM } from './projects.js'
+import { activeProjectId, clearProjectBrowserState, DEFAULT_PROJECT_ID, PROJECT_URL_PARAM } from './projects.js'
 import {
   desktopBridge,
   type DesktopPanelPlacement,
@@ -405,10 +406,11 @@ export function dispatchAppCommandKey(
 export function App(props: {
   app: AppState
   projectOpening?: boolean
+  awaitNodeTables?: boolean
   initialProjectName?: string | undefined
   desktopWindow?: { readonly context: DesktopWindowContext; readonly layout: DesktopWindowLayout }
   /** Under the always-on process: the projects page and project switches stay in this page. */
-  shell?: Pick<ShellNavigation, 'openProject' | 'showProjects' | 'setEditorProjectName' | 'recovery'>
+  shell?: Pick<ShellNavigation, 'openProject' | 'showProjects' | 'setEditorProjectName' | 'recovery'> & Partial<Pick<ShellNavigation, 'setEditorUnsavedBoards' | 'projectDeleted'>>
 }) {
   useFieldFocus()
   const app = props.app
@@ -554,6 +556,11 @@ export function App(props: {
   const tabResultClears = useSignal(app.clearedTabResults)
   const collabTabs = useSignal(app.collabTabs)
   const boards = useSignal(app.boards.entries)
+  const boardsChanged = useSignal(app.boards.changed)
+  createEffect(() => {
+    boardsChanged()
+    props.shell?.setEditorUnsavedBoards?.(boards().filter((entry) => app.boards.isDirty(entry.id)).length)
+  })
   const boardForTab = (id: string) => boards().find((entry) => `page:board:${entry.id}` === id)
   const executions = useSignal(app.store.executions)
   const problems = useSignal(app.problems)
@@ -1888,12 +1895,8 @@ export function App(props: {
     executions()
     return executionActivity(app.executionList())
   }
-  /**
-   * A page in front is not a workflow, so the panel shows every workflow's
-   * runs then, and keeps the person's own choice for when a workflow is back.
-   */
-  const pageInFront = () => windowTabs().some((tab) => isPageTab(tab) && tab.id === activeTabId())
-  const shownRunScope = () => pageInFront() ? 'all' : runScope()
+  // Without a workflow, show all runs and retain the person's choice for its return.
+  const shownRunScope = () => props.projectOpening || activeTab() ? runScope() : 'all'
   /** The runs the panel's scope covers: this workflow's, or every workflow's. */
   const scopedRuns = (): readonly ExecutionState[] => {
     executions()
@@ -1907,16 +1910,18 @@ export function App(props: {
   }
   const RunsPanel = () => (
     <div class="rail-panel-body runs-panel" data-testid="runs-panel">
-      <Show when={!pageInFront()}>
+      <Show when={props.projectOpening || activeTab()}>
         <div class="runs-scope" data-testid="runs-scope" data-selected-id={shownRunScope()}>
           <ProductSegmented label={message('runs.scope')} value={shownRunScope()}
             options={(['workflow', 'all'] as const).map((scope) => ({
               value: scope,
               label: message(`runs.scope.${scope}`),
+              disabled: props.projectOpening ? message('collection.state.loading') : undefined,
             }))}
             onChange={(scope) => setRunScope(scope)} />
         </div>
       </Show>
+      <Show when={!props.projectOpening} fallback={<ProductEmptyState tone="loading" title={message('collection.state.loading')} />}>
       <Show when={runningRuns().length > 0}>
         <RunSection title={message('runs.section.running', { count: runningRuns().length })} testId="runs-running">
           <RunList runs={runningRuns()} all={app.executionList()} />
@@ -1965,6 +1970,7 @@ export function App(props: {
           </RunSection>
         </Show>
         <RunIterations />
+      </Show>
       </Show>
       </Show>
     </div>
@@ -2342,6 +2348,14 @@ export function App(props: {
       const root = tab.store.doc.graphs[tab.store.doc.root]
       return root !== undefined && Object.keys(root.nodes).length === 0
     }
+    // Keep raw kinds and stored values off the first frame, without remounting
+    // an established canvas when its engine later reconnects.
+    const nodeTablesReady = createMemo((ready: boolean) => {
+      backendsTick()
+      const tab = activeEditorTab()
+      return ready || !props.awaitNodeTables || (tab !== undefined &&
+        (app.registryForTab(tab) ?? app.keptRegistryForTab(tab)) !== undefined)
+    }, false)
     const templatesEnabled = (): boolean => {
       backendsTick()
       const tab = activeEditorTab()
@@ -2357,9 +2371,11 @@ export function App(props: {
               {message('shell.workflow.recovery.action')}
             </ProductButton>} />
         }>
-          <CanvasHost app={app} tooltips={tooltips} occurrencePlanner={coreOccurrencePlanner}
-            {...(editorProps.host !== undefined ? { host: editorProps.host } : {})}
-            />
+          <Show when={empty() || nodeTablesReady()}>
+            <CanvasHost app={app} tooltips={tooltips} occurrencePlanner={coreOccurrencePlanner}
+              {...(editorProps.host !== undefined ? { host: editorProps.host } : {})}
+              />
+          </Show>
         </Show>
       </div>
       <Show when={empty() && !catalogSetupRequested()}>
@@ -3000,6 +3016,31 @@ export function App(props: {
   }), { defer: true }))
   const [projectName, setProjectName] = createSolidSignal(props.initialProjectName)
   createEffect(() => props.shell?.setEditorProjectName(projectName()))
+  onMount(() => {
+    const project = activeProjectId()
+    if (project === DEFAULT_PROJECT_ID) return
+    const controller = new AbortController()
+    let read = 0
+    let deleted = false
+    const check = () => {
+      const request = ++read
+      void app.connection.getProject(project, controller.signal).catch((error: unknown) => {
+        if (controller.signal.aborted || request !== read || deleted || !(error instanceof RequestFailure) || error.status !== 404) return
+        deleted = true
+        if (props.shell?.projectDeleted) void props.shell.projectDeleted(project, true)
+        else {
+          app.dispose()
+          clearProjectBrowserState(project)
+          location.assign('/')
+        }
+      })
+    }
+    const unsubscribe = app.connection.onLibraryChanged(check)
+    const resumed = app.connection.status.subscribe((status) => { if (status === 'connected') check() })
+    window.addEventListener('focus', check)
+    check()
+    onCleanup(() => { controller.abort(); unsubscribe(); resumed(); window.removeEventListener('focus', check) })
+  })
   // The name is read again when a modal closes, since the Projects dialog renames projects.
   createEffect(() => {
     const backend = backends()[0]
@@ -3149,6 +3190,8 @@ export function App(props: {
    */
   const EditorGroupPane = (p: { readonly groupId: string }) => {
     let sectionElement!: HTMLElement
+    const recentDocuments = useSignal(app.recentDocuments.entries)
+    const now = useNow()
     const group = (): EditorGroup =>
       findGroup(displayLayout(), p.groupId) ?? { kind: 'group', id: p.groupId, tabIds: [], activeTabId: '' }
     const paneFocused = (): boolean => displayLayout().focusedGroupId === p.groupId
@@ -3184,17 +3227,11 @@ export function App(props: {
       tabId: () => group().activeTabId,
       focused: () => paneFocused(),
     }
-    /**
-     * This pane's editor descriptor. No tab defaults to the graph editor so
-     * the canvas host stays mounted because it owns the empty state;
-     * same-kind tab switches return the SAME descriptor object, so the
-     * keyed Show below never remounts the editor and per-tab view state
-     * survives.
-     */
+    // Same-kind tab switches retain the editor; no document releases its scene and controls.
     const paneEditorKind = () => paneActiveTab()?.editorKind ?? GRAPH_EDITOR_KIND
     const paneDescriptor = () => {
       editorsTick()
-      return app.editors.get(paneEditorKind())
+      return paneActiveTab() ? app.editors.get(paneEditorKind()) : undefined
     }
     const [paneGraphStack, setPaneGraphStack] = createSolidSignal<readonly string[]>([])
     createEffect(() => {
@@ -3427,8 +3464,35 @@ export function App(props: {
           aria-label={paneTab() ? undefined : message('shell.workflow.editor')}
           aria-labelledby={paneTab() ? workflowTabDomId(paneTab()!.id) : undefined}
           tabindex="0"
+          onDragOver={(event) => {
+            if (paneTab() || !event.dataTransfer?.types.includes('Files')) return
+            event.preventDefault()
+            event.dataTransfer.dropEffect = 'copy'
+          }}
+          onDrop={(event) => {
+            if (paneTab() || !event.dataTransfer?.types.includes('Files')) return
+            event.preventDefault()
+            if (event.dataTransfer.files.length !== 1) {
+              app.showTransientStatus('Drop exactly one workflow file at a time.', { tone: 'error', persistent: true })
+              return
+            }
+            const file = event.dataTransfer.files[0]
+            if (file) void app.importWorkflowDrop(file, () => !paneTab() && document.querySelector('[aria-modal="true"]') === null)
+          }}
         >
           <Show when={panePage()} fallback={<>
+          <Show when={managedContext().kind === 'primary' && !paneTab() && detachedWorkflowIds().size === 0}>
+            <ProductNoDocument title={message('noDocument.title')} hint={message('noDocument.drop')} recentTitle={message('noDocument.recent')}
+              actions={<>
+                <SharedProductButton icon={Workflow} onClick={() => void app.createWorkflow()}>{message('shell.workflow.new')}</SharedProductButton>
+                <Show when={templatesAvailable()}><SharedProductButton icon={LayoutTemplate} onClick={() => openTemplates()}>{message('noDocument.template')}</SharedProductButton></Show>
+                <SharedProductButton icon={Library} onClick={() => setPanelOpen(app.panels, app.dock, 'library', 'left', true)}>{message('noDocument.library')}</SharedProductButton>
+              </>}
+              recent={recentDocuments().length > 0 ? <ProductList label={message('noDocument.recent')}><For each={recentDocuments()}>{(entry) =>
+                  <ProductListRow title={entry.title} leading={<ProductIcon icon={entry.kind === 'board' ? Images : Workflow} />}
+                    trailing={runAge(entry.openedAt, now())} onActivate={() => void app.openRecentDocument(entry)} />
+                }</For></ProductList> : undefined} />
+          </Show>
           <Show when={managedContext().kind === 'primary' && !paneActiveTab() && detachedWorkflowIds().size > 0}>
             <div class="detached-workspace-state" data-testid="detached-workspace-state">
               <h2>{message('shell.workflow.detached.title')}</h2>
@@ -3443,7 +3507,7 @@ export function App(props: {
               <ProductButton icon={PanelTop} type="button" onClick={redockCurrentWindow}>{message('shell.window.moveToMain')}</ProductButton>
             </div>
           </Show>
-          <div class="canvas-stage-toolbar" ref={(toolbar) => {
+          <Show when={paneActiveTab()}><div class="canvas-stage-toolbar" ref={(toolbar) => {
             onMount(() => {
               const stage = toolbar.parentElement!
               const measure = (): void => {
@@ -3535,15 +3599,15 @@ export function App(props: {
                 </Show>
               )}
             </Show>
-          </div>
+          </div></Show>
           <Show
             when={paneDescriptor()}
             keyed
             fallback={
-              <><div class="editor-unavailable">
+              <Show when={paneActiveTab()}><div class="editor-unavailable">
                 <ProductEmptyState tone="error" testId="editor-missing"
                   title={message('shell.editor.missing', { kind: paneEditorKind() })} />
-              </div><ProductScrollbar /></>
+              </div><ProductScrollbar /></Show>
             }
           >
             {(editor) => editor.component(host)}

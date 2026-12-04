@@ -20,6 +20,29 @@ import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronUp from 'lucide-solid/icons/chevron-up'
 import ListX from 'lucide-solid/icons/list-x'
 
+/** A document-free editor surface; document controls belong to the mounted editor, not this view. */
+export function ProductNoDocument(props: {
+  title: string
+  actions: JSX.Element
+  hint: string
+  recentTitle: string
+  recent?: JSX.Element
+}) {
+  return <div class="dinkster-no-document" data-testid="no-document">
+    <div class="dinkster-no-document-content">
+      <h2>{props.title}</h2>
+      <div class="dinkster-no-document-actions">{props.actions}</div>
+      <p class="dinkster-description">{props.hint}</p>
+      <Show when={props.recent}>
+        <section class="dinkster-no-document-recent" aria-label={props.recentTitle}>
+          <h3>{props.recentTitle}</h3>
+          {props.recent}
+        </section>
+      </Show>
+    </div>
+  </div>
+}
+
 /** The quiet centered hint on an empty canvas: one line, then "or" and one small action. */
 export function ProductCanvasHint(props: {
   hint: string
@@ -55,6 +78,44 @@ export function ProductRefusal(props: Omit<JSX.HTMLAttributes<HTMLDivElement>, '
     <span ref={copy}><Show when={!local.compact}><ProductIcon icon={TriangleAlert} /></Show>{local.children}</span>
     <ProductScrollbar target={() => copy} />
     <Show when={local.onDismiss}>{(dismiss) => <ProductIconButton icon={X} label="Dismiss refusal message" onClick={dismiss()} />}</Show>
+  </div>
+}
+
+/**
+ * A one-line question at the pointer with its answers. Escape or a press
+ * outside it dismisses it, choosing nothing; the caller owns placement.
+ */
+export function ProductPointerChoice(props: Omit<JSX.HTMLAttributes<HTMLDivElement>, 'class' | 'className' | 'title' | 'children'> & {
+  message: JSX.Element
+  actions: readonly { readonly label: string; readonly icon: LucideIcon; readonly onSelect: () => void }[]
+  onDismiss: () => void
+}) {
+  const [local, attributes] = splitProps(props, ['message', 'actions', 'onDismiss', 'ref'])
+  const id = createUniqueId()
+  let element!: HTMLDivElement
+  onMount(() => {
+    const press = (event: PointerEvent) => { if (!element.contains(event.target as Node)) local.onDismiss() }
+    const key = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      local.onDismiss()
+    }
+    document.addEventListener('pointerdown', press, true)
+    document.addEventListener('keydown', key, true)
+    element.querySelector<HTMLButtonElement>('button')?.focus()
+    onCleanup(() => {
+      document.removeEventListener('pointerdown', press, true)
+      document.removeEventListener('keydown', key, true)
+    })
+  })
+  return <div {...attributes} ref={(node) => {
+    element = node
+    ;(local.ref as ((element: HTMLDivElement) => void) | undefined)?.(node)
+  }} class="dinkster-pointer-choice" role={attributes.role ?? 'dialog'} aria-labelledby={id}>
+    <span class="dinkster-pointer-choice-message" id={id}>{local.message}</span>
+    <span class="dinkster-pointer-choice-actions">
+      <For each={local.actions}>{(action) => <ProductButton icon={action.icon} onClick={() => action.onSelect()}>{action.label}</ProductButton>}</For>
+    </span>
   </div>
 }
 
@@ -166,6 +227,8 @@ export function ProductErrorBanner(props: {
 export interface ProductToastNotification {
   readonly message: string
   readonly detail?: string
+  /** Put the detail on its own line under the message, for a detail known to be long. */
+  readonly detailBelow?: boolean
   readonly tone?: 'success' | 'info' | 'error'
   readonly subject?: { readonly icon: LucideIcon; readonly name: string }
   readonly action?: { readonly label: string; readonly icon: LucideIcon; readonly onSelect: () => void; readonly pending?: boolean; readonly retain?: boolean }
@@ -325,7 +388,7 @@ function ToastMessage(props: { notification: ProductToastNotification; onDismiss
         onClick={dismiss}
       />
       <ProductIcon icon={props.notification.tone === 'error' ? CircleAlert : props.notification.tone === 'info' ? Info : Check} />
-      <span class="dinkster-message-copy"><span>{props.notification.message}</span>
+      <span class="dinkster-message-copy" data-detail-below={props.notification.detailBelow ? '' : undefined}><span>{props.notification.message}</span>
         <Show when={props.notification.detail}>{(detail) => <span class="dinkster-toast-detail">{detail()}</span>}</Show>
         <Show when={props.notification.subject}>{(subject) => <span class="dinkster-toast-subject">
           <ProductIcon icon={subject().icon} />{subject().name}

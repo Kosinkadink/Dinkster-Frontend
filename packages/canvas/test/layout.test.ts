@@ -891,17 +891,20 @@ describe('sizing', () => {
     expect(opened.preview).toEqual({ ...compact.preview, compact: undefined, height: openPreview.height })
     expect(opened.height).toBe(compact.height - defaultTokens.previewCaptionHeight + openPreview.height)
 
-    // Rows the open node hides are laid out while minimized only for their
-    // pins; a long label in the collapsed Advanced section must not widen it.
+    // Opening or closing a section never changes the node's width: a long
+    // label in the collapsed Advanced section widens it closed, open and minimized.
     const hiddenWide = schemaOf([
       output('result'),
       { kind: 'section', id: 'advanced', displayName: 'Advanced', collapsedByDefault: true, rows: [widget('a deliberately long advanced setting label')] },
     ], 'A')
-    const open = layoutNode(hiddenWide, nodeData, defaultTokens, measure, widgetMeasure)
-    expect(open.rows.some((row) => row.kind === 'widget')).toBe(false)
-    expect(open.width).toBe(defaultTokens.nodeMinWidth)
+    const closed = layoutNode(hiddenWide, nodeData, defaultTokens, measure, widgetMeasure)
+    const expanded = layoutNode(hiddenWide, nodeData, defaultTokens, measure, widgetMeasure, { sectionOverrides: { advanced: false } })
+    expect(closed.rows.some((row) => row.kind === 'widget')).toBe(false)
+    expect(expanded.rows.some((row) => row.kind === 'widget')).toBe(true)
+    expect(expanded.width).toBeGreaterThan(defaultTokens.nodeMinWidth)
+    expect(closed.width).toBe(expanded.width)
     expect(layoutNode(hiddenWide, nodeData, defaultTokens, measure, widgetMeasure, { minimized: true }).width)
-      .toBe(defaultTokens.nodeMinWidth)
+      .toBe(expanded.width)
 
     const familySchema = schemaOf([{
       kind: 'group',

@@ -48,6 +48,7 @@ export const GALLERY_NODE_WIDTH = 280
 export const inNodeEditorSchemas: readonly NodeSchema[] = [
   schema('Crop', [socket('input', 'IMAGE'), editor('picture', 'CROP', { unfolded: true }, true),
     field('left', 'FLOAT', 12), field('top', 'FLOAT', 8), field('right', 'FLOAT', 24), field('bottom', 'FLOAT', 16), output('result', 'IMAGE')]),
+  schema('Create Mask', [editor('picture', 'SHAPE', { unfolded: true }, true), output('mask', 'MASK')]),
   schema('Trim Video', [socket('video', 'VIDEO'), editor('picture', 'TRIM', { unfolded: true }, true),
     field('start_time', 'FLOAT', 0.5), field('duration', 'FLOAT', 2), output('video', 'VIDEO')]),
   schema('Record Audio', [editor('audio', 'AUDIO_RECORD', { unfolded: true }), output('AUDIO')]),
@@ -211,6 +212,10 @@ export const inNodeEditorExamples: readonly InNodeEditorExample[] = [
   { id: 'trim-frames', card: 42, caption: 'Trim by frames: the ruler counts frames', type: 'Trim Video', states: { picture: { frames: true } } },
   { id: 'trim-start-wired', card: 42, caption: 'Start wired: the start stays fixed while the end changes duration', type: 'Trim Video', states: { picture: { wired: 'start' } } },
   { id: 'trim-duration-wired', card: 42, caption: 'Duration wired: moving the start or kept part moves both ends', type: 'Trim Video', states: { picture: { wired: 'duration' } } },
+  { id: 'shape-polygon', card: 43, caption: 'Polygon: drag a point, click one to pick it, click an edge to add one between', type: 'Create Mask', states: { picture: { shape: 'polygon' } } },
+  { id: 'shape-ellipse', card: 43, caption: 'Ellipse: the box Crop has; Shift keeps it round', type: 'Create Mask', states: { picture: { shape: 'ellipse' } } },
+  { id: 'shape-gradient', card: 43, caption: 'Gradient: full at the round end, empty at the hollow end', type: 'Create Mask', states: { picture: { shape: 'gradient' } } },
+  { id: 'shape-over-time', card: 43, caption: 'Over time: the mask at the frame the ruler is on, grown and faded', type: 'Create Mask', states: { picture: { shape: 'ellipse', frames: 49 } } },
   { id: 'palette-max', card: 7, caption: 'A palette whose group declares 16 colors, at its limit: no add member', type: 'Palette of 16',
     members: { colors: Array.from({ length: 16 }, (_, index) => `color${index}`) },
     values: Object.fromEntries(Array.from({ length: 16 }, (_, index) => [`colors.color${index}`,

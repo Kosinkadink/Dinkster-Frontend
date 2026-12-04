@@ -136,16 +136,14 @@ export interface CanvasListLayout extends CanvasSideLayout {
  * canvas, which never moves for them. The list goes under the row, or over
  * it when the room under it is too short and the room over it is larger,
  * and takes the room there is. The side part stays beside the row, touching
- * it, as `canvasSideLayout` places it; under or over the field it goes past
- * the list, never over it. Under or over the node, it slides horizontally
- * to fit the canvas, wrapping when the canvas is narrower than its width.
+ * it, as `canvasSideLayout` places it. Without room beside the row it sits
+ * against the field on the side away from the list, or past the list when
+ * that side has no room, never over it, inside the outline of the row and
+ * list; it is never detached under or over the node.
  * The side part's top is measured from the top of
  * the row and list together, as the row field's frame places it.
  *
  * `row` and `bounds` are screen boxes; `list` and `side` are at normal size.
- * `nodeBelow` and `nodeAbove` are the distances, at normal size, from the
- * row's top down to where a side part starts under the node and up to
- * where it ends over the node.
  */
 export function canvasListLayout(
   row: CanvasBox,
@@ -153,8 +151,6 @@ export function canvasListLayout(
   list: number,
   side: CanvasSideSize,
   scale: number,
-  nodeBelow: number,
-  nodeAbove: number,
   edges?: { readonly left: boolean; readonly right: boolean },
   opening?: CanvasListLayout,
 ): CanvasListLayout {
@@ -185,10 +181,13 @@ export function canvasListLayout(
   const fits = list <= room ? {} : { listMaxHeight: room }
   // The side part's top is measured from the column of row and list.
   const offset = listPlace === 'above' ? listHeight : 0
-  const beside = canvasSideLayout(row, bounds, side, scale, nodeBelow, nodeAbove, edges)
+  const beside = canvasSideLayout(row, bounds, side, scale, undefined, undefined, edges)
   if (beside.place === 'right' || beside.place === 'left')
     return { ...beside, sideTop: beside.sideTop + offset, sideMaxWidth: bounds.width / zoom, listPlace, listHeight, ...fits }
-  // Under or over: the side part goes past the list.
+  // Under or over: the side part sits against the field, away from the list,
+  // or past the list when that side has no room.
+  if (listPlace === 'below' && side.height <= roomAbove)
+    return { place: 'above-field', sideTop: -side.height, sideMaxHeight: roomAbove, sideMaxWidth: bounds.width / zoom, listPlace, listHeight, ...fits }
   const box = {
     x: row.x,
     y: row.y - offset * zoom,
@@ -200,8 +199,8 @@ export function canvasListLayout(
     bounds,
     side,
     scale,
-    Math.max(nodeBelow + offset, fieldHeight + listHeight),
-    Math.max(nodeAbove - offset, 0),
+    undefined,
+    undefined,
     edges,
   )
   return {
@@ -227,7 +226,6 @@ export function CanvasRowList(
     /** Width of the row in screen pixels. */
     rowWidth: number
     rowScale?: number
-    panelWidth?: number
     place: CanvasSidePlace
     /** The side part's top, from the top of the row and list together, at normal size. */
     sideTop?: number
@@ -401,7 +399,7 @@ export function CanvasRowList(
   const statusBelow = (): boolean => props.status !== undefined && props.options.length > 0
   const listBody = (<>
     <div ref={(element) => (body = element)} class="dinkster-canvas-list" data-frozen={props.frozen === true}
-      onWheel={pointer.wheel}
+      on:wheel={{ handleEvent: pointer.wheel, capture: true }}
       onPointerLeave={pointer.leave}
       onPointerDown={pointer.wheel}
       onScroll={() => pointer.scroll(body)}>
@@ -469,7 +467,6 @@ export function CanvasRowList(
     <CanvasRowField
       rowWidth={props.rowWidth}
       {...(props.rowScale === undefined ? {} : { rowScale: props.rowScale })}
-      {...(props.panelWidth === undefined ? {} : { panelWidth: props.panelWidth })}
       place={props.place}
       {...(props.sideTop === undefined ? {} : { sideTop: props.sideTop })}
       {...(props.sideMaxHeight === undefined ? {} : { sideMaxHeight: props.sideMaxHeight })}

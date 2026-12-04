@@ -263,6 +263,8 @@ export function NodeEditorSpaceOverlay(props: {
     }))
   }
   const forwardContextMenu = (event: MouseEvent): void => {
+    // A part of an editor with its own menu, such as a shape's point, keeps the right-click.
+    if (event.target instanceof Element && event.target.closest('[data-own-menu]')) return
     const field = event.target instanceof Element ? event.target.closest('input, textarea, [contenteditable="true"]') : null
     const typing = props.saveTargetMenu === undefined ? field === document.activeElement : typingAtContextPress ?? field === document.activeElement
     typingAtContextPress = undefined

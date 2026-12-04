@@ -5,16 +5,15 @@ import ArrowLeftRight from 'lucide-solid/icons/arrow-left-right'
 import FolderOpen from 'lucide-solid/icons/folder-open'
 import type { DinksterConnection, LibraryProject } from '@dinkster/client'
 import { uuidv4 } from '@dinkster/core'
-import { createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductButton as SharedProductButton, ProductErrorBanner, ProductPanelMessage, ProductToast } from '@dinkster/ui'
+import { createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductButton as SharedProductButton, ProductErrorBanner, ProductInlineProblem, ProductToast } from '@dinkster/ui'
 import { ProjectAccountLink } from './ProjectAccountLink.js'
 import { ProductActionFooter } from './ProductForm.js'
 import { ProductButton, ProductTextInput } from './ProductControls.js'
-import { ProductEmptyState, ProductListRow } from './ProductSurfaces.js'
+import { ProductListRow } from './ProductSurfaces.js'
 import { activeProjectId, migrateBrowserProjects } from './projects.js'
 import { useAppMessage } from './locale.js'
 import { failureMessage, pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
-import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 
 /** The engine owns project records; switching reloads the window's device scope. */
 export function ProjectsDialog(props: {
@@ -142,14 +141,16 @@ export function ProjectsDialog(props: {
         invalidatePageReads(props.connection)
         if (lifetime) void page.load(read(props.connection, lifetime.signal))
       }} />}</Show>
-      <Show when={error()}>{(message) => <ProductErrorBanner onDismiss={() => setError(undefined)}>{message()}</ProductErrorBanner>}</Show>
-      <Show when={loadError()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
-        action={failure.retryable ? <SharedProductButton density="panel" icon={RotateCcw} onClick={() => setReload((value) => value + 1)}>{message('common.tryAgain')}</SharedProductButton> : undefined} />}</Show>
       <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
       <p class="projects-dialog-intro">
         {message('projectsDialog.description')}
       </p>
-      <Show when={page.loading()}><ProductEmptyState tone="loading" title={message('projectsDialog.loading')} /></Show>
+      <div class="projects-dialog-results" aria-busy={loading()}>
+      <Show when={error()}>{(message) => <ProductErrorBanner onDismiss={() => setError(undefined)}>{message()}</ProductErrorBanner>}</Show>
+      <Show when={page.loading()}><p class="dinkster-settings-note" role="status">{message('projectsDialog.loading')}</p></Show>
+      <Show when={loadError()} keyed>{(failure) => <p class="dinkster-settings-note">
+        <ProductInlineProblem message={failure.message} retryDisabled={busy()} onRetry={failure.retryable ? () => setReload((value) => value + 1) : undefined} />
+      </p>}</Show>
       <ul class="projects-dialog-list">
         <For each={projects()}>{(project) => (
           <li data-project-id={project.id}>
@@ -181,6 +182,7 @@ export function ProjectsDialog(props: {
           </li>
         )}</For>
       </ul>
+      </div>
       <ProductActionFooter>
         <ProductTextInput ref={newProjectName} type="text" placeholder="New project name" aria-label="New project name" value={draft()} disabled={loading() || busy()} onInput={(event) => setDraft(event.currentTarget.value)} onKeyDown={(event) => { if (event.key === 'Enter') create() }} />
         <ProductButton icon={FolderOpen} type="button" variant="primary" data-testid="projects-create" loading={busy()} disabled={loading() || error() !== undefined || draft().trim().length === 0} onClick={create}>Create project</ProductButton>

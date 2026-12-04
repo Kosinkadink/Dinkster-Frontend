@@ -59,7 +59,7 @@ import {
   type MaterializeFrame,
 } from '../schema/elaborate.js'
 import type { ButtonSpec, DescribedSpec, GroupSpec, InputSpec, NodeSchema, OptionRow } from '../schema/model.js'
-import { canonicalTypeIdOf, typeExprFromTypeId } from '../schema/model.js'
+import { canonicalTypeIdOf, isUpstreamSpec, typeExprFromTypeId } from '../schema/model.js'
 import { correctNumericValue, integerWidgetValue, isIntegerWidgetValue, numericStepConstraints, type IntegerWidgetValue } from '../schema/numeric-step.js'
 import { solveGraphTypes } from '../schema/solve.js'
 import { typesCompatible } from '../schema/type-relations.js'
@@ -653,7 +653,7 @@ export function storedRuleFixes(doc: WorkflowDocument, target: StepPlace, host: 
     const fields = diagnostic.data?.['fields'] as readonly string[]
     let steps: readonly Step[]
     try { steps = decodeSteps(rule.fix) } catch { return [] }
-    return [{ kind: 'rule', rule: index, label: rule.fixLabel, message: rule.message, fields, stamp,
+    return [{ kind: 'rule', rule: index, label: rule.fixLabel, message: diagnostic.message, fields, stamp,
       part: { ...target, prefix: '', steps } }]
   })
 }
@@ -1139,7 +1139,8 @@ class Press {
     if (this.automaticValues.has(path)) return this.automaticValues.get(path)
     const field = inputAt(this.view, path)
     if (field?.spec.automatic !== undefined && !this.wired(path) && !Object.hasOwn(this.view.node.values, path)) {
-      if (this.resolvingAutomatic.has(path)) return UNKNOWN
+      // A setting found upstream is never worked out here.
+      if (this.resolvingAutomatic.has(path) || isUpstreamSpec(field.spec.automatic)) return UNKNOWN
       if (availability) return 'lookup' in field.spec.automatic ? UNKNOWN : context.values.values?.get(name)
       throw new AutomaticNeeded(field)
     }
@@ -1195,7 +1196,7 @@ class Press {
           if (result.state === 'paused') return refuse(PAUSED_MESSAGE)
           if (result.state !== 'ready') return refuse(LOOKUP_FAILED_MESSAGE)
           value = result.value
-        } else {
+        } else if ('formula' in automatic) {
           value = await this.formula(automatic.formula, scope, localOf(defaultValue, rowKind(pending.spec)), this.declarationLocals)
         }
         this.automaticValues.set(path, localOf(automaticValueOf(pending.spec, value as Json) ?? defaultValue, rowKind(pending.spec)))
