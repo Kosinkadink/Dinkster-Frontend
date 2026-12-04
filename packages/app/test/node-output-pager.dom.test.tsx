@@ -127,13 +127,16 @@ describe('NodeOutputPager', () => {
   })
 
   it('downloads a single recorded image without showing paging controls', () => {
+    const media = vi.spyOn(globalThis, 'matchMedia').mockReturnValue({ matches: true } as MediaQueryList)
     const root = document.createElement('div')
     document.body.append(root)
     const canvas = document.createElement('canvas')
     const [width, setWidth] = createSignal(300)
+    const [hovered, setHovered] = createSignal(false)
     const dispose = render(() => (
       <NodeOutputPager
         title="Save Image"
+        hovered={hovered()}
         index={0}
         count={1}
         download={{ src: 'blob:recorded-image', name: 'result.png' }}
@@ -153,9 +156,14 @@ describe('NodeOutputPager', () => {
     setWidth(178)
     expect(root.querySelector('.node-output-heading-state')?.textContent).toBe('last resolved')
     expect(root.querySelector('.node-output-heading-detail')).toBeNull()
+    setHovered(true)
+    expect(root.querySelector('.node-output-heading-state')).toBeNull()
+    expect(root.querySelector('.node-output-heading')?.getAttribute('data-tooltip-label')).toBe('last resolved')
     setWidth(300)
+    expect(root.querySelector('.node-output-heading-state')?.textContent).toBe('last resolved')
     expect(root.querySelector('.node-output-heading-detail')?.textContent).toBe('512 x 512')
     dispose()
+    media.mockRestore()
   })
 })
 
