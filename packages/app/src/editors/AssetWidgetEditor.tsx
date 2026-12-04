@@ -388,6 +388,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   const models = usesLogicalModelSource() && uploadBackend.protocol === 'dinkster' ? createModelInventory({
     connection: () => props.backend().connection,
     folder: modelFolder,
+    kind: assetBrowseKind,
     ...(props.downloadJobs === undefined ? {} : { downloadJobs: props.downloadJobs }),
   }) : undefined
 
@@ -675,12 +676,16 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   }
   const modelKeyOf = (model: LogicalModel): string => JSON.stringify([model.kind, model.logicalId])
   const versionKeyOf = (variant: LogicalModelVariant): string => JSON.stringify([variant.variantId, variant.digest ?? null])
-  const selectedModelKeys = createMemo(() => modelsOfType().flatMap((model) => model.variants
-    .filter((variant) => {
-      const digest = models?.localRef(model, variant)?.digest
-      return digest !== undefined && assetSelection().some((ref) => ref.digest === digest)
-    })
-    .map((variant) => ({ modelId: modelKeyOf(model), versionId: versionKeyOf(variant) }))))
+  const selectedModelKeys = createMemo(() => {
+    const selectedDigests = new Set(assetSelection().map((ref) => ref.digest))
+    if (selectedDigests.size === 0) return []
+    return modelsOfType().flatMap((model) => model.variants
+      .filter((variant) => {
+        const digest = models?.localRef(model, variant)?.digest
+        return digest !== undefined && selectedDigests.has(digest)
+      })
+      .map((variant) => ({ modelId: modelKeyOf(model), versionId: versionKeyOf(variant) })))
+  })
   /** The version the right column shows: the one last pressed, else the picked one. */
   const shownModelKeys = (): { modelId: string; versionId: string } | undefined => inspectedModel() ?? selectedModelKeys()[0]
   const shownModel = createMemo(() => {
@@ -823,6 +828,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
         sources={assetPanelSources()}
         pageSize={60}
         pagination="scroll"
+        virtualize
         recursive={recursive()}
         sort={sort()}
         hostFolders
