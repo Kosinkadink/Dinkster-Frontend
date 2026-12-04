@@ -27,6 +27,7 @@ import {
   createTransactionBuilder,
   executeCommand,
   asPortId,
+  isPortEndpoint,
   type JsonObject,
   type PortRef,
   type SchemaResolver,
@@ -81,18 +82,46 @@ export function layoutImportedRepeatHelpers(document: WorkflowDocument, graphId:
   const outsideHelpers = parentScene.nodes.filter((node) => node.source === undefined && helperIds.includes(node.id))
   const neighbors = parentScene.nodes.filter((node) => node.source === undefined && !outsideHelpers.includes(node))
   const gap = defaultTokens.padX * 2
-  const x = frame.x + frame.layout.width + canvasPaintTokens.scene.boundaryGap
-  let helperY = frame.y
+  const clearance = canvasPaintTokens.scene.boundaryGap
+  const suppliers = new Set([frameId])
+  const ranks = new Map(outsideHelpers.map((node) => [node.id as string, 0]))
+  const links = Object.values(document.graphs[graphId]!.links)
+  for (let pass = 0; pass < outsideHelpers.length; pass++)
+    for (const link of links) {
+      if (!isPortEndpoint(link.from) || !isPortEndpoint(link.to)) continue
+      if (ranks.has(link.from.node) && suppliers.has(link.to.node)) suppliers.add(link.from.node)
+      if (ranks.has(link.from.node) && ranks.has(link.to.node))
+        ranks.set(link.to.node, Math.max(ranks.get(link.to.node)!, ranks.get(link.from.node)! + 1))
+    }
+  const ordered = [...outsideHelpers].sort((a, b) => ranks.get(a.id)! - ranks.get(b.id)!)
+  const left = ordered.filter((node) => suppliers.has(node.id))
+  const right = ordered.filter((node) => !suppliers.has(node.id))
+  let leftX = frame.x - clearance
   const tx = createTransactionBuilder(document)
-  for (const node of outsideHelpers) {
-    for (const neighbor of [...neighbors].sort((a, b) => a.y - b.y))
-      if (x < neighbor.x + neighbor.layout.width + gap && x + node.layout.width + gap > neighbor.x &&
-          helperY < neighbor.y + neighbor.layout.height + gap && helperY + node.layout.height + gap > neighbor.y)
-        helperY = neighbor.y + neighbor.layout.height + gap
-    tx.set(['view', 'graphs', graphId, 'nodes', node.id], {
-      ...tx.current.view.graphs[graphId]?.nodes[node.id], position: { x, y: helperY },
-    })
-    helperY += node.layout.height + gap
+  const leftPositions = new Map<string, number>()
+  for (const node of [...left].reverse()) {
+    leftX -= node.layout.width
+    leftPositions.set(node.id, leftX)
+    leftX -= clearance
+  }
+  for (const column of [left, right]) {
+    let helperY = frame.y
+    if (column === left)
+      for (const neighbor of neighbors)
+        if (neighbor.x < frame.x && neighbor.x + neighbor.layout.width > leftX)
+          helperY = Math.max(helperY, neighbor.y + neighbor.layout.height + gap)
+    for (const node of column) {
+      const x = column === left ? leftPositions.get(node.id)! : frame.x + frame.layout.width + clearance
+      for (const neighbor of [...neighbors].sort((a, b) => a.y - b.y))
+        if (x < neighbor.x + neighbor.layout.width + gap && x + node.layout.width + gap > neighbor.x &&
+            helperY < neighbor.y + neighbor.layout.height + gap && helperY + node.layout.height + gap > neighbor.y)
+          helperY = neighbor.y + neighbor.layout.height + gap
+      tx.set(['view', 'graphs', graphId, 'nodes', node.id], {
+        ...tx.current.view.graphs[graphId]?.nodes[node.id], position: { x, y: helperY },
+      })
+      // Result links turn back across the column before entering the next helper.
+      helperY += node.layout.height + (column === right ? clearance * 2 : gap)
+    }
   }
   return tx.current
 }
