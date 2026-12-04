@@ -196,7 +196,8 @@ test('paste and palette placement use the pointed frame body and the containing 
   const documentState = () => page.evaluate(() => {
     const doc = window.__dinksterTest!.app.activeTab()!.store.doc
     return { view: doc.view, graphs: Object.fromEntries(Object.entries(doc.graphs).map(([id, graph]) => {
-      const { actorCursors: _, ...content } = graph
+      // Undo preserves both local and shared ID allocation high-water marks.
+      const { actorCursors: _, nextOrdinal: __, ...content } = graph
       return [id, content]
     })) }
   })
@@ -237,13 +238,21 @@ test('paste and palette placement use the pointed frame body and the containing 
       else await page.mouse.click(box.x + target.point.x * 0.8, box.y + target.point.y * 0.8)
       await expect.poll(() => page.evaluate((graphId) => Object.values(window.__dinksterTest!.app.activeTab()!.store.doc.graphs[graphId]!.nodes)
         .filter((node) => node.type === 'PlacementAmount').length, target.graphId)).toBe(target.graphId === 'root' ? 2 : 1)
+      await expect.poll(() => page.evaluate((graphId) => {
+        const bridge = window.__dinksterTest!
+        const node = Object.values(bridge.app.activeTab()!.store.doc.graphs[graphId]!.nodes)
+          .find((node) => node.type === 'PlacementAmount' && node.id !== 'copy')!
+        const scene = bridge.renderer!.getScene()
+        return scene.nodes.filter((item) => item.node.id === node.id && (item.source?.graphId ?? scene.graphId) === graphId).length
+      }, target.graphId)).toBe(target.graphId === 'root' ? 1 : 2)
       const placed = await page.evaluate(({ graphId }) => {
         const bridge = window.__dinksterTest!
         const tab = bridge.app.activeTab()!
         const node = Object.values(tab.store.doc.graphs[graphId]!.nodes).find((node) => node.type === 'PlacementAmount' && node.id !== 'copy')!
+        const scene = bridge.renderer!.getScene()
         return {
           position: tab.store.doc.view.graphs[graphId]!.nodes[node.id]!.position,
-          drawings: bridge.renderer!.getScene().nodes.filter((item) => item.node === node).map((item) => ({ id: item.id, x: item.x, y: item.y, width: item.layout.width, height: item.layout.height, header: item.layout.headerHeight })),
+          drawings: scene.nodes.filter((item) => item.node.id === node.id && (item.source?.graphId ?? scene.graphId) === graphId).map((item) => ({ id: item.id, x: item.x, y: item.y, width: item.layout.width, height: item.layout.height, header: item.layout.headerHeight })),
           selected: [...bridge.controller!.getSelection()],
           counts: Object.fromEntries(Object.entries(tab.store.doc.graphs).map(([id, graph]) => [id, Object.keys(graph.nodes).length])),
         }

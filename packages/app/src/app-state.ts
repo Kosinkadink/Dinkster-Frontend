@@ -7776,8 +7776,7 @@ export class AppState {
   dispatchEditInBackground(tab: Tab, invocation: CommandInvocation,
     reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics)): Promise<CommandOutcome> {
     if (isReadOnlyTab(tab)) return Promise.resolve(this.dispatchTo(tab, invocation, reportFailure))
-    const order = this.restoringPendingEdits.delete(invocation)
-      ? this.pendingEditAuthority.get(invocation)!.order : ++this.pendingEditOrder
+    const restoredOrder = this.restoringPendingEdits.delete(invocation) ? this.pendingEditAuthority.get(invocation)!.order : undefined
     const owned = ownJson(invocation, { undefinedProps: 'reject' })
     if (!owned.ok) {
       const diagnostics = [diag('error', 'command', 'command.params.notJson', `${invocation.command}: invocation is not JSON: ${owned.reason}`)]
@@ -7785,6 +7784,24 @@ export class AppState {
       return Promise.resolve({ ok: false, diagnostics })
     }
     invocation = owned.value as unknown as CommandInvocation
+    const promotion = this.workspacePromotions.get(tab.id)
+    if (promotion?.tab.store === tab.store) {
+      const document = tab.store.doc
+      const revision = tab.store.revision
+      const backend = this.backendForTab(tab)
+      const stack = tab.graphStack.get()
+      const path = tab.instancePath.get()
+      return promotion.promise.then(() => {
+        const current = this.liveTabContinuing(tab.store)
+        if (!this.disposed && tab.store.doc === document && tab.store.revision === revision &&
+          current !== undefined && this.backendForTab(current) === backend && current.graphStack.get() === stack && current.instancePath.get() === path &&
+          canonicalJson(current.store.doc) === canonicalJson(document)) return this.dispatchEditInBackground(current, invocation, reportFailure)
+        const diagnostics = [diag('error', 'command', 'command.candidate.stale', 'Command context changed')]
+        reportFailure(diagnostics)
+        return { ok: false, diagnostics }
+      })
+    }
+    const order = restoredOrder ?? ++this.pendingEditOrder
     const store = tab.store
     const stack = tab.graphStack.get()
     const path = tab.instancePath.get()

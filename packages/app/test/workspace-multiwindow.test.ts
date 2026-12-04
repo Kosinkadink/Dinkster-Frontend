@@ -746,6 +746,49 @@ describe('AppState multi-window workspace', () => {
     expect(other.doc.graphs.g0!.nodes.n1!.title).toBe('Kept locally')
   })
 
+  it('keeps background edits through unchanged promotion but refuses a changed or closed workflow', async () => {
+    for (const change of ['none', 'edit', 'close'] as const) {
+      const authority = new SharedWorkerDocumentAuthority()
+      const renderers: MemoryPort[] = []
+      const factory: SharedWorkerPortFactory = () => {
+        const renderer = new MemoryPort()
+        const worker = new MemoryPort()
+        renderer.peer = worker
+        worker.peer = renderer
+        renderer.paused = true
+        renderers.push(renderer)
+        authority.connect(worker)
+        return renderer
+      }
+      const app = createEditableApp()
+      await app.openDocument(workflow(), 'Shared workflow')
+      const tab = app.activeTab()!
+      const promotion = app.enableWorkspaceAuthority(factory, authorityFactories().workspace)
+      await vi.waitFor(() => expect(renderers.length).toBeGreaterThan(0))
+      const edit = app.dispatchEditInBackground(tab, {
+        command: 'node.setTitle', params: { graphId: 'g0', nodeId: 'n1', title: 'Background edit' },
+      }, () => undefined)
+      if (change === 'edit') expect(app.dispatchTo(tab, {
+        command: 'node.setTitle', params: { graphId: 'g0', nodeId: 'n1', title: 'Newer edit' },
+      }).ok).toBe(true)
+      if (change === 'close') app.closeTab(tab.id)
+      renderers.forEach((renderer) => renderer.release())
+      await promotion
+      const result = await edit
+      expect(result.ok, change).toBe(change === 'none')
+      const current = app.tabs.get().find((candidate) => candidate.id === tab.id)
+      if (change === 'close') expect(current).toBeUndefined()
+      else {
+        expect(current!.store.doc.graphs.g0!.nodes.n1!.title).toBe(change === 'none' ? 'Background edit' : 'Newer edit')
+        if (change === 'none') {
+          expect(current!.store.undo()).toBe(true)
+          expect(current!.store.doc.graphs.g0!.nodes.n1!.title).toBeUndefined()
+        }
+      }
+      app.dispose()
+    }
+  })
+
   it('keeps edits and undo when switching editor while authority promotion is opening', async () => {
     const authority = new SharedWorkerDocumentAuthority()
     const renderers: MemoryPort[] = []
