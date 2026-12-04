@@ -118,7 +118,7 @@ export function AppPreviewSurface(props: {
     if (videoPlayer()) return videoFacts()
     if (preview.kind === 'audio') {
       const whole = Math.floor(length())
-      return whole > 0 ? `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}` : undefined
+      return whole > 0 || preview.audio?.meta['duration'] === 0 ? `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}` : undefined
     }
     if (preview.width === undefined || preview.height === undefined) return undefined
     return `${Math.round(preview.width)} x ${Math.round(preview.height)}`
