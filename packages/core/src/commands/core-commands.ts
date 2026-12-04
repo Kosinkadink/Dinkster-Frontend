@@ -20,7 +20,7 @@
 
 import { canonicalJson } from '../compile/hash.js'
 import { type Diagnostic, type DiagnosticRef } from '../diagnostics.js'
-import { PREVIEW_MODES, regionContractShapeProblems, type ControllerMode, type GraphDef, type LinkData, type NodeMode, type PreviewMode, type RegionContract, type WorkflowDocument } from '../format/document.js'
+import { FRAME_RATE_MAX, PREVIEW_MODES, regionContractShapeProblems, type ControllerMode, type GraphDef, type LinkData, type NodeMode, type PreviewMode, type RegionContract, type WorkflowDocument } from '../format/document.js'
 import { NET_VIEWS_EXT_KEY, removeNetViewPositions, updateNetViewPositions, type NetViewGeometry, type NetViewPosition } from '../format/net-views.js'
 import { inputsOf, isImageAssetInput, type NodeSchema } from '../schema/model.js'
 import type { SchemaResolver } from '../schema/derive-boundary.js'
@@ -2069,6 +2069,30 @@ const viewSetNodeVideo: CommandDefinition = {
 }
 
 // ---------------------------------------------------------------------------
+// view.setNodeFrameRate {graphId, nodeId, frameRate: number}
+// ---------------------------------------------------------------------------
+
+const viewSetNodeFrameRate: CommandDefinition = {
+  id: 'view.setNodeFrameRate',
+  run(doc, params, tx) {
+    if (!isObj(params) || typeof params.nodeId !== 'string' || typeof params.frameRate !== 'number' ||
+        !(params.frameRate > 0 && params.frameRate <= FRAME_RATE_MAX))
+      return [err('params.invalid', `view.setNodeFrameRate: expected nodeId and a frame rate above 0 and at most ${FRAME_RATE_MAX}`)]
+    const def = graphOf(doc, params.graphId)
+    if (!def) return [err('graph.missing', 'view.setNodeFrameRate: unknown graph')]
+    if (!def.nodes[params.nodeId]) return [err('node.missing', 'view.setNodeFrameRate: unknown node')]
+    const graphId = params.graphId as string
+    if (doc.view.graphs[graphId]?.nodes[params.nodeId]) {
+      tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId, 'frameRate'], params.frameRate)
+    } else {
+      ensureViewGraph(tx, graphId)
+      tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId], { frameRate: params.frameRate })
+    }
+    return []
+  },
+}
+
+// ---------------------------------------------------------------------------
 // view.setNodeColor {graphId, nodeId, color: string | null}
 // ---------------------------------------------------------------------------
 
@@ -3030,6 +3054,7 @@ export const CORE_COMMANDS: readonly CommandDefinition[] = [
   viewSetNodeSize,
   viewSetNodeColor,
   viewSetNodeVideo,
+  viewSetNodeFrameRate,
   viewSetWidgetRepresentation,
   viewSetTextBoxLines,
   viewSetPreviewFolded,

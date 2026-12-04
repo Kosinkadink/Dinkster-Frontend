@@ -3568,6 +3568,9 @@
   "preview.value.copy": "Copy as text",
   "preview.value.count.image": "{count, plural, one {{amount} image} other {{amount} images}}",
   "preview.value.count.mask": "{count, plural, one {{amount} mask} other {{amount} masks}}",
+  "preview.value.play": "Play",
+  "preview.value.pause": "Pause",
+  "preview.value.frameRate": "Frames per second",
   "preview.value.strip": "Items of the list",
   "preview.value.stripItem": "Item {index} of {count}",
   "preview.value.lists": "{count, plural, one {{amount} list of {inner}} other {{amount} lists of {inner}}}"

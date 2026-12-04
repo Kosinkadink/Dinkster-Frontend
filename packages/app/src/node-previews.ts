@@ -261,6 +261,8 @@ export interface NodePreviewExecutionOutput {
    * picture once decoded, and whether it starts a new inner list.
    */
   readonly strip?: readonly NodePreviewStripItem[]
+  /** A batch of pictures a Preview node can play at a frame rate. */
+  readonly playable?: true
 }
 
 export interface NodePreviewStripItem {
@@ -601,6 +603,10 @@ export function deriveNodePreviewSurface(args: {
       }
     })
     executedOutput = { ...executedOutput, strip }
+  }
+  if (executedOutput !== undefined && batch !== undefined && batch.listStarts === undefined && executedOutput.count > 1 &&
+      anyKind !== undefined) {
+    executedOutput = { ...executedOutput, playable: true }
   }
   // Its caption names the list; a list of lists names its shape when decoded.
   const listFacts = executedOutput?.strip !== undefined && recorded !== undefined

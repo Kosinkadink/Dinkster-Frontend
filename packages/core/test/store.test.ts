@@ -2156,6 +2156,21 @@ describe('group commands (view-only)', () => {
     expect(store.doc.view.graphs.g0!.nodes.n1!.video).toEqual(video)
   })
 
+  it('view.setNodeFrameRate saves a preview frame rate with the node, outside execution identity', () => {
+    const store = makeStore()
+    const hash = semanticHashOf(store.doc)
+    expect(store.dispatch({ command: 'view.setNodeFrameRate', params: { graphId: 'g0', nodeId: 'n1', frameRate: 12.5 } }).ok).toBe(true)
+    expect(store.doc.view.graphs.g0!.nodes.n1!.frameRate).toBe(12.5)
+    expect(semanticHashOf(store.doc)).toBe(hash)
+    expect(loadDocument(JSON.parse(JSON.stringify(store.doc))).document?.view.graphs.g0!.nodes.n1!.frameRate).toBe(12.5)
+    for (const frameRate of [0, -1, 241, '24']) {
+      expect(store.dispatch({ command: 'view.setNodeFrameRate', params: { graphId: 'g0', nodeId: 'n1', frameRate } }).ok).toBe(false)
+    }
+    const stored = JSON.parse(JSON.stringify(store.doc))
+    stored.view.graphs.g0.nodes.n1.frameRate = 0
+    expect(loadDocument(stored).document).toBeUndefined()
+  })
+
   it('view.setNodeColor sets, serializes, and clears the optional view color', () => {
     const store = makeStore()
     expect(

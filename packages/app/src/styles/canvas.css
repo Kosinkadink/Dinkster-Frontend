@@ -238,6 +238,10 @@
 }
 .node-output-pager a:where(:hover:not(:disabled)) { border-color: var(--dinkster-border-hover); }
 .node-output-pager a:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 2px; }
+.node-output-heading .node-output-frame-rate { flex: none; align-items: center; width: 60px; min-height: 0; height: calc(var(--node-output-caption-height) - 6px); }
+.node-output-heading .node-output-frame-rate .product-number-field { padding: 0 2px 0 6px; text-align: right; }
+.node-output-heading .node-output-frame-rate .product-number-unit { padding-right: 6px; color: var(--dinkster-text-secondary); }
+.node-output-heading .node-output-frame-rate .product-number-steppers { display: none; }
 .node-output-strip {
   position: absolute;
   left: 0;

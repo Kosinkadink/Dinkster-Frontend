@@ -16,6 +16,7 @@ import { diag, type Diagnostic } from '../diagnostics.js'
 import { isValidActorId } from '../ids.js'
 import {
   FORMAT_VERSION,
+  FRAME_RATE_MAX,
   regionContractShapeProblems,
   suppressedDeliveryKey,
   type SuppressedDelivery,
@@ -620,6 +621,9 @@ function checkNodeView(c: ShapeChecker, v: unknown, path: string): void {
   }
   if (v['textLines'] !== undefined && c.obj(v['textLines'], `${path}.textLines`)) {
     for (const [k, lines] of Object.entries(v['textLines'])) c.num(lines, `${path}.textLines.${k}`)
+  }
+  if (v['frameRate'] !== undefined && c.num(v['frameRate'], `${path}.frameRate`) && !(v['frameRate'] > 0 && v['frameRate'] <= FRAME_RATE_MAX)) {
+    c.fail(`${path}.frameRate`, `frame rate must be above 0 and at most ${FRAME_RATE_MAX}`)
   }
   c.optBool(v['previewFolded'], `${path}.previewFolded`)
   c.optBool(v['minimizedPreviewOpen'], `${path}.minimizedPreviewOpen`)

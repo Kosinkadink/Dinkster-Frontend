@@ -188,7 +188,7 @@ import {
   type WorkflowDocument,
   widgetRepresentationChoices,
 } from '@dinkster/core'
-import { ArrowDownToLine, ChevronLeft, ChevronRight, Copy, CopyPlus, Download, ExternalLink, Film, Image as ImageIcon, Images, Maximize2, Plus, Rotate3d, Workflow } from 'lucide-solid'
+import { ArrowDownToLine, ChevronLeft, ChevronRight, Copy, CopyPlus, Download, ExternalLink, Film, Image as ImageIcon, Images, Maximize2, Pause, Play, Plus, Rotate3d, Workflow } from 'lucide-solid'
 import Snowflake from 'lucide-solid/icons/snowflake'
 import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import X from 'lucide-solid/icons/x'
@@ -257,6 +257,7 @@ import { desktopFileBridge, FileImportError, resolveDroppedAsset } from './deskt
 import { activeProjectId } from './projects.js'
 import { palettePreviewLayout, placementSchemaKey } from './palette-node-preview.js'
 import { ProductButton } from './ProductControls.js'
+import { ProductNumberInput } from './ProductNumberInput.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import {
   CanvasSemanticNavigator,
@@ -279,7 +280,7 @@ import { openEditorPicture, readEditorCurve, readEditorRegions } from './in-node
 import { openLoad3dSource } from './load3d-source.js'
 import { boundedVisibleOverlayKeys, mediaScreenRect, overlayClipStyle, retainActiveOverlayKeys, type EditorWorldRect } from './widget-editor-position.js'
 import { bindFocusedCanvasTestBridge } from './test-bridge.js'
-import { boundaryItems } from '@dinkster/core'
+import { boundaryItems, FRAME_RATE_MAX } from '@dinkster/core'
 import { fetchSavePlaces, savePlacesRead, placeLabel } from './storage-places.js'
 import Undo2 from 'lucide-solid/icons/undo-2'
 
@@ -1470,6 +1471,8 @@ export function NodeOutputPager(props: {
   /** A list's items under the picture, to jump to one. */
   readonly strip?: readonly NodePreviewStripItem[] | undefined
   readonly onPick?: ((index: number) => void) | undefined
+  /** A batch of pictures plays in order at this many frames per second, looping. */
+  readonly play?: { readonly frameRate: number; readonly onFrameRate: (rate: number) => void } | undefined
   readonly onReveal?: (() => void) | undefined
   readonly rect: EditorWorldRect
   readonly scale: number
@@ -1519,6 +1522,18 @@ export function NodeOutputPager(props: {
     }),
   })
   let root!: HTMLDivElement
+  const [playing, setPlaying] = createSolidSignal(false)
+  createEffect(() => {
+    const play = props.play
+    if (!playing() || play === undefined) return
+    const timer = setInterval(() => props.onNext(), 1000 / play.frameRate)
+    onCleanup(() => clearInterval(timer))
+  })
+  // Stepping by hand stops playback.
+  const step = (action: () => void): void => {
+    setPlaying(false)
+    page(action)
+  }
   const page = (action: () => void): void => {
     const focusedLabel = root.contains(document.activeElement)
       ? document.activeElement?.getAttribute('aria-label')
@@ -1567,8 +1582,8 @@ export function NodeOutputPager(props: {
         if (mediaKind() !== 'image' || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
         event.preventDefault()
         event.stopPropagation()
-        if (event.key === 'ArrowLeft') page(props.onPrevious)
-        if (event.key === 'ArrowRight') page(props.onNext)
+        if (event.key === 'ArrowLeft') step(props.onPrevious)
+        if (event.key === 'ArrowRight') step(props.onNext)
       }}
       onFocusIn={() => props.onActiveChange?.(true)}
       onFocusOut={(event) => {
@@ -1596,11 +1611,24 @@ export function NodeOutputPager(props: {
               aria-label={props.count > 1 ? `Open image ${props.index + 1} of ${props.count} for ${props.title}` : `Open image for ${props.title}`}
               onClick={() => props.onOpen?.()} />
           </Show>
+          <Show when={props.count > 1 && props.play}>{(play) =>
+            <ProductButton icon={playing() ? Pause : Play} size="compact" type="button" class="node-output-play"
+              aria-label={message(playing() ? 'preview.value.pause' : 'preview.value.play')} data-tooltip-label={message(playing() ? 'preview.value.pause' : 'preview.value.play')}
+              aria-pressed={playing()} onClick={() => { if (play().frameRate > 0) setPlaying(!playing()) }} />
+          }</Show>
           <Show when={props.count > 1}>
-            <ProductButton icon={ChevronLeft} size="compact" type="button" class="node-output-page-previous" aria-label={`Previous image for ${props.title}`} onClick={() => page(props.onPrevious)} />
+            <ProductButton icon={ChevronLeft} size="compact" type="button" class="node-output-page-previous" aria-label={`Previous image for ${props.title}`} onClick={() => step(props.onPrevious)} />
             <span class="node-output-count" aria-live="polite" aria-label={`Image ${props.index + 1} of ${props.count} for ${props.title}`}>{props.index + 1}/{props.count}</span>
-            <ProductButton icon={ChevronRight} size="compact" type="button" class="node-output-page-next" aria-label={`Next image for ${props.title}`} onClick={() => page(props.onNext)} />
+            <ProductButton icon={ChevronRight} size="compact" type="button" class="node-output-page-next" aria-label={`Next image for ${props.title}`} onClick={() => step(props.onNext)} />
           </Show>
+          <Show when={props.count > 1 && props.play}>{(play) =>
+            <ProductNumberInput class="node-output-frame-rate" value={play().frameRate} min={1} max={FRAME_RATE_MAX} unit="fps"
+              inputMode="decimal" ariaLabel={message('preview.value.frameRate')}
+              onCommit={(raw) => {
+                const rate = Number(raw)
+                if (Number.isFinite(rate) && rate > 0 && rate <= FRAME_RATE_MAX) play().onFrameRate(rate)
+              }} />
+          }</Show>
           <Show when={fit().detail}>{(detail) => <span class="node-output-heading-detail">{detail()}</span>}</Show>
         </div>
       </Show>
@@ -1620,7 +1648,7 @@ export function NodeOutputPager(props: {
         <div class="node-output-strip">
           <CanvasItemStrip label={message('preview.value.strip')} items={strip()} index={props.index}
             itemLabel={(index) => message('preview.value.stripItem', { index: index + 1, count: props.count })}
-            onPick={(index) => page(() => props.onPick?.(index))} />
+            onPick={(index) => step(() => props.onPick?.(index))} />
         </div>
       }</Show>
       <Show when={props.refusal === undefined}>
@@ -10565,6 +10593,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                     savedPaths={[...new Set(current().output.images.flatMap((image) => image.virtualPath === undefined ? [] : [image.virtualPath]))]}
                     strip={current().output.strip}
                     onPick={page}
+                    play={current().output.playable === true ? {
+                      frameRate: (() => {
+                        docTick()
+                        const tab = activeTab()
+                        return tab?.store.doc.view.graphs[currentGraphId(tab)]?.nodes[current().id]?.frameRate ?? 24
+                      })(),
+                      onFrameRate: (frameRate: number) => {
+                        const tab = activeTab()
+                        if (tab) props.app.dispatchTo(tab, { command: 'view.setNodeFrameRate', params: { graphId: currentGraphId(tab), nodeId: current().id, frameRate } })
+                      },
+                    } : undefined}
                     rect={rect()}
                     scale={editorViewport().scale * current().paintScale}
                     opacity={current().opacity}

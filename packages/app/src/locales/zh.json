@@ -3563,6 +3563,9 @@
   "preview.value.copy": "复制为文本",
   "preview.value.count.image": "{amount} 张图像",
   "preview.value.count.mask": "{amount} 个遮罩",
+  "preview.value.play": "播放",
+  "preview.value.pause": "暂停",
+  "preview.value.frameRate": "每秒帧数",
   "preview.value.strip": "列表中的项",
   "preview.value.stripItem": "第 {index} 项，共 {count} 项",
   "preview.value.lists": "{amount} 个列表，每个含 {inner}"

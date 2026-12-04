@@ -611,6 +611,7 @@ export interface ExecutedImagePreview {
   readonly count: number
   readonly mediaKind?: 'image' | 'video' | 'audio' | 'model3d'
   readonly strip?: readonly NodePreviewStripItem[]
+  readonly playable?: true
 }
 
 export interface SelectedInputPreview {

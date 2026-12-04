@@ -751,6 +751,9 @@ export interface Vec2 {
   readonly y: number
 }
 
+/** The fastest a batch of pictures plays in a node's preview, in frames per second. */
+export const FRAME_RATE_MAX = 240
+
 export interface NodeViewState {
   /** Absent keeps the scene builder's deterministic fallback position. */
   readonly position?: Vec2
@@ -761,6 +764,8 @@ export interface NodeViewState {
   readonly collapsed?: boolean
   /** Playback presentation only; absent preferences default to true. */
   readonly video?: { readonly loop: boolean; readonly muted: boolean; readonly autoplay: boolean }
+  /** Frames per second a batch of pictures plays at in the node's preview. Absent = 24. */
+  readonly frameRate?: number
   /** Chosen schema widget representation id per input/value key. */
   readonly views?: Readonly<Record<string, string>>
   /**
