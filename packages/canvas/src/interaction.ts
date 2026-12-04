@@ -2016,7 +2016,15 @@ export class InteractionController {
       if (staleLinkMidpoint) this.hoveredLinkMidpoint = undefined
       if (staleAffordance) this.clearAffordanceHoverFields()
       const g = this.gesture
+      // Choice fan-out carries an item id, not cached pin targets. Re-resolve
+      // its source row just as release resolves the destination Choice.
+      const choicePanel = g.kind === 'link' && g.boundarySource?.choice === true
+        ? scene.boundaryNodes.find((node) => node.side === 'inputs') : undefined
+      const choiceRow = g.kind === 'link' ? choicePanel?.layout.rows.find((row) =>
+        row.kind === 'widget' && row.inputId === g.boundarySource?.item && row.selector !== undefined,
+      ) : undefined
       const idResolved =
+        choiceRow !== undefined ||
         g.kind === 'marquee' ||
         g.kind === 'link-press' ||
         g.kind === 'node' ||
@@ -2041,6 +2049,10 @@ export class InteractionController {
         this.cancelGesture('scene-replaced')
         return
       }
+      if (g.kind === 'link' && choicePanel !== undefined && choiceRow !== undefined) {
+        g.anchor.x = choicePanel.x + choicePanel.layout.width
+        g.anchor.y = choicePanel.y + choiceRow.y + choiceRow.height / 2
+      }
       if (staleNode || staleReroute || staleLinkMidpoint || staleAffordance) {
         // A surviving gesture keeps its transient visuals: pushOverlay
         // replaces the WHOLE overlay, so carry the live marquee, drag
@@ -2048,6 +2060,9 @@ export class InteractionController {
         // the next pointermove refreshes them anyway).
         const live = this.renderer.getOverlay()
         this.pushOverlay({
+          ...(g.kind === 'link' && choiceRow !== undefined && live.ghostLink !== undefined ? { ghostLink: { ...live.ghostLink,
+            x1: g.anchor.x, y1: g.anchor.y,
+          } } : {}),
           ...(live.marquee !== undefined ? { marquee: live.marquee } : {}),
           ...(live.dragOffsets !== undefined ? { dragOffsets: live.dragOffsets } : {}),
           ...(live.receivingGroups !== undefined ? { receivingGroups: live.receivingGroups } : {}),

@@ -4846,6 +4846,51 @@ describe('gesture ownership and cancellation', () => {
     expect(vanished.dispatched).toEqual([])
   })
 
+  it('keeps a Choice-row fan-out through rebuilds only while its same-graph source exists', () => {
+    const schema: NodeSchema = { type: 'Mode', displayName: 'Mode', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'choice', id: 'mode', required: true, default: 'image', shared: [], options: [
+        { key: 'image', rows: [] }, { key: 'text', rows: [] },
+      ] }] }
+    const doc = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'choice-rebuild', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Choices', nodes: {
+        first: { id: 'first', type: 'Mode', values: {} }, second: { id: 'second', type: 'Mode', values: {} },
+      }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1,
+      boundary: { body: [{ kind: 'input', id: 'look', binds: { kind: 'construct', node: 'first', port: 'mode' } }] } } },
+      view: { graphs: { g0: { nodes: { second: { position: { x: 600, y: 200 } } } } } },
+    }).document!
+    const sceneOf = () => buildScene({ document: doc, graphId: 'g0',
+      resolve: documentResolver(doc, (type) => type === 'Mode' ? schema : undefined), tokens: defaultTokens,
+      measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.combo', rows: 1 }),
+    })
+    for (const change of ['rebuild', 'remove', 'graph'] as const) {
+      const scene = sceneOf()
+      const panel = scene.boundaryNodes.find((node) => node.side === 'inputs')!
+      const source = panel.layout.rows.find((row) => row.kind === 'widget' && row.inputId === 'look')!
+      const store = new DocumentStore(doc, coreCommandRegistry(), 200, undefined, () => ({ kind: 'initial',
+        schemaResolverFor: (current) => documentResolver(current, (type) => type === 'Mode' ? schema : undefined),
+      }))
+      const harness = interactionHarness(scene, { dispatch: (invocation) => store.dispatch(invocation as CommandInvocation) })
+      const x = panel.x + panel.layout.width / 2
+      const y = panel.y + source.y + source.height / 2
+      harness.fire('pointerdown', x, y)
+      harness.fire('pointermove', x + 40, y + 40)
+      const rebuilt = sceneOf()
+      const replacement = { ...rebuilt,
+        graphId: change === 'graph' ? 'other' : rebuilt.graphId,
+        boundaryNodes: change === 'remove' ? [] : rebuilt.boundaryNodes,
+        nodes: rebuilt.nodes.map((node) => node.id === 'second' ? { ...node, x: node.x + 100 } : node),
+      }
+      harness.replaceScene(replacement)
+      const target = replacement.nodes.find((node) => node.id === 'second')!
+      const row = target.layout.rows.find((row) => row.kind === 'widget' && row.inputId === 'mode')!
+      harness.fire('pointermove', target.x + target.layout.width / 2, target.y + row.y + row.height / 2)
+      harness.fire('pointerup', target.x + target.layout.width / 2, target.y + row.y + row.height / 2)
+      expect(boundaryItems(store.doc.graphs.g0!.boundary!, 'inputs')[0]!.alsoBinds).toEqual(change === 'rebuild'
+        ? [{ kind: 'construct', node: 'second', port: 'mode' }] : undefined)
+      if (change !== 'rebuild') expect(store.doc).toEqual(doc)
+    }
+  })
+
   it('a link drag still cancels on a same-graph scene replacement', () => {
     // Link gestures capture scene objects (pin layouts, drop-target sets),
     // not just ids: a rebuild invalidates those captures, so the ghost
