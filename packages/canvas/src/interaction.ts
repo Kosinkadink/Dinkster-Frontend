@@ -3024,6 +3024,7 @@ export class InteractionController {
     alt = false,
   ): Gesture | undefined {
     if (hit.innerFace && hit.node.frame !== undefined) {
+      const frame = hit.node.frame
       const side = hit.pin.direction === 'in' ? 'inputs' : 'outputs'
       if (side === 'inputs') {
         const type = scene.links.find((link) => link.boundary && link.from.kind === 'port' &&
@@ -3035,7 +3036,7 @@ export class InteractionController {
           link.from.node === hit.node.id && link.from.port === hit.portId && link.to.kind === 'port')
         if (bindings.length > 0) return {
           kind: 'link', anchor: { x: hit.x, y: hit.y }, seeking: 'out', anchorType: hit.type,
-          boundaryMoveSource: { graphId: hit.node.frame.graphId, item: hit.portId,
+          boundaryMoveSource: { graphId: frame.graphId, item: hit.portId,
             sinks: bindings.flatMap((link) => {
               if (link.to.kind !== 'port') return []
               const end = link.to
