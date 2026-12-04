@@ -8,6 +8,7 @@
 import { BlueprintIcon, invalidatePageReads } from '@dinkster/ui'
 import { classifyLibraryChange } from '@dinkster/client'
 import { desktopSaveBridge } from './desktop-bridge.js'
+import { regionsSwitchEdit } from './regions-edit.js'
 import { DUPLICATE_BOARD_NAME, DUPLICATE_WORKFLOW_NAME, lowestFreeName, savedDocumentNames } from './document-names.js'
 import type { HomeRecovery } from './home-recovery.js'
 import { failureMessage, failureReason, schemaLoadFailure, type SchemaFailureReason } from './request-failure.js'
@@ -7830,6 +7831,21 @@ export class AppState {
 
   /** A direct edit, its declared steps and numeric corrections share one undo step. */
   dispatchEditTo(tab: Tab, invocation: CommandInvocation, reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics)): CommandOutcome | Promise<CommandOutcome> {
+    const regions = isReadOnlyTab(tab) ? undefined : regionsSwitchEdit(this, tab, invocation)
+    return regions === undefined ? this.dispatchEditorEditTo(tab, invocation, reportFailure)
+      : regions.then((combined) => {
+        if (combined !== undefined) return this.dispatchEditorEditTo(tab, combined, reportFailure)
+        const diagnostics = [diag('error', 'command', 'regions.editChanged', t('inNodeRegions.editChanged'))]
+        reportFailure(diagnostics)
+        return { ok: false as const, diagnostics }
+      }).catch(() => {
+        const diagnostics = [diag('error', 'command', 'regions.readFailed', t('inNodeRegions.readFailed'))]
+        reportFailure(diagnostics)
+        return { ok: false as const, diagnostics }
+      })
+  }
+
+  private dispatchEditorEditTo(tab: Tab, invocation: CommandInvocation, reportFailure: (diagnostics: readonly Diagnostic[]) => void): CommandOutcome | Promise<CommandOutcome> {
     if (isReadOnlyTab(tab)) return this.dispatchTo(tab, invocation, reportFailure)
     const alone = this.editCompanions.size > 0 ? tab.store.prepareDispatch?.(invocation) : undefined
     const after = alone === undefined ? tab.store.doc : alone.ok ? alone.document : undefined
