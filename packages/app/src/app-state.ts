@@ -252,7 +252,7 @@ import { layoutGroups, moveTabToGroup, repairEditorLayout } from './editor-layou
 import pkg from '../package.json'
 import { WorkflowPersistenceCodec } from './workflow-persistence-codec.js'
 import { WorkflowProblemWorker } from './workflow-problem-worker.js'
-import { commandGeometry } from './command-geometry.js'
+import { boundaryFrameGrowth, commandGeometry } from './command-geometry.js'
 import { WorkflowCommandWorker } from './workflow-command-worker.js'
 import type { WorkflowEditAnalysis } from './workflow-command.js'
 import { WorkflowViewWorker, type ViewRead } from './workflow-view-worker.js'
@@ -295,7 +295,7 @@ import { DockLayout } from './dock-layout.js'
 import { EditorSplitStore } from './editor-split-store.js'
 import { setPanelOpen } from './panel-location.js'
 import { PanelRegistry, type PanelDescriptor } from './panels.js'
-import { resolveNodeOccurrence } from './problem-display.js'
+import { isObsoleteLayoutDiagnostic, resolveNodeOccurrence } from './problem-display.js'
 import { problemWireRemoval } from './problem-box.js'
 import { listInputActions, listInputInsertion, listInputTarget, type ListInputRepair } from './list-input-repairs.js'
 import { extractInvocation, layoutImportedRepeat, layoutImportedRepeatHelpers, repeatExtractInvocation } from './subgraph-lifecycle.js'
@@ -7492,6 +7492,7 @@ export class AppState {
     const unreadable = tab === undefined ? undefined : this.registryForTab(tab)?.unreadableNodes
     for (const diagnostic of diags) {
       if (diagnostic.origin === 'compile') this.log(diagnostic.severity === 'error' ? 'error' : diagnostic.severity === 'warning' ? 'warn' : 'info', 'Compiler', diagnostic.message)
+      else if (isObsoleteLayoutDiagnostic(diagnostic)) this.log('warn', 'Workflow', diagnostic.message)
     }
     this.problems.update((p) => [
       ...p.filter((d) => d.owner !== owner),
@@ -7618,6 +7619,27 @@ export class AppState {
   /** Dispatch to the tab's session; ordinary command failures append to Problems. */
   dispatchTo(tab: Tab, invocation: CommandInvocation, reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics)): CommandOutcome | Promise<CommandOutcome> {
     if (isReadOnlyTab(tab) && !this.frozenPresentationCommand(invocation)) return this.refuseFrozenEdit(tab)
+    const editsBoundary = (edit: CommandInvocation): boolean => edit.command.startsWith('boundary.') ||
+      edit.command === 'batch' && Array.isArray((edit.params as JsonObject)?.invocations) &&
+        ((edit.params as JsonObject).invocations as unknown as CommandInvocation[]).some(editsBoundary)
+    const before = tab.store.doc
+    if (editsBoundary(invocation) && Object.values(before.view.graphs).some((graph) =>
+      Object.values(graph.nodes).some((node) => node.frame?.open === true))) {
+      const prepared = tab.store.prepareDispatch?.(invocation)
+      if (prepared?.ok) {
+        const resolve = this.resolverWithVirtualNodes((this.registryForTab(tab) ?? this.keptRegistryForTab(tab))?.resolve ?? (() => undefined))
+        const measures = canvasMeasures(() => this.widgetRegistryForTab(tab), () => this.backendForTab(tab).protocol !== 'dinkster')
+        const growth = boundaryFrameGrowth(before, prepared.document, invocation, (document, graphId) => ({
+          document, graphId, resolve: documentResolver(document, resolve), tokens: defaultTokens, ...measures,
+          seedControllerEnabled: this.settings.get<boolean>('features.seedController.enabled'),
+        }))
+        if (growth.length > 0) {
+          const leading = invocation.command === 'batch'
+            ? (invocation.params as JsonObject)['invocations'] as readonly Json[] : [invocation as unknown as Json]
+          invocation = { ...invocation, command: 'batch', params: { invocations: [...leading, ...growth] as unknown as Json[] } }
+        }
+      }
+    }
     const outcome = tab.store.dispatch(invocation)
     if (!outcome.ok) reportFailure(outcome.diagnostics)
     return this.acceptPendingRedoBranch(tab, invocation, outcome)
@@ -10389,6 +10411,13 @@ export class AppState {
       resolve: reg.resolve,
       ...(reg.packs !== undefined ? { packs: reg.packs } : {}),
     }).filter((entry) => entry.code !== 'env.node-missing' || !reg.unreadableNodes?.has(String(entry.data?.['nodeType'])))
+      .flatMap((entry) => {
+        if (typeof entry.data?.['nodeType'] !== 'string') return [entry]
+        const refs = Object.values(tab.store.doc.graphs).flatMap((graph) => Object.values(graph.nodes)
+          .filter((node) => node.type === entry.data!['nodeType'])
+          .map((node) => ({ graphId: graph.id, nodeId: node.id })))
+        return refs.length === 0 ? [entry] : refs.map((ref) => ({ ...entry, refs: [ref] }))
+      })
     batch(() => {
       this.problems.update((problems) => problems.filter((entry) =>
         entry.owner !== tab.id || entry.origin !== 'environment' ||
