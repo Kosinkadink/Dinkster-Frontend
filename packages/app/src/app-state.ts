@@ -3152,9 +3152,9 @@ export class AppState {
   readonly boundaryFocus: Signal<{ readonly tabId: string; readonly graphId: string; readonly item: string } | undefined> =
     createSignal<{ readonly tabId: string; readonly graphId: string; readonly item: string } | undefined>(undefined)
 
-  /** A wall-pin removal awaiting the Boundary panel's existing confirmation. */
-  readonly boundaryRemoval: Signal<{ readonly tabId: string; readonly graphId: string; readonly item: string } | undefined> =
-    createSignal<{ readonly tabId: string; readonly graphId: string; readonly item: string } | undefined>(undefined)
+  /** A removal awaiting the Boundary panel; no item means all disconnected pins. */
+  readonly boundaryRemoval: Signal<{ readonly tabId: string; readonly graphId: string; readonly item?: string } | undefined> =
+    createSignal<{ readonly tabId: string; readonly graphId: string; readonly item?: string } | undefined>(undefined)
 
   /** Default backend's schema registry (single-backend code path). */
   readonly registry: Signal<SchemaRegistry | undefined>

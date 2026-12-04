@@ -76,6 +76,39 @@ const portItem = (id: string): BoundaryItem => ({
 
 const makeStore = (d: WorkflowDocument) => new DocumentStore(d, coreCommandRegistry())
 
+describe('disconnected boundary cleanup', () => {
+  it('removes only unbound pins and every shared outside wire atomically, preserving wired order and exact Undo', () => {
+    const unused = (id: string): BoundaryItem => ({ id, binds: { kind: 'unbound', type: { kind: 'concrete', name: 'STRING' } } })
+    const original = subDoc([portItem('kept-first'), unused('unused-in'), portItem('kept-last')], [unused('unused-out'), portItem('kept-out')])
+    const endpoint = (node: string, port: string) => ({ node: asNodeId(node), port: asPortId(port) })
+    const root = graph({ id: 'g0', nodes: {
+      a: node('a', { type: '#sub' }), b: node('b', { type: '#sub' }), source: node('source'), sink: node('sink'),
+    }, links: {
+      inA: { id: 'inA' as never, from: endpoint('source', 'out'), to: endpoint('a', 'unused-in') },
+      inB: { id: 'inB' as never, from: endpoint('source', 'out'), to: endpoint('b', 'unused-in') },
+      outA: { id: 'outA' as never, from: endpoint('a', 'unused-out'), to: endpoint('sink', 'in') },
+      kept: { id: 'kept' as never, from: endpoint('source', 'out'), to: endpoint('a', 'kept-first') },
+    }, nets: {
+      sourceNet: { id: 'sourceNet' as never, name: 'unused output', source: endpoint('b', 'unused-out'), sinks: [endpoint('sink', 'other')] },
+      sinkNet: { id: 'sinkNet' as never, name: 'mixed sinks', source: endpoint('source', 'other'), sinks: [endpoint('b', 'unused-in'), endpoint('sink', 'kept')] },
+    } })
+    const store = makeStore({ ...original, graphs: { ...original.graphs, g0: root } })
+    const before = store.doc
+    expect(store.dispatch({ command: 'boundary.removeDisconnected', params: { graphId: 'sub' } }).ok).toBe(true)
+    expect(boundaryItems(store.doc.graphs.sub!.boundary, 'inputs').map((item) => item.id)).toEqual(['kept-first', 'kept-last'])
+    expect(boundaryItems(store.doc.graphs.sub!.boundary, 'outputs').map((item) => item.id)).toEqual(['kept-out'])
+    expect(store.doc.graphs.sub!.nodes).toEqual(before.graphs.sub!.nodes)
+    expect(store.doc.graphs.g0!.links).toEqual({ kept: root.links.kept })
+    expect(store.doc.graphs.g0!.nets).toEqual({ sinkNet: { ...root.nets.sinkNet, sinks: [endpoint('sink', 'kept')] } })
+    const after = store.doc
+    expect(store.dispatch({ command: 'boundary.removeDisconnected', params: { graphId: 'sub' } }).ok).toBe(true)
+    expect(store.doc).toEqual(after)
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(before)
+    expect(store.canUndo).toBe(false)
+  })
+})
+
 // ---------------------------------------------------------------------------
 // batch atomicity
 // ---------------------------------------------------------------------------

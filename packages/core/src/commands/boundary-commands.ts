@@ -10,6 +10,10 @@
 import { diag, type Diagnostic } from '../diagnostics.js'
 import { validateBoundaryBindingShape, validateGraphDefShape } from '../format/validate.js'
 import { canonicalJson } from '../compile/hash.js'
+import { isDisconnectedBoundaryItem, mapBoundaryItems, type OccurrenceLinkEndpoint } from '../format/document.js'
+import { resolveOwner } from '../compile/effective-topology.js'
+import { subgraphDefIdOf } from '../invariants.js'
+import type { LinkEndpoint } from '../ids.js'
 import { boundaryBindingKey, boundaryButtons, boundaryItems, boundaryItemsWithPaths, isNodeBoundaryBinding, withBoundaryItems, type Boundary, type BoundaryBinding, type BoundaryEntry, type BoundaryInputEntry, type BoundaryItem, type GraphDef, type Json, type JsonObject, type NodeBoundaryBinding, type WorkflowDocument } from '../format/document.js'
 import { buttonWriteFields } from '../actions/steps.js'
 import { asNodeId, asPortId, asRerouteId, isPortEndpoint, samePortRef, type PortRef } from '../ids.js'
@@ -23,7 +27,7 @@ import { newBoundaryDisplayName, schemaResolverForCommand } from './command-supp
 import { buildGraphConnectivity, elabInputsOf, elaborateInterface } from '../schema/elaborate.js'
 import { solveGraphTypes, typeProblemWords } from '../schema/solve.js'
 import { typesCompatible } from '../schema/type-relations.js'
-import { removeDriver } from './occurrence-cleanup.js'
+import { pruneNetDisplayState, removeAuthoredNetViews, removeDefinitionLink, removeDriver, removeNetDeliverySuppressions } from './occurrence-cleanup.js'
 
 const err = (code: string, message: string): Diagnostic => diag('error', 'command', code, message)
 
@@ -1090,6 +1094,69 @@ const boundarySetVisible: CommandDefinition = {
   },
 }
 
+const boundaryRemoveDisconnected: CommandDefinition = {
+  id: 'boundary.removeDisconnected',
+  run(doc, params, tx) {
+    if (!isObj(params) || typeof params.graphId !== 'string')
+      return [err('params.invalid', 'boundary.removeDisconnected: params must be {graphId}')]
+    const def = graphOf(doc, params.graphId)
+    if (!def) return [err('graph.missing', `boundary.removeDisconnected: unknown graph '${params.graphId}'`)]
+    const removed = {
+      inputs: new Map(boundaryItems(def.boundary, 'inputs').filter(isDisconnectedBoundaryItem).map((item) => [item.id, item])),
+      outputs: new Map(boundaryItems(def.boundary, 'outputs').filter(isDisconnectedBoundaryItem).map((item) => [item.id, item])),
+    }
+    if (removed.inputs.size + removed.outputs.size === 0) return []
+    const touches = (graph: GraphDef, endpoint: LinkEndpoint, side: Side): boolean =>
+      isPortEndpoint(endpoint) && subgraphDefIdOf(graph.nodes[endpoint.node]?.type ?? '') === def.id && removed[side].has(endpoint.port)
+    for (const graph of Object.values(doc.graphs)) {
+      for (const [id, link] of Object.entries(graph.links)) {
+        if (touches(graph, link.from, 'outputs') || touches(graph, link.to, 'inputs')) removeDefinitionLink(graph.id, id, tx)
+      }
+      for (const [id, net] of Object.entries(graph.nets)) {
+        if (touches(graph, net.source, 'outputs')) {
+          removeNetDeliverySuppressions(graph.id, id, undefined, tx)
+          removeAuthoredNetViews(tx, (position) => position.graphId === graph.id && position.netId === id)
+          pruneNetDisplayState(graph.id, id, tx)
+          tx.remove(['graphs', graph.id, 'nets', id])
+        } else {
+          for (const sink of net.sinks.filter((sink) => touches(graph, sink, 'inputs')))
+            removeDriver(tx.current.graphs[graph.id]!, graph.id, sink, tx)
+        }
+      }
+      if (graph.boundary) {
+        const boundary = mapBoundaryItems(graph.boundary, (item, side) => {
+          if (graph.id === def.id && removed[side].has(item.id)) return undefined
+          const bindings = [item.binds, ...(item.alsoBinds ?? [])]
+          const kept = bindings.filter((binding) => binding.kind === 'unbound' || binding.kind === 'widgetTap' || !touches(graph, binding, side))
+          if (kept.length === bindings.length) return item
+          const { alsoBinds: _also, ...plain } = item
+          if (kept.length > 0) return { ...plain, binds: kept[0]!, ...(kept.length > 1 ? { alsoBinds: kept.slice(1) as NodeBoundaryBinding[] } : {}) }
+          const first = item.binds
+          const removedItem = removed[side].get((first as { readonly port: string }).port)!
+          return { ...plain, binds: removedItem.binds }
+        })
+        if (canonicalJson(boundary) !== canonicalJson(graph.boundary))
+          tx.set(['graphs', graph.id, 'boundary'], boundary as unknown as Json)
+      }
+    }
+    const occurrenceTouches = (bodyGraph: string, endpoint: OccurrenceLinkEndpoint, side: Side): boolean => {
+      if (endpoint.kind === 'body') {
+        const graph = doc.graphs[bodyGraph]
+        return graph !== undefined && touches(graph, endpoint.endpoint, side)
+      }
+      return resolveOwner(doc, endpoint.occurrence)?.bodyGraph.id === def.id && removed[side].has(endpoint.address.port) ||
+        endpoint.route.some((leg) => leg.graph === def.id && removed[side].has(leg.boundaryId))
+    }
+    for (const [key, topology] of Object.entries(doc.occurrenceTopologies ?? {})) {
+      for (const [id, link] of Object.entries(topology.links)) {
+        if (occurrenceTouches(topology.bodyGraph, link.from, 'outputs') || occurrenceTouches(topology.bodyGraph, link.to, 'inputs'))
+          tx.remove(['occurrenceTopologies', key, 'links', id])
+      }
+    }
+    return []
+  },
+}
+
 export const BOUNDARY_COMMANDS: readonly CommandDefinition[] = [
   boundaryShowButton,
   boundaryHideButton,
@@ -1106,4 +1173,5 @@ export const BOUNDARY_COMMANDS: readonly CommandDefinition[] = [
   boundarySetVisible,
   boundarySetBinding,
   boundaryUnbind,
+  boundaryRemoveDisconnected,
 ]
