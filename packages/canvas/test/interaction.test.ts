@@ -2624,6 +2624,33 @@ describe('occurrence region index pins', () => {
       expect(store.doc.graphs.body).toEqual(document.graphs.body)
       expect(store.doc.graphs.root!.nodes.other).toEqual(document.graphs.root!.nodes.other)
       expect(geometry()).toEqual(originalGeometry)
+      const wired = store.doc
+      const wire = sceneOf().links.find((link) => link.effectiveIdentity?.kind === 'occurrence')!
+      const point = { x: source.x + 60, y: source.y + 15 }
+      expect(store.dispatch(commandForScene(sceneOf(), { command: 'reroute.insert', params: {
+        graphId: sceneOf().graphId, linkId: wire.id, position: point,
+      } }, store.doc)).ok).toBe(true)
+      const bent = store.doc
+      const dot = sceneOf().reroutes[0]!
+      expect(dot).toMatchObject({ x: point.x, y: point.y, typeName: 'BOOLEAN' })
+      expect(sceneOf().links.filter((link) => link.effectiveIdentity?.kind === 'occurrence')).toHaveLength(2)
+      expect(store.dispatch(commandForScene(sceneOf(), { command: 'reroute.move', params: {
+        graphId: sceneOf().graphId, positions: { [dot.id]: { x: point.x + 7, y: point.y + 9 } },
+      } }, store.doc)).ok).toBe(true)
+      expect(sceneOf().reroutes[0]).toMatchObject({ x: point.x + 7, y: point.y + 9, typeName: 'BOOLEAN' })
+      expect(store.undo()).toBe(true)
+      expect(store.doc).toEqual(bent)
+      expect(store.dispatch(commandForScene(sceneOf(), { command: 'reroute.remove', params: {
+        graphId: sceneOf().graphId, rerouteIds: [dot.id],
+      } }, store.doc)).ok).toBe(true)
+      expect(sceneOf().reroutes).toHaveLength(0)
+      expect(sceneOf().links.filter((link) => link.effectiveIdentity?.kind === 'occurrence')).toHaveLength(1)
+      expect(store.undo()).toBe(true)
+      expect(store.doc).toEqual(bent)
+      expect(store.undo()).toBe(true)
+      expect(Object.values(store.doc.occurrenceTopologies!)[0]!.links)
+        .toEqual(Object.values(wired.occurrenceTopologies!)[0]!.links)
+      expect(sceneOf().reroutes).toHaveLength(0)
       harness.replaceScene(sceneOf())
       const end = untilPoint()
       harness.fire('pointerdown', end.x, end.y)

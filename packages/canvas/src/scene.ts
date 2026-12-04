@@ -6,6 +6,7 @@
  */
 
 import {
+  asLinkId,
   asNodeId,
   asPortId,
   asRerouteId,
@@ -549,6 +550,7 @@ export interface OccurrenceMutationPlanner {
  */
 export interface SceneReroute {
   readonly id: string
+  readonly occurrenceOwner?: OccurrenceRef
   readonly source?: { readonly graphId: string; readonly id: string; readonly frameId: string; readonly offsetX: number; readonly offsetY: number }
   /** Center, world coords. */
   readonly x: number
@@ -1160,8 +1162,13 @@ export function buildScene(input: BuildSceneInput): Scene {
   const effective = input.occurrence === undefined
     ? undefined
     : effectiveOccurrenceTopology(input.document, input.resolve, input.occurrence.owner)
+  const rerouteGraph: GraphDef = effective === undefined ? def : { ...effective.bodyGraph,
+    nets: {},
+    links: Object.fromEntries(effective.links
+      .map((link, index) => [String(index), { id: asLinkId(String(index)), from: link.from.endpoint, to: link.to.endpoint }])),
+  }
   // One ephemeral reroute index per scene build; per-trace link scans are O(R x L).
-  const rerouteIndex = buildRerouteIndex(def)
+  const rerouteIndex = buildRerouteIndex(rerouteGraph)
   const graphView = input.document.view.graphs[input.graphId]
   const viewNodes = graphView?.nodes ?? {}
   const collapsedNets = new Set(graphView?.collapsedNets ?? [])
@@ -1631,11 +1638,16 @@ export function buildScene(input: BuildSceneInput): Scene {
   // Reroute junctions: geometry from view state (fallback stack for imports
   // that lost positions), effective type traced through the chain to the
   // driving output so every segment of a chain shares one color.
-  const viewReroutes = graphView?.reroutes ?? {}
+  const localReroutes = input.occurrence === undefined ? undefined
+    : input.document.occurrenceTopologies?.[occurrenceKey(input.occurrence.owner)]?.reroutes
+  const viewReroutes = { ...graphView?.reroutes,
+    ...(input.occurrence === undefined ? {} : input.document.view.occurrenceReroutes?.[occurrenceKey(input.occurrence.owner)]),
+  }
   const reroutes: SceneReroute[] = []
   const rerouteById = new Map<string, SceneReroute>()
   let rerouteFallbackY = 0
   const outputType = (ref: PortRef): TypeExpr | undefined => {
+    if (ref.node === DINKSTER_REGION_PSEUDO_NODE && ref.port === 'index') return { kind: 'concrete', name: 'INT' }
     const producer = byId.get(ref.node)
     const key = ref.port
     // Real output only: a widget tap shares its input's port id on the 'out'
@@ -1667,7 +1679,7 @@ export function buildScene(input: BuildSceneInput): Scene {
     if (isWidgetTapRef(from)) {
       return widgetTapType(from.node, from.tap)
     }
-    const trace = traceEndpoint(def, from, rerouteIndex)
+    const trace = traceEndpoint(rerouteGraph, from, rerouteIndex)
     if (trace.kind === 'tapValue') return widgetTapType(trace.node, trace.input)
     if (trace.kind === 'undriven') return parentRerouteTypes.get(trace.reroute)
     if (trace.kind !== 'output') return undefined
@@ -1712,7 +1724,7 @@ export function buildScene(input: BuildSceneInput): Scene {
   }
   /** Real producers behind bypass and knownValue routes; a muted node stops the walk. */
   const tracedProducers = (from: LinkEndpoint, consumerType?: TypeExpr, seen = new Set<string>()): RerouteTrace[] =>
-    traceEndpointAll(def, from, rerouteIndex).flatMap((t) => {
+    traceEndpointAll(rerouteGraph, from, rerouteIndex).flatMap((t) => {
       if (t.kind !== 'output') return [t]
       const key = portRefKey(t.ref)
       if (seen.has(key)) return []
@@ -1737,10 +1749,10 @@ export function buildScene(input: BuildSceneInput): Scene {
     const traces = tracedProducers(from, consumerType)
     return traces.length > 0 && traces.every((t) => t.kind === 'output' && byId.get(t.ref.node)?.node.mode === 'muted')
   }
-  for (const reroute of Object.values(def.reroutes)) {
+  for (const reroute of Object.values(rerouteGraph.reroutes)) {
     const pos = viewReroutes[reroute.id]?.position ?? { x: 0, y: (rerouteFallbackY += canvasPaintTokens.scene.rerouteFallbackStepY) }
     const typeName = tracedTypeName({ reroute: reroute.id })
-    const sources = traceEndpointAll(def, { reroute: reroute.id }, rerouteIndex)
+    const sources = traceEndpointAll(rerouteGraph, { reroute: reroute.id }, rerouteIndex)
     const dimmed = sources.length > 0 && sources.every((source) => {
       if (source.kind === 'tapValue') return byId.get(source.node)?.layout.pins.some((pin) =>
         pin.widgetTap === true && pin.address.port === source.input && pin.kept !== undefined) === true
@@ -1750,6 +1762,7 @@ export function buildScene(input: BuildSceneInput): Scene {
     })
     const sceneReroute: SceneReroute = {
       id: reroute.id,
+      ...(localReroutes?.[reroute.id] === undefined ? {} : { occurrenceOwner: input.occurrence!.owner }),
       x: pos.x,
       y: pos.y,
       ...(typeName !== undefined ? { typeName } : {}),

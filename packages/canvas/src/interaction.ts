@@ -275,8 +275,47 @@ function routeCommandForScene(
     return { command, params: { ...params, invocations } }
   }
   if (params.graphId !== scene.graphId) return invocation
+  if (((command === 'reroute.move' || command === 'selection.move') && object(params[command === 'reroute.move' ? 'positions' : 'reroutes'])) ||
+      ((command === 'reroute.remove' || command === 'graph.deleteItems') && Array.isArray(params.rerouteIds))) {
+    const key = command === 'reroute.move' ? 'positions' : command === 'selection.move' ? 'reroutes' : 'rerouteIds'
+    const entries = params[key]
+    const ids = Array.isArray(entries) ? entries : Object.keys(entries as JsonObject)
+    const local = scene.reroutes.filter((dot) => dot.occurrenceOwner !== undefined && ids.includes(dot.id))
+    if (local.length > 0) {
+      const owners = new Map<string, SceneReroute[]>()
+      for (const dot of local) {
+        const owner = JSON.stringify(dot.occurrenceOwner)
+        owners.set(owner, [...owners.get(owner) ?? [], dot])
+      }
+      const invocations: CommandInvocation[] = [...owners.values()].map((dots) => ({
+        command: Array.isArray(entries) ? 'occurrence.reroute.remove' : 'occurrence.reroute.move',
+        params: { owner: dots[0]!.occurrenceOwner as unknown as Json,
+          ...(Array.isArray(entries) ? { rerouteIds: dots.map((dot) => dot.source?.id ?? dot.id),
+            reconnect: command === 'graph.deleteItems' ? false : params.reconnect ?? true,
+          } : { positions: Object.fromEntries(dots.map((dot) => {
+            const point = (entries as JsonObject)[dot.id] as JsonObject
+            return [dot.source?.id ?? dot.id, { x: Number(point.x) - (dot.source?.offsetX ?? 0),
+              y: Number(point.y) - (dot.source?.offsetY ?? 0) }]
+          })) }),
+        },
+      }))
+      const remaining = Array.isArray(entries) ? entries.filter((id) => !local.some((dot) => dot.id === id))
+        : Object.fromEntries(Object.entries(entries as JsonObject).filter(([id]) => !local.some((dot) => dot.id === id)))
+      if (command === 'selection.move' || command === 'graph.deleteItems' || Object.keys(remaining).length > 0)
+        invocations.push(commandForScene(scene, { command, params: { ...params, [key]: remaining } }, document, addedSources))
+      return invocations.length === 1 ? invocations[0]! : { command: 'batch', params: { invocations: invocations as unknown as Json[] } }
+    }
+  }
   if (command === 'reroute.insert' && typeof params.linkId === 'string') {
     const link = scene.links.find((link) => link.id === params.linkId)
+    if (link?.effectiveIdentity?.kind === 'occurrence') {
+      const position = params.position
+      return { command: 'occurrence.reroute.insert', params: {
+        owner: link.effectiveIdentity.owner as unknown as Json, linkId: link.effectiveIdentity.linkId,
+        position: object(position) && typeof position.x === 'number' && typeof position.y === 'number'
+          ? { x: position.x - (link.source?.offsetX ?? 0), y: position.y - (link.source?.offsetY ?? 0) } : position ?? null,
+      } }
+    }
     const binding = link?.boundaryBinding
     const boundary = link?.to.kind === 'boundary' ? link.to : link?.from.kind === 'boundary' ? link.from : undefined
     const frameEnd = link?.to.kind === 'port' && link.to.node === link.source?.frameId ? link.to
@@ -5983,6 +6022,32 @@ export class InteractionController {
     const from = g.seeking === 'in' ? fixedFrom : dropEnd
     const to = g.seeking === 'in' ? dropEnd : fixedInto
     if (!from || !to) return
+    const localDot = scene.reroutes.find((dot) => dot.occurrenceOwner !== undefined &&
+      ('reroute' in from && dot.id === from.reroute || 'reroute' in to && dot.id === to.reroute))
+    if (localDot?.occurrenceOwner !== undefined) {
+      const endpoint = (end: JsonObject): OccurrenceLinkEndpoint | undefined => {
+        if (typeof end.reroute === 'string') {
+          const dot = scene.reroutes.find((dot) => dot.id === end.reroute)
+          return dot !== undefined && dot.source?.frameId === localDot.source?.frameId &&
+            (dot.occurrenceOwner === undefined || JSON.stringify(dot.occurrenceOwner) === JSON.stringify(localDot.occurrenceOwner))
+            ? this.occurrenceEndpoint({ reroute: dot.source?.id ?? dot.id }) : undefined
+        }
+        if (this.repeatFrame(scene, end, 'until')?.id === localDot.source?.frameId && localDot.source !== undefined)
+          return this.occurrenceEndpoint({ node: '$region', port: 'until' })
+        if (this.repeatFrame(scene, end)?.id === localDot.source?.frameId && localDot.source !== undefined)
+          return this.occurrenceEndpoint({ node: '$region', port: 'index' })
+        const node = scene.nodes.find((node) => node.id === end.node)
+        if (node === undefined || node.source?.frameId !== localDot.source?.frameId) return
+        return this.occurrenceEndpoint({ ...end, node: node.source?.nodeId ?? node.id })
+      }
+      const localFrom = endpoint(from)
+      const localTo = endpoint(to)
+      if (localFrom !== undefined && localTo !== undefined) this.host.dispatchOccurrenceMutation?.({
+        kind: 'connect', owner: localDot.occurrenceOwner,
+        bodyGraph: asGraphDefId(localDot.source?.graphId ?? scene.graphId), from: localFrom, to: localTo,
+      })
+      return
+    }
     const until = this.repeatFrame(scene, to, 'until')
     if (until?.frame !== undefined) {
       const source = 'node' in from ? scene.nodes.find((node) => node.id === from.node)?.source : undefined

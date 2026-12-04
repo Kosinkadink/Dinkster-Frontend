@@ -22,6 +22,7 @@
 
 import type { CommandInvocation } from '../commands/contract.js'
 import type { Json, WorkflowDocument } from '../format/document.js'
+import type { OccurrenceRef } from '../ids.js'
 import type { NodeSchema } from '../schema/model.js'
 
 // ---------------------------------------------------------------------------
@@ -43,6 +44,7 @@ export type MenuTarget =
       readonly kind: 'link'
       readonly linkId: string
       readonly boundary?: true
+      readonly occurrenceOwner?: OccurrenceRef
       /** Set when the noodle renders a named-net fan-out (synthetic link id). */
       readonly netId?: string
       /** Consumer end: a real input or a reroute junction (nets are port-only). */
@@ -50,7 +52,7 @@ export type MenuTarget =
         | { readonly node: string; readonly port: string }
         | { readonly reroute: string }
     }
-  | { readonly kind: 'reroute'; readonly rerouteId: string }
+  | { readonly kind: 'reroute'; readonly rerouteId: string; readonly occurrenceOwner?: OccurrenceRef }
   | {
       readonly kind: 'pin'
       readonly nodeId: string

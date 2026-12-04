@@ -522,6 +522,7 @@ export function menuTargetOf(hit: Hit): MenuTarget {
       return {
         kind: 'link',
         linkId: hit.link.id,
+        ...(hit.link.effectiveIdentity?.kind === 'occurrence' ? { occurrenceOwner: hit.link.effectiveIdentity.owner } : {}),
         ...(hit.link.boundary === true ? { boundary: true as const } : {}),
         ...(hit.link.netId !== undefined ? { netId: hit.link.netId } : {}),
         to:
@@ -540,7 +541,9 @@ export function menuTargetOf(hit: Hit): MenuTarget {
     // Ghost sockets never reach the context menu (its hitTest does not
     // reveal them), but the junction menu is the right fallback anyway.
     case 'rerouteSocket':
-      return { kind: 'reroute', rerouteId: hit.reroute.id }
+      return { kind: 'reroute', rerouteId: hit.reroute.id,
+        ...(hit.reroute.occurrenceOwner === undefined ? {} : { occurrenceOwner: hit.reroute.occurrenceOwner }),
+      }
     case 'pin':
       // Structural identity (address), not the elab view key: menu items
       // build command endpoints from this.
