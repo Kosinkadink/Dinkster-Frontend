@@ -81,6 +81,18 @@ const nodeEntries = (events: readonly NormalizedEvent[]): [string, NodeProgress]
   events.flatMap((e) => (e.kind === 'nodeStates' ? Object.entries(e.nodes) : []))
 
 describe('dinkster region lifecycle events', () => {
+  it('retains Repeat expansion for counted and Until round history', () => {
+    for (const iterations of [3, null]) {
+      expect(replay([{
+        type: 'region_expanded', runId: 'run-repeat', jobId: 'job-repeat', nodeId: 'repeat',
+        detail: { kind: 'repeat', binding: 'zip', iterations },
+      }])).toEqual([{
+        kind: 'regionExpanded', execution: { connection: CONN, prompt: 'job-repeat' },
+        timestamp: 0, runtimeNodeId: 'repeat', regionKind: 'repeat', binding: 'zip', iterations,
+      }])
+    }
+  })
+
   it('normalizes the served region event identifiers and payloads', () => {
     const events = replay([
       {

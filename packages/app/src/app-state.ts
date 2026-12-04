@@ -693,10 +693,10 @@ const decodeWorkspaceExecutionEvent = (value: unknown): NormalizedEvent | undefi
       const regionKind = value['regionKind']
       const binding = value['binding']
       if (!workspaceString(value['runtimeNodeId']) ||
-        (regionKind !== 'map' && regionKind !== 'fold' && regionKind !== 'while') ||
+        (regionKind !== 'map' && regionKind !== 'fold' && regionKind !== 'while' && regionKind !== 'repeat') ||
         (binding !== 'zip' && binding !== 'cross' && binding !== 'broadcast') ||
         (iterations !== null && !workspaceInteger(iterations)) ||
-        ((regionKind === 'while') !== (iterations === null))) return undefined
+        (regionKind !== 'repeat' && ((regionKind === 'while') !== (iterations === null)))) return undefined
       return {
         kind: 'regionExpanded', execution, timestamp,
         runtimeNodeId: value['runtimeNodeId'],

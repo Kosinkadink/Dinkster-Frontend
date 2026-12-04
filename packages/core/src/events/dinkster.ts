@@ -343,10 +343,10 @@ export class DinksterNormalizer implements EventNormalizer {
         const iterations = rawIterations === null ? null : num(rawIterations)
         if (
           nodeId === undefined ||
-          (regionKind !== 'map' && regionKind !== 'fold' && regionKind !== 'while') ||
+          (regionKind !== 'map' && regionKind !== 'fold' && regionKind !== 'while' && regionKind !== 'repeat') ||
           (binding !== 'zip' && binding !== 'cross' && binding !== 'broadcast') ||
           iterations === undefined ||
-          ((regionKind === 'while') !== (iterations === null)) ||
+          (regionKind !== 'repeat' && ((regionKind === 'while') !== (iterations === null))) ||
           (iterations !== null && (!Number.isInteger(iterations) || iterations < 0))
         ) return this.malformed('region_expanded with malformed detail')
         return [{
