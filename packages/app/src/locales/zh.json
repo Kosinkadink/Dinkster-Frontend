@@ -3,6 +3,7 @@
   "trimWidget.open": "截取画面",
   "shapeWidget.open": "形状画面",
   "inNodeShape.removePoint": "删除点",
+  "inNodeShape.points": "点位图",
   "inNodeShape.frame": "{frame} / {count}",
   "inNodeShape.frames": "帧",
   "inNodeShape.x": "x",

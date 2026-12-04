@@ -3,6 +3,7 @@
   "trimWidget.open": "Trim picture",
   "shapeWidget.open": "Shape picture",
   "inNodeShape.removePoint": "Remove point",
+  "inNodeShape.points": "Points picture",
   "inNodeShape.frame": "{frame} / {count}",
   "inNodeShape.frames": "Frame",
   "inNodeShape.x": "x",
