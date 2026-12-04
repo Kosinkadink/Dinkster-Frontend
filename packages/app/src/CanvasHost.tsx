@@ -135,6 +135,7 @@ import {
   parseOccurrenceKey,
   asPortId,
   asNodeId,
+  asGraphDefId,
   subgraphDefIdOf,
   diag,
   occurrenceDynamicView,
@@ -173,6 +174,7 @@ import {
   type GraphDef,
   type Json,
   type JsonObject,
+  type LinkEndpoint,
   type MenuContext,
   type MenuActionItem,
   type MenuTarget,
@@ -4430,12 +4432,59 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const tab = activeTab()
         const reg = tab ? props.app.registryForTab(tab) : undefined
         if (!tab || refuseFrozenEdit() || !reg) return { ok: false }
+        let document = tab.store.doc
+        let preceding: CommandInvocation[] = []
+        const target = intention.kind === 'connect' && intention.to.kind === 'body' &&
+          isPortEndpoint(intention.to.endpoint) ? intention.to.endpoint : undefined
+        const source = renderer.getScene().nodes.find((node) => node.id === target?.node)?.source
+        if (intention.kind === 'connect' && intention.from.kind === 'body' &&
+            isPortEndpoint(intention.from.endpoint) && intention.from.endpoint.node === '$region' &&
+            intention.from.endpoint.port === 'index' && target !== undefined && source !== undefined) {
+          const routed = commandForScene(renderer.getScene(), { command: 'link.connect', params: {
+            graphId: renderer.getScene().graphId, from: { ...intention.from.endpoint }, to: { ...target },
+          } }, document)
+          const commands = routed.command === 'batch'
+            ? (routed.params as unknown as { invocations: CommandInvocation[] }).invocations : [routed]
+          const connection = commands.find((command) => command.command === 'link.connect')
+          if (connection !== undefined) {
+            preceding = commands.filter((command) => command !== connection)
+            const owner = { instancePath: source.instancePath.slice(0, -1).map(asNodeId),
+              node: asNodeId(source.instancePath.at(-1)!) }
+            const driver = effectiveOccurrenceTopology(document, reg.resolve, owner).links.find((link) =>
+              link.identity.kind === 'occurrence' && isPortEndpoint(link.to.endpoint) &&
+              link.to.endpoint.node === source.nodeId && link.to.endpoint.port === target.port)
+            if (driver !== undefined) {
+              const removal = occurrencePlanner()?.planOccurrenceLinkMutation(document, reg.resolve, {
+                kind: 'disconnect', owner, bodyGraph: asGraphDefId(source.graphId), link: driver.identity,
+              })
+              if (!removal?.ok) {
+                if (removal) reportGestureRefusal(removal.diagnostics)
+                return { ok: false }
+              }
+              preceding.unshift(removal.invocation)
+            }
+            if (preceding.length > 0) {
+              const prepared = tab.store.prepareDispatch?.({ command: 'batch', params: {
+                invocations: preceding as unknown as Json[],
+              } })
+              if (!prepared?.ok) {
+                if (prepared) reportGestureRefusal(prepared.diagnostics)
+                return { ok: false }
+              }
+              document = prepared.document
+            }
+            const params = connection.params as unknown as { from: LinkEndpoint; to: LinkEndpoint }
+            intention = { ...intention, from: { kind: 'body', endpoint: params.from }, to: { kind: 'body', endpoint: params.to } }
+          }
+        }
         return dispatchOccurrenceIntention({
-          document: tab.store.doc,
-          resolver: documentResolver(tab.store.doc, reg.resolve),
+          document,
+          resolver: documentResolver(document, reg.resolve),
           intention,
           planner: occurrencePlanner(),
-          dispatch: (invocation) => dispatchGesture(tab, invocation),
+          dispatch: (invocation) => dispatchGesture(tab, preceding.length === 0 ? invocation : {
+            command: 'batch', params: { invocations: [...preceding, invocation] as unknown as Json[] },
+          }),
           report: reportGestureRefusal,
         })
       },
