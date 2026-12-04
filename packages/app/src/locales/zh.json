@@ -3539,5 +3539,7 @@
   "audioRecorder.busy": "无法打开麦克风。请关闭正在使用它的其他应用后重试。",
   "audioRecorder.cannotStart": "无法开始录音。请检查麦克风和浏览器权限后重试。",
   "audioRecorder.insecure": "此连接无法录音。请在运行 Dinkster 的电脑上打开它来录音。",
-  "audioRecorder.unsupported": "此浏览器无法录音。请使用支持麦克风录音的浏览器。"
+  "audioRecorder.unsupported": "此浏览器无法录音。请使用支持麦克风录音的浏览器。",
+  "badge.subgraph.oneNode": "1 个节点。修改会影响此子图的每一处使用。",
+  "badge.subgraph.nodes": "{count} 个节点。修改会影响此子图的每一处使用。"
 }

@@ -3544,5 +3544,7 @@
   "audioRecorder.busy": "The microphone could not be opened. Close other apps using it and try again.",
   "audioRecorder.cannotStart": "Recording could not start. Check your microphone and browser permission, then try again.",
   "audioRecorder.insecure": "Recording is not available over this connection. Open Dinkster on the computer it runs on to record.",
-  "audioRecorder.unsupported": "Recording is not available in this browser. Try a browser that supports microphone recording."
+  "audioRecorder.unsupported": "Recording is not available in this browser. Try a browser that supports microphone recording.",
+  "badge.subgraph.oneNode": "1 node. Edits affect every use of this subgraph.",
+  "badge.subgraph.nodes": "{count} nodes. Edits affect every use of this subgraph."
 }
