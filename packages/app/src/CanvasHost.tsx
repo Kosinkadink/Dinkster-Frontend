@@ -92,7 +92,8 @@ import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputPro
 import type { ExecutedImage } from './executed-image-inventory.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { colorFieldHasOpacity, colorKind, isCurveValue, isProjectDefaultTarget, isSaveTarget, resolveColorText, saveTargetDraft, type CurveValue } from '@dinkster/widgets'
-import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductConfirmationDialog, ProductPath, ProductPointerChoice, ProductRefusal, ProductSecretDialog, type CanvasCropBox } from '@dinkster/ui'
+import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductConfirmationDialog, ProductPath, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductScrollbar, type CanvasCropBox } from '@dinkster/ui'
+import { secretNamesRead } from './secret-names.js'
 import {
   activeLocale,
   coreCommandRegistry,
@@ -269,7 +270,7 @@ import { openLoad3dSource } from './load3d-source.js'
 import { boundedVisibleOverlayKeys, mediaScreenRect, overlayClipStyle, retainActiveOverlayKeys, type EditorWorldRect } from './widget-editor-position.js'
 import { bindFocusedCanvasTestBridge } from './test-bridge.js'
 import { boundaryItems } from '@dinkster/core'
-import { fetchSavePlaces, placeLabel } from './storage-places.js'
+import { fetchSavePlaces, savePlacesRead, placeLabel } from './storage-places.js'
 import Undo2 from 'lucide-solid/icons/undo-2'
 
 type WidgetLayoutRow = Extract<Hit, { kind: 'widget' }>['row']
@@ -2167,8 +2168,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const [editor, setEditor] = createSolidSignal<WidgetEditorState | undefined>(undefined)
   const [widgetDraft, setWidgetDraft] = createSolidSignal<{ readonly editor: WidgetEditorState; readonly value: Json }>()
   const [secretEditor, setSecretEditor] = createSolidSignal<{
-    readonly tab: Tab; readonly backend: Backend; readonly principal: number; readonly name: string; readonly canManageDeployment: boolean
-    readonly names: readonly string[]; readonly chooseName: (name: string) => Promise<void>
+    readonly tab: Tab; readonly backend: Backend; readonly principal: number; readonly name: string
+    readonly chooseName: (name: string) => Promise<void>
   }>()
   const [secretRevision, setSecretRevision] = createSolidSignal(0)
   const [secretFacts, setSecretFacts] = createSolidSignal<Record<string, Json>>({})
@@ -7369,27 +7370,22 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             hint.code === 'secret-rejected' && (hint.inputId === hit.row.inputId || hint.inputId === valueKey)
               ? [{ runtimeId, inputId: hint.inputId }] : [])
         })
-        void backend.connection.fetchSecretNames().then((available) => {
-          if (!isCurrent()) return
-          setSecretEditor({ tab, backend, principal, name: initialName, canManageDeployment: available.canManageDeployment,
-            names: available.names, chooseName: async (chosen) => {
-              const current = props.app.liveTabContinuing(tab.store)
-              if (!isCurrent() || current === undefined) throw new Error('Secret context changed')
-              if (chosen === initialName) return
-              const outcome = await props.app.dispatchEditTo(current,
-                withMaterializeFrames(valueGraphId, valueNodeId, hit.row.materialize, {
-                  command: 'node.setValue',
-                  params: { graphId: valueGraphId, nodeId: valueNodeId, inputId: valueKey, value: chosen },
-                }))
-              if (!outcome.ok) throw new Error('Cannot choose this secret')
-              if (execution !== undefined && isCurrent()) {
-                for (const input of refusedInputs) props.app.store.resolveSecretErrors(backend.id, initialName,
-                  { execution: execution.ref, ...input })
-              }
-            } })
-        }).catch(() => {
-          if (isCurrent()) showGestureRefusal([diag('error', 'command', 'secret.access.failed', 'Cannot access secret. Try again')])
-        })
+        setSecretEditor({ tab, backend, principal, name: initialName,
+          chooseName: async (chosen) => {
+            const current = props.app.liveTabContinuing(tab.store)
+            if (!isCurrent() || current === undefined) throw new Error('Secret context changed')
+            if (chosen === initialName) return
+            const outcome = await props.app.dispatchEditTo(current,
+              withMaterializeFrames(valueGraphId, valueNodeId, hit.row.materialize, {
+                command: 'node.setValue',
+                params: { graphId: valueGraphId, nodeId: valueNodeId, inputId: valueKey, value: chosen },
+              }))
+            if (!outcome.ok) throw new Error('Cannot choose this secret')
+            if (execution !== undefined && isCurrent()) {
+              for (const input of refusedInputs) props.app.store.resolveSecretErrors(backend.id, initialName,
+                { execution: execution.ref, ...input })
+            }
+          } })
         return
       }
       if (spec.widgetType === 'COMPOSITOR') return
@@ -9454,11 +9450,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const connection = saveTargetMounts()
           if (connection === undefined) return
           onCleanup(connection.onMountsChanged(() => setSaveTargetMountVersion((value) => value + 1)))
+          onCleanup(connection.principalGeneration.subscribe(() => setSaveTargetMountVersion((value) => value + 1)))
         })
         const fetchSaveTargetMounts = createMemo(() => {
           saveTargetMountVersion()
           const connection = saveTargetMounts()
-          return connection === undefined ? undefined : () => fetchSavePlaces(connection)
+          return connection === undefined ? undefined : savePlacesRead(connection)
         })
         const saveTarget = createMemo(() => {
           const at = valueTarget()
@@ -10484,8 +10481,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       </Show>
 
       <Show when={secretEditor()} keyed>
-        {(target) => <ProductSecretDialog name={target.name} names={target.names} contextKey={`${target.tab.id}:${target.backend.id}:${target.principal}`}
-          canManageDeployment={target.canManageDeployment}
+        {(target) => <ProductSecretDialog name={target.name} readNames={secretNamesRead(target.backend.connection)} contextKey={`${target.tab.id}:${target.backend.id}:${target.principal}`}
           onRead={async (name) => {
             if (!secretContextIsCurrent(target.tab, target.backend, target.principal)) throw new Error('Secret context changed')
             return target.backend.connection.fetchSecretPresence(name)

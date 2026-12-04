@@ -15,6 +15,7 @@ import {
   CanvasRecorderStrip,
   CanvasTargetBox,
   canvasEditorIcons,
+  createPageLoad,
   type CanvasCurveStrip,
 } from '@dinkster/ui'
 import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack, type JSX } from 'solid-js'
@@ -337,8 +338,9 @@ export function SaveTargetSpace(props: {
   readonly openStorage?: () => void
 }) {
   const message = useAppMessage()
-  const [settings, setSettings] = createSignal<MountSettings>()
-  const [failed, setFailed] = createSignal(false)
+  const places = createPageLoad<MountSettings>()
+  const settings = places.value
+  const failed = () => props.fetchMounts === undefined || places.error() !== undefined
   const [mount, setMount] = createSignal<string | null>(null)
   const [prefix, setPrefix] = createSignal('')
   const [listOpen, setListOpen] = createSignal(false)
@@ -370,11 +372,7 @@ export function SaveTargetSpace(props: {
   createEffect(on(mountState, () => { setListOpen(false); resetMount() }))
   createEffect(on(prefixState, resetPrefix))
   createEffect(on(fetchMounts, (fetch) => {
-    let live = true
-    setSettings(undefined)
-    setFailed(fetch === undefined)
-    void fetch?.().then((value) => { if (live) setSettings(value) }).catch(() => { if (live) setFailed(true) })
-    onCleanup(() => { live = false })
+    void places.load(fetch ?? (() => Promise.reject(new Error('Mounts unavailable'))), { retainValue: false })
   }))
   const ready = () => settings()?.mounts.filter((entry) => entry.mode === 'readwrite' && entry.state === 'ready' && !entry.saveError).map((entry) => entry.id) ?? []
   const noDefault = () => settings() !== undefined && !ready().includes(settings()!.activeOutputMount ?? '')

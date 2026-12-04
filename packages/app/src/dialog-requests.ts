@@ -24,7 +24,6 @@ import type {
   MissingAsset,
   DinksterConnection,
   ModelDownloadRequirement,
-  ModelSettingsState,
 } from '@dinkster/client'
 import type { ImportAssetPromptReason } from './import-asset-autoresolve.js'
 import type { ModelProviderConnection } from './ModelProvider.js'
@@ -46,7 +45,7 @@ export interface AssetConsentRequest {
   readonly providerConnection?: ModelProviderConnection
   readonly providerChanged?: () => void
   readonly providerBackendUrl?: string
-  readonly fetchModelSettings?: () => Promise<ModelSettingsState>
+  readonly modelSettingsConnection?: Partial<Pick<DinksterConnection, 'fetchModelSettings' | 'principalGeneration' | 'onMountsChanged'>>
   readonly models?: readonly ModelConsentState[]
   readonly modelDownloadLocation?: string
   readonly selectModelLocation?: (location: string) => Promise<void>
@@ -135,7 +134,7 @@ export function installAssetConsent(p: {
   readonly unhideModel?: (identity: string) => Promise<void>
   readonly locateModel?: (requirement: ModelDownloadRequirement, status: 'duplicate' | 'destination-required') => void
   readonly modelDownloads?: {
-    readonly connection: Pick<DinksterConnection, 'planModelDownload' | 'startModelDownload' | 'fetchModelDownloads' | 'fetchModelDownload' | 'cancelModelDownload'> & Partial<Pick<DinksterConnection, 'fetchModelSettings'>>
+    readonly connection: Pick<DinksterConnection, 'planModelDownload' | 'startModelDownload' | 'fetchModelDownloads' | 'fetchModelDownload' | 'cancelModelDownload'> & Partial<Pick<DinksterConnection, 'fetchModelSettings' | 'principalGeneration' | 'onMountsChanged'>>
     readonly project: string
     readonly controller?: ModelDownloadsController
     readonly providerConnection?: ModelProviderConnection
@@ -327,7 +326,7 @@ export function installAssetConsent(p: {
       ...(p.workflowTitle === undefined ? {} : { workflowTitle: p.workflowTitle }),
       ...(p.focusedModel === undefined ? {} : { focusedModel: p.focusedModel }),
       ...(transfers ? { modelDownloadController: transfers } : {}),
-      ...(p.modelDownloads?.connection.fetchModelSettings ? { fetchModelSettings: () => p.modelDownloads!.connection.fetchModelSettings!() } : {}),
+      ...(p.modelDownloads?.connection.fetchModelSettings ? { modelSettingsConnection: p.modelDownloads.connection } : {}),
       ...(result === undefined ? {} : { retry }),
       ...(p.modelDownloads?.providerConnection ? {
         providerConnection: p.modelDownloads.providerConnection,

@@ -1,5 +1,6 @@
 import { render } from 'solid-js/web'
 import { createSignal, type ComponentProps } from 'solid-js'
+import { createSignal as createCoreSignal } from '@dinkster/core'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { ModelFolderInspection, ModelSettingsState } from '@dinkster/client'
 import { ModelSettings } from '../src/ModelSettings.js'
@@ -21,6 +22,7 @@ it('switches whole locations, preserves read-only category roots, removes regist
   let state: ModelSettingsState = { ...structuredClone(initial),
     settings: { ...structuredClone(initial.settings), readFoldersWhileRunning: true } }
   const connection: ComponentProps<typeof ModelSettings>['connection'] = {
+    principalGeneration: createCoreSignal(0),
     fetchModelSettings: async () => state,
     onMountsChanged: () => () => {},
     setModelLocationEnabled: async (id, enabled) => {
@@ -66,6 +68,7 @@ it('edits access explicitly, preserves the shared visibility, and ignores cancel
   const capabilities = new Promise<{ nativeFolderChoice: boolean; reveal: boolean }>((resolve) => { finishCapabilities = resolve })
   window.dinksterDesktop = { fileCapabilities: () => capabilities, chooseDirectory: async () => selected }
   const connection: ComponentProps<typeof ModelSettings>['connection'] = {
+    principalGeneration: createCoreSignal(0),
     onMountsChanged: () => () => {}, fetchModelSettings: async () => state,
     setModelLocationEnabled: vi.fn(), updateModelSettings: async (settings) => {
       state = { ...state, settings, revision: 'second', locations: settings.locations.map((row) => ({ ...row, mounts: [row.id], enabled: true, active: true })) }
@@ -111,6 +114,7 @@ it('keeps an open visibility choice across a refresh and refuses a stale edit wi
   const notify: (() => void)[] = []
   let saves = 0
   const connection: ComponentProps<typeof ModelSettings>['connection'] = {
+    principalGeneration: createCoreSignal(0),
     onMountsChanged: (callback) => { notify.push(callback); return () => {} }, fetchModelSettings: async () => state,
     setModelLocationEnabled: vi.fn(), updateModelSettings: async () => { saves++; return state },
   }
@@ -147,7 +151,7 @@ it('keeps an open visibility choice across a refresh and refuses a stale edit wi
 it('shows unavailable hidden selections and restores visibility only on explicit action', async () => {
   const hidden = { name: 'offline.safetensors', kind: 'model/checkpoint', identities: ['local-revision:opaque'] }
   let state = { ...initial, hiddenModels: [hidden] }
-  const connection = { fetchModelSettings: async () => state, onMountsChanged: () => () => {},
+  const connection = { principalGeneration: createCoreSignal(0), fetchModelSettings: async () => state, onMountsChanged: () => () => {},
     updateModelSettings: vi.fn(), setModelLocationEnabled: vi.fn(),
     unhideModel: async (identity: string) => { expect(identity).toBe(hidden.identities[0]); state = { ...state, hiddenModels: [] }; return state } }
   const changed = vi.fn()
@@ -166,7 +170,7 @@ it('shows unavailable hidden selections and restores visibility only on explicit
 it('discards pending unhide completion after changing engines', async () => {
   let finish!: (state: ModelSettingsState) => void
   const hidden = { name: 'first.safetensors', kind: 'model/checkpoint', identities: ['opaque'] }
-  const first = { fetchModelSettings: async () => ({ ...initial, hiddenModels: [hidden] }), onMountsChanged: () => () => {},
+  const first = { principalGeneration: createCoreSignal(0), fetchModelSettings: async () => ({ ...initial, hiddenModels: [hidden] }), onMountsChanged: () => () => {},
     updateModelSettings: vi.fn(), setModelLocationEnabled: vi.fn(), unhideModel: () => new Promise<ModelSettingsState>((resolve) => { finish = resolve }) }
   const second = { ...first, fetchModelSettings: async () => ({ ...initial, project: 'other', hiddenModels: [{ ...hidden, name: 'second.safetensors' }] }) }
   const [connection, setConnection] = createSignal(first)
@@ -191,6 +195,7 @@ it('edits a Storage model folder with the Add form and keeps the stored name, ki
   ] } }
   const writes: ModelSettingsState['settings'][] = []
   const connection: ComponentProps<typeof ModelSettings>['connection'] = {
+    principalGeneration: createCoreSignal(0),
     fetchModelSettings: async () => stored,
     onMountsChanged: () => () => {},
     setModelLocationEnabled: vi.fn(),
@@ -235,6 +240,7 @@ it('reads a folder before adding it: names what it holds, asks what the files ar
   let state: ModelSettingsState = { ...structuredClone(initial), changesNeedRestart: false }
   const writes: ModelSettingsState['settings'][] = []
   const connection: ComponentProps<typeof ModelSettings>['connection'] = {
+    principalGeneration: createCoreSignal(0),
     fetchModelSettings: async () => state,
     onMountsChanged: () => () => {},
     setModelLocationEnabled: vi.fn(),
@@ -280,7 +286,7 @@ it('reads a folder before adding it: names what it holds, asks what the files ar
 
 it('discards an old server response after changing connections', async () => {
   let finish!: (state: ModelSettingsState) => void
-  const first: ComponentProps<typeof ModelSettings>['connection'] = { fetchModelSettings: () => new Promise((resolve) => { finish = resolve }), onMountsChanged: () => () => {}, updateModelSettings: vi.fn(), setModelLocationEnabled: vi.fn() }
+  const first: ComponentProps<typeof ModelSettings>['connection'] = { principalGeneration: createCoreSignal(0), fetchModelSettings: () => new Promise((resolve) => { finish = resolve }), onMountsChanged: () => () => {}, updateModelSettings: vi.fn(), setModelLocationEnabled: vi.fn() }
   const second = { ...first, fetchModelSettings: async () => ({ ...initial, project: 'second', locations: [], settings: { ...initial.settings, locations: [] } }) }
   const [connection, setConnection] = createSignal(first)
   const root = document.createElement('div'); document.body.append(root)

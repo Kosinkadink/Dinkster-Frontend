@@ -193,7 +193,7 @@ export function AssetModels(props: {
     <Show when={failure()} keyed>{(error) => <ProductPanelMessage tone="error" message={error.message}
       action={error.retryable ? <ProductButton density="panel" icon={RotateCcw} onClick={() => { void models.load() }}>{message('common.tryAgain')}</ProductButton> : undefined} />}</Show>
     <div class="collection-content asset-model-rows" id={resultsId}>
-      <Show when={!models.loading()} fallback={<ProductLoading label={message('library.models.loading')} />}>
+      <Show when={!models.loading()} fallback={<Show when={models.page.loading()}><ProductLoading label={message('library.models.loading')} /></Show>}>
         <Show when={rows().length > 0} fallback={<Show when={!models.loadFailed() && !models.reading()}>
           <Show when={models.locations().length === 0 && props.onAddModelFolder} fallback={
             <ProductEmptyState title={message(query() === '' && type() === '' ? 'library.models.empty' : 'library.models.noMatch')} />
