@@ -1,5 +1,7 @@
 import {
   boundaryItems,
+  documentResolver,
+  innerConstructAddress,
   occurrenceEndpointReferencesDefinition,
   planClipboardPaste,
   planOccurrenceLinkCommand,
@@ -72,6 +74,31 @@ export function planNodeDrop(
   }
   const movedIds = new Set(moving.map((node) => node.id))
   const movedReroutes = new Set(movingItems.filter((item) => item.kind === 'reroutes').map((item) => item.id))
+  const schemas = resolve === undefined ? undefined : documentResolver(document, resolve)
+  const routingLinks = scene.links.flatMap((link): SceneLink[] => {
+    if (link.boundaryBinding?.kind !== 'construct') return [link]
+    const side = link.from.kind === 'boundary' || link.from.kind === 'port' && link.from.node === link.source?.frameId ? 'from' : 'to'
+    const outer = link[side], inner = link[side === 'from' ? 'to' : 'from']
+    if (inner.kind !== 'port') return [link]
+    const prefix = outer.kind === 'port' ? outer.port : outer.kind === 'boundary' ? outer.item : undefined
+    if (prefix === undefined) return [link]
+    const suffixes = new Set(scene.links.flatMap((candidate) => [candidate.from, candidate.to].flatMap((end) => {
+      const address = outer.kind === 'port' && end.kind === 'port' && outer.node === end.node ? end.port
+        : outer.kind === 'boundary' && end.kind === 'boundary' && outer.side === end.side ? end.item : undefined
+      return address?.startsWith(`${prefix}.`) ? [address.slice(prefix.length)] : []
+    })))
+    const binding = link.boundaryBinding
+    const graph = document.graphs[link.source?.graphId ?? scene.graphId]!
+    return [...suffixes].flatMap((suffix): SceneLink[] => {
+      const port = schemas === undefined ? `${binding.port}${suffix}`
+        : innerConstructAddress(graph, binding, prefix, prefix + suffix, (node) => schemas(node.type))
+      if (port === undefined || inner.port !== binding.port && inner.port !== port) return []
+      return [{ ...link, id: `${link.id}:${suffix}`,
+        [side]: outer.kind === 'port' ? { ...outer, port: prefix + suffix } : { ...outer, item: prefix + suffix },
+        [side === 'from' ? 'to' : 'from']: { ...inner, port },
+      }]
+    })
+  })
   const traversed = new Map<string, SceneLink>()
   const key = (end: SceneLinkEnd): string => JSON.stringify(end)
   const isFrame = (end: SceneLinkEnd): boolean => end.kind === 'port' &&
@@ -81,7 +108,7 @@ export function planNodeDrop(
     if (!isFrame(end) || movedIds.has(end.kind === 'port' ? end.node : '')) return [end]
     if (visited.has(id)) return []
     const nextVisited = new Set([...visited, id])
-    const continuations = scene.links.filter((link) => key(direction === 'from' ? link.to : link.from) === id)
+    const continuations = routingLinks.filter((link) => key(direction === 'from' ? link.to : link.from) === id)
     // A deliberately unbound wall remains an endpoint, not a lost connection.
     if (continuations.length === 0) {
       const pin = end.kind === 'port' ? scene.nodes.find((node) => node.id === end.node)?.layout.pins
@@ -94,7 +121,7 @@ export function planNodeDrop(
     })
   }
   const connections = new Map<string, { from: SceneLinkEnd; to: SceneLinkEnd; copied: boolean }>()
-  for (const link of scene.links) {
+  for (const link of routingLinks) {
     if (![link.from, link.to].some((end) => end.kind === 'reroute' ? movedReroutes.has(end.reroute)
       : (end.kind === 'port' || end.kind === 'widgetTap') && movedIds.has(end.node))) continue
     for (const from of terminals(link.from, 'from')) for (const to of terminals(link.to, 'to')) {
@@ -136,6 +163,8 @@ export function planNodeDrop(
     // A move keeps linked definitions; a clipboard copy would import new ones.
     const { definitions: _definitions, ...records } = serialized
     const place = (kind: 'nodes' | 'reroutes') => serialized[kind].map((item) => ({ ...item,
+      ...(kind === 'nodes' ? { data: moving.find((node) => (node.source?.graphId ?? scene.graphId) === graphId &&
+        (node.source?.nodeId ?? node.id) === (item.data as JsonObject).id)?.node as unknown as Json ?? item.data } : {}),
       view: { ...(item.view as JsonObject), position: localPosition(entries.find((entry) => entry.kind === kind &&
         entry.localId === (item.data as JsonObject).id)!) } as Json,
     }))
@@ -148,10 +177,11 @@ export function planNodeDrop(
       }),
     }
     const anchors = [...envelope.nodes, ...envelope.reroutes].map((item) => (item.view as JsonObject).position as { x: number; y: number })
+    // A move reconnects outside wires after transfer; retain their member addresses.
     const paste = planClipboardPaste(current.document, destination.graphId, envelope, {
       x: anchors.length === 0 ? 0 : Math.min(...anchors.map((p) => p.x)),
       y: anchors.length === 0 ? 0 : Math.min(...anchors.map((p) => p.y)),
-    }, actor)
+    }, actor, false, undefined, true)
     if (paste === undefined || !append(paste.invocation)) return
     for (const kind of ['nodes', 'reroutes', 'groups'] as const) {
       const selected = entries.filter((item) => item.kind === kind)
@@ -226,7 +256,8 @@ export function planNodeDrop(
     const emptiedEnd = (end: SceneLinkEnd): boolean => {
       if (end.kind !== 'port') return false
       const frame = scene.nodes.find((node) => node.id === end.node)?.frame
-      return frame !== undefined && emptiedPins.some((pin) => pin.graphId === frame.graphId && pin.itemId === end.port)
+      return frame !== undefined && emptiedPins.some((pin) => pin.graphId === frame.graphId &&
+        (pin.itemId === end.port || end.port.startsWith(`${String(pin.itemId)}.`)))
     }
     const emptied = emptiedEnd(link.from) || emptiedEnd(link.to)
     const graphId = link.source?.graphId ?? scene.graphId

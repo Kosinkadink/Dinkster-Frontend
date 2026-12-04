@@ -275,3 +275,60 @@ it('moves an occurrence-wired node out without losing its receiver, restoring th
   expect(store.doc.graphs.body).toEqual(before.graphs.body)
   expect(store.doc.graphs.root!.links).toEqual(before.graphs.root!.links)
 })
+
+it.each([false, true])('preserves forwarded group member wires when dropping the inner node outside (keep pins: %s)', (keep) => {
+  const type = { kind: 'concrete' as const, name: 'INT' }
+  const schemas: Record<string, NodeSchema> = {
+    Source: { type: 'Source', displayName: 'Source', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'output', id: 'out', type }] },
+    Group: { type: 'Group', displayName: 'Group', category: 'test', source: 'v3', isOutputNode: true, body: [
+      { kind: 'group', id: 'items', keys: { kind: 'numbered', prefix: 'w', start: 0, pad: 0 }, grows: 'link', minMembers: 0, maxMembers: 4,
+        value: { kind: 'input', id: 'w', type, optional: true } },
+    ] },
+  }
+  const resolve = (type: string) => schemas[type]
+  const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'construct-drop', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 10, nodes: {
+      first: { id: 'first', type: 'Source', values: {} }, second: { id: 'second', type: 'Source', values: {} },
+      box: { id: 'box', type: '#body', values: {}, dynamic: { public: { members: ['w0', 'w1'] } } },
+    }, links: {
+      firstWire: { id: 'firstWire', from: { node: 'first', port: 'out' }, to: { node: 'box', port: 'public.w0' } },
+      secondWire: { id: 'secondWire', from: { node: 'second', port: 'out' }, to: { node: 'box', port: 'public.w1' } },
+    }, nets: {}, reroutes: {} },
+    body: { id: 'body', name: 'Body', keepUnusedPins: keep, nextOrdinal: 10, nodes: {
+      moving: { id: 'moving', type: 'Group', values: {}, dynamic: { items: { members: ['w0', 'w1'] } } },
+    }, links: {}, nets: {}, reroutes: {}, boundary: { body: [
+      { kind: 'input', id: 'public', binds: { kind: 'construct', node: 'moving', port: 'items' } },
+    ] } },
+  }, view: { graphs: {
+    root: { nodes: { first: { position: { x: 0, y: 0 } }, second: { position: { x: 0, y: 200 } },
+      box: { position: { x: 600, y: 100 }, frame: { open: true, width: 500, height: 400 } } } },
+    body: { nodes: { moving: { position: { x: 40, y: 70 } } } },
+  } } })
+  expect(loaded.diagnostics).toEqual([])
+  const before = loaded.document!, registry = coreCommandRegistry()
+  const sceneOf = (document: WorkflowDocument) => buildScene({ document, graphId: 'root', resolve: documentResolver(document, resolve),
+    tokens: defaultTokens, measure: (text) => text.length * 7, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+  const scene = sceneOf(before), moving = scene.nodes.find((node) => node.source?.nodeId === 'moving')!
+  const planned = planNodeDrop(scene, before, { [moving.id]: { x: 250, y: 300 } }, { x: 270, y: 310 }, (invocation) => {
+    const tx = createTransactionBuilder(before)
+    const diagnostics = executeCommand(registry.get(invocation.command)!, before, invocation.params, tx, { kind: 'initial', schemaResolverFor: () => resolve })
+    expect(diagnostics.filter((item) => item.severity === 'error')).toEqual([])
+    return { document: tx.current, scene: sceneOf(tx.current) }
+  }, undefined, {}, resolve)
+  expect(planned).toBeDefined()
+  const store = new DocumentStore(before, registry, 200, undefined, () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+  const result = store.dispatch(planned!.invocation)
+  expect(result.ok, JSON.stringify(result.diagnostics)).toBe(true)
+  const id = planned!.nodeIds[0]!
+  expect(Object.values(store.doc.graphs.root!.links).map((link) => ({ from: link.from, to: link.to }))).toEqual([
+    { from: { node: 'first', port: 'out' }, to: { node: id, port: 'items.w2' } },
+    { from: { node: 'second', port: 'out' }, to: { node: id, port: 'items.w3' } },
+  ])
+  expect(store.doc.graphs.root!.nodes[id]!.dynamic).toEqual({ items: { members: ['w0', 'w1', 'w2', 'w3'] } })
+  expect(Object.keys(store.doc.graphs.body!.nodes)).toEqual([])
+  expect(boundaryItems(store.doc.graphs.body!.boundary, 'inputs')).toHaveLength(keep ? 1 : 0)
+  expect(store.undo()).toBe(true)
+  expect(store.doc.graphs.body).toEqual(before.graphs.body)
+  expect(store.doc.graphs.root!.links).toEqual(before.graphs.root!.links)
+})

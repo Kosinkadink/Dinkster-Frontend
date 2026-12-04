@@ -897,6 +897,7 @@ export function planClipboardPaste(
   actor?: string,
   connectInputs = false,
   acceptExternal?: (stub: ExternalIncomingStub) => boolean,
+  preserveDynamicMembers = false,
 ): ClipboardPastePlan | undefined {
   const graph = doc.graphs[graphId]
   const normalized = normalizeEnvelope(envelope)
@@ -998,7 +999,7 @@ export function planClipboardPaste(
         ...(connectInputs ? { connectInputs: true } : {}),
       } as unknown as Json,
     } as CommandInvocation
-  const invocation: CommandInvocation = nodeIds.length > 0
+  const invocation: CommandInvocation = nodeIds.length > 0 && !preserveDynamicMembers
     ? {
         command: 'batch',
         params: {
