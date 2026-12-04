@@ -26,7 +26,7 @@ import {
   memberDropAt,
   dropTargetKey,
   pinPosition,
-  executionBlockedBadge,
+  EXECUTION_BLOCKED_BADGE,
   executionErrorBadge,
   executionExpandedBadge,
   executionNodePresentation,
@@ -1411,7 +1411,7 @@ export function createCanvasGalleryFixture(
     const badges: NodeBadge[] = [
       ERROR_BADGE,
       executionErrorBadge(2),
-      executionBlockedBadge('Missing image'),
+      EXECUTION_BLOCKED_BADGE,
       executionExpandedBadge(3),
       logWarningBadge(2),
       LOG_INFO_BADGE,
