@@ -148,7 +148,9 @@ describe('authored workflows on a native backend', () => {
         } }).ok).toBe(true)
         expect(app.problemFixes.scan(reopened).find((fix) => fix.key === offer.key)?.state).toBe('offered')
         expect(app.problems.get().filter((problem) => problem.owner === reopened.id).map((problem) => problem.code))
-          .toEqual(['unrelated'])
+          .toEqual([missing.code, 'unrelated'])
+        expect(problemFixMessage(app.problemFixes.scan(reopened).find((fix) => fix.key === offer.key)!))
+          .toBe('This node is not installed. Joining its wires can change the result.')
         expect(reopened.store.doc.graphs.g0!.nodes.n2).toBeDefined()
         expect(app.compileTab(reopened)?.ok).toBe(false)
         const before = reopened.store.doc

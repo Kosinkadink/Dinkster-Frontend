@@ -191,8 +191,6 @@ export class ProblemFixes {
         registry.schemas.values(), registry.resolve, new Set(), tab.store.allocationActor)
       if (planned.plan === undefined) continue
       offers.set(key, { key, offered: { ...previous.offered, stamp: planned.plan.sourceGuard }, state: 'offered' })
-      this.app.problems.update((problems) => problems.filter((problem) =>
-        problem.owner !== tab.id || this.forProblem(tab, problem)?.key !== key))
       this.changed.update((value) => value + 1)
     }
   }
