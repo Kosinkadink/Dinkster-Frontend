@@ -78,9 +78,9 @@ describe('deriveCompanions: literals', () => {
           repeat: { ...use('repeat', '#leaf', 67), region: { kind: 'repeat', countPort: 'times' }, values: { times: 3 } },
         }, links: {
           incoming: link('incoming', port('source', 'out'), port('first', 'value')),
-          other: link('other', port('other', 'out'), port('second', 'value')),
+          otherWire: link('otherWire', port('other', 'out'), port('second', 'value')),
           outgoing: link('outgoing', port('first', 'result'), port('sink', 'value')),
-          peer: link('peer', port('second', 'result'), port('peer', 'value')),
+          peerWire: link('peerWire', port('second', 'result'), port('peer', 'value')),
           times: link('times', port('source', 'out'), port('repeat', 'times')),
         } }),
         outer: { ...graph({ id: 'outer', nodes: { inner: use('inner', '#leaf', 29) } }), boundary: { body: [
