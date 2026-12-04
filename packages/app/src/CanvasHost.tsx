@@ -4106,6 +4106,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         ? menuScene.nodes.filter((node) => controller.getSelection().has(node.id))
         : targetSceneNode === undefined ? [] : [targetSceneNode]
       const flattenRefusal = canFlattenSubgraph() ? flattenRefusalOfSelection(tab) : undefined
+      const deletedLink = target.kind === 'link' ? menuScene.links.find((link) => link.id === target.linkId) : undefined
+      const deletedOccurrence = deletedLink?.source === undefined ? menuScene.occurrence
+        : menuScene.nodes.find((node) => node.id === deletedLink.source?.frameId)?.frame?.occurrence
+      const deletePlan = deletedLink?.effectiveIdentity === undefined || deletedOccurrence === undefined || menuResolve === undefined
+        ? undefined : occurrencePlanner()?.planOccurrenceLinkMutation(tab.store.doc, menuResolve, {
+          kind: 'disconnect', owner: deletedOccurrence.owner, bodyGraph: deletedOccurrence.bodyGraph, link: deletedLink.effectiveIdentity,
+        })
       const resolvedGroups = [
         ...additionalGroups.filter((group) => group.group === '40-repeat-choice'),
         // Keep the node's own buttons above its standard actions.
@@ -4119,7 +4126,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           selectionGroupInvocation(menuScene, currentGraphId(tab), {
             nodes: controller.getSelection(), reroutes: controller.getRerouteSelection(), groups: controller.getGroupSelection(),
           }) !== undefined,
-        ).map((group): ResolvedMenuGroup => ({ ...group, items: group.items.map((item) => item.id !== 'core.node.mode' || item.children === undefined ? item : {
+        ).map((group): ResolvedMenuGroup => ({ ...group, items: group.items.map((item) => item.id === 'core.link.delete' && item.children === undefined && item.action.kind === 'command'
+          ? { ...item, ...(deletedLink?.effectiveIdentities !== undefined && deletePlan?.ok !== true ? { disabled: true } : {}),
+            action: { kind: 'command' as const, invocation: deletePlan?.ok === true ? deletePlan.invocation
+              : commandForScene(menuScene, item.action.invocation, tab.store.doc) } }
+          : item.id !== 'core.node.mode' || item.children === undefined ? item : {
           ...item,
           children: item.children.map((child) => {
             if (child.children !== undefined || child.action.kind !== 'command') return child

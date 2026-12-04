@@ -5432,6 +5432,124 @@ describe('after-generate controller chip', () => {
   })
 })
 
+describe('subgraph wall pin creation and search', () => {
+  it.each([false, true])('disconnects and restores an entered input from the Inputs panel (plus: %s)', (plus) => {
+    const schema: NodeSchema = { type: 'Amount', displayName: 'Amount', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'input', id: 'amount', type: { kind: 'concrete', name: 'INT' }, optional: true },
+        { kind: 'output', id: 'result', type: { kind: 'concrete', name: 'INT' } }] }
+    const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'entered-wall', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 1, nets: {}, reroutes: {},
+        nodes: { use: { id: 'use', type: '#body', values: {} }, source: { id: 'source', type: 'Amount', values: {} } },
+        links: { l0: { id: 'l0', from: { node: 'source', port: 'result' }, to: { node: 'use', port: 'value' } } } },
+      body: { id: 'body', name: 'Body', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
+        nodes: { inner: { id: 'inner', type: 'Amount', values: {} } },
+        boundary: { body: [{ kind: 'input', id: 'value', binds: { kind: 'port', node: 'inner', port: 'amount' } }] } },
+    }, view: { graphs: { body: { nodes: { inner: { position: { x: 300, y: 150 } } },
+      boundary: { inputs: { position: { x: 0, y: 100 } } } } } } })
+    if (loaded.document === undefined) throw new Error(JSON.stringify(loaded.diagnostics))
+    const document = loaded.document
+    const store = new DocumentStore(document, coreCommandRegistry())
+    const owner = { instancePath: [], node: asNodeId('use') }
+    const scene = () => buildScene({ document: store.doc, graphId: 'body', resolve: documentResolver(store.doc, () => schema),
+      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+      occurrence: { owner, plannerAvailable: true } })
+    const host: Partial<InteractionHost> = {
+      dispatch: (invocation) => store.dispatch(commandForScene(scene(), invocation, store.doc)),
+      dispatchOccurrenceMutation: (intent) => store.dispatch(planOccurrenceLinkCommand(store.doc, () => schema, {
+        ...intent, command: `occurrence.link.${intent.kind}`,
+      })!.invocation),
+    }
+    let current = scene()
+    const original = current.links.find((link) => link.boundary)!
+    const drag = interactionHarness(current, host)
+    drag.fire('pointerdown', original.x2, original.y2)
+    drag.fire('pointermove', 600, 400)
+    drag.fire('pointerup', 600, 400)
+    expect(scene().links.filter((link) => link.boundary)).toEqual([])
+    expect(store.doc.graphs).toEqual(document.graphs)
+    const detached = store.doc
+    current = scene()
+    const panel = current.boundaryNodes.find((node) => node.side === 'inputs')!
+    const pin = panel.layout.pins.find((pin) => pin.portId === (plus ? BOUNDARY_ADD_SLOT : 'value'))!
+    const restore = interactionHarness(current, host)
+    restore.fire('pointerdown', panel.x + panel.layout.width, panel.y + pin.y)
+    restore.fire('pointermove', original.x2, original.y2)
+    restore.fire('pointerup', original.x2, original.y2)
+    expect(scene().links.filter((link) => link.boundary)).toHaveLength(1)
+    expect(store.doc.graphs).toEqual(document.graphs)
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(detached)
+  })
+
+  it.each(['in', 'out'] as const)('exposes an inner %s pin dropped on the bare wall in one undo step', (direction) => {
+    const schema: NodeSchema = { type: 'Amount', displayName: 'Amount', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'input', id: 'amount', type: { kind: 'concrete', name: 'INT' }, optional: true },
+        { kind: 'output', id: 'result', type: { kind: 'concrete', name: 'INT' } }] }
+    const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'bare-wall', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
+        nodes: { use: { id: 'use', type: '#body', values: {} } } },
+      body: { id: 'body', name: 'Body', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
+        nodes: { inner: { id: 'inner', type: 'Amount', values: {} } } },
+    }, view: { graphs: {
+      root: { nodes: { use: { position: { x: 300, y: 100 }, frame: { open: true } } } },
+      body: { nodes: { inner: { position: { x: 100, y: 80 } } } },
+    } } }).document!
+    const store = new DocumentStore(document, coreCommandRegistry())
+    const scene = () => buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, () => schema),
+      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    const search = vi.fn()
+    const harness = interactionHarness(scene(), { onLinkDropOnEmpty: search,
+      dispatch: (invocation) => store.dispatch(commandForScene(scene(), invocation, store.doc)) })
+    const frame = scene().nodes.find((node) => node.frame !== undefined)!
+    const inner = scene().nodes.find((node) => node.source !== undefined)!
+    const pin = inner.layout.pins.find((pin) => pin.direction === direction)!
+    const x = inner.x + (direction === 'in' ? 0 : inner.layout.width)
+    const y = inner.y + pin.y
+    const wall = frame.x + (direction === 'in' ? 0 : frame.layout.width)
+    harness.fire('pointerdown', x, y)
+    harness.fire('pointermove', wall, y + 15)
+    harness.fire('pointerup', wall, y + 15)
+    expect(search).not.toHaveBeenCalled()
+    expect(store.doc.graphs.body!.boundary?.body).toEqual([{
+      kind: direction === 'in' ? 'input' : 'output', id: direction === 'in' ? 'amount' : 'result',
+      binds: { kind: 'port', node: 'inner', port: direction === 'in' ? 'amount' : 'result' },
+    }])
+    expect(scene().links.filter((link) => link.boundary)).toHaveLength(1)
+    expect(store.undo()).toBe(true)
+    expect(store.doc.graphs.body!.boundary).toBeUndefined()
+  })
+
+  it('opens source search from an individually exposed type-choice pin without moving the subgraph', () => {
+    const schema: NodeSchema = { type: 'Crop', displayName: 'Crop', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'typeChoice', id: 'value', required: false, rows: [], variants: [
+        { key: 'image', type: { kind: 'concrete', name: 'IMAGE' }, rows: [] },
+        { key: 'mask', type: { kind: 'concrete', name: 'MASK' }, rows: [] },
+      ] }] }
+    const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'type-choice-wall', root: 'root',
+      graphs: {
+        root: { id: 'root', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
+          nodes: { use: { id: 'use', type: '#body', values: {} } } },
+        body: { id: 'body', name: 'Limited', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
+          nodes: { crop: { id: 'crop', type: 'Crop', values: {} } },
+          boundary: { body: [{ kind: 'input', id: 'value', binds: { kind: 'port', node: 'crop', port: 'value' } }] } },
+      },
+      view: { graphs: { root: { nodes: { use: { position: { x: 200, y: 200 } } } } } },
+    })
+    const scene = buildScene({ document: loaded.document!, graphId: 'root',
+      resolve: documentResolver(loaded.document!, (type) => type === 'Crop' ? schema : undefined), tokens: defaultTokens,
+      measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    const search = vi.fn()
+    const harness = interactionHarness(scene, { onLinkDropOnEmpty: search })
+    const node = scene.nodes[0]!
+    const pin = node.layout.pins.find((pin) => pin.direction === 'in')!
+    harness.fire('pointerdown', node.x, node.y + pin.y)
+    harness.fire('pointermove', 100, 450)
+    harness.fire('pointerup', 100, 450)
+    expect(search).toHaveBeenCalledWith(expect.objectContaining({ seeking: 'out', fixedInto: { node: 'use', port: 'value' } }), 100, 450)
+    expect(harness.dispatched).toEqual([])
+  })
+})
+
 describe('boundary row rename interaction', () => {
   const boundaryScene = () => {
     const scene = interactionScene() as any
