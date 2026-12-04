@@ -18,6 +18,7 @@ it('offers disk cleanup only for made folders, guards use and access, and keeps 
     usedBy: id === 'shared' ? [{ id: 'harbour', name: 'Harbour at dawn' }] : [], files: 14, bytes: 96, available: true,
   }))
   let partial = true
+  let archiveTracked = true
   let revision = 7
   const connection = new DinksterConnection({ id: asConnectionId('storage-cleanup'), baseUrl: 'http://storage.test', clientId: 'browser',
     fetchFn: async (url, init) => {
@@ -27,13 +28,21 @@ it('offers disk cleanup only for made folders, guards use and access, and keeps 
       if (path === '/api/mounts/locations') return Response.json({ mounts })
       if (path === '/api/models/settings') {
         const location = { id: 'archive', path: '/storage/user-folder/input', mode: 'readwrite', visibility: 'opt-in' }
-        return Response.json({ settings: { version: 1, locations: [location], downloadLocation: null },
-          locations: [{ ...location, enabled: false, active: true, mounts: [] }],
+        return Response.json({ settings: { version: 1, locations: archiveTracked ? [location] : [], downloadLocation: null },
+          locations: archiveTracked ? [{ ...location, enabled: false, active: true, mounts: [] }] : [],
           changesAllowed: true, project: 'default', revision: 'models', restartRequired: false, pendingRemovals: [] })
       }
       if (path.endsWith('/removal')) {
         const id = path.split('/').at(-2)
         const folder = folders.find((row) => row.id === id)
+        if (init?.method === 'POST') {
+          const body = JSON.parse(String(init.body))
+          if (!folder || folder.usedBy.length || body.revision !== revision) return Response.json({ error: 'In use' }, { status: 409 })
+          if (body.location === 'archive') archiveTracked = false
+          folders = folders.filter((row) => row !== folder)
+          revision++
+          return Response.json({ removed: true, remainingFiles: 0 })
+        }
         if (init?.method !== 'DELETE') return Response.json({ folders, revision })
         const body = JSON.parse(String(init.body))
         if (!folder || folder.usedBy.length || !folder.writable || body.revision !== revision ||
@@ -62,8 +71,16 @@ it('offers disk cleanup only for made folders, guards use and access, and keeps 
   for (const id of ['user-folder', 'archive']) {
     menu(id)
     expect(item()).toBeUndefined()
-    root.querySelector('[role="menuitem"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    const forget = [...root.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((row) => row.textContent === 'Remove from list')!
+    expect(forget).toBeDefined()
+    forget.click()
+    await vi.waitFor(() => expect(button('Remove from list').disabled).toBe(false))
+    expect(document.querySelector('dialog')?.textContent).toContain('Dinkster stops tracking this folder. Nothing on disk changes.')
+    expect(document.querySelector('dialog input')).toBeNull()
+    button('Remove from list').click()
+    await vi.waitFor(() => expect(root.querySelector(`[data-mount-id="${id}"]`)).toBeNull())
   }
+  expect(root.querySelector('[data-model-location="archive"]')).toBeNull()
   menu('private'); item().click()
   await vi.waitFor(() => expect(button('Delete folder and files').disabled).toBe(false))
   expect(document.querySelector('dialog')?.textContent).toContain('Delete folder "private"?')

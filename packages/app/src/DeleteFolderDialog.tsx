@@ -9,7 +9,9 @@ import { failureMessage } from './request-failure.js'
 export function DeleteFolderDialog(props: {
   readonly folder: FolderRemovalPreview
   readonly name: string
-  readonly connection: Pick<DinksterConnection, 'folderRemovals' | 'deleteFolder'>
+  readonly trackingOnly?: boolean
+  readonly location?: string | undefined
+  readonly connection: Pick<DinksterConnection, 'folderRemovals' | 'deleteFolder' | 'forgetFolder'>
   readonly blocked: (folder: FolderRemovalPreview) => string | undefined
   readonly onDeleted: (folder: FolderRemovalPreview, result: FolderDeletion) => Promise<void>
   readonly onCancel: () => void
@@ -28,29 +30,33 @@ export function DeleteFolderDialog(props: {
   let current = true
   onCleanup(() => { current = false })
   const folder = () => page.value()?.folder ?? props.folder
-  const blocked = () => !folder().createdByProject ? message('storagePanel.delete.notMade') : props.blocked(folder())
+  const blocked = () => props.trackingOnly
+    ? folder().usedBy.length ? message('storagePanel.delete.usedBy', { projects: folder().usedBy.map((project) => `"${project.name}"`).join(', ') }) : undefined
+    : !folder().createdByProject ? message('storagePanel.delete.notMade') : props.blocked(folder())
   const disabled = () => !page.value() || page.pending() || !!page.error() || !!blocked() ||
-    folder().files === null || folder().bytes === null
+    !props.trackingOnly && (folder().files === null || folder().bytes === null)
   const remove = async () => {
     if (disabled() || pending()) return
     setPending(true)
     setError(undefined)
     try {
       const preview = page.value()!
-      const result = await props.connection.deleteFolder(preview.folder.id, preview.revision)
+      const result = props.trackingOnly
+        ? await props.connection.forgetFolder(preview.folder.id, preview.revision, props.location)
+        : await props.connection.deleteFolder(preview.folder.id, preview.revision)
       if (current) await props.onDeleted(preview.folder, result)
     } catch (cause) {
       if (current) setError(failureMessage(cause))
     } finally { if (current) setPending(false) }
   }
-  return <ProductConfirmationDialog title={message('storagePanel.delete.title', { folder: props.name })}
+  return <ProductConfirmationDialog title={message(props.trackingOnly ? 'storagePanel.forget.title' : 'storagePanel.delete.title', { folder: props.name })}
     consequence={<span class="dinkster-stack">
       <span class="dinkster-list-row-detail dinkster-mono" dir="ltr">{folder().path}</span>
-      <span>{page.value() && !blocked() ? message('storagePanel.delete.consequence', {
+      <span>{props.trackingOnly ? message('storagePanel.forget.consequence') : page.value() && !blocked() ? message('storagePanel.delete.consequence', {
         count: folder().files ?? 0, bytes: formatByteSize(folder().bytes ?? 0),
       }) : message('storagePanel.delete.checking')}</span>
     </span>}
-    actionIcon={Trash2} actionLabel={message('storagePanel.delete.action')} intent="remove"
+    actionIcon={Trash2} actionLabel={message(props.trackingOnly ? 'storagePanel.forget.action' : 'storagePanel.delete.action')} intent="remove"
     disabled={disabled()} pending={pending()} error={error() ?? blocked()}
     onConfirm={() => void remove()} onCancel={props.onCancel}>
     <Show when={!page.value()}>
