@@ -245,7 +245,7 @@ test('paste, palette placement and double click use the innermost frame body', a
       await expect.poll(() => page.evaluate((graphId) => Object.values(window.__dinksterTest!.app.activeTab()!.store.doc.graphs[graphId]!.nodes)
         .filter((node) => node.type === 'PlacementAmount').length, target.graphId)).toBe(target.graphId === 'root' ? 2 : 1)
       await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
-        .filter((node) => node.node.type === 'PlacementAmount').length)).toBe(target.graphId === 'root' ? 2 : 3)
+        .filter((node) => node.layout.title === 'Amount').length)).toBe(target.graphId === 'root' ? 2 : 3)
       const placed = await page.evaluate(({ graphId }) => {
         const bridge = window.__dinksterTest!
         const tab = bridge.app.activeTab()!
