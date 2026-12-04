@@ -23,7 +23,7 @@ import { newBoundaryDisplayName, schemaResolverForCommand } from './command-supp
 import { buildGraphConnectivity, elabInputsOf, elaborateInterface } from '../schema/elaborate.js'
 import { solveGraphTypes, typeProblemWords } from '../schema/solve.js'
 import { typesCompatible } from '../schema/type-relations.js'
-import { removeDriver } from './occurrence-cleanup.js'
+import { pruneNetDisplayState, removeAuthoredNetViews, removeDefinitionLink, removeDriver, removeNetDeliverySuppressions } from './occurrence-cleanup.js'
 
 const err = (code: string, message: string): Diagnostic => diag('error', 'command', code, message)
 
@@ -843,6 +843,28 @@ const boundaryUnbind: CommandDefinition = {
     const removeItem = (): void => tx.set(['graphs', params.graphId as string, 'boundary'], withBoundaryItems(def.boundary, side,
       boundaryItems(def.boundary, side).filter((_, index) => index !== found.index)) as unknown as Json)
     if (params.removeItem === true) {
+      for (const parent of Object.values(doc.graphs)) {
+        const uses = new Set(Object.values(parent.nodes).filter((node) => node.type === `#${def.id}`).map((node) => node.id))
+        const removedPort = (endpoint: PortRef): boolean => uses.has(endpoint.node) &&
+          (endpoint.port === found.item.id || endpoint.port.startsWith(`${found.item.id}.`))
+        if (side === 'inputs') {
+          for (const link of Object.values(parent.links))
+            if (isPortEndpoint(link.to) && removedPort(link.to)) removeDriver(tx.current.graphs[parent.id]!, parent.id, link.to, tx)
+          for (const net of Object.values(parent.nets))
+            for (const sink of net.sinks)
+              if (removedPort(sink)) removeDriver(tx.current.graphs[parent.id]!, parent.id, sink, tx)
+        } else {
+          for (const link of Object.values(parent.links))
+            if (isPortEndpoint(link.from) && removedPort(link.from)) removeDefinitionLink(parent.id, link.id, tx)
+          for (const net of Object.values(parent.nets)) {
+            if (!removedPort(net.source)) continue
+            removeNetDeliverySuppressions(parent.id, net.id, undefined, tx)
+            tx.remove(['graphs', parent.id, 'nets', net.id])
+            removeAuthoredNetViews(tx, (position) => position.graphId === parent.id && position.netId === net.id)
+            pruneNetDisplayState(parent.id, net.id, tx)
+          }
+        }
+      }
       removeItem()
       return []
     }
