@@ -10,7 +10,7 @@
 import { diag, type Diagnostic } from '../diagnostics.js'
 import { validateBoundaryBindingShape, validateGraphDefShape } from '../format/validate.js'
 import { canonicalJson } from '../compile/hash.js'
-import { isDisconnectedBoundaryItem, mapBoundaryItems, type OccurrenceLinkEndpoint } from '../format/document.js'
+import { isDisconnectedBoundaryItem, mapBoundaryItems, type BoundaryRouteLeg, type OccurrenceLinkEndpoint } from '../format/document.js'
 import { resolveOwner } from '../compile/effective-topology.js'
 import { subgraphDefIdOf } from '../invariants.js'
 import type { LinkEndpoint } from '../ids.js'
@@ -1115,6 +1115,12 @@ const boundaryRemoveDisconnected: CommandDefinition = {
       outputs: new Map(boundaryItems(def.boundary, 'outputs').filter(isDisconnectedBoundaryItem).map((item) => [item.id, item])),
     }
     if (removed.inputs.size + removed.outputs.size === 0) return []
+    for (const side of SIDES) {
+      for (const id of removed[side].keys()) {
+        if (doc.view.graphs[def.id]?.boundaryPinHeights?.[side]?.[id] !== undefined)
+          tx.remove(['view', 'graphs', def.id, 'boundaryPinHeights', side, id])
+      }
+    }
     const touches = (graph: GraphDef, endpoint: LinkEndpoint, side: Side): boolean =>
       isPortEndpoint(endpoint) && subgraphDefIdOf(graph.nodes[endpoint.node]?.type ?? '') === def.id && removed[side].has(endpoint.port)
     for (const graph of Object.values(doc.graphs)) {
@@ -1148,18 +1154,30 @@ const boundaryRemoveDisconnected: CommandDefinition = {
           tx.set(['graphs', graph.id, 'boundary'], boundary as unknown as Json)
       }
     }
+    const routeTouches = (route: readonly BoundaryRouteLeg[]): boolean => route.some((leg) => {
+      if (leg.graph === def.id && (removed.inputs.has(leg.boundaryId) || removed.outputs.has(leg.boundaryId))) return true
+      const graph = doc.graphs[leg.graph]
+      return graph !== undefined && leg.binding.kind !== 'unbound' && leg.binding.kind !== 'widgetTap' &&
+        (touches(graph, leg.binding, 'inputs') || touches(graph, leg.binding, 'outputs'))
+    })
     const occurrenceTouches = (bodyGraph: string, endpoint: OccurrenceLinkEndpoint, side: Side): boolean => {
       if (endpoint.kind === 'body') {
         const graph = doc.graphs[bodyGraph]
         return graph !== undefined && touches(graph, endpoint.endpoint, side)
       }
       return resolveOwner(doc, endpoint.occurrence)?.bodyGraph.id === def.id && removed[side].has(endpoint.address.port) ||
-        endpoint.route.some((leg) => leg.graph === def.id && removed[side].has(leg.boundaryId))
+        routeTouches(endpoint.route)
     }
-    for (const [key, topology] of Object.entries(doc.occurrenceTopologies ?? {})) {
+    for (const [key, topology] of Object.entries(tx.current.occurrenceTopologies ?? {})) {
       for (const [id, link] of Object.entries(topology.links)) {
         if (occurrenceTouches(topology.bodyGraph, link.from, 'outputs') || occurrenceTouches(topology.bodyGraph, link.to, 'inputs'))
           tx.remove(['occurrenceTopologies', key, 'links', id])
+      }
+      const suppressions = topology.suppressedDeliveries ?? []
+      const kept = suppressions.filter((suppression) => suppression.kind !== 'projectedLeg' || !routeTouches(suppression.route))
+      if (kept.length !== suppressions.length) {
+        if (kept.length === 0) tx.remove(['occurrenceTopologies', key, 'suppressedDeliveries'])
+        else tx.set(['occurrenceTopologies', key, 'suppressedDeliveries'], kept as unknown as Json)
       }
     }
     return []
