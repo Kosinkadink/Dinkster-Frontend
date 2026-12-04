@@ -849,6 +849,7 @@ const boundaryUnbind: CommandDefinition = {
       boundaryItems(def.boundary, side).filter((_, index) => index !== found.index)) as unknown as Json)
     if (params.removeItem === true) {
       removeItem()
+      disconnectUses(tx, def, { inputs: side === 'inputs' ? [found.item] : [], outputs: side === 'outputs' ? [found.item] : [] })
       return []
     }
     const also = found.item.alsoBinds ?? []

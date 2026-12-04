@@ -2849,7 +2849,7 @@
   "boundaryPanel.remove": "Remove row",
   "boundaryPanel.remove.question": "Remove \"{name}\" from {subgraph}?",
   "boundaryPanel.remove.failed": "\"{name}\" was not removed. {reason}",
-  "boundaryPanel.remove.consequence": "The row is removed in {count, plural, one {# place} other {# places}}; the nodes inside stay unchanged.",
+  "boundaryPanel.remove.consequence": "The row is removed in {count, plural, one {# place} other {# places}}, with any wires plugged into it outside; the nodes inside stay unchanged.",
   "boundaryPanel.removeDisconnected.menu": "Remove all disconnected",
   "boundaryPanel.removeDisconnected.question": "Remove {pins, plural, one {# disconnected pin} other {# disconnected pins}} from {subgraph}?",
   "boundaryPanel.removeDisconnected.consequence": "{pins, plural, one {It is} other {They are}} removed in {count, plural, one {# place} other {# places}}, with any wires plugged into {pins, plural, one {it} other {them}} outside; the nodes inside stay unchanged.",
