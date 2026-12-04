@@ -291,6 +291,7 @@
   "audioPreview.loadFailed": "声音未加载。请重新打开预览以重试。",
   "audioPreview.unavailable": "声音不可用。请重新运行节点以预览。",
   "audioPreview.cannotPlay": "此声音无法播放。",
+  "preview.value.nothing": "没有可显示的内容。",
   "catalog.noneEnabled": "此项目未启用任何节点包",
   "catalog.noneInstalled": "未安装任何包",
   "catalog.enableAll": "启用所有已安装的节点包",
