@@ -260,7 +260,7 @@ const paintPin = (ctx: CanvasRenderingContext2D, pin: PinPaint): void => {
 }
 
 /** Paint one ordinary pin or its MultiType slices. */
-const paintTypedPin = (
+export const paintTypedPin = (
   ctx: CanvasRenderingContext2D,
   tokens: DesignTokens,
   type: TypeExpr,

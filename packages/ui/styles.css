@@ -1658,6 +1658,7 @@ button.dinkster-row-main { cursor: pointer; }
 .boundary-tree-note { flex: none; color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); white-space: nowrap; }
 .boundary-tree-name + .boundary-tree-note { margin-left: var(--dinkster-space-4); }
 .boundary-tree-dot { flex: none; width: 8px; height: 8px; }
+.boundary-tree-pin { flex: none; width: 20px; height: 20px; }
 .boundary-tree-grip { display: inline-flex; flex: none; color: var(--dinkster-text-disabled); cursor: grab; }
 .boundary-tree-grip .dinkster-icon { width: 14px; height: 14px; }
 .boundary-tree-row:hover .boundary-tree-grip, .boundary-tree-line:hover .boundary-tree-grip, .boundary-tree-row[aria-selected='true'] .boundary-tree-grip { color: var(--dinkster-text-muted); }
@@ -1692,7 +1693,7 @@ button.dinkster-row-main { cursor: pointer; }
 .boundary-tree-template { display: grid; min-width: 0; color: var(--dinkster-text-secondary); font-size: var(--dinkster-type-body-size); line-height: 20px; }
 .boundary-tree-template-row { display: flex; align-items: center; gap: var(--dinkster-space-4); min-width: 0; height: 22px; padding: 0 var(--dinkster-space-8) 0 calc(var(--dinkster-space-4) + 14px + var(--dinkster-space-4)); }
 .boundary-tree-template-row[data-side='output'] { justify-content: flex-end; padding-right: var(--dinkster-space-8); }
-.boundary-tree-template-row[data-side='output'] .boundary-tree-dot { order: 1; }
+.boundary-tree-template-row[data-side='output'] :is(.boundary-tree-dot, .boundary-tree-pin) { order: 1; }
 /* Dragging: the row lifts out and the rows open an empty slot where it would land; no insertion line. */
 .boundary-tree-slot { min-width: 0; height: 24px; border: var(--dinkster-border-width) dashed var(--dinkster-border-strong); border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-inset); }
 .boundary-tree-slot[data-kind='construct'] { height: auto; }
