@@ -368,6 +368,7 @@ export interface ElaboratedOutput {
   readonly spec: OutputSpec
   /** The declared scope of this output's presentation formula. */
   readonly mirrorContext?: FormulaContext
+  readonly mediaFacts?: ReturnType<NonNullable<ElaborateOptions['inputFacts']>>
   readonly origin: ElaboratedOrigin
   /** Canonical backend output id when it differs from the flattened id. */
   readonly backendId?: string
@@ -810,6 +811,8 @@ export interface ElaborateOptions {
   readonly inputFacts?: (path: string) => (Readonly<Partial<Record<FileFactName, number>>> & {
     readonly sizes?: readonly string[]
     readonly kind?: string
+    /** Facts deferred to execution, rather than unavailable or invalid file facts. */
+    readonly pending?: readonly FileFactName[]
   }) | undefined
   /**
    * Flattened ids of rows that have a problem (an error or a warning) found
@@ -1274,6 +1277,8 @@ function elaboratePass(
   let readWaiting = false
   /** The last field a formula read that is empty, with nothing chosen and no default. */
   let readEmpty: string | undefined
+  let readFactUnavailable = false
+  let readFactPending = false
 
   /**
    * What a formula reads for an automatic field with nothing stored: its
@@ -1308,6 +1313,8 @@ function elaboratePass(
     working.add(path)
     const outer = readWaiting
     const outerEmpty = readEmpty
+    const outerFactPending = readFactPending
+    const outerFactUnavailable = readFactUnavailable
     const outerLookups = readingLookups
     const dependencies = new Set<LookupSite>()
     readingLookups = dependencies
@@ -1319,6 +1326,8 @@ function elaboratePass(
       working.delete(path)
       readWaiting = outer
       readEmpty = outerEmpty
+      readFactPending = outerFactPending
+      readFactUnavailable = outerFactUnavailable
       formulaLookups.set(path, dependencies)
       readingLookups = outerLookups
       for (const site of dependencies) readingLookups?.add(site)
@@ -1393,9 +1402,13 @@ function elaboratePass(
     } else {
       readWaiting = false
       readEmpty = undefined
+      readFactPending = false
+      readFactUnavailable = false
       const outcome = evaluate(automatic.formula, scope)
       if (outcome.kind === 'unknown' && readEmpty !== undefined)
         return { value: fallback, state: 'not-known', reason: 'argument-empty', waitingFor: readEmpty }
+      if (outcome.kind === 'unknown' && (readFactPending || readWaiting) && !readFactUnavailable && row.automaticFallbackSafe === true)
+        return { value: null, state: 'not-known', reason: 'argument-unknown' }
       if (outcome.kind === 'unknown') return standIn('unknown')
       if (outcome.kind === 'failed') return standIn('failed')
       found = outcome.value
@@ -1640,6 +1653,8 @@ function elaboratePass(
       if (fact === 'kind' && held?.kind !== undefined) return held.kind
       if (fact !== 'filename' && fact !== 'kind') {
         const numeric = (held ?? (isAssetRefValue(value) ? options.fileFacts?.(value.digest) : undefined))?.[fact]
+        if (numeric === undefined && held?.pending?.includes(fact)) readFactPending = true
+        else if (numeric === undefined || !Number.isFinite(numeric)) readFactUnavailable = true
         if (numeric === undefined || !Number.isFinite(numeric)) return undefined
         return fact === 'width' || fact === 'height' || fact === 'frames'
           ? Number.isSafeInteger(numeric) ? BigInt(numeric) : undefined : numeric
@@ -1952,7 +1967,7 @@ function elaboratePass(
 
   /**
    * Walk rows that are no longer part of the node for the ones a wire on
-   * their output keeps. The walk settles nothing and reports
+   * their input or output keeps. The walk settles nothing and reports
    * nothing: what it reads is not the node's.
    */
   const keep = (walk: () => void, duringCompile = false): void => {
@@ -2029,7 +2044,7 @@ function elaboratePass(
 
   const emitInput = (row: InputSpec, path: string, scope: Scope, label?: string, extra: Partial<ElaboratedInput> = {}): void => {
     if (scope.kept !== undefined &&
-      (!view || emittedInputs.has(path) || !connectivity.isOutputConnected(path))) return
+      (!view || emittedInputs.has(path) || !connectivity.isInputConnected(path) && !connectivity.isOutputConnected(path))) return
     if (!claim(emittedInputs, activeInputs, path, scope)) {
       exhaust('elab.projectedNamespaceCollision', `projected input namespace collision at '${path}'`)
       return
@@ -2109,6 +2124,20 @@ function elaboratePass(
       return
     }
     const own = labelOf(row.labelFormula ?? row.displayName, row.id, scope)
+    const mediaFacts: Partial<Record<FileFactName, number>> = {}
+    const pending: FileFactName[] = []
+    for (const [name, formula] of Object.entries(row.mediaFacts ?? {})) {
+      readFactUnavailable = false
+      readFactPending = false
+      const outcome = evaluate(formula.formula, scope)
+      if (outcome.kind === 'unknown' && !readFactUnavailable) pending.push(name as FileFactName)
+      else {
+        const value = outcome.kind === 'value' && (typeof outcome.value === 'number' || typeof outcome.value === 'bigint')
+          ? Number(outcome.value) : NaN
+        mediaFacts[name as FileFactName] = Number.isFinite(value) && value > 0
+          && (!['width', 'height', 'frames'].includes(name) || Number.isSafeInteger(value)) ? value : NaN
+      }
+    }
     const boxedLabel = label === undefined && scope.inMemberBox && scope.labelPrefix !== undefined
     push({
       kind: 'output',
@@ -2124,8 +2153,10 @@ function elaboratePass(
       ...common(scope),
       ...(scope.ghost || scope.dormant || row.unavailable !== undefined ? { wireable: false as const } : {}),
       ...(row.mirror !== undefined && !scope.mirrorUnavailable ? { mirrorContext: contextOf(scope) } : {}),
+      ...(row.mediaFacts !== undefined && !scope.mirrorUnavailable ? { mediaFacts: { ...mediaFacts, pending } } : {}),
       ...(isFormulaSpec(row.listCount) && !scope.mirrorUnavailable ? { countContext: contextOf(scope) } : {}),
       ...(scope.kept !== undefined ? { kept: scope.kept } : {}),
+      ...(row.unavailable !== undefined ? { kept: row.unavailable.message } : {}),
       ...(boxedLabel ? { ownLabel: own } : {}),
     })
   }
@@ -2192,7 +2223,7 @@ function elaboratePass(
       const { code, message, inactive } = row.unavailable
       if (inactive && !census && !connectivity.isInputConnected(path) && !connectivity.isOutputConnected(path)) return
       problems.add(path)
-      diagnostics.push(diag(inactive ? 'info' : 'warning', 'schema', code, message, {
+      diagnostics.push(diag('warning', 'schema', code, message, {
         refs: [{ portId: path, direction: row.kind }],
         ...(row.unavailable.source === undefined ? {} : { data: { boundarySource: row.unavailable.source } }),
       }))
@@ -2738,7 +2769,9 @@ function elaboratePass(
         : {
             widgetType: 'COMBO',
             options: {
-              options: row.options.map((option) => option.label !== undefined ? { value: option.key, label: option.label } : option.key),
+              options: row.options.map((option) => option.label !== undefined || option.info !== undefined
+                ? { value: option.key, ...(option.label !== undefined ? { label: option.label } : {}), ...(option.info !== undefined ? { info: option.info } : {}) }
+                : option.key),
             },
             ...(startKey !== undefined ? { default: startKey } : {}),
           }
@@ -2847,8 +2880,8 @@ function elaboratePass(
   }
 
   const variantKey = (row: TypeChoiceSpec, path: string, scope: Scope): string | undefined =>
-    row.default !== undefined && !stored(path) && !shownWhole(scope)
-      ? row.default : stateOf(path)?.selected ?? row.default
+    !view && row.default !== undefined && !stored(path) && !shownWhole(scope)
+      ? row.default : stateOf(path)?.selected ?? row.default ?? (view ? row.variants?.[0]?.key : undefined)
 
   const readingVariants = new Set<string>()
   /** Follow effective declarations, including Use overrides, without depending on emitted row order. */
@@ -2919,6 +2952,7 @@ function elaboratePass(
         ...scope,
         prefix: `${path}.`,
         dormant: scope.dormant || dormant,
+        ...(dormant ? { inactiveOption: true as const } : {}),
         ...(kept !== undefined ? { kept } : {}),
         origin: { kind: 'dependent', construct: path, ...(variant !== undefined ? { variant } : {}) },
         formulaFrames: [...scope.formulaFrames, {
@@ -2934,7 +2968,6 @@ function elaboratePass(
       return
     }
     const variants = row.variants.map(({ key, type }) => ({ key, type }))
-    const defaulted = row.default !== undefined && !stored(path) && !shownWhole(scope)
     const key = variantKey(row, path, scope)
     const variant = row.variants.find((item) => item.key === key)
     if (key !== undefined && variant === undefined) {
@@ -2948,30 +2981,32 @@ function elaboratePass(
     }
     const active = stored(path)
     const inRun = !scope.ghost && !scope.dormant
+    if (variant !== undefined && inRun && stateOf(path)?.selected === undefined) unstoredChoices[path] = variant.key
     if (variant !== undefined && active && inRun) choices[path] = variant.key
     if ((variant !== undefined && active) || row.required || view || census || linked(path)) {
       emitInput(
-        { ...base, type: defaulted ? base.type : variant?.type ?? base.type,
-          ...((defaulted || variant === undefined) && base.type.kind === 'concrete' && row.variants.some((item) => item.type.kind === 'list') ? { acceptsList: true } : {}),
+        { ...base, type: variant?.type ?? base.type,
+          ...(variant === undefined && base.type.kind === 'concrete' && row.variants.some((item) => item.type.kind === 'list') ? { acceptsList: true } : {}),
           optional: variant === undefined || !active ? !row.required : false },
         path,
-        (variant === undefined && !census && !linked(path)) || (!active && !row.required) ? { ...scope, dormant: true } : scope,
+        (variant === undefined && !census && !linked(path)) || (!active && !row.required && !view) ? { ...scope, dormant: true } : scope,
         undefined,
         {
           origin: {
             kind: 'slot',
             construct: path,
             variants,
-            ...(variant !== undefined ? { selected: variant.key } : {}),
+            ...(variant !== undefined && (stateOf(path)?.selected !== undefined || row.default !== undefined)
+              ? { selected: variant.key } : {}),
             ...(row.typeVariable !== undefined ? { typeTemplateId: row.typeVariable } : {}),
-            ...(defaulted ? { defaulted: true } : {}),
+            ...(!view && row.default !== undefined && !stored(path) && !shownWhole(scope) ? { defaulted: true } : {}),
           },
         },
       )
     }
     const disconnectedReason = t('canvas.hover.kept.unwired', { label })
     if (variant !== undefined) {
-      if (active || census) dependents([...row.rows, ...variant.rows], variant.key, !active)
+      if (active || census || view) dependents([...row.rows, ...variant.rows], variant.key, !active && !view)
       else keep(() => dependents([...row.rows, ...variant.rows], variant.key, true, disconnectedReason))
     }
     // After the current type's rows: rows of other types that keep a wire.

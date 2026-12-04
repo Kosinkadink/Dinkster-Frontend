@@ -287,7 +287,7 @@ describe('addBackend / removeBackend', () => {
           provider: 'huggingface', source: 'https://huggingface.co/example/model/resolve/main/shared.safetensors',
           repo: 'example/model', revision: 'c'.repeat(40), file: requirement.name, sha256: 'd'.repeat(64),
           size: 8192, license: 'apache-2.0', destination: '/models/shared.safetensors', mount: 'models',
-          jobId: principal, status: 'failed', received: 317 }] })
+          jobId: principal, status: 'downloading', received: 317 }] })
       }
       return Response.json({})
     })

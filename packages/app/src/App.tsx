@@ -59,6 +59,7 @@ import { ProductButton as SharedProductButton, ProductConfirmation, ProductConfi
 import PanelTop from 'lucide-solid/icons/panel-top'
 import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal'
 import type { ShellNavigation } from './Shell.js'
+import { createLibraryErrorTracker } from './home-recovery.js'
 import { AccountControl, createAccountSession, MachineSignInDialog } from './AccountControl.js'
 import '@dinkster/ui/styles.css'
 import { ProductEmptyState } from './ProductSurfaces.js'
@@ -415,6 +416,9 @@ export function App(props: {
   useFieldFocus()
   const app = props.app
   const homeRecovery = props.shell?.recovery
+  const standaloneLibraryErrors = homeRecovery ? undefined : createLibraryErrorTracker()
+  const libraryError = () => homeRecovery ? homeRecovery.libraryError() : standaloneLibraryErrors?.error()
+  const dismissLibraryError = () => homeRecovery ? homeRecovery.dismissLibraryError() : standaloneLibraryErrors?.dismiss()
   app.homeRecovery = homeRecovery
   onCleanup(() => app.dispose())
   const browserParams = new URLSearchParams(window.location.search)
@@ -714,6 +718,30 @@ export function App(props: {
     backendsTick()
     return app.libraryBackend()?.id
   })
+  const libraryConnection = createMemo(() => {
+    libraryOwner()
+    return app.libraryBackend()?.connection
+  })
+  const libraryStatus = createMemo(() => {
+    const connection = libraryConnection()
+    return connection ? useSignal(connection.status) : () => 'disconnected'
+  })
+  const libraryReconnect = createMemo((revision: number) =>
+    libraryStatus()() === 'connected' ? revision + 1 : revision, 0)
+  const librarySchemaHash = createMemo(() => {
+    backendsTick()
+    return app.libraryBackend()?.registry.get()?.hash
+  })
+  const [libraryChanges, setLibraryChanges] = createSolidSignal(0)
+  const [projectChanges, setProjectChanges] = createSolidSignal(0)
+  createEffect(() => {
+    const connection = libraryConnection()
+    if (connection === undefined) return
+    onCleanup(connection.onLibraryChanged((kinds) => {
+      if (kinds === undefined || kinds.some((kind) => kind !== 'project')) setLibraryChanges((revision) => revision + 1)
+      if (kinds === undefined || kinds.includes('project')) setProjectChanges((revision) => revision + 1)
+    }))
+  })
   const [importTarget, setImportTarget] = createSolidSignal<{ backend: Backend; project: string; kind: ProjectImportKind }>()
   const blueprintImportKind = {
     get title() { return message('projectImport.blueprints.title') },
@@ -730,16 +758,19 @@ export function App(props: {
     emptyLabel: (project: string) => message('projectImport.workflows.empty', { project }),
   }
   const importProjects = createMemo(() => {
-    libraryOwner()
-    backendsTick()
-    const backend = app.libraryBackend()
-    const page = createPageLoad<readonly LibraryProject[]>()
-    if (backend?.protocol !== 'dinkster') return page
-    useSignal(backend.connection.principalGeneration)()
+    const connection = libraryConnection()
+    if (connection !== undefined) useSignal(connection.principalGeneration)()
+    return createPageLoad<readonly LibraryProject[]>()
+  })
+  createEffect(() => {
+    const connection = libraryConnection()
+    const page = importProjects()
+    libraryReconnect()
+    projectChanges()
+    if (connection === undefined) return
     const controller = new AbortController()
     onCleanup(() => controller.abort())
-    untrack(() => { void page.load(readImportProjects(backend.connection, activeProjectId(), controller.signal), { loading: false }) })
-    return page
+    untrack(() => { void page.load(readImportProjects(connection, activeProjectId(), controller.signal), { loading: false }) })
   })
   const hasImportProjects = createMemo(() => (importProjects().value()?.length ?? 0) > 0)
   const openProjectImport = (kind: ProjectImportKind): void => {
@@ -774,11 +805,15 @@ export function App(props: {
   // library backend itself changes (remote sources now serve a different
   // backend's records - a stale mixed list must not linger).
   const boardsLibraryChanged = useSignal(app.boards.libraryChanged)
+  const savedBlueprintsChanged = useSignal(app.savedBlueprintsTick)
   const libraryTick = (): number => {
-    backendsTick()
+    libraryReconnect()
+    librarySchemaHash()
+    libraryChanges()
     executions()
     libraryOwner()
     boardsLibraryChanged()
+    savedBlueprintsChanged()
     return 0
   }
   const activateLibraryEntry = (sourceId: string, entry: CollectionEntry): void => {
@@ -3523,6 +3558,15 @@ export function App(props: {
               <p>{message('shell.workflow.unavailable.description')}</p>
               <ProductButton icon={PanelTop} type="button" onClick={redockCurrentWindow}>{message('shell.window.moveToMain')}</ProductButton>
             </div>
+          </Show>
+          <Show when={paneFocused() && libraryError()}>
+            {(problem) => (
+              <div class="canvas-library-error-banner dinkster-root" data-testid="library-error-banner">
+                <ProductErrorBanner onDismiss={dismissLibraryError}>
+                  {problem()}
+                </ProductErrorBanner>
+              </div>
+            )}
           </Show>
           <Show when={paneActiveTab()}><div class="canvas-stage-toolbar" ref={(toolbar) => {
             onMount(() => {

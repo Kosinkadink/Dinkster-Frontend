@@ -10,7 +10,7 @@ import { classifyLibraryChange } from '@dinkster/client'
 import { desktopSaveBridge } from './desktop-bridge.js'
 import { regionsSwitchEdit } from './regions-edit.js'
 import { DUPLICATE_BOARD_NAME, DUPLICATE_WORKFLOW_NAME, lowestFreeName, savedDocumentNames } from './document-names.js'
-import type { HomeRecovery } from './home-recovery.js'
+import { createLibraryErrorTracker, isLibraryPauseError, isLibraryPauseErrorText, type HomeRecovery } from './home-recovery.js'
 import { failureMessage, failureReason, ProjectNeedsCheckError, schemaLoadFailure, type SchemaFailureReason } from './request-failure.js'
 import { missingAssetText } from './asset-browser/helpers.js'
 import { createAppPageTabs } from './app-page-tabs.js'
@@ -3447,8 +3447,7 @@ export class AppState {
   private readonly handleBeforeUnload = (event: BeforeUnloadEvent): void => {
     this.flushPersistTabs(true)
     if (!this.tabs.get().some((tab) => this.pendingEditsFor(tab).length > 0) &&
-      !this.boards.entries.get().some((entry) => entry.shared !== undefined && this.boards.isDirty(entry.id)) &&
-      !this.problems.get().some((problem) => problem.owner === this.recoveryStorageProblemsOwner)) return
+      !this.boards.entries.get().some((entry) => entry.shared !== undefined && this.boards.isDirty(entry.id))) return
     event.preventDefault()
     event.returnValue = ''
   }
@@ -4930,13 +4929,26 @@ export class AppState {
           })
       }))
       if (!isCurrent()) return
-      await Promise.all([...new Set(rows.filter((row) => row.status === 'available').map((row) => row.digest))].map((digest) =>
-        backend.connection.fetchAssetLocations(digest, signal).then((paths) => {
-          if (!isCurrent() || signal.aborted || paths.length === 0) return
-          let observed = this.workflowAssetLocations.get(tab.store)
-          if (!observed) this.workflowAssetLocations.set(tab.store, observed = new Map())
-          observed.set(digest, { machine: backend.label, paths: [...paths] })
-        }).catch(() => undefined))) // Operator location access is optional; presence remains authoritative.
+      const availableDigests = [...new Set(rows.filter((row) => row.status === 'available').map((row) => row.digest))]
+      if (availableDigests.length === 0) return
+      const recordLocations = (digest: string, paths: readonly string[]) => {
+        if (!isCurrent() || signal.aborted || paths.length === 0) return
+        let observed = this.workflowAssetLocations.get(tab.store)
+        if (!observed) this.workflowAssetLocations.set(tab.store, observed = new Map())
+        observed.set(digest, { machine: backend.label, paths: [...paths] })
+      }
+      if (availableDigests.length > 1 && typeof backend.connection.fetchAssetLocationsBatch === 'function') {
+        await backend.connection.fetchAssetLocationsBatch(availableDigests, signal).then((batch) => {
+          for (const [digest, locations] of batch) {
+            recordLocations(digest, locations.map((location) => location.path))
+          }
+        }).catch(() => undefined) // Operator location access is optional; presence remains authoritative.
+      } else {
+        await Promise.all(availableDigests.map((digest) =>
+          backend.connection.fetchAssetLocations(digest, signal).then((paths) => {
+            recordLocations(digest, paths)
+          }).catch(() => undefined))) // Operator location access is optional; presence remains authoritative.
+      }
     }, unchecked)
     // Cancellation also settles saves when a transport ignores its signal.
     check.completion = new Promise<void>((resolve) => {
@@ -5064,7 +5076,8 @@ export class AppState {
       const previous = this.lastBoardRecovery.get(id)
       if (previous?.document !== snapshot.document || previous.title !== snapshot.title ||
         previous.baseUrl !== snapshot.baseUrl || previous.saved?.record !== snapshot.saved?.record ||
-        previous.saved?.snapshot !== snapshot.saved?.snapshot) this.boardRecovery.set(id, { id, revision, snapshot })
+        previous.saved?.snapshot !== snapshot.saved?.snapshot || previous.viewport !== snapshot.viewport)
+        this.boardRecovery.set(id, { id, revision, snapshot })
     }
     // A close must survive older window snapshots without reintroducing the Board.
     for (const id of this.lastBoardRecovery.keys()) {
@@ -5521,7 +5534,10 @@ export class AppState {
       // unconditionally: staleGen counts connects, freshGen the newest
       // server life a committed fetch was issued under, and while freshGen
       // lags the gate is bypassed so no ping is swallowed by a stale epoch.
-      let refreshing = false
+      let refreshing: Promise<void> | undefined
+      let connectedOnce = false
+      let publishedBase: SchemaRegistry | undefined
+      let publishedRegistry: SchemaRegistry | undefined
       let targetEpoch = 0
       let staleGen = 0 // bumped on every connected transition
       let freshGen = 0 // server life the held registry is known to satisfy
@@ -5557,9 +5573,8 @@ export class AppState {
         }).catch(() => undefined)
       }
       refreshDiagnostics = () => requestCurrentDiagnostics(staleGen)
-      const startRefresh = (why: string): void => {
-        if (refreshing) return
-        refreshing = true
+      const startRefresh = (why: string): Promise<void> => {
+        if (refreshing) return refreshing
         let request: object
         const current = (): boolean =>
           !this.disposed && this.backends.get().includes(nativeBackend) &&
@@ -5592,7 +5607,10 @@ export class AppState {
               this.pruneExtensionWorlds()
               return targetEpoch
             }
-            const layered = this.layerExtraSchemas(fresh)
+            const layered = fresh === publishedBase && publishedRegistry !== undefined
+              ? publishedRegistry : this.layerExtraSchemas(fresh)
+            publishedBase = fresh
+            publishedRegistry = layered
             registry.set(layered)
             base.invalidateRemoteChoices()
             this.refreshWorkerCatalog(nativeBackend, layered)
@@ -5610,9 +5628,9 @@ export class AppState {
             }
           }
         }
-        run().then(
+        refreshing = run().then(
           (attempted) => {
-            refreshing = false
+            refreshing = undefined
             // Only a genuinely newer ping swallowed by the refreshing gate
             // needs a re-check; a stale response must not retry itself.
             // (Reconnects mid-run are handled inside the loop: every commit
@@ -5625,7 +5643,7 @@ export class AppState {
             // a tight loop. The next ping (or reconnect) tries again - and
             // while freshGen lags staleGen the epoch gate stays bypassed, so
             // that retry cannot be swallowed by a stale held epoch.
-            refreshing = false
+            refreshing = undefined
             // ...unless a reconnect landed while THIS attempt was in flight:
             // the failure belongs to the previous server life and the new
             // life still owes its unconditional fetch. Exactly one follow-up
@@ -5636,12 +5654,12 @@ export class AppState {
               return
             }
             if (!current()) return
-            if (e instanceof EngineNotReadyError) {
-              // Supervisor-managed restart: the poll narrates the wait, and
-              // the ready transition's composition ping refetches (gate
-              // bypassed), mirroring the startup 503 gate.
+            if (e instanceof EngineNotReadyError || isLibraryPauseError(e)) {
+              // Supervisor-managed restart or library pause: the poll narrates
+              // the wait, and the ready transition refetches once healthy.
               base.schemaState.set({ status: 'waiting' })
-              this.log('info', label, `engine not ready (${e.state}); deferring /api/nodes refresh`)
+              const reason = e instanceof EngineNotReadyError ? e.state : 'library paused'
+              this.log('info', label, `engine not ready (${reason}); deferring /api/nodes refresh`)
               return
             }
             // Not a workflow problem: the Engine panel and status bar say it.
@@ -5649,6 +5667,7 @@ export class AppState {
             this.log('error', label, `node types could not be refreshed: ${e instanceof Error ? e.message : String(e)}`)
           },
         )
+        return refreshing
       }
       const refreshForEpoch = (epoch: number): void => {
         if (freshGen >= staleGen && (registry.get()?.epoch ?? 0) >= epoch) return
@@ -5662,12 +5681,17 @@ export class AppState {
         startRefresh(`schema change (epoch ${epoch})`)
       }
       const refreshOnConnect = (): void => {
+        if (!connectedOnce && this.startingBackends.has(nativeBackend)) {
+          connectedOnce = true
+          if (registry.get() === undefined) void startRefresh('startup')
+          return
+        }
+        connectedOnce = true
         staleGen += 1
         // Retire startup/manual results even when a coalesced refresh is
         // already in flight; its next loop owns the new server's health.
         this.schemaRequests.delete(nativeBackend)
         base.templatesEnabled.set(false)
-        requestCurrentDiagnostics(staleGen)
         // graphFeatures and the extension snapshot pair are load-bearing and
         // belong to one server lifetime. Strip both from every observable
         // registry SYNCHRONOUSLY, so no work inside the refresh window uses
@@ -5699,6 +5723,7 @@ export class AppState {
         if (status === 'connected') {
           refreshOnConnect()
         } else {
+          if (status !== 'connecting') this.startingBackends.delete(nativeBackend)
           staleGen += 1
           base.templatesEnabled.set(false)
           this.invalidateWorkerCatalog(nativeBackend)
@@ -5810,6 +5835,7 @@ export class AppState {
           lookups.dispose()
         },
       }
+      this.schemaRefreshes.set(nativeBackend, () => startRefresh('requested'))
       return nativeBackend
     }
   }
@@ -6744,9 +6770,9 @@ export class AppState {
           continue
         }
         fixed.push(entry)
-        invocations.push({ command: selected === null ? 'dynamic.specializeSlot' : 'dynamic.selectOption', params: {
+        invocations.push({ command: 'dynamic.selectOption', params: {
           graphId: graph.id, nodeId: node.id, construct: entry.data['construct'],
-          ...(selected === null ? { variant: null } : { option: selected }),
+          option: selected,
         } as Json })
       }
       if (fixed.length > 0) adjustments.push({
@@ -9726,6 +9752,8 @@ export class AppState {
     this.initialWorkflowId = undefined
     // Only the constructor's new blank needs allocation; recovered documents keep their names.
     if (initial && !this.isTabDirty(initial.id) && !this.libraryLinks.has(initial.id)) this.closeTab(initial.id)
+    const selectedBoardId = this.pages.tabs().find((tab) => isPageTab(tab) &&
+      tab.pageId.startsWith('board:') && tab.id === this.activeTabId.get())?.id
     const selected = this.activeTab()
     let selectedId = selected?.id
     for (const cached of this.tabs.get()) {
@@ -9735,7 +9763,7 @@ export class AppState {
       const ownsCached = () => !this.disposed && this.tabs.get().includes(cached) &&
         cached.store.revision === revision && this.isTabDirty(cached.id) === dirty
       if (cached !== selected && !dirty) {
-        this.closeTab(cached.id)
+        if (selectedBoardId === undefined) this.closeTab(cached.id)
         continue
       }
       const link = this.libraryLinks.get(cached.id)
@@ -9784,7 +9812,9 @@ export class AppState {
       }
     }
     if (this.disposed) return
-    if (selectedId === undefined || !this.tabs.get().some((tab) => tab.id === selectedId)) {
+    if (selectedBoardId !== undefined && this.pages.tabs().some((tab) => tab.id === selectedBoardId)) {
+      this.activeTabId.set(selectedBoardId)
+    } else if (selectedId === undefined || !this.tabs.get().some((tab) => tab.id === selectedId)) {
       const tab = await this.createWorkflow()
       this.setSavedWorkflow(tab.id, {
         token: uuidv4(), title: tab.title, sourceDigest: persistedWorkflowDigest(tab.store.doc),
@@ -10017,10 +10047,13 @@ export class AppState {
         this.documentNameProblems.update((problems) => new Map(problems).set(tab.id, DUPLICATE_WORKFLOW_NAME))
         return false
       }
+      const detail = failureMessage(e, 'The workflow could not be saved.')
       this.reportProblems(tab.id, [
-        diag('error', 'validation', 'library.saveFailed', failureMessage(e, 'The workflow could not be saved.')),
+        diag('error', 'validation', 'library.saveFailed', detail),
       ])
-      this.showTransientStatus(failureMessage(e, `The workflow could not be saved on ${backend.label}.`), { tone: 'error', persistent: true })
+      if (!isLibraryPauseErrorText(detail)) {
+        this.showTransientStatus(failureMessage(e, `The workflow could not be saved on ${backend.label}.`), { tone: 'error', persistent: true })
+      }
       return false
     }
   }
@@ -10597,14 +10630,19 @@ export class AppState {
    * answers: this browser's copy or the table the always-on process recorded
    * from the engine, whichever was recorded last.
    */
-  async loadKeptSchemas(readyToBuild?: Promise<unknown>): Promise<void> {
+  async loadKeptSchemas(readyToBuild?: Promise<unknown>, started?: Promise<unknown>): Promise<void> {
     const project = activeProjectId()
     await Promise.all(this.backends.get().map(async (backend) => {
-      const kept = newerKeptTable(...await Promise.all([
-        readKeptSchemas(backend.baseUrl, project),
-        backend.connection.fetchProvisionalSchemas(),
-      ]))
+      const provisional = (async () => {
+        await started
+        if (this.disposed || activeProjectId() !== project || !this.backends.get().includes(backend) || backend.registry.get() !== undefined) return undefined
+        return backend.connection.fetchProvisionalSchemas()
+      })()
+      const browser = await readKeptSchemas(backend.baseUrl, project)
       await readyToBuild
+      if (this.disposed || activeProjectId() !== project || !this.backends.get().includes(backend)) return
+      if (browser !== undefined && backend.registry.get() === undefined) backend.keptRegistry.set(keptRegistry(backend.id, browser))
+      const kept = newerKeptTable(browser, await provisional)
       if (this.disposed || activeProjectId() !== project || !this.backends.get().includes(backend) ||
           kept === undefined || backend.registry.get() !== undefined) return
       backend.keptRegistry.set(keptRegistry(backend.id, kept))
@@ -10620,9 +10658,11 @@ export class AppState {
 
   /** Connect a backend and load its schema registry; failures land in Problems. */
   async startBackend(backend: Backend): Promise<void> {
+    this.startingBackends.add(backend)
     backend.connection.connect()
     if (backend.protocol === 'dinkster') this.superviseBackend(backend)
-    await this.loadBackendSchemas(backend)
+    if (backend.protocol === 'dinkster') await this.schemaRefreshes.get(backend)?.()
+    else await this.loadBackendSchemas(backend)
   }
 
   private executionResultIdentity(
@@ -10841,6 +10881,8 @@ export class AppState {
 
   /** Latest schema request per backend; older completions cannot replace it. */
   private readonly schemaRequests = new WeakMap<Backend, object>()
+  private readonly schemaRefreshes = new WeakMap<Backend, () => Promise<void>>()
+  private readonly startingBackends = new WeakSet<Backend>()
 
   private readonly comfyTranslationRequests = new WeakMap<Backend, object>()
 
@@ -10936,9 +10978,10 @@ export class AppState {
       }
     } catch (e) {
       if (!current()) return
-      if (e instanceof EngineNotReadyError && backend.protocol === 'dinkster') {
+      if ((e instanceof EngineNotReadyError || isLibraryPauseError(e)) && backend.protocol === 'dinkster') {
         backend.schemaState.set({ status: 'waiting' })
-        this.log('info', backend.label, `engine not ready (${e.state}); waiting for the supervisor`)
+        const reason = e instanceof EngineNotReadyError ? e.state : 'library paused'
+        this.log('info', backend.label, `engine not ready (${reason}); waiting for the supervisor`)
         return
       }
       // Not a workflow problem: the Engine panel and status bar say it.
@@ -10965,9 +11008,11 @@ export class AppState {
       get: () => backend.supervisor.get(),
       set: (status) => backend.supervisor.set(status),
       onReady: () => {
-        // The 503 gate may have rejected the startup schema fetch; the
-        // engine answering healthy is the moment to try again.
-        if (backend.registry.get() === undefined) void this.loadBackendSchemas(backend)
+        // The 503 gate or a library pause may have deferred schema loading;
+        // the engine answering healthy without a pause retries it.
+        if (backend.registry.get() === undefined || backend.schemaState.get().status !== 'ready') {
+          void this.schemaRefreshes.get(backend)?.()
+        }
       },
     })
     this.supervisorPolls.set(backend.id, () => {
@@ -11005,9 +11050,9 @@ export class AppState {
     if (!graph || !resolve) return undefined
     const backend = this.backendForTab(tab)
     const chosen = videoInputFacts(graph, resolve, backend.fileFacts.read, nodeId, path)
-    if (chosen) return chosen
+    if (chosen && !chosen.pending?.length) return chosen
     const execution = this.executionForTab(tab)
-    if (execution?.status !== 'completed' || !execution.artifact) return undefined
+    if (execution?.status !== 'completed' || !execution.artifact) return chosen
     const recorded = execution.artifact
     const source = editorInputSource(this, tab, { graphId, nodeId, inputId: path }, undefined, () => {
       const registry = this.registryForTab(tab)
@@ -11031,11 +11076,11 @@ export class AppState {
       this.videoFactCompiles.set(tab, { document: tab.store.doc, registry, connection: backend.id, generation, extensions, recorded, result })
       return result
     })
-    if (source?.kind !== 'producer') return undefined
+    if (source?.kind !== 'producer') return chosen
     const descriptor = execution.outputs[source.query.nodeId]?.[source.query.outputId]
     const picture = pictureDescriptorFacts(descriptor)
     if (picture) return picture
-    if (!workspaceRecord(descriptor) || descriptor['typeId'] !== 'VIDEO' || !workspaceRecord(descriptor['meta'])) return undefined
+    if (!workspaceRecord(descriptor) || descriptor['typeId'] !== 'VIDEO' || !workspaceRecord(descriptor['meta'])) return chosen
     const facts = videoTiming(descriptor['meta'])
     const { frameCount, frameCountKind: _kind, ...numeric } = facts
     return { ...numeric, ...(frameCount === undefined ? {} : { frames: frameCount }) }
