@@ -5156,6 +5156,13 @@ export class InteractionController {
     const tapLegal = hit.kind === 'widgetTap' && g.seeking === 'out' &&
       g.dropTargets.has(dropTargetKey(hit.node.id, hit.pin.portId, 'out', true))
 
+    // A refused pin is not a space-drop: the existing wire stays in place.
+    if ((g.rewireLinkId !== undefined || g.boundaryRewire !== undefined) && (
+      hit.kind === 'pin' && !pinLegal ||
+      hit.kind === 'widgetTap' && !tapLegal ||
+      hit.kind === 'boundary-pin' && !g.dropTargets.has(boundaryTargetKey(hit.bnode.side, hit.item))
+    )) return
+
     if (pinLegal && hit.node.regionKind === 'repeat' && hit.node.frame !== undefined &&
         hit.pin.direction === 'in' && hit.pin.repeatControl === undefined && g.fromPort !== undefined) {
       const source = scene.nodes.find((node) => node.id === g.fromPort!.node)?.source

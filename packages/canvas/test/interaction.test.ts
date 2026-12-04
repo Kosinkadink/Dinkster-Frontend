@@ -132,6 +132,79 @@ function interactionHarness(
   }
 }
 
+it('returns moved wires from refusing pins and still detaches on empty canvas', () => {
+  const int = { kind: 'concrete', name: 'INT' } as const
+  const image = { kind: 'concrete', name: 'IMAGE' } as const
+  const schema: NodeSchema = { type: 'Ports', displayName: 'Ports', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'output', id: 'out', type: int },
+      { kind: 'input', id: 'radius', type: int, optional: false },
+      { kind: 'input', id: 'image', type: image, optional: false }] }
+  for (const view of ['bare', 'open', 'entered', 'closed'] as const) {
+    const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'refused-move', root: 'root',
+      graphs: {
+        root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: {
+          source: { id: 'source', type: 'Ports', values: {} },
+          sink: { id: 'sink', type: view === 'bare' ? 'Ports' : '#body', values: {} },
+          preview: { id: 'preview', type: 'Ports', values: {} },
+        }, links: { wire: { id: 'wire', from: { node: 'source', port: 'out' }, to: { node: 'sink', port: 'radius' } } }, nets: {}, reroutes: {} },
+        body: { id: 'body', name: 'Body', nextOrdinal: 1, nodes: {
+          inner: { id: 'inner', type: 'Ports', values: {} },
+          preview: { id: 'preview', type: 'Ports', values: {} },
+        }, links: {}, nets: {}, reroutes: {}, boundary: { body: [
+          { kind: 'input', id: 'radius', binds: { kind: 'port', node: 'inner', port: 'radius' } },
+        ] } },
+      },
+      view: { graphs: {
+        root: { nodes: { source: { position: { x: 40, y: 100 } },
+          sink: { position: { x: 400, y: 100 }, ...(view === 'open' ? { frame: { open: true } } : {}) },
+          preview: { position: { x: 1100, y: 100 } } } },
+        body: { nodes: { inner: { position: { x: 100, y: 100 } }, preview: { position: { x: 500, y: 100 } } } },
+      } },
+    })
+    expect(loaded.diagnostics).toEqual([])
+    const resolve = () => schema
+    const store = new DocumentStore(loaded.document!, coreCommandRegistry(), 200, undefined,
+      () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+    const scene = buildScene({ document: store.doc, graphId: view === 'entered' ? 'body' : 'root',
+      resolve: documentResolver(store.doc, resolve), tokens: defaultTokens, measure: (text) => text.length * 6,
+      widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    const host: Partial<InteractionHost> = {
+      dispatch: (invocation) => store.dispatch(commandForScene(scene, invocation, store.doc)),
+      dispatchOccurrenceMutation: (intent) => store.dispatch(planOccurrenceLinkCommand(store.doc, resolve, {
+        ...intent, command: `occurrence.link.${intent.kind}`,
+      })!.invocation),
+    }
+    const wire = view === 'open' || view === 'entered'
+      ? scene.links.find((link) => link.boundary && link.to.kind === 'port' && link.to.port === 'radius')!
+      : scene.links.find((link) => link.id === 'wire')!
+    expect(wire, view).toBeDefined()
+    const preview = scene.nodes.find((node) => node.id === 'preview')!
+    const wrongType = preview.layout.pins.find((pin) => pin.portId === 'image')!
+    const wrongDirection = preview.layout.pins.find((pin) => pin.direction === 'out')!
+    const before = store.doc
+    for (const target of [
+      { x: preview.x, y: preview.y + wrongType.y },
+      { x: preview.x + preview.layout.width, y: preview.y + wrongDirection.y },
+    ]) {
+      const harness = interactionHarness(scene, host)
+      harness.fire('pointerdown', wire.x2, wire.y2)
+      harness.fire('pointermove', target.x, target.y)
+      harness.fire('pointerup', target.x, target.y)
+      expect(store.doc, view).toBe(before)
+      expect(store.undo(), view).toBe(false)
+      harness.controller.dispose()
+    }
+    const empty = interactionHarness(scene, host)
+    empty.fire('pointerdown', wire.x2, wire.y2)
+    empty.fire('pointermove', 1600, 800)
+    empty.fire('pointerup', 1600, 800)
+    expect(store.doc, view).not.toBe(before)
+    expect(store.undo(), view).toBe(true)
+    expect(store.doc, view).toEqual(before)
+    empty.controller.dispose()
+  }
+})
+
 describe('field-line rail', () => {
   it.each([false, true])('folds from the full rail without changing fields or dragging (reorderable member: %s)', (member) => {
     const fields: NodeSchema['body'] = [{ kind: 'row', rows: ['first', 'last'].map((id) => ({ kind: 'input', id,
