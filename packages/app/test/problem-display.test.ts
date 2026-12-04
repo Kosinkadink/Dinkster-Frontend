@@ -200,6 +200,65 @@ describe('problemDisplay', () => {
     expect(compilerProblemMessage({ ...other, message: 'The selected output receives nothing.' }, doc, { resolve })).toBeUndefined()
     expect(uniqueProblemDiagnostics([...result.diagnostics, other], doc)).toHaveLength(2)
     expect(unique[0]!.message).toContain("no port 'removed_output' on 'StoredWork'")
+
+    const missing = structuredClone(doc)
+    Object.assign(missing.graphs.inner!, { nodes: {} })
+    Object.assign(missing.graphs, { independent: { ...missing.graphs.inner!, id: asGraphDefId('independent') } })
+    for (const [instance, definition] of [['second', 'inner'], ['unrelated', 'independent']] as const) {
+      Object.assign(missing.graphs.g0!.nodes, {
+        [instance]: { id: asNodeId(instance), type: `#${definition}`, values: {} },
+        [`${instance}-sink`]: { id: asNodeId(`${instance}-sink`), type: 'Sink', values: {} },
+      })
+      Object.assign(missing.graphs.g0!.links, {
+        [instance]: { id: asLinkId(instance), from: { node: asNodeId(instance), port: asPortId('stored_output') },
+          to: { node: asNodeId(`${instance}-sink`), port: asPortId('value') } },
+      })
+    }
+    const lost = compile({ document: missing, revision: 1, resolve, scope: { kind: 'full' },
+      connection: asConnectionId('local'), schemaHash: 'test' })
+    const warnings = (lost.ok ? lost.artifact.diagnostics : lost.diagnostics).filter((entry) => entry.code === 'boundary.danglingNode')
+    const shared = groupNodeProblems(warnings, missing, 'g0', [])
+    expect(shared.map((group) => ({ node: group.nodeId, places: group.places, count: group.lines.length }))).toEqual([
+      { node: 'instance', places: 2, count: 1 },
+      { node: 'unrelated', places: undefined, count: 1 },
+    ])
+    const badges = deriveNodeProblems({ document: missing, graphId: 'g0', instancePath: [], diagnostics: warnings })
+    expect(Object.keys(badges)).toEqual(['instance', 'second', 'unrelated'])
+    for (const direction of ['input', 'output'] as const) {
+      const nested = structuredClone(missing)
+      for (const id of ['inner', 'independent']) Object.assign(nested.graphs[id]!, {
+        boundary: { body: [{ kind: direction, id: 'stored', binds: { kind: 'port', node: 'work', port: 'removed' } }] },
+      })
+      Object.assign(nested.graphs, { middle: { id: asGraphDefId('middle'), name: 'Wrapper', nextOrdinal: 2, links: {}, nets: {}, reroutes: {},
+        nodes: { child: { id: asNodeId('child'), type: '#inner', values: {} } },
+        boundary: { body: [{ kind: direction, id: 'exposed', binds: { kind: 'port', node: 'child', port: 'stored' } }] } } })
+      Object.assign(nested.graphs.g0!.nodes, { feed: { id: asNodeId('feed'), type: 'StoredWork', values: {} } })
+      for (const instance of ['instance', 'second']) Object.assign(nested.graphs.g0!.nodes[instance]!, { type: '#middle' })
+      Object.assign(nested.graphs.g0!, { links: Object.fromEntries(['instance', 'second', 'unrelated'].map((instance) => {
+        const endpoint = { node: instance, port: instance === 'unrelated' ? 'stored' : 'exposed' }
+        return [instance, { id: instance, from: direction === 'input' ? { node: 'feed', port: 'available' } : endpoint,
+          to: direction === 'input' ? endpoint : { node: instance === 'instance' ? 'sink' : `${instance}-sink`, port: 'value' } }]
+      })) })
+      const compiled = compile({ document: nested, revision: 2, resolve, scope: { kind: 'full' },
+        connection: asConnectionId('local'), schemaHash: 'nested' })
+      const causes = (compiled.ok ? compiled.artifact.diagnostics : compiled.diagnostics).filter((entry) => entry.code === 'boundary.danglingNode')
+      expect(groupNodeProblems(causes, nested, 'g0', []).map((group) => ({ node: group.nodeId, places: group.places, count: group.lines.length })), direction).toEqual([
+        { node: 'instance', places: 2, count: 1 }, { node: 'unrelated', places: undefined, count: 1 },
+      ])
+      const projection = deriveProblemProjection({ document: nested, graphId: 'g0', instancePath: [], diagnostics: causes })
+      expect(Object.fromEntries(Object.entries(projection.nodes).map(([id, lines]) => [id, lines.length])), direction)
+        .toEqual({ instance: 1, second: 1, unrelated: 1 })
+      expect(projection.rows['instance']?.[direction === 'output' ? outputRowKey('exposed') : 'exposed'], direction).toBe('warning')
+      Object.assign(nested.graphs.g0!, { links: Object.fromEntries(Object.entries(nested.graphs.g0!.links).filter(([id]) => id !== 'second')) })
+      const child = causes.find((entry) => entry.refs?.some((ref) => ref.graphId === 'middle' && ref.nodeId === 'child'))!
+      const live = { ...child, anchor: { ...child.anchor,
+        occurrence: { node: asNodeId('child'), instancePath: [asNodeId('second')] } } }
+      const diagnostics = [...causes, live]
+      expect(groupNodeProblems(diagnostics, nested, 'g0', []).map((group) => ({ node: group.nodeId, places: group.places })))
+        .toEqual([{ node: 'instance', places: undefined }, { node: 'unrelated', places: undefined }])
+      expect(deriveProblemProjection({ document: nested, graphId: 'middle', instancePath: ['second'], diagnostics }).nodes)
+        .toEqual({})
+    }
   })
 
   it('names the nodes of a wire loop by their titles, never their stored ids', () => {
@@ -435,7 +494,7 @@ describe('problemDisplay', () => {
         [{ key: output ? outputRowKey('exposed') : 'exposed', name: 'Shared value', field: false }], () => '',
         (line) => compilerProblemMessage(line.diagnostic, doc, { resolve }) ?? line.diagnostic.message))
       expect(lines, scenario).toHaveLength(1)
-      const message = gone ? 'the node it was connected to inside is gone.'
+      const message = gone ? 'The node it was connected to inside is gone.'
         : scenario === 'member' ? 'the slot it fed on Renamed worker is no longer there.'
         : output ? 'Renamed worker no longer has the output that fed it.' : 'Renamed worker no longer has the input it fed.'
       expect(`${lines[0]!.rowName?.text}: ${messagePlainText(lines[0]!.message)}`, scenario).toBe(`Shared value: ${message}`)

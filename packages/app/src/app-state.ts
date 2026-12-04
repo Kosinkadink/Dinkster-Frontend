@@ -12,7 +12,7 @@ import { answerListCountValueEdits } from './list-count-offers.js'
 import { lastRunListCountChoices, lastRunListCounts } from './scene-overlays.js'
 import { regionsSwitchEdit } from './regions-edit.js'
 import { DUPLICATE_BOARD_NAME, DUPLICATE_WORKFLOW_NAME, lowestFreeName, savedDocumentNames } from './document-names.js'
-import type { HomeRecovery } from './home-recovery.js'
+import { createLibraryErrorTracker, isLibraryPauseError, isLibraryPauseErrorText, type HomeRecovery } from './home-recovery.js'
 import { failureMessage, failureReason, ProjectNeedsCheckError, schemaLoadFailure, type SchemaFailureReason } from './request-failure.js'
 import { missingAssetText } from './asset-browser/helpers.js'
 import { createAppPageTabs } from './app-page-tabs.js'
@@ -5643,12 +5643,12 @@ export class AppState {
               return
             }
             if (!current()) return
-            if (e instanceof EngineNotReadyError) {
-              // Supervisor-managed restart: the poll narrates the wait, and
-              // the ready transition's composition ping refetches (gate
-              // bypassed), mirroring the startup 503 gate.
+            if (e instanceof EngineNotReadyError || isLibraryPauseError(e)) {
+              // Supervisor-managed restart or library pause: the poll narrates
+              // the wait, and the ready transition refetches once healthy.
               base.schemaState.set({ status: 'waiting' })
-              this.log('info', label, `engine not ready (${e.state}); deferring /api/nodes refresh`)
+              const reason = e instanceof EngineNotReadyError ? e.state : 'library paused'
+              this.log('info', label, `engine not ready (${reason}); deferring /api/nodes refresh`)
               return
             }
             // Not a workflow problem: the Engine panel and status bar say it.
@@ -10085,10 +10085,13 @@ export class AppState {
         this.documentNameProblems.update((problems) => new Map(problems).set(tab.id, DUPLICATE_WORKFLOW_NAME))
         return false
       }
+      const detail = failureMessage(e, 'The workflow could not be saved.')
       this.reportProblems(tab.id, [
-        diag('error', 'validation', 'library.saveFailed', failureMessage(e, 'The workflow could not be saved.')),
+        diag('error', 'validation', 'library.saveFailed', detail),
       ])
-      this.showTransientStatus(failureMessage(e, `The workflow could not be saved on ${backend.label}.`), { tone: 'error', persistent: true })
+      if (!isLibraryPauseErrorText(detail)) {
+        this.showTransientStatus(failureMessage(e, `The workflow could not be saved on ${backend.label}.`), { tone: 'error', persistent: true })
+      }
       return false
     }
   }
@@ -11005,9 +11008,10 @@ export class AppState {
       }
     } catch (e) {
       if (!current()) return
-      if (e instanceof EngineNotReadyError && backend.protocol === 'dinkster') {
+      if ((e instanceof EngineNotReadyError || isLibraryPauseError(e)) && backend.protocol === 'dinkster') {
         backend.schemaState.set({ status: 'waiting' })
-        this.log('info', backend.label, `engine not ready (${e.state}); waiting for the supervisor`)
+        const reason = e instanceof EngineNotReadyError ? e.state : 'library paused'
+        this.log('info', backend.label, `engine not ready (${reason}); waiting for the supervisor`)
         return
       }
       // Not a workflow problem: the Engine panel and status bar say it.
@@ -11034,9 +11038,11 @@ export class AppState {
       get: () => backend.supervisor.get(),
       set: (status) => backend.supervisor.set(status),
       onReady: () => {
-        // The 503 gate may have rejected the startup schema fetch; the
-        // engine answering healthy is the moment to try again.
-        if (backend.registry.get() === undefined) void this.loadBackendSchemas(backend)
+        // The 503 gate or a library pause may have deferred schema loading;
+        // the engine answering healthy without a pause retries it.
+        if (backend.registry.get() === undefined || backend.schemaState.get().status !== 'ready') {
+          void this.loadBackendSchemas(backend)
+        }
       },
     })
     this.supervisorPolls.set(backend.id, () => {

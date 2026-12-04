@@ -1,6 +1,7 @@
 import {
   asNodeId,
   boundaryItems,
+  buildGraphConnectivity,
   documentResolver,
   diag,
   diagnosticBlocksExecution,
@@ -269,6 +270,33 @@ export const problemKindOf = (diagnostic: Diagnostic): NodeProblemKind =>
 /** Which side of a node a port id names, when the view knows it. */
 export type PortSideOf = (nodeId: string, port: string) => 'input' | 'output' | undefined
 
+function missingBoundarySource(diagnostic: Diagnostic): string | undefined {
+  if (diagnostic.code !== 'boundary.danglingNode') return undefined
+  const source = diagnostic.data?.['boundarySource'] as DiagnosticRef | undefined
+  return source?.graphId === undefined || source.nodeId === undefined ? undefined : JSON.stringify([source.graphId, source.nodeId])
+}
+
+function missingBoundaryUsed(document: WorkflowDocument, diagnostic: Diagnostic, graphId: string, nodeId: string,
+  path: readonly string[] | undefined): boolean {
+  const ref = diagnostic.refs?.find((ref) => ref.nodeId === nodeId && ref.direction !== undefined && ref.portId !== undefined)
+  if (ref?.portId === undefined || path === undefined) return true
+  const direction = ref.direction
+  const used = (graphId: string, nodeId: string, port: string, path: readonly string[]): boolean => {
+    const graph = document.graphs[graphId]
+    if (graph === undefined) return false
+    const connectivity = buildGraphConnectivity({ ...graph, boundary: { body: [] } })(asNodeId(nodeId))
+    if (direction === 'input' ? connectivity.isInputConnected(port) : connectivity.isOutputConnected(port)) return true
+    const ownerId = path.at(-1)
+    const owner = ownerId === undefined ? undefined : resolveNodeOccurrence(document,
+      { node: asNodeId(ownerId), instancePath: path.slice(0, -1).map(asNodeId) })
+    if (owner === undefined) return false
+    return boundaryItems(graph.boundary, direction === 'input' ? 'inputs' : 'outputs').some((item) =>
+      [item.binds, ...(item.alsoBinds ?? [])].some((binds) => binds.kind === 'port' && binds.node === nodeId && binds.port === port) &&
+      used(owner.graphId, owner.nodeId, item.id, owner.instancePath))
+  }
+  return used(graphId, nodeId, ref.portId, path)
+}
+
 /** The row of one node a diagnostic is about, if any. */
 function diagnosticRow(diagnostic: Diagnostic, nodeId: string, portSideOf: PortSideOf | undefined): string | undefined {
   const field = diagnostic.refs?.find((ref) => ref.nodeId === nodeId && ref.direction !== 'output' && ref.valueKey !== undefined)
@@ -402,9 +430,15 @@ export function deriveProblemProjection(args: {
     // Use the same cause identity as groupNodeProblems so each node's badge
     // and problem box count the problems Problems lists for it.
     const rule = diagnostic.code === 'node.rule.failed' ? diagnostic.data?.['rule'] : undefined
+    const source = missingBoundarySource(diagnostic)
     const causeMessage = diagnostic.data?.['nodeMessage'] ?? diagnostic.message
     const addLine = (sceneId: string, graphId: string, nodeId: string, causeRow: string | undefined, lineRow: string | undefined): void => {
-      const causeKey = JSON.stringify([sceneId, graphId, nodeId, causeRow ?? null, kind, diagnostic.code, causeMessage])
+      if (source !== undefined && lineRow !== undefined) {
+        const marks = (rows[sceneId] ??= {})
+        if (marks[lineRow] !== 'error') marks[lineRow] = kind
+      }
+      const causeKey = JSON.stringify(source === undefined
+        ? [sceneId, graphId, nodeId, causeRow ?? null, kind, diagnostic.code, causeMessage] : [sceneId, source, kind])
       const ruleKey = rule === undefined ? undefined : JSON.stringify([sceneId, graphId, nodeId, causeRow ?? null, kind, diagnostic.code, 'rule', rule])
       if (seen.has(causeKey) || (ruleKey !== undefined && seen.has(ruleKey))) return
       seen.add(causeKey)
@@ -412,6 +446,9 @@ export function deriveProblemProjection(args: {
       ;(lines[sceneId] ??= []).push({ kind, diagnostic, ...(lineRow === undefined ? {} : { row: lineRow }) })
     }
     for (const [sceneId, target] of nodeIds) {
+      const visible = args.visibleNodes?.find((node) => node.id === sceneId)?.source
+      if (source !== undefined && args.document !== undefined &&
+        !missingBoundaryUsed(args.document, diagnostic, target.graphId, target.nodeId, visible?.instancePath ?? args.instancePath)) continue
       const row = diagnosticRow(diagnostic, target.nodeId, (_node, port) => args.portSideOf?.(sceneId, port))
       addLine(sceneId, target.graphId, target.nodeId, row, row)
     }
@@ -551,6 +588,8 @@ const OWN_SENTENCES: Readonly<Record<string, string>> = {
   'compile.schema.unknown': 'problemBox.nodeNotInstalled',
   'compile.link.danglingNode': 'problemBox.wireToMissingNode',
   'compile.link.invalidTarget': 'problemBox.wireIntoFieldOutput',
+  'boundary.branchInactive': 'problemBox.boundaryOptionInactive',
+  'boundary.slotDisconnected': 'problemBox.boundaryTypeDisconnected',
   'compile.port.unknownOutput': 'problemBox.bypassOutputNotPassed',
   'compile.port.unwirable': 'problemBox.rowNotInRun',
   'compile.port.unmaterialized': 'problemBox.rowNotSetUp',
@@ -917,6 +956,8 @@ export function groupNodeProblems(diagnostics: readonly Diagnostic[], document: 
     const seen = new Set<string>()
     for (const place of places) {
       if (place.nodeId !== undefined && document.graphs[place.graphId]?.nodes[place.nodeId] === undefined) continue
+      if (missingBoundarySource(diagnostic) !== undefined && place.nodeId !== undefined &&
+        !missingBoundaryUsed(document, diagnostic, place.graphId, place.nodeId, place.instancePath)) continue
       const key = JSON.stringify([place.graphId, place.instancePath ?? null, place.nodeId ?? null])
       if (seen.has(key)) continue
       seen.add(key)
@@ -955,8 +996,10 @@ export function groupNodeProblems(diagnostics: readonly Diagnostic[], document: 
       !innerRefusals(group, line.row, line.diagnostic.code)) })).filter((group) => group.lines.length > 0)
     const findings = new Map<string, { group: NodeProblemGroup; line: NodeProblemLine }[]>()
     for (const group of result) for (const line of group.lines) {
-      const key = JSON.stringify([group.graphId, group.nodeId ?? group.key, line.row, line.kind,
-        line.diagnostic.code, line.diagnostic.data?.['nodeMessage'] ?? line.diagnostic.message])
+      const source = missingBoundarySource(line.diagnostic)
+      const key = JSON.stringify(source !== undefined ? [source, line.kind] : [group.graphId,
+        group.nodeId ?? group.key, line.row, line.kind,
+        line.diagnostic.code, line.diagnostic.data?.['nodeMessage'] ?? line.diagnostic.data?.['compilerMessage'] ?? line.diagnostic.message])
       const entries = findings.get(key) ?? []
       entries.push({ group, line })
       findings.set(key, entries)
@@ -965,7 +1008,10 @@ export function groupNodeProblems(diagnostics: readonly Diagnostic[], document: 
     for (const entries of findings.values()) {
       entries.sort((a, b) => (a.group.instancePath?.length ?? 0) - (b.group.instancePath?.length ?? 0))
       const { group, line } = entries[0]!
-      const places = [...new Set(entries.map((entry) => JSON.stringify(entry.group.instancePath)))].sort()
+      const paths = entries.map((entry) => [...(entry.group.instancePath ?? []), entry.group.nodeId])
+        .filter((path, index, all) => missingBoundarySource(line.diagnostic) === undefined || !all.some((parent, other) => other !== index && parent.length < path.length &&
+          parent.every((id, at) => id === path[at])))
+      const places = [...new Set(paths.map((path) => JSON.stringify(path)))].sort()
       const key = JSON.stringify([group.graphId, group.nodeId ?? group.key, places])
       const block = merged.get(key) ?? { ...group, key, ...(places.length > 1 ? { places: places.length } : {}), lines: [] }
       block.lines.push(line)
