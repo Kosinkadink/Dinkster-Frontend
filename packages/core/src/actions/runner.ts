@@ -811,7 +811,7 @@ function definitionDriverOf(graph: GraphDef, node: string, port: string): { read
   return net === undefined ? undefined : { from: net.source }
 }
 
-function occurrenceDriverOf(doc: WorkflowDocument, target: StepPlace, port: string, host: ActionHost): { readonly chain: readonly EffectiveLink[]; readonly outside: boolean } {
+function occurrenceDriverOf(doc: WorkflowDocument, target: StepPlace, port: string, host: ActionViewHost): { readonly chain: readonly EffectiveLink[]; readonly outside: boolean } {
   const path = target.instancePath ?? []
   if (path.length === 0) return { chain: [], outside: false }
   const topology = effectiveOccurrenceTopology(doc, host.schemaResolverFor!(doc), {
@@ -1862,7 +1862,7 @@ export async function runSteps(
 }
 
 /** Declarations triggered by explicit field edits, never by their resulting writes. */
-export function onEditParts(before: WorkflowDocument, after: WorkflowDocument, invocation: CommandInvocation, host: ActionHost,
+export function onEditParts(before: WorkflowDocument, after: WorkflowDocument, invocation: CommandInvocation, host: ActionViewHost,
   instancePath: readonly string[] = []): readonly (StepPart & { readonly field: string })[] {
   const targets = new Map<string, { place: StepPlace; fields: Set<string> }>()
   const wireGraphs = new Set<string>()

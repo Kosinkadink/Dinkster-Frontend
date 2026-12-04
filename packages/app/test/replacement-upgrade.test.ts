@@ -256,6 +256,12 @@ describe('native open-time replacement', () => {
     const tab = app.activeTab()!
     const values = () => tab.store.doc.graphs.g0!.nodes.first!.values
     expect(values()).toEqual({ unit: 'pixels', amount: 120, offset: 7 })
+    const analyzed = await app.prepareEditInBackground(tab, { command: 'node.setValue', params: {
+      graphId: 'g0', nodeId: 'first', inputId: 'unit', value: 'percent',
+    } })
+    expect(analyzed.ok).toBe(true)
+    expect(analyzed.analysis?.parts.map(({ field, steps }) => ({ field, steps: steps.length }))).toEqual([{ field: 'unit', steps: 2 }])
+    expect(values()).toEqual({ unit: 'pixels', amount: 120, offset: 7 })
     expect((await app.dispatchEditTo(tab, { command: 'node.setValue', params: {
       graphId: 'g0', nodeId: 'first', inputId: 'unit', value: 'percent',
     } })).ok).toBe(true)
@@ -269,6 +275,17 @@ describe('native open-time replacement', () => {
     expect(tab.store.undo()).toBe(true)
     expect((await app.dispatchEditTo(tab, { command: 'batch', params: { invocations: [{ command: 'node.setValue', params: {
       graphId: 'g0', nodeId: 'first', inputId: 'unit', value: 'percent' } }] } })).ok).toBe(true)
+    expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127 })
+    const backToPixels = { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'first', inputId: 'unit', value: 'pixels' } }
+    backend.keptRegistry.set(backend.registry.get())
+    const online = await app.prepareEditInBackground(tab, backToPixels)
+    expect(online.ok).toBe(true)
+    expect(online.analysis?.parts).toHaveLength(1)
+    backend.registry.set(undefined)
+    if (online.ok) expect(online.commit().ok).toBe(false)
+    const offline = await app.prepareEditInBackground(tab, backToPixels)
+    expect(offline.ok).toBe(true)
+    expect(offline.analysis).toEqual({ parts: [], numberFixes: [] })
     expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127 })
   })
 
@@ -348,6 +365,11 @@ describe('native open-time replacement', () => {
     const tab = app.activeTab()!
     const values = () => tab.store.doc.graphs.g0!.nodes.first!.values
     const edit = (cap: number) => ({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'first', inputId: 'cap', value: cap } })
+    const analyzed = await app.prepareEditInBackground(tab, edit(13))
+    expect(analyzed.ok).toBe(true)
+    expect(analyzed.analysis?.numberFixes.map(({ valueKey, before, after }) => ({ valueKey, before, after })))
+      .toEqual([{ valueKey: 'amount', before: 16, after: 12 }])
+    expect(values()).toEqual({ amount: 16, cap: 20 })
     expect((await app.dispatchEditTo(tab, { command: 'batch', params: { invocations: [edit(13)] } })).ok).toBe(true)
     expect(values()).toEqual({ amount: 12, cap: 13 })
     expect(tab.store.undo()).toBe(true)
@@ -365,6 +387,12 @@ describe('native open-time replacement', () => {
     expect(app.adjustmentNotices.get().has(tab.id)).toBe(false)
     app.settings.set('automaticFixes.numberOutsideLimits', 'apply')
     const added = tab.store.predictedNodeId('g0')!
+    const addition = await app.prepareEditInBackground(tab, { command: 'node.add', params: {
+      graphId: 'g0', type: 'Current', position: { x: 20, y: 40 }, values: { amount: 14, cap: 20 },
+    } })
+    expect(addition.ok).toBe(true)
+    expect(addition.analysis?.numberFixes.map(({ owner, before, after }) => ({ owner, before, after })))
+      .toEqual([{ owner: { graphId: 'g0', nodeId: added, valueKey: 'amount' }, before: 14, after: 12 }])
     expect((await app.dispatchEditTo(tab, { command: 'node.add', params: {
       graphId: 'g0', type: 'Current', position: { x: 20, y: 40 }, values: { amount: 14, cap: 20 },
     } })).ok).toBe(true)

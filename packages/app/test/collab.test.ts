@@ -973,6 +973,19 @@ describe('background edit authority', () => {
     expect((await pending).ok).toBe(false)
     expect(tab.store.doc).toEqual(before)
 
+    const oldPolicy = await app.prepareEditInBackground(tab, invocation)
+    expect(oldPolicy.ok).toBe(true)
+    app.settings.set('automaticFixes.numberOutsideLimits', 'ask')
+    if (oldPolicy.ok) expect(oldPolicy.commit().ok).toBe(false)
+    const oldFacts = await app.prepareEditInBackground(tab, invocation)
+    expect(oldFacts.ok).toBe(true)
+    backend.fileFacts.reset()
+    if (oldFacts.ok) expect(oldFacts.commit().ok).toBe(false)
+    const changingFacts = app.prepareEditInBackground(tab, invocation)
+    backend.fileFacts.reset()
+    expect((await changingFacts).ok).toBe(false)
+    expect(tab.store.doc).toEqual(before)
+
     backend.keptRegistry.set(backend.registry.get())
     backend.registry.set(undefined)
     const controller = { command: 'node.setController', params: { graphId, nodeId, inputId: 'missing', mode: 'increment' } }

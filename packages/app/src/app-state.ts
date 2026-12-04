@@ -254,6 +254,7 @@ import { WorkflowPersistenceCodec } from './workflow-persistence-codec.js'
 import { WorkflowProblemWorker } from './workflow-problem-worker.js'
 import { commandGeometry } from './command-geometry.js'
 import { WorkflowCommandWorker } from './workflow-command-worker.js'
+import type { WorkflowEditAnalysis } from './workflow-command.js'
 import { WorkflowViewWorker } from './workflow-view-worker.js'
 import type { WorkflowProblems } from './workflow-problem-scan.js'
 import { parsePersistenceJson, persistenceJson, persistenceValuePrepared, persistedWorkflowDigest, persistedWorkflowDocument, withPersistenceSources } from './workflow-persistence-value.js'
@@ -7504,39 +7505,59 @@ export class AppState {
   private readonly workflowCommandWorker = new WorkflowCommandWorker()
 
   /** Capture command authority now; evaluate and publish only against that same schema and view context. */
-  async prepareEditInBackground(tab: Tab, invocation: CommandInvocation): Promise<PreparedDocumentDispatch> {
+  async prepareEditInBackground(tab: Tab, invocation: CommandInvocation): Promise<PreparedDocumentDispatch & {
+    readonly analysis?: { readonly parts: WorkflowEditAnalysis['parts']; readonly numberFixes: readonly StoredNumberFix[] }
+  }> {
     if (isReadOnlyTab(tab)) return this.refuseFrozenEdit(tab)
     const store = tab.store
-    const registry = this.registryForTab(tab) ?? this.keptRegistryForTab(tab)
+    const activeRegistry = this.registryForTab(tab)
+    const registry = activeRegistry ?? this.keptRegistryForTab(tab)
     const extensionRevision = this.extensionRevision.get()
     const locale = activeLocale.get().tag
     const seedControllerEnabled = this.settings.get<boolean>('features.seedController.enabled')
+    const numberPolicy = this.settings.get<string>('automaticFixes.numberOutsideLimits')
     const backend = this.backendForTab(tab)
+    const lookupGeneration = backend.lookupGeneration.get()
+    const fileGeneration = backend.fileFacts.generation.get()
+    const kept = new Map(this.keptNumberFixes.get(store))
     const stack = tab.graphStack.get()
     const path = tab.instancePath.get()
     const current = (): boolean => !this.disposed && this.tabs.get().includes(tab) && tab.store === store &&
+      this.registryForTab(tab) === activeRegistry &&
       (this.registryForTab(tab) ?? this.keptRegistryForTab(tab)) === registry && this.extensionRevision.get() === extensionRevision &&
       activeLocale.get().tag === locale && this.settings.get<boolean>('features.seedController.enabled') === seedControllerEnabled &&
+      this.settings.get<string>('automaticFixes.numberOutsideLimits') === numberPolicy &&
+      backend.lookupGeneration.get() === lookupGeneration && backend.fileFacts.generation.get() === fileGeneration &&
+      (this.keptNumberFixes.get(store)?.size ?? 0) === kept.size && [...kept].every(([key, cause]) => this.keptNumberFixes.get(store)?.get(key) === cause) &&
       this.backendForTab(tab) === backend && tab.graphStack.get() === stack && tab.instancePath.get() === path
     const stale = (): Extract<CommandOutcome, { ok: false }> => ({ ok: false,
       diagnostics: [diag('error', 'command', 'command.candidate.stale', 'Prepared command is stale or already consumed')] })
     const measures = canvasMeasures(() => this.widgetRegistryForTab(tab), () => backend.protocol !== 'dinkster')
+    let analysis: WorkflowEditAnalysis | undefined
+    let lookupAnswers: ElaborateOptions['lookupAnswers']
+    let fileFacts: ElaborateOptions['fileFacts']
     const prepared = await store.prepareDispatchAsync?.(invocation, (document, command) => this.workflowCommandWorker.evaluate(() => {
       if (!current()) throw new Error('Command context changed')
-      const resolve = this.resolverWithVirtualNodes(registry?.resolve ?? (() => undefined))
-      const types = new Set([...this.virtualNodeKinds.keys(), ...(registry?.schemas.keys() ?? []),
+      lookupAnswers = lookupAnswersOf({ entry: backend.lookups.snapshot() })
+      fileFacts = backend.fileFacts.snapshot()
+      const resolve: SchemaResolver = registry?.resolve ?? (() => undefined)
+      const types = new Set([...(registry?.schemas.keys() ?? []),
         ...Object.values(document.graphs).flatMap((graph) => Object.values(graph.nodes)
           .map((node) => node.type).filter((type) => subgraphDefIdOf(type) === undefined))])
       const schemas = new Map([...types].flatMap((type) => {
         const schema = resolve(type)
         return schema === undefined ? [] : [[type, schema] as const]
       }))
-      return { document, schemas, invocation: command,
+      return { document, schemas, virtualSchemas: new Map([...this.virtualNodeKinds].map(([type, kind]) => [type, kind.schema])), invocation: command,
         typeDisplayNames: resolve.typeDisplayNames, typeAcceptance: resolve.typeAcceptance?.(),
-        locale, seedControllerEnabled, graphId: stack.at(-1) ?? document.root, path }
+        locale, seedControllerEnabled, graphId: stack.at(-1) ?? document.root, path,
+        analyzeEdit: true, actionSchemasAvailable: activeRegistry !== undefined,
+        checkNumbers: activeRegistry !== undefined && numberPolicy === 'apply' }
     }, (query) => {
       if (!current()) return undefined
       switch (query.method) {
+        case 'lookup': return lookupAnswers?.(...query.args as Parameters<NonNullable<ElaborateOptions['lookupAnswers']>>)
+        case 'file': return fileFacts?.(...query.args as Parameters<NonNullable<ElaborateOptions['fileFacts']>>)
         case 'measure': return measures.measure(...query.args as Parameters<typeof measures.measure>)
         case 'widgetMeasure': return measures.widgetMeasure(...query.args as Parameters<typeof measures.widgetMeasure>)
         case 'representations': return measures.widgetMeasure.representations?.(...query.args as Parameters<NonNullable<typeof measures.widgetMeasure.representations>>)
@@ -7547,10 +7568,18 @@ export class AppState {
         }
         default: return undefined
       }
-    }))
+    }).then((result) => { analysis = result.analysis; return result }))
     if (!current()) return stale()
     if (prepared === undefined) return store.prepareDispatch?.(invocation) ?? stale()
-    return prepared.ok ? Object.freeze({ ...prepared, commit: () => current() ? prepared.commit() : stale() }) : prepared
+    if (!prepared.ok) return prepared
+    const existing = this.filterKeptNumberFixes(tab, analysis?.beforeNumberFixes ?? [], prepared.currentDocument, false, false)
+    const numberFixes = this.filterKeptNumberFixes(tab, analysis?.afterNumberFixes ?? [], prepared.document, false, false)
+      .filter((fix): fix is StoredNumberFix => fix.kind === 'number' && !existing.some((before) =>
+        before.kind === 'number' && before.stamp === fix.stamp && before.before === fix.before && before.after === fix.after &&
+        problemFixKey(before) === problemFixKey(fix)))
+    return Object.freeze({ ...prepared,
+      analysis: { parts: analysis?.parts ?? [], numberFixes },
+      commit: () => current() ? prepared.commit() : stale() })
   }
 
   /** A direct edit, its declared steps and numeric corrections share one undo step. */
