@@ -35,11 +35,11 @@ nativeTest('entered Repeat leaving choices edit only that occurrence and undo in
   const point = async (port: string) => page.evaluate((port) => {
     const renderer = window.__dinksterTest!.renderer!
     const node = renderer.getScene().boundaryNodes.find((node) => node.side === 'outputs')!
-    const row = node.layout.rows.find((row) => row.kind === 'widget' && row.repeatPin?.port === port)!
-    if (row.kind !== 'widget') throw new Error('Missing leaving mark')
+    const row = node.layout.rows.find((row) => row.kind === 'widget' && row.repeatPin?.port === port)
+    if (row?.kind !== 'widget') throw new Error('Missing leaving mark')
     const viewport = renderer.getViewport()
     const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
-    return { x: rect.left + viewport.x + (node.x + row.inset + row.width! / 2) * viewport.scale,
+    return { x: rect.left + viewport.x + (node.x + row.inset! + row.width! / 2) * viewport.scale,
       y: rect.top + viewport.y + (node.y + row.y + row.height / 2) * viewport.scale }
   }, port)
   const scalar = await point('scalar')
