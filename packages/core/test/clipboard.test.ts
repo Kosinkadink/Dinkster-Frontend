@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { planClipboardPaste, serializeSelection, type DinksterClipboardEnvelope } from '../src/clipboard.js'
+import { planClipboardPaste, serializeSelection, serializeSurfaceSelections, type DinksterClipboardEnvelope } from '../src/clipboard.js'
 import { coreCommandRegistry } from '../src/commands/core-commands.js'
 import { DocumentStore } from '../src/commands/store.js'
 import { boundaryItems, boundaryOf, loadDocument, mapBoundaryItems, occurrenceDynamicView, occurrenceKey, type WorkflowDocument } from '../src/index.js'
@@ -141,6 +141,8 @@ describe('Dinkster clipboard', () => {
     const source = nestedSubgraphDocument()
     ;(source.graphs.g0!.nodes as any).second = { id: 'second', type: '#outer', values: {} }
     ;(source.view.graphs.g0!.nodes as any).second = { position: { x: 500, y: 0 } }
+    ;(source.graphs.g0!.nodes as any).plain = { id: 'plain', type: 'Plain', values: { seed: 17 } }
+    ;(source.view.graphs.g0!.nodes as any).plain = { position: { x: 800, y: 0 } }
     ;(source.graphs.inner!.nodes.pass as any).values = { count: 4 }
     const owners = ['instance', 'second'].map((id) => ({ instancePath: [id, 'nested'] as never, node: 'pass' as never }))
     ;(source as any).occurrenceListCounts = Object.fromEntries(owners.map((owner, i) => [
@@ -183,6 +185,34 @@ describe('Dinkster clipboard', () => {
       }
       expect(store.undo()).toBe(true)
       expect(store.doc.occurrenceListCounts).toEqual(source.occurrenceListCounts)
+    }
+    const surface = (graphId: string, nodes: string[], instancePath: string[]) => ({
+      graphId, nodes, instancePath, reroutes: [], groups: [], offset: { x: 0, y: 0 },
+      membership: { nodes: {}, reroutes: {}, groups: {}, boundary: {} },
+    })
+    for (const rootNodes of [['plain'], ['second'], ['instance', 'second']]) {
+      const mixed = serializeSurfaceSelections(source, [
+        surface('g0', rootNodes, []),
+        surface('inner', ['pass'], ['instance', 'nested']),
+        surface('inner', ['pass'], ['second', 'nested']),
+      ])!
+      expect(mixed).toBeDefined()
+      const mixedPlan = planClipboardPaste(source, 'g0', JSON.parse(JSON.stringify(mixed)))!
+      const mixedStore = new DocumentStore(source, coreCommandRegistry())
+      expect(mixedStore.dispatch(mixedPlan.invocation).ok).toBe(true)
+      const inserted = mixedPlan.nodeIds.map((id) => mixedStore.doc.graphs.g0!.nodes[id]!)
+      expect(inserted.find((node) => node.type === 'Pass')!.values.count).toBe(3)
+      const shells = inserted.filter((node) => node.type === '#outer')
+      expect(shells.map((node) => occurrenceDynamicView(mixedStore.doc, () => undefined, [node.id, 'nested']).values.get('pass')?.count))
+        .toEqual(rootNodes.filter((id) => id !== 'plain').map((id) => id === 'instance' ? 3 : 0))
+      if (rootNodes.includes('plain')) expect(inserted.find((node) => node.type === 'Plain')!.values.seed).toBe(17)
+      expect(mixedStore.doc.graphs.inner!.nodes.pass!.values.count).toBe(4)
+      const pasted = mixedStore.doc
+      expect(mixedStore.undo()).toBe(true)
+      expect(mixedStore.doc.graphs.g0!.nodes).toEqual(source.graphs.g0!.nodes)
+      expect(mixedStore.doc.occurrenceListCounts).toEqual(source.occurrenceListCounts)
+      expect(mixedStore.redo()).toBe(true)
+      expect(mixedStore.doc).toEqual(pasted)
     }
     const subtree = serializeSelection(source, 'outer', { nodes: ['nested'], reroutes: [] }, '', undefined, ['instance'])!
     const plan = planClipboardPaste(source, 'outer', subtree, undefined, undefined, false, undefined, ['second'])!

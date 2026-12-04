@@ -9221,11 +9221,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const envelope = surfaces.length > 1 ? serializeSurfaceSelections(tab.store.doc, surfaces.map((surface) => {
         const source = surface.nodes[0]?.source ?? surface.reroutes[0]?.source ?? surface.groups[0]?.source
         const surfaceGraphId = source?.graphId ?? scene.graphId
+        const surfaceInstancePath = scene.nodes.find((node) => node.id === source?.frameId)?.frame?.instancePath ?? viewInstancePath(tab)
         const nodes = scene.nodes.filter((node) => node.source?.frameId === source?.frameId)
         const reroutes = scene.reroutes.filter((point) => point.source?.frameId === source?.frameId)
         const groups = scene.groups.filter((group) => group.source?.frameId === source?.frameId)
         return {
           graphId: surfaceGraphId,
+          ...(surfaceInstancePath === undefined ? {} : { instancePath: surfaceInstancePath }),
           nodes: surface.nodes.map((node) => node.source?.nodeId ?? node.id),
           reroutes: surface.reroutes.map((point) => point.source?.id ?? point.id),
           groups: surface.groups.map((group) => group.source?.id ?? group.id),

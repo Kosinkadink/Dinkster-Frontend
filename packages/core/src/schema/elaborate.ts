@@ -856,7 +856,7 @@ export interface FormulaContext {
   /** Names under choice options that are not selected. */
   readonly unknown?: ReadonlySet<string>
   /** The selected file behind a numeric fact, without fetching its metadata. */
-  readonly fileFactDigest?: (name: string) => string | undefined
+  readonly fileFactDigests?: ReadonlyMap<string, string>
   /** Each name's flattened id. */
   readonly paths: ReadonlyMap<string, string>
   /** The scope is a member the node shows but does not store. */
@@ -1655,10 +1655,11 @@ function elaboratePass(
           : Object.hasOwn(node.values, path) ? node.values[path] : defaults.get(path)
       return value
     }
-    const assetOf = (name: string) => {
+    const fileFactDigests = new LazyValues<string>()
+    for (const name of new Set([...names.assets, ...names.inputs])) fileFactDigests.setLazy(name, () => {
       const value = valueOf(name)
-      return isAssetRefValue(value) ? value : undefined
-    }
+      return isAssetRefValue(value) ? value.digest : undefined
+    })
     for (const name of new Set([...names.assets, ...names.inputs])) for (const fact of ['filename', 'kind', 'width', 'height', 'frames', 'fps', 'duration', 'sizes'] as const) facts.setLazy(`${fact}(${name})`, () => {
       const value = valueOf(name)
       const path = where.get(name)
@@ -1767,7 +1768,7 @@ function elaboratePass(
       },
       fixed: fixedValues,
       unknown,
-      fileFactDigest: (name) => assetOf(name)?.digest,
+      fileFactDigests,
       paths: where,
       ...(scope.ghost ? { ghost: true as const } : {}),
     }
