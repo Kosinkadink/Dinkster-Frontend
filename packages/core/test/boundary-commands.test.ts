@@ -251,10 +251,11 @@ describe('boundary item lifecycle commands', () => {
       body: [field('value'), field('other'),
         { kind: 'group', id: 'items', value: field('tag'), keys: { kind: 'numbered', prefix: 'm', start: 0, pad: 0 }, grows: 'button', minMembers: 0 },
         { kind: 'choice', id: 'mode', required: true, shared: [], options: [{ key: 'size', rows: [field('width')] }] },
+        { kind: 'section', id: 'limits', displayName: 'Limits', rows: [field('step')], collapsedByDefault: true },
       ] } as NodeSchema
     const store = new DocumentStore(subDoc([], [portItem('out')]), coreCommandRegistry(), 200, undefined,
       () => ({ kind: 'initial', schemaResolverFor: (current) => documentResolver(current, (type) => type === 'Batch' ? schema : undefined) }))
-    for (const tap of ['items.m0.tag', 'mode.width']) {
+    for (const tap of ['items.m0.tag', 'mode.width', 'step']) {
       const before = store.doc
       for (const command of ['boundary.addItem', 'boundary.setBinding']) {
         const refused = store.dispatch({ command, params: { graphId: 'sub', side: 'outputs', node: 'n1', tap, itemId: 'out' } })

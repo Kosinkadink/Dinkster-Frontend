@@ -368,8 +368,13 @@ function validateOutputTap(doc: WorkflowDocument, params: Json, context: Command
   const node = typeof params.node === 'string' ? def?.nodes[params.node] : undefined
   const resolve = schemaResolverForCommand(doc, context)
   const schema = node && def && resolve && documentNodeResolver(doc, resolve)(def.id, node)
-  const enclosing = schema && constructsAround(schema, params.tap).find((entry) => entry.kind === 'group' || entry.kind === 'choice')
-  return enclosing === undefined ? [] : [err('boundary.tapUnsupported', `A field inside "${enclosing.label}" cannot be shown as a subgraph output. Use a normal output or a field outside the group or choice.`)]
+  if (!schema || !node || !def) return []
+  const enclosing = constructsAround(schema, params.tap).find((entry) => entry.kind === 'group' || entry.kind === 'choice')
+  const elaborated = elaborateInterface(schema, node, buildGraphConnectivity(def)(node.id))
+  const sectionId = elabInputsOf(elaborated).find((input) => input.address.port === params.tap)?.spec.section
+  const section = elaborated.items.find((item) => item.kind === 'section' && item.spec.id === sectionId)
+  const label = enclosing?.label ?? (section?.kind === 'section' ? section.spec.displayName ?? section.spec.id : undefined)
+  return label === undefined ? [] : [err('boundary.tapUnsupported', `A field inside "${label}" cannot be shown as a subgraph output. Use a normal output or a field outside the section, group or choice.`)]
 }
 
 const boundaryAddItem: CommandDefinition = {
