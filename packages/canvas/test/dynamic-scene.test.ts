@@ -618,16 +618,17 @@ describe('dynamic layout on plain nodes', () => {
     const docWith = (selected: string) => docOf({
       g0: {
         nodes: { s: { type: 'Slot', dynamic: { slot: { selected } } }, p: { type: 'Src' } },
-        links: [[['p', 'out'], ['s', 'slot']]],
+        links: [[['p', 'out'], ['s', 'slot']], [['p', 'out'], ['s', 'slot.strength']]],
       },
     })
     const stale = sceneOf(docWith('latent'))
     expect(stale.diagnostics).toEqual([])
-    expect(stale.links).toHaveLength(1)
-    expect(stale.links[0]?.drivesValue).toBe(false)
+    expect(stale.links).toHaveLength(2)
+    expect(stale.links.every(link => link.dimmed === true && link.drivesValue === false)).toBe(true)
     const fixed = sceneOf(docWith('image'))
     expect(fixed.diagnostics).toEqual([])
-    expect(fixed.links[0]?.drivesValue).not.toBe(false)
+    expect(fixed.links).toHaveLength(2)
+    expect(fixed.links.every(link => link.drivesValue !== false)).toBe(true)
   })
 })
 
