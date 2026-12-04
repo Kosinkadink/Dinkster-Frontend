@@ -402,7 +402,7 @@ function ToastMessage(props: { notification: ProductToastNotification; onDismiss
 
 export interface ProductConfirmationProps {
   title?: string
-  consequence: string
+  consequence: JSX.Element
   actionLabel: string
   actionIcon?: LucideIcon | undefined
   intent: ProductRole

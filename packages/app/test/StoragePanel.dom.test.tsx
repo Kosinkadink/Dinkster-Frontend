@@ -13,7 +13,7 @@ const disposers: (() => void)[] = []
 afterEach(() => { for (const dispose of disposers.splice(0)) dispose(); document.body.replaceChildren(); vi.restoreAllMocks() })
 
 it('guards permanent folder cleanup by use, access and typed name, and keeps partial failures listed', async () => {
-  let folders = ['user-folder', 'private', 'shared', 'read-only', 'output'].map((id) => ({
+  let folders = ['user-folder', 'archive', 'private', 'shared', 'read-only', 'output'].map((id) => ({
     id, path: `/storage/${id}/input`, name: id === 'output' ? id : 'input', writable: id !== 'read-only', createdByProject: id === 'private' ? 'project-uuid' : null,
     usedBy: id === 'shared' ? [{ id: 'harbour', name: 'Harbour at dawn' }] : [], files: 14, bytes: 96, available: true,
   }))
@@ -25,8 +25,12 @@ it('guards permanent folder cleanup by use, access and typed name, and keeps par
       const mounts = folders.map((folder) => ({ id: folder.id, path: folder.path, mode: folder.writable ? 'readwrite' : 'read', state: 'ready' }))
       if (path === '/api/mounts') return Response.json({ mounts: [], mountChangesAllowed: true })
       if (path === '/api/mounts/locations') return Response.json({ mounts })
-      if (path === '/api/models/settings') return Response.json({ settings: { version: 1, locations: [], downloadLocation: null },
-        locations: [], changesAllowed: true, project: 'default', revision: 'models', restartRequired: false, pendingRemovals: [] })
+      if (path === '/api/models/settings') {
+        const location = { id: 'archive', path: '/storage/user-folder/input', mode: 'readwrite', visibility: 'opt-in' }
+        return Response.json({ settings: { version: 1, locations: [location], downloadLocation: null },
+          locations: [{ ...location, enabled: false, active: true, mounts: [] }],
+          changesAllowed: true, project: 'default', revision: 'models', restartRequired: false, pendingRemovals: [] })
+      }
       if (path.endsWith('/removal')) {
         const id = path.split('/').at(-2)
         const folder = folders.find((row) => row.id === id)
@@ -58,12 +62,20 @@ it('guards permanent folder cleanup by use, access and typed name, and keeps par
   menu('user-folder'); item().click()
   await vi.waitFor(() => expect(document.querySelector('dialog')?.textContent).toContain('Dinkster did not make this folder.'))
   const input = document.querySelector<HTMLInputElement>('dialog input')!
-  expect(document.querySelector('dialog')?.textContent).toContain('Delete folder "user-folder"?')
+  expect(document.querySelector('dialog')?.textContent).toContain('Delete folder "archive"?')
+  expect(document.querySelector('dialog')?.textContent).toContain('/storage/user-folder/input')
   expect(button('Delete folder and files').disabled).toBe(true)
   input.value = 'input'; input.dispatchEvent(new Event('input', { bubbles: true }))
   expect(button('Delete folder and files').disabled).toBe(true)
   input.value = 'user-folder'; input.dispatchEvent(new Event('input', { bubbles: true }))
+  expect(button('Delete folder and files').disabled).toBe(true)
+  input.value = 'archive'; input.dispatchEvent(new Event('input', { bubbles: true }))
   expect(button('Delete folder and files').disabled).toBe(false)
+  button('Cancel').click()
+  menu('archive'); item().click()
+  await vi.waitFor(() => expect(document.querySelector('dialog input')).not.toBeNull())
+  expect(document.querySelector('dialog')?.textContent).toContain('Delete folder "archive"?')
+  expect(document.querySelector('dialog')?.textContent).toContain('/storage/archive/input')
   button('Cancel').click()
   menu('user-folder'); item().click()
   await vi.waitFor(() => expect(document.querySelector('dialog input')).not.toBeNull())
@@ -72,6 +84,7 @@ it('guards permanent folder cleanup by use, access and typed name, and keeps par
   menu('private'); item().click()
   await vi.waitFor(() => expect(button('Delete folder and files').disabled).toBe(false))
   expect(document.querySelector('dialog')?.textContent).toContain('Delete folder "private"?')
+  expect(document.querySelector('dialog')?.textContent).toContain('/storage/private/input')
   expect(document.querySelector('dialog input')).toBeNull()
   button('Delete folder and files').click()
   await vi.waitFor(() => expect(document.body.textContent).toContain('3 files could not be removed. "private" stays listed'))
