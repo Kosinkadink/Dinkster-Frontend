@@ -363,6 +363,62 @@ const nodeIds = (s: SharedDocumentSession): string[] => Object.keys(s.doc.graphs
 // ---------------------------------------------------------------------------
 
 describe('shared DocumentSession', () => {
+  it('undoes an extracted subgraph after opening it while still refusing foreign layout edits', async () => {
+    const original = baseDoc()
+    const { session, conn, conflicts, errors } = await makeShared('actorA', original)
+    expect(session.dispatch({
+      command: 'subgraph.extract',
+      params: {
+        graphId: 'g0', instancePath: [], selection: { nodeIds: ['n1'] },
+        selectionFingerprint: lifecycleSelectionFingerprint(session.doc, 'g0', { nodeIds: ['n1'] })!,
+        specializedSlotRoots: [], widgetTapSources: [], placementCenter: { x: 0, y: 0 },
+        resolvedGeometry: [{ id: 'n1', kind: 'node', x: 0, y: 0, width: 140, height: 80 }],
+        name: 'Extracted',
+      },
+    }).ok).toBe(true)
+    await session.settle()
+    const extracted = session.doc
+    const frame = Object.values(extracted.graphs.g0!.nodes).find((node) => node.type.startsWith('#'))!
+    expect(session.dispatch({ command: 'view.setSubgraphFrame', params: { graphId: 'g0', nodeId: frame.id, open: true } }).ok).toBe(true)
+    await session.settle()
+    expect(session.undo()).toBe(true)
+    await session.settle()
+    expect(session.doc.graphs.g0!.nodes).toEqual(original.graphs.g0!.nodes)
+    expect(session.doc.view.graphs.g0?.nodes[frame.id]).toBeUndefined()
+    expect(session.redo()).toBe(true)
+    await session.settle()
+    expect(session.doc.graphs).toEqual(extracted.graphs)
+    expect(conflicts).toEqual([])
+    const envelope = JSON.parse(JSON.stringify(
+      serializeSelection(session.doc, 'g0', { nodes: [frame.id], reroutes: [] }),
+    )) as DinksterClipboardEnvelope
+    const pasted = planClipboardPaste(session.doc, 'g0', envelope, { x: 500, y: 300 }, session.allocationActor, true)!
+    expect(session.dispatch(pasted.invocation).ok).toBe(true)
+    await session.settle()
+    const pastedGraphs = session.doc.graphs
+    const pastedId = pasted.nodeIds[0]!
+    expect(session.dispatch({ command: 'view.setSubgraphFrame', params: { graphId: 'g0', nodeId: pastedId, open: true } }).ok).toBe(true)
+    await session.settle()
+    expect(session.undo()).toBe(true)
+    await session.settle()
+    expect(session.doc.graphs.g0!.nodes).toEqual(extracted.graphs.g0!.nodes)
+    expect(session.doc.view.graphs.g0?.nodes[pastedId]).toBeUndefined()
+    expect(session.redo()).toBe(true)
+    await session.settle()
+    expect(session.doc.graphs).toEqual(pastedGraphs)
+    expect(session.undo()).toBe(true)
+    await session.settle()
+    expect(conflicts).toEqual([])
+    expect(session.dispatch({ command: 'view.setSubgraphFrame', params: { graphId: 'g0', nodeId: frame.id, open: true } }).ok).toBe(true)
+    await session.settle()
+    conn.appendForeign('peer', [{ op: 'replace', path: ['view', 'graphs', 'g0', 'nodes', frame.id, 'position'], value: { x: 120, y: 85 } }])
+    expect(session.undo()).toBe(false)
+    expect(session.doc.view.graphs.g0!.nodes[frame.id]!.position).toEqual({ x: 120, y: 85 })
+    expect(conflicts).toHaveLength(1)
+    expect(errors).toEqual([])
+    session.close()
+  })
+
   it('keeps frame navigation outside edit history while sharing and undoing its size', async () => {
     const document = doc({
       g0: graph({ id: 'g0', nodes: { frame: { ...node('frame'), type: '#body' } } }),

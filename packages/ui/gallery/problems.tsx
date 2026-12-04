@@ -2,7 +2,7 @@ import { For, Show, createSignal } from 'solid-js'
 import { ProductProblems, type ProductProblemBlock, ProductScrollbar } from '../src/index.js'
 import Check from 'lucide-solid/icons/check'
 
-function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 'mixed' | 'empty' }) {
+function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 'mixed' | 'empty' | 'checking' }) {
   const [scope, setScope] = createSignal<'workflow' | 'selection'>('workflow')
   const [fixed, setFixed] = createSignal<ReadonlySet<string>>(new Set())
   const [lastAction, setLastAction] = createSignal('')
@@ -27,7 +27,10 @@ function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 
       ],
     },
   ]
-  const blocks = () => props.state === 'empty' ? [] : examples()
+  const blocks = () => props.state === 'checking' ? [{ key: 'project', title: 'Project', lines: [{
+    key: 'project-check', kind: 'warning' as const, working: true,
+    message: 'Checking which node packs this project needs', actions: [],
+  }] }] : props.state === 'empty' ? [] : examples()
     .filter((block) => scope() === 'workflow' || block.key === 'sampler')
     .map((block) => ({ ...block, lines: block.lines.filter((line) => !fixed().has(line.key)) }))
     .filter((block) => block.lines.length > 0)
@@ -46,14 +49,15 @@ function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 
       onAction={(_block, line) => setFixed((current) => new Set([...current, line.key]))} />
     <figcaption class="dinkster-metadata">{props.width === 'compact' ? '300' : '520'} px. {props.state === 'fixable'
       ? 'All problems have a fix. Selection shows only Sampler.'
-      : props.state === 'mixed' ? 'An error without a fix comes first; Fix all is absent.' : 'No problems in either scope.'}
+      : props.state === 'mixed' ? 'An error without a fix comes first; Fix all is absent.'
+        : props.state === 'checking' ? 'A working line keeps its place without offering another action.' : 'No problems in either scope.'}
       <Show when={lastAction()}>{(action) => <span role="status">{action()}</span>}</Show>
     </figcaption>
   </figure><ProductScrollbar /></>
 }
 
 export function ProblemsGallery() {
-  return <For each={['compact', 'wide'] as const}>{(width) => <For each={['fixable', 'mixed', 'empty'] as const}>
+  return <For each={['compact', 'wide'] as const}>{(width) => <For each={['fixable', 'mixed', 'empty', 'checking'] as const}>
     {(state) => <ProblemsExample width={width} state={state} />}
   </For>}</For>
 }

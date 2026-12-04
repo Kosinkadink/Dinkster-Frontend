@@ -44,6 +44,25 @@ export interface NodeProblemLine {
 /** Problem lines per node, strongest first; the host orders rows top to bottom. */
 export type NodeProblemMap = Readonly<Record<string, readonly NodeProblemLine[]>>
 
+/** An outer wire and its bound inner input can report the same mismatch. */
+function hasOuterInputProblem(diagnostic: Diagnostic, diagnostics: readonly Diagnostic[], document: WorkflowDocument): boolean {
+  const occurrence = diagnostic.anchor?.occurrence
+  const port = diagnostic.anchor?.port?.port
+  if (diagnostic.code !== 'solve.linkMismatch' || occurrence === undefined || port === undefined ||
+    occurrence.instancePath.length === 0 || diagnostic.anchor?.link !== undefined ||
+    diagnostic.data?.['sourceNode'] !== occurrence.node || diagnostic.data?.['sourcePort'] !== port) return false
+  const ownerNode = occurrence.instancePath.at(-1)!
+  const ownerPath = occurrence.instancePath.slice(0, -1)
+  const owner = resolveNodeOccurrence(document, { instancePath: ownerPath, node: ownerNode })
+  const child = owner === undefined ? undefined : subgraphDefIdOf(document.graphs[owner.graphId]?.nodes[ownerNode]?.type ?? '')
+  return boundaryItems(child === undefined ? undefined : document.graphs[child]?.boundary, 'inputs').some((input) =>
+    [input.binds, ...(input.alsoBinds ?? [])].some((binding) => binding?.kind === 'port' &&
+      binding.node === occurrence.node && binding.port === port) &&
+    diagnostics.some((outer) => outer.code === diagnostic.code && outer.anchor?.port?.node === ownerNode &&
+      outer.anchor.port.port === input.id && outer.anchor.occurrence?.instancePath.length === ownerPath.length &&
+      outer.anchor.occurrence.instancePath.every((id, index) => id === ownerPath[index])))
+}
+
 export interface ProblemProjection {
   readonly nodes: NodeProblemMap
   readonly rows: RowProblemMap
@@ -338,7 +357,8 @@ export function deriveProblemProjection(args: {
         nodeIds.set(node.id, source.nodeId)
       }
     }
-    if (args.document !== undefined && args.instancePath !== undefined) {
+    if (args.document !== undefined && args.instancePath !== undefined &&
+      !hasOuterInputProblem(diagnostic, args.diagnostics, args.document)) {
       for (const group of groups) {
         if (!group.lines.some((line) => line.diagnostic === diagnostic)) continue
         const path = group.instancePath
@@ -799,6 +819,7 @@ export function groupNodeProblems(diagnostics: readonly Diagnostic[], document: 
   visit(document.root, [], new Set())
   for (const diagnostic of uniqueProblemDiagnostics(withoutSupersededTypeProblems(diagnostics), document)) {
     if (diagnostic.anchor?.occurrence !== undefined && resolveNodeOccurrence(document, diagnostic.anchor.occurrence) === undefined) continue
+    if (mergeShared && hasOuterInputProblem(diagnostic, diagnostics, document)) continue
     const targets = diagnosticNodeTargets(diagnostic, document)
     const places = targets.length === 0 ? [{ nodeId: undefined,
       graphId: diagnostic.refs?.find((ref) => ref.graphId !== undefined)?.graphId ?? document.root,

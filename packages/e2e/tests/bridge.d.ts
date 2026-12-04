@@ -34,6 +34,7 @@ interface DinksterBridgeSceneNode {
       inputId?: string
       viewId?: string
       representationId?: string
+      repeatPin?: { side: 'in' | 'out'; port: string }
       /** Field rows: the input port (and members) the row edits. */
       address?: { port: string; members?: readonly string[] }
       /** Field rows shown on the subgraph node without a wire. */
@@ -162,6 +163,7 @@ interface DinksterBridgeTab {
       graphs: Record<
         string,
         {
+          keepUnusedPins?: boolean
           nodes: Record<
             string,
             {
@@ -170,6 +172,7 @@ interface DinksterBridgeTab {
               title?: string
               virtual?: true
               values: Record<string, unknown>
+              region?: import('@dinkster/core').RegionContract
               controllers?: Record<string, string>
               dynamic?: Record<string, {
                 selected?: string
@@ -666,9 +669,11 @@ interface DinksterTestBridge {
         from:
           | { kind: 'port'; node: string; port: string }
           | { kind: 'reroute'; reroute: string }
+          | { kind: 'boundary'; side: 'inputs' | 'outputs'; item: string }
         to:
           | { kind: 'port'; node: string; port: string }
           | { kind: 'reroute'; reroute: string }
+          | { kind: 'boundary'; side: 'inputs' | 'outputs'; item: string }
         x1: number
         y1: number
         x2: number

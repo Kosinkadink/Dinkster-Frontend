@@ -32,6 +32,7 @@ import {
 } from './contract.js'
 import { applyOwnedOps, getAtPath, invertOps, type PatchOp } from './patch.js'
 import { nodesChangedBy, pruneOccurrenceListCounts, storeKnownListCounts, storeStartState } from './start-state.js'
+import { pruneUnusedBoundaryPins } from './unused-boundary-pins.js'
 import { groupMembershipAfter, type GroupGeometryResolver } from '../group-membership.js'
 
 export type BoundaryPositionResolver = (
@@ -539,6 +540,7 @@ export class DocumentStore implements DocumentStoreContract {
     try {
       const context = this.executionContext()
       commandDiags = executeCommand(def, this.doc, ownedInvocation.params, tx, context)
+      if (!def.replaysHistory && !hasErrors(commandDiags)) pruneUnusedBoundaryPins(this.doc, tx)
       if (context.kind === 'initial' && !hasErrors(commandDiags) && !def.replaysHistory) pruneOccurrenceListCounts(tx)
       // The last part of every command: a required choice that now exists
       // with nothing stored gets its start key, and a group that grows by hand
@@ -918,22 +920,25 @@ export function replayHistoryOps(
     const after = semanticFinal.graphs[graphId]?.nodes[nodeId]
     return after !== undefined && after.type === before?.type && subgraphDefIdOf(after.type) !== undefined
   }
-  const preserveViewNodes = (graphId: string): Preserve =>
-    preserveRecord(preserveNodeFrameOpen, (nodeId) => !frameSurvives(graphId, nodeId))
-  const preserveViewGraph = (graphId: string): Preserve => (current, next) => {
+  const preserveFrame = (graphId: string, nodeId: string, comparing = false): boolean => comparing
+    ? subgraphDefIdOf(doc.graphs[graphId]?.nodes[nodeId]?.type ?? '') !== undefined
+    : frameSurvives(graphId, nodeId)
+  const preserveViewNodes = (graphId: string, comparing = false): Preserve =>
+    preserveRecord(preserveNodeFrameOpen, (nodeId) => !preserveFrame(graphId, nodeId, comparing))
+  const preserveViewGraph = (graphId: string, comparing = false): Preserve => (current, next) => {
     const clamped = preserveGraphViewCursor(current, next)
     if (!isJsonObject(current)) return clamped
-    const nodes = preserveViewNodes(graphId)(current['nodes'], isJsonObject(clamped) ? clamped['nodes'] : undefined)
+    const nodes = preserveViewNodes(graphId, comparing)(current['nodes'], isJsonObject(clamped) ? clamped['nodes'] : undefined)
     if (nodes === undefined || nodes === (isJsonObject(clamped) ? clamped['nodes'] : undefined)) return clamped
     return { ...(isJsonObject(clamped) ? clamped : {}), nodes }
   }
-  const preserveViewGraphs: Preserve = (current, next) => {
+  const preserveViewGraphs = (comparing = false): Preserve => (current, next) => {
     if (!isJsonObject(current)) return next
     const base: Record<string, Json> = isJsonObject(next) ? { ...next } : {}
     let changed = false
     for (const [graphId, graphView] of Object.entries(current)) {
       if (!survivingGraphs.has(graphId)) continue
-      const kept = preserveViewGraph(graphId)(graphView, base[graphId])
+      const kept = preserveViewGraph(graphId, comparing)(graphView, base[graphId])
       if (kept !== undefined && kept !== base[graphId]) { base[graphId] = kept; changed = true }
     }
     return changed ? base : next
@@ -970,7 +975,6 @@ export function replayHistoryOps(
     // No preservation for a view graph whose semantic graph is absent
     // from this batch's final membership - the recorded op stands.
     if (viewPos !== 'graphsMap' && !survivingGraphs.has(op.path[2] as string)) viewPos = 'outside'
-    if (viewPos === 'nodeView' && !frameSurvives(op.path[2] as string, op.path[4] as string)) viewPos = 'outside'
     let occurrencePos =
       isNumericCursorOp || dynPos !== 'outside' || viewPos !== 'outside'
         ? 'outside'
@@ -1013,15 +1017,27 @@ export function replayHistoryOps(
               : viewPos === 'nodesMap'
                 ? preserveViewNodes(op.path[2] as string)
                 : viewPos === 'nodeView'
-                  ? preserveNodeFrameOpen
-                  : preserveViewGraphs
+                  ? frameSurvives(op.path[2] as string, op.path[4] as string)
+                    ? preserveNodeFrameOpen : (_current: Json | undefined, next: Json | undefined) => next
+                  : preserveViewGraphs()
       const current = getAtPath(cur, op.path)
       if (options?.requireRecordedValues) {
         // Normalize allocation cursors and history-free frame navigation
         // before comparing. Other differences still refuse the replay so
         // undo cannot overwrite another actor's edits.
         const recorded = op.op === 'add' ? undefined : (op.oldValue as Json | undefined)
-        const allowed = preserveSeqCursors(current, recorded)
+        // A removed frame's navigation is harmless for comparison, but its
+        // view must still leave with the node when the inverse is applied.
+        const compareRecorded = viewPos === 'nodesMap'
+          ? preserveViewNodes(op.path[2] as string, true)
+          : viewPos === 'graphView'
+            ? preserveViewGraph(op.path[2] as string, true)
+            : viewPos === 'graphsMap'
+              ? preserveViewGraphs(true)
+              : viewPos === 'nodeView' && preserveFrame(op.path[2] as string, op.path[4] as string, true)
+                ? preserveNodeFrameOpen
+                : preserveSeqCursors
+        const allowed = compareRecorded(current, recorded)
         const holds =
           current === undefined
             ? allowed === undefined

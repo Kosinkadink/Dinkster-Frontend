@@ -674,6 +674,54 @@ describe('unlabelled boundary input names', () => {
 })
 
 describe('type choice boundary bindings', () => {
+  it('narrows outside producers by the same body requirements as ordinary wires without changing the definition', () => {
+    const concrete = (name: string) => ({ kind: 'concrete' as const, name })
+    const variable = { kind: 'variable' as const, templateId: 'T' }
+    const base = innerSchemas.MatchedSlotNode!
+    for (const choice of [false, true]) {
+      const target: NodeSchema = { ...base, type: 'Target', body: choice ? [
+        { kind: 'typeChoice', id: 'in', typeVariable: 'T', default: 'video', required: false, rows: [], variants: [
+          { key: 'video', type: concrete('VIDEO'), rows: [] },
+          { key: 'images', type: concrete('IMAGE'), rows: [] },
+        ] },
+      ] : [
+        { kind: 'input', id: 'in', type: variable, optional: false },
+        { kind: 'output', id: 'out', type: { kind: 'list', element: variable } },
+      ] }
+      const sink: NodeSchema = { ...base, type: 'Sink', body: [
+        { kind: 'input', id: 'in', type: { kind: 'list', element: concrete('IMAGE') }, optional: false },
+      ] }
+      const targetNode = (id: string) => ({ id, type: target.type, values: {},
+        ...(choice ? { dynamic: { in: { selected: 'images' } } } : {}) })
+      const demand = (id: string) => ({ id, from: { node: 'target', port: 'out' }, to: { node: 'sink', port: 'in' } })
+      const definition = asDef({ id: 'body', name: 'Body', nodes: { target: targetNode('target'), sink: { id: 'sink', type: sink.type, values: {} } },
+        links: choice ? {} : { demand: demand('demand') }, nets: {}, reroutes: {}, nextOrdinal: 1,
+        boundary: { body: [{ kind: 'input', id: 'feed', binds: { kind: 'port', node: 'target', port: 'in' } }] },
+      })
+      const before = structuredClone(definition)
+      for (const sourceType of [{ kind: 'variable' as const, templateId: 'S' }, { kind: 'wildcard' as const }, concrete('IMAGE')]) {
+        const source: NodeSchema = { ...base, type: 'Source', body: [{ kind: 'output', id: 'out', type: sourceType }] }
+        const derived = deriveBoundarySchema(definition, type => [target, sink].find(schema => schema.type === type))
+        const resolve: SchemaResolver = type => type === '#body' ? derived.schema : [target, sink, source].find(schema => schema.type === type)
+        const graph = asDef({ id: 'root', name: 'Root', nodes: {
+          wrappedSource: { id: 'wrappedSource', type: source.type, values: {} },
+          ordinarySource: { id: 'ordinarySource', type: source.type, values: {} },
+          sub: { id: 'sub', type: '#body', values: {} }, target: targetNode('target'), sink: { id: 'sink', type: sink.type, values: {} },
+        }, links: {
+          wrapped: { id: 'wrapped', from: { node: 'wrappedSource', port: 'out' }, to: { node: 'sub', port: 'feed' } },
+          ordinary: { id: 'ordinary', from: { node: 'ordinarySource', port: 'out' }, to: { node: 'target', port: 'in' } },
+          ...(!choice ? { demand: demand('demand') } : {}),
+        }, nets: {}, reroutes: {}, nextOrdinal: 1 })
+        const solved = solveGraphTypes(graph, resolve)
+        const expected = sourceType.kind === 'wildcard' ? sourceType : concrete('IMAGE')
+        expect(solved.diagnostics).toEqual([])
+        expect(solved.portTypeOf(asNodeId('ordinarySource'), 'output', 'out')).toEqual(expected)
+        expect(solved.portTypeOf(asNodeId('wrappedSource'), 'output', 'out')).toEqual(expected)
+      }
+      expect(definition).toEqual(before)
+    }
+  })
+
   it('keeps port-bound matched inputs and results independent for each use', () => {
     const matched = innerSchemas.MatchedSlotNode!
     const choice = matched.body[0]!
@@ -772,7 +820,7 @@ describe('type choice boundary bindings', () => {
   it('binds a selected variant dependent when its slot is connected inside the definition', () => {
     const result = deriveBoundarySchema(specializedDef(), resolve)
     expect(result.diagnostics).toEqual([])
-    expect(inputsOf(result.schema!)[0]).toMatchObject({ id: 'a', type: { kind: 'variable', templateId: 'a:V' }, optional: false })
+    expect(inputsOf(result.schema!)[0]).toMatchObject({ id: 'a', type: { kind: 'concrete', name: 'LATENT' }, optional: false })
   })
 
 })
@@ -1258,7 +1306,7 @@ describe('Boundary sample acceptance compilation', () => {
     () => ({ kind: 'initial', schemaResolverFor: (current) => documentResolver(current, resolveBoundarySample) }))
   it('keeps a broken middle binding inert without blocking or changing unrelated rows', () => {
     const doc = boundarySample(2)
-    const store = storeFor(doc)
+    const store = storeFor({ ...doc, graphs: { ...doc.graphs, detail: { ...doc.graphs.detail!, keepUnusedPins: true } } })
     const before = store.doc.graphs.detail!.boundary!.body
     const changed = store.dispatch({ command: 'boundary.unbind', params: {
       graphId: 'detail', side: 'inputs', itemId: 'strength', node: 'sample', port: 'strength',

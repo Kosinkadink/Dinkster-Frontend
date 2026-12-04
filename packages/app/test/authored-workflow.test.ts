@@ -6,6 +6,7 @@ import { buildDinksterRegistry } from '@dinkster/client'
 import { historicalRegistry } from './historical-schemas.js'
 import { AppState } from '../src/app-state.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
+import { problemFixIsImmediate, problemFixLabel, problemFixMessage } from '../src/problem-fixes.js'
 import seedBasic from '../../core/fixtures/workflows/seed-basic.json'
 import seedSubgraph from '../../core/fixtures/workflows/seed-subgraph.json'
 
@@ -27,7 +28,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-const nativePayload: DinksterNodesPayload = {
+const nativePayload = {
   schemaVersion: 1,
   epoch: 1,
   dinkster: { version: 'authored-workflow-test', schemaWire: 2 },
@@ -49,7 +50,7 @@ const nativePayload: DinksterNodesPayload = {
       body: [{ kind: 'input', id: 'images', type: { kind: 'concrete', types: ['IMAGE'] }, required: true }],
     },
   },
-}
+} satisfies DinksterNodesPayload
 
 const loadNativeSchemas = (): void => {
   const backend = app.backends.get()[0]!
@@ -78,6 +79,94 @@ const imageWorkflow = {
 }
 
 describe('authored workflows on a native backend', () => {
+  it('collects installed pass-through rules for import without running explicit removals or native migrations', async () => {
+    const backend = app.backends.get()[0]!
+    for (const apply of ['automatic', 'fix'] as const) {
+      const rule = { kind: 'join', from: 'DebugImage', apply,
+        joins: [{ input: 'image', output: 'image' }], sourceBody: [
+          { kind: 'input', id: 'image', required: true, type: { kind: 'concrete', types: ['IMAGE'] } },
+          { kind: 'output', id: 'image', type: { kind: 'concrete', types: ['IMAGE'] } },
+        ] }
+      backend.registry.set(buildDinksterRegistry(backend.id, { ...nativePayload, nodes: {
+        ...nativePayload.nodes, PreviewImage: { ...nativePayload.nodes.PreviewImage!, replacements: [rule] },
+      } }))
+      const diagnostics = await app.openDocument({ nodes: [
+        imageWorkflow.nodes[0],
+        { id: 2, type: 'DebugImage', inputs: [{ name: 'image', link: 1 }], outputs: [{ name: 'image', links: [2] }] },
+        { id: 3, type: 'PreviewImage', inputs: [{ name: 'images', link: 2 }] },
+      ], links: [[1, 1, 0, 2, 0, 'IMAGE'], [2, 2, 0, 3, 0, 'IMAGE']] }, `Debug ${apply}`)
+      expect(diagnostics).toEqual([])
+      const tab = app.activeTab()!
+      if (apply === 'automatic') {
+        expect(app.problems.get()).toContainEqual(expect.objectContaining({ code: 'import.join.removed' }))
+        expect(tab.store.doc.graphs.g0!.nodes.n2).toBeUndefined()
+        const compiled = app.compileTab(tab)
+        expect(compiled?.ok, JSON.stringify(compiled)).toBe(true)
+        if (compiled?.ok) expect(compiled.artifact.prompt.n3!.inputs.images).toEqual(['n1', 0])
+      } else {
+        expect(tab.store.doc.graphs.g0!.nodes.n2).toMatchObject({ type: 'DebugImage', ext: { 'importer.joinRule': rule } })
+        const saved = structuredClone(tab.store.doc)
+        await app.openDocument(JSON.parse(JSON.stringify(saved)), 'Native debug')
+        const reopened = app.activeTab()!
+        expect(reopened.store.doc).toEqual(saved)
+        app.problemFixes.diagnostics(reopened)
+        const offer = app.problemFixes.scan(reopened).find((fix) => fix.offered.kind === 'import-join')!
+        expect(offer).toBeDefined()
+        expect(problemFixLabel(offer)).toBe('Remove and join wires')
+        expect(problemFixMessage(offer)).toBe('This node is not installed. Joining its wires can change the result.')
+        expect(problemFixIsImmediate(offer)).toBe(false)
+        expect(app.scanTabProblemFixes(reopened)).toEqual([])
+        const blocked = app.compileTab(reopened)!
+        expect(blocked.ok).toBe(false)
+        if (blocked.ok) throw new Error('Missing result-changing node must block Run')
+        const missing = blocked.diagnostics.find((diagnostic) => diagnostic.code === 'compile.schema.unknown')!
+        expect(app.problemFixes.forProblem(reopened, missing)).toBe(offer)
+        expect(reopened.store.dispatch({ command: 'node.setValue', params: {
+          graphId: 'g0', nodeId: 'n1', inputId: 'width', value: 72,
+        } }).ok).toBe(true)
+        await app.problemFixes.apply(reopened, [offer])
+        expect(reopened.store.doc.graphs.g0!.nodes.n2).toBeDefined()
+        expect(app.problemFixes.scan(reopened).find((fix) => fix.key === offer.key)?.state).toBe('stale')
+        app.problemFixes.recheck(reopened, offer.key)
+        const sourceLink = Object.values(reopened.store.doc.graphs.g0!.links).find((link) =>
+          'node' in link.to && link.to.node === 'n2')!
+        expect(reopened.store.dispatch({ command: 'link.disconnect', params: {
+          graphId: 'g0', linkId: sourceLink.id,
+        } }).ok).toBe(true)
+        app.problemFixes.recheck(reopened, offer.key)
+        app.replaceProblems(reopened.id, [missing, { severity: 'error', origin: 'runtime', code: 'unrelated', message: 'Keep me' }])
+        await app.problemFixes.apply(reopened, app.problemFixes.scan(reopened))
+        expect(problemFixMessage(app.problemFixes.scan(reopened).find((fix) => fix.key === offer.key)!))
+          .toContain('input has no source or value')
+        expect(reopened.store.dispatch({ command: 'node.setValue', params: {
+          graphId: 'g0', nodeId: 'n1', inputId: 'width', value: 81,
+        } }).ok).toBe(true)
+        expect(app.problemFixes.scan(reopened).find((fix) => fix.key === offer.key)?.state).toBe('stale')
+        expect(app.problems.get().some((problem) => problem.code === missing.code)).toBe(true)
+        expect(reopened.store.dispatch({ command: 'link.connect', params: {
+          graphId: 'g0', from: { ...sourceLink.from }, to: { ...sourceLink.to },
+        } }).ok).toBe(true)
+        expect(app.problemFixes.scan(reopened).find((fix) => fix.key === offer.key)?.state).toBe('offered')
+        expect(app.problems.get().filter((problem) => problem.owner === reopened.id).map((problem) => problem.code))
+          .toEqual([missing.code, 'unrelated'])
+        expect(problemFixMessage(app.problemFixes.scan(reopened).find((fix) => fix.key === offer.key)!))
+          .toBe('This node is not installed. Joining its wires can change the result.')
+        expect(reopened.store.doc.graphs.g0!.nodes.n2).toBeDefined()
+        expect(app.compileTab(reopened)?.ok).toBe(false)
+        const before = reopened.store.doc
+        await app.problemFixes.apply(reopened, app.problemFixes.scan(reopened))
+        expect(reopened.store.doc.graphs.g0!.nodes.n2).toBeUndefined()
+        const compiled = app.compileTab(reopened)!
+        expect(compiled.ok, JSON.stringify(compiled)).toBe(true)
+        if (compiled.ok) expect(compiled.artifact.prompt.n3!.inputs.images).toEqual(['n1', 0])
+        expect(reopened.store.undo()).toBe(true)
+        expect(reopened.store.doc).toEqual(before)
+        expect(reopened.store.redo()).toBe(true)
+        expect(reopened.store.doc.graphs.g0!.nodes.n2).toBeUndefined()
+      }
+    }
+  })
+
   it.each([false, true])('imports installed replacement rules without a release pin or registry metadata: %s', async (staleMetadata) => {
     const backend = app.backends.get()[0]!
     const type = 'dinkster.text.string_length'
