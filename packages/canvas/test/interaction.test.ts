@@ -2120,7 +2120,7 @@ describe('occurrence region index pins', () => {
       type, displayName: type, category: 'test', source: 'v3', isOutputNode: false,
       body: type === 'ClosedList' ? [{ kind: 'section', id: 'box', collapsedByDefault: true,
         rows: [{ kind: 'output', id: 'result', type: list }] }] : [
-        { kind: 'input', id: 'value', type: type === 'List' ? list : int, optional: false },
+        { kind: 'input', id: 'value', type: type === 'List' ? list : type === 'Tap' ? { kind: 'variable', templateId: 'T' } : int, optional: false },
         { kind: 'output', id: 'result', type: type === 'List' ? list : int },
         ...(type === 'Tap' ? [{ kind: 'input' as const, id: 'number', type: int, optional: false,
           widget: { widgetType: 'INT', options: {}, default: 3 } }] : []),
@@ -2156,6 +2156,7 @@ describe('occurrence region index pins', () => {
       const point = (id: string, direction: 'in' | 'out') => {
         const node = scene.nodes.find((n) => n.id === id || n.source?.nodeId === id)!
         const pin = node.layout.pins.find((p) => p.direction === direction &&
+          (id !== 'loop' || p.portId === 'value') &&
           (p.widgetTap === true) === (direction === 'out' && mode === 'tap'))
         if (pin === undefined) {
           const row = node.layout.rows.find((row) => row.kind === 'section' && row.collapsed)!
@@ -2165,7 +2166,7 @@ describe('occurrence region index pins', () => {
       }
       const a = point(fromId, 'out'), b = point(toId, 'in')
       const [start, end] = mode === 'rewire' || mode === 'fanout' ? [point('sink', 'in'), b] : reverse ? [b, a] : [a, b]
-      const extra = { altKey: mode === 'fanout' }
+      const extra = { altKey: mode === 'fanout', shiftKey: reverse && toId === 'loop' }
       harness.fire('pointermove', start.x, start.y)
       harness.fire('pointermove', start.x, start.y)
       harness.fire('pointerdown', start.x, start.y, extra)
@@ -2237,7 +2238,32 @@ describe('occurrence region index pins', () => {
     } }).ok).toBe(true)
     const broadcast = store.doc
     drag('source', 'work')
-    expect(store.doc).toEqual(broadcast)
+    expect(store.doc.graphs.root!.nodes.loop!.region).toEqual({ kind: 'repeat', elementPorts: ['value'] })
+    expect(store.undo()).toBe(true)
+    expect(store.doc.graphs.root!.nodes).toEqual(broadcast.graphs.root!.nodes)
+    expect(store.doc.graphs.root!.links).toEqual(broadcast.graphs.root!.links)
+    drag('plain', 'work')
+    expect(store.doc.graphs.root!.nodes.loop!.region).toEqual({ kind: 'repeat', countPort: '$times' })
+    expect(Object.values(store.doc.graphs.root!.links).map(({ from }) => from)).toEqual([{ node: 'plain', port: 'result' }])
+    expect(store.undo()).toBe(true)
+    expect(store.doc.graphs.root!.nodes).toEqual(broadcast.graphs.root!.nodes)
+    expect(store.doc.graphs.root!.links).toEqual(broadcast.graphs.root!.links)
+    for (const open of [false, true]) {
+      expect(store.dispatch({ command: 'view.setSubgraphFrame', params: { graphId: 'root', nodeId: 'loop', open } }).ok).toBe(true)
+      for (const reverse of [false, true]) {
+        drag('source', 'loop', reverse)
+        expect(store.doc.graphs.root!.nodes.loop!.region, JSON.stringify({ open, reverse })).toEqual({ kind: 'repeat', elementPorts: ['value'] })
+        const linkId = Object.values(store.doc.graphs.root!.links)[0]!.id
+        const unplugged = store.dispatch({ command: 'link.disconnect', params: { graphId: 'root', linkId } })
+        expect(unplugged.ok, JSON.stringify(unplugged.diagnostics)).toBe(true)
+        expect(store.doc.graphs.root!.links).toEqual({})
+        expect(store.doc.graphs.root!.nodes.loop!.region).toEqual({ kind: 'repeat', elementPorts: ['value'] })
+        expect(store.undo()).toBe(true)
+        expect(store.undo()).toBe(true)
+        expect(store.doc.graphs.root!.nodes).toEqual(broadcast.graphs.root!.nodes)
+        expect(store.doc.graphs.root!.links).toEqual(broadcast.graphs.root!.links)
+      }
+    }
     drag('work', 'sink')
     expect(store.dispatch({ command: 'region.setOutputRole', params: {
       graphId: 'root', nodeId: 'loop', outputId: 'result', role: 'last',
