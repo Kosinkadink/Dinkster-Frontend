@@ -164,6 +164,7 @@ test('canvas search opens at the pointer with the global search surface and an a
 
 test('palette insertion awaits acceptance without stealing newer selection or navigation', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1366, height: 768 })
+  await page.route('**/api/library?*', (route) => route.fulfill({ json: { records: [] } }))
   await expect.poll(() => page.evaluate(() => 'status' in window.__dinksterTest!.app.activeTab()!.store)).toBe(true)
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app as any
@@ -527,7 +528,7 @@ test('a dropped wire keeps compatible results and atomic insertion while its chi
   await input.fill('Palette image')
   await expect(palette.locator('[data-key="entry:PaletteImageConsumer"]')).toBeVisible()
   await expect(palette.locator('[data-key="entry:PaletteImageProducer"]')).toHaveCount(0)
-  await expect(palette.getByRole('group', { name: 'Input: IMAGE', exact: true })).toBeVisible()
+  await expect(palette.getByRole('group', { name: 'Input: image (IMAGE)', exact: true })).toBeVisible()
   expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getOverlay().ghostLink !== undefined)).toBe(true)
   await capture(page, 'app-wire-compatible')
   await palette.getByRole('button', { name: 'Remove connection constraint' }).click()
@@ -646,7 +647,7 @@ test('a dropped list wire offers either-value inputs, excludes scalar-only input
   await expect(either).toBeVisible()
   await expect(palette.locator('[data-key="entry:PaletteImageConsumer"]')).toHaveCount(0)
   await expect(palette.locator('[data-key="entry:PaletteWrongListConsumer"]')).toHaveCount(0)
-  await expect(palette.getByRole('group', { name: 'Input: IMAGE list (list<IMAGE>)', exact: true })).toHaveText('IMAGE list')
+  await expect(palette.getByRole('group', { name: 'Input: list of images, count unknown (list<IMAGE>)', exact: true })).toHaveText('list of images, count unknown')
   await expect(palette.locator('.dinkster-search-chip .dinkster-search-chip-dot')).toHaveAttribute('data-shape', 'diamond')
   await capture(page, 'app-list-wire')
   await either.click()
@@ -704,8 +705,8 @@ test('Insert node opens both port constraints and splices a compatible choice in
   await page.mouse.dblclick(midpoint.x, midpoint.y)
   await page.getByTestId('link-double-click-menu').getByRole('button', { name: 'Insert node...' }).click()
   const palette = page.getByTestId('node-palette')
-  await expect(palette.getByRole('group', { name: 'Input: IMAGE', exact: true })).toBeVisible()
-  await expect(palette.getByRole('group', { name: 'Output: IMAGE', exact: true })).toBeVisible()
+  await expect(palette.getByRole('group', { name: 'Input: image (IMAGE)', exact: true })).toBeVisible()
+  await expect(palette.getByRole('group', { name: 'Output: image (IMAGE)', exact: true })).toBeVisible()
   await page.getByTestId('palette-search').fill('Palette image')
   await expect(palette.locator('[data-key="entry:PaletteImageProducer"]')).toHaveCount(0)
   await expect(palette.locator('[data-key="entry:PaletteImageConsumer"]')).toHaveCount(0)
