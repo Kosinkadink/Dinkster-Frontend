@@ -1650,6 +1650,10 @@ export function buildScene(input: BuildSceneInput): Scene {
     boundaryTypes,
   }
   const solvedTypes = solveGraphTypes(effectiveGraph, input.resolve, solveOptions)
+  parentConstraints.forEach((constraint, index) => {
+    const type = solvedTypes.projectedInputTypeOf(index)
+    if (type !== undefined) parentInputTypes.set(constraint.identity, type)
+  })
   const replacementTypes = new Map<string, TypeExpr | undefined>()
   const replacementInputType = (node: NodeId, port: string, replaceBinding: boolean): TypeExpr | undefined => {
     if (!replaceBinding && (projectedInputs.get(node)?.has(port) || !baseConnectivityOf(node).isInputConnected(port))) return undefined
