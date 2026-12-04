@@ -3,6 +3,7 @@ import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Eye from 'lucide-solid/icons/eye'
 import Download from 'lucide-solid/icons/download'
 import Check from 'lucide-solid/icons/check'
+import RotateCw from 'lucide-solid/icons/rotate-cw'
 import X from 'lucide-solid/icons/x'
 import type { LucideIcon } from 'lucide-solid'
 import { asNodeId, canonicalJson, diag, documentResolver, messageName, messageParts, subgraphDefIdOf, tNames, type Diagnostic, type ImportedNodePackResolution, type MessageName, type NodeSchema } from '@dinkster/core'
@@ -14,7 +15,7 @@ import type { CompatSkip, PackInferenceUnavailable, PackInstallPlan, PackPrepara
 import { currentGraphId, diagnosticFocusTarget, isReadOnlyTab, viewInstancePath, type AppState, type DiagnosticFocusRequest } from './app-state.js'
 import { compilerProblemMessage, groupNodeProblems, type NodeProblemGroup } from './problem-display.js'
 import { useAppMessage, useAppNames, useModelKindLabel } from './locale.js'
-import { failureMessage } from './request-failure.js'
+import { failureMessage, ProjectNeedsCheckError } from './request-failure.js'
 import { ProductButton } from './ProductControls.js'
 import type { useSelectionContext } from './selection-context.js'
 import { contextProblems } from './problem-context.js'
@@ -72,6 +73,7 @@ interface PackInstallReview {
   readonly phase: 'planning' | 'review' | 'applying' | 'error'
   readonly plan?: PackInstallPlan
   readonly error?: string
+  readonly checkFailed?: boolean
   readonly apply?: () => Promise<void>
 }
 
@@ -175,7 +177,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
       } }
       setInstall(review)
     } catch (error) {
-      if (install() === request && current()) setInstall({ current, phase: 'error', error: failureMessage(error) })
+      if (install() === request && current()) setInstall({ current, phase: 'error', error: failureMessage(error), checkFailed: error instanceof ProjectNeedsCheckError })
     }
   }
   let panel!: HTMLElement
@@ -207,8 +209,16 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   })
   const listedDiagnostics = createMemo(() => {
     const folded = new Set(missingModels()?.diagnostics)
-    return filterDiagnostics([...props.diagnostics(), ...packDiagnostics()]).filter((entry) => !folded.has(entry))
+    return filterDiagnostics([...props.diagnostics(), ...packDiagnostics()]).filter((entry) => !folded.has(entry) && entry.code !== 'project.needsCheck')
   })
+  const projectChecks = () => props.diagnostics().filter((entry) => entry.code === 'project.needsCheck')
+  const projectBlock = (): ProductProblemBlock[] => projectChecks().length === 0 ? [] : [{
+    key: 'project-needs-check', title: message('problems.scope.project'), lines: projectChecks().map((entry) => ({
+      key: String(entry.data?.['backendId']), kind: 'warning', working: entry.data?.['checking'] === true,
+      message: message(entry.data?.['checking'] === true ? 'projectNeeds.checking' : 'projectNeeds.checkFailed'),
+      actions: entry.data?.['checking'] === true ? [] : [{ id: 'check-project-needs', label: message('problemFix.checkAgain'), icon: RotateCw }],
+    })),
+  }]
   const groups = createMemo(() => {
     const tab = tabs().find((candidate) => candidate.id === activeTabId())
     return tab === undefined ? [] : groupNodeProblems(listedDiagnostics(), tab.store.doc, currentGraphId(tab), viewInstancePath(tab))
@@ -295,8 +305,8 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
       const unreadable = node === undefined ? undefined : registry?.unreadableNodes?.get(node.type)
       // A node with no title and no readable definition is named only by its type id, which Problems never shows.
       const definition = node === undefined ? undefined : subgraphDefIdOf(node.type)
-      const name = node?.title || field?.name || unreadable?.displayName ||
-        (definition === undefined ? undefined : doc.graphs[definition]?.name)
+      const name = definition === undefined ? node?.title || field?.name || unreadable?.displayName
+        : doc.graphs[definition]?.name || field?.name
       return { key: group.key,
         title: name === undefined ? message(node === undefined ? 'problems.scope.workflow' : 'executionLog.field.node')
           : definition === undefined ? name : [messageName('subgraph', name)],
@@ -332,7 +342,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         workflowLabel={message('problems.scope.workflow')} selectionLabel={message('problems.scope.selection')}
         emptyLabel={missingPacks().length > 0 || missingModels() !== undefined ? '' : message(selectionOnly() ? 'problems.emptySelection' : 'problems.emptyWorkflow')}
         showOnCanvasLabel={message('problems.action.showOnCanvas')} copyDetailsLabel={message('problems.action.copyDetails')}
-        blocks={blocks()} fixAll={fixAll()} onScopeChange={(scope) => setSelectionOnly(scope === 'selection')}
+        blocks={[...projectBlock(), ...blocks()]} fixAll={fixAll()} onScopeChange={(scope) => setSelectionOnly(scope === 'selection')}
         onActivate={(block) => {
           const group = groups().find((candidate) => candidate.key === block.key)
           const diagnostic = group === undefined ? undefined : diagnosticFor(group)
@@ -343,6 +353,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
           if (group !== undefined) void copyText(JSON.stringify(group.lines.map((line) => line.diagnostic), null, 2))
         }}
         onAction={(block, line, action) => {
+          if (action === 'check-project-needs') { void props.app.retryProjectNeeds(line.key); return }
           const group = groups().find((candidate) => candidate.key === block.key)
           const problem = group?.lines.find((candidate) => candidate.diagnostic.data?.['problemFixKey'] === line.key ||
             problemBoxLineKey(candidate) === line.key)
@@ -403,7 +414,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
             </div>
           )}</Show>
           <Show when={install()?.error}>{(error) => (
-            <ProductNotice tone="error">{error()}</ProductNotice>
+            <ProductNotice tone={install()?.checkFailed ? 'warning' : 'error'}>{error()}</ProductNotice>
           )}</Show>
           <Show when={install()?.phase === 'planning' || install()?.phase === 'applying'}>
             <ProductNotice tone="status">{install()?.phase === 'applying'

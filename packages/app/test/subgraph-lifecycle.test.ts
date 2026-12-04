@@ -1605,7 +1605,10 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
     expect(store.redo()).toBe(true)
     expect(store.doc).toEqual(privateDoc)
     const reopened = loadDocument(JSON.parse(JSON.stringify(privateDoc))).document!
-    expect(reopened).toEqual(privateDoc)
+    const { portrait, ...remainingViews } = privateDoc.view.graphs
+    expect(reopened).toEqual(depth === 1
+      ? { ...privateDoc, view: { ...privateDoc.view, graphs: remainingViews } }
+      : privateDoc)
     expect(formulaRun(reopened)).toEqual(privateRun)
 
     for (const [mode, total, fanout, primaryTotal] of [

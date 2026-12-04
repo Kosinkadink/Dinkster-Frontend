@@ -143,6 +143,8 @@ export function ContextMenu(props: {
   menu: MenuAnchor
   /** Invoke a terminal item; the host closes and routes its command/action. */
   onInvoke: (item: MenuActionItem) => void
+  /** Keep asynchronous availability from moving items during navigation. */
+  onNavigate?: () => void
   onClose: (reason?: 'escape' | 'focusout') => void
   closing?: boolean
 }) {
@@ -317,6 +319,7 @@ export function ContextMenu(props: {
   }
 
   const onMenuKeyDown = (event: KeyboardEvent): void => {
+    props.onNavigate?.()
     const depth = Math.min(activeDepth(), panels().length - 1)
     const entries = panels()[depth]?.entries ?? []
     const index = Math.min(indices()[depth] ?? 0, Math.max(0, entries.length - 1))
@@ -452,6 +455,7 @@ export function ContextMenu(props: {
                           invokeOrOpen(depth, entry.item, index)
                         }}
                         onMouseEnter={() => {
+                          props.onNavigate?.()
                           setActiveDepth(depth)
                           openChildren(depth, entry.item, index)
                         }}
