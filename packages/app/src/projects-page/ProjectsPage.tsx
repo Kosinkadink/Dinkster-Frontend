@@ -94,7 +94,7 @@ import { registerAppSettings } from '../app-settings.js'
 import { ModalSurface } from '../ModalSurface.js'
 import { SettingsDialog, type SettingsViewState } from '../SettingsDialog.js'
 import { TemplatePicker, type ProjectTemplateCatalog, type ProjectTemplateChoice } from './TemplatePicker.js'
-import type { HomeRecovery } from '../home-recovery.js'
+import { isLibraryPauseErrorText, type HomeRecovery } from '../home-recovery.js'
 import Pencil from 'lucide-solid/icons/pencil'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import ScrollText from 'lucide-solid/icons/scroll-text'
@@ -489,6 +489,15 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
           </For>
         </IconBar>
         <div class="projects-page-body dinkster-root">
+          <Show when={props.shell.recovery?.libraryError()}>
+            {(problem) => (
+              <div class="projects-library-error-banner" data-testid="projects-library-error-banner">
+                <ProductErrorBanner onDismiss={() => props.shell.recovery?.dismissLibraryError()}>
+                  {problem()}
+                </ProductErrorBanner>
+              </div>
+            )}
+          </Show>
           <Show when={props.shell.recovery?.state() === 'failed' && !props.shell.recovery.bannerDismissed()}>
             <ProductErrorBanner onDismiss={() => props.shell.recovery?.dismissBanner()}
               action={<ProductButton density="panel" icon={props.shell.recovery?.retrying() ? undefined : RotateCcw} pending={props.shell.recovery?.retrying() === true} onClick={() => { void props.shell.recovery?.retry() }}>{message('common.tryAgain')}</ProductButton>}>
@@ -509,15 +518,24 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
         <div class="status-items">
           <span class="status-item status-connection projects-page-status"
             data-recovery={props.shell.recovery?.state() !== 'ready' ? props.shell.recovery?.state() : undefined}
-            data-state={props.shell.recovery && props.shell.recovery.state() !== 'ready' ? props.shell.recovery.state() : engineDot(engine().state)}>
+            data-state={props.shell.recovery && props.shell.recovery.state() !== 'ready'
+              ? props.shell.recovery.state()
+              : props.shell.recovery?.libraryPause() !== undefined
+              ? 'starting'
+              : engineDot(engine().state)}>
             <span class="status-connection-dot" aria-hidden="true" />
             <span class="status-connection-name">{message('projects.status.local')}</span>
-            <Show when={(!props.shell.recovery || props.shell.recovery.state() === 'ready') && !openingLine() && setupStatus()}>{(status) => <span>{message(status() === 'setting-up' ? 'shell.status.settingUp' : 'shell.status.notSetUp')}</span>}</Show>
+            <Show when={(!props.shell.recovery || props.shell.recovery.state() === 'ready') && props.shell.recovery?.libraryPause() === undefined && !openingLine() && setupStatus()}>{(status) => <span>{message(status() === 'setting-up' ? 'shell.status.settingUp' : 'shell.status.notSetUp')}</span>}</Show>
           </span>
           <Show when={props.shell.recovery && props.shell.recovery.state() !== 'ready'}>
             <span class="status-item" role="status">{message(props.shell.recovery?.state() === 'failed' ? 'shell.opening.notAnswering' : 'shell.status.restarting')}</span>
           </Show>
-          <Show when={(!props.shell.recovery || props.shell.recovery.state() === 'ready') && (openingLine() || (!setupStatus() && engine().state))}><span class="status-item" data-testid="projects-engine-status">
+          <Show when={(!props.shell.recovery || props.shell.recovery.state() === 'ready') && props.shell.recovery?.libraryPause()}>{(pause) =>
+            <span class="status-item" role="status" data-testid="library-pause-status">
+              {message(pause() === 'moving' ? 'shell.library.movingWait' : 'shell.library.updatingWait')}
+            </span>
+          }</Show>
+          <Show when={(!props.shell.recovery || props.shell.recovery.state() === 'ready') && props.shell.recovery?.libraryPause() === undefined && (openingLine() || (!setupStatus() && engine().state))}><span class="status-item" data-testid="projects-engine-status">
             {openingLine() ?? (engine().notSetUp ? message('shell.status.notSetUp')
               : engine().state === 'ready' && engine().open
               ? message('projects.status.ready', { installation: engine().open!.name })
@@ -559,11 +577,32 @@ export function ProjectsView(props: {
   const source = createMemo(() => props.source)
   const read = <T,>(work: () => Promise<T>): Promise<T> => props.shell.recovery?.read(work) ?? work()
   // A read that fails resolves to null, so one missing route leaves the rest of the page working.
+  let retainedProjects: readonly LibraryProject[] | null = null
+  let retainedInstallations: Awaited<ReturnType<ProjectsSource['installations']>> | null = null
   const readPage = async () => {
     let complete = true
     const [projects, installations] = await Promise.all([
-      read(() => props.source.listProjects()).then(byProjectTime, () => null),
-      read(() => props.source.installations()).catch(() => null),
+      read(() => props.source.listProjects()).then(
+        (items) => {
+          const sorted = byProjectTime(items)
+          retainedProjects = sorted
+          return sorted
+        },
+        () => {
+          complete = false
+          return retainedProjects ? [...retainedProjects] : null
+        },
+      ),
+      read(() => props.source.installations()).then(
+        (found) => {
+          retainedInstallations = found
+          return found
+        },
+        () => {
+          complete = false
+          return retainedInstallations
+        },
+      ),
     ])
     const unsaved = installations?.engine === 'ready'
       ? await props.source.unsavedWorkflows(projects?.map((project) => project.id) ?? []).catch(() => { complete = false; return new Map<string, number>() })
@@ -705,10 +744,16 @@ export function ProjectsView(props: {
         name: project.name,
         detail: projectSubtitle(project),
       }
-      if (now?.projectId === project.id) {
-        entry.state = now.failed !== undefined ? 'failed' : 'opening'
-        entry.detail = now.failed ?? now.line
-        entry.reason = now.reason
+      const activeOpening = now
+      if (activeOpening?.projectId === project.id) {
+        const pause = props.shell.recovery?.libraryPause()
+        entry.state = activeOpening.failed !== undefined ? 'failed' : 'opening'
+        entry.detail = activeOpening.failed !== undefined
+          ? activeOpening.failed
+          : pause !== undefined
+          ? message(pause === 'moving' ? 'shell.library.movingWait' : 'shell.library.updatingWait')
+          : activeOpening.line
+        entry.reason = activeOpening.reason
       }
       return entry
     })))
@@ -887,7 +932,7 @@ export function ProjectsView(props: {
             </Show>
           }
         />
-        <Show when={here()?.failed !== undefined && bannerShown()}>
+        <Show when={here()?.failed !== undefined && bannerShown() && !isLibraryPauseErrorText(here()?.reason)}>
           <ProductErrorBanner onDismiss={() => setBannerShown(false)} action={here()?.showLog
             ? <ProductButton density="panel" icon={ScrollText} onClick={() => setLogProject(project().id)}>{message('shell.engine.showLog')}</ProductButton>
             : undefined}>

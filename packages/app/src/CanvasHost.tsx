@@ -143,7 +143,6 @@ import {
   graphAtInstancePath,
   diag,
   occurrenceDynamicView,
-  definitionPick,
   occurrencesForView,
   autoConnectTarget,
   canonicalJson,
@@ -1834,7 +1833,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       diagnostic.code !== 'replacement.unstable' && wire === undefined) {
       props.app.showTransientStatus((diagnostic?.code.startsWith('solve.') || diagnostic?.code === 'subgraph.flatten.repeatUnsupported' ||
         diagnostic?.code === 'subgraph.flatten.modeUnsupported' || diagnostic?.code === 'boundary.tapUnsupported' ||
-        diagnostic?.code === 'boundary.choiceOptionsMismatch') && diagnostic.message
+        diagnostic?.code === 'boundary.choiceOptionsMismatch' || diagnostic?.code === 'clipboard.recursive') && diagnostic.message
         ? diagnostic.message : message(diagnostic?.code === 'dynamic.notReorderable'
           ? 'canvas.members.cannotReorder' : 'canvas.editRefused'), { tone: 'info' }, 'canvas-gesture-refusal')
       return
@@ -3295,12 +3294,25 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const tab = activeTab()
     if (tab) {
       const here = currentGraphId(tab)
+      const destination = palette()?.destinationGraphId
+      const excluded = new Set<string>(destination === undefined ? [] : [destination])
+      // Every containing definition would recurse, including other uses
+      // outside the visible occurrence path.
+      if (destination !== undefined) {
+        let previousSize = -1
+        while (previousSize !== excluded.size) {
+          previousSize = excluded.size
+          for (const def of Object.values(tab.store.doc.graphs)) {
+            if (Object.values(def.nodes).some((node) => excluded.has(subgraphDefIdOf(node.type) ?? ''))) excluded.add(def.id)
+          }
+        }
+      }
       // Boundary-derived schemas make subgraphs port-filterable exactly
       // like backend nodes - "anything that works on a node works on a
       // subgraph" extends to in:/out: search.
       const resolve = reg ? documentResolver(tab.store.doc, reg.resolve) : () => undefined
       for (const def of Object.values(tab.store.doc.graphs)) {
-        if (!def.boundary || def.id === here) continue
+        if (!def.boundary || def.id === here || excluded.has(def.id)) continue
         const derived = resolve(`#${def.id}`)
         entries.push({
           type: `#${def.id}`,
@@ -3792,25 +3804,28 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       )
       return pin === undefined ? undefined : { pin, frame: node?.source?.frameId }
     }
-    const specializeFreshConnect = (invocation: CommandInvocation): CommandInvocation => {
+    const selectConnectedKind = (invocation: CommandInvocation): CommandInvocation => {
       const params = invocation.params as JsonObject
       const invocations = invocation.command === 'batch' && Array.isArray(params['invocations'])
         ? params['invocations'] as JsonObject[]
         : [invocation as unknown as JsonObject]
-      const connectIndex = invocations.findIndex((entry) => entry['command'] === 'link.connect')
+      const connectIndex = invocations.findIndex((entry) => entry['command'] === 'link.connect' || entry['command'] === 'link.rewire')
       if (connectIndex < 0) return invocation
       const connect = invocations[connectIndex]!
       const connectParams = connect['params'] as JsonObject
       const to = connectParams['to'] as JsonObject
-      const producer = endpointPin(connectParams['from'], 'out')
+      const oldLink = connect['command'] === 'link.rewire'
+        ? renderer.getScene().links.find((link) => link.id === connectParams['linkId'])
+        : undefined
+      const from = oldLink?.from.kind === 'port' ? oldLink.from : connectParams['from']
+      const producer = endpointPin(from, 'out')
       const target = endpointPin(to, 'in')
       const slot = target?.pin.dynamicSlot
       if (!producer || !slot) return invocation
       // A wire across a frame belongs to the use. Its solved type must not
       // become a stored selection on the shared body node.
       if (target.frame !== undefined && target.frame !== producer.frame) return invocation
-      const occupied = renderer.getScene().links.some(({ to: sink, drivesValue }) => drivesValue !== false && sink.kind === 'port' && sink.node === to['node'] && sink.port === to['port'])
-      const variant = autoSpecialization(producer.pin.type, slot.variants, occupied ? undefined : slot.selected)
+      const variant = autoSpecialization(oldLink?.fromType ?? producer.pin.type, slot.variants, slot.selected)
       if (variant === undefined || variant === slot.selected) return invocation
       const specialization = {
         command: 'dynamic.specializeSlot',
@@ -3821,8 +3836,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           variant,
         },
       }
-      // Rewires intentionally never enter this seam: removing their old edge
-      // can invalidate the displayed solved type, so the advisory stays stale.
       return {
         command: 'batch',
         params: { invocations: [...invocations.slice(0, connectIndex + 1), specialization, ...invocations.slice(connectIndex + 1)] },
@@ -4552,7 +4565,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       dispatch: (invocation, pin) => {
         const tab = activeTab()
         if (!tab) return { ok: false }
-        return dispatchGesture(tab, specializeFreshConnect(invocation), undefined, pin)
+        return dispatchGesture(tab, selectConnectedKind(invocation), undefined, pin)
       },
       onLinkDropRefused: (code, pin, types) => {
         if (refuseFrozenEdit()) return
@@ -5098,15 +5111,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }
         if (hit.kind === 'pin' && hit.direction === 'in' && hit.pin.dynamicSlot !== undefined) {
           const slot = hit.pin.dynamicSlot
-          // A subgraph node that clears its variant runs the one its
-          // definition picks inside; until a stored "none" exists, clearing
-          // is not offered there, so nobody clears and gets that variant.
-          const shellType = tab.store.doc.graphs[currentGraphId(tab)]?.nodes[hit.node.id]?.type
-          const defId = shellType === undefined ? undefined : subgraphDefIdOf(shellType)
-          const reg = props.app.registryForTab(tab)
-          const definitionPicks = defId !== undefined && reg !== undefined &&
-            definitionPick(tab.store.doc, defId, slot.construct, reg.resolve) !== undefined
-          const specialize = (variant: string | null): CommandInvocation => ({
+          const selectKind = (variant: string): CommandInvocation => ({
             command: 'dynamic.specializeSlot',
             params: {
               graphId: currentGraphId(tab),
@@ -5120,16 +5125,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             items: [
               ...slot.variants.map((variant) => ({
                 id: `core.slot.specialize.${variant.key}`,
-                label: `Specialize slot: ${variant.key}`,
+                label: `Set up for ${variant.key.toLowerCase()}`,
                 checked: slot.selected === variant.key,
-                action: { kind: 'command' as const, invocation: specialize(variant.key) },
+                action: { kind: 'command' as const, invocation: selectKind(variant.key) },
               })),
-              {
-                id: 'core.slot.specialize.clear',
-                label: 'Clear specialization',
-                disabled: slot.selected === undefined || definitionPicks,
-                action: { kind: 'command' as const, invocation: specialize(null) },
-              },
             ],
           })
         }
@@ -5441,6 +5440,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         linkDrop = { ...linkDrop, ...(listCountFact === undefined ? {} : { listCountFact }) }
       }
       const suggestedNode = tab && linkDrop && fieldDropPrimitive(tab, linkDrop)
+      const destination = linkDrop?.destination ?? placementDestination(renderer.getScene(), { x: worldX, y: worldY })
       // A fresh anchor object every open: NodePalette resets its per-open
       // state (query, highlight, filters) on anchor identity change.
       setPalette({
@@ -5448,6 +5448,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         y: worldY * vp.scale + vp.y,
         worldX,
         worldY,
+        ...(destination?.frameId !== undefined ? { destinationGraphId: destination.graphId } : {}),
         ...(linkDrop !== undefined ? { linkDrop } : {}),
         ...(suggestedNode !== undefined ? { suggestedNode } : {}),
       })
@@ -6767,18 +6768,18 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             const accepted = acceptedValues(node)
             return accepted === node ? panel : { ...panel, layout: accepted.layout, fields: { ...panel.fields!, node: accepted.node } }
           })
-          const nextMembership = path.length === 0 ? doc.view.graphs[graphId]?.groupMembership : scene.groupMembership
-          const membershipChanged = nextMembership !== scene.groupMembership
-          if (positioned !== scene || membershipChanged ||
-              nodes.some((node, index) => node !== scene.nodes[index]) ||
-              boundaryNodes.some((panel, index) => panel !== scene.boundaryNodes[index])) {
-            const { groupMembership: _oldMembership, ...restPositioned } = positioned
-            scene = {
-              ...restPositioned,
-              nodes,
-              boundaryNodes,
-              ...(nextMembership === undefined ? {} : { groupMembership: nextMembership }),
-            }
+          const nextMembership = path.length === 0 &&
+              doc.view.graphs[graphId]?.groupMembership !== baseDoc.view.graphs[graphId]?.groupMembership
+            ? doc.view.graphs[graphId]?.groupMembership : scene.groupMembership
+          const { groupMembership: _oldMembership, ...restPositioned } = positioned
+          const interimScene = {
+            ...restPositioned,
+            nodes,
+            boundaryNodes,
+            ...(nextMembership === undefined ? {} : { groupMembership: nextMembership }),
+          }
+          if (!scenesEqual(interimScene, scene)) {
+            scene = interimScene
             renderer.setScene(scene, true)
             setSceneVersion((version) => version + 1)
           }
@@ -9315,7 +9316,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           graphStillOwned: () => !graphRetired && (frame === undefined || target.isCurrent() &&
             renderer.getScene().nodes.some((node) => node.id === frame.id && node.frame?.graphId === graphId)),
           doc: () => tab.store.doc,
-          dispatch: async (invocation) => (await dispatchInsertion(tab, invocation, destination)).ok,
+          dispatch: async (invocation) => (await dispatchInsertion(tab, invocation, destination, (diagnostics) => {
+            if (diagnostics.some((diagnostic) => diagnostic.code === 'clipboard.recursive')) {
+              if (target.isCurrent()) reportGestureRefusal(diagnostics)
+            } else props.app.reportProblems(tab.id, diagnostics)
+          })).ok,
           onPasted: (nodeIds, rerouteIds, groupIds) => {
             if (target.isCurrent()) controller.setSelection(nodeIds.map((id) => placedSceneItemId(frame, id, renderer.getScene())), [],
               rerouteIds.map((id) => placedSceneItemId(frame, id, renderer.getScene(), 'reroute')),
@@ -9650,6 +9655,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   })
 
   const breadcrumbName = (graphId: string): string => {
+    docTick()
     const tab = activeTab()
     if (graphId === tab?.store.doc.root) return tab.title
     return tab?.store.doc.graphs[graphId]?.name?.trim() || message('canvas.path.unnamed')
@@ -10255,6 +10261,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             inputFacts: (path) => props.app.inputFactsForTab(at.tab, at.target.graphId, at.target.nodeId, path),
           })) : []
           const edit = videoFramesEdit({
+            params: at.current.field.spec.options,
             field: (part) => {
               const id = parts.reads[part]
               if (!id) return undefined
@@ -11052,6 +11059,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           <ContextMenu
             menu={m}
             closing={menuPresence.closing()}
+            onNavigate={() => {
+              if (menu() === m) refreshMenuScopes = undefined
+            }}
             onInvoke={(item) => menuInvoke(item)}
             onClose={(reason) => {
               if (menu() !== m) return

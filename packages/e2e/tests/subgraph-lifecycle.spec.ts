@@ -1,6 +1,53 @@
 
 import { expect, nativeTest, openRailPanel, test, waitForWorkspaceReady, subgraphMarkPoint, type Page } from './fixtures.js'
 
+nativeTest('frame corners move without resizing and entered breadcrumbs follow rename Undo', async ({ page }) => {
+  await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$))).*/, (route) => route.fulfill({ status: 503, json: {} }))
+  await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'editor-fixture', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await ready(page)
+  expect(await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    return app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'frame-corner-history', root: 'root',
+      graphs: {
+        root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: { box: { id: 'box', type: '#sub', values: {} } }, links: {}, nets: {}, reroutes: {} },
+        sub: { id: 'sub', name: 'Original name', nextOrdinal: 1, nodes: {}, links: {}, nets: {}, reroutes: {}, boundary: { body: [] } },
+      },
+      view: { graphs: { root: { nodes: { box: { position: { x: 350, y: 180 }, frame: { open: true } } } }, sub: { nodes: {} } } },
+    }, 'Frame history')
+  })).toEqual([])
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.frame !== undefined))).toBe(true)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 }))
+  const geometry = () => page.evaluate(() => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'box')!
+    return { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height }
+  })
+  const before = await geometry()
+  const canvas = (await page.getByTestId('graph-canvas').boundingBox())!
+  await page.mouse.move(canvas.x + before.x, canvas.y + before.y)
+  await page.mouse.down()
+  await page.mouse.move(canvas.x + before.x - 40, canvas.y + before.y - 30, { steps: 5 })
+  await page.mouse.up()
+  await expect.poll(geometry).toEqual({ ...before, x: before.x - 40, y: before.y - 30 })
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const tab = app.activeTab()!
+    await tab.store.undo()
+    await app.dispatchTo(tab, { command: 'node.setTitle', params: { graphId: 'root', nodeId: 'box', title: 'Renamed filter' } })
+    tab.instancePath.set([...tab.instancePath.get(), 'box'])
+    tab.graphStack.set([...tab.graphStack.get(), 'sub'])
+  })
+  const breadcrumb = page.getByTestId('graph-breadcrumb')
+  await expect(breadcrumb).toContainText('Renamed filter')
+  await page.evaluate(async () => window.__dinksterTest!.app.activeTab()!.store.undo())
+  await expect(breadcrumb).toContainText('Original name')
+  await expect(breadcrumb).not.toContainText('Renamed filter')
+  await expect(page.getByTestId('graph-canvas')).toBeVisible()
+})
+
 nativeTest('entered Repeat leaving choices edit only that occurrence and undo in one step', async ({ page }) => {
   await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'leaving-choice-fixture', schemaWire: 2 }, nodes: {},

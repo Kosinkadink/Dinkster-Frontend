@@ -238,6 +238,9 @@ export function nodeResizeHandle(
   const top = node.y
   const right = left + node.layout.width
   const bottom = top + node.layout.height
+  if (node.frame !== undefined) {
+    return Math.abs(wx - right) <= corner && Math.abs(wy - bottom) <= corner ? 'se' : undefined
+  }
   if (Math.abs(wx - left) <= corner && Math.abs(wy - top) <= corner) return 'nw'
   if (Math.abs(wx - right) <= corner && Math.abs(wy - top) <= corner) return 'ne'
   if (Math.abs(wx - right) <= corner && Math.abs(wy - bottom) <= corner) return 'se'

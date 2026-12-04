@@ -11,7 +11,7 @@
 import { formatReadOnlyWidgetValue, formatWidgetValue, isNumberWidget, t as translate, type Json, type WidgetRegistry, type WidgetSpec, type WidgetView } from '@dinkster/core'
 import { automaticNumberLayout, controllerChipRect, controllerChipTextRight, EDGE_ACTION_GLYPH_HALF, edgeActionCenterX, widgetFieldBounds } from './controller-chip.js'
 import { widgetChromeRect } from './layout.js'
-import { companionWords, defaultWidgetPainter, drawsPassedValueAsEditor, fitWidgetLabel, fitSummary, fitSummaryParts, rowSummary, summaryPartsWidth, paintSummaryParts, paintCompanionValue, PARKED_EDITOR_VIEWS, paintStaleValueStrikethrough, paintValueSwatch, type CompanionSummary, type SummaryFit, type WidgetPaintArgs, type WidgetPainter } from './renderer.js'
+import { companionWords, defaultWidgetPainter, drawsPassedValueAsEditor, fitWidgetLabel, fitSummary, fitSummaryParts, rowSummary, summaryPartsWidth, paintSummaryParts, paintCompanionValue, INACTIVE_ROW_LABEL, PARKED_EDITOR_VIEWS, paintStaleValueStrikethrough, paintValueSwatch, type CompanionSummary, type SummaryFit, type WidgetPaintArgs, type WidgetPainter } from './renderer.js'
 import type { DesignTokens } from './tokens.js'
 import { fitText, measureWidth, paintCenteredText, rowLabelFloor, rowValueWidth, wrapText } from './text-fit.js'
 import { canvasPaintTokens } from './tokens.js'
@@ -19,8 +19,6 @@ import { paintSeedModeIcon, paintToolboxIcon } from './icons.js'
 import type { ToolboxButton } from './toolbox.js'
 
 const paint = canvasPaintTokens.widget
-/** The word before the value of a row that stays only for the wire on its output. */
-const KEPT_WORD = 'inactive'
 const TEXT_PAD = paint.textPadding
 
 const stringList = (value: unknown): readonly string[] | undefined =>
@@ -309,7 +307,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     // A setting looked for upstream and not found is an ordinary empty field.
     if (unsetNumber && value === undefined && automatic === undefined && row.upstreamSetting !== true) ctx.globalAlpha *= paint.connectedOpacity
     // The same word as the open field's mark, in the current language.
-    const valueWord = row.kept !== undefined ? KEPT_WORD : automatic !== undefined ? translate('automaticField.auto') : undefined
+    const valueWord = row.kept !== undefined ? INACTIVE_ROW_LABEL : automatic !== undefined ? translate('automaticField.auto') : undefined
     const automaticDot = row.kept === undefined && automatic?.state === 'default' ? paint.automaticDot.radius * 2 + paint.automaticDot.gap : 0
     const wordReserve = valueWord === undefined ? 0 : measureWidth(ctx, valueWord) + paint.valueWordGap + automaticDot
     // Draw the shared row chrome (label) then let the view draw its content.

@@ -305,8 +305,8 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
       const unreadable = node === undefined ? undefined : registry?.unreadableNodes?.get(node.type)
       // A node with no title and no readable definition is named only by its type id, which Problems never shows.
       const definition = node === undefined ? undefined : subgraphDefIdOf(node.type)
-      const name = node?.title || field?.name || unreadable?.displayName ||
-        (definition === undefined ? undefined : doc.graphs[definition]?.name)
+      const name = definition === undefined ? node?.title || field?.name || unreadable?.displayName
+        : doc.graphs[definition]?.name || field?.name
       return { key: group.key,
         title: name === undefined ? message(node === undefined ? 'problems.scope.workflow' : 'executionLog.field.node')
           : definition === undefined ? name : [messageName('subgraph', name)],

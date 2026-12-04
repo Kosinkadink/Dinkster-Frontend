@@ -388,6 +388,7 @@ interface DinksterTestBridge {
     saveWorkflow(tabId: string): Promise<boolean>
     importWorkflowFile(file: Pick<File, 'name' | 'text'>): Promise<boolean>
     selectionExecutionScopes(tab: DinksterBridgeTab, nodeIds: readonly string[]): unknown
+    readonly selectionScopesChanged: import('@dinkster/core').Signal<number>
     previewSelectionExecutionScopes(tab: DinksterBridgeTab, nodeIds: readonly string[]): {
       readonly upTo?: import('@dinkster/core').ExecutionScope
     } | undefined
@@ -683,6 +684,7 @@ interface DinksterTestBridge {
         hidden?: true
         boundary?: true
         mismatch?: true
+        drivesValue?: boolean
       }>
       reroutes: ReadonlyArray<{
         id: string

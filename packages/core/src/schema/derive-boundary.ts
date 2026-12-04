@@ -856,7 +856,7 @@ export function deriveBoundarySchema(
     if (cached != null) return cached
     const node = def.nodes[binds.node]
     if (!node) {
-      fail('boundary.danglingNode', `${describe} binds missing node '${binds.node}'`)
+      fail('boundary.danglingNode', `${describe} binds missing node '${binds.node}'`, { graphId: graph.id, nodeId: binds.node })
       return undefined
     }
     const schema = resolveNode(node)
@@ -1317,7 +1317,7 @@ export function deriveBoundarySchema(
       const binding = item.binds
       const node = def.nodes[binding.node]
       if (node === undefined) {
-        fail('boundary.danglingNode', `boundary output '${item.id}' binds missing node '${binding.node}'`)
+        fail('boundary.danglingNode', `boundary output '${item.id}' binds missing node '${binding.node}'`, { graphId: graph.id, nodeId: binding.node })
         continue
       }
       const schema = resolveNode(node)

@@ -549,6 +549,37 @@ describe('boundary item lifecycle commands', () => {
     expect(!duplicate.ok && duplicate.diagnostics[0]!.code).toBe('boundary.duplicateBind')
   })
 
+  it('removes a pin and its outside deliveries across uses in one undoable step', () => {
+    for (const keepUnusedPins of [false, true]) for (const [side, kind] of [['inputs', 'port'], ['outputs', 'port'], ['inputs', 'construct'], ['outputs', 'construct']] as const) {
+      const item = { ...portItem('result'), binds: { ...portItem('result').binds, kind } } as BoundaryItem
+      const d = subDoc(side === 'inputs' ? [item] : [], side === 'outputs' ? [item] : [])
+      const endpoint = (id: string, port = 'result') => ({ node: asNodeId(id), port: asPortId(port) })
+      const link = (id: string, use: string, port = 'result') => ({ id, from: side === 'outputs' ? endpoint(use, port) : endpoint('source'),
+        to: side === 'inputs' ? endpoint(use, port) : endpoint('sink', id) })
+      const before = { ...d, graphs: { ...d.graphs, sub: { ...d.graphs.sub!, keepUnusedPins }, g0: graph({ id: 'g0', keepUnusedPins,
+        nodes: { first: node('first', { type: '#sub' }), second: node('second', { type: '#sub' }), source: node('source'), sink: node('sink') },
+        boundary: { body: [{ kind: side === 'inputs' ? 'input' : 'output', id: 'forwarded', binds: { kind: 'port', ...endpoint('first') } }] },
+        links: { outside: link('outside', 'first'), member: link('member', 'second', 'result.child'), control: link('control', 'first', 'resultOther') } as unknown as GraphDef['links'],
+        nets: { affected: { id: 'affected', name: 'affected', source: side === 'outputs' ? endpoint('second') : endpoint('source'),
+          sinks: side === 'inputs' ? [endpoint('second'), endpoint('sink', 'net')] : [endpoint('sink', 'net')] } } as unknown as GraphDef['nets'],
+      }) }, view: { graphs: { sub: { nodes: {}, boundaryPinHeights: { [side]: { result: 83, control: 147 } } } } } }
+      const store = makeStore(before)
+      expect(checkDocument(before).filter((diagnostic) => diagnostic.severity === 'error')).toEqual([])
+      const result = store.dispatch({ command: 'boundary.unbind', params: { graphId: 'sub', side, itemId: 'result', removeItem: true } })
+      expect(result.ok, JSON.stringify(result.diagnostics)).toBe(true)
+      expect(boundaryItems(store.doc.graphs.sub!.boundary, side)).toEqual([])
+      expect(boundaryItems(store.doc.graphs.g0!.boundary, side).map((item) => item.binds)).toEqual(keepUnusedPins ? [{ kind: 'unbound', type: { kind: 'wildcard' } }] : [])
+      expect(store.doc.view.graphs.sub!.boundaryPinHeights?.[side]).toEqual({ control: 147 })
+      expect(Object.keys(store.doc.graphs.g0!.links)).toEqual(kind === 'construct' ? ['control'] : ['member', 'control'])
+      expect(side === 'outputs' ? store.doc.graphs.g0!.nets.affected : store.doc.graphs.g0!.nets.affected!.sinks)
+        .toEqual(side === 'outputs' ? undefined : [endpoint('sink', 'net')])
+      expect(store.undo()).toBe(true)
+      expect(store.doc).toEqual(before)
+      expect(store.redo()).toBe(true)
+      expect(Object.keys(store.doc.graphs.g0!.links)).toEqual(kind === 'construct' ? ['control'] : ['member', 'control'])
+    }
+  })
+
   it('unbinds fan-out, promotes the primary, removes whole items, and reports misses', () => {
     const binding = (port: string) => ({ kind: 'port' as const, node: asNodeId('n1'), port: asPortId(port) })
     const store = makeStore(subDoc([
