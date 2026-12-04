@@ -1790,6 +1790,14 @@ export function buildScene(input: BuildSceneInput): Scene {
           enclosingRuns && (node.mode ?? 'active') === 'active')
       : undefined
     for (const diagnostic of elaborated?.diagnostics ?? []) {
+      const boundaryRef = diagnostic.refs?.find((ref) => ref.portId !== undefined && ref.direction !== undefined)
+      if (diagnostic.code.startsWith('boundary.') && boundaryRef?.portId !== undefined) {
+        const anchored = { ...diagnostic,
+          anchor: { port: { node: asNodeId(node.id), port: asPortId(boundaryRef.portId) } },
+          refs: [{ ...boundaryRef, graphId: input.graphId, nodeId: node.id }],
+        }
+        fieldDiagnostics.set(JSON.stringify(anchored), anchored)
+      }
       const port = diagnostic.data?.['input']
       if ((diagnostic.code !== 'automatic.default' && diagnostic.code !== 'record-field-removed') || typeof port !== 'string') continue
       const selection = diagnostic.code === 'record-field-removed'

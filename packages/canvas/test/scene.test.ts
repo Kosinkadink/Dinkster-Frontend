@@ -92,6 +92,9 @@ it('keeps inactive wall connections dimmed and warns only the wired use until Un
   expect(after.links.find((link) => link.id === 'outside')).toMatchObject({ dimmed: true })
   expect(after.nodes.find((node) => node.id === 'wired')!.layout.pins.find((pin) => pin.portId === 'picture')!.kept).toBeDefined()
   expect(after.nodes.find((node) => node.id === 'peer')!.layout.pins).toHaveLength(0)
+  expect(after.diagnostics.filter((diagnostic) => diagnostic.code === 'boundary.branchInactive')).toMatchObject([
+    { severity: 'warning', anchor: { port: { node: 'wired', port: 'picture' } } },
+  ])
   const result = compile({ document: store.doc, revision: 1, resolve: base, scope: { kind: 'full' },
     connection: asConnectionId('retained-wall-wire'), schemaHash: 'retained-wall-wire' })
   const diagnostics = result.ok ? result.artifact.diagnostics : result.diagnostics
