@@ -182,6 +182,20 @@ test.beforeEach(async ({ page }, testInfo) => {
   await openBoundaryWorkflow(page, testInfo.annotations.some((annotation) => annotation.type === 'shared-boundary'))
 })
 
+test('the Boundary panel edits pin retention for the shared definition', {
+  annotation: { type: 'shared-boundary' },
+}, async ({ page }) => {
+  const toggle = page.getByRole('checkbox', { name: 'Keep unused pins' })
+  await expect(toggle).not.toBeChecked()
+  await page.getByText('Keep unused pins', { exact: true }).click()
+  await expect(toggle).toBeChecked()
+  await expect.poll(async () => (await activeDoc(page)).graphs.sub!.keepUnusedPins).toBe(true)
+  await capture(page, 'keep-unused-pins-panel')
+  await blurControls(page)
+  await page.keyboard.press('Control+z')
+  await expect(toggle).not.toBeChecked()
+})
+
 test('boundary edits await acceptance and preserve refused drafts for retry', {
   annotation: { type: 'mock-boundary-dispatch' },
 }, async ({ page }, testInfo) => {

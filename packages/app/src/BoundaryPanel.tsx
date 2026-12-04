@@ -100,6 +100,7 @@ import {
 } from './app-state.js'
 import { useSignal } from './solid-adapter.js'
 import { ProductNumberInput } from './ProductNumberInput.js'
+import { unusedPinNotices } from './unused-pin-notices.js'
 
 type Side = 'inputs' | 'outputs'
 
@@ -744,8 +745,12 @@ export function BoundaryPanel(props: { app: AppState }) {
     const request = {}
     setPending(request)
     try {
+      const before = store.doc
+      const path = [...ctx.tab.instancePath.get(), ...ctx.outsideNode ? [ctx.outsideNode] : []]
       const outcome = await props.app.dispatchTo(ctx.tab, invocation)
       if (lifetime !== owner || activeTab() !== ctx.tab || ctx.tab.store !== store) return false
+      if (outcome.ok && invocation.command === 'boundary.setKeepUnusedPins')
+        for (const text of unusedPinNotices(before, outcome.doc, path)) props.app.showTransientStatus(text)
       if (outcome.ok) setNotice((current) => current?.key.startsWith('show:') && current.key !== key ? current : undefined)
       else if (outcome.diagnostics[0]) setNotice({ key, text: outcome.diagnostics[0].message })
       return outcome.ok

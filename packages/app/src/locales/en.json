@@ -2700,6 +2700,8 @@
   "boundaryPanel.aria.rows": "Rows on the subgraph node",
   "boundaryPanel.aria.settings": "Settings of {name}",
   "boundaryPanel.keepUnusedPins": "Keep unused pins",
+  "boundaryPanel.disconnectedInto": "A wire into {name} was disconnected in {count, plural, one {# other place} other {# other places}}.",
+  "boundaryPanel.disconnectedOutOf": "A wire out of {name} was disconnected in {count, plural, one {# other place} other {# other places}}.",
   "boundaryPanel.usedIn": "used in {count, plural, one {# place} other {# places}}",
   "boundaryPanel.promotion.title": "Show \"{row}\" on {name}",
   "boundaryPanel.promotion.action": "Show on {name}",

@@ -851,7 +851,9 @@ const boundaryUnbind: CommandDefinition = {
       if (!bindingMatchesEndpoint(found.item.binds, target)) return [err('boundary.bindMissing', `boundary.unbind: boundary ${side.slice(0, -1)} '${params.itemId}' does not bind '${params.node}/${params.port}'`)]
       const prepared = unbindParams(doc, params, context)
       if ((params.keepItem === true || params.keepInput === true) && prepared.retainType === undefined) return [err('params.invalid', 'boundary.unbind: cannot retain a pin without its declared type')]
-      if (prepared.retainType === undefined) removeItem()
+      if (prepared.retainType === undefined && !def.keepUnusedPins)
+        tx.set([...path, 'binds'], { kind: 'unbound', type: { kind: 'wildcard' } })
+      else if (prepared.retainType === undefined) removeItem()
       else {
         const binding = { kind: 'unbound', type: prepared.retainType }
         const boundary = withBoundaryItems(def.boundary, side, boundaryItems(def.boundary, side).map((item) =>

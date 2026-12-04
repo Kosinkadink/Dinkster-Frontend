@@ -9,7 +9,7 @@ import { coreCommandRegistry } from '../src/commands/core-commands.js'
 import { DocumentStore } from '../src/commands/store.js'
 import { loadDocument } from '../src/format/migrate.js'
 import type { Boundary, BoundaryItem, GraphDef, Json, WorkflowDocument } from '../src/format/document.js'
-import { asGraphDefId, asLineageId, asNodeId, asPortId, asRerouteId } from '../src/ids.js'
+import { asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, asRerouteId } from '../src/ids.js'
 import { documentResolver } from '../src/compile/compile.js'
 import { deriveBoundarySchema } from '../src/schema/derive-boundary.js'
 import type { NodeSchema } from '../src/schema/model.js'
@@ -75,6 +75,53 @@ const portItem = (id: string): BoundaryItem => ({
 })
 
 const makeStore = (d: WorkflowDocument) => new DocumentStore(d, coreCommandRegistry())
+
+it('removes a last inside wire and all linked uses in one Undo, but keeps a surviving branch', () => {
+  const endpoint = (node: string, port: string) => ({ node: asNodeId(node), port: asPortId(port) })
+  const link = (id: string, target: string) => ({ id: asLinkId(id), from: endpoint('source', 'out'), to: endpoint(target, 'input') })
+  const first = { kind: 'port' as const, ...endpoint('first', 'in') }
+  const second = { kind: 'port' as const, ...endpoint('second', 'in') }
+  const document = doc({
+    g0: graph({ id: 'g0', nodes: { source: node('source'), a: node('a', { type: '#sub' }), b: node('b', { type: '#sub' }), control: node('control') },
+      links: { feedA: link('feedA', 'a'), feedB: link('feedB', 'b'), keep: link('keep', 'control') } }),
+    sub: graph({ id: 'sub', nodes: { first: node('first'), second: node('second') },
+      boundary: boundaryOf([{ id: 'input', binds: first, alsoBinds: [second] }], []) }),
+  })
+  const store = makeStore(document)
+  const remove = (id: string) => {
+    const outcome = store.dispatch({ command: 'node.remove', params: { graphId: 'sub', nodeIds: [id] } })
+    expect(outcome.ok, JSON.stringify(outcome.diagnostics)).toBe(true)
+  }
+  remove('first')
+  expect(store.doc.graphs.sub!.boundary).toEqual(document.graphs.sub!.boundary)
+  expect(store.doc.graphs.g0!.links).toEqual(document.graphs.g0!.links)
+  const before = store.doc
+  remove('second')
+  expect(boundaryItems(store.doc.graphs.sub!.boundary, 'inputs')).toEqual([])
+  expect(store.doc.graphs.g0!.links).toEqual({ keep: document.graphs.g0!.links.keep })
+  expect(store.undo()).toBe(true)
+  expect(store.doc).toEqual(before)
+  expect(store.dispatch({ command: 'boundary.setKeepUnusedPins', params: { graphId: 'sub', keep: true } }).ok).toBe(true)
+  remove('second')
+  const retained = store.doc
+  expect(retained.graphs.g0!.links).toEqual(before.graphs.g0!.links)
+  expect(retained.graphs.sub!.boundary).toEqual(before.graphs.sub!.boundary)
+  expect(store.dispatch({ command: 'boundary.setKeepUnusedPins', params: { graphId: 'sub', keep: false } }).ok).toBe(true)
+  expect(store.doc.graphs.g0!.links).toEqual({ keep: document.graphs.g0!.links.keep })
+  expect(store.undo()).toBe(true)
+  expect(store.doc).toEqual(retained)
+
+  const waiting = makeStore({ ...document, graphs: { ...document.graphs, sub: { ...document.graphs.sub!,
+    boundary: boundaryOf([{ id: 'input', binds: { kind: 'unbound', type: { kind: 'wildcard' } } }], []) } } })
+  const disconnect = (id: string) => waiting.dispatch({ command: 'link.disconnect', params: { graphId: 'g0', linkId: id } })
+  expect(disconnect('feedA').ok).toBe(true)
+  const pending = waiting.doc
+  expect(boundaryItems(pending.graphs.sub!.boundary, 'inputs')).toHaveLength(1)
+  expect(disconnect('feedB').ok).toBe(true)
+  expect(boundaryItems(waiting.doc.graphs.sub!.boundary, 'inputs')).toEqual([])
+  expect(waiting.undo()).toBe(true)
+  expect(waiting.doc).toEqual(pending)
+})
 
 // ---------------------------------------------------------------------------
 // batch atomicity
@@ -276,12 +323,13 @@ describe('boundary item lifecycle commands', () => {
     expect(boundaryItems(store.doc.graphs.sub!.boundary, 'outputs').map((item) => item.id)).toEqual(['widget'])
   })
 
-  it('retains an inert widget-tap boundary item when its node is removed', () => {
+  it('retains an inert widget-tap boundary item in manual mode when its node is removed', () => {
     const tapItem = {
       id: 'widget',
       binds: { kind: 'widgetTap', node: asNodeId('n1'), tap: asPortId('value') },
     } as BoundaryItem
     const store = makeStore(subDoc([], [tapItem]))
+    expect(store.dispatch({ command: 'boundary.setKeepUnusedPins', params: { graphId: 'sub', keep: true } }).ok).toBe(true)
 
     const outcome = store.dispatch({
       command: 'graph.deleteItems',
@@ -477,7 +525,7 @@ describe('boundary item lifecycle commands', () => {
           statePorts: ['start'], outputRoles: { next: { kind: 'state', statePort: 'start' } } } }),
         plain: node('plain', { type: '#body', values: { start: [7, 9] } }),
       } }),
-      body: graph({ id: 'body', nodes: { work: node('work', { type: schema.type }) }, boundary: boundaryOf([
+      body: graph({ id: 'body', keepUnusedPins: true, nodes: { work: node('work', { type: schema.type }) }, boundary: boundaryOf([
         { id: 'start', binds: { kind: 'port', node: asNodeId('work'), port: asPortId('value') } },
       ], [{ id: 'next', binds: { kind: 'port', node: asNodeId('work'), port: asPortId('result') } }]) }),
     })

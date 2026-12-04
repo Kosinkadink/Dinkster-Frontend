@@ -26,6 +26,7 @@ import {
   presentedType,
   sceneEndId,
   hitTest,
+  hoveredNodeAt,
   InteractionController,
   commandForScene,
   linkDropDestination,
@@ -222,6 +223,7 @@ import { pasteClipboardIntoTab } from './clipboard-paste.js'
 import { pastedImageName, readClipboardImage } from './clipboard-image.js'
 import { pendingClipboardText, writeClipboardText } from './clipboard-text.js'
 import { useAppMessage } from './locale.js'
+import { unusedPinNotices } from './unused-pin-notices.js'
 import { useSignal } from './solid-adapter.js'
 import { catalogNodeKey, runSearchAction } from './universal-search.js'
 import { isNativeTextScopeTarget, shortcutSuppressed } from './settings.js'
@@ -3081,6 +3083,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     tab: Tab
     readonly graphId: string
     readonly editGraphId: string
+    readonly editPath: readonly string[]
     readonly nodeSceneId?: string
     readonly groupSceneId?: string
     /** Drilled-occurrence identity: items resolved for one occurrence must not outlive a switch to another. */
@@ -3822,11 +3825,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         dispose: unsubscribe,
       }
     }
-    const dispatchGesture = async (tab: Tab, invocation: CommandInvocation): Promise<CommandOutcome> => {
+    let pointerDownPath: readonly string[] | undefined
+    const dispatchGesture = async (tab: Tab, invocation: CommandInvocation, path = pointerDownPath ?? tab.instancePath.get()): Promise<CommandOutcome> => {
       const target = captureLifecycleTarget(tab, currentGraphId(tab))
       try {
+        const before = tab.store.doc
         const outcome = await props.app.dispatchEditInBackground(tab, commandForScene(renderer.getScene(), invocation, tab.store.doc), logGestureRefusal)
         if (!outcome.ok && target.isCurrent()) showGestureRefusal(outcome.diagnostics)
+        if (outcome.ok && target.isCurrent())
+          for (const text of unusedPinNotices(before, outcome.doc, path)) props.app.showTransientStatus(text)
         return outcome
       } finally {
         target.dispose()
@@ -4128,9 +4135,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         : targetSceneNode === undefined ? [] : [targetSceneNode]
       const flattenRefusal = canFlattenSubgraph() ? flattenRefusalOfSelection(tab) : undefined
       const deletedLink = target.kind === 'link' ? menuScene.links.find((link) => link.id === target.linkId) : undefined
+      const deleteCommand = deletedLink && commandForScene(menuScene, { command: 'link.disconnect',
+        params: { graphId: menuScene.graphId, linkId: deletedLink.id } }, tab.store.doc)
       const deletedOccurrence = deletedLink?.source === undefined ? menuScene.occurrence
         : menuScene.nodes.find((node) => node.id === deletedLink.source?.frameId)?.frame?.occurrence
-      const deletePlan = deletedLink?.effectiveIdentity === undefined || deletedOccurrence === undefined || menuResolve === undefined
+      const deletePlan = deleteCommand?.command === 'boundary.unbind' || deletedLink?.effectiveIdentity === undefined || deletedOccurrence === undefined || menuResolve === undefined
         ? undefined : occurrencePlanner()?.planOccurrenceLinkMutation(tab.store.doc, menuResolve, {
           kind: 'disconnect', owner: deletedOccurrence.owner, bodyGraph: deletedOccurrence.bodyGraph, link: deletedLink.effectiveIdentity,
         })
@@ -4148,9 +4157,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             nodes: controller.getSelection(), reroutes: controller.getRerouteSelection(), groups: controller.getGroupSelection(),
           }) !== undefined,
         ).map((group): ResolvedMenuGroup => ({ ...group, items: group.items.map((item) => item.id === 'core.link.delete' && item.children === undefined && item.action.kind === 'command'
-          ? { ...item, ...(deletedLink?.effectiveIdentities !== undefined && deletePlan?.ok !== true ? { disabled: true } : {}),
+          ? { ...item, ...(deletedLink?.effectiveIdentities !== undefined && deleteCommand?.command !== 'boundary.unbind' && deletePlan?.ok !== true ? { disabled: true } : {}),
             action: { kind: 'command' as const, invocation: deletePlan?.ok === true ? deletePlan.invocation
-              : commandForScene(menuScene, item.action.invocation, tab.store.doc) } }
+              : deleteCommand?.command === 'boundary.unbind' ? deleteCommand : commandForScene(menuScene, item.action.invocation, tab.store.doc) } }
           : item.id !== 'core.node.mode' || item.children === undefined ? item : {
           ...item,
           children: item.children.map((child) => {
@@ -4247,6 +4256,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       setMenu({
         x: worldX * vp.scale + vp.x, y: worldY * vp.scale + vp.y, worldX, worldY, groups,
         tab, graphId: currentGraphId(tab), editGraphId,
+        editPath: menuSubgraph && targetSceneNode ? [...targetSceneNode.source?.instancePath ?? tab.instancePath.get(), targetSceneNode.source?.nodeId ?? targetSceneNode.id]
+          : menuScene.nodes.find((node) => node.id === deletedLink?.source?.frameId)?.frame?.instancePath ?? targetSceneNode?.source?.instancePath ?? tab.instancePath.get(),
         ...(targetSceneNode === undefined ? {} : { nodeSceneId: targetSceneNode.id }),
         ...(target.kind === 'group' ? { groupSceneId: target.groupId } : {}),
         pathKey: (viewInstancePath(tab) ?? []).join('/'),
@@ -5264,6 +5275,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         selectedNetViews.length === 0
       )
         return
+      if (selectedLinks.length === 1 && !nodeIds.length && !rerouteIds.length && !groupIds.length && !selectedNetViews.length) {
+        const linkId = selectedLinks[0]!
+        const unbind = commandForScene(scene, { command: 'link.disconnect', params: { graphId: scene.graphId, linkId } }, tab.store.doc)
+        if (unbind.command === 'boundary.unbind') {
+          const frameId = scene.links.find((link) => link.id === linkId)?.source?.frameId
+          const path = scene.nodes.find((node) => node.id === frameId)?.frame?.instancePath ?? tab.instancePath.get()
+          await dispatchGesture(tab, unbind, path)
+          return
+        }
+      }
       const effectiveLinks = selectedLinks.map((id) => {
         const link = scene.links.find((candidate) => candidate.id === id)
         return link?.effectiveIdentities ?? (link?.effectiveIdentity === undefined ? undefined : [link.effectiveIdentity])
@@ -5592,7 +5613,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       canvasEl.focus()
       if ((item.id.startsWith('core.member.') || item.id.startsWith('core.widget.representation.') || item.id.startsWith('core.repeat.carry') || item.id === 'core.widget.histogramVisibility' || item.id === 'core.region.until.disconnect') && refuseFrozenEdit()) return
       if (item.action.kind === 'command') {
-        props.app.dispatchTo(m.tab, item.action.invocation)
+        const before = m.tab.store.doc
+        void Promise.resolve(props.app.dispatchTo(m.tab, item.action.invocation)).then((outcome) => {
+          if (outcome.ok && activeTab() === m.tab)
+            for (const text of unusedPinNotices(before, outcome.doc, m.editPath)) props.app.showTransientStatus(text)
+        })
       } else {
         hostActions[item.action.action]?.(item.action.params, m)
       }
@@ -8271,6 +8296,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     let lastClientPointer: { x: number; y: number } | undefined
     const rememberWindowPointer = (e: PointerEvent): void => {
       lastClientPointer = { x: e.clientX, y: e.clientY }
+      if (e.type === 'pointerdown' && e.target === canvasEl) {
+        const rect = canvasEl.getBoundingClientRect()
+        const world = renderer.toWorld(e.clientX - rect.left, e.clientY - rect.top)
+        const node = hoveredNodeAt(renderer.getScene(), world.x, world.y)
+        pointerDownPath = node?.frame?.instancePath ?? node?.source?.instancePath ?? activeTab()?.instancePath.get()
+      }
       // Over the canvas or a preview's own controls, the pointer can be over a preview.
       setPreviewPointer(e.target === canvasEl || (e.target instanceof Element && e.target.closest('.node-output-pager, .node-media-overlay'))
         ? lastClientPointer : undefined)
