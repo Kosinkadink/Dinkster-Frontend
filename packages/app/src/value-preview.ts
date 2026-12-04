@@ -5,10 +5,10 @@
  * switches, json, a list of those, or the facts of a kind with no picture.
  */
 
-import { typeIdDisplayLabel, type NodePreview, type NodeValueContent } from '@dinkster/canvas'
+import { typeIdDisplayLabel, type NodePreview, type NodeValueContent, type NodeValueRegion } from '@dinkster/canvas'
 import { inputsOf, outputsOf, parseListTypeId, t, type Json, type NodeSchema, type TypeDisplayNames } from '@dinkster/core'
 import type { DinksterValuesClient, ValueDescriptor, ValueQuery } from '@dinkster/client'
-import type { ListNesting } from './peek-preview.js'
+import { imageBatchCount, type ListNesting } from './peek-preview.js'
 
 /** The open-typed preview output that marks a node drawing any kind. */
 export function anyKindPreviewOutput(schema: NodeSchema | undefined): string | undefined {
@@ -160,6 +160,94 @@ export function valueViewOf(
   return { content: { kind: 'facts', rows, message: t('preview.value.noPicture') }, caption: label }
 }
 
+type RegionMaskRecord = NonNullable<NodeValueRegion['mask']>
+const COLOR = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i
+const propertyText = (value: unknown): string | { readonly colors: readonly string[] } => {
+  if (Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === 'string' && COLOR.test(item))) return { colors: value as string[] }
+  if (typeof value === 'string') return COLOR.test(value) ? { colors: [value] } : JSON.stringify(value)
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  return JSON.stringify(value)
+}
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+const regionOf = (item: unknown): NodeValueRegion | undefined => {
+  if (!isRecord(item) || !isRecord(item['box'])) return undefined
+  const { x, y, width, height } = item['box']
+  if (typeof x !== 'number' || typeof y !== 'number' || typeof width !== 'number' || typeof height !== 'number') return undefined
+  const mask = item['mask']
+  const shape = isRecord(mask) ? mask['shape'] : undefined
+  const hasMask = isRecord(mask) && (mask['kind'] === 'packed' || mask['kind'] === 'soft') && typeof mask['data'] === 'string'
+    && Array.isArray(shape) && shape.length === 2 && shape.every((n) => typeof n === 'number' && Number.isSafeInteger(n) && n > 0)
+  return {
+    box: { x, y, width, height },
+    ...(typeof item['label'] === 'string' && item['label'] !== '' ? { label: item['label'] } : {}),
+    ...(typeof item['score'] === 'number' ? { score: item['score'] } : {}),
+    ...(hasMask ? { mask: mask as unknown as RegionMaskRecord } : {}),
+    properties: isRecord(item['properties'])
+      ? Object.entries(item['properties']).map(([key, value]) => [key.replace(/_/g, ' '), propertyText(value)] as const) : [],
+  }
+}
+
+/**
+ * The view of a REGION value from its 'regions' rendition, drawn on
+ * `background` when one is given. Undefined when the record is not regions.
+ */
+export function regionsViewOf(
+  record: unknown,
+  background?: { readonly width: number; readonly height: number; readonly picture: (index: number, signal: AbortSignal) => Promise<string | undefined> },
+): ValueView | undefined {
+  if (!isRecord(record) || !Array.isArray(record['frames'])) return undefined
+  const frames: NodeValueRegion[][] = []
+  for (const items of record['frames'] as unknown[]) {
+    if (!Array.isArray(items)) return undefined
+    const regions = items.map(regionOf)
+    if (regions.some((region) => region === undefined)) return undefined
+    frames.push(regions as NodeValueRegion[])
+  }
+  const all = frames.flat()
+  const size = record['image_size']
+  const made = Array.isArray(size) && typeof size[0] === 'number' && typeof size[1] === 'number'
+    ? { width: size[1], height: size[0] } : undefined
+  const masked = all.find((region) => region.mask !== undefined)?.mask
+  const frame = made ?? (background && { width: background.width, height: background.height })
+    ?? (masked && { width: masked.shape[1], height: masked.shape[0] })
+    ?? { width: Math.max(1, ...all.map((region) => Math.ceil(region.box.x + region.box.width))),
+      height: Math.max(1, ...all.map((region) => Math.ceil(region.box.y + region.box.height))) }
+  // Over several frames the count is of the regions in the first one, as each frame is shown on its own.
+  const count = frames[0]?.length ?? 0
+  const amount = { count, amount: String(count) }
+  const caption = made === undefined ? t('preview.value.regions', amount)
+    : t('preview.value.regionsOn', { ...amount, size: `${made.width} x ${made.height}` })
+  const content: NodeValueContent = all.length === 0 && background === undefined
+    ? { kind: 'message', message: t('preview.value.nothing'), empty: true }
+    : { kind: 'regions', frame, frames, ...(background === undefined ? {} : { background: background.picture }) }
+  return { content, caption }
+}
+
+/** A region mask as a grayscale PNG data URL, white where it covers the picture. */
+export function regionMaskPicture(mask: RegionMaskRecord): string | undefined {
+  const [height, width] = mask.shape
+  const bytes = Uint8Array.from(atob(mask.data), (char) => char.charCodeAt(0))
+  const soft = mask.kind === 'soft' ? new Float32Array(bytes.buffer, 0, Math.floor(bytes.length / 4)) : undefined
+  if (soft === undefined ? bytes.length * 8 < width * height : soft.length < width * height) return undefined
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const context = canvas.getContext('2d')
+  if (context === null) return undefined
+  const pixels = context.createImageData(width, height)
+  for (let index = 0; index < width * height; index++) {
+    // Packed masks are row-major bits, least significant bit first.
+    const level = soft === undefined ? (bytes[index >> 3]! >> (index & 7)) & 1 : Math.max(0, Math.min(1, soft[index]!))
+    const value = Math.round(level * 255)
+    pixels.data[index * 4] = value
+    pixels.data[index * 4 + 1] = value
+    pixels.data[index * 4 + 2] = value
+    pixels.data[index * 4 + 3] = 255
+  }
+  context.putImageData(pixels, 0, 0)
+  return canvas.toDataURL('image/png')
+}
+
 /** The text that "Copy as text" puts on the clipboard, for the kinds that offer it. */
 export function copyTextOf(content: NodeValueContent): string | undefined {
   if (content.kind === 'text') return content.text
@@ -173,6 +261,8 @@ export async function loadValuePreview(
   query: ValueQuery,
   names: TypeDisplayNames | undefined,
   signal?: AbortSignal,
+  /** The picture regions are drawn on: Preview's "drawn" output. */
+  background?: ValueQuery,
 ): Promise<NodePreview> {
   const peek = await values.peek(query, signal === undefined ? {} : { signal })
   if (!peek.available) {
@@ -192,8 +282,37 @@ export async function loadValuePreview(
     const text = await fetchText('json')
     if (text !== undefined) full.json = JSON.parse(text) as unknown
   }
+  if (descriptor.typeId === 'REGION') {
+    const text = await fetchText('regions')
+    const pictures = text === undefined || background === undefined ? undefined : await backgroundPictures(values, background, signal)
+    const view = text === undefined ? undefined : regionsViewOf(JSON.parse(text) as unknown, pictures)
+    if (view !== undefined) return { kind: 'value', value: view.content, ...(view.caption === undefined ? {} : { caption: view.caption }) }
+  }
   const view = valueViewOf(descriptor, names, full)
   return { kind: 'value', value: view.content, ...(view.caption === undefined ? {} : { caption: view.caption }) }
+}
+
+/**
+ * The pictures of an image value, one per frame: their size, and frame
+ * `index`'s picture as an object URL (the last picture past the end).
+ */
+async function backgroundPictures(values: DinksterValuesClient, query: ValueQuery, signal: AbortSignal | undefined) {
+  const peek = await values.peek(query, signal === undefined ? {} : { signal })
+  if (!peek.available) return undefined
+  const count = imageBatchCount(peek.descriptor)
+  const shape = peek.descriptor.meta?.['shape'] as readonly number[] | undefined
+  const info = peek.renditions.find((entry) => entry.kind === 'png' && entry.mime === 'image/png' && (count === 1 || entry.parameters?.includes('batch')))
+  if (count === undefined || shape === undefined || info === undefined) return undefined
+  const { descriptor } = peek
+  return {
+    width: shape[2]!, height: shape[1]!,
+    picture: async (index: number, frameSignal: AbortSignal) => {
+      const result = await values.rendition(query, info.kind, { descriptor, signal: frameSignal,
+        ...(count === 1 ? {} : { batch: Math.min(index, count - 1) }),
+        ...(info.version === undefined ? {} : { rendererVersion: info.version }) })
+      return result.available ? URL.createObjectURL(new Blob([result.bytes], { type: result.mime })) : undefined
+    },
+  }
 }
 
 /** The message shown before there is a value: nothing wired, or a run is needed. */

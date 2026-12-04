@@ -6,7 +6,7 @@
 import { registerCatalog } from '@dinkster/core'
 import { beforeAll, describe, expect, it } from 'vitest'
 import english from '../src/locales/en.json'
-import { drawnAsMedia, valueViewOf } from '../src/value-preview.js'
+import { drawnAsMedia, regionsViewOf, valueViewOf } from '../src/value-preview.js'
 
 beforeAll(() => registerCatalog('en', english))
 
@@ -49,5 +49,30 @@ describe('drawnAsMedia', () => {
     expect(drawnAsMedia('list<IMAGE>', { length: 0 })).toBe(false)
     expect(drawnAsMedia('AUDIO', { meta: { duration: 0 } })).toBe(false)
     expect(drawnAsMedia('LATENT')).toBe(false)
+  })
+})
+
+describe('regionsViewOf', () => {
+  const sign = { box: { x: 160, y: 160, width: 500, height: 150 }, label: 'red neon sign', score: 0.9234567, id: null,
+    mask: { kind: 'packed', shape: [750, 1000], data: 'AA==' }, properties: { text: 'OPEN', colors: ['#ff2200', '#ffd0c0'], font_size: 12 } }
+  const door = { box: { x: 420, y: 420, width: 260, height: 320 }, label: '', score: null, id: null, mask: null, properties: {} }
+
+  it('lists every frame of regions with their label, full score, mask and properties, colours as swatches', () => {
+    const view = regionsViewOf({ frames: [[sign, door], [door]], image_size: [750, 1000] })
+    expect(view?.caption).toBe('2 regions on 1000 x 750')
+    expect(view?.content).toEqual({ kind: 'regions', frame: { width: 1000, height: 750 }, frames: [[{
+      box: sign.box, label: 'red neon sign', score: 0.9234567, mask: sign.mask,
+      properties: [['text', '"OPEN"'], ['colors', { colors: ['#ff2200', '#ffd0c0'] }], ['font size', '12']],
+    }, { box: door.box, properties: [] }], [{ box: door.box, properties: [] }]] })
+  })
+
+  it('sizes the frame from the background, else the boxes, when the regions do not say what they were made for', () => {
+    const picture = async () => undefined
+    const on = regionsViewOf({ frames: [[door]], image_size: null }, { width: 1280, height: 720, picture })
+    expect(on?.caption).toBe('1 region')
+    expect(on?.content).toMatchObject({ kind: 'regions', frame: { width: 1280, height: 720 }, background: picture })
+    expect(regionsViewOf({ frames: [[door]], image_size: null })?.content).toMatchObject({ frame: { width: 680, height: 740 } })
+    expect(regionsViewOf({ frames: [[]], image_size: [64, 64] })?.content).toEqual({ kind: 'message', message: 'Nothing to show.', empty: true })
+    expect(regionsViewOf({ frames: [[{ box: { x: 1 } }]] })).toBeUndefined()
   })
 })

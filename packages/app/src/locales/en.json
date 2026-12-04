@@ -3573,5 +3573,10 @@
   "preview.value.frameRate": "Frames per second",
   "preview.value.strip": "Items of the list",
   "preview.value.stripItem": "Item {index} of {count}",
-  "preview.value.lists": "{count, plural, one {{amount} list of {inner}} other {{amount} lists of {inner}}}"
+  "preview.value.lists": "{count, plural, one {{amount} list of {inner}} other {{amount} lists of {inner}}}",
+  "preview.value.regions": "{count, plural, one {{amount} region} other {{amount} regions}}",
+  "preview.value.regionsOn": "{count, plural, one {{amount} region on {size}} other {{amount} regions on {size}}}",
+  "preview.value.regionsPicture": "Regions",
+  "preview.value.regionsFrame": "Frame",
+  "preview.value.score": "score {score}"
 }

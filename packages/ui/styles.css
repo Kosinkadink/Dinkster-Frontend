@@ -1919,6 +1919,9 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-region-draft { fill: var(--dinkster-accent-border); fill-opacity: 0.08; stroke: var(--dinkster-accent-border); stroke-width: 1.5; }
 .dinkster-regions-empty { fill: var(--dinkster-text-secondary); stroke: var(--dinkster-media-backdrop); stroke-width: var(--dinkster-space-4); paint-order: stroke; text-anchor: middle; font-family: var(--dinkster-font-family); font-size: var(--dinkster-type-body-size); pointer-events: none; }
 .dinkster-regions .dinkster-crop-overlay { pointer-events: none; }
+.dinkster-regions-picture { display: block; width: 100%; height: 100%; overflow: hidden; }
+.dinkster-regions-picture-frame { fill: none; stroke: var(--dinkster-border-strong); stroke-width: 1; stroke-dasharray: 3 3; }
+.dinkster-region rect.dinkster-region-mask { fill-opacity: 0.45; stroke: none; }
 .dinkster-regions .dinkster-crop-box, .dinkster-regions .dinkster-crop-handle { pointer-events: auto; }
 .dinkster-region-colors-label { flex: 1; padding-left: var(--dinkster-space-8); color: var(--dinkster-text-secondary); }
 .dinkster-region-color .dinkster-color-input { flex: 1; min-height: 0; height: var(--dinkster-input-canvas-height); font: inherit; }

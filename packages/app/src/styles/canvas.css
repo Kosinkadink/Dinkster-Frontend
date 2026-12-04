@@ -572,6 +572,18 @@
 .node-value-fact-label { color: var(--dinkster-text-secondary); }
 .node-value-message { margin: auto; color: var(--dinkster-text-muted); text-align: center; }
 .node-value-facts .node-value-message { margin: 4px 0 0; text-align: left; }
+/* Regions: the picture fills what the list under it leaves. */
+.node-value-overlay .node-value-body:has(.node-value-regions) { padding: 0; overflow: hidden; }
+.node-value-regions { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 0; }
+.node-value-regions-picture { position: relative; flex: 1 1 0; min-height: 48px; }
+.node-value-regions-frames { flex: none; display: flex; align-items: center; gap: 14px; padding: 4px 8px 0; }
+.node-value-regions-frames > :first-child { flex: 1 1 auto; min-width: 0; }
+.node-value-regions-frame { flex: none; color: var(--dinkster-text-secondary); font-variant-numeric: tabular-nums; }
+.node-value-region-rows { flex: none; max-height: 40%; overflow: auto; display: flex; flex-direction: column; gap: 2px; padding: 4px 8px 6px; border-top: 1px solid var(--dinkster-border-subtle); }
+.node-value-region-row { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; min-width: 0; }
+.node-value-region-number { color: var(--dinkster-text-muted); font-variant-numeric: tabular-nums; }
+.node-value-region-fact { display: inline-flex; align-items: center; gap: 3px; color: var(--dinkster-text-secondary); overflow-wrap: anywhere; }
+.node-value-swatch { width: 10px; height: 10px; flex: none; }
 .node-value-overlay .node-output-heading :is(button.product-button) {
   flex: none;
   width: calc(var(--node-output-caption-height) - 4px);

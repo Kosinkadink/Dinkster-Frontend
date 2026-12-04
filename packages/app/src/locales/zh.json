@@ -3568,5 +3568,10 @@
   "preview.value.frameRate": "每秒帧数",
   "preview.value.strip": "列表中的项",
   "preview.value.stripItem": "第 {index} 项，共 {count} 项",
-  "preview.value.lists": "{amount} 个列表，每个含 {inner}"
+  "preview.value.lists": "{amount} 个列表，每个含 {inner}",
+  "preview.value.regions": "{amount} 个区域",
+  "preview.value.regionsOn": "{size} 上的 {amount} 个区域",
+  "preview.value.regionsPicture": "区域",
+  "preview.value.regionsFrame": "帧",
+  "preview.value.score": "得分 {score}"
 }

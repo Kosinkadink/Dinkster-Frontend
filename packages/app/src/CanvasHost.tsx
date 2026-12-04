@@ -98,7 +98,7 @@ import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputPro
 import type { ExecutedImage } from './executed-image-inventory.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { colorFieldHasOpacity, colorKind, isCurveValue, isProjectDefaultTarget, isSaveTarget, resolveColorText, saveTargetDraft, type CurveValue } from '@dinkster/widgets'
-import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasItemStrip, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductConfirmationDialog, ProductDisclosure, ProductPanelMessage, ProductPath, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductScrollbar, type CanvasCropBox } from '@dinkster/ui'
+import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasItemStrip, CanvasRegionsPicture, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductConfirmationDialog, ProductDisclosure, ProductPanelMessage, ProductPath, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductScrollbar, type CanvasCropBox } from '@dinkster/ui'
 import { secretNamesRead } from './secret-names.js'
 import {
   activeLocale,
@@ -206,7 +206,8 @@ import { drawnAnewInputs, RunStandingMemory, runStandingFor } from './run-proble
 import { createGlslMirrorRunner } from './mirror-glsl-runner.js'
 import { createMirrorImageEstimator } from './mirror-image-previews.js'
 import { assetRowThumbnails, createPreviewLoader, validateBrowserMediaRendition, type NodePreviewStripItem, type PreviewSource } from './node-previews.js'
-import { copyTextOf } from './value-preview.js'
+import { copyTextOf, regionMaskPicture } from './value-preview.js'
+import { ProductSlider } from './ProductSlider.js'
 import { inRowValueKept, tabDocumentUnchanged, widgetEditorAnchorAlive, widgetEditorTarget } from './widget-editor-anchor.js'
 import { createAssetFieldImports } from './asset-field-imports.js'
 import { RowFocusOverlay, type RowFocusState, type RowRepresentation } from './editors/RowFocusOverlay.js'
@@ -1295,6 +1296,9 @@ export function NodeValueOverlay(props: {
                 <div class="node-value-message">{facts().message}</div>
               </div>
             }</Match>
+            <Match when={content().kind === 'regions' && content() as Extract<NodeValueContent, { kind: 'regions' }>}>{(drawn) =>
+              <NodeRegionsValue content={drawn()} />
+            }</Match>
             <Match when={content().kind === 'message' && content() as Extract<NodeValueContent, { kind: 'message' }>}>{(note) =>
               <Show when={note().empty} fallback={<div class="node-value-message" data-testid="value-message">{note().message}</div>}>
                 <ProductPanelMessage message={note().message} testId="value-message" />
@@ -1304,6 +1308,65 @@ export function NodeValueOverlay(props: {
         </div>
       </NodeMediaWorld>
     </NodeOverlayRoot>
+  )
+}
+
+/** Regions on their picture, one frame at a time, with one line per region under them. */
+function NodeRegionsValue(props: { readonly content: Extract<NodeValueContent, { kind: 'regions' }> }) {
+  const message = useAppMessage()
+  const [index, setIndex] = createSolidSignal(0)
+  const regions = () => props.content.frames[Math.min(index(), props.content.frames.length - 1)] ?? []
+  // Masks become pictures only for the frame shown, so a long clip stays cheap.
+  const drawnRegions = createMemo(() => regions().map((region) => {
+    const mask = region.mask === undefined ? undefined : regionMaskPicture(region.mask)
+    return { box: region.box, label: region.label, ...(mask === undefined ? {} : { mask }) }
+  }))
+  const [background, setBackground] = createSolidSignal<string>()
+  createEffect(() => {
+    const picture = props.content.background
+    const frame = index()
+    if (picture === undefined) { setBackground(undefined); return }
+    const controller = new AbortController()
+    let url: string | undefined
+    void picture(frame, controller.signal).then((next) => {
+      if (controller.signal.aborted) { if (next !== undefined) URL.revokeObjectURL(next); return }
+      url = next
+      setBackground(next)
+    }, () => undefined)
+    // The previous frame's picture stays until the next one arrives.
+    onCleanup(() => { controller.abort(); if (url !== undefined) queueMicrotask(() => URL.revokeObjectURL(url!)) })
+  })
+  return (
+    <div class="node-value-regions" data-testid="value-regions">
+      <div class="node-value-regions-picture">
+        <CanvasRegionsPicture frame={props.content.frame} regions={drawnRegions()} background={background()}
+          color={presentedType(defaultTokens, { kind: 'concrete', name: 'REGION' }).color} label={message('preview.value.regionsPicture')} />
+      </div>
+      <Show when={props.content.frames.length > 1}>
+        <div class="node-value-regions-frames">
+          <ProductSlider ariaLabel={message('preview.value.regionsFrame')} min={0} max={props.content.frames.length - 1} step={1}
+            value={index()} onInput={setIndex} />
+          <span class="node-value-regions-frame">{`${index() + 1} / ${props.content.frames.length}`}</span>
+        </div>
+      </Show>
+      <Show when={regions().length > 0}>
+        <div class="node-value-region-rows">
+          <For each={regions()}>{(region, number) =>
+            <div class="node-value-region-row">
+              <span class="node-value-region-number">{number() + 1}</span>
+              <Show when={region.label}>{(label) => <span class="node-value-region-label">{label()}</span>}</Show>
+              <Show when={region.score !== undefined}><span class="node-value-region-fact">{message('preview.value.score', { score: String(region.score) })}</span></Show>
+              <For each={region.properties}>{([name, value]) =>
+                <span class="node-value-region-fact">{name}{' '}{typeof value === 'string' ? value
+                  : <For each={value.colors}>{(color) =>
+                    <svg class="node-value-swatch" viewBox="0 0 10 10" role="img" aria-label={color}><rect width="10" height="10" rx="2" fill={color} /></svg>
+                  }</For>}</span>
+              }</For>
+            </div>
+          }</For>
+        </div>
+      </Show>
+    </div>
   )
 }
 

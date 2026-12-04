@@ -418,13 +418,17 @@ export function deriveNodePreviewSurface(args: {
       }
       const values = args.values
       const names = args.typeDisplayNames
+      // Preview hands its background picture on as "drawn" for kinds drawn on a picture.
+      const drawnId = exec.artifact?.provenance.outputAliases?.[runtimeId]?.['drawn'] ?? 'drawn'
+      const background = typeId === 'REGION' && exec.nodes[runtimeId]?.outputs?.[drawnId] !== undefined
+        ? { jobId: exec.ref.prompt, nodeId: runtimeId, outputId: drawnId } : undefined
       const source: PreviewSource = {
         key: `value:${JSON.stringify([exec.key, runtimeId, outputId])}`,
         runtimeId,
         outputId,
         load: (signal) => values === undefined
           ? Promise.reject(new Error('The value cannot be read here.'))
-          : loadValuePreview(values, { jobId: exec.ref.prompt, nodeId: runtimeId, outputId }, names, signal),
+          : loadValuePreview(values, { jobId: exec.ref.prompt, nodeId: runtimeId, outputId }, names, signal, background),
       }
       const inline = valueViewOf(summary, names)
       const decoded = args.loader.resolve(source) ??
