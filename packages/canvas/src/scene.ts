@@ -2939,7 +2939,8 @@ function missingLayout(
   let y = tokens.headerHeight
   let contentWidth = measure(title, titleRenamed ? 'renamedTitle' : 'title') + TITLE_START + tokens.padX + canvasPaintTokens.node.titleWidthPadding
   const imported = node.ext?.['importer.inputs']
-  const importedLabels = imported !== null && typeof imported === 'object' && !Array.isArray(imported) && imported['type'] === node.type
+  const importedLabels = imported !== null && typeof imported === 'object' && !Array.isArray(imported) &&
+    'type' in imported && imported['type'] === node.type && 'labels' in imported
     ? imported['labels'] : undefined
   const savedLabels = {
     ...(importedLabels !== null && typeof importedLabels === 'object' && !Array.isArray(importedLabels)
