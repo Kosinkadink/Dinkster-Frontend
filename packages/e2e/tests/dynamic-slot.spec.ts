@@ -3,9 +3,12 @@ import { expect, test, waitForWorkspaceReady, type Page } from './fixtures.js'
 const activeDoc = (page: Page) => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
 
 async function pinPoint(page: Page, nodeId: string, portId: string, direction?: 'in' | 'out'): Promise<{ x: number; y: number }> {
-  await expect.poll(() => page.evaluate(({ nodeId, portId, direction }) =>
-    window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === nodeId)?.layout.pins.some((pin) =>
-      pin.portId === portId && !pin.widgetTap && (direction === undefined || pin.direction === direction)),
+  await expect.poll(() => page.evaluate(({ nodeId, portId, direction }) => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === nodeId)
+    const type = window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes[nodeId]!.type
+    return node !== undefined && (node.node as { type: string }).type === type && node.layout.pins.some((pin) =>
+      pin.portId === portId && !pin.widgetTap && (direction === undefined || pin.direction === direction))
+  },
   { nodeId, portId, direction })).toBe(true)
   return page.evaluate(({ nodeId, portId, direction }) => {
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === nodeId)!
@@ -44,23 +47,31 @@ async function drag(page: Page, from: { x: number; y: number }, to: { x: number;
 
 async function connect(page: Page, producer = 'image'): Promise<void> {
   await drag(page, await pinPoint(page, producer, 'out', 'out'), await pinPoint(page, 'slot', 'slot', 'in'))
+  await expect.poll(async () => Object.keys((await activeDoc(page)).graphs.g0!.links)).toHaveLength(1)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.length)).toBe(1)
 }
 
 async function disconnect(page: Page): Promise<void> {
   const input = await pinPoint(page, 'slot', 'slot')
   await drag(page, input, { x: input.x + 120, y: input.y + 120 })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.length)).toBe(0)
 }
 
 async function specialize(page: Page, key: 'image' | 'latent'): Promise<void> {
   const input = await pinPoint(page, 'slot', 'slot')
   await page.mouse.click(input.x, input.y, { button: 'right' })
   await page.locator(`[data-item-id="core.slot.specialize.${key}"]`).click()
+  await expect.poll(async () => selectedVariant(await activeDoc(page))).toBe(key)
+  await expect.poll(() => page.evaluate(() => (window.__dinksterTest!.renderer!.getScene().nodes
+    .find((node) => node.id === 'slot')?.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === 'slot') as { dynamicSlot?: { selected?: string } } | undefined)?.dynamicSlot?.selected)).toBe(key)
 }
 
 async function clearSpecialization(page: Page): Promise<void> {
   const input = await pinPoint(page, 'slot', 'slot')
   await page.mouse.click(input.x, input.y, { button: 'right' })
   await page.locator('[data-item-id="core.slot.specialize.clear"]').click()
+  await expect.poll(async () => selectedVariant(await activeDoc(page))).toBeUndefined()
+  await expect.poll(() => visibleWidgetIds(page)).toEqual([])
 }
 
 async function visibleWidgetIds(page: Page): Promise<string[]> {
@@ -80,6 +91,9 @@ async function setStrength(page: Page, value: string): Promise<void> {
   const input = page.getByTestId('widget-editor').locator('input')
   await input.fill(value)
   await input.press('Enter')
+  await expect(input).toBeHidden()
+  await expect.poll(() => page.evaluate(() => (window.__dinksterTest!.renderer!.getScene().nodes
+    .find((node) => node.id === 'slot')?.node as { values: Record<string, unknown> } | undefined)?.values['slot.strength'])).toBe(Number(value))
 }
 
 test.beforeEach(async ({ page }) => {
@@ -140,6 +154,7 @@ test('concrete fresh connect auto-specializes atomically and one undo restores t
   expect(Object.keys(doc.graphs.g0!.links)).toHaveLength(1)
 
   await page.keyboard.press('Control+z')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.length)).toBe(0)
   doc = await activeDoc(page)
   expect(selectedVariant(doc)).toBeUndefined()
   expect(Object.keys(doc.graphs.g0!.links)).toHaveLength(0)
@@ -320,11 +335,11 @@ test('a stale specialization is marked in the Problems panel and clears when res
   await connect(page, 'image')
   await specialize(page, 'latent')
   await page.getByRole('tab', { name: /^Problems/ }).click()
-  await expect(problems).toContainText('slot is set to latent data, but Image Producer sends an image.')
+  await expect(problems).toContainText('slot needs latent data, but Image Producer sends an image.')
   const slotRowMark = () => page.evaluate(() => window.__dinksterTest!.renderer!.getRowMarks()['slot']?.['slot'])
   await expect.poll(slotRowMark).toBe('error')
   // Derived, not logged: fixing the choice removes the entry on the next build.
   await specialize(page, 'image')
-  await expect(problems).not.toContainText('slot is set to latent data, but Image Producer sends an image.')
+  await expect(problems).not.toContainText('slot needs latent data, but Image Producer sends an image.')
   await expect.poll(slotRowMark).toBeUndefined()
 })
