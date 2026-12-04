@@ -1051,12 +1051,17 @@ test.beforeEach(async ({ page, widgetDocument }) => {
   })
 })
 
-test('mouse-opened Repeat choices ignore earlier keys while keyboard opening keeps its ring', async ({ page }) => {
+test('mouse-opened Repeat choices ignore earlier keys while typing fields and keyboard use keep their ring', async ({ page }, testInfo) => {
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     app.registerSchemas([{
       type: 'FocusValues', displayName: 'Values', category: 'test', source: 'v3', isOutputNode: false,
       body: [{ kind: 'output', id: 'values', type: { kind: 'list', element: { kind: 'concrete', name: 'INT' } } }],
+    }, {
+      type: 'FocusText', displayName: 'Text list', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'input', id: 'texts', optional: false,
+        type: { kind: 'list', element: { kind: 'concrete', name: 'STRING' } },
+        widget: { widgetType: 'LIST', options: {}, element: { widgetType: 'STRING', options: {} }, default: ['red', 'blue'] } }],
     }])
     await app.openDocument({
       format: 'dinkster-workflow', formatVersion: 1, lineage: 'repeat-focus', root: 'g0',
@@ -1064,6 +1069,7 @@ test('mouse-opened Repeat choices ignore earlier keys while keyboard opening kee
         g0: { id: 'g0', name: 'Repeat choices', nextOrdinal: 3, nets: {}, reroutes: {},
           nodes: {
             values: { id: 'values', type: 'FocusValues', values: {} },
+            texts: { id: 'texts', type: 'FocusText', values: {} },
             loop: { id: 'loop', type: '#body', values: { $times: 2 }, region: { kind: 'repeat', countPort: '$times' } },
           },
           links: { input: { id: 'input', from: { node: 'values', port: 'values' }, to: { node: 'loop', port: 'value' } } },
@@ -1074,7 +1080,7 @@ test('mouse-opened Repeat choices ignore earlier keys while keyboard opening kee
         },
       },
       view: { graphs: {
-        g0: { nodes: { values: { position: { x: 40, y: 80 } }, loop: { position: { x: 320, y: 80 }, frame: { open: true } } } },
+        g0: { nodes: { values: { position: { x: 40, y: 80 } }, texts: { position: { x: 40, y: 300 } }, loop: { position: { x: 320, y: 80 }, frame: { open: true } } } },
         body: { nodes: { widgets: { position: { x: 60, y: 80 } } } },
       } },
     }, 'Repeat choices')
@@ -1107,6 +1113,16 @@ test('mouse-opened Repeat choices ignore earlier keys while keyboard opening kee
   await expect(picker).toHaveCSS('outline-width', '1px')
   await expect(picker).toHaveCSS('outline-color', 'rgb(164, 181, 183)')
   await expect(picker).toHaveCSS('outline-offset', '2px')
+  await page.keyboard.press('Escape')
+  const textPoint = await nodeRowPoint(page, 'texts', 'texts')
+  await page.mouse.click(textPoint.x, textPoint.y)
+  const text = page.getByTestId('widget-editor').locator('textarea')
+  await text.click()
+  await expect(text).toBeFocused()
+  await expect(text).toHaveCSS('outline-style', 'solid')
+  await expect(text).toHaveCSS('outline-color', 'rgb(164, 181, 183)')
+  await expect(text).toHaveValue('["red","blue"]')
+  await page.screenshot({ path: testInfo.outputPath('mouse-clicked-typing-field.png'), animations: 'disabled' })
 })
 
 test('MARKDOWN previews safely and edits one undoable source string', async ({ page }, testInfo) => {
