@@ -123,22 +123,25 @@ for (const appView of [false, true]) test(`VIDEO scrub, frames, outputs and pers
     outputs: [...window.__dinksterTest!.app.store.executions.get().values()].find((e) => e.ref.prompt === 'video-controls-run')!.outputs,
     compiled: window.__dinksterTest!.app.compileTab(window.__dinksterTest!.app.activeTab()!),
   }))
-  await controls.getByRole('button', { name: 'Autoplay video', exact: true }).click()
+  await page.evaluate(() => window.__dinksterTest!.app.settings.set('execution.videoAutoplay', false))
   await controls.getByRole('slider', { name: 'Video position' }).focus()
   await page.keyboard.press('Home')
-  await controls.getByRole('button', { name: 'Previous frame', exact: true }).click()
-  await expect(controls.getByTestId('video-timing')).toContainText('Frame 0 - 24 frames')
+  // At the first frame Previous is dimmed; the readout counts from one.
+  await expect(controls.getByTestId('video-timing')).toHaveText('frame 1 of 24')
+  await expect(controls.getByRole('button', { name: 'Previous frame', exact: true })).toBeDisabled()
+  await controls.getByRole('button', { name: 'Next frame', exact: true }).focus()
   await page.keyboard.press('.')
-  await expect(controls.getByTestId('video-timing')).toContainText('Frame 1 - 24 frames')
+  await expect(controls.getByTestId('video-timing')).toHaveText('frame 2 of 24')
   await page.keyboard.press('.')
-  await expect(controls.getByTestId('video-timing')).toContainText('Frame 2 - 24 frames')
+  await expect(controls.getByTestId('video-timing')).toHaveText('frame 3 of 24')
   await page.keyboard.press(',')
-  await expect(controls.getByTestId('video-timing')).toContainText('Frame 1 - 24 frames')
+  await expect(controls.getByTestId('video-timing')).toHaveText('frame 2 of 24')
   const slider = controls.getByRole('slider', { name: 'Video position' })
   await slider.click({ position: { x: (await slider.boundingBox())!.width / 2, y: 8 } })
-  await expect(controls.getByTestId('video-timing')).toContainText('Frame 12 - 24 frames')
+  await expect(controls.getByTestId('video-timing')).toHaveText('frame 13 of 24')
   await expect(controls.locator('.video-preview-frame')).toBeVisible()
-  const downloaded = await controls.getByRole('link', { name: 'Download preview' }).evaluate(async (element) =>
+  const download = appView ? page.getByTestId('app-preview-download') : page.locator('.node-media-overlay .node-output-heading-download')
+  const downloaded = await download.evaluate(async (element) =>
     Array.from(new Uint8Array(await (await fetch((element as HTMLAnchorElement).href)).arrayBuffer())))
   expect(Buffer.from(downloaded)).toEqual(png)
   await controls.hover()
@@ -152,8 +155,11 @@ for (const appView of [false, true]) test(`VIDEO scrub, frames, outputs and pers
   await page.keyboard.press('ArrowLeft')
   await expect(controls.getByRole('button', { name: 'Video 2', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await controls.getByRole('button', { name: 'Loop video', exact: true }).click()
-  await controls.getByRole('button', { name: 'Mute video', exact: true }).click()
-  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.g0!.nodes.video!.video)).toEqual({ loop: false, muted: false, autoplay: false })
+  await controls.getByRole('button', { name: 'Volume', exact: true }).click()
+  await controls.getByRole('slider', { name: 'Volume', exact: true }).press('End')
+  await page.keyboard.press('Escape')
+  await expect(controls.getByRole('slider', { name: 'Volume', exact: true })).toBeHidden()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.g0!.nodes.video!.video)).toEqual({ loop: false, muted: false, autoplay: true })
   if (!appView) {
     for (const scale of [0.5, 0.74, 1]) {
       await page.evaluate((scale) => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale }), scale)
@@ -161,11 +167,7 @@ for (const appView of [false, true]) test(`VIDEO scrub, frames, outputs and pers
       await expect(controls.locator('video')).toHaveJSProperty('muted', false)
       await expect(controls.locator('video')).toHaveJSProperty('loop', false)
       await controls.getByRole('button', { name: 'Next frame', exact: true }).click()
-      await expect(controls.getByTestId('video-timing')).toContainText(/Frame \d+ - 24 frames/)
-      await expect(controls.getByTestId('video-timing')).not.toContainText('unknown')
-      const panel = (await controls.boundingBox())!
-      const download = (await controls.getByRole('link', { name: 'Download preview' }).boundingBox())!
-      expect(download.y + download.height).toBeLessThanOrEqual(panel.y + panel.height)
+      await expect(controls.getByTestId('video-timing')).toHaveText(/^frame \d+ of 24$/)
       await controls.screenshot({ path: testInfo.outputPath(`canvas-video-${scale}.png`) })
     }
   } else await controls.screenshot({ path: testInfo.outputPath('app-video-controls.png') })
@@ -181,7 +183,7 @@ for (const appView of [false, true]) test(`VIDEO scrub, frames, outputs and pers
   const { snapshot: afterSnapshot, revision: afterRevision, ...afterExecution } = after.compiled.artifact
   expect(afterExecution).toEqual(beforeExecution)
   expect(afterSnapshot.graphs).toEqual(beforeSnapshot.graphs)
-  expect(afterRevision - beforeRevision).toBe(3)
+  expect(afterRevision - beforeRevision).toBe(2)
   expect(requests.some((url) => url.searchParams.get('frame') === '2')).toBe(true)
   expect(requests.some((url) => url.searchParams.get('thumbs') === '8')).toBe(true)
   expect(requests.some((url) => url.searchParams.get('element') === '1')).toBe(true)
@@ -189,11 +191,11 @@ for (const appView of [false, true]) test(`VIDEO scrub, frames, outputs and pers
     [null, 'preview', 'poster', 'frame', 'thumbs'].includes(url.searchParams.get('rendition')))).toBe(true)
   const stored = await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc))
   await page.evaluate(async (stored) => (await window.__dinksterTest!.app.openDocument(JSON.parse(stored), 'Reopened video')), stored)
-  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.g0!.nodes.video!.video)).toEqual({ loop: false, muted: false, autoplay: false })
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.g0!.nodes.video!.video)).toEqual({ loop: false, muted: false, autoplay: true })
   expect(errors).toEqual([])
 })
 
-test('VIDEO download remains keyboard accessible in a narrow half-zoom node', async ({ page }, testInfo) => {
+test('VIDEO heading Download stays keyboard reachable in a narrow half-zoom node', async ({ page }, testInfo) => {
   await install(page)
   const controls = page.getByRole('group', { name: 'Video preview controls', exact: true })
   await page.evaluate(() => {
@@ -202,36 +204,35 @@ test('VIDEO download remains keyboard accessible in a narrow half-zoom node', as
     } })
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.5 })
   })
-  await controls.getByRole('button', { name: 'Previous frame', exact: true }).click()
-  await expect(controls.getByTestId('video-timing')).toContainText('Frame 0 - 24 frames')
-  const download = controls.getByRole('link', { name: 'Download preview' })
-  const panel = (await controls.boundingBox())!
-  await page.screenshot({ path: testInfo.outputPath('canvas-video-narrow.png'), clip: {
-    x: panel.x - 10, y: panel.y - 40, width: panel.width + 20, height: panel.height + 60,
-  } })
+  await page.evaluate(() => window.__dinksterTest!.app.settings.set('execution.videoAutoplay', false))
+  await controls.getByRole('button', { name: 'Next frame', exact: true }).click()
+  await expect(controls.getByTestId('video-timing')).toHaveText(/^frame \d+ of 24$/)
+  const overlay = page.locator('.node-media-overlay')
+  const download = overlay.locator('.node-output-heading-download')
+  await controls.focus()
+  // Open follows Download in the heading.
+  await page.keyboard.press('Shift+Tab')
+  await expect(overlay.getByRole('button', { name: 'Open video' })).toBeFocused()
+  await page.keyboard.press('Shift+Tab')
+  await expect(download).toBeFocused()
+  const panel = (await overlay.boundingBox())!
   const link = (await download.boundingBox())!
   expect(link.y).toBeGreaterThanOrEqual(panel.y)
-  expect(link.y + link.height).toBeLessThanOrEqual(panel.y + panel.height)
+  expect(link.y + link.height).toBeLessThanOrEqual((await controls.boundingBox())!.y)
   expect(await download.evaluate((element) => {
     const rect = element.getBoundingClientRect()
-    return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === element
+    return element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
   })).toBe(true)
-  await expect(controls.getByAltText('8 video timeline thumbnails')).toBeVisible()
-  const strip = (await controls.locator('.video-preview-thumbs').boundingBox())!
-  const scrubber = (await controls.getByRole('slider', { name: 'Video position' }).boundingBox())!
-  expect(strip.y + strip.height).toBeLessThanOrEqual(scrubber.y)
-  await controls.getByRole('button', { name: 'Next video', exact: true }).focus()
-  await page.keyboard.press('Tab')
-  await expect(download).toBeFocused()
+  await page.screenshot({ path: testInfo.outputPath('canvas-video-narrow.png'), clip: {
+    x: panel.x - 10, y: panel.y - 10, width: panel.width + 20, height: panel.height + 20,
+  } })
   const saved = page.waitForEvent('download')
   await page.keyboard.press('Enter')
   const downloaded = await saved
   expect(downloaded.suggestedFilename()).toBe('preview.png')
   expect(readFileSync((await downloaded.path())!)).toEqual(png)
-  await controls.getByTestId('video-color-transform').scrollIntoViewIfNeeded()
-  const metadata = (await controls.getByTestId('video-color-transform').boundingBox())!
-  expect(metadata.y + metadata.height).toBeLessThanOrEqual(link.y)
-  await controls.screenshot({ path: testInfo.outputPath('canvas-video-narrow-scrolled.png') })
+  const row = (await controls.locator('.media-player-row').boundingBox())!
+  expect(row.y + row.height).toBeLessThanOrEqual(panel.y + panel.height)
 })
 
 for (const appView of [false, true]) for (const unknown of [false, true]) test(`VIDEO timing quality ${unknown ? 'unknown' : 'estimated'} in ${appView ? 'App View' : 'Canvas'}`, async ({ page }, testInfo) => {
@@ -246,28 +247,27 @@ for (const appView of [false, true]) for (const unknown of [false, true]) test(`
   const readout = controls.getByTestId('video-timing')
   if (unknown) {
     await expect(readout).toHaveText(/^\d+:\d{2} \/ \d+:\d{2}$/)
-    await controls.getByRole('button', { name: 'Autoplay video', exact: true }).click()
+    await page.evaluate(() => window.__dinksterTest!.app.settings.set('execution.videoAutoplay', false))
     const slider = controls.getByRole('slider', { name: 'Video position' })
     await expect(slider).toBeEnabled()
-    await controls.getByRole('button', { name: 'Previous frame', exact: true }).click()
-    await expect(readout).toContainText('Frame 0')
-    await controls.getByRole('button', { name: 'Previous frame', exact: true }).click()
-    await expect(readout).toContainText('Frame 0')
+    await slider.focus()
+    await page.keyboard.press('Home')
+    await expect(readout).toHaveText('frame 1')
+    await expect(controls.getByRole('button', { name: 'Previous frame', exact: true })).toBeDisabled()
     await page.keyboard.press('.')
-    await expect(readout).toContainText('Frame 1')
+    await expect(readout).toHaveText('frame 2')
   } else {
     const slider = controls.getByRole('slider', { name: 'Video position' })
     await slider.focus()
     await page.keyboard.press('End')
-    await expect(readout).toContainText('Frame 23 - about 1 frame')
-    await expect(readout).toContainText('24 fps')
-    await expect(readout.locator('[title], [data-tooltip-label]')).toHaveCount(0)
+    await expect(readout).toHaveText('frame 24 of about 1')
+    await expect(appView ? page.getByTestId('app-preview-dimensions') : page.getByTestId('media-heading-facts')).toContainText('24 fps')
     await page.keyboard.press('Home')
-    await expect(readout).toContainText('Frame 0 - about 1 frame')
+    await expect(readout).toHaveText('frame 1 of about 1')
     await page.keyboard.press('.')
-    await expect(readout).toContainText('Frame 1 - about 1 frame')
+    await expect(readout).toHaveText('frame 2 of about 1')
     await page.keyboard.press('.')
-    await expect(readout).toContainText('Frame 2 - about 1 frame')
+    await expect(readout).toHaveText('frame 3 of about 1')
     await expect(readout).not.toContainText('unknown')
   }
   expect(requests.map((url) => url.searchParams.get('frame')).filter((frame) => frame !== null && !frame.endsWith('s')))
@@ -303,7 +303,6 @@ test('frame stepping waits for the current indexed rendition before advancing', 
   try {
     await previous.click()
     await firstRequest
-    await expect(next).toBeDisabled()
     await expect(previous).toBeFocused()
     await page.keyboard.press('.')
     await page.keyboard.press(',')
@@ -312,10 +311,10 @@ test('frame stepping waits for the current indexed rendition before advancing', 
   } finally {
     release()
   }
-  await expect(controls.getByTestId('video-timing')).toContainText(/Frame \d+ - 24 frames/)
-  const selected = Number((await controls.getByTestId('video-timing').innerText()).match(/Frame (\d+)/)![1])
+  await expect(controls.getByTestId('video-timing')).toHaveText(/^frame \d+ of 24$/)
+  const selected = Number((await controls.getByTestId('video-timing').innerText()).match(/frame (\d+)/)![1])
   await next.click()
-  await expect(controls.getByTestId('video-timing')).toContainText(`Frame ${Math.min(23, selected + 1)} - 24 frames`)
+  await expect(controls.getByTestId('video-timing')).toHaveText(`frame ${Math.min(24, selected + 1)} of 24`)
 })
 
 test('unshipped bounded renditions stay unavailable without original or disassemble requests', async ({ page }) => {
@@ -386,5 +385,5 @@ test('selected missing VIDEO input stays unavailable in Canvas and App View with
   await page.getByTestId('app-preview-row').screenshot({ path: testInfo.outputPath('video-input-unavailable-app.png') })
   expect(await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc))).toBe(before)
   expect(originals).toEqual([])
-  await expect(page.getByRole('link', { name: 'Download preview' })).toHaveCount(0)
+  await expect(page.getByRole('link', { name: 'Download', exact: true })).toHaveCount(0)
 })

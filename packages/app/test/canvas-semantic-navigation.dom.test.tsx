@@ -107,6 +107,10 @@ describe('buildCanvasSemanticItems', () => {
 
     expect(items[0]?.label).toContain('preview error: Invalid expression: unexpected token')
     expect(items[0]?.label).not.toContain('live result')
+    const unknown = buildCanvasSemanticItems({ scene, states: {}, badges: {}, rowProblems: {},
+      outputTexts: { source: { text: '', unknown: true } } })
+    expect(unknown[0]?.label).toContain('no value yet')
+    expect(unknown[0]?.label).not.toContain('recorded result')
   })
 
   it('announces minimized state and hidden connected endpoint counts without exposing hidden pins', () => {

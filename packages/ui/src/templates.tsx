@@ -10,10 +10,11 @@ import Check from 'lucide-solid/icons/check'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import Download from 'lucide-solid/icons/download'
 import Search from 'lucide-solid/icons/search'
-import { ProductIcon, ProductTextButton, ProductSearchInput } from './controls.js'
+import { ProductIcon, ProductButton, ProductSearchInput } from './controls.js'
 import { ProductPageAnswer, ProductPageLoad } from './page-load-content.js'
 import type { createPageLoad } from './page-load.js'
 import { ProductPanelMessage } from './messages.js'
+import { ProductScrollbar } from './scroll.js'
 
 /** One template on the Templates page. */
 export interface ProductTemplateEntry {
@@ -141,6 +142,7 @@ export function ProductTemplateTiles(props: {
       ? id === props.selected
       : index === 0
   return (
+    <>
     <ul
       ref={list}
       class="dinkster-template-tiles"
@@ -167,6 +169,8 @@ export function ProductTemplateTiles(props: {
         )}
       </For>
     </ul>
+    <ProductScrollbar target={() => list} />
+    </>
   )
 }
 
@@ -210,6 +214,8 @@ export function ProductTemplatesPage<T>(props: {
   const [detail, setDetail] = createSignal(false)
   let page!: HTMLDivElement
   let back: HTMLDivElement | undefined
+  let groupsPanel!: HTMLDivElement
+  let detailPanel!: HTMLElement
   const select = (id: string) => {
     props.onSelect(id)
     setDetail(true)
@@ -327,7 +333,7 @@ export function ProductTemplatesPage<T>(props: {
         role="region"
         aria-labelledby={heading}
       >
-        <div class="dinkster-templates-groups">
+        <div ref={groupsPanel} class="dinkster-templates-groups">
           <h1 id={heading} class="dinkster-title">
             {props.title}
           </h1>
@@ -339,6 +345,7 @@ export function ProductTemplatesPage<T>(props: {
             )}
           </Show>
         </div>
+        <ProductScrollbar target={() => groupsPanel} />
         <div class="dinkster-templates-main">
           <div class="dinkster-templates-bar">
             <span class="dinkster-templates-search">
@@ -373,13 +380,15 @@ export function ProductTemplatesPage<T>(props: {
             props.children
           }
         >
-          <aside class="dinkster-template-detail">
+          <aside ref={detailPanel} class="dinkster-template-detail">
             <div class="dinkster-templates-back" ref={back}>
-              <ProductTextButton
-                label={props.title}
+              <ProductButton
+                density="panel"
                 icon={ChevronLeft}
                 onClick={showList}
-              />
+              >
+                {props.title}
+              </ProductButton>
             </div>
             <Show when={props.load} fallback={props.children}>
               {(load) => (
@@ -389,6 +398,7 @@ export function ProductTemplatesPage<T>(props: {
               )}
             </Show>
           </aside>
+          <ProductScrollbar target={() => detailPanel} />
         </Show>
       </div>
     </div>

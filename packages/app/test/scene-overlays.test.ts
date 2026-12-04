@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { buildScene, defaultTokens, DEPRECATED_BADGE, executionErrorBadge, LAST_RUN_BADGE, LOG_INFO_BADGE, logWarningBadge, PROBLEM_ERROR_BADGE, PROBLEM_WARNING_BADGE, problemBadge, SUBGRAPH_BADGE, UNAVAILABLE_BADGE, type Scene } from '@dinkster/canvas'
-import { asConnectionId, asGraphDefId, asLinkId, asNodeId, asPortId, compile, coreCommandRegistry, documentNodeResolver, documentPrimitiveResolver, documentResolver, DocumentStore, inputsOf, loadDocument, occurrenceKey, parseDinksterNodes, solveOccurrenceTypes, type CompileArtifact, type GraphDef, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
+import { asConnectionId, asGraphDefId, asLinkId, asNodeId, asPortId, compile, diag, coreCommandRegistry, documentNodeResolver, documentPrimitiveResolver, documentResolver, DocumentStore, inputsOf, loadDocument, occurrenceKey, parseDinksterNodes, solveOccurrenceTypes, type CompileArtifact, type GraphDef, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import type { ExecutionState } from '@dinkster/client'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics, lastRunListCounts, representedPreviewAssetForNode, withRecordedAutomaticValues, retainProvenExecution, selectedPreviewAssetForNode } from '../src/scene-overlays.js'
@@ -129,13 +129,15 @@ describe('selected asset preview qualification', () => {
     })
   })
 
-  it('dispatches exact MIME channels and keeps audio and unregistered assets out of selected-input previews', () => {
+  it('dispatches image, video and audio MIME channels and rejects unregistered assets', () => {
     const previewRendererFor = vi.fn(previewRegistry.previewRendererFor)
     expect(selectedPreviewAssetForNode(node({ ...image('4'), name: 'clip.webm', mediaType: 'video/webm' }), previewRendererFor)).toEqual({
       digest: `blake3:${'4'.repeat(64)}`, name: 'clip.webm', count: 1, mediaType: 'video/webm', mediaKind: 'video',
     })
     expect(previewRendererFor).toHaveBeenCalledWith('video/webm')
-    expect(selectedPreviewAssetForNode(node({ ...image('5'), mediaType: 'audio/wav' }), previewRendererFor)).toBeUndefined()
+    expect(selectedPreviewAssetForNode(node({ ...image('5'), name: 'sound.wav', mediaType: 'audio/wav' }), previewRendererFor)).toEqual({
+      digest: `blake3:${'5'.repeat(64)}`, name: 'sound.wav', count: 1, mediaType: 'audio/wav', mediaKind: 'audio',
+    })
     expect(selectedPreviewAssetForNode(node({ ...image('6'), mediaType: 'text/plain' }), previewRendererFor)).toBeUndefined()
   })
 
@@ -479,6 +481,108 @@ describe('region execution feedback overlay', () => {
 })
 
 describe('recorded text output overlay', () => {
+  it('shows an arriving value and its estimate on a body opened in place as on the body entered', () => {
+    const registry = scalarExpressionRegistry()
+    const resolve = (type: string): NodeSchema | undefined => {
+      const schema = registry.schemas.get(type)
+      return schema === undefined ? undefined : { ...schema, mirror: {
+        kind: 'expression', precision: 'bounded', tolerance: { relative: 1e-12 }, grammarVersion: 2,
+      } }
+    }
+    const math = (expression: string, a: number) => ({ type: 'dinkster.math.expression',
+      values: { expression, 'values.a': a }, dynamic: { values: { members: ['a'] } } })
+    const doc = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'in-place-values', root: 'root',
+      graphs: {
+        root: { id: 'root', name: 'Root', nets: {}, reroutes: {}, nextOrdinal: 3, nodes: {
+          outer: { id: 'outer', ...math('a + 2', 4) },
+          frame: { id: 'frame', type: '#body', values: { $times: 2 }, region: { kind: 'repeat', countPort: '$times' } },
+        }, links: { wire: { id: 'wire', from: { node: 'outer', tap: 'expression' }, to: { node: 'frame', port: 'x' } } } },
+        body: { id: 'body', name: 'Body', nets: {}, reroutes: {}, links: {}, nextOrdinal: 2,
+          nodes: { inner: { id: 'inner', ...math('a * 3', 5) } }, boundary: { body: [
+            { kind: 'input', id: 'x', binds: { kind: 'port', node: 'inner', port: 'expression' } },
+            { kind: 'output', id: 'y', binds: { kind: 'port', node: 'inner', port: 'float' } },
+          ] } },
+      }, view: { graphs: { root: { nodes: { outer: { position: { x: 0, y: 0 } }, frame: { position: { x: 400, y: 0 }, frame: { open: true } } } } } },
+    }).document!
+    const shown = (entered: boolean) => {
+      const viewed = buildScene({ document: doc, graphId: entered ? 'body' : 'root', resolve,
+        ...(entered ? { occurrence: { owner: { instancePath: [], node: asNodeId('frame') }, plannerAvailable: false } } : {}),
+        tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      const model = deriveSceneOverlays({ ...base, scene: viewed, doc, graphId: entered ? 'body' : 'root',
+        def: doc.graphs[entered ? 'body' : 'root'], instancePath: entered ? ['frame'] : [], resolveSchema: resolve,
+        mirrorPreviews: true, frozen: false })
+      const id = viewed.nodes.find((node) => entered ? node.id === 'inner' : node.source?.nodeId === 'inner')!.id
+      return { arriving: model.companions[id]?.expression, preview: model.outputTexts[id]?.text }
+    }
+    expect(shown(true).arriving).toEqual({ value: 'a + 2' })
+    expect(shown(false)).toEqual(shown(true))
+  })
+
+  it('shows the latest completed round in open and entered bodies without sibling or unfinished results', () => {
+    const registry = scalarExpressionRegistry()
+    const textSchema: NodeSchema = { type: 'Text', displayName: 'Text', category: 'test', source: 'v3', isOutputNode: false, body: [
+      { kind: 'output', id: 'text', type: { kind: 'concrete', name: 'STRING' }, preview: true },
+    ] }
+    const resolve = (type: string): NodeSchema | undefined => {
+      if (type === 'Text') return textSchema
+      const schema = registry.schemas.get(type)
+      return schema === undefined ? undefined : { ...schema, mirror: {
+        kind: 'expression', precision: 'bounded', tolerance: { relative: 1e-12 }, grammarVersion: 2,
+      } }
+    }
+    const doc = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'round-previews', root: 'root',
+      graphs: {
+        root: { id: 'root', name: 'Root', nodes: Object.fromEntries(['loop', 'sibling'].map((id) => [id,
+          { id, type: '#body', values: { '$times': 12 }, region: { kind: 'repeat', countPort: '$times' } }])),
+          links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 },
+        body: { id: 'body', name: 'Body', nodes: {
+          math: { id: 'math', type: 'dinkster.math.expression', values: { expression: 'a', 'values.a': 3 },
+            dynamic: { values: { members: ['a'] } } },
+          text: { id: 'text', type: 'Text', values: {} },
+        }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2, boundary: { body: [] } },
+      }, view: { graphs: { root: { nodes: {
+        loop: { position: { x: 0, y: 0 }, frame: { open: true } },
+        sibling: { position: { x: 900, y: 0 }, frame: { open: true } },
+      } } } },
+    }).document!
+    const toSource = { 'loop/math': 'loop.math', 'loop/text': 'loop.text',
+      'sibling/math': 'sibling.math', 'sibling/text': 'sibling.text' }
+    const progress = (typeId: string, value: string | number, state = 'done') =>
+      ({ state, outputs: { [typeId === 'STRING' ? 'text' : 'float']: { typeId, value } } })
+    const nodes = {
+      'loop[10]/math': progress('FLOAT', 41), 'loop[10]/text': progress('STRING', 'round ten'),
+      'loop[2]/math': progress('FLOAT', 17), 'loop[2]/text': progress('STRING', 'round two'),
+      'loop[11]/math': progress('FLOAT', 99), 'loop[11]/text': progress('STRING', 'unfinished'),
+      'sibling[10]/math': progress('FLOAT', 73), 'sibling[10]/text': progress('STRING', 'sibling'),
+    }
+    const execution = exec({ nodes, artifact: { provenance: { toSource } },
+      regions: { loop: { iterationStates: { 2: 'completed', 10: 'completed', 11: 'running' } } } })
+    for (const entered of [false, true]) {
+      const viewed = buildScene({ document: doc, graphId: entered ? 'body' : 'root', resolve,
+        ...(entered ? { occurrence: { owner: { instancePath: [], node: asNodeId('loop') }, plannerAvailable: false } } : {}),
+        tokens: defaultTokens, measure: (text) => text.length * 6,
+        widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      const output = (run = execution, frozen = true, exact = true) => deriveSceneOverlays({ ...base, scene: viewed, exec: run, doc,
+        graphId: entered ? 'body' : 'root', def: doc.graphs[entered ? 'body' : 'root'],
+        instancePath: entered ? ['loop'] : [], resolveSchema: resolve, frozen,
+        exactProducer: (id) => exact && (id === 'loop.math' || id === 'loop.text') })
+      const id = (name: string) => viewed.nodes.find((node) => entered ? node.id === name
+        : node.source?.nodeId === name && node.source.instancePath[0] === 'loop')!.id
+      expect(output().outputTexts[id('math')]?.text).toBe('41')
+      expect(output().outputTexts[id('text')]?.text).toBe('round ten')
+      expect(output({ ...execution, roundFinishedAt: { 'loop[2]': 20, 'loop[10]': 10 } })
+        .outputTexts[id('math')]?.text).toBe('17')
+      expect(output(execution, false).outputTexts[id('math')]?.text).toBe('41')
+      expect(output(execution, false).outputTexts[id('text')]?.text).toBe('round ten')
+      expect(output(execution, false, false).outputTexts[id('math')]?.text).not.toBe('41')
+      expect(output(execution, false, false).outputTexts[id('text')]).toEqual({ text: 'round ten', stale: true })
+      const completed = exec({ ...execution, regions: { loop: { iterationStates: { 11: 'completed' } } } })
+      expect(output(completed).outputTexts[id('math')]?.text).toBe('99')
+      expect(output(completed).outputTexts[id('text')]?.text).toBe('unfinished')
+      expect(output({ ...execution, nodes: {} }).outputTexts[id('text')]).toBeUndefined()
+    }
+  })
+
   it('preserves every line of estimated and recorded formula text', () => {
     const schema: NodeSchema = {
       type: 'test.concatenate', displayName: 'Concatenate Text', category: 'test', source: 'v3', isOutputNode: false,
@@ -1059,6 +1163,25 @@ describe('retainProvenExecution', () => {
 
 describe('deriveSceneOverlays', () => {
 
+  it('shows regions metadata only for a current, known occurrence and an available output', () => {
+    const meta = { region_count: 3, region_frames: 2, region_fields: ['custom', 'score'] }
+    const nodes = { n1: { state: 'done', outputs: { regions: { typeId: 'REGION', meta } } } }
+    const options = { ...base, scene: scene([{ id: 'n1' }]), exec: exec({ nodes }) }
+    expect(deriveSceneOverlays({ ...options, frozen: true }).regionMetadataFor('n1', 'regions')).toEqual(meta)
+    expect(deriveSceneOverlays(options).regionMetadataFor('n1', 'regions')).toBeUndefined()
+    expect(deriveSceneOverlays({ ...options, exactProducer: () => true }).regionMetadataFor('n1', 'regions')).toEqual(meta)
+    expect(deriveSceneOverlays({ ...options, frozen: true, instancePath: undefined }).regionMetadataFor('n1', 'regions')).toBeUndefined()
+    expect(deriveSceneOverlays({ ...options, frozen: true }).regionMetadataFor('n1', 'missing')).toBeUndefined()
+    const iterations = (second: typeof nodes.n1) => deriveSceneOverlays({
+      ...options, frozen: true, instancePath: ['loop'],
+      exec: exec({ nodes: { 'loop[0]/n1': nodes.n1, 'loop[1]/n1': second },
+        artifact: { provenance: { toSource: { 'loop/n1': 'loop.n1' }, fromSource: {} } } }),
+    }).regionMetadataFor('n1', 'regions')
+    expect(iterations(nodes.n1)).toEqual(meta)
+    expect(iterations({ state: 'done', outputs: { regions: { typeId: 'REGION', meta: { ...meta, region_count: 4 } } } })).toBeUndefined()
+    expect(iterations({ state: 'done', outputs: {} } as typeof nodes.n1)).toBeUndefined()
+  })
+
   it('abstains from occurrence-keyed overlays when the instance path is unknown', () => {
     const m = deriveSceneOverlays({
       ...base,
@@ -1444,6 +1567,18 @@ describe('deriveSceneOverlays', () => {
     }
   })
 
+  it('draws one tab for a problem the engine repeats on a node the app already stops', () => {
+    const occurrence = { instancePath: [], node: asNodeId('n1') }
+    const required = diag('warning', 'compile', 'compile.input.missing', 'missing source', { blocksExecution: true,
+      anchor: { occurrence, port: { node: asNodeId('n1'), port: asPortId('source') } } })
+    const refused = diag('error', 'validation', 'validation.missing-input', "Slot requires input 'source'", {
+      anchor: { occurrence, port: { node: asNodeId('n1'), port: asPortId('source') } } })
+    const state = exec({ nodes: { n1: { state: 'error' } }, errors: [refused] })
+    const nodeProblems = deriveProblemProjection({ diagnostics: [required, ...executionProblemDiagnostics(state)], graphId: 'root', instancePath: [] }).nodes
+    const overlays = deriveSceneOverlays({ ...base, scene: scene([{ id: 'n1' }]), exec: state, nodeProblems })
+    expect(overlays.badges.n1).toEqual([problemBadge(PROBLEM_ERROR_BADGE, 1)])
+  })
+
   it('projects blocked and expanded runtime facts onto their canvas nodes', () => {
     const m = deriveSceneOverlays({
       ...base,
@@ -1802,6 +1937,24 @@ describe('glsl image estimate overlay', () => {
     resolveSchema: resolveMirrorSchemas,
     mirrorPreviews: true,
     loader: upstreamLoader,
+  })
+
+  it('shows a recorded upstream image when the downstream node has not run', () => {
+    const source: PreviewSource = { key: 'peek:src', runtimeId: 'src', outputId: 'out', load: async () => decodedUpstream }
+    const model = deriveSceneOverlays({
+      ...mirrorBase(),
+      mirrorPreviews: false,
+      exec: exec({ nodes: { src: { state: 'done', outputs: { out: { typeId: 'IMAGE' } } } } }),
+      exactProducer: (id) => id === 'src',
+      values: {} as never,
+      loader: {
+        ...noLoader,
+        peekSource: (_values, _exec, candidates) => candidates.some((candidate) => candidate.node === 'src' && candidate.output === 'out') ? source : undefined,
+        resolve: () => decodedUpstream,
+      },
+    })
+    expect(model.previews.a1).toBe(decodedUpstream)
+    expect(model.previewSources.a1).toBe(source)
   })
 
   it('propagates estimates in dependency order regardless of scene and document order', () => {
@@ -2181,6 +2334,83 @@ describe('last run automatic warnings', () => {
     expect(lastRunAutomaticDiagnostics({ scene: view, execution, instancePath: ['sub'] }).map((d) => d.message))
       .toEqual(['The last run could not work out frame rate and used the default, 24.'])
     expect(lastRunAutomaticDiagnostics({ scene: view, execution, instancePath: [] })).toEqual([])
+  })
+
+  it('maps region-body records to the inner row and compares its compiled tap without leaking to another frame', () => {
+    const number = (id: string, extra: Record<string, unknown>) =>
+      ({ kind: 'input', id, type: { kind: 'concrete', types: ['FLOAT'] }, required: true,
+        widget: { type: 'NUMBER', min: 0, max: 1000 }, ...extra })
+    const registry = parseDinksterNodes({ schemaVersion: 2, dinkster: { schemaWire: 2 }, nodes: {
+      Source: { schemaVersion: 2, nodeType: 'Source', version: 1, displayName: 'Source', category: 'test',
+        body: [number('rate', { default: 48 }), number('fps', { default: 24, automatic: { formula: 'rate / 4' } }),
+          { kind: 'output', id: 'value', type: { kind: 'concrete', types: ['FLOAT'] } }] },
+      Receiver: { schemaVersion: 2, nodeType: 'Receiver', version: 1, displayName: 'Receiver', category: 'test',
+        body: [number('rate', { default: 1 }), { kind: 'output', id: 'value', type: { kind: 'concrete', types: ['FLOAT'] } }] },
+    } } as never)
+    const doc = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'region-automatic', root: 'root',
+      graphs: {
+        root: { id: 'root', name: 'Root', nodes: Object.fromEntries(['first', 'second'].map((id) => [id,
+          { id, type: '#body', values: { rate: [48] }, region: { kind: 'map', elementPorts: ['rate'] } }])),
+          links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 },
+        body: { id: 'body', name: 'Body', nodes: {
+          source: { id: 'source', type: 'Source', values: {} }, receiver: { id: 'receiver', type: 'Receiver', values: {} },
+        }, links: { l0: { id: 'l0', from: { node: 'source', tap: 'fps' }, to: { node: 'receiver', port: 'rate' } } },
+        nets: {}, reroutes: {}, nextOrdinal: 3, boundary: { body: [
+          { kind: 'input', id: 'rate', binds: { kind: 'port', node: 'source', port: 'rate' } },
+          { kind: 'output', id: 'source', binds: { kind: 'port', node: 'source', port: 'value' } },
+          { kind: 'output', id: 'result', binds: { kind: 'port', node: 'receiver', port: 'value' } },
+        ] } },
+      }, view: { graphs: {} },
+    }).document!
+    const resolve = (type: string) => registry.schemas.get(type)
+    const compiled = compile({ document: doc, revision: 1, resolve, scope: { kind: 'full' },
+      connection: asConnectionId('c0'), schemaHash: 'h', graphFeatures: ['regions'] })
+    expect(compiled.ok, JSON.stringify(!compiled.ok && compiled.diagnostics)).toBe(true)
+    if (!compiled.ok) return
+    const execution = { ...exec(), artifact: compiled.artifact, automaticValues: [
+      { runtimeNodeId: 'second/source', inputId: 'fps', value: 99, workedOut: false },
+      { runtimeNodeId: 'first/source', inputId: 'fps', value: 24, workedOut: false },
+    ] }
+    const viewed = buildScene({ document: doc, graphId: 'body', resolve, tokens: defaultTokens,
+      occurrence: { owner: { instancePath: [], node: asNodeId('first') }, plannerAvailable: false },
+      measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    expect(lastRunAutomaticDiagnostics({ scene: viewed, execution, instancePath: ['first'] })
+      .map((d) => [d.code, d.anchor?.port])).toEqual([
+        ['automatic.lastRunDefault', { node: 'source', port: 'fps' }],
+        ['automatic.lastRunTapDiffers', { node: 'source', port: 'fps' }],
+      ])
+    const frozen = withRecordedAutomaticValues(viewed, execution, ['first'])
+    const row = frozen.nodes.find((node) => node.id === 'source')!.layout.rows
+      .find((row) => row.kind === 'widget' && row.valueKey === 'fps')
+    expect(row).toMatchObject({ automatic: { value: 24, state: 'default' } })
+    expect(lastRunAutomaticDiagnostics({ scene: viewed, execution: { ...execution,
+      automaticValues: execution.automaticValues.slice(0, 1) }, instancePath: ['first'] })).toEqual([])
+    const opened = buildScene({ document: { ...doc, view: { graphs: { root: { nodes: {
+      first: { position: { x: 0, y: 0 }, frame: { open: true } },
+      second: { position: { x: 900, y: 0 }, frame: { open: true } },
+    } } } } }, graphId: 'root', resolve, tokens: defaultTokens,
+    measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    const firstSource = opened.nodes.find((node) => node.source?.nodeId === 'source' && node.source.instancePath[0] === 'first')!
+    expect(lastRunAutomaticDiagnostics({ scene: opened, execution, instancePath: [] })
+      .filter((d) => d.anchor?.port?.node === firstSource.id).map((d) => d.code))
+      .toEqual(['automatic.lastRunTapDiffers'])
+    expect(withRecordedAutomaticValues(opened, execution, []).nodes.find((node) => node.id === firstSource.id)!.layout.rows
+      .find((row) => row.kind === 'widget' && row.valueKey === 'fps'))
+      .toMatchObject({ automatic: { value: 24, state: 'default' } })
+    const secondSource = opened.nodes.find((node) => node.source?.nodeId === 'source' && node.source.instancePath[0] === 'second')!
+    expect(withRecordedAutomaticValues(opened, execution, []).nodes.find((node) => node.id === secondSource.id)!.layout.rows
+      .find((row) => row.kind === 'widget' && row.valueKey === 'fps'))
+      .toMatchObject({ automatic: { value: 99, state: 'default' } })
+    const round = { ...execution, automaticValues: execution.automaticValues.map((record) => ({
+      ...record, runtimeNodeId: record.runtimeNodeId.replace('/', '[2]/'),
+    })) }
+    expect(lastRunAutomaticDiagnostics({ scene: viewed, execution: round, instancePath: ['first'] })
+      .map((d) => [d.code, d.anchor?.port, d.message])).toEqual([
+        ['automatic.lastRunDefault', { node: 'source', port: 'fps' }, 'The last run could not work out fps and used the default, 24.'],
+        ['automatic.lastRunTapDiffers', { node: 'source', port: 'fps' }, 'The last run used 24 for fps, but Receiver got 12.'],
+      ])
+    expect(withRecordedAutomaticValues(opened, round, []).nodes)
+      .toEqual(withRecordedAutomaticValues(opened, execution, []).nodes)
   })
 
   it('finds a field promoted to a subgraph node through each boundary it crosses', () => {

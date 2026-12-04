@@ -21,7 +21,7 @@ it('shares held decoded answers, remains unknown while loading and discards reti
   await admitted
   expect(provider.read(digest)).toBeUndefined()
   expect(provider.isReading(digest)).toBe(true)
-  provider.reset()
+  expect(provider.retryUnknown()).toBe(true)
   complete({ digest, metadata: { facts: { width: 99 } } })
   await Promise.all([first, second])
   expect(provider.read(digest)).toBeUndefined()
@@ -36,6 +36,7 @@ it('shares held decoded answers, remains unknown while loading and discards reti
   expect(provider.isReading(digest)).toBe(false)
   expect(provider.read(digest)?.width).toBeUndefined()
   expect(provider.reason(digest)).toContain('45 degrees')
+  expect(provider.retryUnknown()).toBe(false)
   await provider.ensure(digest)
   expect(reads).toBe(2)
   provider.reset(false)
@@ -62,6 +63,11 @@ it('keeps unsupported facts unknown and records refusal or mismatched metadata w
   await provider.ensure(digest)
   expect(provider.read(digest)).toBeUndefined()
   expect(provider.reason(digest)).toContain('could not read this file')
+  expect(provider.retryUnknown()).toBe(true)
+  answer = { digest, metadata: { facts: { width: 127 } } }
+  await provider.ensure(digest)
+  expect(provider.read(digest)).toEqual({ width: 127 })
+  expect(provider.reason(digest)).toBeUndefined()
 })
 
 it('retries one failed file without losing other facts or duplicating an in-flight read', async () => {

@@ -198,6 +198,6 @@ test('a real missing model opens standalone review without posting a workflow', 
   await page.screenshot({ path: test.info().outputPath('real-missing-model-review.png') })
   await dialog.getByRole('button', { name: 'Close', exact: true }).last().click()
   await expect(row).toHaveCount(0)
-  expect(posts.filter((path) => !['/api/models/presence', '/api/models/downloads/plan', '/api/workflows/plan'].includes(path))).toEqual([])
+  expect(posts.filter((path) => !['/api/models/presence', '/api/models/downloads/plan'].includes(path))).toEqual([])
   expect(await page.evaluate(() => window.__dinksterTest!.app.store.executions.get().size)).toBe(0)
 })

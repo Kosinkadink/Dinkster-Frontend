@@ -16,11 +16,12 @@ import {
   type JSX,
 } from 'solid-js'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
+import Info from 'lucide-solid/icons/info'
 import Plus from 'lucide-solid/icons/plus'
 import TriangleAlert from 'lucide-solid/icons/triangle-alert'
-import { ProductButton, ProductIcon, ProductTextButton, ProductTextInput } from './controls.js'
-import { ProductDisclosure } from './account.js'
+import { ProductButton, ProductIcon, ProductTextInput } from './controls.js'
 import { ProductProgress } from './messages.js'
+import { ProductScrollbar } from './scroll.js'
 
 /** One project in the projects page's list. */
 export interface ProductProjectEntry {
@@ -47,6 +48,8 @@ export function ProductProjectsView(props: {
 }) {
   let backButton: HTMLDivElement | undefined
   let viewport!: HTMLDivElement
+  let listPanel!: HTMLDivElement
+  let detailPanel!: HTMLDivElement
   const keepVisibleFocus = (target: EventTarget | null) => {
     const panel = (target as Element | null)?.closest('.dinkster-projects-panel')
     if (!panel) return
@@ -73,12 +76,14 @@ export function ProductProjectsView(props: {
         <Show when={props.back}>
           {(back) => (
             <div class="dinkster-projects-back" ref={backButton}>
-              <ProductTextButton
-                label={back().label}
+              <ProductButton
+                density="panel"
                 icon={ChevronLeft}
                 disabled={back().disabled}
                 onClick={() => back().onSelect()}
-              />
+              >
+                {back().label}
+              </ProductButton>
             </div>
           )}
         </Show>
@@ -113,13 +118,15 @@ export function ProductProjectsView(props: {
           data-narrow-panel={props.narrowPanel ?? 'detail'}
         >
           <Show when={props.list}>
-            <div class="dinkster-projects-panel dinkster-projects-list">
+            <div ref={listPanel} class="dinkster-projects-panel dinkster-projects-list">
               {props.list}
             </div>
+            <ProductScrollbar target={() => listPanel} />
           </Show>
-          <div class="dinkster-projects-panel dinkster-projects-detail">
+          <div ref={detailPanel} class="dinkster-projects-panel dinkster-projects-detail">
             {props.children}
           </div>
+          <ProductScrollbar target={() => detailPanel} />
         </div>
       </div>
     </ProjectBack.Provider>
@@ -140,16 +147,6 @@ export function ProductProjectList(props: {
   loadingLabel: string
   /** A separate action cell keeps controls out of selection options. */
   action?: ((project: ProductProjectEntry) => JSX.Element) | undefined
-  /**
-   * Deleted projects, under a closed disclosure after the last project. Their
-   * rows cannot be selected; only Restore acts. Absent when there are none.
-   */
-  deleted?: {
-    title: string
-    restoreLabel: string
-    rows: readonly { id: string; name: string; detail: string }[]
-    onRestore: (id: string) => void
-  }
 }) {
   const heading = createUniqueId()
   return (
@@ -167,7 +164,6 @@ export function ProductProjectList(props: {
         onSelect={props.onSelect}
         loadingLabel={props.loadingLabel}
         action={props.action}
-        deleted={props.deleted}
       />
     </>
   )
@@ -202,14 +198,6 @@ export function ProductProjectRows(props: {
   loadingLabel: string
   /** Present for the grid's lifetime, even when no row currently has an action. */
   action?: ((project: ProductProjectEntry) => JSX.Element) | undefined
-  deleted?:
-    | {
-        title: string
-        restoreLabel: string
-        rows: readonly { id: string; name: string; detail: string }[]
-        onRestore: (id: string) => void
-      }
-    | undefined
 }) {
   let list!: HTMLUListElement
   const entries = createMemo(
@@ -309,7 +297,7 @@ export function ProductProjectRows(props: {
                     if (
                       button &&
                       cell.isConnected &&
-                      (button.disabled || !button.isConnected) &&
+                      (button.disabled || button.getAttribute('aria-disabled') === 'true' || !button.isConnected) &&
                       (document.activeElement === button ||
                         document.activeElement === document.body)
                     ) {
@@ -324,7 +312,7 @@ export function ProductProjectRows(props: {
                     childList: true,
                     subtree: true,
                     attributes: true,
-                    attributeFilter: ['disabled'],
+                    attributeFilter: ['disabled', 'aria-disabled'],
                   })
                   onCleanup(() => {
                     observer.disconnect()
@@ -418,38 +406,6 @@ export function ProductProjectRows(props: {
           </ul>
         )}
       </Show>
-      <Show when={props.deleted?.rows.length ? props.deleted : undefined}>
-        {(deleted) => (
-          <ProductDisclosure title={deleted().title}>
-            <ul
-              class="dinkster-projects-rows"
-              data-testid="deleted-projects"
-              aria-label={deleted().title}
-            >
-              <For each={deleted().rows}>
-                {(row) => {
-                  const name = createUniqueId()
-                  return (
-                    <li class="dinkster-project-row" data-state="deleted">
-                      <span id={name} class="dinkster-project-row-name">
-                        {row.name}
-                      </span>
-                      <span class="dinkster-project-row-detail">
-                        {row.detail}
-                      </span>
-                      <ProductTextButton
-                        label={deleted().restoreLabel}
-                        aria-describedby={name}
-                        onClick={() => deleted().onRestore(row.id)}
-                      />
-                    </li>
-                  )
-                }}
-              </For>
-            </ul>
-          </ProductDisclosure>
-        )}
-      </Show>
     </div>
   )
 }
@@ -458,6 +414,10 @@ export function ProductProjectRows(props: {
 export function ProductProjectHeader(props: {
   title: string
   subtitle?: string | undefined
+  /** A late answer that belongs at the end of the subtitle, after a dot. */
+  detail?: string | undefined
+  /** A failed late answer, shown at the end of the subtitle; pass it instead of detail. */
+  problem?: JSX.Element
   actions?: JSX.Element
 }) {
   const back = useContext(ProjectBack)
@@ -467,7 +427,13 @@ export function ProductProjectHeader(props: {
       <div class="dinkster-project-header-copy">
         <h2 class="dinkster-title">{props.title}</h2>
         <Show when={props.subtitle}>
-          <p class="dinkster-description">{props.subtitle}</p>
+          <p class="dinkster-description">
+            {props.subtitle}
+            <Show when={props.detail}>
+              <span class="dinkster-project-header-detail">{props.detail}</span>
+            </Show>
+            {props.problem}
+          </p>
         </Show>
       </div>
       <div class="dinkster-actions">{props.actions}</div>
@@ -482,26 +448,33 @@ export interface ProductProjectFact {
   detail?: string | undefined
   note?: JSX.Element
   noteAlign?: 'row' | 'value'
+  /** What the fact covers, behind an information icon beside its label, shown on hover and focus. */
+  info?: string | undefined
   action?: JSX.Element
 }
+
+let pathTextContext: CanvasRenderingContext2D | null | undefined
+let pathFontsReady: Promise<FontFaceSet> | undefined
 
 /** A selectable path keeps its final folder visible and reveals the full value when clipped. */
 export function ProductPath(props: { value: string; tooltip?: string }) {
   let path!: HTMLElement
-  let text!: HTMLSpanElement
+  let available = 0
   const [displayed, setDisplayed] = createSignal(props.value)
   const shortened = () => displayed() !== props.value
   const measure = () => {
-    if (!path.isConnected) return
+    if (!path.isConnected || !available) return
+    pathTextContext ??= document.createElement('canvas').getContext('2d')
+    if (!pathTextContext) return
+    const context = pathTextContext
+    const style = getComputedStyle(path)
+    context.font = style.font
+    context.letterSpacing = style.letterSpacing
+    const fits = (candidate: string) => context.measureText(candidate).width <= available
     const value = props.value
-    text.textContent = value
-    if (text.getBoundingClientRect().width <= path.clientWidth) {
+    if (fits(value)) {
       setDisplayed(value)
       return
-    }
-    const fits = (candidate: string) => {
-      text.textContent = candidate
-      return text.getBoundingClientRect().width <= path.clientWidth
     }
     const folders = Array.from(value.matchAll(/[^/\\]+/g))
     if (/^[a-z]:$/i.test(folders[0]?.[0] ?? '')) folders.shift()
@@ -551,9 +524,13 @@ export function ProductPath(props: { value: string; tooltip?: string }) {
     queueMicrotask(measure)
   })
   onMount(() => {
-    const observer = new ResizeObserver(measure)
+    const observer = new ResizeObserver(([entry]) => {
+      available = entry?.contentRect.width ?? 0
+      measure()
+    })
     observer.observe(path)
-    void document.fonts?.ready.then(measure)
+    // Reading fonts.ready flushes layout; share it across mounted paths.
+    void (pathFontsReady ??= document.fonts?.ready)?.then(measure)
     onCleanup(() => observer.disconnect())
   })
   return (
@@ -569,7 +546,6 @@ export function ProductPath(props: { value: string; tooltip?: string }) {
         event.preventDefault()
       }}
     >
-      <span class="dinkster-path-measure" aria-hidden="true" ref={text} />
       <span class="dinkster-visually-hidden">{props.value}</span>
       <span aria-hidden="true">{displayed()}</span>
     </code>
@@ -610,7 +586,17 @@ export function ProductProjectFacts(props: {
               <For each={column()}>
                 {(item) => (
                   <div class="dinkster-project-fact">
-                    <dt>{item.label}</dt>
+                    <dt>
+                      {item.label}
+                      <Show when={item.info}>
+                        {(info) => (
+                          <span class="dinkster-project-fact-info" tabindex="0" role="img"
+                            aria-label={info()} data-tooltip-label={info()}>
+                            <ProductIcon icon={Info} />
+                          </span>
+                        )}
+                      </Show>
+                    </dt>
                     <dd>
                       <div class="dinkster-project-fact-value">
                         {item.value}
@@ -637,16 +623,20 @@ export function ProductProjectFacts(props: {
   )
 }
 
-/** A titled part of the project detail, such as its workflows, with a count or action at its end. */
+/**
+ * A titled part of the project detail, such as its workflows, with a count or
+ * action at its end, or right after the title with `asideAfterTitle`.
+ */
 export function ProductProjectSection(props: {
   title: string
   aside?: JSX.Element
+  asideAfterTitle?: boolean
   children?: JSX.Element
 }) {
   const id = createUniqueId()
   return (
     <section class="dinkster-project-section" aria-labelledby={id}>
-      <header class="dinkster-project-section-header">
+      <header class="dinkster-project-section-header" data-aside={props.asideAfterTitle ? 'after-title' : undefined}>
         <h3 id={id} class="dinkster-project-section-title">
           {props.title}
         </h3>

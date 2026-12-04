@@ -5,7 +5,7 @@
  * directly (same discipline as menu-target.ts / app-view-rows.ts).
  */
 
-import { evaluateExpression, formatWidgetValue, integerWidgetValue, isCanonicalUnsafeInteger, isPrimitiveListWidgetValue, numericStepConstraints, specialValueLabel, spliceDiff, stepNumericValue, transformSplice, t, type IntegerWidgetValue, type Json, type TextSplice, type WidgetKind, type WidgetSpec } from '@dinkster/core'
+import { evaluateExpression, formatWidgetValue, integerWidgetValue, isCanonicalUnsafeInteger, isPrimitiveListWidgetValue, numericStepConstraints, numericStepPrecision, specialValueLabel, spliceDiff, stepNumericValue, transformSplice, t, type IntegerWidgetValue, type Json, type TextSplice, type WidgetKind, type WidgetSpec } from '@dinkster/core'
 
 export type NumericCommitResult = { readonly ok: true; readonly value: IntegerWidgetValue } | { readonly ok: false; readonly error: string }
 type FloatNumericCommitResult = { readonly ok: true; readonly value: number } | { readonly ok: false; readonly error: string }
@@ -28,10 +28,10 @@ export function resolveTextCommit(openBase: Json | undefined, editorValue: strin
   return { kind: 'splice', splice: transformed }
 }
 
-export function parseNumericCommit(raw: string, widgetType: 'FLOAT', round?: unknown, precision?: unknown): FloatNumericCommitResult
-export function parseNumericCommit(raw: string, widgetType: 'INT', round?: unknown, precision?: unknown): NumericCommitResult
-export function parseNumericCommit(raw: string, widgetType: 'INT' | 'FLOAT', round?: unknown, precision?: unknown): NumericCommitResult
-export function parseNumericCommit(raw: string, widgetType: 'INT' | 'FLOAT', round?: unknown, precision?: unknown): NumericCommitResult {
+export function parseNumericCommit(raw: string, widgetType: 'FLOAT', precision?: unknown, multiple?: unknown): FloatNumericCommitResult
+export function parseNumericCommit(raw: string, widgetType: 'INT', precision?: unknown, multiple?: unknown): NumericCommitResult
+export function parseNumericCommit(raw: string, widgetType: 'INT' | 'FLOAT', precision?: unknown, multiple?: unknown): NumericCommitResult
+export function parseNumericCommit(raw: string, widgetType: 'INT' | 'FLOAT', precision?: unknown, multiple?: unknown): NumericCommitResult {
   const trimmed = raw.trim()
   if (widgetType === 'INT') {
     if (/^(?:0|-?[1-9][0-9]*)$/.test(trimmed)) {
@@ -47,12 +47,14 @@ export function parseNumericCommit(raw: string, widgetType: 'INT' | 'FLOAT', rou
   if (trimmed === '') return { ok: false, error: t('settingsDialog.validation.finiteNumber') }
   const parsed = Number(trimmed)
   if (!Number.isFinite(parsed)) return { ok: false, error: t('settingsDialog.validation.finiteNumber') }
-  if (typeof round !== 'number' || !Number.isFinite(round) || round <= 0) return { ok: true, value: parsed }
-  const quantized = Math.round(parsed / round) * round
-  if (!Number.isFinite(quantized)) return { ok: true, value: parsed }
   const places = typeof precision === 'number' && Number.isInteger(precision) && precision >= 0 && precision <= 100
-    ? precision : Math.max(0, -Math.floor(Math.log10(round)))
-  return { ok: true, value: places <= 100 ? Number(quantized.toFixed(places)) : quantized }
+    ? precision : 6
+  let value = Number(parsed.toFixed(places))
+  if (typeof multiple === 'number' && Number.isFinite(multiple) && multiple > 0) {
+    const snapped = Math.round(value / multiple) * multiple
+    if (Number.isFinite(snapped)) value = Number(snapped.toFixed(numericStepPrecision(multiple)))
+  }
+  return { ok: true, value }
 }
 
 /**
@@ -74,7 +76,7 @@ export function resolveTypedNumber(raw: string, spec: WidgetSpec, stored: Intege
   const keep = (reason: string): TypedNumber =>
     ({ kind: 'keep', problem: reason, result: message(automatic ? 'fieldSide.keepAutomatic' : 'fieldSide.keepNumber', { value: formatWidgetValue(stored, spec) }) })
   const trimmed = raw.trim()
-  const direct = parseNumericCommit(trimmed, widgetType, spec.options['round'], spec.options['precision'])
+  const direct = parseNumericCommit(trimmed, widgetType, spec.options['precision'], spec.options['multiple'])
   let typed: bigint | number
   let result: string | undefined
   let fraction = false
@@ -96,7 +98,7 @@ export function resolveTypedNumber(raw: string, spec: WidgetSpec, stored: Intege
       typed = fraction ? BigInt(Math.round(evaluated.float)) : evaluated.int
       result = `= ${fraction ? String(evaluated.float) : evaluated.int.toString()}`
     } else {
-      const rounded = parseNumericCommit(String(evaluated.float), 'FLOAT', spec.options['round'], spec.options['precision'])
+      const rounded = parseNumericCommit(String(evaluated.float), 'FLOAT', spec.options['precision'], spec.options['multiple'])
       typed = rounded.ok ? rounded.value as number : evaluated.float
       result = `= ${String(evaluated.float)}`
     }
@@ -186,7 +188,7 @@ export function parsePrimitiveListCommit(raw: string, spec: WidgetSpec, format: 
         case 'STRING': items.push(line); break
         case 'INT':
         case 'FLOAT': {
-          const parsed = parseNumericCommit(line, element.widgetType, element.options['round'], element.options['precision'])
+          const parsed = parseNumericCommit(line, element.widgetType, element.options['precision'], element.options['multiple'])
           if (!parsed.ok) return { ok: false, error: `Line ${index + 1}: ${parsed.error}` }
           items.push(parsed.value)
           break
@@ -203,7 +205,7 @@ export function parsePrimitiveListCommit(raw: string, spec: WidgetSpec, format: 
   }
   if (spec.element?.widgetType === 'FLOAT') {
     value = value.map((item) => {
-      const parsed = parseNumericCommit(String(item), 'FLOAT', spec.element!.options['round'], spec.element!.options['precision'])
+      const parsed = parseNumericCommit(String(item), 'FLOAT', spec.element!.options['precision'], spec.element!.options['multiple'])
       return parsed.ok ? parsed.value : item
     })
   }

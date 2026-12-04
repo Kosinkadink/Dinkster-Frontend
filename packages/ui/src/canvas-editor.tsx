@@ -4,6 +4,7 @@ import type { LucideIcon } from 'lucide-solid'
 import Camera from 'lucide-solid/icons/camera'
 import Circle from 'lucide-solid/icons/circle'
 import Play from 'lucide-solid/icons/play'
+import Pause from 'lucide-solid/icons/pause'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import Square from 'lucide-solid/icons/square'
 import Trash2 from 'lucide-solid/icons/trash-2'
@@ -14,6 +15,7 @@ import { ProductButton, ProductFieldError, ProductIcon, ProductIconButton, Produ
 import { ProductProgress } from './messages.js'
 import { useFieldFocus } from './field-focus.js'
 import { useProductStrings } from './strings.js'
+import { ProductScrollbar } from './scroll.js'
 
 /**
  * The controls of an editor shown in the node, laid over the space the
@@ -83,6 +85,8 @@ export function CanvasEditorControls(props: { measured?: ((height: number) => vo
     if (props.measured === undefined) return
     const observer = new ResizeObserver(() => props.measured?.(element.offsetHeight))
     observer.observe(element)
+    // An observer says nothing of controls that start empty, so their height is reported once.
+    onMount(() => { if (element.offsetHeight === 0) props.measured?.(0) })
     onCleanup(() => observer.disconnect())
   }}>{props.children}</div>
 }
@@ -213,6 +217,7 @@ function CanvasEditorProblemNote(props: {
   onClose: () => void
 }) {
   let popup!: HTMLDivElement
+  let content!: HTMLDivElement
   let point!: HTMLSpanElement
   const close = (restore: boolean): void => {
     if (restore) props.anchor.focus()
@@ -277,13 +282,14 @@ function CanvasEditorProblemNote(props: {
   return <Portal><div ref={popup} id={props.id} class="dinkster-canvas-editor-problem-note" data-tone={props.tone} data-keyboard={props.keyboard}
     role="dialog" aria-labelledby={`${props.id}-title`} tabindex={-1}>
     <span ref={point} class="dinkster-canvas-editor-problem-point" aria-hidden="true" />
-    <div class="dinkster-canvas-editor-problem-note-content">
+    <div ref={content} class="dinkster-canvas-editor-problem-note-content">
     <strong id={`${props.id}-title`}>{props.title}</strong>
     <Show when={props.body}>{(body) => <p>{body()}</p>}</Show>
     <Show when={props.action}>{(action) => <CanvasEditorButtons buttons={[{
       get label() { return action().label }, onClick: () => { close(true); action().onClick() },
     }]} />}</Show>
     </div>
+    <ProductScrollbar target={() => content} />
   </div></Portal>
 }
 
@@ -303,7 +309,12 @@ export function CanvasEditorSection(props: {
         if (open !== props.open) props.onToggle?.(open)
       }}
     >
-      <summary>
+      <summary onClick={(event) => {
+        if (props.onToggle === undefined) return
+        // Store the controlled state before a resize can restore the old open prop.
+        event.preventDefault()
+        props.onToggle(!props.open)
+      }}>
         <svg class="dinkster-canvas-editor-section-arrow" viewBox="0 0 4 6" aria-hidden="true">
           <path d="M0 0L4 3L0 6Z" />
         </svg>
@@ -319,6 +330,7 @@ export const canvasEditorIcons = {
   record: Circle,
   stop: Square,
   play: Play,
+  pause: Pause,
   remove: Trash2,
   capture: Camera,
   retry: RotateCcw,
@@ -517,7 +529,7 @@ export function CanvasEditorChoiceList(props: Omit<ComponentProps<typeof CanvasR
   const [headingSize, setHeadingSize] = createSignal({ width: 0, height: 0 }, {
     equals: (a, b) => a.width === b.width && a.height === b.height,
   })
-  const [position, setPosition] = createSignal({ x: 0, y: 0, width: 0, panelWidth: 0, rowScale: 1, listPlace: 'below' as 'above' | 'below', listMaxHeight: 0 })
+  const [position, setPosition] = createSignal({ x: 0, y: 0, width: 0, rowScale: 1, listPlace: 'below' as 'above' | 'below', listMaxHeight: 0 })
   let popup!: HTMLDivElement
   const close = (restore = true): void => {
     if (restore) (local.anchor.matches('button') ? local.anchor : local.anchor.querySelector('button'))?.focus()
@@ -540,12 +552,11 @@ export function CanvasEditorChoiceList(props: Omit<ComponentProps<typeof CanvasR
     const bounds = { x: left, y: top, width: right - left, height: bottom - top }
     const menu = canvasListBox(row, bounds, { ...headingSize(), height: 0 }, rowScale)
     const width = menu.width
-    const panelWidth = canvasListBox({ ...row, width: anchor.offsetWidth }, bounds, headingSize(), 1).width
     const filterHeight = (popup?.querySelector<HTMLElement>('.dinkster-canvas-field-row')?.offsetHeight ?? anchor.offsetHeight) * rowScale
     const y = Math.max(top, Math.min(row.y, bottom - filterHeight))
     const layout = canvasListLayout({ x: row.x, y, width, height: filterHeight },
-      { x: left, y: top, width: right - left, height: bottom - top }, height(), { width: 0, height: 0 }, 1, 0, 0)
-    const next = { x: menu.x, y, width, panelWidth, rowScale,
+      { x: left, y: top, width: right - left, height: bottom - top }, height(), { width: 0, height: 0 }, 1)
+    const next = { x: menu.x, y, width, rowScale,
       listPlace: layout.listPlace, listMaxHeight: layout.listMaxHeight ?? height() }
     setPosition((previous) => Object.keys(next).every((key) => previous[key as keyof typeof next] === next[key as keyof typeof next]) ? previous : next)
   }
@@ -583,7 +594,7 @@ export function CanvasEditorChoiceList(props: Omit<ComponentProps<typeof CanvasR
     })
   })
   return <Portal mount={local.anchor.closest('dialog') ?? document.body}><div ref={popup} class="dinkster-canvas-editor-choice-list">
-    <CanvasRowList {...list} rowWidth={position().width} rowScale={position().rowScale} panelWidth={position().panelWidth} place="right"
+    <CanvasRowList {...list} rowWidth={position().width} rowScale={position().rowScale} place="right"
       onHeadingSize={setHeadingSize}
       listPlace={position().listPlace} listMaxHeight={position().listMaxHeight} onListSize={setHeight}
       onPick={(index) => { close(); local.onPick?.(index) }}

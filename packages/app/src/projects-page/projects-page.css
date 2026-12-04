@@ -10,6 +10,8 @@
 .projects-page-content { height: 100%; }
 .projects-page-detail { display: flex; flex-direction: column; gap: var(--dinkster-space-24); }
 .installations-page-detail:has(> .dinkster-panel-message) { gap: var(--dinkster-space-16); }
+/* Like Projects, the facts sit 16px under the header; here they are inside their loading region. */
+.installations-page-detail > .dinkster-project-header + .dinkster-page-load { margin-top: calc(-1 * var(--dinkster-space-8)); }
 .dinkster-projects-detail .setup-host { height: auto; grid-template-columns: minmax(0, 1fr); grid-template-rows: max-content; }
 .dinkster-projects-detail .setup-host > :first-child { grid-row: 1; }
 .dinkster-project-header + .setup-host { margin-top: calc(-1 * var(--dinkster-space-8)); }

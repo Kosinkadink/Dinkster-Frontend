@@ -28,13 +28,15 @@
 import {
   constructsOf,
   elaborateInterface,
+  fileRowPinType,
   groupBoxKey,
+  isUpstreamSpec,
   lineKeyOf,
   materializeFramesOf,
   normalizedComboOptions,
   resettableWidgetsOf,
   resolveWidgetRepresentation,
-  selectorBranchDisplay,
+  selectedMember,
   selectorMembersOf,
   t as translate,
   valueKeyOf,
@@ -137,6 +139,8 @@ export interface WidgetMeasure {
   (spec: WidgetSpec): { viewId: string; rows: number; editorControls?: number } | undefined
   /** Kind-owned alternatives, resolved through the same registry as measurement. */
   representations?: WidgetKind['representations']
+  /** A kind this version cannot draw: the node leaves its field out, and an input keeps only its pin. */
+  unavailable?: (spec: WidgetSpec) => boolean
 }
 
 export interface DynamicEditOwner {
@@ -169,7 +173,9 @@ export interface DynamicAnnotations {
     readonly variants: readonly { readonly key: string; readonly type: TypeExpr }[]
     readonly selected?: string
   }
-  /** Inactive branch of a document-time selector; display-only. */
+  /** The branch the stored pick of a document-time selector names; display-only. */
+  readonly picked?: true
+  /** Drawn faded: an unavailable row, or one kept only for its wire. */
   readonly inactive?: true
   /**
    * A row no longer part of the node, kept only for the wire on its output
@@ -181,6 +187,8 @@ export interface DynamicAnnotations {
   readonly acceptsList?: true
   /** Derived source for the immediate enclosing region's iteration index. */
   readonly regionIndex?: true
+  /** Stop input owned by the immediate Repeat occurrence. */
+  readonly regionUntil?: true
 }
 
 export interface PortSlot extends DynamicAnnotations {
@@ -260,6 +268,9 @@ export type LayoutRow = (
        * Renderers/editors read and write THIS, never inputId.
        */
       readonly valueKey: string
+      /** A Repeat pin's choice edits its contract, not a node value. */
+      readonly repeatPin?: { readonly side: 'in' | 'out'; readonly port: string }
+      readonly repeatBinding?: true
       /** The drawn label. */
       readonly label: string
       /** The full name, when the drawn label is shorter: a row inside its member's box. */
@@ -284,6 +295,7 @@ export type LayoutRow = (
       readonly disabledReason?: string
       /** Wire-22 execution binding retained from the elaborated input. */
       readonly sourceFilename?: SourceFilenameSpec
+      readonly fileReader?: InputSpec['fileReader']
       /** Effective named representation selected for this row (wire 17). */
       readonly representationId?: string
       /** Effective controller mode. Absent document state defaults to randomize. */
@@ -296,6 +308,8 @@ export type LayoutRow = (
        */
       readonly subgraphMark?: { readonly item: string; readonly label: string }
       readonly optional?: boolean
+      /** A generation setting the editor looks for upstream: it stays an ordinary editable field while empty. */
+      readonly upstreamSetting?: true
       /**
        * Value not stored in node.values (DynamicCombo selector: the selected
        * option key). Renderers/editors read this instead of values.
@@ -543,6 +557,19 @@ export interface LayoutLine {
 
 export interface PinLayout extends DynamicAnnotations {
   readonly portId: string
+  /** Inside-frame control, not a port on the subgraph's outside interface. */
+  readonly repeatControl?: 'round' | 'until'
+  /** Node-local horizontal position for an inside-frame pin. */
+  readonly x?: number
+  /** The body-facing socket of a port crossing a Repeat wall. */
+  readonly innerX?: number
+  readonly innerType?: TypeExpr
+  /** The known type of one round's value through the wall, from whichever side knows it. */
+  readonly wallType?: TypeExpr
+  readonly repeatChoice?: {
+    readonly value: string
+    readonly choices: readonly { readonly value: string; readonly label: string }[]
+  }
   /** Human-readable port label retained when rows are hidden. */
   readonly label?: string
   readonly direction: 'in' | 'out'
@@ -717,7 +744,7 @@ export function memberAt(layout: NodeLayout, y: number): { construct: string; me
 export function memberRemovalAt(layout: NodeLayout, y: number): MemberRemoval | undefined {
   let best: { remove: MemberRemoval; height: number } | undefined
   for (const row of layout.rows) {
-    if ((row.kind !== 'member' && row.kind !== 'widget' && row.kind !== 'ports') || row.remove === undefined) continue
+    if ((row.kind !== 'member' && row.kind !== 'widget' && row.kind !== 'ports' && row.kind !== 'button') || row.remove === undefined) continue
     const box = row.kind === 'member' ? layout.boxes?.find((box) => box.id === row.memberId) : undefined
     const top = box?.y ?? row.y
     const height = box?.height ?? row.height
@@ -763,7 +790,7 @@ const previewPanelDefaultHeight = (tokens: DesignTokens): number =>
 /** A text box the user sizes stays within its line limits. */
 export const clampTextBoxLines = (lines: number): number => Math.min(
   canvasPaintTokens.widget.textBoxEdge.maxLines,
-  Math.max(canvasPaintTokens.widget.textBoxEdge.minLines, Math.round(lines)),
+  Math.max(canvasPaintTokens.widget.textBoxEdge.minLines, lines),
 )
 
 const isTextBoxRow = (row: LayoutRow): row is Extract<LayoutRow, { kind: 'widget' }> =>
@@ -1028,7 +1055,7 @@ export function withPreviewRegion(layout: NodeLayout, tokens: DesignTokens): Nod
 /**
  * Activate the Standard-view string result region. Image previews use their
  * separate region and take precedence before this helper is called. Open, the
- * region takes the node's resize surplus in whole rows, at least
+ * region takes the node's resize surplus, at least
  * `textOutputMinRows`; without a size request it fits the result up to
  * `textOutputMaxRows`. Folded, it is only its caption row. Text boxes keep
  * their own heights.
@@ -1056,17 +1083,17 @@ export function withTextOutputRegion(
   }
   const { preview: _preview, resizeHeightOffset: _resizeHeightOffset, ...open } = layout
   const captionBottom = boxedMinHeight(open, tokens) + tokens.previewGap + tokens.previewCaptionHeight
-  const rowCount = folded
+  const bodyHeight = folded
     ? 0
     : open.height > open.minHeight
-      ? Math.max(minRows, Math.floor((open.height - captionBottom) / tokens.rowHeight))
-      : Math.max(minRows, Math.min(maxRows, Math.trunc(lineCount)))
-  const regionHeight = tokens.previewCaptionHeight + tokens.rowHeight * rowCount
+      ? Math.max(minRows * tokens.rowHeight, open.height - captionBottom)
+      : tokens.rowHeight * Math.max(minRows, Math.min(maxRows, Math.trunc(lineCount)))
+  const regionHeight = tokens.previewCaptionHeight + bodyHeight
   const rows = ownHeightRows(open, tokens)
   const y = rows.reduce((bottom, row) => Math.max(bottom, row.y + row.height), open.headerHeight) + (open.trailingButtonNoticeHeight ?? 0)
   return {
     ...open,
-    height: captionBottom + tokens.rowHeight * rowCount,
+    height: captionBottom + bodyHeight,
     minHeight: captionBottom + (folded ? 0 : tokens.rowHeight * minRows),
     rows,
     pins: remappedPins(open, rows),
@@ -1139,14 +1166,12 @@ export function projectNodeLayoutHeight(
     }
   }
   if (layout.textOutput !== undefined && layout.textOutput.folded !== true) {
-    // An open text result takes the height in whole rows.
-    const rowsTall = Math.floor(extra / tokens.rowHeight)
     return {
       ...layout,
-      height: layout.minHeight + rowsTall * tokens.rowHeight,
+      height,
       textOutput: {
         ...layout.textOutput,
-        height: tokens.previewCaptionHeight + (canvasPaintTokens.node.textOutputMinRows + rowsTall) * tokens.rowHeight,
+        height: tokens.previewCaptionHeight + canvasPaintTokens.node.textOutputMinRows * tokens.rowHeight + extra,
       },
     }
   }
@@ -1183,12 +1208,16 @@ export const connectedPortKey = (direction: 'in' | 'out', portId: string): strin
 export interface LayoutOptions {
   /** Whether after-generate controller chips are exposed in layout. */
   readonly seedControllerEnabled?: boolean
+  /** Space from the title's right edge to the node edge, including header controls. */
+  readonly titleEndInset?: number
   /** Manual size override from view state (view.setNodeSize). */
   readonly size?: SizeOverride
   /** Persisted minimized presentation state. */
   readonly minimized?: true
   /** Per-section collapse overrides from view state (view.setSectionCollapsed). */
   readonly sectionOverrides?: Readonly<Record<string, boolean>>
+  /** Lay out every section and group open, to measure the width the node keeps. */
+  readonly allBoxesOpen?: true
   /** Fold state per line of fields, keyed by its first field's flattened id; absent lines are folded. */
   readonly lineFolds?: Readonly<Record<string, boolean>>
   /** Boundary-driven inputs whose wires and pins are not drawn. */
@@ -1328,12 +1357,15 @@ export function layoutNode(
 
   const elaborated = options.elaborated ?? elaborateInterface(schema, node)
   const items = elaborated.items
-  const selectorDisplay = schema.selector === undefined
+  // The server stays authoritative for the pick: a pick it would refuse, or
+  // one that arrives on a wire, marks no branch.
+  const pickedBranch = schema.selector === undefined ||
+      options.connectedPorts?.has(connectedPortKey('in', schema.selector.input)) === true
     ? undefined
-    : selectorBranchDisplay(
-        schema,
-        node.values,
+    : selectedMember(
+        schema.selector,
         selectorMembersOf(schema.selector, items.filter((item): item is ElaboratedInput => item.kind === 'input')),
+        node.values[schema.selector.input],
       )
   const advancedSectionId = 'advanced'
   const box = canvasPaintTokens.node.box
@@ -1367,7 +1399,7 @@ export function layoutNode(
         id: item.spec.id,
         kind: 'section',
         label: item.spec.displayName ?? item.spec.id,
-        closed: options.sectionOverrides?.[item.spec.id] ?? item.spec.collapsedByDefault ?? false,
+        closed: options.allBoxesOpen !== true && (options.sectionOverrides?.[item.spec.id] ?? item.spec.collapsedByDefault ?? false),
         tab: item.spec.openName === false,
         parents: item.boxes ?? (item.section !== undefined ? [item.section] : []),
       })
@@ -1376,7 +1408,7 @@ export function layoutNode(
         id: item.id,
         kind: item.box,
         label: item.label,
-        closed: item.box === 'group' && (options.sectionOverrides?.[item.id] ?? false),
+        closed: options.allBoxesOpen !== true && item.box === 'group' && (options.sectionOverrides?.[item.id] ?? false),
         tab: item.box === 'group' && item.openName === false,
         parents: item.boxes ?? [],
         construct: item.construct,
@@ -1468,7 +1500,7 @@ export function layoutNode(
       ? {
           construct: item.origin.construct,
           variants: item.origin.variants,
-          ...(item.origin.selected !== undefined ? { selected: item.origin.selected } : {}),
+          ...(item.origin.selected !== undefined && !item.origin.defaulted ? { selected: item.origin.selected } : {}),
         }
       : undefined
     return {
@@ -1478,7 +1510,8 @@ export function layoutNode(
       ...(item.origin.kind === 'member' || (item.ancestry?.length ?? 0) > 0 ? { familyMember: true } : {}),
       ...(frames !== undefined ? { materialize: frames } : {}),
       ...(dynamicSlot !== undefined ? { dynamicSlot } : {}),
-      ...(selectorDisplay?.[item.address.port] === 'inactive' || item.spec.unavailable !== undefined || item.kept !== undefined ? { inactive: true } : {}),
+      ...(pickedBranch !== undefined && item.address.port === pickedBranch ? { picked: true } : {}),
+      ...(item.spec.unavailable !== undefined || item.kept !== undefined ? { inactive: true } : {}),
       ...(item.kept !== undefined ? { kept: item.kept } : {}),
       ...(item.kind === 'input' && item.spec.acceptsList ? { acceptsList: true } : {}),
     }
@@ -1567,6 +1600,7 @@ export function layoutNode(
       continue
     }
     if (item.kind === 'editor') {
+      if (widgetMeasure.unavailable?.(item.widget) === true) continue
       hold(chain)
       if (isHidden(chain)) continue
       const measured = widgetMeasure(item.widget) ?? { viewId: 'core.unknown', rows: 1 }
@@ -1662,9 +1696,9 @@ export function layoutNode(
       if (schema.source === 'subgraph') {
         // A subgraph node's outputs keep the place the author gave them: an
         // output shares the line of the pin-only input directly above it in
-        // the same box, unless it is kept on a line of its own.
+        // the same box.
         const above = pending.at(-1)
-        if (!spec.ownRow && above?.kind === 'ports' && above.input !== undefined &&
+        if (above?.kind === 'ports' && above.input !== undefined &&
           above.output === undefined && chainKey(above.boxes) === chainKey(chain)) above.output = slot
         else pending.push({ kind: 'ports', boxes: chain, output: slot })
         continue
@@ -1678,8 +1712,10 @@ export function layoutNode(
     }
     // input
     const spec = item.spec
+    const pinType = fileRowPinType(spec)
     if (spec.hidden === true) continue
-    const widget = spec.widget
+    const widget = spec.widget !== undefined && widgetMeasure.unavailable?.(spec.widget) === true ? undefined : spec.widget
+    if (widget === undefined && spec.widget !== undefined && spec.socketless === true) continue
     const asSocket = !widget || spec.forceInput
     if (asSocket) holdPort(chain, 'inputs')
     else if (spec.adjacentTo === undefined) hold(chain)
@@ -1687,7 +1723,7 @@ export function layoutNode(
       const at = closedAt(chain)!
       if (!spec.socketless) {
         hidePort(at, {
-          ...annotate(item), portId: spec.id, label: displayLabel(spec), direction: 'in', type: spec.type,
+          ...annotate(item), portId: spec.id, label: displayLabel(spec), direction: 'in', type: pinType,
           ...(spec.optional ? { optional: true as const } : {}),
           ...(widget && !spec.forceInput ? { widgetBacked: true as const } : {}),
         })
@@ -1695,7 +1731,7 @@ export function layoutNode(
       const inputWired = isConnected('in', spec.id)
       if (!spec.socketless && (inputWired || (asSocket && !spec.optional))) {
         collapsedPins.push({
-          sectionId: at, portId: spec.id, label: displayLabel(spec), direction: 'in', type: spec.type, connected: inputWired,
+          sectionId: at, portId: spec.id, label: displayLabel(spec), direction: 'in', type: pinType, connected: inputWired,
           ...(spec.optional ? { optional: true as const } : {}), ...annotate(item),
         })
       }
@@ -1704,7 +1740,7 @@ export function layoutNode(
       // outgoing noodle from the scene.
       if (widget && !spec.secret && !spec.forceInput && isConnected('out', spec.id)) {
         collapsedPins.push({
-          sectionId: at, portId: spec.id, label: displayLabel(spec), direction: 'out', type: spec.type, connected: true, widgetTap: true,
+          sectionId: at, portId: spec.id, label: displayLabel(spec), direction: 'out', type: pinType, connected: true, widgetTap: true,
           ...annotate(item),
         })
       }
@@ -1719,7 +1755,7 @@ export function layoutNode(
         input: {
           portId: spec.id,
           ...rowLabels(item),
-          type: spec.type,
+          type: pinType,
           ...(spec.socketless ? { socketless: true as const } : {}),
           ...(spec.optional ? { optional: true } : {}),
           ...annotate(item),
@@ -1762,7 +1798,7 @@ export function layoutNode(
         inputId: spec.id,
         valueKey,
         ...rowLabels(item),
-        type: spec.type,
+        type: pinType,
         viewId: w.viewId,
         rows: w.rows,
         spec: representation.spec,
@@ -1770,11 +1806,13 @@ export function layoutNode(
         ...(spec.secret === true ? { secret: true as const } : {}),
         ...(spec.sent === false ? { unsent: true as const } : {}),
         ...(spec.sourceFilename !== undefined ? { sourceFilename: spec.sourceFilename } : {}),
+        ...(spec.fileReader !== undefined ? { fileReader: spec.fileReader } : {}),
         ...(representation.id !== undefined ? { representationId: representation.id } : {}),
         ...(options.seedControllerEnabled !== false && !isConnected('in', spec.id) && representation.spec.controller !== undefined
           ? { controllerMode: node.controllers?.[valueKey] ?? representation.spec.controllerInitial ?? 'randomize' as const }
           : {}),
         ...(spec.optional ? { optional: true } : {}),
+        ...(isUpstreamSpec(spec.automatic) ? { upstreamSetting: true as const } : {}),
         ...(item.derivedValue !== undefined ? { derivedValue: item.derivedValue } : {}),
         ...(item.automatic !== undefined ? { automatic: item.automatic } : {}),
         ...(item.automaticIfEmptied !== undefined ? { automaticIfEmptied: item.automaticIfEmptied } : {}),
@@ -2324,10 +2362,10 @@ export function layoutNode(
   }
 
   // Width: pure function of content. A row in boxes needs its insets too.
-  const titleRenamed = node.title !== undefined && node.title !== schema.displayName
-  const title = node.title ?? schema.displayName
+  const title = schema.source === 'subgraph' ? schema.displayName : node.title ?? schema.displayName
+  const titleRenamed = title !== schema.displayName
   const titleWidth = measure(title, titleRenamed ? 'renamedTitle' : 'title')
-  let width = Math.max(tokens.nodeMinWidth, titleWidth + TITLE_START + tokens.padX + canvasPaintTokens.node.titleWidthPadding)
+  let width = Math.max(tokens.nodeMinWidth, titleWidth + TITLE_START + (options.titleEndInset ?? tokens.padX) + canvasPaintTokens.node.titleWidthPadding)
   let fieldDepth = 0
   for (const [index, row] of rows.entries()) {
     const depth = rowDepth[index]!
@@ -2366,10 +2404,26 @@ export function layoutNode(
         content = Math.max(content, measure(row.label, 'label') + measure(translate('mountWidget.default'), 'value') +
           canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.portLabelPadding * 2 + tokens.rowHeight + extra)
       }
+      if (row.kind === 'widget' && row.spec.place === true) {
+        const value = row.derivedValue ?? node.values[row.valueKey]
+        const name = typeof value === 'string' ? value.slice('mounts/'.length) : ''
+        content = Math.max(content, measure(row.label, 'label') + measure(name, 'value') +
+          canvasPaintTokens.node.widgetValueMinWidth + canvasPaintTokens.node.widgetLabelPadding +
+          canvasPaintTokens.node.portLabelPadding * 2 + tokens.rowHeight + extra)
+      }
       if (row.kind === 'widget' && row.recordSelection !== undefined) {
         const shown = normalizedComboOptions(row.spec).find((option) => option.value === row.derivedValue)?.label ?? ''
         content = Math.max(content, measure(row.label, 'label') + measure(shown, 'value') +
           canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.portLabelPadding * 2 + tokens.rowHeight + extra)
+      }
+      if (row.kind === 'widget' && (row.selector !== undefined || row.spec.fitOptions === true)) {
+        // Structural choices and opted-in fields fit without widening ordinary lists.
+        const options = normalizedComboOptions(row.spec)
+        if (options.length > 0) {
+          const valueWidth = Math.max(...options.map((option) => measure(option.label, 'value')))
+          content = Math.max(content, measure(row.label, 'label') + valueWidth +
+            canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.portLabelPadding * 2 + tokens.rowHeight + extra)
+        }
       }
       if (row.kind === 'widget' && row.viewId === 'core.curve' && !row.unfolded && tokens.widgetRowLook === 'raised-editors') {
         // Reserve the picture beside the count as well as the header's icon
@@ -2397,6 +2451,12 @@ export function layoutNode(
     if (line.length < 2) continue
     const lineExtra = (fieldInset(rowDepth[rowIndex.get(line[0]!)!]!) - fieldInset(0)) * 2
     width = Math.max(width, line.reduce((sum, row) => sum + measure(cellLabel(row), 'label') + canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.widgetValueMinWidth + tokens.padX * 2, 0) + (line.length - 1) * cellGap + lineExtra)
+  }
+  if (options.allBoxesOpen !== true && [...decls.values()].some((decl) => decl.closed)) {
+    // Opening or closing a section or group never changes the node's width:
+    // it is as wide as the rows of its closed boxes need.
+    const { size: _size, minimized: _minimized, ...rest } = options
+    width = Math.max(width, layoutNode(schema, node, tokens, measure, widgetMeasure, { ...rest, allBoxesOpen: true }).width)
   }
   width = Math.max(minWidth, width)
   const minHeight = naturalHeight
@@ -2629,6 +2689,7 @@ export interface BoundarySlotInfo {
   readonly type?: TypeExpr
   /** Derived source for the immediate enclosing region's iteration index. */
   readonly regionIndex?: true
+  readonly regionUntil?: true
   /**
    * Inputs panel only: the field rows the subgraph node outside shows for
    * this input (a dropdown that leads options brings its option's fields).
@@ -2667,6 +2728,7 @@ export interface BoundarySlotInfo {
  */
 export const BOUNDARY_ADD_SLOT = '__add__'
 export const REGION_INDEX_SLOT = '@region:index'
+export const REGION_UNTIL_SLOT = '@region:until'
 
 export function layoutBoundaryNode(
   side: 'inputs' | 'outputs',
@@ -2719,14 +2781,14 @@ export function layoutBoundaryNode(
     }
     const height = tokens.rowHeight
     const label = slot.label
-    const portSlot: PortSlot = { portId: slot.id, label, type, address: { port: slot.id }, ...(slot.regionIndex ? { regionIndex: true } : {}) }
+    const portSlot: PortSlot = { portId: slot.id, label, type, address: { port: slot.id }, ...(slot.regionIndex ? { regionIndex: true } : {}), ...(slot.regionUntil ? { regionUntil: true } : {}) }
     rows.push({
       kind: 'ports',
       y,
       height,
       ...(direction === 'in' ? { input: portSlot } : { output: { ...portSlot, index: pins.length } }),
     })
-    if (slot.pinless !== true) pins.push({ address: { port: slot.id }, portId: slot.id, direction, y: y + height / 2, type, ...(slot.regionIndex ? { regionIndex: true } : {}), ...(slot.acceptsList ? { acceptsList: true } : {}) })
+    if (slot.pinless !== true) pins.push({ address: { port: slot.id }, portId: slot.id, direction, y: y + height / 2, type, ...(slot.regionIndex ? { regionIndex: true } : {}), ...(slot.regionUntil ? { regionUntil: true } : {}), ...(slot.acceptsList ? { acceptsList: true } : {}) })
     y += height
   }
   {
@@ -2774,7 +2836,7 @@ export function layoutBoundaryNode(
     if (row.kind !== 'ports') continue
     const slot = row.input ?? row.output
     if (!slot) continue
-    width = Math.max(width, measure(slot.label, 'label') + tokens.pinRadius * 2 + canvasPaintTokens.node.portLabelPadding + tokens.padX * 2)
+    width = Math.max(width, Math.min(tokens.nodeMinWidth, measure(slot.label, 'label')) + tokens.pinRadius * 2 + canvasPaintTokens.node.portLabelPadding + tokens.padX * 2)
   }
   width = Math.min(width, tokens.nodeMaxAutoWidth)
   // Shared-line cells already have their ordinary node widths. Keep that

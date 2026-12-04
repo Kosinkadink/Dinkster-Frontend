@@ -67,7 +67,7 @@ it.each(['live', 'refused', 'closed', 'edited', 'disconnected', 'disposed'] as c
     }} viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={() => {}} />, root)
     try {
       if (scenario === 'refused') {
-        await vi.waitFor(() => expect(root.querySelector('[role="alert"]')).not.toBeNull())
+        await vi.waitFor(() => expect([...root.querySelectorAll('[role="alert"]')].map((alert) => alert.textContent).join(' ')).toContain('Run the connected image source'))
         return
       }
       await vi.waitFor(() => expect(decode).toHaveBeenCalledOnce())
@@ -110,6 +110,7 @@ it.each(['apply', 'local', 'failure', 'cancel', 'retarget', 'closed'] as const)(
   const pending = new Promise<void>((resolve) => { finish = resolve })
   let requested = false
   const connection = {
+    principalGeneration: createSignal(0),
     fetchMountSettings: async () => ({ mounts: [] }),
     fetchMountLocations: async () => ({ activeMounts: [] }),
     onMountsChanged: () => () => {},
@@ -181,6 +182,8 @@ it.each(['live', 'closed-decode', 'edited', 'disconnected'] as const)(
     const decode = vi.fn(() => new Promise<typeof bitmap>((resolve) => { finish = () => resolve(bitmap) }))
     vi.stubGlobal('createImageBitmap', decode)
     const fetch = vi.spyOn(app.backendForTab(tab).connection, 'fetchAssetBytes').mockResolvedValue(new Uint8Array([1]).buffer)
+    vi.spyOn(app.backendForTab(tab).connection, 'fetchMountSettings').mockResolvedValue({ mounts: [], mountChangesAllowed: false })
+    vi.spyOn(app.backendForTab(tab).connection, 'fetchMountLocations').mockResolvedValue({ mounts: [], activeMounts: [] })
     const root = document.createElement('div'); document.body.append(root)
     const dispose = render(() => <WidgetEditor app={app} ed={{
       tab, graphId: 'g0', ...painterEditor(schema), label: 'Mask',
@@ -203,7 +206,7 @@ it.each(['live', 'closed-decode', 'edited', 'disconnected'] as const)(
       expect(context.drawImage).toHaveBeenCalledTimes(visible ? 1 : 0)
       if (visible) {
         expect(context.drawImage).toHaveBeenCalledWith(bitmap, 0, 0, 512, 512)
-        expect(Array.from(root.querySelectorAll('button')).find((button) => button.textContent === 'Apply')?.disabled).toBe(false)
+        await vi.waitFor(() => expect(Array.from(root.querySelectorAll('button')).find((button) => button.textContent === 'Apply')?.disabled).toBe(false))
       }
     } finally { finish?.(); dispose(); app.dispose() }
   },

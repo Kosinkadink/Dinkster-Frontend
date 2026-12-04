@@ -30,12 +30,14 @@ describe('live prompt inventory scope', () => {
       text: '<lora:p', caret: 7, signal: controller.signal,
     })
 
-    expect(request?.loading.scopeId).toBe(JSON.stringify([tab.id, selected.id]))
+    expect(request?.loading.scopeId).toBe(JSON.stringify([tab.id, selected.id, selected.scopedClient.remoteChoiceAuthority()]))
     await expect(request?.settled).resolves.toMatchObject({ status: 'ready' })
     expect(selectedChoices).toHaveBeenCalledWith('/api/choices/comfy.files.loras', {
       signal: controller.signal,
     })
     expect(defaultChoices).not.toHaveBeenCalled()
+    selected.scopedClient.setRemoteChoicePartition({ principalGeneration: 1, schemaEpoch: 1 })
+    expect(app.liveEmbeddingAndLoraInventory.isScopeCurrent(request!.loading.scopeId)).toBe(false)
   })
 
   it('refuses a result after the active tab changes', async () => {

@@ -24,7 +24,61 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it('retains the loaded Library page and selection when a dock resize is committed', async () => {
+it('keeps the workflow import menu usable across same-backend project refreshes but clears it for another backend', async () => {
+  app = new AppState()
+  const backend = app.backends.get()[0]!
+  const next = app.addBackend('http://next.test:9000', 'Next workstation', false, 'dinkster')!
+  const projects = { items: [{ id: 'other', name: 'Other studio', created: '2026-01-01', revision: 1, deleted: false }], cursor: null }
+  for (const owner of [backend, next]) {
+    vi.spyOn(owner.connection, 'listLibrary').mockResolvedValue({ records: [] })
+    vi.spyOn(owner.connection, 'listMounts').mockResolvedValue([])
+    vi.spyOn(owner.connection, 'fetchMountSettings').mockResolvedValue({ mounts: [], mountChangesAllowed: false })
+    owner.registry.set(buildDinksterRegistry(owner.id, {
+      schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
+      dinkster: { version: '1.0.0', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION }, nodes: {},
+    }))
+    vi.spyOn(owner.connection, 'fetchSchemas').mockResolvedValue(owner.registry.get()!)
+    ;(owner.connection.status as Signal<ConnectionStatus>).set('connected')
+  }
+  const list = vi.spyOn(backend.connection, 'listProjects').mockResolvedValue(projects)
+  let finishNext!: (value: typeof projects) => void
+  vi.spyOn(next.connection, 'listProjects').mockImplementation(() => new Promise((resolve) => { finishNext = resolve }))
+  await vi.waitFor(() => expect(backend.schemaState.get().status).toBe('ready'))
+  const host = document.createElement('div')
+  document.body.append(host)
+  dispose = render(() => <App app={app} />, host)
+  host.querySelector<HTMLButtonElement>('[data-testid="library-toggle"]')!.click()
+  const library = () => document.querySelector('[data-testid="library-overlay"]')!
+  library().querySelector<HTMLInputElement>('[data-testid="library-source-tabs"] input[value="workflows"]')!.click()
+  const options = () => library().querySelector<HTMLButtonElement>('button[aria-label="Options"]')
+  await vi.waitFor(() => expect(options()).not.toBeNull())
+  options()!.click()
+  const action = () => [...library().querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+    .find((button) => button.textContent === 'Add from another project')
+  await vi.waitFor(() => expect(action()).toBeDefined())
+  let finish!: (value: typeof projects) => void
+  let started!: () => void
+  const pending = new Promise<void>((resolve) => { started = resolve })
+  list.mockImplementation(() => new Promise((resolve) => { finish = resolve; started() }))
+  backend.supervisor.set({ protocol: 1, state: 'ready', detail: 'Refreshed' })
+  await pending
+  expect(options()?.getAttribute('aria-expanded')).toBe('true')
+  expect(action()?.disabled).toBe(false)
+  finish(projects)
+  await vi.waitFor(() => expect(options()?.getAttribute('aria-expanded')).toBe('true'))
+  action()!.click()
+  await vi.waitFor(() => expect(document.querySelector('[data-testid="project-import"]')).not.toBeNull())
+  app.modalPanel.set('')
+  app.setTabTarget(app.activeTab()!.id, next.id)
+  await vi.waitFor(() => {
+    expect(finishNext).toBeDefined()
+    expect(options()).toBeNull()
+  })
+  finishNext({ items: [], cursor: null })
+  await vi.waitFor(() => expect(options()).toBeNull())
+})
+
+it('retains the loaded Library page and the Assets models search through dock resize and supervisor updates', async () => {
   app = new AppState()
   const backend = app.backends.get()[0]!
   vi.spyOn(backend.connection, 'listMounts').mockResolvedValue([])
@@ -44,6 +98,7 @@ it('retains the loaded Library page and selection when a dock resize is committe
   dispose = render(() => <App app={app} />, host)
   host.querySelector<HTMLButtonElement>('[data-testid="library-toggle"]')!.click()
   const library = () => document.querySelector('[data-testid="library-overlay"]')!
+  library().querySelector<HTMLInputElement>('[data-testid="library-source-tabs"] input[value="packs"]')!.click()
   await vi.waitFor(() => expect(library().querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(25))
   library().querySelector<HTMLElement>('[data-entry="pack-25"]')!.click()
   expect(library().querySelector('[data-testid="library-detail-rail"]')?.textContent).toContain('pack-25')
@@ -55,11 +110,39 @@ it('retains the loaded Library page and selection when a dock resize is committe
   expect(library().querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(25)
   expect(library().querySelector('[data-entry="pack-25"]')?.getAttribute('aria-selected')).toBe('true')
   expect(library().querySelector('[data-testid="library-detail-rail"]')?.textContent).toContain('pack-25')
-  expect(library().querySelector('[data-source="boards"]')).not.toBeNull()
+  expect(library().querySelector('[data-testid="library-source-tabs"] input[value="boards"]')).not.toBeNull()
   app.settings.set('features.board.enabled', false)
-  await vi.waitFor(() => expect(library().querySelector('[data-source="boards"]')).toBeNull())
+  await vi.waitFor(() => expect(library().querySelector('[data-testid="library-source-tabs"] input[value="boards"]')).toBeNull())
   app.settings.set('features.board.enabled', true)
-  await vi.waitFor(() => expect(library().querySelector('[data-source="boards"]')).not.toBeNull())
+  await vi.waitFor(() => expect(library().querySelector('[data-testid="library-source-tabs"] input[value="boards"]')).not.toBeNull())
+
+  if (backend.protocol !== 'dinkster') throw new Error('Expected native backend')
+  const location = { id: 'models', path: '/models', mode: 'read' as const, visibility: 'always-on' as const }
+  vi.spyOn(backend.connection, 'fetchModelSettings').mockResolvedValue({
+    settings: { version: 1, downloadLocation: null, locations: [location] },
+    locations: [{ ...location, mounts: ['models'], enabled: true, active: true }],
+    revision: 'one', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [],
+  })
+  vi.mocked(backend.connection.listMounts).mockResolvedValue([{ id: 'models', mode: 'read', state: 'ready' }])
+  vi.spyOn(backend.connection, 'listMountEntries').mockResolvedValue({ entries: [{
+    name: 'landscape.safetensors', virtualPath: 'mounts/models/landscape.safetensors',
+    digest: `blake3:${'a'.repeat(64)}`, size: 1024, mediaType: 'application/x-safetensors', kind: 'model/lora',
+  }] })
+  host.querySelector<HTMLButtonElement>('[data-testid="assets-toggle"]')!.click()
+  await vi.waitFor(() => expect(document.querySelector('[data-testid="asset-kind"][data-kind="models"]')).not.toBeNull())
+  document.querySelector<HTMLElement>('[data-testid="asset-kind"][data-kind="models"]')!.click()
+  const assetModels = () => document.querySelector('[data-testid="asset-models"]')!
+  await vi.waitFor(() => expect(assetModels().querySelector('.dinkster-model-name')?.textContent).toBe('landscape.safetensors'))
+  const search = assetModels().querySelector<HTMLInputElement>('[placeholder="Search models"]')!
+  search.value = 'landscape'
+  search.dispatchEvent(new Event('input', { bubbles: true }))
+  const model = assetModels().querySelector<HTMLButtonElement>('.dinkster-row-main')!
+  model.focus()
+  for (let snapshot = 0; snapshot < 3; snapshot++) {
+    backend.supervisor.set({ protocol: 1, state: 'ready', detail: `Observed ${snapshot}` })
+    expect(assetModels().querySelector<HTMLInputElement>('[placeholder="Search models"]')?.value).toBe('landscape')
+    expect(document.activeElement).toBe(model)
+  }
 })
 
 it('replaces Assets backend ownership and rejects pending old file locations when the tab target changes', async () => {
@@ -210,7 +293,7 @@ it.each(['Linux x86_64', 'MacIntel'])('creates documents with Alt shortcuts and 
   expect(templateKey.defaultPrevented).toBe(true)
   await vi.waitFor(() => expect(host.querySelector('[data-testid="templates-page"]')).not.toBeNull())
   host.querySelector<HTMLButtonElement>('[data-testid="new-tab"] button')!.click()
-  await vi.waitFor(() => expect(host.querySelectorAll('[role="menuitem"]')).toHaveLength(2))
+  await vi.waitFor(() => expect(host.querySelectorAll('[role="menuitem"]')).toHaveLength(3))
   expect([...host.querySelectorAll('[role="menuitem"] kbd')].map((key) => key.textContent)).toEqual(['Alt+N', 'Alt+T'])
   app.keybindings.set('workflow.new', 'Alt+Shift+N')
   await vi.waitFor(() => expect([...host.querySelectorAll('[role="menuitem"] kbd')].map((key) => key.textContent)).toEqual(['Alt+Shift+N', 'Alt+T']))
@@ -234,7 +317,7 @@ it('does not register disabled template surfaces and withdraws enabled surfaces'
   }
   expectDisabled()
   host.querySelector<HTMLButtonElement>('[data-testid="new-tab"] button')!.click()
-  await vi.waitFor(() => expect([...host.querySelectorAll('.dinkster-menu-item-label')].map((row) => row.textContent)).toEqual(['Blank workflow']))
+  await vi.waitFor(() => expect([...host.querySelectorAll('.dinkster-menu-item-label')].map((row) => row.textContent)).toEqual(['Blank workflow', 'Board']))
   const initialCount = app.tabs.get().length
   host.querySelector<HTMLButtonElement>('[role="menuitem"]')!.click()
   await vi.waitFor(() => expect(app.tabs.get()).toHaveLength(initialCount + 1))
@@ -245,7 +328,7 @@ it('does not register disabled template surfaces and withdraws enabled surfaces'
   await vi.waitFor(() => expect(host.querySelector('[data-testid="template-empty-canvas"]')?.textContent).toBe('Double-click to add a nodeor start from a template'))
   host.querySelector<HTMLButtonElement>('[data-testid="new-tab"] button')!.click()
   expect(app.tabs.get()).toHaveLength(count)
-  await vi.waitFor(() => expect([...host.querySelectorAll('.dinkster-menu-item-label')].map((row) => row.textContent)).toEqual(['Blank workflow', 'From a template']))
+  await vi.waitFor(() => expect([...host.querySelectorAll('.dinkster-menu-item-label')].map((row) => row.textContent)).toEqual(['Blank workflow', 'From a template', 'Board']))
   ;[...host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((row) => row.querySelector('.dinkster-menu-item-label')?.textContent === 'Blank workflow')!.click()
   await vi.waitFor(() => expect(app.tabs.get()).toHaveLength(count + 1))
   expect(host.querySelector('[role="menuitem"]')).toBeNull()

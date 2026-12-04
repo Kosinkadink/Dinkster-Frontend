@@ -150,6 +150,72 @@ test.beforeEach(async ({ context, page }) => {
   }
 })
 
+test('minimize shortcuts inside shared frames use the selected definitions and undo together', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1920, height: 1080 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await openProof(page)
+  expect(await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    const doc = app.activeTab()!.store.doc
+    return app.openDocument({ ...doc, lineage: 'frame-minimize', root: 'root', graphs: {
+      ...doc.graphs,
+      g0: { ...doc.graphs.g0!, name: 'Body', boundary: { body: [] } },
+      root: { id: 'root', name: 'Root', nodes: {
+        first: { id: 'first', type: '#g0', values: {} },
+        second: { id: 'second', type: '#holder', values: {} },
+        target: { id: 'target', type: 'MinimizeTarget', values: { strength: 0.8 } },
+      }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 },
+      holder: { id: 'holder', name: 'Nested body', nodes: { nested: { id: 'nested', type: '#g0', values: {} } },
+        links: {}, nets: {}, reroutes: {}, boundary: { body: [] }, nextOrdinal: 1 },
+    }, view: { graphs: {
+      g0: { nodes: { source: { position: { x: 0, y: 80 } }, replacement: { position: { x: 0, y: 300 } },
+        target: { position: { x: 220, y: 120 } }, sink: { position: { x: 600, y: 300 } } } },
+      root: { nodes: { first: { position: { x: 60, y: 100 }, frame: { open: true } },
+        second: { position: { x: 1000, y: 100 }, frame: { open: true } }, target: { position: { x: 800, y: 750 } } } },
+      holder: { nodes: { nested: { position: { x: 30, y: 60 }, frame: { open: true } } } },
+    } } }, 'Frame minimize')
+  })).toEqual([])
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .filter((node) => node.source?.nodeId === 'target').length)).toBe(2)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.7 }))
+  const before = await activeDoc(page)
+  const ids = await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .filter((node) => node.source?.nodeId === 'target').map((node) => node.id))
+  await page.mouse.click(...xy(await nodePoint(page, ids[0]!, 'header')))
+  await page.keyboard.press('Alt+c')
+  await expect.poll(async () => (await activeDoc(page)).view.graphs.g0!.nodes.target!.collapsed).toBe(true)
+  expect((await activeDoc(page)).view.graphs.root).toEqual(before.view.graphs.root)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .filter((node) => node.source?.nodeId === 'target').map((node) => node.layout.minimized))).toEqual([true, true])
+  await page.mouse.move(1900, 30)
+  await page.screenshot({ path: testInfo.outputPath('inner-frame-minimized.png'), animations: 'disabled' })
+  await page.keyboard.press('Control+z')
+  expect((await activeDoc(page)).view.graphs).toEqual(before.view.graphs)
+  await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.dispatch({
+    command: 'view.setNodeCollapsed', params: { graphId: 'root', nodeIds: ['target'], collapsed: true },
+  }))
+  await expect.poll(async () => (await activeDoc(page)).view.graphs.root!.nodes.target!.collapsed).toBe(true)
+  const beforeMixed = await activeDoc(page)
+  await page.evaluate((ids) => window.__dinksterTest!.controller!.setSelection(['target', ...ids]), ids)
+  await page.keyboard.press('Alt+c')
+  await expect.poll(async () => {
+    const views = (await activeDoc(page)).view.graphs
+    return [views.root!.nodes.target!.collapsed, views.g0!.nodes.target!.collapsed]
+  }).toEqual([true, true])
+  await page.mouse.move(1900, 30)
+  await page.screenshot({ path: testInfo.outputPath('mixed-frame-minimized.png'), animations: 'disabled' })
+  await page.keyboard.press('Alt+c')
+  await expect.poll(async () => {
+    const views = (await activeDoc(page)).view.graphs
+    return [views.root!.nodes.target!.collapsed === true, views.g0!.nodes.target!.collapsed === true]
+  }).toEqual([false, false])
+  await page.keyboard.press('Control+z')
+  await page.keyboard.press('Control+z')
+  expect((await activeDoc(page)).view.graphs).toEqual(beforeMixed.view.graphs)
+  await page.keyboard.press('Control+z')
+  expect((await activeDoc(page)).view.graphs).toEqual(before.view.graphs)
+})
+
 test('title-bar arrow, title, shortcut, context menu, save, and clipboard preserve minimized state', async ({ page }, testInfo) => {
   await openProof(page)
   await capture(page, 'expanded', testInfo.project.name, testInfo.outputPath('expanded.png'), async (path) => {

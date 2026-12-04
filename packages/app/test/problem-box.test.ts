@@ -5,7 +5,7 @@ import { problemBoxPlacement } from '@dinkster/canvas'
 import { problemBoxLines, problemBoxRows, runtimeProblemBoxLines } from '../src/problem-box.js'
 import type { NodeProblemLine } from '../src/problem-display.js'
 
-const widget = (key: string, y: number) => ({ kind: 'widget', y, height: 20, inset: 8, inputId: key, valueKey: key, label: key })
+const widget = (key: string, y: number) => ({ kind: 'widget', y, height: 20, inset: 8, inputId: key, valueKey: key, label: key, type: { kind: 'concrete', name: 'INT' } })
 const node = {
   id: 'gen',
   x: 100,
@@ -15,7 +15,7 @@ const node = {
     width: 200,
     pins: [],
     rows: [
-      { kind: 'ports', y: 30, height: 20, input: { portId: 'model', label: 'model' }, output: { portId: 'image', label: 'IMAGE' } },
+      { kind: 'ports', y: 30, height: 20, input: { portId: 'model', label: 'model', type: { kind: 'concrete', name: 'MODEL' } }, output: { portId: 'image', label: 'IMAGE', type: { kind: 'concrete', name: 'IMAGE' } } },
       widget('width', 50),
       widget('height', 70),
       widget('steps', 90),
@@ -49,7 +49,7 @@ describe('problemBoxLines', () => {
       kind: 'error', diagnostic: failure(inputId),
     })), rows, (row) => row)
     expect(panel.find((entry) => entry.actions.includes('replace-secret'))).toMatchObject({
-      row: 'credential', rowName: 'Service', actions: ['replace-secret'],
+      row: 'credential', rowName: { kind: 'input', text: 'Service' }, actions: ['replace-secret'],
     })
     expect(panel.filter((entry) => entry.actions.includes('replace-secret'))).toHaveLength(1)
   })
@@ -63,10 +63,10 @@ describe('problemBoxLines', () => {
       }),
     })
     expect(problemBoxLines([refusal('Trust this machine')], rows, (row) => row)[0]).toMatchObject({
-      row: 'credential', rowName: 'Image host', message: 'RipperPC is not trusted to use the secret "image-host".',
+      row: 'credential', rowName: { kind: 'input', text: 'Image host' }, message: 'RipperPC is not trusted to use the secret "image-host".',
       actions: ['trust-machine'],
     })
-    expect(problemBoxLines([refusal()], rows, (row) => row)[0]).toMatchObject({ row: 'credential', rowName: 'Image host', actions: [] })
+    expect(problemBoxLines([refusal()], rows, (row) => row)[0]).toMatchObject({ row: 'credential', rowName: { kind: 'input', text: 'Image host' }, actions: [] })
   })
 
   it('names a solver row once while retaining its identity and field action', () => {
@@ -93,7 +93,7 @@ describe('problemBoxLines', () => {
         }),
       }
       expect(problemBoxLines([problem], problemBoxRows(node), (row) => row)[0]).toMatchObject({
-        row: 'width', rowName: 'width', message,
+        row: 'width', rowName: { kind: 'input', text: 'width', type: 'INT' }, message,
       })
     }
   })
@@ -109,11 +109,11 @@ describe('problemBoxLines', () => {
     ], problemBoxRows(node), (row) => row)
     expect(lines.map((entry) => [entry.rowName ?? null, entry.problem.diagnostic.code])).toEqual([
       [null, 'rule.two-fields'],
-      ['IMAGE', 'output.unused'],
-      ['width', 'width.positive'],
-      ['width', 'width.inferred'],
-      ['height', 'height.positive'],
-      ['steps', 'steps.max'],
+      [{ kind: 'output', text: 'IMAGE', type: 'IMAGE' }, 'output.unused'],
+      [{ kind: 'input', text: 'width', type: 'INT' }, 'width.positive'],
+      [{ kind: 'input', text: 'width', type: 'INT' }, 'width.inferred'],
+      [{ kind: 'input', text: 'height', type: 'INT' }, 'height.positive'],
+      [{ kind: 'input', text: 'steps', type: 'INT' }, 'steps.max'],
     ])
   })
 
@@ -121,8 +121,8 @@ describe('problemBoxLines', () => {
     const boxed = {
       ...node,
       layout: { ...node.layout, rows: [
-        { kind: 'widget', y: 30, height: 20, inset: 8, inputId: 'loras.lora0.name', valueKey: 'loras.lora0.name', label: 'name', name: 'lora 1 name' },
-        { kind: 'ports', y: 50, height: 20, input: { portId: 'loras.lora0.clip', label: 'clip', name: 'lora 1 clip' } },
+        { kind: 'widget', y: 30, height: 20, inset: 8, inputId: 'loras.lora0.name', valueKey: 'loras.lora0.name', label: 'name', name: 'lora 1 name', type: { kind: 'concrete', name: 'STRING' } },
+        { kind: 'ports', y: 50, height: 20, input: { portId: 'loras.lora0.clip', label: 'clip', name: 'lora 1 clip', type: { kind: 'concrete', name: 'CLIP' } } },
       ] },
     } as unknown as SceneNode
     expect(problemBoxRows(boxed).map((row) => row.name)).toEqual(['lora 1 name', 'lora 1 clip'])
@@ -151,7 +151,7 @@ describe('problemBoxLines', () => {
   it('keeps a line whose row is not drawn now, after the drawn rows, under its own name', () => {
     const lines = problemBoxLines([line('error', 'hidden.bad', 'denoise'), line('warning', 'steps.max', 'steps')],
       problemBoxRows(node), (row) => `name of ${row}`)
-    expect(lines.map((entry) => entry.rowName)).toEqual(['steps', 'name of denoise'])
+    expect(lines.map((entry) => entry.rowName?.text)).toEqual(['steps', 'name of denoise'])
   })
 })
 

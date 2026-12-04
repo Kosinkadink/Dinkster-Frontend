@@ -1,5 +1,5 @@
 import { BOARD_MAX_NAME, boardMediaKindOf, isAssetRefValue, jsonSameValue, t, type BoardCardSource, type BoardMediaItem, type CollectionEntry, type CollectionSource, type ExecutionRef, type Json } from '@dinkster/core'
-import { BlueprintIcon, ProductBoard, ProductBoardResultBar, ProductErrorBanner, type ProductBoardProps } from '@dinkster/ui'
+import { BlueprintIcon, ProductBoard, ProductBoardResultBar, ProductErrorBanner, type ProductBoardProps, ProductScrollbar } from '@dinkster/ui'
 import Images from 'lucide-solid/icons/images'
 import X from 'lucide-solid/icons/x'
 import Workflow from 'lucide-solid/icons/workflow'
@@ -12,7 +12,7 @@ import { boardMinimapGraph, setupMinimapSurface } from './minimap.js'
 import { useSignal } from './solid-adapter.js'
 import { ASSET_DRAG_TYPE, readAssetDrag } from './asset-browser/drag.js'
 import { inspectBoardMedia } from './board-media.js'
-import { ModalSurface } from './ModalSurface.js'
+import { focusOnArrival, ModalSurface } from './ModalSurface.js'
 import { ProductButton } from './ProductControls.js'
 import { failureMessage, failureReason } from './request-failure.js'
 import { DUPLICATE_BOARD_NAME } from './document-names.js'
@@ -333,6 +333,7 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
     }
   }
   const [destination, setDestination] = createSignal<UploadDestinationChoice>({ remember: false })
+  const [destinationAvailable, setDestinationAvailable] = createSignal(false)
   const [importing, setImporting] = createSignal<{
     files: readonly File[]; point: { x: number; y: number }; entry: BoardEntry; backend: Backend; project: string
   }>()
@@ -409,7 +410,7 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
     <div class="board-page-canvas"><ProductBoard
     fill
     store={props.entry.session}
-    start={{ message: t('board.start.message'), media: t('board.addMedia'), workflow: t('board.addWorkflow'), note: t('board.addNote') }}
+    start={{ hint: t('board.start.message'), or: t('templatesEntry.or'), workflow: t('board.start.addWorkflow') }}
     wheelNavigationMode={wheelNavigationMode()}
     pendingRuns={pendingRuns()}
     sectionRun={(id) => {
@@ -513,7 +514,7 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
         backendAvailable: !!boardBackend(), showBackend: false, workflowName: props.entry.title,
         nodeTitle: () => 'Board',
       }}
-      backendUrl={props.entry.baseUrl} onRequestClose={() => setCompare(undefined)}
+      backendUrl={props.entry.baseUrl} tabs={props.app.pages} onRequestClose={() => setCompare(undefined)}
     />}</Show>
     <Show when={mediaPicker()} keyed>{(request) => {
       const authority = request.backend.scopedClient.remoteChoiceAuthority()
@@ -550,7 +551,7 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
       <CollectionPanel sources={[request.source]} variant="select" defaultMode="list" searchPriority="primary"
         renderState={(state) => state.kind === 'empty' ? <ProductEmptyState
           title={t(request.kind === 'workflow' ? 'board.noWorkflows' : 'board.noBlueprints')} /> : undefined}
-        detailRail={(entry) => <Show when={entry}>{(selected) => <aside class="library-detail-rail" data-selected="true">
+        detailRail={(entry) => <Show when={entry}>{(selected) => <><aside class="library-detail-rail" data-selected="true">
           <strong>{selected().title}</strong>
           <Show when={selected().description}>{(description) => <p>{description()}</p>}</Show>
           <ProductActionFooter>
@@ -558,24 +559,25 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
               {t(request.kind === 'workflow' ? 'board.addWorkflow' : 'board.addBlueprint')}
             </ProductButton>
           </ProductActionFooter>
-        </aside>}</Show>}
+        </aside><ProductScrollbar /></>}</Show>}
         pick={{ confirm: true, pickable: (entry) => entry.owner === request.backend.id,
           onPick: (entry) => void pickCard(entry) }} onEscape={cancelPicker} />
       </div>
     </ModalSurface>}</Show>
     <Show when={importing()} keyed>{(request) => <ModalSurface
-      title={t('board.import.title')} modalId="canvas-import" testId="board-import-dialog"
+      title={t('board.import.title')} modalId="canvas-import" testId="board-import-dialog" focusArrives
       onRequestClose={cancelImport} closeLabel={t('canvasImport.cancel')}>
       <div class="canvas-import-choice">
         <p>{t('canvasImport.description', { name: request.files.map((file) => file.name).join(', ') })}</p>
         <UploadDestination connection={request.backend.connection} machine={request.backend.label} multipleMachines={backends().length > 1}
-          value={destination()} disabled={busy()} onChange={setDestination} />
+          value={destination()} disabled={busy()} onChange={setDestination} onAvailabilityChange={setDestinationAvailable} />
         <ProductActionFooter>
           <ProductButton icon={X} type="button" onClick={cancelImport}>{t('canvasImport.cancel')}</ProductButton>
-          <ProductButton icon={Images} labels={[t('board.import.busy'), t('board.import.confirm')]} type="button" variant="primary" data-testid="board-import-confirm" loading={busy()}
-            onClick={() => void confirmImport()}>{t(busy() ? 'board.import.busy' : 'board.import.confirm')}</ProductButton>
+          <Show when={destinationAvailable()}><ProductButton icon={Images} labels={[t('board.import.busy'), t('board.import.confirm')]} type="button" variant="primary" data-testid="board-import-confirm" ref={focusOnArrival} loading={busy()}
+            onClick={() => void confirmImport()}>{t(busy() ? 'board.import.busy' : 'board.import.confirm')}</ProductButton></Show>
         </ProductActionFooter>
       </div>
+      <ProductScrollbar />
     </ModalSurface>}</Show>
   </div>
 }

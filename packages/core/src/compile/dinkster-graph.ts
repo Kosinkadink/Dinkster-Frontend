@@ -38,6 +38,7 @@
  */
 
 import { diag, type Diagnostic, type DiagnosticAnchor } from '../diagnostics.js'
+import { messageName, messageParts, messagePlainText } from '../message-names.js'
 import type { Json } from '../format/document.js'
 import type { PortRef } from '../ids.js'
 import { canonicalTypeIdOf, parseAssetTypeId, parseListTypeId, parseStreamTypeId, type NodeSchema, type TypeExpr } from '../schema/model.js'
@@ -150,6 +151,8 @@ export type DinksterInputWire = DinksterLinkWire | DinksterTypedLiteralWire | Di
 export interface DinksterNodeEntryWire {
   readonly nodeType: string
   readonly inputs: Readonly<Record<string, DinksterInputWire>>
+  /** Wired constants inlined by the compiler must not derive a receiver's seed. */
+  readonly fixedSeedInputs?: readonly string[]
   readonly outputMembers?: Readonly<Record<string, readonly string[]>>
   /**
    * Stored DynamicCombo and DynamicSlot choices, sibling of inputs. Omitted
@@ -159,7 +162,7 @@ export interface DinksterNodeEntryWire {
   readonly slotVariants?: Readonly<Record<string, string>>
 }
 
-export type DinksterRegionKind = 'map' | 'fold' | 'while'
+export type DinksterRegionKind = 'map' | 'fold' | 'while' | 'repeat'
 export type DinksterRegionBinding = 'zip' | 'cross' | 'broadcast'
 export type DinksterRegionOutputMode = 'gather' | 'compact' | 'state' | 'flatten' | 'last'
 
@@ -171,6 +174,8 @@ export interface DinksterRegionOutputWire {
 
 export interface DinksterRegionWire {
   readonly kind: DinksterRegionKind
+  readonly countPort?: string
+  readonly untilSource?: { readonly node: string; readonly output: string }
   /** Port id -> TypeExpr wire (the same shape the schema wire uses). */
   readonly ports: Readonly<Record<string, Json>>
   /** Ports bound one element per iteration (outer side expects list<T>). Default []. */
@@ -298,11 +303,13 @@ export function typeExprToDinksterWire(t: TypeExpr): Json | undefined {
 // Structural validator
 // ---------------------------------------------------------------------------
 
-const REGION_KINDS: ReadonlySet<string> = new Set(['map', 'fold', 'while'])
+const REGION_KINDS: ReadonlySet<string> = new Set(['map', 'fold', 'while', 'repeat'])
 const OUTPUT_MODES: ReadonlySet<string> = new Set(['gather', 'compact', 'state', 'flatten', 'last'])
 
 export interface DinksterGraphValidationNode {
   readonly anchor: DiagnosticAnchor
+  /** The node's title as the workflow shows it. */
+  readonly title?: string
   readonly inputTypes: Readonly<Record<string, TypeExpr>>
   readonly inputPorts: Readonly<Record<string, PortRef>>
   readonly outputTypes: Readonly<Record<string, TypeExpr>>
@@ -612,6 +619,26 @@ function validateRegion(
     shape(`maxIterations must be a positive integer, got ${String(region.maxIterations)}`)
 
   switch (region.kind) {
+    case 'repeat': {
+      if ((region.countPort === undefined) === (elementPorts.length === 0)) shape('repeat requires either a count port or each-item ports')
+      if (region.continueSource !== undefined || region.maxIterations !== undefined) shape('repeat does not take continueSource or maxIterations')
+      if (region.countPort !== undefined) {
+        const port = region.countPort
+        if (!ports.has(port) || elementPorts.includes(port) || statePorts.includes(port)) shape('repeat count must be a declared, independent port', port)
+        try {
+          if (canonicalTypeIdOf(typeExprFromDinksterWire(region.ports[port])) !== 'INT') shape('repeat count must be a whole number', port)
+        } catch { shape('repeat count must be a whole number', port) }
+        const count = region.inputs[port]
+        const decimal = parseDecimalIntegerWire((count ?? null) as Json)
+        const integer = decimal !== undefined ? BigInt(decimal)
+          : typeof count === 'number' && Number.isSafeInteger(count) ? BigInt(count) : undefined
+        if (asDinksterLink(count ?? null) === undefined &&
+            (integer === undefined || integer < (region.untilSource === undefined ? 0n : 1n))) {
+          shape('repeat count must be a nonnegative whole number, or positive with until', port)
+        }
+      }
+      break
+    }
     case 'map':
       if (elementPorts.length === 0) shape('map requires at least one element port')
       if (statePorts.length > 0) shape('map does not take state ports')
@@ -698,6 +725,13 @@ function validateRegion(
   }
 
   if (region.continueSource !== undefined) requireBodySource(region.continueSource, 'continueSource')
+
+  if (region.untilSource !== undefined) {
+    if (region.kind !== 'repeat') shape('untilSource is only available on repeat')
+    requireBodySource(region.untilSource, 'until')
+    const type = bodyOutputType(region, region.untilSource, path, context)
+    if (type !== undefined && canonicalTypeIdOf(type) !== 'BOOLEAN') shape('until must be yes or no')
+  }
 
   // The body is a full nested scope: recurse with this region's ports bound.
   validateScope(region.body, path, ports, context, out)
@@ -786,8 +820,11 @@ function detectCycle(
       if (s === 'visiting') {
         const from = stack.findIndex((f) => f.id === producer)
         const members = stack.slice(from).map((f) => joinPath(prefix, f.id))
+        const titles = members.map((member) => context?.get(member)?.title ?? member)
+        const parts = messageParts('link cycle: ', ...[...titles, titles[0]!].flatMap((title, index) => [...(index === 0 ? [] : [' -> ']), messageName('node', title)]))
+        const anchored = anchorData(context, joinPath(prefix, producer))
         out.push(
-          diag('error', 'compile', 'dinksterGraph.cycle', `link cycle: ${members.join(' -> ')} -> ${joinPath(prefix, producer)}`, anchorData(context, joinPath(prefix, producer))),
+          diag('error', 'compile', 'dinksterGraph.cycle', messagePlainText(parts), { ...anchored, messageParts: parts, data: { ...anchored.data, cycle: titles } }),
         )
         continue
       }

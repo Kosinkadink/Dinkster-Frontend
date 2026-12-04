@@ -9,7 +9,6 @@ for (const width of [1440, 900]) {
     await page.setViewportSize({ width, height: width === 1440 ? 900 : 700 })
     await mockProjectPacks(page)
     await page.route('/api/nodes*', (route) => route.fulfill({ json: catalog }))
-    await page.route('/api/workflows/plan', (route) => route.fulfill({ json: { packs: [], assets: [], errors: [] } }))
     await page.route('/api/diagnostics', (route) => route.fulfill({ json: { diagnostics: [] } }))
     await page.route('/api/composition', (route) => route.fulfill({ json: {} }))
     await page.routeWebSocket('**/api/events?*', () => {})

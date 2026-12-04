@@ -5,19 +5,34 @@
  */
 
 import { ProblemBox, type ProblemBoxViewLine } from '@dinkster/ui'
+import type { LucideIcon } from 'lucide-solid'
 import X from 'lucide-solid/icons/x'
 import Download from 'lucide-solid/icons/download'
+import FileSearch from 'lucide-solid/icons/file-search'
 import FolderOpen from 'lucide-solid/icons/folder-open'
-import { useAppMessage } from './locale.js'
-import type { ProblemBoxAction, ProblemBoxLine } from './problem-box.js'
+import KeyRound from 'lucide-solid/icons/key-round'
+import Pencil from 'lucide-solid/icons/pencil'
+import ScrollText from 'lucide-solid/icons/scroll-text'
+import ShieldCheck from 'lucide-solid/icons/shield-check'
+import Unplug from 'lucide-solid/icons/unplug'
+import Repeat from 'lucide-solid/icons/repeat'
+import List from 'lucide-solid/icons/list'
+import ListFilter from 'lucide-solid/icons/list-filter'
+import { messageName } from '@dinkster/core'
+import { useAppMessage, useAppNames } from './locale.js'
+import { problemBoxSentence, type ProblemBoxAction, type ProblemBoxLine } from './problem-box.js'
 import { problemFixIcon, problemFixLabel, problemFixLabels } from './problem-fixes.js'
 
-export function problemBoxViewLines(lines: readonly ProblemBoxLine[], message: ReturnType<typeof useAppMessage>): readonly ProblemBoxViewLine[] {
+export function problemBoxViewLines(lines: readonly ProblemBoxLine[], message: ReturnType<typeof useAppMessage>,
+  names: ReturnType<typeof useAppNames>): readonly ProblemBoxViewLine[] {
   const actionLabel = (action: ProblemBoxAction): string => action === 'set-secret'
     ? message('problems.action.setSecret')
     : action === 'replace-secret' ? message('problems.action.replaceSecret')
     : action === 'trust-machine' ? message('problems.action.trustMachine')
     : action === 'edit-field' ? message('problemBox.editField')
+    : action === 'repeat-items' ? message('problemBox.repeatItems')
+    : action === 'use-one-item' ? message('problemBox.useOneItem')
+    : action === 'put-in-list' ? message('problemBox.putInList')
     : action === 'review-model' ? message('problems.action.reviewModel')
     : action === 'model-management' ? message('problems.action.modelManagement')
     : action === 'model-storage' ? message('problems.action.modelStorage')
@@ -25,27 +40,39 @@ export function problemBoxViewLines(lines: readonly ProblemBoxLine[], message: R
     : action === 'dismiss-run' ? message('problemBox.dismiss')
     : action === 'clear-unused-slots' ? message('node.clearUnusedSlots')
     : message('problems.action.locateAsset')
+  const actionIcon = (action: ProblemBoxAction): LucideIcon => action === 'set-secret' || action === 'replace-secret' ? KeyRound
+    : action === 'trust-machine' ? ShieldCheck
+    : action === 'edit-field' ? Pencil
+    : action === 'repeat-items' ? Repeat
+    : action === 'use-one-item' ? ListFilter
+    : action === 'put-in-list' ? List
+    : action === 'review-model' ? Download
+    : action === 'model-management' || action === 'model-storage' ? FolderOpen
+    : action === 'show-log' ? ScrollText
+    : action === 'dismiss-run' ? X
+    : FileSearch
+  const sentence = (line: ProblemBoxLine) => line.problem === undefined ? undefined : problemBoxSentence(line.problem.diagnostic)
   return lines.map((line) => ({
     key: line.key,
     kind: line.kind,
     ...(line.row === undefined ? {} : { row: line.row }),
-    ...(line.rowName === undefined ? {} : { rowName: line.rowName }),
-    message: line.problem?.diagnostic.code === 'validation.list-into-scalar' || line.problem?.diagnostic.code === 'solve.listIntoScalar'
-      ? message('problemBox.listIntoSingle')
-      : line.problem?.diagnostic.code === 'validation.scalar-into-list' || line.problem?.diagnostic.code === 'solve.scalarIntoList'
-      ? message('problemBox.singleIntoList')
+    ...(line.rowName === undefined || sentence(line) !== undefined ? {} : { rowName: line.rowName }),
+    message: line.listNames !== undefined && sentence(line) !== undefined
+      ? names(sentence(line)!, { input: messageName('input', line.listNames.input),
+        sender: messageName('node', line.listNames.senderIsInputs ? message('problemBox.inputs') : line.listNames.sender) })
+      : line.rowName !== undefined && sentence(line) !== undefined ? names(sentence(line)!, { input: line.rowName })
       : line.problem?.diagnostic.code === 'compile.input.missing' && line.rowName !== undefined
-      ? line.problem.diagnostic.hiddenRequiredField !== undefined
-        ? message('problemBox.requiredHidden')
-        : message('problemBox.required', { label: line.rowName.charAt(0).toUpperCase() + line.rowName.slice(1) })
+      && line.problem.diagnostic.hiddenRequiredField !== undefined
+      ? message('problemBox.requiredHidden')
       : line.rowName !== undefined && line.problem?.diagnostic.code === 'node.rule.failed' &&
         line.message === message('problemBox.indexOutsideListFull')
       ? message('problemBox.indexOutsideList')
       : line.message,
     ...(line.problem?.diagnostic.accessibleDescription === undefined ? {} : { accessibleDescription: line.problem.diagnostic.accessibleDescription }),
     actions: line.fix === undefined
-      ? line.actions.map((action) => ({ id: action, label: actionLabel(action),
-        icon: action === 'dismiss-run' ? X : action === 'review-model' ? Download : action === 'model-storage' ? FolderOpen : undefined }))
+      ? line.actions.map((action) => action === 'remove-wires'
+        ? { id: action, label: message(line.wireCount === 1 ? 'problems.action.removeWire' : 'problems.action.removeWires', { count: line.wireCount ?? 1 }), icon: Unplug }
+        : { id: action, label: actionLabel(action), icon: actionIcon(action) })
       : [{
         id: line.fix.state === 'stale' ? 'check-problem-fix' : 'apply-problem-fix',
         label: problemFixLabel(line.fix, message),
@@ -72,7 +99,8 @@ export function NodeProblemBox(props: {
   readonly ref?: (element: HTMLDivElement) => void
 }) {
   const message = useAppMessage()
-  const viewLines = () => problemBoxViewLines(props.lines, message)
+  const names = useAppNames()
+  const viewLines = () => problemBoxViewLines(props.lines, message, names)
   const lineOf = (view: ProblemBoxViewLine | undefined): ProblemBoxLine | undefined =>
     view === undefined ? undefined : props.lines.find((line) => line.key === view.key)
   return (

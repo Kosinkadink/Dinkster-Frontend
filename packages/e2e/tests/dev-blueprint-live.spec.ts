@@ -1,4 +1,61 @@
-import { expect, nativeTest as test } from './fixtures.js'
+import { chooseLibrarySource, expect, nativeTest as test } from './fixtures.js'
+
+test('saves an inner subgraph as a detached blueprint from its frame menu', async ({ page }, testInfo) => {
+  await page.goto('/')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.backends.get()
+    .some((backend) => backend.schemaState.get().status === 'ready'))).toBe(true)
+  const name = `Inner tools ${Date.now().toString(36)}`
+  expect(await page.evaluate(async (name) => window.__dinksterTest!.app.openDocument({
+    format: 'dinkster-workflow', formatVersion: 1, lineage: `inner-blueprint-${name}`, root: 'root',
+    graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
+        frame: { id: 'frame', type: '#body', values: {} },
+      } },
+      body: { id: 'body', name: 'Body', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, boundary: { body: [] }, nodes: {
+        inner: { id: 'inner', type: '#leaf', values: {} },
+      } },
+      leaf: { id: 'leaf', name, nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, boundary: { body: [] }, nodes: {
+        content: { id: 'content', type: '#atom', values: {} },
+      } },
+      atom: { id: 'atom', name: 'Amount', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {}, boundary: { body: [] } },
+    },
+    view: { graphs: {
+      root: { nodes: { frame: { position: { x: 100, y: 120 }, frame: { open: true } } } },
+      body: { nodes: { inner: { position: { x: 60, y: 80 } } } },
+      leaf: { nodes: { content: { position: { x: 40, y: 60 } } } },
+    } },
+  }, 'Inner blueprint'), name)).toEqual([])
+  const before = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .some((node) => node.source?.nodeId === 'inner'))).toBe(true)
+  const point = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    renderer.setViewport({ x: 0, y: 0, scale: 1 })
+    const node = renderer.getScene().nodes.find((node) => node.source?.nodeId === 'inner')!
+    const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    return { x: canvas.left + node.x + node.layout.width / 2, y: canvas.top + node.y + node.layout.headerHeight / 2 }
+  })
+  await page.mouse.click(point.x, point.y)
+  await page.mouse.click(point.x, point.y, { button: 'right' })
+  const save = page.locator('[data-item-id="core.subgraph.saveBlueprint"]')
+  await expect(save).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('inner-blueprint-menu.png') })
+  const created = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/library' && response.request().method() === 'POST')
+  await save.click()
+  const response = await created
+  expect(response.status()).toBe(201)
+  const record = await response.json() as { id: string; digest: string; name: string }
+  expect(record.name).toBe(name)
+  const backend = process.env['DINKSTER_NATIVE_BACKEND']!
+  const saved = await (await page.request.get(`${backend}/api/assets/${record.digest}`)).json()
+  expect(saved.graphs[saved.root].nodes).toEqual(before.graphs.leaf!.nodes)
+  expect(saved.graphs.atom).toEqual(before.graphs.atom)
+  expect(saved.graphs.body).toBeUndefined()
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)).toEqual(before)
+  await expect(page.locator('.dinkster-toast-subject')).toHaveText(name)
+  await page.screenshot({ path: testInfo.outputPath('inner-blueprint-saved.png') })
+  expect((await page.request.delete(`${backend}/api/library/${record.id}?scope=local`)).ok()).toBe(true)
+})
 
 test('imports independent project-owned blueprints without exposing foreign records in search', async ({ page }, testInfo) => {
   const backend = process.env['DINKSTER_NATIVE_BACKEND']!
@@ -27,15 +84,12 @@ test('imports independent project-owned blueprints without exposing foreign reco
   await expect(canvas).toBeVisible()
   await page.getByTestId('library-toggle').click()
   const library = page.getByTestId('library-overlay')
-  await library.locator('.dinkster-segment').filter({ hasText: /^Blueprints$/ }).click()
-  await expect(library.getByRole('radio', { name: 'Blueprints', exact: true })).toBeChecked()
+  await chooseLibrarySource(page, 'blueprints')
   const open = library.getByRole('button', { name: 'Add from another project', exact: true })
-  await expect(open).toHaveCount(2)
+  await expect(open).toHaveCount(1)
   await page.screenshot({ path: testInfo.outputPath('import-empty-library.png') })
-  await open.first().hover()
-  await expect(page.getByRole('tooltip')).toContainText('Add from another project')
-  await page.screenshot({ path: testInfo.outputPath('import-toolbar-tooltip.png') })
-  await open.first().click()
+  await library.getByRole('button', { name: 'Options', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Add from another project', exact: true }).click()
   const dialog = page.getByRole('dialog')
   const row = dialog.locator('.dinkster-row').filter({ hasText: name })
   await expect(row).toBeVisible()
@@ -65,17 +119,31 @@ test('imports independent project-owned blueprints without exposing foreign reco
   await page.screenshot({ path: testInfo.outputPath('import-empty-project.png') })
   await page.keyboard.press('Escape')
   await expect(dialog).not.toBeVisible()
-  await open.first().click()
+  await library.getByRole('button', { name: 'Options', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Add from another project', exact: true }).click()
+  const duplicateResponse = page.waitForResponse((res) => new URL(res.url()).pathname === '/api/library' && res.request().method() === 'POST')
+  await row.getByRole('button', { name: 'Add', exact: true }).click()
+  expect((await duplicateResponse).status()).toBe(400)
+  await expect(row.getByRole('alert')).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('import-duplicate-refused.png') })
+  const secondName = `${name} second copy`
+  const renamed = await page.request.patch(`${backend}/api/library/${source.id}`, { data: { scope: 'local', revision: source.revision, name: secondName } })
+  expect(renamed.ok()).toBe(true)
+  const renamedSource = await renamed.json() as { revision: number }
   const secondResponse = page.waitForResponse((res) => new URL(res.url()).pathname === '/api/library' && res.request().method() === 'POST')
   await row.getByRole('button', { name: 'Add', exact: true }).click()
-  const second = await (await secondResponse).json() as { id: string }
+  const secondCreated = await secondResponse
+  expect(secondCreated.status()).toBe(201)
+  const second = await secondCreated.json() as { id: string; name: string }
+  expect(second.id).toBeTruthy()
+  expect(second.name).toBe(secondName)
   expect(new Set([source.id, copy.id, second.id]).size).toBe(3)
   await page.keyboard.press('Escape')
   document.graphs[document.root].nodes.mirror.values.gain = 1.75
   const edited = await page.request.post(`${backend}/api/assets`, { data: JSON.stringify(document), headers: { 'Content-Type': 'application/octet-stream' } })
   expect(edited.ok()).toBe(true)
   const editedDigest = (await edited.json()).digest as string
-  const patch = await page.request.patch(`${backend}/api/library/${source.id}`, { data: { scope: 'local', revision: source.revision, name: 'Foreign tools only', digest: editedDigest } })
+  const patch = await page.request.patch(`${backend}/api/library/${source.id}`, { data: { scope: 'local', revision: renamedSource.revision, name: 'Foreign tools only', digest: editedDigest } })
   expect(patch.ok()).toBe(true)
   const unchanged = await (await page.request.get(`${backend}/api/library/${copy.id}?scope=local`)).json()
   expect(unchanged.name).toBe(name)
@@ -337,14 +405,9 @@ test('a saved blueprint is detached, placeable, renameable and removable without
 
   await page.getByTestId('library-toggle').click()
   const library = page.getByTestId('library-overlay')
-  const source = library.getByRole('radio', { name: 'Blueprints', exact: true })
-  await source.check()
+  await chooseLibrarySource(page, 'blueprints')
   await library.getByTestId('collection-entry').filter({ hasText: name }).click()
   await expect(library.getByTestId('collection-details')).toHaveCount(0)
-  const remove = library.getByRole('button', { name: 'Remove', exact: true })
-  await expect(remove).toHaveCSS('color', 'rgb(255, 116, 104)')
-  await expect.poll(() => remove.evaluate((button) => getComputedStyle(button).borderColor))
-    .toMatch(/^rgba?\(255, 116, 104(?:, 0\.\d+)?\)$/)
   await page.screenshot({ path: testInfo.outputPath('saved-blueprint-library.png') })
   await library.getByRole('button', { name: 'Rename', exact: true }).click()
   await page.getByTestId('library-rename-input').fill(renamed)
@@ -364,7 +427,7 @@ test('a saved blueprint is detached, placeable, renameable and removable without
   await expect(savedResult).toContainText(renamed)
   await page.keyboard.press('Escape')
   await page.getByTestId('library-toggle').click()
-  await source.check()
+  await chooseLibrarySource(page, 'blueprints')
   await row.click()
   await library.getByRole('button', { name: 'Remove', exact: true }).click()
   const confirm = page.getByRole('button', { name: 'Remove blueprint', exact: true })

@@ -70,7 +70,7 @@ describe('pasteClipboardIntoTab (review AP8)', () => {
     expect(outcome).toBe('pasted')
     expect(dispatch).toHaveBeenCalledTimes(1)
     // Plan ids allocate from the owner document's nextOrdinal (10).
-    expect(onPasted).toHaveBeenCalledWith(['n10'], [])
+    expect(onPasted).toHaveBeenCalledWith(['n10'], [], [])
   })
 
   it('a tab closed during the read refuses without reading the doc or dispatching', async () => {
@@ -121,6 +121,6 @@ describe('pasteClipboardIntoTab (review AP8)', () => {
     expect(onPasted).not.toHaveBeenCalled()
     settle(accepted)
     expect(await pending).toBe(accepted ? 'pasted' : 'rejected')
-    expect(onPasted.mock.calls).toEqual(accepted ? [[['n10'], []]] : [])
+    expect(onPasted.mock.calls).toEqual(accepted ? [[['n10'], [], []]] : [])
   })
 })

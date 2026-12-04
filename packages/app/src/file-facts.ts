@@ -1,4 +1,4 @@
-import { createSignal, type ElaborateOptions } from '@dinkster/core'
+import { createSignal, type ElaborateOptions, type FileFactName } from '@dinkster/core'
 import { requestWithDeadline } from '@dinkster/client'
 import { failureMessage } from './request-failure.js'
 
@@ -22,6 +22,11 @@ export class FileFacts {
   /** Elaboration only reads; the host schedules requests separately. */
   readonly read: NonNullable<ElaborateOptions['fileFacts']> = (digest) =>
     this.active ? this.entries.get(digest)?.facts : undefined
+
+  snapshot(): NonNullable<ElaborateOptions['fileFacts']> {
+    const facts = new Map(this.active ? [...this.entries].map(([digest, entry]) => [digest, entry.facts]) : [])
+    return (digest) => facts.get(digest)
+  }
 
   reason(digest: string): string | undefined {
     return this.active ? this.entries.get(digest)?.reason : undefined
@@ -60,14 +65,14 @@ export class FileFacts {
         }
         const source = metadata as Record<string, unknown>
         const raw = source['facts']
-        const facts: Partial<Record<'width' | 'height' | 'frames' | 'fps' | 'duration', number>> = {}
+        const facts: Partial<Record<FileFactName, number>> = {}
         if (raw !== undefined) {
           if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('The engine returned invalid file facts.')
-          for (const key of ['width', 'height', 'frames', 'fps', 'duration'] as const) {
+          for (const key of ['width', 'height', 'frames', 'fps', 'duration', 'tickRate', 'startTime', 'unevenFrames'] as const) {
             const value = (raw as Record<string, unknown>)[key]
             if (value === undefined) continue
-            if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 ||
-                ((key === 'width' || key === 'height' || key === 'frames') && !Number.isSafeInteger(value))) {
+            if (typeof value !== 'number' || !Number.isFinite(value) || (value < 0 && key !== 'startTime') ||
+                ((key === 'width' || key === 'height' || key === 'frames' || key === 'unevenFrames') && !Number.isSafeInteger(value))) {
               throw new Error('The engine returned invalid file facts.')
             }
             facts[key] = value
@@ -90,7 +95,20 @@ export class FileFacts {
     return entry.completion
   }
 
-  /** Reconnects, identity changes and library grants retire even warm answers. */
+  /** New files can satisfy failed reads without changing facts for immutable content. */
+  retryUnknown(): boolean {
+    let changed = false
+    for (const [digest, entry] of this.entries) {
+      if (entry.facts !== undefined) continue
+      entry.controller.abort()
+      this.entries.delete(digest)
+      changed = true
+    }
+    if (changed) this.generation.update((value) => value + 1)
+    return changed
+  }
+
+  /** Reconnects and authority changes retire even warm answers. */
   reset(active = this.active): void {
     this.active = active
     for (const entry of this.entries.values()) entry.controller.abort()

@@ -514,6 +514,36 @@ test('oversized root and child menus stay in a short viewport, flip left, and re
   await expect(menu(page)).not.toBeVisible()
 })
 
+documentTest('a node menu taller than 400 px shows every row when the window has room', {
+  annotation: { type: 'mock-name-dispatch' },
+}, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{
+      type: 'TallMenu', displayName: 'Tall menu', category: 'test', source: 'v3', isOutputNode: false,
+      emitsPreviews: true, hasDocs: true, body: [],
+    }])
+    await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'tall-menu', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'root', nodes: {
+        n0: { id: 'n0', type: 'TallMenu', title: 'Renamed', values: {} },
+      }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
+      view: { graphs: { g0: { nodes: { n0: { position: { x: 200, y: 60 }, size: { width: 300, height: 120 } } } } } },
+    }, 'Tall menu')
+  })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === 'n0'))).toBe(true)
+  await identityViewport(page)
+  await page.mouse.click(...xy(await headerPoint(page, 'n0')), { button: 'right' })
+  const rootPanel = page.locator('.context-menu[data-menu-depth="0"]')
+  await expect(rootPanel).toBeVisible()
+  const { scrollHeight, clientHeight } = await rootPanel.evaluate((element) => ({
+    scrollHeight: element.scrollHeight, clientHeight: element.clientHeight,
+  }))
+  expect(scrollHeight).toBeGreaterThan(400)
+  expect(clientHeight).toBe(scrollHeight)
+})
+
 // ---------------------------------------------------------------------------
 // Sections (synthetic schema registered through the public extension API)
 // ---------------------------------------------------------------------------

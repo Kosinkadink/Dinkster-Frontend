@@ -307,7 +307,7 @@ test('center-stage view menus stay reachable without overlapping App view at nar
   const stage = (await page.locator('.canvas-stage').boundingBox())!
   expect(menu.x).toBeGreaterThanOrEqual(stage.x)
   expect(menu.x + menu.width).toBeLessThanOrEqual(stage.x + stage.width)
-  await expect(page.getByRole('menuitemradio', { name: /Data/ })).toBeVisible()
+  await expect(page.getByRole('menuitemradio', { name: /Results/ })).toBeVisible()
 })
 
 test('shell separators expose values and resize from the keyboard', async ({ page }) => {
@@ -350,6 +350,7 @@ test('tab strip suppresses vertical scrolling and retains horizontal overflow', 
     await page.getByTestId('new-tab').click()
     await page.getByRole('menuitem', { name: 'Blank workflow', exact: true }).click()
   }
+  await expect(page.getByTestId('tab-bar').locator('.tab-title')).toHaveCount(22)
   await page.evaluate(() => document.fonts.ready)
   // Tab publication can replace DOM nodes between a locator query and evaluation.
   const titleWidths = await page.evaluate(() => {
@@ -445,6 +446,7 @@ actionsTest.describe('workflow tab actions', () => {
   actionsTest(
     'inline workflow rename commits on Enter, Tab and blur, but cancels Escape and blanks',
     async ({ page }) => {
+      await page.route('**/api/library?*', (route) => route.fulfill({ json: { records: [] } }))
       const input = page.getByRole('textbox', { name: 'Rename', exact: true })
       await tabAction(page, 'Basic', 'rename')
       await expect(page.getByTestId('context-menu')).toHaveCount(0)

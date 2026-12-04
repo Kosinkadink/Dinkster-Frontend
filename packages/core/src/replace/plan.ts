@@ -31,6 +31,7 @@ import { normalizedComboOptions } from '../schema/combo-options.js'
 import {
   buildGraphConnectivity,
   elabInputsOf,
+  elabOutputsOf,
   elaborateInterface,
   EMPTY_CONNECTIVITY,
   valueKeyOf,
@@ -38,7 +39,7 @@ import {
   type ElaboratedInput,
   type ElaboratedInterface,
 } from '../schema/elaborate.js'
-import { applyUse, defaultValuesOf, keyPosition, memberKeyAt, memberLimitOf, memberRowsOf } from '../schema/body.js'
+import { applyUse, initialValuesOf, keyPosition, memberKeyAt, memberLimitOf, memberRowsOf } from '../schema/body.js'
 import {
   canonicalTypeIdOf,
   inputsOf,
@@ -234,6 +235,8 @@ const deepEquals = (a: Json | undefined, b: Json): boolean =>
 
 interface SourceState {
   readonly node: NodeData
+  /** Exposed inputs can be driven by an occurrence outside this definition. */
+  readonly boundaryInputs: ReadonlySet<string>
   /** Source input path -> link ids feeding its memberless endpoint. */
   readonly linksIn: ReadonlyMap<string, readonly string[]>
   /** Source input path -> nets with a memberless sink on it. */
@@ -271,6 +274,9 @@ const memberOutputAddress = (key: string): { family: string; suffix: string } =>
 }
 
 const sourceStateOf = (def: GraphDef, node: NodeData): SourceState => {
+  const boundaryInputs = new Set((boundaryItems(def.boundary, 'inputs') ?? [])
+    .flatMap((item) => [item.binds, ...(item.alsoBinds ?? [])])
+    .flatMap((binding) => binding.kind === 'port' && binding.node === node.id ? [binding.port] : []))
   const linksIn = new Map<string, string[]>()
   const linksOut = new Map<string, string[]>()
   const tapLinksOut = new Map<string, string[]>()
@@ -316,6 +322,7 @@ const sourceStateOf = (def: GraphDef, node: NodeData): SourceState => {
   }
   return {
     node,
+    boundaryInputs,
     linksIn,
     netsIn,
     linksOut,
@@ -330,7 +337,7 @@ const sourceStateOf = (def: GraphDef, node: NodeData): SourceState => {
 }
 
 const isConnected = (s: SourceState, input: string): boolean =>
-  (s.linksIn.get(input)?.length ?? 0) > 0 || (s.netsIn.get(input)?.length ?? 0) > 0
+  s.boundaryInputs.has(input) || (s.linksIn.get(input)?.length ?? 0) > 0 || (s.netsIn.get(input)?.length ?? 0) > 0
 
 const storedSourceValue = (s: SourceState, input: string): Json | undefined => {
   const value = s.node.values[input]
@@ -845,14 +852,14 @@ function planReplacementForCase(
   }
 
   // -- Values + input connections -------------------------------------------
-  const values: Record<string, Json> = defaultValuesOf(target) as Record<string, Json>
+  const values: Record<string, Json> = initialValuesOf(target) as Record<string, Json>
   const dynamic: Record<string, DynamicPortState> = {}
   const controllers: Record<string, string> = {}
   const helperValues = new Map<string, Record<string, Json>>()
   const helperDynamic = new Map<string, Record<string, DynamicPortState>>()
   const helperControllers = new Map<string, Record<string, string>>()
   for (const [localId, helper] of helperTargets) {
-    helperValues.set(localId, { ...(defaultValuesOf(helper.schema) as Record<string, Json>) })
+    helperValues.set(localId, { ...(initialValuesOf(helper.schema) as Record<string, Json>) })
     helperDynamic.set(localId, {})
     helperControllers.set(localId, {})
   }
@@ -1091,6 +1098,7 @@ function planReplacementForCase(
   if (rule.migration !== undefined && !migrationEvidence) return { diagnostics: errors }
 
   const activeInputs = new Map<string, ReadonlyMap<string, ElaboratedInput>>()
+  const activeOutputs = new Map<string, ReadonlySet<string>>()
   const targetKey = (localId: string | undefined): string => localId ?? ''
   const choicesByTarget = new Map<string, typeof choices>()
   for (const choice of choices) {
@@ -1177,8 +1185,14 @@ function planReplacementForCase(
       }
     }
     activeInputs.set(key, inputs)
+    activeOutputs.set(key, new Set(elabOutputsOf(elaborated)
+      .filter((output) => output.wireable !== false && (output.ancestry?.length ?? 0) === 0)
+      .map((output) => output.address.port)))
   }
 
+  const activeTargetOutput = (address: TargetAddress): boolean =>
+    activeOutputs.get(targetKey(address.localId))?.has(address.port) ??
+    (staticTargetOutput(address.schema, address.port) !== undefined)
   const activeTargetElaboratedInput = (address: TargetAddress): ElaboratedInput | undefined =>
     activeInputs.get(targetKey(address.localId))?.get(address.port)
   const familyOwnsTargetInput = (address: TargetAddress): boolean =>
@@ -1258,7 +1272,13 @@ function planReplacementForCase(
     let out: Json = raw
     if (mapping.kind === 'value' && mapping.transform) {
       const t = mapping.transform
-      if (t.kind === 'enumRename') {
+      if (t.kind === 'prefix') {
+        if (typeof raw !== 'string') {
+          errors.push(diag('error', 'replace.transform.prefix', `replace: '${mapping.input}' is not text; cannot prefix`))
+          return
+        }
+        out = t.text + raw
+      } else if (t.kind === 'enumRename') {
         if (typeof raw !== 'string' || t.map[raw] === undefined) {
           errors.push(
             diag('error', 'replace.transform.enum', `replace: value '${String(raw)}' of '${mapping.input}' has no rename mapping`),
@@ -1266,6 +1286,14 @@ function planReplacementForCase(
           return
         }
         out = t.map[raw]!
+      } else if (t.kind === 'field') {
+        let member: Json | undefined = raw
+        for (const key of t.path) {
+          member = member !== null && typeof member === 'object' && !Array.isArray(member) && Object.hasOwn(member, key)
+            ? (member as Readonly<Record<string, Json>>)[key] : undefined
+          if (member === undefined) return
+        }
+        out = member
       } else {
         if (typeof raw !== 'number') {
           errors.push(diag('error', 'replace.transform.scale', `replace: '${mapping.input}' is not a number; cannot scale`))
@@ -1310,6 +1338,18 @@ function planReplacementForCase(
       errors.push(diag('error', 'replace.target.address', `replace: target input address '${targetInput}' is invalid`))
       continue
     }
+    const storedState = scopeRowsOf(address.schema.body).find((row) => row.kind === 'state' && row.id === address.port)
+    if (storedState !== undefined) {
+      // State is persisted without a field or socket, so only its value moves.
+      if (mapping.kind === 'link' || (mapping.kind === 'copy' && isConnected(state, mapping.input))) {
+        errors.push(diag('error', 'replace.target.notConnectable', `replace: target state '${targetInput}' has no socket; cannot move a connection`))
+      } else if (mapping.kind === 'constant') {
+        ;(address.localId === undefined ? values : helperValues.get(address.localId)!)[address.port] = mapping.value
+      } else {
+        copyValueTo(address, mapping, mapping.input, false)
+      }
+      continue
+    }
     if (
       !activeInputs.has(targetKey(address.localId)) &&
       staticTargetInput(address.schema, address.port) === undefined &&
@@ -1325,7 +1365,7 @@ function planReplacementForCase(
     }
     const writesValue = mapping.kind === 'constant' || mapping.kind === 'value' || mapping.kind === 'copy'
     // A selector input stores its pick without a widget.
-    const holdsValue = spec.widget !== undefined || address.schema.selector?.input === address.port
+    const holdsValue = spec.widget !== undefined || spec.ext?.['default'] !== undefined || address.schema.selector?.input === address.port
     if (writesValue && !holdsValue && mapping.kind !== 'copy') {
       errors.push(diag('error', 'replace.target.notWidget', `replace: target input '${targetInput}' has no widget; cannot write a value`))
       continue
@@ -1342,7 +1382,7 @@ function planReplacementForCase(
         moveConnectionTo(address, mapping.input)
         break
       case 'copy':
-        if (spec.widget !== undefined || rule.migration !== undefined)
+        if (holdsValue || rule.migration !== undefined)
           copyValueTo(address, mapping, mapping.input, spec.widget?.controller !== undefined)
         else if (state.node.values[mapping.input] !== undefined)
           warnings.push(
@@ -1549,11 +1589,11 @@ function planReplacementForCase(
       errors.push(diag('error', 'replace.target.address', `replace: target output address '${targetOutput}' is invalid`))
       continue
     }
-    if (!staticTargetOutput(address.schema, address.port) && (address.port.includes('.') || address.port.includes('#'))) {
+    if (!activeTargetOutput(address) && (address.port.includes('.') || address.port.includes('#'))) {
       errors.push(diag('error', 'replace.target.dynamicPath', `replace: target output '${targetOutput}' is a dynamic member path; rules map static outputs only`))
       continue
     }
-    if (!staticTargetOutput(address.schema, address.port)) {
+    if (!activeTargetOutput(address)) {
       errors.push(diag('error', 'replace.target.outputMissing', `replace: target '${matched.to}' has no static output '${targetOutput}'`))
       continue
     }
@@ -1681,13 +1721,13 @@ function planReplacementForCase(
       continue
     }
     if (
-      (!staticTargetOutput(from.schema, from.port) && (from.port.includes('.') || from.port.includes('#'))) ||
+      (!activeTargetOutput(from) && (from.port.includes('.') || from.port.includes('#'))) ||
       (!activeInputs.has(targetKey(to.localId)) && staticTargetInput(to.schema, to.port) === undefined && (to.port.includes('.') || to.port.includes('#')))
     ) {
       errors.push(diag('error', 'replace.target.dynamicPath', `replace: internal link '${internal.from}' -> '${internal.to}' uses a dynamic member path`))
       continue
     }
-    if (!staticTargetOutput(from.schema, from.port)) {
+    if (!activeTargetOutput(from)) {
       errors.push(diag('error', 'replace.target.outputMissing', `replace: internal link source '${internal.from}' is not a static output`))
       continue
     }
@@ -1816,7 +1856,9 @@ function planReplacementForCase(
       const to = item.binds.kind === 'port'
         ? inputEndpointMoves.find((move) => samePortRef(move.from, item.binds as PortRef))?.target
           ?? connectionMoves.get(item.binds.port) : undefined
-      if (to !== undefined && to.nodeId === nodeId && activeTargetInput(to)?.widget === undefined)
+      // A Switch pick also accepts stored boundary values without a widget.
+      if (to !== undefined && to.nodeId === nodeId && activeTargetInput(to)?.widget === undefined &&
+          to.schema.selector?.input !== to.port)
         errors.push(
           diag('error', 'replace.boundary.promoted', `replace: boundary input '${item.id}' promotes a widget, but target input '${to.port}' has no widget`),
         )
@@ -2116,6 +2158,10 @@ function planReplacementForCase(
     : []
   const diagnostics = [...errors, ...warnings, ...migrationInfo]
   if (errors.length > 0) return { diagnostics }
+  if (matched.warning) diagnostics.push({
+    ...diag('warning', 'replace.case.warning', matched.warning),
+    refs: [{ graphId, nodeId }],
+  })
 
   const createdNodes = [...helperTargets.entries()].map(([localId, helper]) => {
     const helperControllerValues = helperControllers.get(localId)!

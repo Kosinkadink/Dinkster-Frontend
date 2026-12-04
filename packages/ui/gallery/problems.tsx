@@ -1,5 +1,6 @@
 import { For, Show, createSignal } from 'solid-js'
-import { ProductProblems, type ProductProblemBlock } from '../src/index.js'
+import { ProductProblems, type ProductProblemBlock, ProductScrollbar } from '../src/index.js'
+import Check from 'lucide-solid/icons/check'
 
 function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 'mixed' | 'empty' }) {
   const [scope, setScope] = createSignal<'workflow' | 'selection'>('workflow')
@@ -9,7 +10,7 @@ function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 
     {
       key: 'item', title: 'Get item', lines: [{
         key: 'item', kind: 'warning', rowName: 'item', message: 'Only 4 items are known.',
-        actions: [{ id: 'fix', label: 'Use the last item' }],
+        actions: [{ id: 'fix', label: 'Use the last item', icon: Check }],
       }],
     },
     {
@@ -17,11 +18,11 @@ function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 
         ...(props.state === 'mixed' ? [{ key: 'count', kind: 'error' as const, rowName: 'count', message: 'Count must be even.', actions: [] }] : []),
         {
           key: 'steps', kind: 'warning', rowName: 'steps', message: 'Stored value 12000 is outside 1 to 10000.',
-          actions: [{ id: 'fix', label: 'Use 10000' }],
+          actions: [{ id: 'fix', label: 'Use 10000', icon: Check }],
         },
         {
           key: 'cfg', kind: 'warning', rowName: 'cfg', message: 'Stored value 40 is outside 0 to 30.',
-          actions: [{ id: 'fix', label: 'Use 30' }],
+          actions: [{ id: 'fix', label: 'Use 30', icon: Check }],
         },
       ],
     },
@@ -36,7 +37,7 @@ function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 
       const keys = blocks().flatMap((block) => block.lines.map((line) => line.key))
       setFixed((current) => new Set([...current, ...keys]))
     } } : undefined
-  return <figure class="dinkster-canvas-example dinkster-problems-gallery" data-width={props.width} data-testid={`problems-${props.state}-${props.width}`}>
+  return <><figure class="dinkster-canvas-example dinkster-problems-gallery" data-width={props.width} data-testid={`problems-${props.state}-${props.width}`}>
     <ProductProblems label="Problems scope" scope={scope()} workflowLabel="Workflow" selectionLabel="Selection"
       emptyLabel={scope() === 'workflow' ? 'No problems in this workflow' : 'No problems in the selection'}
       showOnCanvasLabel="Show on canvas" copyDetailsLabel="Copy details" blocks={blocks()} fixAll={fixAll()}
@@ -48,7 +49,7 @@ function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 
       : props.state === 'mixed' ? 'An error without a fix comes first; Fix all is absent.' : 'No problems in either scope.'}
       <Show when={lastAction()}>{(action) => <span role="status">{action()}</span>}</Show>
     </figcaption>
-  </figure>
+  </figure><ProductScrollbar /></>
 }
 
 export function ProblemsGallery() {

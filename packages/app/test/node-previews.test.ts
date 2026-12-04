@@ -8,7 +8,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { NodePreview } from '@dinkster/canvas'
 import { DinksterValuesClient, type ExecutionState, type FetchLike } from '@dinkster/client'
-import { asConnectionId, asPromptId } from '@dinkster/core'
+import { asConnectionId, asPromptId, elaborateInterface, hasPreviewSurface, type NodeSchema } from '@dinkster/core'
 import { createPreviewLoader, deriveNodePreviewSurface, type PreviewLoader, type PreviewSource } from '../src/node-previews.js'
 
 const exec = (over: {
@@ -665,6 +665,7 @@ describe('peekSource negative cache', () => {
       expect(source).toBeDefined()
       await expect(source!.load()).resolves.toEqual({
         image: bitmap,
+        mime: 'image/png',
         src: 'blob:image',
         download: { src: 'blob:image', name: 'image.png' },
         width: 64,
@@ -713,6 +714,26 @@ describe('peekSource negative cache', () => {
     }
   })
 
+  it('offers a sound output for download as one WAV fetched only when pressed', async () => {
+    const requests: string[] = []
+    const valuesClient = new DinksterValuesClient({
+      baseUrl: 'http://backend', clientId: 'client-1', fetchFn: async (url) => {
+        const rendition = new URL(url).searchParams.get('rendition')
+        if (rendition !== null) requests.push(rendition)
+        return rendition !== null
+          ? new Response(bytesOfMedia('audio/wav').buffer as ArrayBuffer, { status: 200, headers: { 'Content-Type': 'audio/wav', 'X-Dinkster-Fingerprint': 'fp', 'X-Dinkster-Rendition': rendition } })
+          : new Response(JSON.stringify({ available: true, descriptor: { typeId: 'AUDIO', fingerprint: 'fp', meta: { duration: 2 } }, renditions: [{ kind: 'wav', mime: 'audio/wav' }] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      },
+    })
+    const loaded = await loader().peekSource(valuesClient, exec({}), [{ node: 'n1', output: 'sound' }], 'scene1')!.load()
+    expect(loaded).toMatchObject({ kind: 'audio', download: { name: 'sound.wav' } })
+    expect(requests).toEqual([])
+    const blob = await loaded.download!.load!(new AbortController().signal)
+    expect(requests).toEqual(['wav'])
+    expect(blob.type).toBe('audio/wav')
+    expect(new Uint8Array(await blob.arrayBuffer())).toEqual(bytesOfMedia('audio/wav'))
+  })
+
   it('a comfy.IMAGE with no declared rendition stays previewless but retryable', async () => {
     const fetchFn = vi.fn<FetchLike>(async () => new Response(JSON.stringify({
       available: true,
@@ -749,6 +770,38 @@ describe('deriveNodePreviewSurface frame-ring animation', () => {
     selectedAsset: undefined,
     loader: l,
     outputKey: 'n1',
+  })
+
+  it('shows only the selected scoped output text, including stored group members', () => {
+    const schema: NodeSchema = { type: 'test.scoped-preview', displayName: 'Scoped preview', category: 'test', source: 'v3', isOutputNode: false, body: [{
+      kind: 'choice', id: 'result_kind', required: true, default: 'plain', shared: [], options: [
+        { key: 'plain', rows: [{ kind: 'output', id: 'result', type: { kind: 'concrete', name: 'STRING' }, preview: true }] },
+        { key: 'grouped', rows: [{ kind: 'group', id: 'results', grows: 'button', minMembers: 0,
+          keys: { kind: 'named', names: ['first', 'second'] },
+          value: { kind: 'output', id: 'value', type: { kind: 'concrete', name: 'STRING' }, preview: true } }] },
+      ],
+    }] }
+    const e = { ...exec({}), nodes: { n1: { state: 'done' as const, outputs: {
+      'result_kind.result': { typeId: 'STRING', value: 'Plain result' },
+      'result_kind.results.second': { typeId: 'STRING', value: 'Second member result' },
+      unrelated: { typeId: 'STRING', value: 'Not the preview' },
+    } } } }
+    const l = loader()
+    const args = { ...surfaceArgs(e, l, false), schema, frozen: true, runtimeIdsOf: () => ['n1'] }
+    try {
+      expect(hasPreviewSurface(schema)).toBe(true)
+      expect(deriveNodePreviewSurface({ ...args, elaborated: elaborateInterface(schema, {
+        values: {}, dynamic: { result_kind: { selected: 'plain' } },
+      }) }).text).toEqual({ text: 'Plain result' })
+      expect(deriveNodePreviewSurface({ ...args, elaborated: elaborateInterface(schema, {
+        values: {}, dynamic: { result_kind: { selected: 'grouped' }, 'result_kind.results': { members: ['second'] } },
+      }) }).text).toEqual({ text: 'Second member result' })
+      expect(deriveNodePreviewSurface({ ...args, elaborated: elaborateInterface(schema, {
+        values: {}, dynamic: { result_kind: { selected: 'grouped' }, 'result_kind.results': { members: [] } },
+      }) }).text).toBeUndefined()
+    } finally {
+      l.dispose()
+    }
   })
 
   it('keeps completed native imagery authoritative over a late frame, but shows running and frame-only previews', async () => {

@@ -13,6 +13,7 @@ it('previews selected sounds without autoplay and stops on selection changes and
     id: 'test', protocol: 'dinkster', baseUrl: 'http://localhost',
     connection: {
       status: createSignal('connected'),
+      principalGeneration: createSignal(0),
       listMounts: async () => [{ id: 'sounds', kind: 'media/audio', state: 'ready' }],
       listMountEntries: async () => ({ entries: [first, second] }),
       fetchAssetBlob: async () => new Blob(['sound']),
@@ -81,5 +82,37 @@ it('previews selected sounds without autoplay and stops on selection changes and
     fetch.mockRestore()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+  }
+})
+
+it('draws a stored 3D file as a 3D file when the chooser reopens', async () => {
+  setLocale('en')
+  const file = { digest: `blake3:${'c'.repeat(64)}`, name: 'triangle.glb', mediaType: 'model/gltf-binary', size: 444, virtualPath: 'mounts/inputs/triangle.glb' }
+  const backend = {
+    id: 'test', protocol: 'dinkster', baseUrl: 'http://localhost',
+    connection: {
+      status: createSignal('connected'),
+      principalGeneration: createSignal(0),
+      listMounts: async () => [{ id: 'inputs', kind: 'media/model3d', state: 'ready' }],
+      listMountEntries: async () => ({ entries: [] }),
+      fetchAssetBlob: async () => new Blob(['model']),
+      assetUrl: () => 'blob:model',
+      onMountsChanged: () => () => {},
+      fetchMountSettings: async () => ({ mounts: [] }),
+      fetchMountLocations: async () => ({ activeMounts: [] }),
+    },
+  } as unknown as Backend
+  const root = document.createElement('div')
+  document.body.append(root)
+  let dispose = () => {}
+  try {
+    dispose = render(() => <AssetFilePicker state={{
+      spec: { widgetType: 'ASSET', kind: 'media/model3d', options: { accept: ['model/gltf-binary'] } }, initial: file,
+    }} backend={() => backend} current={() => true} unchanged={() => true}
+      close={() => dispose()} commitValue={async () => true} setDismissBlocked={() => {}} setRequestClose={() => {}} />, root)
+    await vi.waitFor(() => expect(root.querySelector('[data-testid="asset-picked-file"]')?.getAttribute('data-family')).toBe('model3d'))
+  } finally {
+    dispose()
+    root.remove()
   }
 })

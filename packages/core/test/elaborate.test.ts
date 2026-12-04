@@ -194,6 +194,21 @@ describe('static schemas', () => {
     expect(strength.spec.section).toBe('adv')
   })
 
+  it('keeps a choice output address when its selected type changes', () => {
+    const image = output('images')
+    const list = output('images', 'IMAGE', { type: { kind: 'list', element: image.type } })
+    const schema = schemaOf([choiceOf('as', [
+      { key: 'list', rows: [list] },
+      { key: 'batch', rows: [image] },
+    ])])
+    checkBody(schema.body)
+    for (const [selected, type] of [['list', list.type], ['batch', image.type]] as const) {
+      const active = elaborateInterface(schema, { values: {}, dynamic: { as: { selected } } })
+      expect(elabOutputsOf(active).map((row) => [row.address.port, row.spec.type])).toEqual([['as.images', type]])
+    }
+    expect(() => checkBody([choiceOf('as', [{ key: 'batch', rows: [image, image] }])])).toThrow('declared twice')
+  })
+
   it('censuses every option of a choice, including a shared row two options use, without changing the active interface', () => {
     const schema = schemaOf([choiceOf('mode', [
       { key: 'a', rows: [{ kind: 'use', id: 'file' }] },
@@ -543,6 +558,29 @@ describe('groups of records', () => {
 // ---------------------------------------------------------------------------
 
 describe('choices', () => {
+  it('keeps one output address while a choice switches between list and batch', () => {
+    const batch = output('result')
+    const list = output('result', 'IMAGE', { type: { kind: 'list', element: batch.type } })
+    const schema = schemaOf([choiceOf('mode', [
+      { key: 'list', rows: [list] },
+      { key: 'batch', rows: [batch] },
+    ])])
+    checkBody(schema.body)
+    for (const [selected, expected] of [['list', list.type], ['batch', batch.type]] as const) {
+      const effective = elaborateInterface(schema, { values: {}, dynamic: { mode: { selected } } })
+      expect(effective.diagnostics).toEqual([])
+      expect(elabOutputsOf(effective).map((item) => [item.address.port, item.spec.type])).toEqual([
+        ['mode.result', expected],
+      ])
+    }
+    expect(() => checkBody([choiceOf('mode', [
+      { key: 'list', rows: [list, batch] },
+    ])])).toThrow('declared twice')
+    expect(() => checkBody([choiceOf('mode', [
+      { key: 'list', rows: [list] },
+    ], { shared: [batch] })])).toThrow('declared twice')
+  })
+
   const modes = choiceOf('mode', [
     { key: 'simple', rows: [{ kind: 'use', id: 'strength' }] },
     { key: 'advanced', rows: [{ kind: 'use', id: 'strength' }, socketInput('mask', 'MASK')] },
@@ -581,6 +619,15 @@ describe('choices', () => {
     }
   })
 
+  it('a save target the node did not name reads as save to, and a named one keeps its name', () => {
+    const e = elaborateInterface(schemaOf([
+      socketInput('target', 'SAVE_TARGET'),
+      socketInput('backup', 'SAVE_TARGET', { displayName: 'Backup' }),
+      socketInput('target_name', 'STRING'),
+    ]), { values: {}, dynamic: {} })
+    expect(elabInputsOf(e).map((i) => i.spec.displayName)).toEqual(['save to', 'Backup', 'target name'])
+  })
+
   it('a stored option the pack no longer has is no pick: a required choice shows its start option', () => {
     const e = elaborateInterface(schemaOf([modes]), { values: { 'mode.mask': 4 }, dynamic: { mode: { selected: 'gone' } } })
     expect(e.diagnostics.map((d) => [d.code, d.severity, d.data])).toEqual([
@@ -593,6 +640,22 @@ describe('choices', () => {
     expect(none.diagnostics.map((d) => [d.code, d.data])).toEqual([['elab.combo.removedOption', { construct: 'mode', selected: null, removed: 'gone', row: 'mode' }]])
     expect(none.diagnostics[0]!.message).toContain("option 'gone' of 'mode' is no longer in the pack. It is now none.")
     expect(elabInputsOf(none).map((input) => input.address.port)).toEqual(['mode'])
+  })
+
+  it('draws a required choice of exactly off and on as the on/off switch, true for on', () => {
+    const frames = choiceOf('frames', [{ key: 'on', rows: [intInput('count')] }, { key: 'off', rows: [] }], { default: 'off' })
+    const on = elaborateInterface(schemaOf([frames]), { values: {}, dynamic: { frames: { selected: 'on' } } })
+    expect(elabInputsOf(on).map((input) => input.address.port)).toEqual(['frames', 'frames.count'])
+    expect(elabInputsOf(on)[0]).toMatchObject({
+      origin: { kind: 'selector', construct: 'frames', selected: 'on' },
+      derivedValue: true,
+      spec: { type: { kind: 'concrete', name: 'BOOLEAN' }, widget: { widgetType: 'BOOLEAN', options: { labelOn: 'on', labelOff: 'off' }, default: false } },
+    })
+    const off = elaborateInterface(schemaOf([frames]), { values: {}, dynamic: { frames: { selected: 'off' } } })
+    expect(elabInputsOf(off).map((input) => [input.address.port, input.derivedValue])).toEqual([['frames', false]])
+    // An optional off/on choice may be none, which a switch cannot show.
+    const optional = elaborateInterface(schemaOf([choiceOf('frames', frames.options, { required: false })]), { values: {}, dynamic: {} })
+    expect(elabInputsOf(optional)[0]!.spec.widget?.widgetType).toBe('COMBO')
   })
 
   it('shows the declared start option for a required choice with nothing stored; a run refuses it', () => {
@@ -1326,7 +1389,29 @@ describe('automatic values', () => {
     expect(answers({ ...video, digest: `blake3:${'d'.repeat(64)}` })).toEqual([0, 0, 0, -1])
     expect(answers(null)).toEqual([0, 0, 0, -1])
     expect(answers(video, connectedInputs('file'))).toEqual([0, 0, 0, -1])
-    for (const picked of [null, { ...video, digest: `blake3:${'d'.repeat(64)}` }, { ...video, digest: `blake3:${'e'.repeat(64)}`, mediaType: 'text/plain' }]) {
+    for (const type of [{ kind: 'concrete' as const, name: 'VIDEO' }, { kind: 'union' as const, names: ['ASSET', 'VIDEO'] }]) {
+      const edited = elaborateInterface(schemaOf([{ ...file, type }, ...rows.slice(1)]), { values: {} }, connectedInputs('file'), {
+        ...options, inputFacts: (path) => path === 'file' ? { width: 9, frames: 3, fps: 12, duration: 0.25 } : undefined,
+      })
+      expect(elabInputsOf(edited).filter((input) => input.automatic !== undefined).map((input) => input.automatic!.value))
+        .toEqual([9, 3, 12, 0.25])
+      const formulas = schemaOf([
+        { ...file, type },
+        intInput('width', { automatic: { formula: 'width(file)' } }),
+        intInput('twice', { automatic: { formula: 'width * 2' } }),
+      ])
+      for (const values of [{}, { file: null }]) {
+        const empty = elaborateInterface(formulas, { values }, EMPTY_CONNECTIVITY, options)
+        expect(empty.diagnostics).toEqual([])
+        expect(elabInputsOf(empty).filter((input) => input.automatic !== undefined).map((input) => input.automatic))
+          .toEqual([
+            { value: 0, state: 'not-known', reason: 'argument-empty', waitingFor: 'file' },
+            { value: 0, state: 'not-known', reason: 'argument-empty', waitingFor: 'file' },
+          ])
+      }
+    }
+    expect(automatic(null)[0]).toEqual({ value: 0, state: 'not-known', reason: 'argument-empty', waitingFor: 'file' })
+    for (const picked of [{ ...video, digest: `blake3:${'d'.repeat(64)}` }, { ...video, digest: `blake3:${'e'.repeat(64)}`, mediaType: 'text/plain' }]) {
       expect(automatic(picked)[0]).toEqual({ value: 0, state: 'default', reason: 'unknown' })
     }
     expect(automatic(video, connectedInputs('file'))[0]).toEqual({ value: 0, state: 'default', reason: 'unknown' })
@@ -1707,6 +1792,27 @@ describe('formula properties', () => {
       .toEqual([['error', 'node.rule.failed', 'Too big', { rule: 0, hasFix: false, fields: ['g.item0.s', 'g.item1.s'] }, undefined]])
     expect(rules('pick.under > 5')({}, { pick: { selected: 'b' } })).toEqual([])
     expect(rules('1 // 0 > 5')({ w: 3 })).toEqual([])
+  })
+
+  it('names the actual failed values in rule messages, falling back without hiding the problem', () => {
+    const messages = (width: number, height: number, linked = false) => {
+      const { schema, diagnostics } = parseDinksterSchema('Sizes', {
+        body: [field('w'), field('h')],
+        validate: [
+          { check: { formula: 'w == h' }, message: { formula: 'str(w) + " x " + str(h)' } },
+          { check: { formula: 'w > 0' }, message: 'Width must be positive.' },
+          { check: { formula: 'h > 0' }, message: { formula: 'str(1 // 0)', fallback: 'Height is invalid.' } },
+        ],
+      } as never)
+      expect(diagnostics).toEqual([])
+      return elaborateInterface(schema!, { values: { w: width, h: height } } as never,
+        linked ? wired(['w', 'h']) : EMPTY_CONNECTIVITY)
+        .diagnostics.filter((item) => item.code === 'node.rule.failed').map((item) => item.message)
+    }
+    expect(messages(512, 312)).toEqual(['512 x 312'])
+    expect(messages(312, 312)).toEqual([])
+    expect(messages(-2, -3)).toEqual(['-2 x -3', 'Width must be positive.', 'Height is invalid.'])
+    expect(messages(512, 312, true)).toEqual([])
   })
 
   it('works out the title suffix: at most 64 characters, a line break read as a space, and none while unknown, failed or empty', () => {

@@ -9,6 +9,8 @@ export function ProductCountStrip(props: {
     readonly weight?: number
     readonly value?: string
   }[]
+  /** false draws only the bar, for a list whose rows already name each part. */
+  readonly legend?: boolean
 }) {
   const segments = createMemo(() =>
     props.segments.filter((segment) => segment.count > 0 || segment.value !== undefined),
@@ -44,7 +46,7 @@ export function ProductCountStrip(props: {
             )}
           </For>
         </div></Show>
-        <dl ref={(element) => {
+        <Show when={props.legend !== false}><dl ref={(element) => {
           legend = element
           onMount(() => {
             const observer = new ResizeObserver(measure)
@@ -72,7 +74,7 @@ export function ProductCountStrip(props: {
               </div>
             )}
           </For>
-        </dl>
+        </dl></Show>
       </div>
     </Show>
   )

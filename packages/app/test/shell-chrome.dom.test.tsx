@@ -19,6 +19,7 @@ import {
 } from '../src/App.js'
 import { ActivityBarButton, DockZoneHost, FloatingPanelHost, IconBar, ShellResizeHandle } from '../src/ShellChrome.js'
 import { CanvasCornerControls, CanvasViewControls, type CanvasCornerMenu } from '../src/CanvasChrome.js'
+import { createCoreLensRegistry } from '../src/lenses.js'
 import { ContextMenu } from '../src/ContextMenu.js'
 import { APP_EDITOR_KIND, GRAPH_EDITOR_KIND } from '../src/editors.js'
 import { AppState, workflowExportFilename } from '../src/app-state.js'
@@ -46,6 +47,10 @@ afterEach(() => {
 
 const click = (element: Element): void => {
   element.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+}
+
+const openSubmenu = (root: Element, id: string): void => {
+  root.querySelector(`[data-item-id="${id}"]`)!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
 }
 
 function menuFixture(saveDisabled = false) {
@@ -141,11 +146,7 @@ function canvasViewControlsFixture(appViewEnabled = true, lens = { id: 'standard
       activeView={activeView()}
       appViewEnabled={appViewEnabled}
       activeLens={lens}
-      lenses={[
-        { id: 'standard', label: 'Standard', description: 'Default graph presentation.' },
-        { id: 'types', label: 'Types', description: 'Show type details.' },
-        { id: 'data', label: 'Data', description: 'Show recorded execution data.' },
-      ]}
+      lenses={createCoreLensRegistry().list()}
       viewMenuOpen={viewMenuOpen()}
       lensMenuOpen={lensMenuOpen()}
       onToggleViewMenu={() => setViewMenuOpen((open) => !open)}
@@ -237,15 +238,16 @@ describe('canvas view controls', () => {
     dispose()
   })
 
-  it('shows the lens name on the lens button only while it is not Standard', () => {
+  it('names the lens that is on, in the accent unless it is Standard', () => {
     const standard = canvasViewControlsFixture()
-    expect(standard.root.querySelector('[data-testid="lens-switcher"]')?.textContent).toBe('')
+    expect(standard.root.querySelector('[data-testid="lens-switcher"]')?.textContent).toBe('Standard')
     expect(standard.root.querySelector('[data-testid="lens-switcher"]')?.getAttribute('aria-label')).toBe('Lens: Standard')
+    expect(standard.root.querySelector('[data-testid="lens-switcher"]')?.getAttribute('data-lens-on')).toBeNull()
     standard.dispose()
-    const types = canvasViewControlsFixture(true, { id: 'types', label: 'Types' })
-    expect(types.root.querySelector('[data-testid="lens-switcher"]')?.textContent).toBe('Types')
-    expect(types.root.querySelector('[data-testid="lens-switcher"]')?.getAttribute('data-lens-named')).toBe('true')
-    types.dispose()
+    const results = canvasViewControlsFixture(true, { id: 'data', label: 'Results' })
+    expect(results.root.querySelector('[data-testid="lens-switcher"]')?.textContent).toBe('Results')
+    expect(results.root.querySelector('[data-testid="lens-switcher"]')?.getAttribute('data-lens-on')).toBe('true')
+    results.dispose()
   })
 
   it('switches the editor kind and updates the active view name', () => {
@@ -298,7 +300,7 @@ describe('canvas view controls', () => {
     setLensMenuOpen(true)
     const lensMenu = root.querySelector('.lens-menu')!
     expect(lensMenu.textContent).toContain('[Ansichtenlinsen]')
-    expect(lensMenu.textContent).toContain('StandardDefault graph presentation.')
+    expect([...lensMenu.querySelectorAll('[role="menuitemradio"]')].map((item) => item.textContent)).toEqual(['Standard', 'ResultsD', 'App inputs'])
     expect(root.querySelector('[data-testid="lens-switcher"]')?.getAttribute('data-tooltip-label')).toBeNull()
     setLensMenuOpen(false)
     expect(root.querySelector('[data-testid="lens-switcher"]')?.getAttribute('data-tooltip-label')).toBe('[Diagrammdarstellung wahlen]')
@@ -401,17 +403,22 @@ describe('Dinkster app menu', () => {
     keybindings.set('view.fitSelection', null)
     click(root.querySelector('[data-testid="dinkster-menu-button"]')!)
 
+    openSubmenu(root, 'appMenu.file')
     expect([...root.querySelectorAll('[data-item-id="workflow.open"] kbd')].map((key) => key.textContent)).toEqual(['Ctrl+O'])
+    openSubmenu(root, 'appMenu.edit')
     expect([...root.querySelectorAll('[data-item-id="edit.undo"] kbd')].map((key) => key.textContent)).toEqual(['Cmd+U'])
+    openSubmenu(root, 'appMenu.view')
     expect(root.querySelector('[data-item-id="view.fitSelection"] kbd')).toBeNull()
     dispose()
   })
 
-  it('dispatches the moved Save action through Arrow and Enter keyboard navigation', async () => {
+  it('dispatches Save from the File submenu through Arrow and Enter keyboard navigation', async () => {
     const { root, save, dispose } = menuFixture()
     click(root.querySelector('[data-testid="dinkster-menu-button"]')!)
     await new Promise<void>((resolve) => queueMicrotask(resolve))
     const menu = root.querySelector('[data-testid="context-menu"]')!
+    expect([...menu.querySelectorAll('.menu-label')].map((label) => label.textContent)).toEqual(['File', 'Edit', 'View', 'Open settings'])
+    menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
     menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
     menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
     menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
@@ -514,19 +521,18 @@ describe('Dinkster app menu', () => {
     const commands = new CommandRegistry()
     const settings = new SettingsRegistry(undefined)
     const keybindings = new KeybindingRegistry(settings)
-    const undo = vi.fn()
-    commands.register({ id: 'edit.undo', label: 'Undo', run: undo, enabled: () => false })
-    keybindings.register({ command: 'edit.undo', combo: 'Ctrl+Z' })
+    const save = vi.fn()
+    commands.register({ id: 'workflow.save', label: 'Save', run: save, enabled: () => false })
+    keybindings.register({ command: 'workflow.save', combo: 'Ctrl+S' })
     const root = document.createElement('div')
     document.body.append(root)
     const dispose = render(() => (
       <DinksterAppMenu commands={commands} keybindings={keybindings} />
     ), root)
     click(root.querySelector('[data-testid="dinkster-menu-button"]')!)
-    expect(root.querySelector('[data-item-id="edit.undo"]')).toBeNull()
     expect(root.querySelector('[role="menu"]')).toBeNull()
     expect(root.querySelector('[data-testid="dinkster-menu-button"]')?.getAttribute('aria-expanded')).toBe('false')
-    expect(undo).not.toHaveBeenCalled()
+    expect(save).not.toHaveBeenCalled()
     dispose()
   })
 
@@ -544,8 +550,11 @@ describe('Dinkster app menu', () => {
     ), root)
 
     click(root.querySelector('[data-testid="dinkster-menu-button"]')!)
-    expect(root.querySelector('[data-item-id="edit.undo"]')).toBeNull()
-    expect(root.querySelector('[data-item-id="edit.redo"]')).toBeNull()
+    openSubmenu(root, 'appMenu.edit')
+    // Undo and Redo stay in place, dimmed, until there is something to undo.
+    expect(root.querySelector('[data-item-id="edit.undo"]')?.getAttribute('aria-disabled')).toBe('true')
+    expect(root.querySelector('[data-item-id="edit.undo"] kbd')?.textContent).toBe('Ctrl+Z')
+    expect(root.querySelector('[data-item-id="edit.redo"]')?.getAttribute('aria-disabled')).toBe('true')
     click(root.querySelector('[data-testid="dinkster-menu-button"]')!)
 
     expect((await app.dispatchTo(tab, {
@@ -554,10 +563,12 @@ describe('Dinkster app menu', () => {
     })).ok).toBe(true)
     expect(root.querySelector('[data-testid="context-menu"]')).toBeNull()
     click(root.querySelector('[data-testid="dinkster-menu-button"]')!)
+    openSubmenu(root, 'appMenu.edit')
     expect(root.querySelector('[data-item-id="edit.undo"]')?.getAttribute('aria-disabled')).toBe('false')
     root.querySelector('[data-item-id="edit.undo"]')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
 
     click(root.querySelector('[data-testid="dinkster-menu-button"]')!)
+    openSubmenu(root, 'appMenu.edit')
     expect(root.querySelector('[data-item-id="edit.redo"]')?.getAttribute('aria-disabled')).toBe('false')
     dispose()
   })
@@ -593,6 +604,7 @@ describe('Dinkster app menu', () => {
     expect(root.querySelector('[data-testid="context-menu"]')).toBeNull()
 
     click(root.querySelector('[data-testid="dinkster-menu-button"]')!)
+    openSubmenu(root, 'appMenu.view')
     const fit = root.querySelector('[data-item-id="view.fitSelection"]')!
     expect(fit.getAttribute('aria-disabled')).toBe('false')
     fit.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
@@ -1099,8 +1111,6 @@ describe('workflow file commands', () => {
       ...source,
       lineage: expect.stringMatching(`${source.lineage}-import-`),
     })
-    expect(app.toastNotifications.get().at(-1)?.message).toBe('Imported')
-    expect(app.toastNotifications.get().at(-1)?.subject?.name).toBe('local-flow.json')
     app.dispose()
   })
 
@@ -1832,8 +1842,8 @@ describe('DockZoneHost', () => {
   })
 
   // Clipping is measured from the tablist's real layout, which the DOM test
-  // environment does not compute; stub the strip's metrics and drive the
-  // panels-change re-measure path the component uses for content changes.
+  // environment does not compute; stub the strip's and tab titles' boxes and drive
+  // the panels-change re-measure path the component uses for content changes.
   function renderClippableZone(
     overrides: Partial<Parameters<typeof DockZoneHost>[0]> = {},
     initialPanels: PanelDescriptor[] = [zonePanel('one'), zonePanel('two')],
@@ -1857,11 +1867,15 @@ describe('DockZoneHost', () => {
     const tablist = root.querySelector('[role="tablist"]')!
     ;(tablist as HTMLElement).style.padding = '4px'
     const tabs = root.querySelectorAll<HTMLElement>('[role="tab"]')
+    let left = 4
     tabs.forEach((tab, index) => {
-      vi.spyOn(tab, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 72 + index * 12, 32))
+      const width = 72 + index * 12
+      vi.spyOn(tab.querySelector('.tab-title')!, 'getBoundingClientRect').mockReturnValue(new DOMRect(left, 0, width, 32))
+      left += width + 4
     })
     let clientWidth = 100
     Object.defineProperty(tablist, 'clientWidth', { configurable: true, get: () => clientWidth })
+    vi.spyOn(tablist, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, clientWidth, 32))
     const remeasure = async (clipped: boolean): Promise<void> => {
       clientWidth = clipped ? 100 : 500
       setPanels((current) => [...current])
@@ -1891,11 +1905,11 @@ describe('DockZoneHost', () => {
     dispose()
   })
 
-  it('fully hides overflow tabs and makes a hidden menu selection the whole active tab', async () => {
+  it('keeps clipped tabs in the strip and activates a menu selection', async () => {
     const { root, activeId, remeasure, overflowButton, overflowMenu, dispose } = renderClippableZone()
     await remeasure(true)
     const tabs = [...root.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
-    expect(tabs.map((tab) => tab.disabled)).toEqual([false, true])
+    expect(tabs.map((tab) => tab.disabled || tab.hidden)).toEqual([false, false])
 
     click(overflowButton()!)
     const items = [...overflowMenu()!.querySelectorAll('[role="menuitemradio"]')]
@@ -1904,7 +1918,7 @@ describe('DockZoneHost', () => {
     await new Promise<void>((done) => queueMicrotask(() => queueMicrotask(done)))
 
     expect(activeId()).toBe('two')
-    expect(tabs.map((tab) => tab.disabled)).toEqual([true, false])
+    expect(tabs.map((tab) => tab.getAttribute('aria-selected'))).toEqual(['false', 'true'])
     expect(root.querySelector('[data-testid="zone-body-two"]')!.closest('[role="tabpanel"]')!.hasAttribute('hidden')).toBe(false)
     dispose()
   })

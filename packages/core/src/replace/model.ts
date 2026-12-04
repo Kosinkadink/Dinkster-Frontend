@@ -45,6 +45,10 @@ export type ValueTransform =
   | { readonly kind: 'enumRename'; readonly map: Readonly<Record<string, string>> }
   /** Numeric `value * factor + offset`; a non-number source is an ERROR. */
   | { readonly kind: 'scale'; readonly factor: number; readonly offset?: number }
+  /** The member at `path` inside a stored object; a missing path leaves the target at its default. */
+  | { readonly kind: 'field'; readonly path: readonly string[] }
+  /** Fixed text before a stored string; a non-string source is an ERROR. */
+  | { readonly kind: 'prefix'; readonly text: string }
 
 // ---------------------------------------------------------------------------
 // Mapping sources (what feeds one TARGET input)
@@ -129,6 +133,10 @@ export interface ReplacementLink {
 export interface ReplacementCase {
   /** Guard; omitted means 'always'. First matching case wins. */
   readonly when?: ReplacementPredicate
+  /** A loss the matched replacement must show without blocking execution. */
+  readonly warning?: string
+  /** Source connections intentionally ignored by this case; still shown for review. */
+  readonly discardInputs?: readonly string[]
   /** Target node type. */
   readonly to: string
   /** Helper nodes keyed by case-local structural id. */
@@ -165,6 +173,8 @@ export interface ReplacementRule {
   readonly fromVersion?: string
   /** Human note surfaced in diagnostics/review ('renamed in v0.4'). */
   readonly note?: string
+  /** Import-only schema-wire rows in the source's original conditional order. */
+  readonly sourceBody?: readonly Json[]
   /**
    * Historical inputs: source inputs that no installed schema declares. On a
    * rule whose cases keep the node type they are retired input or
@@ -221,10 +231,13 @@ const isPredicate = (v: unknown): v is ReplacementPredicate => {
 
 const isTransform = (v: unknown): v is ValueTransform => {
   if (!isObj(v)) return false
+  if (v.kind === 'prefix') return typeof v.text === 'string'
   if (v.kind === 'enumRename')
     return isObj(v.map) && Object.values(v.map).every((x) => typeof x === 'string')
   if (v.kind === 'scale')
     return typeof v.factor === 'number' && (v.offset === undefined || typeof v.offset === 'number')
+  if (v.kind === 'field')
+    return Array.isArray(v.path) && v.path.length > 0 && v.path.every((key) => typeof key === 'string' && key.length > 0)
   return false
 }
 
@@ -391,10 +404,16 @@ const isReplacementLink = (v: unknown): v is ReplacementLink =>
 
 const isCase = (v: unknown): v is ReplacementCase => {
   if (!isObj(v)) return false
-  const allowed = new Set(['when', 'to', 'nodes', 'slotVariants', 'inputs', 'inputFamilies', 'links', 'outputs', 'outputFamilies'])
+  const allowed = new Set(['when', 'warning', 'discardInputs', 'to', 'nodes', 'slotVariants', 'inputs', 'inputFamilies', 'links', 'outputs', 'outputFamilies'])
   if (Object.keys(v).some((key) => !allowed.has(key))) return false
   if (typeof v.to !== 'string' || v.to.length === 0) return false
   if (v.when !== undefined && !isPredicate(v.when)) return false
+  if (v.warning !== undefined && typeof v.warning !== 'string') return false
+  if (v.discardInputs !== undefined && !(
+    Array.isArray(v.discardInputs) &&
+    v.discardInputs.every((id) => typeof id === 'string' && id.split('.').every((part) => STRUCTURAL_ID.test(part))) &&
+    new Set(v.discardInputs).size === v.discardInputs.length
+  )) return false
   if (
     v.nodes !== undefined &&
     !(
@@ -419,6 +438,10 @@ const isCase = (v: unknown): v is ReplacementCase => {
     return false
   if (v.inputs !== undefined && !(isObj(v.inputs) && Object.values(v.inputs).every(isMapping)))
     return false
+  if (v.inputs !== undefined && Object.values(v.inputs as Readonly<Record<string, MappingSource>>).some(
+    (mapping) => (mapping.kind === 'copy' || mapping.kind === 'link') &&
+      (v.discardInputs as readonly string[] | undefined)?.includes(mapping.input),
+  )) return false
   if (
     v.inputFamilies !== undefined &&
     !(
@@ -533,6 +556,7 @@ export const isReplacementRule = (v: unknown): v is ReplacementRule => {
     if (v[field] !== undefined && (typeof v[field] !== 'string' || v[field].length === 0)) return false
   }
   if (v.note !== undefined && typeof v.note !== 'string') return false
+  if (v.sourceBody !== undefined && (!Array.isArray(v.sourceBody) || !ownJson(v.sourceBody).ok)) return false
   if (v.migration !== undefined) {
     if (!isObj(v.migration) || !hasExactKeys(v.migration, ['historicalInputs'])) return false
     const historicalInputs = v.migration.historicalInputs

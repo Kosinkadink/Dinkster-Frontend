@@ -57,6 +57,7 @@ import {
   ProductField,
   ProductIcon,
   ProductIconButton,
+  ProductInlineProblem,
   ProductMenu,
   ProductPage,
   ProductProjectFacts,
@@ -67,7 +68,6 @@ import {
   ProductSegmented,
   ProductSelect,
   ProductSkeleton,
-  ProductTextButton,
   ProductTextInput,
   ProductTile,
   ProductTileGrid,
@@ -75,6 +75,12 @@ import {
   ProductWindowToolbar,
   type ProductProjectEntry,
 } from '../src/index.js'
+import ExternalLink from 'lucide-solid/icons/external-link'
+import LayoutTemplate from 'lucide-solid/icons/layout-template'
+import Pencil from 'lucide-solid/icons/pencil'
+import Plug from 'lucide-solid/icons/plug'
+import ScrollText from 'lucide-solid/icons/scroll-text'
+import X from 'lucide-solid/icons/x'
 
 interface MockWorkflow {
   name: string
@@ -382,6 +388,7 @@ function outputPicture(hue: number, seed: number): string {
  * project's detail. Every value here is mock data.
  */
 export function ProjectsGallery() {
+  const sizeInfo = 'Installed software, including any shared software store. Models, outputs and workflows are not counted.'
   const [state, setState] = createSignal<State>('ready')
   const [platform, setPlatform] =
     createSignal<keyof typeof platforms>('browser')
@@ -410,19 +417,7 @@ export function ProjectsGallery() {
     }
   })
   const [activity, setActivity] = createSignal('No action yet')
-  // Deleted projects can be restored; these two were deleted before the page opened.
-  const [deleted, setDeleted] = createSignal<
-    readonly { id: string; name: string; detail: string }[]
-  >([
-    {
-      id: 'old-storyboard',
-      name: 'Old storyboard',
-      detail: 'Deleted 3 days ago',
-    },
-    { id: 'test-renders', name: 'Test renders', detail: 'Deleted Oct 12' },
-  ])
   const [removed, setRemoved] = createSignal<ReadonlySet<string>>(new Set())
-  const [restored, setRestored] = createSignal<readonly MockProject[]>([])
   const pictures = new Map<string, string>()
   const picture = (output: MockOutput, index: number) => {
     const key = `${output.hue}-${index}`
@@ -432,7 +427,6 @@ export function ProjectsGallery() {
   const allProjects = (): MockProject[] =>
     [
       ...projects,
-      ...restored(),
       ...(many()
         ? extraNames.map((name, index) => ({
             ...projects[5]!,
@@ -447,26 +441,8 @@ export function ProjectsGallery() {
     const index = list.findIndex((entry) => entry.id === project().id)
     const gone = list[index]!
     setRemoved(new Set([...removed(), gone.id]))
-    setDeleted([
-      { id: gone.id, name: gone.name, detail: 'Deleted just now' },
-      ...deleted(),
-    ])
     setSelected((list[index + 1] ?? list[index - 1])!.id)
     setActivity(`Deleted ${gone.name}`)
-  }
-  const restore = (id: string) => {
-    const row = deleted().find((entry) => entry.id === id)!
-    if (removed().has(id))
-      setRemoved(new Set([...removed()].filter((entry) => entry !== id)))
-    else
-      setRestored([
-        ...restored(),
-        { ...projects[5]!, id, name: row.name, opened: 'Created Oct 2' },
-      ])
-    setDeleted(deleted().filter((entry) => entry.id !== id))
-    setSelected(id)
-    setNarrowDetail(true)
-    setActivity(`Restored ${row.name}`)
   }
   const project = () =>
     allProjects().find((entry) => entry.id === selected()) ?? projects[0]!
@@ -620,10 +596,13 @@ export function ProjectsGallery() {
         <ProductErrorBanner onDismiss={() => setBanner(false)}>
           Nightly did not start, so Bookshop diorama could not open. Stable is
           running again.{' '}
-          <ProductTextButton
-            label="Show log"
+          <ProductButton
+            density="panel"
+            icon={ScrollText}
             onClick={() => setActivity('Log opened')}
-          />
+          >
+            Show log
+          </ProductButton>
         </ProductErrorBanner>
       </Show>
       <ProductProjectFacts
@@ -634,10 +613,13 @@ export function ProjectsGallery() {
               label: 'Outputs',
               value: project().path,
               action: (
-                <ProductTextButton
-                  label="Show in folder"
+                <ProductButton
+                  density="panel"
+                  icon={ExternalLink}
                   onClick={() => setActivity('Shown in folder')}
-                />
+                >
+                  Show in folder
+                </ProductButton>
               ),
             },
             {
@@ -645,10 +627,13 @@ export function ProjectsGallery() {
               value: project().runsOn,
               detail: 'this computer',
               action: (
-                <ProductTextButton
-                  label="Change"
+                <ProductButton
+                  density="panel"
+                  icon={Pencil}
                   onClick={() => setActivity('Change installation')}
-                />
+                >
+                  Change
+                </ProductButton>
               ),
             },
           ],
@@ -668,6 +653,7 @@ export function ProjectsGallery() {
       />
       <ProductProjectSection
         title="Workflows"
+        asideAfterTitle
         aside={
           <Show when={project().workflows.length}><span class="dinkster-metadata">{project().workflows.length}</span></Show>
         }
@@ -700,26 +686,28 @@ export function ProjectsGallery() {
       </ProductProjectSection>
       <ProductProjectSection
         title="Latest outputs"
+        asideAfterTitle
         aside={
           <Show when={project().outputs.length > 0}>
             <Show
               when={outputsHidden()}
               fallback={
-                <ProductTextButton
-                  label="Hide"
+                <ProductButton
+                  density="panel"
                   icon={EyeOff}
                   onClick={toggleOutputs}
-                />
+                >
+                  Hide
+                </ProductButton>
               }
             >
-              <span class="dinkster-actions">
-                <span class="dinkster-metadata">Hidden on this page</span>
-                <ProductTextButton
-                  label="Show"
-                  icon={Eye}
-                  onClick={toggleOutputs}
-                />
-              </span>
+              <ProductButton
+                density="panel"
+                icon={Eye}
+                onClick={toggleOutputs}
+              >
+                Show
+              </ProductButton>
             </Show>
           </Show>
         }
@@ -785,10 +773,13 @@ export function ProjectsGallery() {
                 .toLowerCase()
                 .replace(/[^a-z0-9]+/gu, '-')}
             </span>
-            <ProductTextButton
-              label="Change"
+            <ProductButton
+              density="panel"
+              icon={Pencil}
               onClick={() => setActivity('Folder browser opened')}
-            />
+            >
+              Change
+            </ProductButton>
           </span>
         </div>
         <label for="new-project-runs-on">Runs on</label>
@@ -817,7 +808,7 @@ export function ProjectsGallery() {
               <Show when={template()} fallback={<span class="dinkster-description">No template selected</span>}>
                 {(chosen) => <span>{chosen().name}</span>}
               </Show>
-              <ProductTextButton label={template() ? 'Change' : 'Choose'} onClick={() => setPickingTemplate(true)} />
+              <ProductButton density="panel" icon={LayoutTemplate} onClick={() => setPickingTemplate(true)}>{template() ? 'Change' : 'Choose'}</ProductButton>
             </span>
           </div>
         </Show>
@@ -862,18 +853,24 @@ export function ProjectsGallery() {
         <span>Install to</span>
         <span class="dinkster-project-form-path">
           <span>/home/kosin/Dinkster</span>
-          <ProductTextButton
-            label="Change"
+          <ProductButton
+            density="panel"
+            icon={Pencil}
             onClick={() => setActivity('Folder browser opened')}
-          />
+          >
+            Change
+          </ProductButton>
         </span>
         <span>Graphics card</span>
         <span class="dinkster-project-form-path">
           <span>NVIDIA GeForce RTX 4090</span>
-          <ProductTextButton
-            label="Change"
+          <ProductButton
+            density="panel"
+            icon={Pencil}
             onClick={() => setActivity('Graphics card choice opened')}
-          />
+          >
+            Change
+          </ProductButton>
         </span>
         <span>Download</span>
         <span class="dinkster-project-form-path">
@@ -883,10 +880,13 @@ export function ProjectsGallery() {
           </span>
         </span>
         <div class="dinkster-actions">
-          <ProductTextButton
-            label="Connect to a remote engine"
+          <ProductButton
+            density="panel"
+            icon={Plug}
             onClick={() => setActivity('Remote engine form opened')}
-          />
+          >
+            Connect to a remote engine
+          </ProductButton>
           <ProductButton type="submit" fill="solid">
             Install
           </ProductButton>
@@ -994,12 +994,21 @@ export function ProjectsGallery() {
                         progress: { label: 'Nightly restore', value: 0.42 } },
                     ]}
                     action={(row) => <Show when={row.id === 'nightly'}>
-                      <ProductTextButton label="Cancel" aria-label="Cancel Nightly restore" disabled={cancelling()}
-                        onClick={() => { setCancelling(true); setActivity('Nightly restore cancellation requested') }} />
+                      <ProductButton density="panel" icon={X} aria-label="Cancel Nightly restore" disabled={cancelling()}
+                        onClick={() => { setCancelling(true); setActivity('Nightly restore cancellation requested') }}>Cancel</ProductButton>
                     </Show>} />
                 }>
                   <ProductProjectHeader title={installation() === 'stable' ? 'Stable' : 'Nightly'}
-                    subtitle={installation() === 'stable' ? 'Stopped' : cancelling() ? 'Cancelling restore' : 'Restoring software'} />
+                    subtitle={installation() === 'stable' ? 'Stopped' : cancelling() ? 'Cancelling restore' : 'Restoring software'}
+                    detail={installation() === 'stable' ? 'used by 23 projects' : undefined}
+                    problem={<Show when={installation() === 'nightly'}><ProductInlineProblem message="Could not read usage"
+                      onRetry={() => setActivity('Project usage retry requested')} /></Show>} />
+                  <ProductProjectFacts label="About this installation" columns={[
+                    [{ label: 'Engine host', value: 'This computer' }],
+                    [installation() === 'nightly'
+                      ? { label: 'Size', value: <ProductInlineProblem message="Could not measure" onRetry={() => setActivity('Installation size retry requested')} />, info: sizeInfo }
+                      : { label: 'Size', value: '3 GB', info: sizeInfo }],
+                  ]} />
                 </ProductProjectsView>
               </Match>
               <Match when={place() === 'models'}>{otherPlace('Models')}</Match>
@@ -1025,15 +1034,6 @@ export function ProjectsGallery() {
                         setNarrowDetail(true)
                       }}
                       loadingLabel="Loading projects"
-                      deleted={{
-                        title: `Deleted projects (${deleted().length})`,
-                        restoreLabel: 'Restore',
-                        rows: deleted(),
-                        onRestore: (id) => {
-                          if (state() === 'new') setState('ready')
-                          restore(id)
-                        },
-                      }}
                     />
                   }
                 >
@@ -1087,7 +1087,7 @@ export function ProjectsGallery() {
       <Show when={dialog() === 'delete'}>
           <ProductConfirmationDialog
             title={`Delete "${project().name}"?`}
-            consequence="It moves to Deleted projects at the bottom of this list, with its workflows and outputs. You can restore it from there. No files are removed."
+            consequence="This removes the project, its saved workflows, Boards and run history. It cannot be undone. No files are removed."
             actionLabel="Delete project"
             intent="remove"
             onConfirm={() => {

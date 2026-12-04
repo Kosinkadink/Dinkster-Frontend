@@ -91,9 +91,7 @@ test('path fitting keeps whole folders in destination, root, tail, head order', 
     await input.fill(value)
     await page.getByRole('button', { name: 'Workflow', exact: true }).focus()
     await display.evaluate((element, width) => {
-      const measure = element.querySelector('.dinkster-path-measure')!
-      measure.textContent = '0'
-      element.style.width = `${measure.getBoundingClientRect().width * width + 0.1}px`
+      element.style.width = `calc(${width}ch + 0.1px)`
       element.style.maxWidth = 'none'
     }, columns)
     await expect(visible, `${value} at ${columns} columns`).toHaveText(expected)
@@ -330,7 +328,7 @@ test('latest outputs hide and show per project', async ({ page }) => {
   const outputs = page.getByRole('region', { name: 'Latest outputs' })
   await expect(outputs.getByRole('button', { name: /Output 1/ })).toBeVisible()
   await outputs.getByRole('button', { name: 'Hide', exact: true }).click()
-  await expect(outputs.getByText('Hidden on this page')).toBeVisible()
+  await expect(outputs.getByRole('button', { name: 'Show', exact: true })).toBeVisible()
   await expect(outputs.getByRole('button', { name: /Output 1/ })).toHaveCount(0)
   await page.getByRole('option', { name: /Teapot product shots/ }).click()
   await expect(outputs.getByRole('button', { name: /Output 1/ })).toBeVisible()
@@ -356,17 +354,8 @@ test('deleting a project asks first, and the default project cannot be deleted',
   const detail = page.getByRole('heading', { level: 2 })
   await expect(list.getByRole('option', { name: /Film grain tests/ })).toHaveCount(0)
   await expect(detail).not.toHaveText('Film grain tests')
-  await page.getByText('Deleted projects (3)').click()
-  const deleted = page.getByRole('list', { name: 'Deleted projects (3)' })
-  await deleted
-    .getByRole('listitem')
-    .filter({ hasText: 'Film grain tests' })
-    .getByRole('button', { name: 'Restore' })
-    .click()
-  await expect(detail).toHaveText('Film grain tests')
-  await expect(
-    list.getByRole('option', { name: /Film grain tests/ }),
-  ).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByText(/Deleted projects/)).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Restore', exact: true })).toHaveCount(0)
   await page.getByRole('option', { name: /Default/ }).click()
   await page.getByRole('button', { name: 'Project actions' }).click()
   await expect(page.getByRole('menuitem', { name: 'Delete' })).toHaveCount(0)

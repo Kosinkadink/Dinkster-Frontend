@@ -1,4 +1,5 @@
 import { createSignal, For, Show } from 'solid-js'
+import { copyText } from '@dinkster/ui'
 import { formatDate, formatRelativeTime, type CollectionEntry } from '@dinkster/core'
 import AudioLines from 'lucide-solid/icons/audio-lines'
 import Box from 'lucide-solid/icons/box'
@@ -17,19 +18,21 @@ import { ProductButton } from '../ProductControls.js'
 import { assetEntryKindOf, assetItemOf } from './collection-adapter.js'
 import { logicalModelPickDetailOf } from './logical-model-collection-source.js'
 
+/** A file's age in words: "12 min. ago", "yesterday", or its date. */
+export function assetAgeLabel(value: number): string {
+  const date = new Date(value * 1000)
+  const seconds = Math.round((date.getTime() - Date.now()) / 1000)
+  if (Math.abs(seconds) < 60) return formatRelativeTime(0, 'second', { numeric: 'auto' })
+  if (Math.abs(seconds) < 3600) return formatRelativeTime(Math.round(seconds / 60), 'minute', { style: 'short' })
+  if (Math.abs(seconds) < 86400 && date.toDateString() === new Date().toDateString()) return formatRelativeTime(Math.round(seconds / 3600), 'hour', { style: 'short' })
+  const yesterday = new Date(); yesterday.setDate(yesterday.getDate() - 1)
+  if (date.toDateString() === yesterday.toDateString()) return formatRelativeTime(-1, 'day', { numeric: 'auto' })
+  return formatDate(date, { day: 'numeric', month: 'short', year: 'numeric' })
+}
+
 export function AssetModifiedTime(props: { readonly value: number }) {
-  const label = () => {
-    const date = new Date(props.value * 1000)
-    const seconds = Math.round((date.getTime() - Date.now()) / 1000)
-    if (Math.abs(seconds) < 60) return formatRelativeTime(0, 'second', { numeric: 'auto' })
-    if (Math.abs(seconds) < 3600) return formatRelativeTime(Math.round(seconds / 60), 'minute', { style: 'short' })
-    if (Math.abs(seconds) < 86400 && date.toDateString() === new Date().toDateString()) return formatRelativeTime(Math.round(seconds / 3600), 'hour', { style: 'short' })
-    const yesterday = new Date(); yesterday.setDate(yesterday.getDate() - 1)
-    if (date.toDateString() === yesterday.toDateString()) return formatRelativeTime(-1, 'day', { numeric: 'auto' })
-    return formatDate(date, { day: 'numeric', month: 'short', year: 'numeric' })
-  }
   return <time class="asset-modified-time" dateTime={new Date(props.value * 1000).toISOString()}
-    data-tooltip-label={formatCollectionDate(props.value * 1000)} data-tooltip-visible-label>{label()}</time>
+    data-tooltip-label={formatCollectionDate(props.value * 1000)} data-tooltip-visible-label>{assetAgeLabel(props.value)}</time>
 }
 
 export function AssetEntryContent(props: { readonly entry: CollectionEntry; readonly folder?: string | undefined }) {
@@ -71,7 +74,7 @@ export function DigestValue(props: { readonly digest: string }) {
   return (
     <span class="asset-digest-value">
       <code data-tooltip-label={props.digest} data-tooltip-visible-label>{middleDigest(props.digest)}</code>
-      <ProductButton size="compact" type="button" aria-label={message('assets.digest.copyLabel')} onClick={() => void navigator.clipboard?.writeText(props.digest)}>{message('assets.digest.copy')}</ProductButton>
+      <ProductButton size="compact" type="button" aria-label={message('assets.digest.copyLabel')} onClick={() => void copyText(props.digest)}>{message('assets.digest.copy')}</ProductButton>
     </span>
   )
 }

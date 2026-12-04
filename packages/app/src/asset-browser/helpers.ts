@@ -30,6 +30,11 @@ export function mediaKindForAccept(accept: readonly string[]): string | undefine
   return accept.every((value) => value.startsWith(`${family}/`)) ? `media/${family}` : undefined
 }
 
+export function assetKindMatches(actual: string, requested: string): boolean {
+  const canonical = (kind: string) => kind === 'model/upscale' ? 'model/upscaler' : kind
+  return requested.endsWith('/*') ? actual.startsWith(requested.slice(0, -1)) : canonical(actual) === canonical(requested)
+}
+
 export function isCompatible(item: AssetBrowserItem, accept: readonly string[], kind?: string): boolean {
   if (item.folder || !item.digest || !item.mediaType) return false
   if (accept.length > 0 && !mediaAcceptsFile(accept, item.mediaType, item.name)) return false
@@ -42,7 +47,7 @@ export function isCompatible(item: AssetBrowserItem, accept: readonly string[], 
     const effectiveKind = item.kind ?? (
       ['image', 'audio', 'video'].includes(mediaFamily) ? `media/${mediaFamily}` : undefined
     )
-    if (!effectiveKind || (kind.endsWith('/*') ? !effectiveKind.startsWith(kind.slice(0, -1)) : effectiveKind !== kind)) return false
+    if (!effectiveKind || !assetKindMatches(effectiveKind, kind)) return false
   }
   return true
 }

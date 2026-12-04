@@ -82,6 +82,20 @@ export async function selectProductOption(page: Page, control: Locator, optionId
   await expect(control).toHaveAttribute('data-selected-id', selectedId)
 }
 
+/** Chooses a Library tab, through its dropdown when the tabs do not fit the panel. */
+export async function chooseLibrarySource(page: Page, id: string): Promise<void> {
+  const tabs = page.getByTestId('library-overlay').getByTestId('library-source-tabs')
+  const tab = tabs.locator(`label:has(input[value="${id}"])`)
+  // The tabs measure their width after they mount, then show as tabs or as a dropdown.
+  await expect.poll(async () => await tab.isVisible() || await tabs.getByRole('combobox').isVisible()).toBe(true)
+  if (await tab.isVisible()) await tab.click()
+  else {
+    await tabs.getByRole('combobox').click()
+    await page.getByRole('option', { name: (await tab.textContent())!, exact: true }).click()
+  }
+  await expect(page.getByTestId('library-overlay')).toHaveAttribute('data-source', id)
+}
+
 /** Page point at the middle of a subgraph node's title-bar mark; a double-click there enters the subgraph. */
 export async function subgraphMarkPoint(page: Page, nodeId: string): Promise<{ x: number; y: number }> {
   const point = await page.waitForFunction((nodeId) => {

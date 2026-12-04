@@ -31,6 +31,7 @@ import type { NodeSchema } from '../schema/model.js'
 /** What was right-clicked. Plain data mirroring the canvas hit kinds. */
 export type MenuTarget =
   | { readonly kind: 'canvas' }
+  | { readonly kind: 'regionControl'; readonly control: 'counter' | 'until' }
   | { readonly kind: 'button'; readonly nodeId: string; readonly buttonId: string }
   | {
       readonly kind: 'node'
@@ -172,6 +173,8 @@ interface MenuItemBase {
   readonly disabled?: boolean
   /** Why a disabled row is off, shown as its tooltip. */
   readonly disabledReason?: string
+  /** Draw this row dimmed while disabled instead of leaving it out, for a row that will work later, such as Undo. */
+  readonly keepWhenDisabled?: boolean
 }
 
 /** A terminal row. Invoking it dispatches its command or named host action. */

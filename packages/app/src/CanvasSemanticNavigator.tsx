@@ -1,6 +1,6 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 import { formatReadOnlyWidgetValue, typeExprFromTypeId, typeProblemWords, type NodeProgress, type TypeDisplayNames, type TypeExpr } from '@dinkster/core'
-import { ProductShortcutText } from '@dinkster/ui'
+import { ProductShortcutText, ProductScrollbar } from '@dinkster/ui'
 import {
   boundarySceneId,
   nodesInGroup,
@@ -119,6 +119,7 @@ const nodeStatus = (
 
 const nodeOutputStatus = (output: NodeOutputText | undefined): string | undefined => {
   if (output === undefined) return undefined
+  if (output.unknown === true) return 'no value yet'
   const text = output.text.split('\n').map((line) => line.trim()).filter(Boolean)
   if (output.error === true) {
     if (text[0]?.toLowerCase() === 'preview error') text.shift()
@@ -243,7 +244,7 @@ export function buildCanvasSemanticItems(source: CanvasSemanticSource): readonly
       ...(status === '' ? [] : [status]),
       ...(outputStatus === undefined ? [] : [outputStatus]),
       ...(source.dataPanels?.[node.id] ?? []).map((row) =>
-        `${row.label}: ${row.text}${row.accessibleDescription === undefined ? '' : ` (${row.accessibleDescription})`}`),
+        `${row.label === '' ? '' : `${row.label}: `}${row.text}${row.accessibleDescription === undefined ? '' : ` (${row.accessibleDescription})`}`),
     ]
     items.push({
       key: `node:${node.id}`,
@@ -582,6 +583,7 @@ export function CanvasSemanticNavigator(props: {
           </div>
         )}</For>
       </div>
+      <ProductScrollbar />
       <span id={helpId()} class="canvas-semantic-help">
         <ProductShortcutText text={message('canvas.navigator.help')} />
       </span>

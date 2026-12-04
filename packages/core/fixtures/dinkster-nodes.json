@@ -114,37 +114,6 @@
       "schemaVersion": 2,
       "version": 1
     },
-    "test.editor_metadata": {
-      "body": [
-        {
-          "id": "edit",
-          "kind": "input",
-          "required": false,
-          "type": {
-            "kind": "concrete",
-            "types": [
-              "VIDEO_EDIT"
-            ]
-          },
-          "widget": {
-            "features": [
-              "trim",
-              "crop"
-            ],
-            "type": "VIDEO_EDIT"
-          }
-        }
-      ],
-      "category": "test",
-      "description": "",
-      "displayName": "Editor Metadata",
-      "editorRole": "video-edit",
-      "idempotent": true,
-      "interface": [],
-      "nodeType": "test.editor_metadata",
-      "schemaVersion": 2,
-      "version": 1
-    },
     "test.families": {
       "body": [
         {

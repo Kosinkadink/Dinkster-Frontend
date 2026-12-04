@@ -39,6 +39,7 @@ import {
   type DocumentNodeResolver,
   type ElaborateOptions,
   type ElaboratedInput,
+  type ElaboratedInterface,
   type ExecutionScope,
   type ExposedParameter,
   type ExposedPreview,
@@ -47,7 +48,6 @@ import {
   type NodeData,
   type NodeId,
   type NodeSchema,
-  type RemoteSourceSpec,
   type WidgetRegistry,
   type WidgetSpec,
   type WidgetView,
@@ -85,8 +85,9 @@ export type PreviewRow =
       readonly entry: ExposedPreview
       readonly node: NodeData
       readonly schema: NodeSchema | undefined
+      readonly elaborated: ElaboratedInterface | undefined
       readonly label: string
-      readonly context: string
+      readonly context: string | undefined
       readonly isSubgraph: boolean
       readonly selectedAsset: SelectedPreviewAsset | undefined
     }
@@ -224,13 +225,15 @@ export function buildPreviewRows(
     if (node === undefined) return { kind: 'stale', entry, reason: 'node no longer exists' }
     const schema = resolveSchema?.(node.type)
     let selectedAsset: SelectedPreviewAsset | undefined
+    let elaborated: ElaboratedInterface | undefined
     if (schema !== undefined) {
       let forGraph = connectivity.get(entry.graphId)
       if (forGraph === undefined) {
         forGraph = buildGraphConnectivity(graph)
         connectivity.set(entry.graphId, forGraph)
       }
-      const inputs = elabInputsOf(elaborateInterface(schema, node, forGraph(node.id)))
+      elaborated = elaborateInterface(schema, node, forGraph(node.id))
+      const inputs = elabInputsOf(elaborated)
       selectedAsset = selectedPreviewAssetForRows(
         node.values,
         inputs.flatMap((input) => input.spec.widget === undefined
@@ -239,14 +242,16 @@ export function buildPreviewRows(
         previewRendererFor,
       )
     }
-    const fallback = schema?.displayName ?? node.type
+    const label = entry.label ?? node.title ?? schema?.displayName ?? node.type
     return {
       kind: 'candidate',
       entry,
       node,
       schema,
-      label: entry.label ?? node.title ?? fallback,
-      context: node.title === undefined ? node.type : fallback === node.title ? node.type : fallback,
+      elaborated,
+      label,
+      // The node's kind beside a renamed preview; never its stored type name.
+      context: schema?.displayName === undefined || schema.displayName === label ? undefined : schema.displayName,
       isSubgraph: subgraphDefIdOf(node.type) !== undefined,
       selectedAsset,
     }
@@ -377,39 +382,6 @@ export function appViewWidgetPresentation(
 
 /** Static combo options normalized without changing their stored values. */
 export const comboOptions = normalizedComboOptions
-
-/**
- * Remote COMBO options are already bounded and validated by ScopedClient.
- * This presentation mapping preserves the provider's exact order.
- */
-export function remoteComboOptions(result: readonly string[]): readonly { value: string; label: string }[] {
-  return result.map((value) => ({ value, label: value }))
-}
-
-/** Fetch and normalize one remote COMBO opening, matching WidgetEditor. */
-export async function fetchRemoteComboOptions(
-  route: string,
-  remoteChoices: (
-    route: string,
-    options: {
-      refresh: boolean
-      signal?: AbortSignal
-      timeoutMs?: number
-      maxRetries?: number
-      refreshMs?: number
-    },
-  ) => Promise<readonly string[]>,
-  signal?: AbortSignal,
-  policy: Pick<RemoteSourceSpec, 'timeoutMs' | 'maxRetries' | 'refreshMs'> = {},
-): Promise<readonly { value: string; label: string }[]> {
-  return remoteComboOptions(await remoteChoices(route, {
-    refresh: false,
-    ...(signal ? { signal } : {}),
-    ...(policy.timeoutMs !== undefined ? { timeoutMs: policy.timeoutMs } : {}),
-    ...(policy.maxRetries !== undefined ? { maxRetries: policy.maxRetries } : {}),
-    ...(policy.refreshMs !== undefined ? { refreshMs: policy.refreshMs } : {}),
-  }))
-}
 
 /** Whether a remote request owns the stale -> fresh controller hook. */
 export function remoteComboRefreshCanAdvance(

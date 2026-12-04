@@ -23,6 +23,7 @@ import { ProductShortcut } from './shortcut.js'
 import { ProductContextMenu, type ProductMenuItem } from './menu.js'
 import { scrollTabRow } from './tab-scroll.js'
 import { visibleAnchor } from './anchor-visibility.js'
+import { ProductScrollbar } from './scroll.js'
 
 /** A kind of result, shown as a named tab; Tab steps through them. */
 export interface ProductSearchKind {
@@ -50,6 +51,8 @@ export interface ProductSearchRow {
   /** Where the thing lives, at the right. */
   readonly detail?: string
   readonly detailIcon?: LucideIcon
+  /** Quiet result status before its location, such as wires a replacement loses. */
+  readonly status?: string
   /** Keys shown as chips at the right, such as a command's shortcut. */
   readonly keys?: readonly string[]
   /** An editor for a result that can be changed without leaving the search. */
@@ -74,14 +77,8 @@ export interface ProductSearchGroup {
   readonly label?: string
   readonly count?: number
   readonly rows: readonly ProductSearchRow[]
-  /** A quiet line in place of rows, such as "Searching workflows". */
-  readonly note?: string
-}
-
-/** Alternative shortcuts for one action along the bottom. */
-export interface ProductSearchHint {
-  readonly keys: readonly string[]
-  readonly label: string
+  /** Quiet progress or failure feedback, alongside any kept rows. */
+  readonly note?: JSX.Element
 }
 
 /** A requirement before the query, such as the type a dropped wire carries. */
@@ -132,7 +129,7 @@ export function productSearchTypeOptions(types: Iterable<string>, nameOf: (type:
 
 /** Inputs put the wire pin before the type word; outputs put it after. */
 export function ProductSearchTypeLabel(props: {
-  label: string
+  label: string | JSX.Element
   direction: 'takes' | 'gives'
   color?: string | undefined
   shape?: 'circle' | 'diamond' | undefined
@@ -252,7 +249,7 @@ const FLOATING_EDGE_GAP = 8
 
 /**
  * The one search surface: the field, kinds as named tabs, groups of
- * one-line rows, the key hints, and a preview of the current row beside
+ * one-line rows, and a preview of the current row beside
  * the list or floating to its right. It owns keyboard movement only: the
  * caller owns the rows, their order, what the current row is and what
  * choosing a row does, so every search in the product reads the same.
@@ -287,7 +284,6 @@ export function ProductSearch(props: {
   notice?: JSX.Element
   /** Shown in the list's place while it has no rows. */
   empty?: { title: string; detail?: string }
-  hints?: readonly ProductSearchHint[]
   /** The current row's preview; nothing is drawn without it. */
   preview?: JSX.Element
   /** Beside the list inside the surface, or floating to its right. */
@@ -308,6 +304,9 @@ export function ProductSearch(props: {
   let input!: HTMLInputElement
   let root!: HTMLDivElement
   let list!: HTMLDivElement
+  let tabs!: HTMLDivElement
+  let resultsPanel!: HTMLDivElement
+  let preview!: HTMLElement
   let floating: HTMLElement | undefined
   const windows = new Set<{ update: () => void; reveal: (key: string) => void }>()
   const keys = createMemo(() => props.resultsVisible === false ? [] : productSearchKeys(props.groups))
@@ -372,12 +371,15 @@ export function ProductSearch(props: {
       for (const window of windows) window.reveal(key)
       const row = list?.querySelector<HTMLElement>(`#${CSS.escape(optionId(key))}`)
       if (row === undefined || row === null) return
-      const bounds = row.getBoundingClientRect()
-      const top = list.getBoundingClientRect().top + list.clientTop
-      const bottom = top + list.clientHeight
       // Reveal results without scrolling the host and dismissing its menus.
-      if (bounds.top < top) list.scrollTop += bounds.top - top
-      else if (bounds.bottom > bottom) list.scrollTop += bounds.bottom - bottom
+      // The results around the list also scroll when a notice crowds it.
+      for (const scroller of [list, list.parentElement!]) {
+        const bounds = row.getBoundingClientRect()
+        const top = scroller.getBoundingClientRect().top + scroller.clientTop
+        const bottom = top + scroller.clientHeight
+        if (bounds.top < top) scroller.scrollTop += bounds.top - top
+        else if (bounds.bottom > bottom) scroller.scrollTop += bounds.bottom - bottom
+      }
     })
   })
   /**
@@ -459,52 +461,63 @@ export function ProductSearch(props: {
             </span>
           )}
         </Show>
-        <span class="dinkster-search-row-title">
-          <Show when={kind() === 'result'} fallback={row.title}>
-            <ProductSearchText text={row.title} query={props.markQuery ?? props.query} fuzzy={row.fuzzyTitle} />
-          </Show>
-          <Show when={row.note}>
-            {(note) => <span class="dinkster-search-row-note"> <ProductSearchText text={note()} query={props.markQuery ?? props.query} /></span>}
-          </Show>
-        </span>
-        <div class="dinkster-search-row-end">
-          <Show when={row.detail}>
-            {(detail) => (
-              <span class="dinkster-search-row-detail">
-                <Show when={row.detailIcon}>
-                  {(icon) => <ProductIcon icon={icon()} />}
-                </Show>
-                <span><ProductSearchText text={detail()} query={props.markQuery ?? props.query} /></span>
-              </span>
-            )}
-          </Show>
-          <Show when={row.keys}>
-            {(chips) => (
-              <span class="dinkster-search-row-keys">
-                <ProductShortcut keys={chips()} />
-              </span>
-            )}
-          </Show>
-          <Show when={row.toggle}>
-            {(toggle) => (
-              <ProductSwitch
-                checked={toggle().checked}
-                label={toggle().label}
-                onChange={toggle().onChange}
-              />
-            )}
-          </Show>
-          <Show when={row.control}><div class="dinkster-search-row-control"
-            onPointerDown={(event) => { if (event.button === 2) event.preventDefault(); event.stopPropagation() }}
-            onClick={(event) => event.stopPropagation()}>{row.control}</div></Show>
-          <Show when={kind() === 'folder'}>
-            <Show when={row.count !== undefined}>
-              <span class="dinkster-search-row-detail">{row.count}</span>
+        <div class="dinkster-search-row-content">
+          <span class="dinkster-search-row-title">
+            <Show when={kind() === 'result'} fallback={row.title}>
+              <ProductSearchText text={row.title} query={props.markQuery ?? props.query} fuzzy={row.fuzzyTitle} />
             </Show>
-            <span class="dinkster-search-row-icon" aria-hidden="true">
-              <ProductIcon icon={ChevronRight} />
-            </span>
-          </Show>
+            <Show when={row.note}>
+              {(note) => (
+                <span class="dinkster-search-row-note">
+                  {' '}
+                  <ProductSearchText text={note()} query={props.markQuery ?? props.query} />
+                </span>
+              )}
+            </Show>
+          </span>
+          <div class="dinkster-search-row-end">
+            <Show when={row.status}>{(status) => <span class="dinkster-search-row-status">{status()}</span>}</Show>
+            <Show when={row.detail}>
+              {(detail) => (
+                <span class="dinkster-search-row-detail">
+                  <Show when={row.detailIcon}>{(icon) => <ProductIcon icon={icon()} />}</Show>
+                  <span>
+                    <ProductSearchText text={detail()} query={props.markQuery ?? props.query} />
+                  </span>
+                </span>
+              )}
+            </Show>
+            <Show when={row.keys}>
+              {(chips) => (
+                <span class="dinkster-search-row-keys">
+                  <ProductShortcut keys={chips()} />
+                </span>
+              )}
+            </Show>
+            <Show when={row.toggle}>
+              {(toggle) => <ProductSwitch checked={toggle().checked} label={toggle().label} onChange={toggle().onChange} />}
+            </Show>
+            <Show when={row.control}>
+              <div
+                class="dinkster-search-row-control"
+                onPointerDown={(event) => {
+                  if (event.button === 2) event.preventDefault()
+                  event.stopPropagation()
+                }}
+                onClick={(event) => event.stopPropagation()}
+              >
+                {row.control}
+              </div>
+            </Show>
+            <Show when={kind() === 'folder'}>
+              <Show when={row.count !== undefined}>
+                <span class="dinkster-search-row-detail">{row.count}</span>
+              </Show>
+              <span class="dinkster-search-row-icon" aria-hidden="true">
+                <ProductIcon icon={ChevronRight} />
+              </span>
+            </Show>
+          </div>
         </div>
       </div>
     )
@@ -568,8 +581,8 @@ export function ProductSearch(props: {
     </div>
   }
   const GroupRows = (groupProps: { rows: readonly ProductSearchRow[] }) => (
-    // Editor rows may wrap or expand; only uniform one-line lists window.
-    <Show when={groupProps.rows.length > 100 && !groupProps.rows.some((row) => row.control !== undefined || row.fullWidth)}
+    // Editors and result statuses may wrap; only uniform one-line lists window.
+    <Show when={groupProps.rows.length > 100 && !groupProps.rows.some((row) => row.control !== undefined || row.fullWidth || row.status !== undefined)}
       fallback={<For each={groupProps.rows}>{(row) => <Row row={row} />}</For>}>
       <WindowedRows rows={groupProps.rows} />
     </Show>
@@ -631,19 +644,28 @@ export function ProductSearch(props: {
         <Show when={props.resultsVisible !== false}>
         <Show when={(props.kinds?.length ?? 0) > 0 || props.filters !== undefined}>
           <div class="dinkster-search-kinds">
-            <div role="tablist" aria-label={props.label} class="dinkster-search-tabs" on:wheel={scrollTabRow}>
+            <div ref={tabs} role="tablist" aria-label={props.label} class="dinkster-search-tabs" on:wheel={scrollTabRow}>
               <For each={props.kinds ?? []}>
-                {(kind) => (
+                {(kind, index) => (
                   <button
                     type="button"
                     role="tab"
                     class="dinkster-search-tab"
                     aria-selected={kind.id === props.kind}
                     aria-controls={listId}
-                    tabindex="-1"
+                    tabindex={kind.id === (props.kind ?? props.kinds?.[0]?.id) ? 0 : -1}
                     data-kind={kind.id}
                     onPointerDown={(event) => event.preventDefault()}
                     onClick={() => props.onKind?.(kind.id)}
+                    onKeyDown={(event) => {
+                      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+                      event.preventDefault()
+                      const kinds = props.kinds!
+                      const next = event.key === 'Home' ? 0 : event.key === 'End' ? kinds.length - 1
+                        : (index() + (event.key === 'ArrowRight' ? 1 : -1) + kinds.length) % kinds.length
+                      props.onKind?.(kinds[next]!.id)
+                      queueMicrotask(() => root.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus())
+                    }}
                   >
                     {kind.label}
                     <Show when={kind.count !== undefined}>
@@ -654,13 +676,14 @@ export function ProductSearch(props: {
                 )}
               </For>
             </div>
+            <ProductScrollbar target={() => tabs} />
             <Show when={props.filters}>
               <div class="dinkster-search-filters">{props.filters}</div>
             </Show>
           </div>
         </Show>
         <div class="dinkster-search-body">
-          <div class="dinkster-search-results">
+          <div ref={resultsPanel} class="dinkster-search-results">
           <Show when={props.notice}>{(notice) => <div class="dinkster-search-notice">{notice()}</div>}</Show>
           <div
             ref={list}
@@ -693,8 +716,8 @@ export function ProductSearch(props: {
                         </div>
                       )}
                     </Show>
-                    <Show when={group.rows.length === 0 && group.note}>
-                      {(note) => <p class="dinkster-search-note">{note()}</p>}
+                    <Show when={group.note}>
+                      {(note) => <div class="dinkster-search-note">{note()}</div>}
                     </Show>
                     <GroupRows rows={group.rows} />
                   </div>
@@ -702,6 +725,7 @@ export function ProductSearch(props: {
               }}
             </For>
           </div>
+          <ProductScrollbar target={() => list} />
           <Show when={keys().length === 0 && props.notice === undefined && props.empty}>
             {(empty) => (
               <div class="dinkster-search-empty">
@@ -713,26 +737,14 @@ export function ProductSearch(props: {
             )}
           </Show>
           </div>
+          <ProductScrollbar target={() => resultsPanel} />
           <Show when={props.preview !== undefined && props.previewPlace !== 'floating'}>
-            <aside class="dinkster-search-preview" data-testid="search-preview">
+            <aside ref={preview} class="dinkster-search-preview" data-testid="search-preview">
               {props.preview}
             </aside>
+            <ProductScrollbar target={() => preview} />
           </Show>
         </div>
-        <Show when={(props.hints?.length ?? 0) > 0}>
-          <div class="dinkster-search-hints" aria-hidden="true">
-            <For each={props.hints}>
-              {(hint) => (
-                <span class="dinkster-search-hint">
-                  <For each={hint.keys}>
-                    {(keys) => <ProductShortcut keys={keys} />}
-                  </For>
-                  <span>{hint.label}</span>
-                </span>
-              )}
-            </For>
-          </div>
-        </Show>
         </Show>
       </div>
       <Show when={props.resultsVisible !== false && props.preview !== undefined && props.previewPlace === 'floating'}>
@@ -751,6 +763,7 @@ export function ProductSearch(props: {
           data-testid="search-preview"
         >
           {props.preview}
+          <ProductScrollbar target={() => floating} />
         </aside>
       </Show>
       <div class="dinkster-search-status" role="status" aria-live="polite" aria-atomic="true">
@@ -772,7 +785,31 @@ export function ProductSearchNodePreview(props: {
   place?: string
   /** Quiet marks after the place, such as "Not installed" or "Deprecated". */
   flags?: readonly string[]
+  losses?: {
+    readonly label: string
+    readonly wires: readonly {
+      readonly label: string
+      readonly color?: string
+      readonly shape?: 'circle' | 'diamond'
+    }[]
+    readonly rows?: readonly string[]
+    readonly moreLabel: (count: number) => string
+    readonly wireCountLabel: (count: number) => string
+  }
 }) {
+  const lines = () => {
+    const wires = new Map<string, { wire: NonNullable<typeof props.losses>['wires'][number]; count: number }>()
+    for (const wire of props.losses?.wires ?? []) {
+      const key = JSON.stringify([wire.label, wire.color, wire.shape ?? 'circle'])
+      const line = wires.get(key)
+      if (line === undefined) wires.set(key, { wire, count: 1 })
+      else line.count++
+    }
+    return [
+      ...[...wires.values()].map(({ wire, count }) => ({ kind: 'wire' as const, wire, count })),
+      ...(props.losses?.rows ?? []).map((label) => ({ kind: 'row' as const, label })),
+    ]
+  }
   return (
     <div class="dinkster-search-node">
       <Show when={props.drawing}>
@@ -789,6 +826,19 @@ export function ProductSearchNodePreview(props: {
             {(flag) => <span class="dinkster-search-node-flag">{flag}</span>}
           </For>
         </p>
+      </Show>
+      <Show when={props.losses !== undefined && lines().length > 0 ? props.losses : undefined}>
+        {(losses) => <div class="dinkster-search-node-losses" data-has-wires={losses().wires.length > 0}>
+          <p class="dinkster-search-node-loss-heading">{losses().label}</p>
+          <For each={lines().length > 4 ? lines().slice(0, 3) : lines()}>
+            {(line) => <p class="dinkster-search-node-loss-wire" data-kind={line.kind}>{line.kind === 'row' ? line.label : <ProductSearchTypeLabel
+              label={<>{line.wire.label}<Show when={line.count > 1}><span class="dinkster-search-node-loss-count">{', '}{losses().wireCountLabel(line.count)}</span></Show></>}
+              direction="takes" color={line.wire.color} shape={line.wire.shape} />}</p>}
+          </For>
+          <Show when={lines().length > 4}>
+            <p class="dinkster-search-node-loss-more">{losses().moreLabel(lines().length - 3)}</p>
+          </Show>
+        </div>}
       </Show>
     </div>
   )

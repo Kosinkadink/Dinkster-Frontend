@@ -6,7 +6,7 @@
  * while a keybinding capture is active or a nonempty search is cleared.
  * Controls that own Escape handle it before the body fallback.
  */
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from 'solid-js'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import FolderOpen from 'lucide-solid/icons/folder-open'
 import { activeLocale, type MessageParams } from '@dinkster/core'
@@ -21,7 +21,7 @@ import { productFieldIds } from './ProductForm.js'
 import { ProductNumberInput } from './ProductNumberInput.js'
 import { LibraryStorageSettings } from './LibraryStorageSettings.js'
 import { MachineTrustSettings } from './MachineTrustSettings.js'
-import { createPageLoad, PageLoadError, ProductPageLoad, ProductButton, ProductTextButton, ProductShortcutBindings, ProductShortcutText, productShortcutKeys, ProductSwitch, ProductSelect, ProductTextInput, ProductSettingRow, ProductSettingsPage, ProductSettingsSection, ProductToast, ProductErrorBanner, ProductSearchText, productSearchMarks, type ProductSearchGroup } from '@dinkster/ui'
+import { copyText, createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductPageLoad, ProductButton, ProductShortcutBindings, ProductShortcutText, productShortcutKeys, ProductSwitch, ProductSelect, ProductTextInput, ProductSettingRow, ProductSettingsPage, ProductSettingsSection, ProductToast, ProductErrorBanner, ProductSearchText, productSearchMarks, type ProductSearchGroup } from '@dinkster/ui'
 import { AgentPermissionsPanel, readAgentPermissions } from './AgentPermissionsPanel.js'
 import { RuntimeSettingsPanel } from './RuntimeSettingsPanel.js'
 import type { Backend } from './app-state.js'
@@ -51,34 +51,38 @@ function PackSettingsPage(props: {
   const message = useAppMessage()
   const principal = createMemo(() => useSignal(props.client.principalGeneration))
   const load = createMemo(() => {
-    principal()()
+    const generation = principal()()
     const client = props.client
-    const packs = props.packs().map((pack) => ({
-      ...pack, client, packId: pack.id, page: createPageLoad<PackSettings>(),
-      read: async () => {
-        try { return await client.fetchPackSettings(pack.id) }
-        catch (cause) { throw pageLoadFailure(cause, message('settingsDialog.pack.loadFailed'), message('settingsDialog.pack.accessDenied')) }
-      },
-    }))
-    const page = createPageLoad<typeof packs>()
-    const read = async () => {
-      await Promise.all(packs.map((pack) => pack.page.load(pack.read)))
-      if (packs.length > 0 && packs.every((pack) => {
-        const error = pack.page.error()
-        return error instanceof PageLoadError && !error.retryable
-      })) throw new PageLoadError(message('settingsDialog.pack.accessDenied'), false)
-      return packs
-    }
-    return { page, read }
+    const packs = props.packs()
+    const read = retainedPageRead(client, JSON.stringify(['pack-settings', generation, packs]), async () => {
+      const answers = await Promise.all(packs.map(async (pack) => {
+        try { return { ...pack, settings: await client.fetchPackSettings(pack.id), error: undefined } }
+        catch (cause) { return { ...pack, settings: undefined, error: pageLoadFailure(cause, message('settingsDialog.pack.loadFailed'), message('settingsDialog.pack.accessDenied')) } }
+      }))
+      if (answers.length > 0 && answers.every((pack) => pack.error && !pack.error.retryable))
+        throw new PageLoadError(message('settingsDialog.pack.accessDenied'), false)
+      return answers
+    }, (answers) => answers.every((pack) => pack.settings !== undefined))
+    return { page: createPageLoad<Awaited<ReturnType<typeof read>>>(), read, client }
   })
   createEffect(() => { const owner = load(); void owner.page.load(owner.read) })
   return <ProductPageLoad page={load().page} read={load().read} loadingLabel={message('settingsDialog.pack.loading')}>
-    {(packs) => {
-      const firstParty = () => packs.filter((pack) => isDinksterPack(pack.id))
-      const others = () => packs.filter((pack) => !isDinksterPack(pack.id))
-      const section = (pack: typeof packs[number]) => <ProductSettingsSection title={packDisplayName(pack.id, pack.displayName)}>
-        <PackSettingsPanel load={pack} onCopyId={props.onCopyId} />
-      </ProductSettingsSection>
+    {() => {
+      const packs = () => load().page.value() ?? []
+      const firstParty = () => packs().filter((pack) => isDinksterPack(pack.id))
+      const others = () => packs().filter((pack) => !isDinksterPack(pack.id))
+      const section = (pack: ReturnType<typeof packs>[number]) => {
+        const client = load().client
+        const page = createPageLoad<PackSettings>(pack.settings)
+        const read = async () => {
+          try { return await client.fetchPackSettings(pack.id) }
+          catch (cause) { throw pageLoadFailure(cause, message('settingsDialog.pack.loadFailed'), message('settingsDialog.pack.accessDenied')) }
+        }
+        if (pack.error) void page.load(async () => { throw pack.error })
+        return <ProductSettingsSection title={packDisplayName(pack.id, pack.displayName)}>
+          <PackSettingsPanel load={{ client, packId: pack.id, page, read }} onCopyId={props.onCopyId} />
+        </ProductSettingsSection>
+      }
       return <div class="dinkster-stack">
         <Show when={firstParty().length > 0}><DinksterPackGroup count={firstParty().length} open={others().length === 0}>
           <For each={firstParty()}>{section}</For>
@@ -121,6 +125,7 @@ function PackSettingsPanel(props: {
     if (current === undefined) return
     const owner = load()
     const active = generation
+    invalidatePageReads(owner.client)
     const next = { ...current.values, [name]: value }
     const submitted = ++revision
     setSettings({ ...current, values: next })
@@ -327,25 +332,34 @@ function EngineSettingsPage(props: {
   const message = useAppMessage()
   const principals = createMemo(() => props.backends.map((backend) => useSignal(backend.connection.principalGeneration)))
   const load = createMemo(() => {
-    principals().forEach((principal) => principal())
     const backends = props.backends
-    const read = () => Promise.all(backends.map(async (backend) => {
-      const [runtime, permissions] = await Promise.allSettled([
-        backend.connection.fetchRuntimeSettings(), readAgentPermissions(backend.connection),
-      ])
-      return { backend, runtime, permissions }
-    }))
-    return { page: createPageLoad<Awaited<ReturnType<typeof read>>>(), read }
+    const readers = backends.map((backend, index) => {
+      const read = retainedPageRead(backend.connection, JSON.stringify(['engine-settings', principals()[index]!()]), async () => {
+        const [runtime, permissions] = await Promise.allSettled([
+          backend.connection.fetchRuntimeSettings(), readAgentPermissions(backend.connection),
+        ])
+        return { runtime, permissions }
+      }, (answer) => answer.runtime.status === 'fulfilled' && answer.permissions.status === 'fulfilled')
+      return { page: createPageLoad<Awaited<ReturnType<typeof read>>>(), read }
+    })
+    const fresh = Promise.all(readers.map(async ({ page, read }) => { await page.load(read); return page.value()! }))
+    const known = untrack(() => readers.every(({ page }) => page.value() !== undefined) ? readers.map(({ page }) => page.value()!) : undefined)
+    const read = () => fresh
+    return { backends, page: createPageLoad<Awaited<typeof fresh>>(known), read }
   })
   createEffect(() => { const current = load(); void current.page.load(current.read) })
   return <Show when={load()} keyed>{(current) => <Show when={current.page.value()} fallback={<ProductPageLoad page={current.page} read={current.read} loadingLabel={message('runtimeSettings.engine.loading')}>{null}</ProductPageLoad>}>
-    <For each={current.page.value()}>{({ backend, runtime, permissions }) => <>
+    <For each={current.backends}>{(backend, index) => {
+      const { runtime, permissions } = current.page.value()![index()]!
+      return <>
       <RuntimeSettingsPanel connection={backend.connection} backendLabel={backend.label}
         categories={(category) => !['memory-budgets', 'memory-headroom', 'aimdo-policy'].includes(category)} alwaysOpen settingsPage onCopyId={props.onCopyId}
-        initialRead={async () => { if (runtime.status === 'rejected') throw runtime.reason; return runtime.value }} />
+        initialValue={runtime.status === 'fulfilled' ? runtime.value : undefined}
+        initialRead={async () => { const answer = (await current.read())[index()]!.runtime; if (answer.status === 'rejected') throw answer.reason; return answer.value }} />
       <AgentPermissionsPanel connection={backend.connection} backendLabel={backend.label}
-        initialRead={async () => { if (permissions.status === 'rejected') throw permissions.reason; return permissions.value }} />
-    </>}</For>
+        initialValue={permissions.status === 'fulfilled' ? permissions.value : undefined}
+        initialRead={async () => { const answer = (await current.read())[index()]!.permissions; if (answer.status === 'rejected') throw answer.reason; return answer.value }} />
+    </>}}</For>
   </Show>}</Show>
 }
 
@@ -368,7 +382,7 @@ export function SettingsDialog(props: {
     readonly packs: () => readonly { readonly id: string; readonly displayName: string }[]
   } | undefined
   readonly machines?: {
-    readonly connection: Pick<DinksterConnection, 'fetchMachines' | 'setMachineTrust' | 'stopMachineTrust'>
+    readonly connection: Pick<DinksterConnection, 'fetchMachines' | 'setMachineTrust' | 'stopMachineTrust' | 'principalGeneration'>
     readonly onTrusted: (machine: string) => void
   } | undefined
 }) {
@@ -430,7 +444,7 @@ export function SettingsDialog(props: {
   const [copyError, setCopyError] = createSignal('')
   const copyId = async (id: string) => {
     try {
-      await navigator.clipboard.writeText(id)
+      await copyText(id)
       setCopyError('')
       setToast({ message: message('settingsPage.copiedId', { id }) })
     } catch { setCopyError(message('settingsPage.copyFailed')) }
@@ -607,7 +621,7 @@ export function SettingsDialog(props: {
         </ProductSettingsSection>}</For>
         <Show when={group() === 'shortcuts'}><For each={shortcutGroups()}>{(area) => <ProductSettingsSection title={sectionLabel('shortcuts', area.id)}><For each={area.commands}>{(command) => keybindingRow(command)}</For></ProductSettingsSection>}</For></Show>
         <Show when={group() === 'storage'}>
-          <Show when={props.onOpenStorage}><p class="dinkster-settings-note">{message('storageSettings.mounts')} <ProductTextButton icon={FolderOpen} label={message('storageSettings.openStorage')} onClick={() => props.onOpenStorage?.()} /></p></Show>
+          <Show when={props.onOpenStorage}><p class="dinkster-settings-note">{message('storageSettings.mounts')} <ProductButton density="panel" icon={FolderOpen} onClick={() => props.onOpenStorage?.()}>{message('storageSettings.openStorage')}</ProductButton></p></Show>
           <Show when={props.storageConnection} keyed>{(connection) => <LibraryStorageSettings connection={connection} onCopyId={(id) => { void copyId(id) }} />}</Show>
         </Show>
         <Show when={group() === 'packs' && props.packSettings}>{(packSettings) => <PackSettingsPage client={packSettings().client} packs={packSettings().packs} onCopyId={(id) => { void copyId(id) }} />}</Show>

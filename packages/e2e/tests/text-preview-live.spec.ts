@@ -1,3 +1,4 @@
+import { writeFile } from 'node:fs/promises'
 import type { ExecutionState } from '@dinkster/client'
 import { expect, nativeTest as test, waitForWorkspaceReady } from './fixtures.js'
 import { requireBackendNodes } from './required-nodes.js'
@@ -5,6 +6,21 @@ import { requireBackendNodes } from './required-nodes.js'
 const backend = process.env['DINKSTER_NATIVE_BACKEND'] ?? 'http://127.0.0.1:8765'
 
 test('completed text previews preserve exact strings after running and reloading', async ({ page, request }, testInfo) => {
+  const responses: unknown[] = []
+  page.on('response', async (response) => {
+    const url = new URL(response.url())
+    if (!/^\/api\/(history\/|jobs(?:\/|$)|values$)/.test(url.pathname)) return
+    try {
+      responses.push({ path: url.pathname + url.search, status: response.status(), body: await response.text() })
+    } catch {
+      responses.push({ path: url.pathname + url.search, status: response.status(), unreadable: true })
+    }
+  })
+  await page.addInitScript(() => {
+    Object.defineProperty(window, '__textPreviewReloadStorage', {
+      value: Object.fromEntries(Object.entries(localStorage).filter(([key]) => key.includes('executionResults'))),
+    })
+  })
   const catalog = await request.get(`${backend}/api/nodes`)
   expect(catalog.ok()).toBe(true)
   requireBackendNodes((await catalog.json()).nodes, [
@@ -55,6 +71,15 @@ test('completed text previews preserve exact strings after running and reloading
     return ['decimal', 'numeric', 'json'].map((id) => renderer.getNodeOutputTexts()[id]?.text ?? null)
   })).toEqual([null, expected.numeric, expected.json])
   await page.screenshot({ path: testInfo.outputPath('before-run-text-previews.png') })
+  let releaseJobReads!: () => void
+  const jobReads = new Promise<void>((resolve) => { releaseJobReads = resolve })
+  // A completed stream must survive reload before its later job-detail read.
+  await page.route(/\/api\/jobs\/[^/]+\/[^/?]+(?:\?.*)?$/, async (route) => {
+    await jobReads
+    await route.continue()
+  })
+  page.once('framenavigated', releaseJobReads)
+  page.once('close', releaseJobReads)
   await page.getByTestId('queue-button').click()
   await expect.poll(() => page.evaluate(() =>
     [...window.__dinksterTest!.app.store.executions.get().values()].map((run) => run.status),
@@ -76,7 +101,31 @@ test('completed text previews preserve exact strings after running and reloading
   await expect.poll(rendered).toEqual(expectedRendered)
   await page.screenshot({ path: testInfo.outputPath('completed-text-previews.png') })
   await page.reload()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
   await waitForWorkspaceReady(page)
-  await expect.poll(rendered).toEqual(expectedRendered)
+  try {
+    await expect.poll(rendered).toEqual(expectedRendered)
+  } catch (error) {
+    try {
+      const state = await page.evaluate(() => {
+        const app = window.__dinksterTest!.app
+        return {
+          initialStorage: Reflect.get(window, '__textPreviewReloadStorage'),
+          storage: Object.fromEntries(Object.entries(localStorage).filter(([key]) => key.includes('executionResults'))),
+          runs: [...app.store.executions.get().values()],
+          tabs: app.tabs.get().map((tab) => ({ id: tab.id, lineage: tab.store.doc.lineage })),
+          backends: app.backends.get().map((backend) => ({ id: backend.id, status: backend.schemaState.get(), hash: Reflect.get(backend.registry.get() ?? {}, 'hash') })),
+        }
+      })
+      const path = testInfo.outputPath('reload-restoration.json')
+      await writeFile(path, JSON.stringify({ state, responses }, null, 2))
+      await testInfo.attach('reload-restoration', {
+        path, contentType: 'application/json',
+      })
+    } catch (diagnosticError) {
+      console.warn('Could not capture reload restoration evidence', diagnosticError)
+    }
+    throw error
+  }
   await page.screenshot({ path: testInfo.outputPath('reloaded-text-previews.png') })
 })

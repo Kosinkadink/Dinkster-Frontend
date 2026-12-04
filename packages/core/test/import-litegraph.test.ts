@@ -13,18 +13,20 @@ import { compile, documentPrimitiveResolver } from '../src/compile/compile.js'
 import { coreCommandRegistry } from '../src/commands/core-commands.js'
 import { DocumentStore } from '../src/commands/store.js'
 import type { Diagnostic } from '../src/diagnostics.js'
-import type { JsonObject } from '../src/format/document.js'
+import type { Json, JsonObject } from '../src/format/document.js'
 import { boundaryItems } from '../src/format/document.js'
-import { importLitegraph, resolveImportedNodePacks, type ComfyNodeUpgradeTable, type ComfyTranslation } from '../src/format/import-litegraph.js'
+import { importLitegraph, resolveImportedAssetLiterals, resolveImportedNodePacks, type ComfyNodeUpgradeTable, type ComfyTranslation } from '../src/format/import-litegraph.js'
 import { loadDocument } from '../src/format/migrate.js'
 import { asConnectionId, asNodeId } from '../src/ids.js'
 import { checkDocument } from '../src/invariants.js'
 import { elabInputsOf, elaborateInterface } from '../src/schema/elaborate.js'
 import type { ChoiceSpec, GroupSpec, InputSpec, NodeSchema, NoteSpec, OutputSpec } from '../src/schema/model.js'
-import { parseDinksterSchema, type DinksterWireSchema } from '../src/schema/dinkster-wire.js'
+import { parseDinksterNodes, parseDinksterSchema, type DinksterNodesPayload, type DinksterWireSchema } from '../src/schema/dinkster-wire.js'
 import { historicalSchemas as schemas } from './fixtures/historical-schemas.js'
 import { PRIMITIVE_SCHEMAS, withPrimitives } from './fixtures/primitive-schemas.js'
 import { solveGraphTypes } from '../src/schema/solve.js'
+import { createReplacementRegistry } from '../src/replace/registry.js'
+import { scanReplacements } from '../src/replace/scan.js'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const readJson = (rel: string): unknown => JSON.parse(readFileSync(join(root, rel), 'utf8'))
@@ -37,6 +39,121 @@ const resizeImageMaskSchema = parseDinksterSchema(
 
 const errorsOf = (d: readonly Diagnostic[]) => d.filter((x) => x.severity === 'error')
 const codesOf = (d: readonly Diagnostic[]) => d.map((x) => x.code)
+
+it('imports selected historical choice rows from replacement source bodies', () => {
+  const number = (id: string) => ({ kind: 'input', id, type: { kind: 'concrete', types: ['FLOAT'] }, widget: { type: 'FLOAT' } })
+  const method = { kind: 'input', id: 'method', type: { kind: 'concrete', types: ['COMBO'] },
+    widget: { type: 'COMBO', options: ['area', 'nearest-exact'] } }
+  const parsed = parseDinksterSchema('native.resize', { body: [number('width'), number('height'), number('factor'), method],
+    replacements: [{ from: 'HistoricalResize', sourceBody: [
+      { kind: 'choice', id: 'resize_type', options: [
+        { key: 'dimensions', rows: [number('width'), number('height')] },
+        { key: 'multiplier', rows: [number('scale')] },
+      ] }, method,
+    ], cases: [
+      { to: 'native.resize', when: { kind: 'valueEquals', input: 'resize_type', value: 'multiplier' },
+        inputs: { factor: { kind: 'copy', input: 'resize_type.scale' }, method: { kind: 'copy', input: 'method' } } },
+      { to: 'native.resize', inputs: { width: { kind: 'copy', input: 'resize_type.width' },
+        height: { kind: 'copy', input: 'resize_type.height' }, method: { kind: 'copy', input: 'method' } } },
+    ] }],
+  })
+  expect(parsed.diagnostics).toEqual([])
+  const schema = parsed.schema!
+  const rule = schema.replacements![0]!
+  for (const installed of [false, true]) {
+    for (const [widgets_values, expected] of [
+      [['dimensions', 320, 192, 'nearest-exact'], { width: 320, height: 192, method: 'nearest-exact' }],
+      [['multiplier', 1.75, 'area'], { factor: 1.75, method: 'area' }],
+    ] as const) {
+      const imported = importLitegraph({ nodes: [{ id: 1, type: rule.from, widgets_values: [...widgets_values] }], links: [] },
+        (type) => installed && type === schema.type ? schema : undefined, undefined,
+        [{ rule, schema, ...(installed ? {} : { interfaces: [schema] }) }])
+      expect(imported.diagnostics).toEqual([])
+      expect(imported.document!.graphs.g0!.nodes.n1).toMatchObject({ type: schema.type, values: expected })
+    }
+  }
+})
+
+it('preserves bounding-box canvas edits, stored upstream state and connections through public import', () => {
+  // Actual first-party declarations captured at dinkster-nodes e5f75aeb7a7bccb5b3bb3a1709bd2565bb189063.
+  const catalog = parseDinksterNodes(readJson('fixtures/dinkster-bounding-boxes-wire2.json') as DinksterNodesPayload)
+  expect(errorsOf(catalog.diagnostics)).toEqual([])
+  const installed = catalog.schemas
+  const resolve = (type: string) => installed.get(type)
+  const translations = [...installed.values()].flatMap((schema) =>
+    (schema.replacements ?? []).map((rule) => ({ rule, schema, interfaces: [...installed.values()] })))
+  const edited = [{ x: 37, y: 91, width: 203, height: 157, metadata: { type: 'text', text: 'Keep this edit', palette: ['#123456'] } }]
+  const previous = [{ x: 11, y: 29, width: 71, height: 83 }]
+  const authored = { width: 896, height: 1152, editor_state: edited, last_incoming: previous }
+  for (const named of [false, true]) {
+    const foreign: JsonObject = { nodes: [
+      { id: 1, type: 'LoadImage', widgets_values: ['background.png'], outputs: [{ name: 'IMAGE' }, { name: 'MASK' }] },
+      { id: 91, type: 'CreateBoundingBoxes',
+        inputs: [{ name: 'background', link: 1 }, { name: 'bboxes', link: null }],
+        outputs: [{ name: 'preview' }, { name: 'bboxes' }, { name: 'elements' }],
+        ...(named ? { widgets_values: [64, 64, [], []], widgets_values_named: authored } : { widgets_values: authored }) },
+      ...[2, 3, 4].map((id) => ({ id, type: 'PreviewAny', inputs: [{ name: 'source', link: id }], outputs: [{ name: 'STRING' }, { name: 'source' }] })),
+    ], links: [[1, 1, 0, 91, 0, 'IMAGE'], [2, 91, 0, 2, 0, 'IMAGE'], [3, 91, 1, 3, 0, 'BOUNDING_BOX'], [4, 91, 2, 4, 0, 'ARRAY']] }
+    const imported = importLitegraph(foreign, resolve, undefined, translations, installed.values())
+    expect(imported.diagnostics.filter((d) => d.severity === 'error' || d.code.startsWith('replace.') || d.code.startsWith('import.widgets.'))).toEqual([])
+    const document = imported.document!
+    expect(document.graphs.g0!.nodes.n91).toMatchObject({ type: 'dinkster.image.create_bounding_boxes', values: authored })
+    expect(Object.values(document.graphs.g0!.links).map((link) => [link.from, link.to])).toEqual([
+      [{ node: 'n1', port: 'IMAGE' }, { node: 'n91', port: 'background' }],
+      [{ node: 'n91', port: 'preview' }, { node: 'n2', port: 'source' }],
+      [{ node: 'n91', port: 'bboxes' }, { node: 'n3', port: 'source' }],
+      [{ node: 'n91', port: 'elements' }, { node: 'n4', port: 'source' }],
+    ])
+    expect(compile({ document, revision: 0, resolve, scope: { kind: 'full' }, connection: asConnectionId('canvas-import'), schemaHash: 'canvas' }).ok).toBe(true)
+  }
+})
+
+it('imports GGUF loaders with bound files, source settings and downstream links', () => {
+  const catalog = parseDinksterNodes(readJson('fixtures/dinkster-gguf-loaders-wire2.json') as DinksterNodesPayload)
+  const resolve = (type: string) => catalog.schemas.get(type)
+  const translations = [...catalog.schemas.values()].flatMap((schema) =>
+    (schema.replacements ?? []).map((rule) => ({ rule, schema, interfaces: [...catalog.schemas.values()] })))
+  const cases: readonly [string, string, readonly Json[], JsonObject][] = [
+    ['UnetLoaderGGUF', 'unet_loader', ['nested/flux.gguf'],
+      { unet_name: 'nested/flux.gguf', weight_dtype: 'default', dequant_dtype: 'automatic', patch_dtype: 'automatic', patch_on_device: false }],
+    ['UnetLoaderGGUFAdvanced', 'unet_loader', ['nested/flux.gguf', 'float32', 'bfloat16', true],
+      { unet_name: 'nested/flux.gguf', weight_dtype: 'default', dequant_dtype: 'float32', patch_dtype: 'bfloat16', patch_on_device: true }],
+    ['UnetLoaderGGUFAdvanced', 'unet_loader', ['nested/flux.gguf'],
+      { unet_name: 'nested/flux.gguf', weight_dtype: 'default', dequant_dtype: 'default', patch_dtype: 'default', patch_on_device: false }],
+    ['CLIPLoaderGGUF', 'clip_loader', ['nested/umt5.gguf', 'wan'],
+      { clip_name: 'nested/umt5.gguf', type: 'wan', device: 'default' }],
+    ['DualCLIPLoaderGGUF', 'dual_clip_loader', ['first/clip.safetensors', 'second/t5.gguf', 'flux'],
+      { clip_name1: 'first/clip.safetensors', clip_name2: 'second/t5.gguf', type: 'flux', device: 'default' }],
+    ['TripleCLIPLoaderGGUF', 'triple_clip_loader', ['first/clip.safetensors', 'second/t5.gguf', 'third/clip.gguf'],
+      { clip_name1: 'first/clip.safetensors', clip_name2: 'second/t5.gguf', clip_name3: 'third/clip.gguf' }],
+    ['QuadrupleCLIPLoaderGGUF', 'quadruple_clip_loader', ['first/clip.safetensors', 'second/t5.gguf', 'third/clip.gguf', 'fourth/llama.gguf'],
+      { clip_name1: 'first/clip.safetensors', clip_name2: 'second/t5.gguf', clip_name3: 'third/clip.gguf', clip_name4: 'fourth/llama.gguf' }],
+  ]
+  for (const [source, target, widgets, expected] of cases) {
+    const output = source.startsWith('Unet') ? 'MODEL' : 'CLIP'
+    const imported = importLitegraph({ nodes: [
+      { id: 7, type: source, widgets_values: [...widgets], outputs: [{ name: output, type: output, links: [19] }] },
+      { id: 23, type: 'PreviewAny', inputs: [{ name: 'source', type: '*', link: 19 }] },
+    ], links: [[19, 7, 0, 23, 0, output]] }, resolve, undefined, translations, catalog.schemas.values())
+    expect(errorsOf(imported.diagnostics)).toEqual([])
+    const document = imported.document!
+    expect(document.graphs.g0!.nodes.n7).toMatchObject({ type: `dinkster.models.${target}`, values: expected })
+    expect(document.graphs.g0!.nodes.n7!.values).toEqual(expected)
+    const assets = new Map(Object.values(expected).filter((value): value is string =>
+      typeof value === 'string' && value.includes('/')).map((name, index) => [name, {
+      digest: `blake3:${String(index + 1).padStart(64, '0')}`, name, size: 17 + index,
+      mediaType: 'application/octet-stream', virtualPath: `mounts/models/${name}`,
+    }]))
+    const bound = resolveImportedAssetLiterals(document, resolve, (name) => assets.get(name))
+    expect(bound.unresolved).toEqual([])
+    expect(bound.document.graphs.g0!.nodes.n7!.values).toEqual(Object.fromEntries(
+      Object.entries(expected).map(([key, value]) => [key, typeof value === 'string' ? assets.get(value) ?? value : value])))
+    expect(Object.values(bound.document.graphs.g0!.links).map((link) => [link.from, link.to])).toEqual([
+      [{ node: 'n7', port: output }, { node: 'n23', port: 'source' }],
+    ])
+    expect(compile({ document: bound.document, revision: 0, resolve, scope: { kind: 'full' }, connection: asConnectionId('gguf-import'), schemaHash: 'gguf' }).ok).toBe(true)
+  }
+})
 
 it('converts supplied first-party interfaces before resolving installed packs', () => {
   const translations: ComfyTranslation[] = [
@@ -208,6 +325,119 @@ it.each([false, true])('fully translates primary and helper chains inside a subg
   expect(checkDocument(document)).toEqual([])
 })
 
+it('imports historical widget mappings and renamed families without a retained source schema', () => {
+  const target = parseDinksterSchema('native.batch', { schemaVersion: 2, body: [
+    { kind: 'choice', id: 'edit', required: true, options: [{ key: 'repeat', rows: [
+      { kind: 'input', id: 'times', type: { kind: 'concrete', types: ['INT'] }, default: 2, widget: { type: 'NUMBER', min: 1 } },
+    ] }] },
+    { kind: 'input', id: 'flip', type: { kind: 'concrete', types: ['COMBO'] }, default: 'none',
+      widget: { type: 'COMBO', options: ['none', 'horizontal'] } },
+    { kind: 'input', id: 'percent', type: { kind: 'concrete', types: ['FLOAT'] }, default: 100,
+      widget: { type: 'NUMBER', min: 1 } },
+    { kind: 'group', id: 'items', minMembers: 1, maxMembers: 50,
+      keys: { numbered: { prefix: 'item', start: 0, pad: 0 } }, optionalAfterMinimum: true,
+      value: { kind: 'input', id: 'item', type: { kind: 'concrete', types: ['IMAGE'] } } },
+  ] }).schema!
+  const source = parseDinksterSchema('Source', { body: [
+    { kind: 'output', id: 'image', type: { kind: 'concrete', types: ['IMAGE'] } },
+  ] }).schema!
+  const translation: ComfyTranslation = { schema: target, rule: {
+    from: 'LegacyBatch', migration: { historicalInputs: ['flip_method', 'amount', 'fraction'] }, cases: [{
+      to: target.type, slotVariants: { edit: 'repeat' },
+      inputs: {
+        'edit.times': { kind: 'copy', input: 'amount' },
+        flip: { kind: 'value', input: 'flip_method', transform: { kind: 'enumRename', map: { 'old-horizontal': 'horizontal' } } },
+        percent: { kind: 'value', input: 'fraction', transform: { kind: 'scale', factor: 100 } },
+      },
+      inputFamilies: { items: { kind: 'copy', sourceFamily: 'images', memberIds: 'targetPositions',
+        sourceTemplate: { inputs: ['image'] }, inputs: { item: { kind: 'copy', input: 'image' } } } },
+    }],
+  } }
+  for (const widgets_values of [['old-horizontal', 7, 0.125], { flip_method: 'old-horizontal', amount: 7, fraction: 0.125 }]) {
+    const imported = importLitegraph({ nodes: [
+      { id: 1, type: 'Source', outputs: [{ name: 'image' }] },
+      { id: 2, type: 'Source', outputs: [{ name: 'image' }] },
+      { id: 3, type: 'LegacyBatch', widgets_values, inputs: [
+        { name: 'images.image9', link: 1 }, { name: 'images.image2', link: 2 },
+      ] },
+    ], links: [[1, 1, 0, 3, 0, 'IMAGE'], [2, 2, 0, 3, 1, 'IMAGE']] },
+    (type) => [source, target].find((schema) => schema.type === type), undefined, [translation])
+    expect(imported.diagnostics).toEqual([])
+    const graph = imported.document!.graphs.g0!
+    expect(graph.nodes.n3).toMatchObject({ type: target.type, values: { 'edit.times': 7, flip: 'horizontal', percent: 12.5 },
+      dynamic: { edit: { selected: 'repeat' }, items: { members: ['item0', 'item1'] } } })
+    expect(Object.values(graph.links).map((link) => [link.from, link.to])).toEqual([
+      [{ node: 'n1', port: 'image' }, { node: 'n3', port: 'items.item0' }],
+      [{ node: 'n2', port: 'image' }, { node: 'n3', port: 'items.item1' }],
+    ])
+  }
+  const partialTarget = { ...target, body: target.body.filter((row) => row.kind !== 'group') }
+  const partial: ComfyTranslation = { ...translation, schema: partialTarget, rule: { ...translation.rule,
+    migration: { historicalInputs: ['unmapped_widget', 'amount'] },
+    cases: [{ to: target.type, slotVariants: { edit: 'repeat' }, inputs: { 'edit.times': { kind: 'copy', input: 'amount' } } }],
+  } }
+  const positional = importLitegraph({ nodes: [{ id: 1, type: 'LegacyBatch', widgets_values: [91, 7] }], links: [] },
+    (type) => type === partialTarget.type ? partialTarget : undefined, undefined, [partial])
+  expect(positional.document!.graphs.g0!.nodes.n1!.type).toBe('LegacyBatch')
+  expect(positional.document!.graphs.g0!.nodes.n1!.values).toEqual({})
+  expect(positional.document!.graphs.g0!.nodes.n1!.ext?.['importer.rawWidgetValues']).toEqual([91, 7])
+  expect(positional.diagnostics).toContainEqual(expect.objectContaining({ code: 'import.translation.unmarkedWidgets' }))
+  const replacements = createReplacementRegistry()
+  replacements.register('schema', partial.rule)
+  expect(scanReplacements(positional.document!, replacements,
+    (type) => type === partialTarget.type ? partialTarget : undefined)).toEqual([])
+  const keyed = importLitegraph({ nodes: [{ id: 1, type: 'LegacyBatch', widgets_values: { unmapped_widget: 91, amount: 7 } }], links: [] },
+    (type) => type === partialTarget.type ? partialTarget : undefined, undefined, [partial])
+  expect(keyed.document!.graphs.g0!.nodes.n1).toMatchObject({ type: target.type, values: { 'edit.times': 7 } })
+})
+
+it('preserves ImageBatch wires into imported Pick and Edit nodes', () => {
+  const image = { kind: 'concrete', types: ['IMAGE'] }
+  const batch = parseDinksterSchema('native.batch', { body: [
+    { kind: 'group', id: 'items', minMembers: 1, maxMembers: 50,
+      keys: { numbered: { prefix: 'item', start: 0, pad: 0 } }, optionalAfterMinimum: true,
+      value: { kind: 'input', id: 'item', type: image } },
+    { kind: 'output', id: 'batch', type: image },
+  ] }).schema!
+  const targets = ['native.pick', 'native.edit'].map((type) => parseDinksterSchema(type, { body: [
+    { kind: 'input', id: 'batch', type: image },
+    { kind: 'output', id: 'batch', type: image },
+  ] }).schema!)
+  const source = parseDinksterSchema('Source', { body: [{ kind: 'output', id: 'IMAGE', type: image }] }).schema!
+  const translations: ComfyTranslation[] = [
+    { schema: batch, rule: { from: 'ImageBatch', cases: [{ to: batch.type,
+      inputFamilies: { items: { kind: 'members', members: [
+        { suffix: 'item0', inputs: { item: { kind: 'copy', input: 'image1' } } },
+        { suffix: 'item1', inputs: { item: { kind: 'copy', input: 'image2' } } },
+      ] } }, outputs: { batch: 'IMAGE' },
+    }] } },
+    ...targets.map((schema, index): ComfyTranslation => ({ schema, rule: {
+      from: index === 0 ? 'ImageFromBatch' : 'RepeatImageBatch', migration: { historicalInputs: [] },
+      cases: [{ to: schema.type, inputs: { batch: { kind: 'copy', input: 'image' } }, outputs: { batch: 'IMAGE' } }],
+    } })),
+  ]
+  const imported = importLitegraph({ nodes: [
+    { id: 1, type: 'Source', outputs: [{ name: 'IMAGE' }] },
+    { id: 2, type: 'ImageBatch', inputs: [{ name: 'image1', link: 1 }, { name: 'image2', link: 2 }],
+      outputs: [{ name: 'IMAGE', links: [3, 4] }] },
+    { id: 3, type: 'ImageFromBatch', inputs: [{ name: 'image', link: 3 }], outputs: [{ name: 'IMAGE' }] },
+    { id: 4, type: 'RepeatImageBatch', inputs: [{ name: 'image', link: 4 }], outputs: [{ name: 'IMAGE' }] },
+  ], links: [[1, 1, 0, 2, 0, 'IMAGE'], [2, 1, 0, 2, 1, 'IMAGE'],
+    [3, 2, 0, 3, 0, 'IMAGE'], [4, 2, 0, 4, 0, 'IMAGE']] },
+  (type) => [source, batch, ...targets].find((schema) => schema.type === type), undefined, translations)
+  expect(imported.diagnostics).toEqual([])
+  const graph = imported.document!.graphs.g0!
+  expect([graph.nodes.n2!.type, graph.nodes.n3!.type, graph.nodes.n4!.type]).toEqual([
+    batch.type, targets[0]!.type, targets[1]!.type,
+  ])
+  expect(Object.values(graph.links).map((link) => [link.from, link.to])).toEqual([
+    [{ node: 'n1', port: 'IMAGE' }, { node: 'n2', port: 'items.item0' }],
+    [{ node: 'n1', port: 'IMAGE' }, { node: 'n2', port: 'items.item1' }],
+    [{ node: 'n2', port: 'batch' }, { node: 'n3', port: 'batch' }],
+    [{ node: 'n2', port: 'batch' }, { node: 'n4', port: 'batch' }],
+  ])
+})
+
 describe('a rule that names the inputs of a node nothing describes', () => {
   const int = { kind: 'concrete', name: 'INT' } as const
   const value = { kind: 'variable', templateId: 'value' } as const
@@ -288,11 +518,18 @@ describe('a rule that names the inputs of a node nothing describes', () => {
     expect(Object.keys(document!.graphs.g0!.links)).toHaveLength(4)
   })
 
-  it('keeps a node whose saved inputs do not say which holds its stored value', () => {
+  it('uses a typed predicate for unmarked widgets but keeps an untyped source for review', () => {
     const { document, diagnostics } = imported(undefined, [true])
-    expect(document!.graphs.g0!.nodes['n4']!.type).toBe('ComfySwitchNode')
-    expect(diagnostics).toContainEqual(expect.objectContaining({
-      code: 'import.translation.unmarkedWidgets', message: expect.stringContaining('n4'),
+    expect(errorsOf(diagnostics)).toEqual([])
+    expect(document!.graphs.g0!.nodes['n4']).toMatchObject({ type: 'test.switch', values: { pick: 'b2' } })
+    const untyped = importLitegraph(workflow([lgNode(1, 'ComfySwitchNode', { widgets_values: [true] })]),
+      (type) => installed.get(type), undefined, [{ ...translation, rule: { ...translation.rule,
+        cases: translation.rule.cases.map((branch) => branch.when?.kind === 'valueEquals'
+          ? { ...branch, when: { kind: 'valuePresent', input: 'switch' } } : branch),
+      } }])
+    expect(untyped.document!.graphs.g0!.nodes.n1!.type).toBe('ComfySwitchNode')
+    expect(untyped.diagnostics).toContainEqual(expect.objectContaining({
+      code: 'import.translation.unmarkedWidgets', message: expect.stringContaining('n1'),
     }))
   })
 })
@@ -1119,7 +1356,7 @@ describe('versioned node widget upgrades', () => {
         { kind: 'row', rows: [
           { kind: 'input', id: 'filename_prefix', required: true, default: 'video/ComfyUI',
             type: { kind: 'concrete', types: ['STRING'] }, widget: { type: 'STRING', multiline: false } },
-          { kind: 'input', id: 'mount', required: false, type: { kind: 'concrete', types: ['STRING'] }, widget: { type: 'MOUNT' } },
+          { kind: 'input', id: 'mount', required: false, type: { kind: 'concrete', types: ['MOUNT'] }, widget: { type: 'MOUNT' } },
         ] },
         { kind: 'choice', id: 'format', options: [
           { key: 'auto', rows: [{ kind: 'use', id: 'codec' }] },
@@ -1175,7 +1412,7 @@ describe('versioned node widget upgrades', () => {
     const [video, row, choice] = schema.body
     for (const body of [
       [sdInput('extra', 'STRING', 'STRING'), ...schema.body],
-      [video!, { kind: 'row' as const, rows: [sdInput('filename_prefix', 'INT', 'INT'), { ...sdInput('mount', 'STRING', 'MOUNT'), optional: true }] }, choice!],
+      [video!, { kind: 'row' as const, rows: [sdInput('filename_prefix', 'INT', 'INT'), { ...sdInput('mount', 'MOUNT', 'MOUNT'), optional: true }] }, choice!],
     ]) {
       const drifted = { ...schema, body }
       const resolveDrifted = (type: string) => type === schema.type ? drifted : undefined
@@ -1536,7 +1773,7 @@ describe('positional widget mapping', () => {
     const schema: NodeSchema = { ...sdSchema('SaveImage', 'SaveImage', [], true), body: [
       { kind: 'row', rows: [
         sdInput('filename_prefix', 'STRING', 'STRING'),
-        { ...sdInput('mount', 'STRING', 'MOUNT'), optional: true, widget: { widgetType: 'MOUNT', options: {}, default: null } },
+        { ...sdInput('mount', 'MOUNT', 'MOUNT'), optional: true, widget: { widgetType: 'MOUNT', options: {}, default: null } },
       ] },
       sdInput('format', 'STRING', 'STRING'),
     ] }

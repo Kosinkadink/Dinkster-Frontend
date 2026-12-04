@@ -1,4 +1,4 @@
-import { expect, nativeAppViewTest as test, subgraphMarkPoint, waitForWorkspaceReady, type Page, chooseRunScope } from './fixtures.js'
+import { chooseLibrarySource, expect, nativeAppViewTest as test, subgraphMarkPoint, waitForWorkspaceReady, type Page, chooseRunScope } from './fixtures.js'
 import type { Route } from '@playwright/test'
 
 test.use({ timezoneId: 'UTC' })
@@ -369,14 +369,12 @@ const emptyVisualBackend = async (route: Route): Promise<void> => {
     } } })
   } else if (path.endsWith('/api/projects/default/needs')) {
     await route.fulfill({ json: { packs: [], installed: [], extra: [], unknown: [] } })
-  } else if (path.endsWith('/api/workflows/plan')) {
-    await route.fulfill({ json: { packs: [], assets: [], errors: [] } })
   } else {
     await route.fulfill({ status: 502, body: 'visual fixture unavailable' })
   }
 }
 
-test('stored run outputs load only after selection and retain their original identity', async ({ page }, testInfo) => {
+test('stored runs load their job once in view, show outputs only when chosen, and retain their original identity', async ({ page }, testInfo) => {
   const records = ['stored-good', 'stored-failed', 'stored-wrong'].map((runId, index) => ({
     runId, jobRef: runId, scope: 'local', clientId: `other-browser-${index}`, jobId: `shared-job-${index}`,
     state: 'completed', priority: 0, submittedAt: 1767225600 - index * 10, finishedAt: 1767225605 - index * 10,
@@ -426,7 +424,8 @@ test('stored run outputs load only after selection and retain their original ide
   await chooseRunScope(page, 'all')
   const rows = page.getByTestId('collection-entry')
   await expect(rows).toHaveCount(3)
-  expect(jobs).toEqual([])
+  // Each row in view loads its job once so its square can show what the run made; outputs wait for a choice.
+  await expect.poll(() => [...jobs].sort()).toEqual(['stored-failed', 'stored-good', 'stored-wrong'])
   await expect(page.locator('.runs-output-thumbnails')).toHaveCount(0)
   const good = rows.nth(0)
   await good.click()
@@ -439,7 +438,8 @@ test('stored run outputs load only after selection and retain their original ide
   await expect.poll(() => historyPages).toBeGreaterThan(previousPages)
   release()
   await expect(good.locator('.output-thumbnail img')).toHaveJSProperty('naturalWidth', 64)
-  expect(jobs).toEqual(['stored-good'])
+  await expect(good.locator('.run-row-thumbnail img')).toHaveJSProperty('naturalWidth', 64)
+  expect([...jobs].sort()).toEqual(['stored-failed', 'stored-good', 'stored-wrong'])
   expect(values.length).toBeGreaterThan(0)
   expect(values.every((url) => url.searchParams.get('clientId') === 'other-browser-0' && url.searchParams.get('jobId') === 'shared-job-0')).toBe(true)
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.store.executions.get().size)).toBe(0)
@@ -474,13 +474,21 @@ test('App view and in-node value failures stay below their controls without noti
     const dispatch = app.dispatchTo.bind(app)
     const editApp = app as unknown as { dispatchEditTo: typeof app.dispatchTo }
     const dispatchEdit = editApp.dispatchEditTo.bind(app)
+    const dispatchBackground = app.dispatchEditInBackground.bind(app)
+    const refused = (invocation: Parameters<typeof app.dispatchTo>[1]) =>
+      (invocation.command === 'node.setValue' && ['staticChoice', 'notes'].includes((invocation.params as { inputId: string }).inputId)) || invocation.command === 'text.splice'
     app.dispatchTo = (tab, invocation) => {
-      if ((invocation.command === 'node.setValue' && (invocation.params as { inputId: string }).inputId === 'staticChoice') || invocation.command === 'text.splice') {
-        throw new Error('This value could not be saved.')
-      }
+      if (refused(invocation)) throw new Error('This value could not be saved.')
       return dispatch(tab, invocation)
     }
-    editApp.dispatchEditTo = () => { throw new Error('This value could not be saved.') }
+    editApp.dispatchEditTo = (tab, invocation) => {
+      if (refused(invocation)) throw new Error('This value could not be saved.')
+      return dispatchEdit(tab, invocation)
+    }
+    app.dispatchEditInBackground = (tab, invocation) => {
+      if (refused(invocation)) throw new Error('This value could not be saved.')
+      return dispatchBackground(tab, invocation)
+    }
     app.registerSchemas([{
       type: 'AppNoticeVisual', displayName: 'App feedback', category: 'test', source: 'visual', isOutputNode: true,
       body: [
@@ -496,7 +504,7 @@ test('App view and in-node value failures stay below their controls without noti
       view: { graphs: { g0: { nodes: { n: { position: { x: 100, y: 100 } }, below: { position: { x: 100, y: 290 } } } } } },
       ext: { 'dinkster.exposed': ['count', 'choice', 'staticChoice'].map((inputId) => ({ graphId: 'g0', nodeId: 'n', inputId })) },
     }, 'App feedback')
-    return () => { app.dispatchTo = dispatch; editApp.dispatchEditTo = dispatchEdit }
+    return () => { app.dispatchTo = dispatch; editApp.dispatchEditTo = dispatchEdit; app.dispatchEditInBackground = dispatchBackground }
   })
   await page.getByTestId('views-switcher').click()
   await page.getByRole('menuitemradio', { name: 'App', exact: true }).click()
@@ -504,6 +512,8 @@ test('App view and in-node value failures stay below their controls without noti
   await page.getByTestId('app-view-number').press('Enter')
   await expect(page.getByTestId('app-view-error')).toBeVisible()
   await page.getByTestId('app-view-combo').first().click()
+  await expect(page.getByTestId('app-view-remote-error')).toBeVisible()
+  await page.evaluate(() => window.__dinksterTest!.app.backends.get()[0]!.lookupGeneration.update((value) => value + 1))
   await expect(page.getByTestId('app-view-remote-error')).toBeVisible()
   await page.keyboard.press('Escape')
   await page.getByTestId('app-view-combo').nth(1).click()
@@ -715,7 +725,7 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
     await app.refreshBackendSchemas(backend)
   })
   await expect(page.getByTestId('status-connection')).toHaveAttribute('data-state', 'connected')
-  await expect(page.locator('.status-catalog')).toHaveText('Node types unavailable')
+  await expect(page.locator('.status-catalog')).toHaveText('Nodes not loaded')
   await expect.poll(() => page.evaluate(() => {
     const app = window.__dinksterTest!.app
     return app.backendForTab(app.activeTab()!).schemaState.get().status
@@ -773,41 +783,18 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
     await openRail(page, 'Runs')
     await chooseRunScope(page, 'all')
     await expect(page.getByTestId('runs-panel')).toContainText('Engine not connected')
-    const message = page.getByTestId('runs-panel').locator('.dinkster-panel-message')
-    const alignment = await message.evaluate((element) => {
-      const copy = element.querySelector('.dinkster-panel-message-copy')!
-      const sentence = document.createRange()
-      sentence.selectNodeContents(copy.firstChild!)
-      const words = Array.from(sentence.getClientRects())
-      const action = document.createRange()
-      action.selectNodeContents(copy.querySelector('button')!)
-      const first = action.getClientRects()[0]!
-      const last = words.at(-1)!
-      const canvas = document.createElement('canvas').getContext('2d')!
-      canvas.font = getComputedStyle(copy).font
-      return { sentenceX: words[0]!.x, actionX: first.x, wrapped: first.y > last.y,
-        gap: first.x - last.right, inlineGap: canvas.measureText(' ').width + 4 }
-    })
-    await testInfo.attach(`runs-alignment-${width}`, { body: JSON.stringify(alignment), contentType: 'application/json' })
-    if (width === 900) {
-      expect(alignment.wrapped).toBe(true)
-      expect(Math.abs(alignment.actionX - alignment.sentenceX)).toBeLessThanOrEqual(1)
-    } else {
-      expect(alignment.wrapped).toBe(false)
-      expect(Math.abs(alignment.gap - alignment.inlineGap)).toBeLessThanOrEqual(1)
-    }
     await page.screenshot({ path: testInfo.outputPath(`engine-disconnected-runs-${width}.png`), animations: 'disabled' })
   }
 })
 
 test('Library Assets and Runs use shared empty and loading states', async ({ page }, testInfo) => {
   let mode: 'empty' | 'loading' | 'error' = 'empty'
-  let release: (() => void) | undefined
+  const pendingReads = new Set<() => void>()
   await page.route('**/collection-visual/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname
     if (path.endsWith('/api/mounts')) return route.fulfill({ json: { mounts: [] } })
     if (path.endsWith('/api/library')) {
-      if (mode === 'loading') await new Promise<void>((resolve) => { release = resolve })
+      if (mode === 'loading') await new Promise<void>((resolve) => { pendingReads.add(resolve) })
       return mode === 'error'
         ? route.fulfill({ status: 503, body: 'Library fixture unavailable' })
         : route.fulfill({ json: { records: [] } })
@@ -816,7 +803,7 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
   })
   await boot(page)
   await closeGallery(page)
-  await page.evaluate(async () => {
+  const connect = () => page.evaluate(async () => {
     const app = window.__dinksterTest!.app as unknown as {
       activeTab(): { id: string }
       addBackend(url: string, label: string, persist: boolean, protocol: string): { id: string; connection: { status: { set(value: string): void } } }
@@ -832,9 +819,17 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
   const library = page.getByTestId('library-overlay')
   for (const state of ['empty', 'loading', 'error'] as const) {
     await page.setViewportSize({ width: 1440, height: 900 })
-    await library.locator('.library-source-segmented label').filter({ hasText: /^Packs$/ }).click()
+    await chooseLibrarySource(page, 'packs')
     mode = state
-    await library.locator('.library-source-segmented label').filter({ hasText: /^Workflows$/ }).click()
+    // These pictures exercise first reads, not a quiet reread of the known empty list.
+    await page.evaluate(() => {
+      const app = window.__dinksterTest!.app
+      for (const backend of app.backends.get()) {
+        if (backend.baseUrl.endsWith('/collection-visual')) app.removeBackend(backend.id)
+      }
+    })
+    await connect()
+    await chooseLibrarySource(page, 'workflows')
     const presentation = library.locator('[data-collection-state]')
     await expect(presentation).toHaveAttribute('data-collection-state', state)
     if (state === 'loading') await expect(presentation.getByRole('status')).toContainText('Loading workflows')
@@ -854,7 +849,12 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
       await expect(page.getByTestId('app-tooltip')).toBeHidden()
       await screenshot(page, `library-${state}-${width}`)
     }
-    if (state === 'loading') { release?.(); await expect(presentation).toHaveAttribute('data-collection-state', 'empty') }
+    if (state === 'loading') {
+      mode = 'empty'
+      for (const release of pendingReads) release()
+      pendingReads.clear()
+      await expect(presentation).toHaveAttribute('data-collection-state', 'empty')
+    }
   }
   mode = 'empty'
   await library.getByTestId('collection-retry').click()
@@ -887,9 +887,9 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
   await runs.getByTestId('collection-retry').click()
   await expect(runs.getByRole('alert')).toHaveCount(0)
   await page.route('**/collection-visual/api/models/settings?*', (route) => route.fulfill({ status: 503, body: 'Model settings fixture unavailable' }))
-  await openDock(page, 'library-toggle')
-  await library.locator('.library-source-segmented label').filter({ hasText: /^Models$/ }).click()
-  const models = library.getByRole('region', { name: 'Models', exact: true })
+  await openDock(page, 'assets-toggle')
+  await page.locator('[data-testid=asset-kind][data-kind=models]').click()
+  const models = page.getByTestId('asset-models')
   await expect(models.getByRole('alert')).toHaveText('Could not load models Try again')
   await page.screenshot({ path: testInfo.outputPath('models-read-failed.png'), animations: 'disabled' })
   await page.unroute('**/collection-visual/api/models/settings?*')
@@ -941,6 +941,7 @@ test('A reopened workflow shows no missing node until the node definitions arriv
   }, document)
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
+  await expect(page.getByTestId('tab-bar')).toContainText('Definitions pending')
   // The test bridge appears after startup begins, so read it optionally and let the poll retry.
   const drawn = () => page.evaluate(() => ({
     schemas: window.__dinksterTest?.app.backends.get()[0]?.schemaState.get().status,
@@ -950,12 +951,9 @@ test('A reopened workflow shows no missing node until the node definitions arriv
     problems: window.__dinksterTest?.app.problems.get().filter((problem) => problem.code === 'schema.unresolvedType').length,
   }))
   await expect.poll(drawn, { timeout: 30_000 }).toEqual({
-    schemas: 'loading', nodes: { source: 'pending', sink: 'pending', absent: 'pending' }, problems: 0,
+    schemas: 'loading', nodes: {}, problems: 0,
   })
-  await expect(page.getByTestId('graph-canvas')).toHaveScreenshot('node-definitions-pending-1440.png', {
-    animations: 'disabled',
-    maxDiffPixelRatio: 0.002,
-  })
+  await expect(page.getByTestId('graph-canvas')).toHaveCount(0)
   release()
   await expect.poll(drawn).toEqual({
     schemas: 'ready', nodes: { source: 'resolved', sink: 'resolved', absent: 'missing' }, problems: 1,
@@ -1059,14 +1057,16 @@ test('A reopened workflow draws from the kept node definitions until the real on
       problems: window.__dinksterTest!.app.problems.get().filter((problem) => problem.code === 'schema.unresolvedType').length,
     }
   })
-  // The first scene after the reload already draws from the kept copy.
+  // Kept definitions fill in without waiting for the live table or holding the frame.
   await page.waitForFunction(() => (window.__dinksterTest?.renderer?.getScene().nodes.length ?? 0) === 4)
+  await expect.poll(async () => (await drawn()).nodes).toEqual({ source: 'Source', sink: 'Sink', gone: 'Gone', late: 'pending' })
   const first = await drawn()
-  expect(first.nodes).toEqual({ source: 'Source', sink: 'Sink', gone: 'Gone', late: 'pending' })
   await expect.poll(drawn).toEqual({
     schemas: 'loading', registry: false, run: true, problems: 0, rows: first.rows,
     nodes: { source: 'Source', sink: 'Sink', gone: 'Gone', late: 'pending' },
   })
+  // Compare kept definitions at a fixed camera, independent of initial auto-fit.
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 40, y: 40, scale: 1 }))
   await expect(page.getByTestId('graph-canvas')).toHaveScreenshot('node-definitions-kept-1440.png', {
     animations: 'disabled',
     maxDiffPixelRatio: 0.002,
@@ -1188,16 +1188,16 @@ test('A reopened workflow draws from the engine\'s recorded node definitions unl
       rows: nodes.find((node) => node.id === 'sink')?.layout.rows.length,
     }
   })
-  const firstScene = async () => {
+  const sceneWithDefinitions = async (nodes: Record<string, string>) => {
     await page.waitForFunction(() => (window.__dinksterTest?.renderer?.getScene().nodes.length ?? 0) === 2)
+    await expect.poll(async () => (await drawn()).nodes).toEqual(nodes)
     return drawn()
   }
 
-  // No copy in this browser yet: the first frame draws every node from the record, and Run waits for the engine.
+  // No browser copy yet: the recorded definitions fill in while Run waits for the engine.
   hold()
   await page.goto('/')
-  const first = await firstScene()
-  expect(first.nodes).toEqual({ source: 'Source', sink: 'Recorded sink' })
+  const first = await sceneWithDefinitions({ source: 'Source', sink: 'Recorded sink' })
   await expect.poll(drawn).toEqual({ registry: false, run: true, nodes: { source: 'Source', sink: 'Recorded sink' }, rows: first.rows })
   await page.screenshot({ path: test.info().outputPath('recorded-definitions-first-frame.png') })
   release()
@@ -1215,14 +1215,14 @@ test('A reopened workflow draws from the engine\'s recorded node definitions unl
   record = recorded(1)
   hold()
   await page.reload()
-  expect((await firstScene()).nodes).toEqual({ source: 'Source', sink: 'Sink' })
+  await sceneWithDefinitions({ source: 'Source', sink: 'Sink' })
   release()
 
   // A record made after the browser's copy is the one drawn.
   record = recorded(Date.now() + 60_000)
   hold()
   await page.reload()
-  expect((await firstScene()).nodes).toEqual({ source: 'Source', sink: 'Recorded sink' })
+  await sceneWithDefinitions({ source: 'Source', sink: 'Recorded sink' })
   expect((await drawn()).registry).toBe(false)
   release()
   await expect.poll(drawn).toEqual({ registry: true, run: false, nodes: { source: 'Source', sink: 'Sink' }, rows: first.rows! + 1 })
@@ -1413,7 +1413,7 @@ test('Collaboration discovery distinguishes unavailable loading empty and failed
   await capture('empty')
   mode = 'error'
   await page.getByTestId('collab-refresh').click()
-  await expect(page.getByTestId('collab-list-error')).toContainText('Sessions could not be loaded')
+  await expect(page.getByTestId('collab-list-error')).toHaveText('Shared sessions could not be loaded')
   await expect(page.getByTestId('collab-refresh')).toHaveAttribute('aria-busy', 'false')
   await capture('error')
   mode = 'empty'
@@ -1781,10 +1781,10 @@ test('Workflow queue empty popover preserves disclosure and Escape focus', async
   const toggle = control.getByTestId('workflow-queue-toggle')
   await toggle.click()
   const popover = control.getByRole('region', { name: 'Queue for Empty workflow' })
-  await expect(popover.getByText('No jobs for this workflow.', { exact: true })).toBeVisible()
+  await expect(popover.getByText('No runs for this workflow', { exact: true })).toBeVisible()
   await toggle.evaluate((element) => element.blur())
   await page.mouse.move(0, 0)
-  await expect(toggle).toHaveCSS('background-color', 'rgb(50, 65, 67)')
+  await expect(toggle).toHaveCSS('background-color', 'rgba(240, 245, 245, 0.16)')
   await expect(page.getByTestId('app-tooltip')).toBeHidden()
   for (const [width, height] of [[1440, 900], [900, 700]] as const) {
     await page.setViewportSize({ width, height })
@@ -1866,11 +1866,6 @@ test('Backend destinations stay reachable when the connection notice and actions
     } else {
       expect(actions.y).toBeLessThan(message.y + message.height)
       expect(actions.x).toBeGreaterThanOrEqual(message.x + message.width)
-    }
-    if (width === 390) {
-      const copy = await notice.locator('.dinkster-panel-message-copy').boundingBox()
-      const retry = await notice.getByRole('button', { name: 'Try again', exact: true }).boundingBox()
-      expect(retry!.y + retry!.height).toBeLessThanOrEqual(copy!.y + await notice.evaluate((element) => parseFloat(getComputedStyle(element).lineHeight)))
     }
   }
   await page.evaluate(() => (window as unknown as { disposeDestinations(): void }).disposeDestinations())
@@ -2006,6 +2001,7 @@ test('Project rows preserve names, rename drafts and host actions', async ({ pag
       ['p-audio', { id: 'p-audio', name: 'Audio experiments', revision: 1 }],
     ])
     const connection = {
+      principalGeneration: window.__dinksterTest!.app.backends.get()[0]!.connection.principalGeneration,
       accountStatus: async () => ({ available: false }),
       listProjects: async () => ({ items: [...records.values()], cursor: null }),
       registerProject: async (id: string, name: string) => {

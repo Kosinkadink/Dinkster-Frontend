@@ -53,6 +53,7 @@ import {
   ProductTooltip,
   TooltipController,
   type ProductNavigationGroup,
+  ProductScrollbar,
 } from '../src/index.js'
 import { NodeLookGallery } from './node-look.js'
 import { ColorEditingGallery } from './color-editing.js'
@@ -69,6 +70,7 @@ import { EditorChoicePlacementGallery } from './editor-choice-placement.js'
 import { RowAutomaticGallery } from './row-automatic.js'
 import { RowListsGallery } from './row-lists.js'
 import { BoundaryTreeGallery } from './boundary-tree.js'
+import { SubgraphFramesGallery } from './subgraph-frames.js'
 import { SaveTargetBoxGallery } from './save-target-box.js'
 import { LookupsGallery } from './lookups.js'
 import { ProblemBoxGallery } from './problem-box.js'
@@ -129,7 +131,7 @@ const pageGroups: readonly (readonly [string, readonly CanvasGalleryPage[]])[] =
       ],
     ],
     ['Wires', ['types', 'structure', 'wire-looks']],
-    ['Subgraphs', ['boundary', 'boundary-names', 'boundary-tree', 'subgraph-icon']],
+    ['Subgraphs', ['boundary', 'boundary-names', 'boundary-tree', 'subgraph-icon', 'subgraph-frames']],
     ['Flow nodes', ['switch-primitive', 'small-flow-nodes', 'type-conflict']],
     ['Problems with fixes', ['problem-box', 'fixes-notice']],
     ['Zoom', ['zoom', 'zoom-content', 'zoom-overview', 'minimap']],
@@ -221,7 +223,7 @@ const pageNotes: Record<CanvasGalleryPage, string> = {
   'row-states':
     'What a row shows when a finished run proved that nothing arrives, for a skipped node, while a wired value is not known, for a promoted field, and the control at the end of the side part that switches how a field is drawn. Ready, disabled and busy Buttons keep the shared keyboard outline, with host and declaration reasons beside disabled rows.',
   'exposure-rows':
-    'Exposure ticks have their own slot after the field controls. Ordinary Graph rows keep their full width.',
+    'App inputs tick boxes have their own slot after the field controls. Ordinary Graph rows keep their full width.',
   'row-automatic':
     'A number whose value is automatic: closed, opened, stepped, while a lookup loads, and when it cannot be worked out.',
   'row-lists':
@@ -237,7 +239,7 @@ const pageNotes: Record<CanvasGalleryPage, string> = {
   'editor-rows':
     'Every row that opens an editor, chosen and empty; After raises each with an icon for its kind and says what an empty one asks for. On a narrow node an empty row keeps its label whole and cuts what it asks for first.',
   'row-summaries':
-    'What a closed row shows for its value, for the 15 kinds of field: empty or initial, set, and in a node too narrow for the whole value. Lists show values in stored order and then how many more, or only the count when not even one fits; a color keeps its square and code; Markdown shows its first line and how many lines it has; crop regions and video edits fall back to shorter forms. The save target row keeps its mount and last path segment when the full prefix does not fit. Rows that only open an editor say what they open. Resolution preview is removed by the node rewrite, where a note replaces it, and is shown unchanged. Pointing at a row lists its whole value, below. Known after a run and Nothing come from the row looks work and are not drawn here yet.',
+    'What a closed row shows for its value: empty or initial, set, and in a node too narrow for the whole value. Lists show values in stored order and then how many more, or only the count when not even one fits; a color keeps its square and code; Markdown shows its first line and how many lines it has; crop regions fall back to shorter forms. The save target row keeps its mount and last path segment when the full prefix does not fit. Rows that only open an editor say what they open. Resolution preview is removed by the node rewrite, where a note replaces it, and is shown unchanged. Pointing at a row lists its whole value, below. Known after a run and Nothing come from the row looks work and are not drawn here yet.',
   'in-node-editors':
     'The audio recorder, webcam, 3D viewer, image comparison, camera angle and curve fold out inside the node under their editor button row, and the rows below move down; clicking the row again folds them back. A folded row says what the editor holds. A palette is a group of color rows: it grows as colors are added and shows a limit only when its group declares one.',
   'editor-choice-placement':
@@ -277,6 +279,8 @@ const pageNotes: Record<CanvasGalleryPage, string> = {
     'Switch and Primitive as ordinary nodes, in every state of the design: a Switch picks one of its named branches for each subgraph node, and a Primitive holds a value with its limits as its own fields.',
   'subgraph-icon':
     'Every place the canvas draws the subgraph icon, a workflow in a frame, at the 14 px it is drawn at 100 percent: the mark in a subgraph node\'s title alone and with a count, the cyan mark on a field shown on the subgraph node, and the Create subgraph button on the toolbox over two plain nodes, which one selected subgraph node does not show. The title mark sits as far from the node\'s right edge as from the top and bottom of the title bar.',
+  'subgraph-frames':
+    'A gallery proposal, not the working editor: a subgraph opened on its parent canvas, with edge pins and editable nodes inside. The controls below switch the pictured states without changing a workflow.',
   'small-flow-nodes':
     'Or else, Has value, Only if and hand-count Unpack as ordinary nodes: they let a graph deal with nothing on purpose. A value on a wire is not painted by the canvas, so each caption names the values. A skipped node shows the Skipped state the canvas draws today, and a node that was not run shows no state, as today.',
   'wire-looks':
@@ -638,7 +642,7 @@ function ExampleCard(props: {
   // A comparison names its example above the cards, so a card names its look.
   const caption = () => props.prepared.variant.caption || props.example.caption
   return (
-    <figure class="dinkster-canvas-example">
+    <><figure class="dinkster-canvas-example">
       <div class="dinkster-canvas-example-stage">
         <canvas
           ref={canvas}
@@ -650,7 +654,7 @@ function ExampleCard(props: {
       <Show when={caption()}>
         <figcaption class="dinkster-metadata">{caption()}</figcaption>
       </Show>
-    </figure>
+    </figure><ProductScrollbar /></>
   )
 }
 
@@ -717,6 +721,7 @@ export function CanvasGallery() {
     const currentWidget = widgetId()
     document.documentElement.dataset.theme = currentTheme
     setPrepared([])
+    if (currentPage === 'subgraph-frames') return
     if (currentPage === 'exposure-rows') return
     if (currentPage === 'row-editing' || currentPage === 'row-states' || currentPage === 'row-lists' || currentPage === 'lookups' || currentPage === 'row-automatic' || currentPage === 'color-editing' || currentPage === 'in-node-editors' || currentPage === 'editor-choice-placement' || currentPage === 'node-look' || currentPage === 'problem-box' || currentPage === 'fixes-notice' || currentPage === 'save-target-box' || currentPage === 'row-file-previews') return
     let disposed = false
@@ -833,6 +838,9 @@ export function CanvasGallery() {
         </Show>
         <Show when={page() === 'boundary-tree'}>
           <BoundaryTreeGallery />
+        </Show>
+        <Show when={fontsReady() && page() === 'subgraph-frames'}>
+          <SubgraphFramesGallery registry={registry} theme={theme()} />
         </Show>
         <Show when={fontsReady() && page() === 'save-target-box'}>
           <SaveTargetBoxGallery theme={theme()} />

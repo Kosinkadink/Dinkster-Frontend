@@ -205,13 +205,12 @@ export function boundaryTreeGallery(
     look(false),
     out('preview', 'IMAGE'),
   ])
-  const paired = (ownRow: boolean) =>
-    face(ownRow ? 'Kept apart' : 'Paired', [
-      pin('image', 'IMAGE'),
-      field('strength', 'FLOAT', 0.45, { min: 0, max: 1, step: 0.05 }),
-      pin('mask', 'MASK'),
-      out('preview', 'IMAGE', ownRow ? { ownRow: true } : {}),
-    ])
+  const paired = face('Paired', [
+    pin('image', 'IMAGE'),
+    field('strength', 'FLOAT', 0.45, { min: 0, max: 1, step: 0.05 }),
+    pin('mask', 'MASK'),
+    out('preview', 'IMAGE'),
+  ])
   const added = face('Detail pass, steps added', [
     pin('image', 'IMAGE'),
     pin('mask', 'MASK'),
@@ -273,10 +272,9 @@ export function boundaryTreeGallery(
     },
     {
       caption:
-        'An output added after a pin-only input shares its line; kept on a line of its own, it does not',
+        'An output added after a pin-only input shares its line',
       scene: scene({
-        paired: { schema: paired(false), x: 24, y: 40 },
-        apart: { schema: paired(true), x: 300, y: 40 },
+        paired: { schema: paired, x: 24, y: 40 },
       }),
     },
     {

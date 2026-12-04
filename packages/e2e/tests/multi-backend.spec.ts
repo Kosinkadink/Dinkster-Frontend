@@ -126,7 +126,7 @@ test('frozen views route outputs through the run backend, surviving removal', as
 
   // Removing the second origin keeps the history row and frozen image route.
   if (!await page.getByTestId('backends-panel').isVisible()) await page.getByTestId('status-connection').click()
-  await page.getByTestId('backend-row').filter({ hasText: secondBackend! }).getByRole('button', { name: `Actions for ${secondBackendLabel}` }).click()
+  await page.getByTestId('backend-row').filter({ hasText: secondBackendLabel }).getByRole('button', { name: `Actions for ${secondBackendLabel}` }).click()
   await page.getByRole('menuitem', { name: 'Remove backend', exact: true }).click()
   await page.getByRole('button', { name: 'Remove backend', exact: true }).click()
   await expect(page.getByTestId('backend-row')).toHaveCount(1)

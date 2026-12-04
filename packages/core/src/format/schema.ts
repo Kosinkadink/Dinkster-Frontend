@@ -59,8 +59,8 @@ const boundaryBinding = {
   oneOf: [
     {
       type: 'object', required: ['kind', 'type'],
-      properties: { kind: { const: 'unbound' }, type: { $ref: '#/$defs/typeExpr' } },
-      not: { anyOf: ['node', 'port', 'tap', 'viaReroute'].map((field) => ({ required: [field] })) },
+      properties: { kind: { const: 'unbound' }, type: { $ref: '#/$defs/typeExpr' }, viaReroute: { type: 'string', minLength: 1 } },
+      not: { anyOf: ['node', 'port', 'tap'].map((field) => ({ required: [field] })) },
     },
     {
       type: 'object',
@@ -472,7 +472,7 @@ export const WORKFLOW_SCHEMA = {
     boundaryOutput: {
       allOf: [
         { $ref: '#/$defs/boundaryItem' },
-        { required: ['kind'], properties: { kind: { const: 'output' }, ownRow: { const: true } } },
+        { required: ['kind'], properties: { kind: { const: 'output' } } },
         { not: { required: ['alsoBinds'] } },
         { not: { required: ['wireHidden'] } },
         { not: { required: ['limits'] } },

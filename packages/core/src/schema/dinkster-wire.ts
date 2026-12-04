@@ -9,7 +9,7 @@
 import { diag, type Diagnostic } from '../diagnostics.js'
 import type { Json } from '../format/document.js'
 import { isReplacementRule, type ReplacementRule } from '../replace/model.js'
-import { allRowsOf, canonicalTypeIdOf, inputsOf, KNOWN_VALUE_LIMITS, outputsOf, scopeRowsOf } from './model.js'
+import { allRowsOf, canonicalTypeIdOf, inputsOf, isUpstreamSpec, KNOWN_VALUE_LIMITS, outputsOf, scopeRowsOf, UPSTREAM_SETTINGS } from './model.js'
 import { checkBody, formulaTablesOf, isLayoutId, isMemberKey, isOptionKey, isRowId, isVariantKey, MAX_GROUP_MEMBERS } from './body.js'
 import { isCanonicalUnsafeInteger } from './numeric-step.js'
 import { isComboValue } from './combo-options.js'
@@ -54,6 +54,8 @@ import type {
   StepSpec,
   TextCompletionsSpec,
   TypeExpr,
+  UpstreamSetting,
+  UpstreamSpec,
   UseSpec,
   WidgetDescriptorSpec,
   WidgetRepresentationSpec,
@@ -101,6 +103,7 @@ interface WireEntry {
   readonly acceptsList?: unknown
   /** Source-filename execution binding. */
   readonly sourceFilename?: unknown
+  readonly fileReader?: unknown
   /** Presentation/discovery marker. */
   readonly preview?: unknown
   /** Selected-asset output estimate declaration. */
@@ -492,7 +495,7 @@ function decodeTextCompletions(value: unknown, where: string, diags: Diagnostic[
 function validateStrictWidgetDescriptor(descriptor: Record<string, unknown>, where: string, diags: Diagnostic[]): void {
   switch (descriptor['type']) {
     case 'ASSET':
-      checkWidgetFields(descriptor, ['type', 'accept', 'kind', 'allowUpload', 'selection'], where, diags)
+      checkWidgetFields(descriptor, ['type', 'accept', 'kind', 'allowUpload', 'selection', 'place'], where, diags)
       if (!Array.isArray(descriptor['accept']) || !descriptor['accept'].every((value) => typeof value === 'string' && value !== '')) {
         throw new Error(`${where}.accept must be an array of non-empty strings`)
       }
@@ -505,6 +508,12 @@ function validateStrictWidgetDescriptor(descriptor: Record<string, unknown>, whe
       if (descriptor['selection'] !== undefined && typeof descriptor['selection'] !== 'boolean') {
         throw new Error(`${where}.selection must be a boolean`)
       }
+      if (descriptor['place'] !== undefined && typeof descriptor['place'] !== 'boolean') {
+        throw new Error(`${where}.place must be a boolean`)
+      }
+      if (descriptor['place'] === true && (descriptor['selection'] === true || descriptor['allowUpload'] === true)) {
+        throw new Error(`${where}.place forbids file selection and upload`)
+      }
       if (descriptor['selection'] === true && (
         !['model/vae', 'model/diffusers', 'directory/input', 'directory/dataset'].includes(String(descriptor['kind'])) ||
         descriptor['allowUpload'] === true
@@ -513,7 +522,10 @@ function validateStrictWidgetDescriptor(descriptor: Record<string, unknown>, whe
       }
       return
     case 'COMBO': {
-      checkWidgetFields(descriptor, ['type', 'options', 'remote', 'editableOptions', 'optionsInput'], where, diags)
+      checkWidgetFields(descriptor, ['type', 'options', 'remote', 'editableOptions', 'optionsInput', 'fitOptions'], where, diags)
+      if (descriptor['fitOptions'] !== undefined && typeof descriptor['fitOptions'] !== 'boolean') {
+        throw new Error(`${where}.fitOptions must be a boolean`)
+      }
       if (descriptor['editableOptions'] !== undefined && typeof descriptor['editableOptions'] !== 'boolean') {
         throw new Error(`${where}.editableOptions must be a boolean`)
       }
@@ -589,7 +601,7 @@ function validateStrictWidgetDescriptor(descriptor: Record<string, unknown>, whe
       }
       return
     case 'NUMBER':
-      checkWidgetFields(descriptor, ['type', 'min', 'max', 'step', 'display', 'round', 'offset', 'special', 'reason'], where, diags)
+      checkWidgetFields(descriptor, ['type', 'min', 'max', 'step', 'display', 'precision', 'multiple', 'offset', 'special', 'reason'], where, diags)
       for (const key of ['min', 'max', 'step', 'offset']) {
         const value = descriptor[key]
         const finiteNumber = typeof value === 'number' && Number.isFinite(value)
@@ -617,10 +629,16 @@ function validateStrictWidgetDescriptor(descriptor: Record<string, unknown>, whe
         throw new Error(`${where}.step must be positive`)
       }
       if (
-        descriptor['round'] !== undefined && descriptor['round'] !== false &&
-        (typeof descriptor['round'] !== 'number' || !Number.isFinite(descriptor['round']) || descriptor['round'] <= 0)
+        descriptor['precision'] !== undefined &&
+        (typeof descriptor['precision'] !== 'number' || !Number.isInteger(descriptor['precision']) || descriptor['precision'] < 0 || descriptor['precision'] > 100)
       ) {
-        throw new Error(`${where}.round must be false or a finite positive number`)
+        throw new Error(`${where}.precision must be a whole number from 0 to 100`)
+      }
+      if (
+        descriptor['multiple'] !== undefined &&
+        (typeof descriptor['multiple'] !== 'number' || !Number.isFinite(descriptor['multiple']) || descriptor['multiple'] <= 0)
+      ) {
+        throw new Error(`${where}.multiple must be a finite positive number`)
       }
       if (descriptor['special'] !== undefined) {
         const special = descriptor['special']
@@ -639,7 +657,7 @@ function validateStrictWidgetDescriptor(descriptor: Record<string, unknown>, whe
       if (descriptor['reason'] !== undefined && (typeof descriptor['reason'] !== 'string' || descriptor['reason'] === '')) {
         throw new Error(`${where}.reason must be non-empty text`)
       }
-      if (['min', 'max', 'step', 'display', 'round', 'offset', 'special', 'reason'].every((key) => descriptor[key] === undefined)) {
+      if (['min', 'max', 'step', 'display', 'precision', 'multiple', 'offset', 'special', 'reason'].every((key) => descriptor[key] === undefined)) {
         throw new Error(`${where} requires a constraint`)
       }
       return
@@ -755,10 +773,7 @@ function validateStrictWidgetBinding(descriptor: Record<string, unknown>, type: 
       if (socket !== 'STRING') throw new Error(`${where} requires a concrete STRING input`)
       return
     case 'MOUNT':
-      if (socket !== 'STRING' && socket !== 'MOUNT' && !(type.kind === 'union' &&
-        type.names.length === 2 && type.names.includes('MOUNT') && type.names.includes('STRING'))) {
-        throw new Error(`${where} requires MOUNT, STRING or their union`)
-      }
+      if (socket !== 'MOUNT') throw new Error(`${where} requires a concrete MOUNT input`)
       return
     case 'COLOR':
       if (socket !== 'STRING' && socket !== 'COLOR') throw new Error(`${where} requires a concrete COLOR or STRING input`)
@@ -785,8 +800,8 @@ function validateStrictWidgetBinding(descriptor: Record<string, unknown>, type: 
       if (numericKind === undefined) {
         throw new Error(`${where} requires INT, FLOAT, or their numeric-only union`)
       }
-      if (descriptor['round'] !== undefined && numericKind !== 'FLOAT') {
-        throw new Error(`${where}.round requires FLOAT`)
+      if ((descriptor['precision'] !== undefined || descriptor['multiple'] !== undefined) && numericKind !== 'FLOAT') {
+        throw new Error(`${where}.precision and multiple require FLOAT`)
       }
       if (numericKind === 'INT') {
         for (const key of ['min', 'max', 'step']) {
@@ -863,17 +878,20 @@ function widgetFor(
       kind?: unknown
       allowUpload?: unknown
       selection?: unknown
+      place?: unknown
       options?: unknown
       remote?: unknown
       labelOn?: unknown
       labelOff?: unknown
       editableOptions?: unknown
+      fitOptions?: unknown
       optionsInput?: unknown
       min?: unknown
       max?: unknown
       step?: unknown
       display?: unknown
-      round?: unknown
+      precision?: unknown
+      multiple?: unknown
       multiline?: unknown
       placeholder?: unknown
       dynamicPrompts?: unknown
@@ -971,6 +989,7 @@ function widgetFor(
         ...(kind !== undefined ? { kind } : {}),
         ...(descriptor.allowUpload === true ? { allowUpload: true } : {}),
         ...(descriptor.selection === true ? { selection: true } : {}),
+        ...(descriptor.place === true ? { place: true } : {}),
         ...(dflt !== undefined ? { default: dflt } : {}),
       }
     }
@@ -1040,6 +1059,7 @@ function widgetFor(
         options: options !== undefined ? { options } : {},
         ...(lookedOptions !== undefined ? { looked: { options: lookedOptions } } : {}),
         ...(descriptor.editableOptions === true ? { editableOptions: true as const } : {}),
+        ...(descriptor.fitOptions === true ? { fitOptions: true as const } : {}),
         ...(typeof descriptor.optionsInput === 'string' ? { optionsInput: descriptor.optionsInput } : {}),
         ...(remote !== undefined ? { remote } : {}),
         ...(dflt !== undefined ? { default: dflt } : {}),
@@ -1172,9 +1192,8 @@ function widgetFor(
             )
           }
         }
-        if (descriptor.round !== undefined) {
-          options['round'] = descriptor.round
-        }
+        if (descriptor.precision !== undefined) options['precision'] = descriptor.precision
+        if (descriptor.multiple !== undefined) options['multiple'] = descriptor.multiple
         // Values allowed outside the limits and off the step, each with its label.
         const special = numberSpecialValues(descriptor.special, isInt)
         if (special.length > 0) options['special'] = special
@@ -1315,7 +1334,27 @@ function decodeInput(nodeType: string, entry: WireEntry, diags: Diagnostic[], no
       )
     }
   }
-  const widget = widgetFor(nodeType, id, type, entry.default, entry.widget, diags, true)
+  let fileReader: InputSpec['fileReader']
+  if (entry.fileReader !== undefined) {
+    const reader = wireObject(entry.fileReader, `${nodeType}.${id}.fileReader`)
+    checkWidgetFields(reader, ['nodeType', 'input', 'output'], `${nodeType}.${id}.fileReader`, diags)
+    const nodeTypeValue = reader['nodeType']
+    const input = reader['input']
+    const output = reader['output']
+    if (typeof nodeTypeValue !== 'string' || !nodeTypeValue || typeof input !== 'string' || !input || typeof output !== 'string' || !output) {
+      throw new Error(`${nodeType}.${id}.fileReader needs nodeType, input and output`)
+    }
+    const descriptor = wireObject(entry.widget, `${nodeType}.${id}.widget`)
+    const mediaType = ({ 'media/image': 'IMAGE', 'media/audio': 'AUDIO', 'media/video': 'VIDEO' } as Record<string, string>)[String(descriptor['kind'])]
+    const content = type.kind === 'list' ? type.element : type
+    if (descriptor['type'] !== 'ASSET' || mediaType === undefined || content.kind !== 'union' || content.names.length !== 2 || !content.names.includes('ASSET') || !content.names.includes(mediaType)) {
+      throw new Error(`${nodeType}.${id}.fileReader requires a matching media file/content union`)
+    }
+    fileReader = { nodeType: nodeTypeValue, input, output }
+  }
+  const literalType: TypeExpr = fileReader === undefined ? type : type.kind === 'list'
+    ? { kind: 'list', element: { kind: 'concrete', name: 'ASSET' } } : { kind: 'concrete', name: 'ASSET' }
+  const widget = widgetFor(nodeType, id, literalType, entry.default, entry.widget, diags, true)
   const representedUpload = widget?.representations?.representations.some((representation) => representation.widget.allowUpload === true) === true
   let sourceFilename: SourceFilenameSpec | undefined
   if (entry.sourceFilename !== undefined) {
@@ -1337,8 +1376,8 @@ function decodeInput(nodeType: string, entry: WireEntry, diags: Diagnostic[], no
       throw new Error(`${nodeType}.${id}.sourceFilename.category is invalid`)
     }
     const isAssetExpr = (t: TypeExpr): boolean => (t.kind === 'concrete' && t.name === 'ASSET') || t.kind === 'asset'
-    const scalarAsset = isAssetExpr(type)
-    const listedAsset = type.kind === 'list' && isAssetExpr(type.element)
+    const scalarAsset = isAssetExpr(literalType)
+    const listedAsset = literalType.kind === 'list' && isAssetExpr(literalType.element)
     if (!scalarAsset && !listedAsset) {
       throw new Error(`${nodeType}.${id}.sourceFilename requires an asset-typed input (ASSET, asset<T>, or a list of either)`)
     }
@@ -1365,6 +1404,7 @@ function decodeInput(nodeType: string, entry: WireEntry, diags: Diagnostic[], no
     ...(onAbsent !== undefined ? { onAbsent } : {}),
     ...(widget !== undefined ? { widget } : {}),
     ...(sourceFilename !== undefined ? { sourceFilename } : {}),
+    ...(fileReader !== undefined ? { fileReader } : {}),
     ...(typeof entry.doc === 'string' && entry.doc !== '' ? { tooltip: entry.doc } : {}),
     // Preserve literal defaults on non-widget inputs even though they have
     // no editing surface, so translation remains lossless.
@@ -1624,6 +1664,33 @@ function wireLooked(value: unknown, where: string, text = false): Looked<string>
   return wireFormula(data, where, text)
 }
 
+/** The field types that hold each upstream setting's value, as the engine checks them. */
+const UPSTREAM_FIELD_TYPES: Readonly<Record<UpstreamSetting, readonly (readonly string[])[]>> = {
+  prompt: [['STRING']], negative_prompt: [['STRING']], sampler: [['STRING']], scheduler: [['STRING']],
+  seed: [['INT']], steps: [['INT']], cfg: [['FLOAT'], ['FLOAT', 'INT']], model: [['ASSET']],
+}
+
+/** An input entry's upstream automatic: on an optional field with no default, of its setting's type. */
+function wireUpstream(entry: Record<string, unknown>, where: string): UpstreamSpec {
+  const data = wireObject(entry['automatic'], where)
+  rejectUnknownFields(data, ['upstream', 'input'], where)
+  const setting = data['upstream']
+  if (typeof setting !== 'string' || !(UPSTREAM_SETTINGS as readonly string[]).includes(setting)) {
+    throw new Error(`${where}.upstream must be one of ${UPSTREAM_SETTINGS.join(', ')}`)
+  }
+  const input = wireRowId(data['input'], `${where}.input`)
+  if (entry['required'] !== false || (entry['default'] !== undefined && entry['default'] !== null)) {
+    throw new Error(`${where}: an upstream setting needs an optional field with no default`)
+  }
+  const type = wireType(entry['type'], where)
+  const names = type.kind === 'concrete' ? [type.name] : type.kind === 'union' ? [...type.names] : []
+  if (!UPSTREAM_FIELD_TYPES[setting as UpstreamSetting].some((wanted) =>
+    wanted.length === names.length && wanted.every((name) => names.includes(name)))) {
+    throw new Error(`${where}: the ${setting} setting does not fit a field of this type`)
+  }
+  return { upstream: setting as UpstreamSetting, input }
+}
+
 function wireSteps(value: unknown, where: string): readonly StepSpec[] {
   return wireList(value, where).map((raw, index) => {
     const step = wireObject(raw, `${where}[${index}]`)
@@ -1631,6 +1698,16 @@ function wireSteps(value: unknown, where: string): readonly StepSpec[] {
     wireJson(step, `${where}[${index}]`)
     return step as StepSpec
   })
+}
+
+function wireOnEdit(value: unknown, where: string): readonly StepSpec[] {
+  const steps = wireSteps(value, where)
+  for (const step of steps) {
+    if (!['set', 'reset', 'swap', 'setEach'].includes(step.step)) throw new Error(`${where} only allows Set, Reset, Swap and SetEach`)
+    const value = step['value']
+    if (typeof value === 'object' && value !== null && 'lookup' in value) throw new Error(`${where} cannot call a lookup`)
+  }
+  return steps
 }
 
 function wireRule(value: unknown, where: string, diags: Diagnostic[]): RuleSpec {
@@ -1656,7 +1733,7 @@ function wireRule(value: unknown, where: string, diags: Diagnostic[]): RuleSpec 
   }
   return {
     check: wireFormula(data['check'], `${where}.check`),
-    message: wireString(data['message'], `${where}.message`),
+    message: wireFormulated<string>(data['message'], `${where}.message`, 'string'),
     fix,
     ...(fixLabel === undefined ? {} : { fixLabel }),
     ...(severity === undefined ? {} : { severity }),
@@ -1680,7 +1757,7 @@ const COMMON_FIELDS = ['label', 'tooltip', 'visible'] as const
 
 const INPUT_FIELDS = [
   'kind', 'id', 'type', 'required', 'default', 'onAbsent', 'widget', 'tooltip', 'label', 'pinFirst', 'pin',
-  'afterRun', 'onEdit', 'hidden', 'lazy', 'acceptsStorage', 'acceptsStream', 'acceptsList', 'sourceFilename', 'seed',
+  'afterRun', 'onEdit', 'hidden', 'lazy', 'acceptsStorage', 'acceptsStream', 'acceptsList', 'sourceFilename', 'fileReader', 'seed',
   'alphaPolicy', 'maskPolarity', 'maskSemantic', 'visible', 'automatic', 'sent', 'readOnly', 'disabled', 'disabledReason', 'secret', 'listCountOf',
 ]
 
@@ -1713,10 +1790,13 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
   if (afterRun !== undefined && (typeof afterRun !== 'string' || !AFTER_RUN_MODES.has(afterRun))) {
     throw new Error(`${where}.afterRun must be one of ${[...AFTER_RUN_MODES].join(', ')}`)
   }
-  const onEdit = entry['onEdit'] === undefined ? [] : wireSteps(entry['onEdit'], `${where}.onEdit`)
-  const automatic = entry['automatic'] === undefined ? undefined : wireLooked(entry['automatic'], `${where}.automatic`)
+  const onEdit = entry['onEdit'] === undefined ? [] : wireOnEdit(entry['onEdit'], `${where}.onEdit`)
+  const automatic = entry['automatic'] === undefined ? undefined
+    : typeof entry['automatic'] === 'object' && entry['automatic'] !== null && 'upstream' in entry['automatic']
+      ? wireUpstream(entry, `${where}.automatic`)
+      : wireLooked(entry['automatic'], `${where}.automatic`)
   if (typeof automatic === 'string') throw new Error(`${where}.automatic must be a formula or a lookup`)
-  if (automatic !== undefined && (entry['default'] === undefined || entry['default'] === null)) {
+  if (automatic !== undefined && !isUpstreamSpec(automatic) && (entry['default'] === undefined || entry['default'] === null)) {
     throw new Error(`${where}.automatic needs a default`)
   }
   const tooltip = wireOptionalString(entry['tooltip'], `${where}.tooltip`)
@@ -1730,6 +1810,7 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
       onAbsent: entry['onAbsent'],
       widget: entry['widget'],
       sourceFilename: entry['sourceFilename'],
+      fileReader: entry['fileReader'],
       ...(tooltip !== undefined ? { doc: tooltip } : {}),
     },
     diags,
@@ -1852,7 +1933,7 @@ function decodeGrows(value: unknown, where: string): GroupGrowsSpec {
  * found among `scope`, the rows the Use may name.
  */
 function decodeUse(nodeType: string, entry: Record<string, unknown>, where: string, diags: Diagnostic[], scope: readonly OptionRow[]): UseSpec {
-  rejectUnknownFields(entry, ['kind', 'id', 'label', 'tooltip', 'widget', 'default', 'required', 'only', 'inside'], where)
+  rejectUnknownFields(entry, ['kind', 'id', 'label', 'tooltip', 'widget', 'default', 'required', 'onEdit', 'only', 'inside'], where)
   const id = wireRowId(entry['id'], `${where}.id`)
   wireJson(entry['default'], `${where}.default`)
   const target = scope.find((row) => row.kind !== 'row' && row.kind !== 'use' && row.id === id)
@@ -1871,6 +1952,7 @@ function decodeUse(nodeType: string, entry: Record<string, unknown>, where: stri
     ...(widget !== undefined ? { widget } : {}),
     ...(entry['default'] !== undefined ? { default: entry['default'] } : {}),
     ...(entry['required'] !== undefined ? { required: wireBoolean(entry['required'], `${where}.required`, false) } : {}),
+    ...(entry['onEdit'] !== undefined ? { onEdit: wireOnEdit(entry['onEdit'], `${where}.onEdit`) } : {}),
     ...(entry['only'] !== undefined
       ? { only: wireList(entry['only'], `${where}.only`).map((key, index) => wireString(key, `${where}.only[${index}]`)) }
       : {}),
@@ -2054,7 +2136,7 @@ function decodeOptionRow(nodeType: string, raw: unknown, where: string, diags: D
       if (options.length === 0) throw new Error(`${where}: choice ${id} needs at least one option`)
       const defaultKey = entry['default'] === undefined ? undefined : wireString(entry['default'], `${where}.default`)
       if (defaultKey !== undefined && !keys.has(defaultKey)) throw new Error(`${where}.default must name an option`)
-      const onEdit = entry['onEdit'] === undefined ? [] : wireSteps(entry['onEdit'], `${where}.onEdit`)
+      const onEdit = entry['onEdit'] === undefined ? [] : wireOnEdit(entry['onEdit'], `${where}.onEdit`)
       return {
         kind: 'choice',
         id,
@@ -2069,7 +2151,7 @@ function decodeOptionRow(nodeType: string, raw: unknown, where: string, diags: D
       }
     }
     case 'typeChoice': {
-      rejectUnknownFields(entry, ['kind', 'id', 'variants', 'type', 'rows', 'required', 'typeVariable', ...COMMON_FIELDS], where)
+      rejectUnknownFields(entry, ['kind', 'id', 'variants', 'type', 'rows', 'required', 'typeVariable', 'default', ...COMMON_FIELDS], where)
       const id = wireRowId(entry['id'], `${where}.id`)
       if ((entry['variants'] === undefined) === (entry['type'] === undefined)) {
         throw new Error(`${where}: type choice ${id} declares exactly one of variants and type`)
@@ -2094,6 +2176,10 @@ function decodeOptionRow(nodeType: string, raw: unknown, where: string, diags: D
       if (variants !== undefined && variants.length === 0) throw new Error(`${where}: type choice ${id} needs at least one variant`)
       const typeVariable = wireOptionalString(entry['typeVariable'], `${where}.typeVariable`)
       if (typeof entry['required'] !== 'boolean') throw new Error(`${where}.required must be a boolean`)
+      const defaultKey = wireOptionalString(entry['default'], `${where}.default`)
+      if (defaultKey !== undefined && (!entry['required'] || !keys.has(defaultKey))) {
+        throw new Error(`${where}.default must name a variant of a required type choice`)
+      }
       return {
         kind: 'typeChoice',
         id,
@@ -2102,6 +2188,7 @@ function decodeOptionRow(nodeType: string, raw: unknown, where: string, diags: D
         rows: decodeRows(nodeType, entry['rows'] ?? [], `${where}.rows`, diags),
         required: entry['required'],
         ...(typeVariable !== undefined ? { typeVariable } : {}),
+        ...(defaultKey !== undefined ? { default: defaultKey } : {}),
       }
     }
     case 'described': {
@@ -2294,6 +2381,10 @@ export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema):
     }
     for (const row of allRowsOf(baseSchema.body)) {
       if (row.kind === 'input' || row.kind === 'output') validateTupleDeclaration(row.type, row.kind === 'output')
+      if (row.kind === 'output' && typeof row.listCount === 'object' && !('formula' in row.listCount) &&
+          !decodedOutputs.includes(row)) {
+        throw new Error('count sources require top-level input/output rows')
+      }
     }
     if (additionalInputs !== undefined) validateTupleDeclaration(additionalInputs, false)
     for (const output of decodedOutputs) {
@@ -2672,7 +2763,8 @@ function decodeReplacements(nodeType: string, wire: unknown, diags: Diagnostic[]
   }
   const rules: ReplacementRule[] = []
   for (const [i, rule] of wire.entries()) {
-    if (isReplacementRule(rule)) rules.push(rule)
+    if (isReplacementRule(rule) && (rule.sourceBody === undefined ||
+      parseDinksterSchema(rule.from, { body: rule.sourceBody }).schema !== undefined)) rules.push(rule)
     else diags.push(diag('warning', 'schema', 'schema.dinkster.badReplacements', `${nodeType}: replacements[${i}] is malformed`))
   }
   return rules.length > 0 ? rules : undefined
