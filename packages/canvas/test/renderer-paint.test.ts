@@ -2820,8 +2820,9 @@ describe('node chrome paint on the live renderer', () => {
       const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
       const node = nodeOf(scene, 'img')
       renderer.setScene({ ...scene, nodes: scene.nodes.map((candidate) => candidate.id === node.id
-        ? { ...node, layout: { ...node.layout, width, minWidth: Math.min(width, node.layout.minWidth) } }
+        ? { ...node, previewCapable: true as const, layout: { ...node.layout, width, minWidth: Math.min(width, node.layout.minWidth) } }
         : candidate) })
+      expect(nodeOf(renderer.getScene(), node.id).layout.width).toBe(width)
       renderer.setNodePreviews({ [node.id]: preview })
       if (next !== undefined) renderer.setNodePreviews({ [node.id]: next })
       const layout = nodeOf(renderer.getScene(), node.id).layout
