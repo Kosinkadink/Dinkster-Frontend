@@ -74,7 +74,7 @@ it('renders model thumbnails from enrolled bytes and revokes the temporary sourc
 
 describe('asset browser helpers', () => {
   it('imports 3D files through classified admission with their own cap and inferred MIME type', async () => {
-    vi.stubGlobal('window', {})
+    vi.stubGlobal('window', new EventTarget())
     const limits = { generic: 16, 'media/model3d': 64 }
     for (const [name, mediaType] of [['scene.glb', 'model/gltf-binary'], ['points.ply', 'model/ply']] as const) {
       const source = new File([new Uint8Array(64)], name)
@@ -88,6 +88,9 @@ describe('asset browser helpers', () => {
           expect(target.searchParams.get('kind')).toBe('media/model3d')
           expect(new Headers(init?.headers).get('Content-Type')).toBe(mediaType)
           expect(init?.body).toBe(source)
+          const leaving = new Event('beforeunload', { cancelable: true })
+          window.dispatchEvent(leaving)
+          expect(leaving.defaultPrevented).toBe(true)
           return Response.json({ kind: 'media/model3d', asset })
         },
       })
@@ -99,6 +102,9 @@ describe('asset browser helpers', () => {
       await expect(importAssetFile(new File([new Uint8Array(65)], name), options)).rejects.toThrow('up to 64 B')
       await expect(importAssetFile(source, { ...options, kind: undefined, policy: assetUploadPolicy(undefined, limits) })).rejects.toThrow('up to 16 B')
       expect(requests).toHaveLength(1)
+      const leaving = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(leaving)
+      expect(leaving.defaultPrevented).toBe(false)
     }
   })
 

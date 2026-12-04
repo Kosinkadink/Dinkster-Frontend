@@ -30,53 +30,63 @@ export async function importAssetFile(file: File, options: {
 }): Promise<{ readonly asset: MediaAssetRef; readonly existing: boolean } | undefined> {
   const { accept, kind, policy, current, signal, connection } = options
   signal.throwIfAborted()
-  const effectiveType = model3dMimeFor(file.name, file.type) ?? file.type
-  const media = kind === 'media/image' || kind === 'media/audio' || kind === 'media/video' || kind === 'media/model3d' ? kind : undefined
-  const latent = kind === 'data/latent'
-  const existing = await resolveDroppedAsset(options.baseUrl, file, current)
-  signal.throwIfAborted()
-  if (!current()) return undefined
-  if (existing && accept.length > 0 && !mediaAcceptsFile(accept, existing.mediaType, existing.name)) {
-    throw new FileImportError('The existing file is not compatible with this input. Nothing was uploaded.')
+  const warnBeforeUnload = (event: BeforeUnloadEvent): void => {
+    if (signal.aborted || !current()) return
+    event.preventDefault()
+    event.returnValue = ''
   }
-  if (!existing && accept.length > 0 && !mediaAcceptsFile(accept, effectiveType, file.name) && !(latent && file.type === '')) {
-    throw new FileImportError(`Unsupported file type: ${effectiveType || 'unknown'}`)
+  globalThis.window?.addEventListener('beforeunload', warnBeforeUnload)
+  try {
+    const effectiveType = model3dMimeFor(file.name, file.type) ?? file.type
+    const media = kind === 'media/image' || kind === 'media/audio' || kind === 'media/video' || kind === 'media/model3d' ? kind : undefined
+    const latent = kind === 'data/latent'
+    const existing = await resolveDroppedAsset(options.baseUrl, file, current)
+    signal.throwIfAborted()
+    if (!current()) return undefined
+    if (existing && accept.length > 0 && !mediaAcceptsFile(accept, existing.mediaType, existing.name)) {
+      throw new FileImportError('The existing file is not compatible with this input. Nothing was uploaded.')
+    }
+    if (!existing && accept.length > 0 && !mediaAcceptsFile(accept, effectiveType, file.name) && !(latent && file.type === '')) {
+      throw new FileImportError(`Unsupported file type: ${effectiveType || 'unknown'}`)
+    }
+    const choice = options.destination
+    const mount = latent || existing ? undefined : choice.mount || (await connection.fetchMountSettings()).importMount
+    signal.throwIfAborted()
+    if (!current()) return undefined
+    if (mount) options.onDestination?.(mount)
+    const destination = {
+      ...(mount ? { mount } : {}),
+      ...(choice.folder ? { folder: choice.folder } : {}),
+    }
+    const name = importName(file.name)
+    const imported = existing ? undefined : await importNativeAsset(options.baseUrl, file, {
+      name,
+      mediaType: latent ? 'application/x-comfy-latent' : effectiveType || 'application/octet-stream',
+      ...(media !== undefined ? { kind: media } : {}),
+      ...(latent ? { kind: 'data/latent' } : destination),
+    }, current, { signal, ...(options.onProgress ? { onProgress: (progress: DesktopFileImportProgress) => {
+      options.onProgress?.({ ...progress, transport: 'native', ...(mount ? { mount } : {}) })
+    } } : {}) })
+    signal.throwIfAborted()
+    if (!current()) return undefined
+    if (!existing && !imported) {
+      const problem = assetUploadSizeProblem(file, kind, policy)
+      if (problem !== undefined) throw new FileImportError(problem)
+    }
+    const transfer = {
+      signal,
+      ...(options.onProgress ? { onProgress: ({ sent, total }: AssetUploadProgress) => {
+        if (!signal.aborted && current()) options.onProgress?.({ transport: 'browser', phase: 'copying', received: sent, total, ...(mount ? { mount } : {}) })
+      } } : {}),
+    }
+    const asset = existing ?? imported ?? (media !== undefined
+      ? await connection.uploadMediaAsset(file, { scope: 'local', kind: media, mediaType: effectiveType, name, ...destination, ...transfer })
+      : latent
+        ? await connection.uploadLatentAsset(file, { scope: 'local', name, ...transfer })
+        : await connection.uploadNamedAsset(file, { scope: 'local', name, ...destination, ...transfer }))
+    signal.throwIfAborted()
+    return current() ? { asset, existing: existing !== undefined } : undefined
+  } finally {
+    globalThis.window?.removeEventListener('beforeunload', warnBeforeUnload)
   }
-  const choice = options.destination
-  const mount = latent || existing ? undefined : choice.mount || (await connection.fetchMountSettings()).importMount
-  signal.throwIfAborted()
-  if (!current()) return undefined
-  if (mount) options.onDestination?.(mount)
-  const destination = {
-    ...(mount ? { mount } : {}),
-    ...(choice.folder ? { folder: choice.folder } : {}),
-  }
-  const name = importName(file.name)
-  const imported = existing ? undefined : await importNativeAsset(options.baseUrl, file, {
-    name,
-    mediaType: latent ? 'application/x-comfy-latent' : effectiveType || 'application/octet-stream',
-    ...(media !== undefined ? { kind: media } : {}),
-    ...(latent ? { kind: 'data/latent' } : destination),
-  }, current, { signal, ...(options.onProgress ? { onProgress: (progress: DesktopFileImportProgress) => {
-    options.onProgress?.({ ...progress, transport: 'native', ...(mount ? { mount } : {}) })
-  } } : {}) })
-  signal.throwIfAborted()
-  if (!current()) return undefined
-  if (!existing && !imported) {
-    const problem = assetUploadSizeProblem(file, kind, policy)
-    if (problem !== undefined) throw new FileImportError(problem)
-  }
-  const transfer = {
-    signal,
-    ...(options.onProgress ? { onProgress: ({ sent, total }: AssetUploadProgress) => {
-      if (!signal.aborted && current()) options.onProgress?.({ transport: 'browser', phase: 'copying', received: sent, total, ...(mount ? { mount } : {}) })
-    } } : {}),
-  }
-  const asset = existing ?? imported ?? (media !== undefined
-    ? await connection.uploadMediaAsset(file, { scope: 'local', kind: media, mediaType: effectiveType, name, ...destination, ...transfer })
-    : latent
-      ? await connection.uploadLatentAsset(file, { scope: 'local', name, ...transfer })
-      : await connection.uploadNamedAsset(file, { scope: 'local', name, ...destination, ...transfer }))
-  signal.throwIfAborted()
-  return current() ? { asset, existing: existing !== undefined } : undefined
 }

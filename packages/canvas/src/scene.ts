@@ -38,6 +38,7 @@ import {
   hasPreviewSurface,
   innerConstructAddress,
   inputsOf,
+  isMathExpressionGrammar,
   isOccurrenceKeyWithin,
   isPortEndpoint,
   isRerouteRef,
@@ -396,6 +397,8 @@ export interface SceneNode {
   readonly videoPreview?: true
   /** Declared final preview is text rather than a picture. */
   readonly textPreview?: true
+  /** An expression result reserves one text row even before its value is known. */
+  readonly textResultRow?: true
   /** The open node's preview is folded to its caption row. */
   readonly previewFolded?: true
   /** A minimized node's preview was opened by its caption; minimized previews start folded. */
@@ -426,7 +429,7 @@ export interface SceneBoundaryNode {
   readonly y: number
   readonly layout: NodeLayout
   /**
-   * Inputs panel with field rows: the values they show, keyed by boundary
+   * Boundary panel with field rows: the values they show, keyed by boundary
    * item id as on the subgraph node outside. They are the values of the
    * subgraph node the editor came in through, or the defaults a new
    * subgraph node starts with when it came in through none. Each row's
@@ -442,7 +445,7 @@ export interface SceneBoundaryNode {
   }
 }
 
-/** The Inputs panel as a node face, so its field rows hit, paint and edit as a node's do. */
+/** A boundary panel as a node face, so its field rows hit, paint and edit as a node's do. */
 export function boundaryFieldNode(bnode: SceneBoundaryNode): SceneNode | undefined {
   if (bnode.fields === undefined) return undefined
   return { id: boundarySceneId(bnode.side), x: bnode.x, y: bnode.y, layout: bnode.layout, node: bnode.fields.node,
@@ -1963,6 +1966,9 @@ export function buildScene(input: BuildSceneInput): Scene {
       ...(previewOutputs.some((output) => output.type.kind === 'concrete' && output.type.name === 'STRING')
         ? { textPreview: true as const }
         : {}),
+      ...(schema?.mirror?.kind === 'expression' && isMathExpressionGrammar(schema.mirror.grammarVersion)
+        ? { textResultRow: true as const }
+        : {}),
       ...(view?.previewFolded === true ? { previewFolded: true as const } : {}),
       ...(view?.collapsed === true && view.minimizedPreviewOpen === true ? { minimizedPreviewOpen: true as const } : {}),
       ...(view?.color !== undefined ? { color: view.color } : {}),
@@ -2729,6 +2735,8 @@ export function buildScene(input: BuildSceneInput): Scene {
           id: item.id,
           label,
           ...(type === undefined ? {} : { type }),
+          ...(side === 'outputs' && ownerNode?.region?.kind === 'repeat'
+            ? { repeatChoice: repeatPinChoices(ownerNode.region, 'out', item.id, type) } : {}),
           ...(spec?.kind === 'input' && spec.acceptsList ? { acceptsList: true as const } : {}),
           ...(fields !== undefined ? { fields: pinless ? fields.map((field, index) => index === 0 ? { ...field, subgraphMark: { item: item.id, label } } : field) : fields } : {}),
           ...(tree !== undefined ? { tree: { ...tree, rows: tree.rows.map((row) =>
@@ -2786,7 +2794,14 @@ export function buildScene(input: BuildSceneInput): Scene {
         } }),
         heads: Object.fromEntries([...outsideRows].flatMap(([itemId, rows]) => rows[0] === undefined ? [] : [[itemId, rows[0].valueKey]])) } } : {}),
     }
-    const outputsNode: SceneBoundaryNode = { side: 'outputs', x: outputsPos.x, y: outputsPos.y, layout: outputsLayout }
+    const outputsNode: SceneBoundaryNode = { side: 'outputs', x: outputsPos.x, y: outputsPos.y,
+      layout: { ...outputsLayout, rows: outputsLayout.rows.map((row) =>
+        row.kind === 'widget' && row.repeatPin !== undefined && ownerGraph !== undefined && ownerNode !== undefined
+          ? { ...row, familyOwner: { graphId: ownerGraph.id, nodeId: ownerNode.id,
+            construct: row.valueKey, valueKey: row.valueKey } } : row) },
+      ...(outputsLayout.rows.some((row) => row.kind === 'widget')
+        ? { fields: { node: fieldNode, wired: {}, heads: {} } } : {}),
+    }
     boundaryNodes.push(inputsNode, outputsNode)
 
     const regionIndexPin = inputsLayout.pins.find((pin) => pin.regionIndex === true)
