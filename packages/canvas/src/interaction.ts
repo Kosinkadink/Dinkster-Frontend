@@ -5789,7 +5789,7 @@ export class InteractionController {
             ? [{ command: 'boundary.setBinding', params }]
             : [{ command: 'boundary.removeBinding', params: { graphId: bindingGraph, itemId: item, ...oldLink.boundaryBinding } },
               { command: 'boundary.addBinding', params }]
-          this.host.dispatch(composeBatch(scene.graphId, [dropMaterialize], ops))
+          dispatch(composeBatch(scene.graphId, [dropMaterialize], ops))
           return
         }
       }
@@ -5802,11 +5802,11 @@ export class InteractionController {
           ? scene.nodes.find((node) => node.id === dropEnd.node)?.source : undefined
         const owner = { instancePath: owningFrame.frame.instancePath.slice(0, -1).map(asNodeId),
           node: asNodeId(owningFrame.frame.instancePath.at(-1)!) }
-        if (source?.frameId === owningFrame.id && dropEnd !== undefined) this.host.dispatchOccurrenceMutation?.({
+        if (source?.frameId === owningFrame.id && dropEnd !== undefined) dispatchOccurrence({
           kind: 'rewire', owner, bodyGraph: asGraphDefId(owningFrame.frame.graphId), link: oldLink.effectiveIdentity,
           to: this.occurrenceEndpoint({ ...dropEnd, node: source.nodeId }),
         })
-        else if (g.moved && dropEnd === undefined) this.host.dispatchOccurrenceMutation?.({
+        else if (g.moved && dropEnd === undefined) dispatchOccurrence({
           kind: 'disconnect', owner, bodyGraph: asGraphDefId(owningFrame.frame.graphId), link: oldLink.effectiveIdentity,
         })
         return
