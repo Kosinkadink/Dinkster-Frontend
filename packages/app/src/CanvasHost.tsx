@@ -6316,9 +6316,19 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             } as unknown as Json,
           })))
           // Keep accepted field values usable while formula-dependent geometry catches up.
-          const nodes = positioned.nodes.map((node) => {
+          const acceptedValues = (node: SceneNode): SceneNode => {
             const values = { ...node.node.values }
             let changed = false
+            const rows = node.layout.rows.map((row) => {
+              if (row.kind !== 'widget' || row.selector === undefined) return row
+              const owner = row.familyOwner
+              const option = doc.graphs[owner?.graphId ?? node.source?.graphId ?? graphId]
+                ?.nodes[owner?.nodeId ?? node.source?.nodeId ?? node.id]?.dynamic?.[owner?.valueKey ?? row.selector.construct]?.selected
+              if (option == null) return row
+              const derivedValue = row.spec.widgetType === 'BOOLEAN' ? option === 'on' : option
+              return derivedValue === row.derivedValue ? row : { ...row, derivedValue }
+            })
+            const layout = rows.some((row, index) => row !== node.layout.rows[index]) ? { ...node.layout, rows } : node.layout
             for (const row of node.layout.rows) {
               if (row.kind !== 'widget') continue
               const owner = row.familyOwner
@@ -6334,10 +6344,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               else values[row.valueKey] = value
               changed = true
             }
-            return changed ? { ...node, node: { ...node.node, values } } : node
+            return changed || layout !== node.layout ? { ...node, layout, node: { ...node.node, values } } : node
+          }
+          const nodes = positioned.nodes.map(acceptedValues)
+          const boundaryNodes = positioned.boundaryNodes.map((panel) => {
+            const node = boundaryFieldNode(panel)
+            if (node === undefined) return panel
+            const accepted = acceptedValues(node)
+            return accepted === node ? panel : { ...panel, layout: accepted.layout, fields: { ...panel.fields!, node: accepted.node } }
           })
           if (positioned !== scene || nodes.some((node, index) => node !== scene.nodes[index])) {
-            scene = { ...positioned, nodes }
+            scene = { ...positioned, nodes, boundaryNodes }
             renderer.setScene(scene, true)
             setSceneVersion((version) => version + 1)
           }

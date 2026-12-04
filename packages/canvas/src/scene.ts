@@ -864,6 +864,7 @@ export function withPendingSceneEdits(scene: Scene, edits: readonly CommandInvoc
   const object = (value: Json | undefined): value is { readonly [key: string]: Json } =>
     value !== null && typeof value === 'object' && !Array.isArray(value)
   const values = new Map<string, Map<string, Json>>()
+  const choices = new Map<string, Map<string, string>>()
   const positions = new Map<string, { readonly x: number; readonly y: number }>()
   const address = (graph: string, node: string) => JSON.stringify([graph, node])
   const collect = ({ command, params }: CommandInvocation): void => {
@@ -877,6 +878,12 @@ export function withPendingSceneEdits(scene: Scene, edits: readonly CommandInvoc
       const fields = values.get(key) ?? new Map<string, Json>()
       fields.set(params.inputId, params.value)
       values.set(key, fields)
+    } else if (command === 'dynamic.selectOption' && typeof params.graphId === 'string' &&
+        typeof params.nodeId === 'string' && typeof params.construct === 'string' && typeof params.option === 'string') {
+      const key = address(params.graphId, params.nodeId)
+      const selected = choices.get(key) ?? new Map<string, string>()
+      selected.set(params.construct, params.option)
+      choices.set(key, selected)
     } else if (command === 'node.move' && typeof params.graphId === 'string' && object(params.positions)) {
       for (const [id, position] of Object.entries(params.positions)) if (object(position) &&
           typeof position.x === 'number' && typeof position.y === 'number')
@@ -884,7 +891,7 @@ export function withPendingSceneEdits(scene: Scene, edits: readonly CommandInvoc
     }
   }
   for (const edit of edits) collect(edit)
-  if (values.size === 0 && positions.size === 0) return scene
+  if (values.size === 0 && positions.size === 0 && choices.size === 0) return scene
   const deltas = new Map<string, { readonly dx: number; readonly dy: number }>()
   const byId = new Map(scene.nodes.map((node) => [node.id, node]))
   const deltaFor = (node: SceneNode): { readonly dx: number; readonly dy: number } => {
@@ -913,18 +920,29 @@ export function withPendingSceneEdits(scene: Scene, edits: readonly CommandInvoc
     }
     return nextValues
   }
+  const pendingLayout = (node: SceneNode) => {
+    const rows = node.layout.rows.map((row) => {
+      if (row.kind !== 'widget' || row.selector === undefined) return row
+      const owner = row.familyOwner
+      const option = choices.get(address(owner?.graphId ?? node.source?.graphId ?? scene.graphId,
+        owner?.nodeId ?? node.source?.nodeId ?? node.id))?.get(owner?.valueKey ?? row.selector.construct)
+      return option === undefined ? row : { ...row, derivedValue: row.spec.widgetType === 'BOOLEAN' ? option === 'on' : option }
+    })
+    return rows.some((row, index) => row !== node.layout.rows[index]) ? { ...node.layout, rows } : node.layout
+  }
   const nodes = scene.nodes.map((node) => {
     const delta = deltaFor(node)
     const nextValues = pendingValues(node)
+    const layout = pendingLayout(node)
     const parent = node.source === undefined ? undefined : deltas.get(node.source.frameId)
-    if (delta.dx === 0 && delta.dy === 0 && !(parent?.dx || parent?.dy) && nextValues === node.node.values) return node
+    if (delta.dx === 0 && delta.dy === 0 && !(parent?.dx || parent?.dy) && nextValues === node.node.values && layout === node.layout) return node
     const frame = node.frame === undefined ? undefined : { ...node.frame,
       offsetX: node.frame.offsetX + delta.dx, offsetY: node.frame.offsetY + delta.dy }
     if (frame !== undefined) {
       const input = frameSceneInputs.get(node.frame!)
       if (input !== undefined) frameSceneInputs.set(frame, input)
     }
-    return { ...node, x: node.x + delta.dx, y: node.y + delta.dy,
+    return { ...node, layout, x: node.x + delta.dx, y: node.y + delta.dy,
       node: nextValues === node.node.values ? node.node : { ...node.node, values: nextValues },
       ...(node.source === undefined ? {} : { source: { ...node.source,
         offsetX: node.source.offsetX + (parent?.dx ?? 0), offsetY: node.source.offsetY + (parent?.dy ?? 0) } }),
@@ -963,8 +981,9 @@ export function withPendingSceneEdits(scene: Scene, edits: readonly CommandInvoc
     const node = boundaryFieldNode(panel)
     if (node === undefined) return panel
     const nextValues = pendingValues(node)
-    return nextValues === node.node.values ? panel : {
-      ...panel, fields: { ...panel.fields!, node: { ...node.node, values: nextValues } },
+    const layout = pendingLayout(node)
+    return nextValues === node.node.values && layout === node.layout ? panel : {
+      ...panel, layout, fields: { ...panel.fields!, node: { ...node.node, values: nextValues } },
     }
   })
   return { ...scene, nodes, links, reroutes, groups: scene.groups.map(carry), netStubs, boundaryNodes }

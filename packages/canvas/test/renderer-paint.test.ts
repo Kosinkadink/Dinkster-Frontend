@@ -168,6 +168,8 @@ it('keeps pending fields and positions through late scenes without changing acce
   const schema: NodeSchema = { type: 'Amount', displayName: 'Amount', category: 'test', source: 'v3', isOutputNode: false,
     body: [{ kind: 'input', id: 'amount', type: { kind: 'concrete', name: 'INT' }, optional: false,
       widget: { widgetType: 'INT', options: {} } },
+    { kind: 'choice', id: 'enabled', required: true, default: 'off', shared: [],
+      options: [{ key: 'off', rows: [] }, { key: 'on', rows: [] }] },
     { kind: 'output', id: 'out', type: { kind: 'concrete', name: 'INT' } }] }
   const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'pending-input', root: 'root', graphs: {
     root: { id: 'root', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
@@ -233,6 +235,15 @@ it('keeps pending fields and positions through late scenes without changing acce
     expect(accepted).toEqual(original)
     expect(document.graphs.body!.nodes.inner!.values.amount).toBe(3)
     expect(document.view.graphs.body!.nodes.inner!.position).toEqual({ x: 40, y: 40 })
+    renderer.setPendingEdits([{ command: 'dynamic.selectOption', params: { graphId: 'body', nodeId: 'inner', construct: 'enabled', option: 'on' } }])
+    const choice = () => renderer.getScene().nodes.find((node) => node.id === child.id)!.layout.rows
+      .find((row) => row.kind === 'widget' && row.selector?.construct === 'enabled')
+    expect(choice()).toMatchObject({ derivedValue: true })
+    renderer.setPendingEdits([{ command: 'batch', params: { invocations: [
+      { command: 'dynamic.selectOption', params: { graphId: 'body', nodeId: 'inner', construct: 'enabled', option: 'on' } },
+      { command: 'dynamic.selectOption', params: { graphId: 'body', nodeId: 'inner', construct: 'enabled', option: 'off' } },
+    ] } }])
+    expect(choice()).toMatchObject({ derivedValue: false })
     renderer.setPendingEdits([])
     expect(renderer.getScene().nodes.find((node) => node.id === child.id)).toEqual(child)
     renderer.renderNow()
