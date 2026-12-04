@@ -205,6 +205,54 @@ it('returns moved wires from refusing pins and still detaches on empty canvas', 
   }
 })
 
+it('refuses a fresh record wire at an unconnected field pin but stays silent away from pins', () => {
+  const integer = { kind: 'concrete', name: 'INT' } as const
+  const record = { kind: 'record', name: 'settings', fields: [{ id: 'seed', name: 'seed', type: integer, optional: false }] } as const
+  const schemas: Record<string, NodeSchema> = {
+    Source: { type: 'Source', displayName: 'Settings', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'output', id: 'settings', type: record }] },
+    Sink: { type: 'Sink', displayName: 'Seed', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'input', id: 'seed', type: integer, optional: false, widget: { widgetType: 'INT', options: {} } }] },
+  }
+  const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'fresh-field-refusal', root: 'root',
+    graphs: { root: { id: 'root', name: 'Root', nextOrdinal: 2, nodes: {
+      source: { id: 'source', type: 'Source', values: {} }, sink: { id: 'sink', type: 'Sink', values: {} },
+    }, links: {}, nets: {}, reroutes: {} } },
+    view: { graphs: { root: { nodes: { source: { position: { x: 100, y: 100 } }, sink: { position: { x: 500, y: 200 } } } } } },
+  })
+  const resolve = (type: string) => schemas[type]
+  const store = new DocumentStore(loaded.document!, coreCommandRegistry(), 200, undefined,
+    () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+  const before = store.doc
+  const scene = buildScene({ document: before, graphId: 'root', resolve, tokens: defaultTokens,
+    measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+  const source = scene.nodes.find((node) => node.id === 'source')!
+  const sink = scene.nodes.find((node) => node.id === 'sink')!
+  const output = source.layout.pins.find((pin) => pin.direction === 'out')!
+  const input = sink.layout.pins.find((pin) => pin.direction === 'in')!
+  const start = { x: source.x + source.layout.width, y: source.y + output.y }
+  for (const target of ['pin', 'body', 'empty'] as const) {
+    const refused: Parameters<NonNullable<InteractionHost['onLinkTypeRefused']>>[0][] = []
+    const harness = interactionHarness(scene, {
+      dispatch: (invocation) => store.dispatch(invocation),
+      onLinkTypeRefused: (context) => { refused.push(context) },
+    })
+    const end = target === 'pin' ? { x: sink.x, y: sink.y + input.y }
+      : target === 'body' ? { x: sink.x + sink.layout.width / 2, y: sink.y + sink.layout.headerHeight / 2 }
+      : { x: 900, y: 700 }
+    harness.fire('pointermove', start.x, start.y)
+    harness.fire('pointerdown', start.x, start.y)
+    harness.fire('pointermove', end.x, end.y)
+    harness.fire('pointerup', end.x, end.y)
+    expect(store.doc).toBe(before)
+    expect(refused).toHaveLength(target === 'pin' ? 1 : 0)
+    if (target === 'pin') expect(refused[0]).toMatchObject({
+      from: { node: 'source', port: 'settings' }, to: { node: 'sink', port: 'seed' }, fromType: record, toType: integer,
+    })
+    harness.controller.dispose()
+  }
+})
+
 it('keeps a moved frame input wire when dropped on an incompatible field socket', () => {
   const image = { kind: 'concrete', name: 'IMAGE' } as const
   const float = { kind: 'concrete', name: 'FLOAT' } as const
@@ -2795,7 +2843,7 @@ describe('node-body link drops', () => {
     })
   })
 
-  it('derives the lane only from currently revealed real pins', () => {
+  it('reveals hovered field pins before deriving the fresh wire drop lane', () => {
     const scene = typedScene() as any
     scene.nodes[1].layout.height = 100
     scene.nodes[1].layout.pins = [
@@ -2807,10 +2855,12 @@ describe('node-body link drops', () => {
     ]
     const laneDepthPoint = { x: 200 + PIN_HIT_RADIUS, y: 75 }
 
-    const hidden = interactionHarness(structuredClone(scene))
-    hidden.fire('pointerdown', 110, 32)
-    hidden.fire('pointermove', laneDepthPoint.x, laneDepthPoint.y)
-    expect((hidden.overlays.at(-1) as any).bodyDropNode).toBe('n2')
+    const unconnected = interactionHarness(structuredClone(scene))
+    unconnected.fire('pointerdown', 110, 32)
+    unconnected.fire('pointermove', laneDepthPoint.x, laneDepthPoint.y)
+    expect((unconnected.overlays.at(-1) as any).bodyDropNode).toBeUndefined()
+    unconnected.fire('pointerup', laneDepthPoint.x, laneDepthPoint.y)
+    expect(unconnected.dispatched).toEqual([])
 
     // A wire into the field keeps its pin shown.
     const revealed = interactionHarness({

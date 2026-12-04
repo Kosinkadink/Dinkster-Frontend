@@ -3436,6 +3436,7 @@
   "canvas.record.wholeRecord": "整个记录",
   "canvas.record.noFields": "无字段",
   "canvas.record.fieldOf": "{record} 的字段",
+  "canvas.record.readField": "读取字段",
   "canvas.members.cannotReorder": "无法重新排序：此列表的顺序是固定的。",
   "canvas.editRefused": "此处无法进行该更改。",
   "canvas.wire.direction": "连线必须从输出连接到输入。",
