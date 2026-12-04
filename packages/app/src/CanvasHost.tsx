@@ -9997,6 +9997,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             inputFacts: (path) => props.app.inputFactsForTab(at.tab, at.target.graphId, at.target.nodeId, path),
           })) : []
           const edit = videoFramesEdit({
+            params: at.current.field.spec.options,
             field: (part) => {
               const id = parts.reads[part]
               if (!id) return undefined
