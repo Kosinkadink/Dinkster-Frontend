@@ -662,7 +662,7 @@ export function solveGraphTypes(
     rememberEdge({ from, to, fromType, toType, fromSide, source })
     // Runtime types flow from inputs to outputs. A destination accepting a
     // counterpart must not rename the producer's generic output upstream.
-    if (typeAcceptance !== undefined && hasVariable(fromType)) return
+    if (hasVariable(fromType) && (typeAcceptance !== undefined || wholeListInputs.get(to.node)?.has(to.port))) return
     unify(fromType, toType, from, to, source)
   }
 
