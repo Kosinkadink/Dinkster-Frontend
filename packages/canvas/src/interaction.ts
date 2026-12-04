@@ -63,6 +63,7 @@ import {
   type CommandInvocation,
   type Json,
   type JsonObject,
+  type DiagnosticRef,
   type MaterializeFrame,
   type EffectiveLinkIdentity,
   type LinkEndpoint,
@@ -427,9 +428,11 @@ export interface WireDropPin {
   readonly y: number
   readonly nodeTop: number
   readonly nodeBottom: number
+  readonly nodeId?: string
   readonly sourceName?: string
   readonly receiverName?: string
   readonly inputName?: string
+  readonly receiver?: DiagnosticRef
 }
 
 export interface InteractionHost {
@@ -4228,9 +4231,13 @@ export class InteractionController {
       ...(sourceName === undefined ? {} : { sourceName }),
       ...(receiverName === undefined ? {} : { receiverName }),
       ...(inputName === undefined ? {} : { inputName }),
+      ...(receiverNode === undefined ? {} : { receiver: {
+        graphId: scene.graphId, nodeId: receiverNode.id,
+        ...(receiverPin === undefined ? {} : { portId: receiverPin.portId, direction: 'input' as const }),
+      } }),
     }
     const pin: WireDropPin | undefined = hit.kind === 'pin' || hit.kind === 'widgetTap'
-      ? { ...names, x: hit.x, y: hit.y, nodeTop: hit.node.y, nodeBottom: hit.node.y + hit.node.layout.height }
+      ? { ...names, nodeId: hit.node.id, x: hit.x, y: hit.y, nodeTop: hit.node.y, nodeBottom: hit.node.y + hit.node.layout.height }
       : hit.kind === 'boundary-pin'
         ? { ...names, x: hit.x, y: hit.y, nodeTop: hit.bnode.y, nodeBottom: hit.bnode.y + hit.bnode.layout.height }
         : undefined
@@ -4269,7 +4276,7 @@ export class InteractionController {
         this.host.onLinkTypeRefused?.({
           fromType, toType, from: { ...from }, to: { ...to }, acceptsList: input.acceptsList === true,
           materialize: [g.fixedMaterialize, pinMaterialize(hit.node.id, hit.pin)].filter((step): step is MaterializeStep => step !== undefined),
-          input: { ...names, x: inputNode.x, y: inputNode.y + input.y, nodeTop: inputNode.y, nodeBottom: inputNode.y + inputNode.layout.height },
+          input: { ...names, nodeId: inputNode.id, x: inputNode.x, y: inputNode.y + input.y, nodeTop: inputNode.y, nodeBottom: inputNode.y + inputNode.layout.height },
         })
         return
       }

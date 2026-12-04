@@ -1793,7 +1793,8 @@ describe('small flow node wire gestures', () => {
         expect(refusal?.from).toEqual({ node: 'source', port: 'value' })
         expect(refusal?.to).toEqual({ node: 'sink', port: 'value' })
         expect(refusal?.input).toEqual({ x: sink.x, y: sink.y + input.y, nodeTop: sink.y, nodeBottom: sink.y + sink.layout.height,
-          sourceName: 'source', receiverName: 'sink', inputName: 'value' })
+          nodeId: 'sink', sourceName: 'source', receiverName: 'sink', inputName: 'value',
+          receiver: { graphId: 'g0', nodeId: 'sink', portId: 'value', direction: 'input' } })
       }
       harness.controller.dispose()
     }
