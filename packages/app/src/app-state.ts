@@ -48,9 +48,6 @@ import {
   ownJson,
   predictAllocatedId,
   initializeBoundaryViews,
-  type BoundaryPositionResolver,
-  type NodeHeightResolver,
-  type GroupGeometryResolver,
   coreMenuContributions,
   createMenuRegistry,
   createReplacementRegistry,
@@ -3153,9 +3150,9 @@ export class AppState {
   readonly boundaryFocus: Signal<{ readonly tabId: string; readonly graphId: string; readonly item: string } | undefined> =
     createSignal<{ readonly tabId: string; readonly graphId: string; readonly item: string } | undefined>(undefined)
 
-  /** A wall-pin removal awaiting the Boundary panel's existing confirmation. */
-  readonly boundaryRemoval: Signal<{ readonly tabId: string; readonly graphId: string; readonly item: string } | undefined> =
-    createSignal<{ readonly tabId: string; readonly graphId: string; readonly item: string } | undefined>(undefined)
+  /** A removal awaiting the Boundary panel; no item means all disconnected pins. */
+  readonly boundaryRemoval: Signal<{ readonly tabId: string; readonly graphId: string; readonly item?: string } | undefined> =
+    createSignal<{ readonly tabId: string; readonly graphId: string; readonly item?: string } | undefined>(undefined)
 
   /** Default backend's schema registry (single-backend code path). */
   readonly registry: Signal<SchemaRegistry | undefined>
@@ -7241,7 +7238,12 @@ export class AppState {
     return editorKind === APP_EDITOR_KIND && !this.appViewEnabled ? GRAPH_EDITOR_KIND : editorKind
   }
 
-  private geometryResolvers(resolve: SchemaResolver): { boundaryPositionsFor: BoundaryPositionResolver; nodeHeightFor: NodeHeightResolver; groupGeometryFor: GroupGeometryResolver } {
+  boundaryFrameCommands(tab: Tab, graphId: string): readonly CommandInvocation[] {
+    const resolve = this.registryForTab(tab)?.resolve ?? this.keptRegistryForTab(tab)?.resolve ?? (() => undefined)
+    return this.geometryResolvers(resolve).boundaryFrameCommands(tab.store.doc, graphId)
+  }
+
+  private geometryResolvers(resolve: SchemaResolver): ReturnType<typeof commandGeometry> {
     const input = (document: WorkflowDocument, graphId: string): Parameters<typeof buildScene>[0] => {
       const tab = this.tabs.get().find((candidate) => !isReadOnlyTab(candidate) && candidate.store.doc.lineage === document.lineage)
       const measurements = canvasMeasures(() => this.widgetRegistryForTab(tab), () =>
