@@ -19,6 +19,9 @@
 @import './styles/boot.css';
 @import './styles/editors.css';
 
+/* Canvas popovers and app controls also live outside the shared UI root. */
+:root[data-control-focus='pointer'] :is(button, input, select, textarea, summary, a, [tabindex]):focus-visible { outline: none; }
+
 .board-page {
   display: flex;
   flex-direction: column;
