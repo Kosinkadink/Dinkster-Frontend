@@ -21,7 +21,7 @@ import ListFilter from 'lucide-solid/icons/list-filter'
 import { messageName } from '@dinkster/core'
 import { useAppMessage, useAppNames } from './locale.js'
 import { problemBoxSentence, type ProblemBoxAction, type ProblemBoxLine } from './problem-box.js'
-import { problemFixIcon, problemFixLabel, problemFixLabels } from './problem-fixes.js'
+import { problemFixIcon, problemFixLabel, problemFixLabels, problemFixMessage } from './problem-fixes.js'
 
 export function problemBoxViewLines(lines: readonly ProblemBoxLine[], message: ReturnType<typeof useAppMessage>,
   names: ReturnType<typeof useAppNames>): readonly ProblemBoxViewLine[] {
@@ -57,7 +57,7 @@ export function problemBoxViewLines(lines: readonly ProblemBoxLine[], message: R
     kind: line.kind,
     ...(line.row === undefined ? {} : { row: line.row }),
     ...(line.rowName === undefined || sentence(line) !== undefined ? {} : { rowName: line.rowName }),
-    message: line.listNames !== undefined && sentence(line) !== undefined
+    message: (line.fix === undefined ? undefined : problemFixMessage(line.fix)) ?? (line.listNames !== undefined && sentence(line) !== undefined
       ? names(sentence(line)!, { input: messageName('input', line.listNames.input),
         sender: messageName('node', line.listNames.senderIsInputs ? message('problemBox.inputs') : line.listNames.sender) })
       : line.rowName !== undefined && sentence(line) !== undefined ? names(sentence(line)!, { input: line.rowName })
@@ -67,7 +67,7 @@ export function problemBoxViewLines(lines: readonly ProblemBoxLine[], message: R
       : line.rowName !== undefined && line.problem?.diagnostic.code === 'node.rule.failed' &&
         line.message === message('problemBox.indexOutsideListFull')
       ? message('problemBox.indexOutsideList')
-      : line.message,
+      : line.message),
     ...(line.problem?.diagnostic.accessibleDescription === undefined ? {} : { accessibleDescription: line.problem.diagnostic.accessibleDescription }),
     actions: line.fix === undefined
       ? line.actions.map((action) => action === 'remove-wires'
@@ -78,6 +78,7 @@ export function problemBoxViewLines(lines: readonly ProblemBoxLine[], message: R
         label: problemFixLabel(line.fix, message),
         icon: problemFixIcon(line.fix),
         labels: problemFixLabels(line.fix, message),
+        intent: line.fix.offered.kind === 'import-join' && line.fix.state === 'offered' ? 'remove' as const : undefined,
         disabled: line.fix.state === 'storing',
       }],
   }))

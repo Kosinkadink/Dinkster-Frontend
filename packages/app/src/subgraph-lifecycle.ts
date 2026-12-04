@@ -27,11 +27,119 @@ import {
   createTransactionBuilder,
   executeCommand,
   asPortId,
+  isPortEndpoint,
   type JsonObject,
   type PortRef,
   type SchemaResolver,
+  type RepeatPair,
 } from '@dinkster/core'
-import { defaultTokens, REROUTE_RADIUS, type Scene, type SceneNode } from '@dinkster/canvas'
+import { canvasPaintTokens, defaultTokens, REROUTE_RADIUS, type Scene, type SceneNode } from '@dinkster/canvas'
+
+/** Use the real row geometry for imported frames, as for selection Repeat. */
+export function layoutImportedRepeat(before: WorkflowDocument, after: WorkflowDocument, graphId: string, pair: RepeatPair,
+  sceneOf: (document: WorkflowDocument, graphId: string) => Scene): WorkflowDocument {
+  const original = sceneOf(before, graphId)
+  const bodyId = after.graphs[graphId]!.nodes[pair.close]!.type.slice(1)
+  const bodyScene = sceneOf(after, bodyId)
+  const selected = original.nodes.filter((node) => pair.nodes.includes(node.id) && node.source === undefined)
+  const left = Math.min(...(selected.length > 0 ? selected : original.nodes.filter((node) => node.id === pair.open)).map((node) => node.x))
+  const top = Math.min(...(selected.length > 0 ? selected : original.nodes.filter((node) => node.id === pair.open)).map((node) => node.y))
+  const gap = defaultTokens.padX * 2
+  const helpers = bodyScene.nodes.filter((node) => !pair.nodes.includes(node.id) && node.source === undefined)
+  const helperLeft = left - Math.max(0, ...helpers.map((node) => node.layout.width)) - gap
+  const origin = { x: helpers.length > 0 ? helperLeft : left, y: top }
+  const tx = createTransactionBuilder(after)
+  let y = top
+  for (const node of bodyScene.nodes.filter((node) => node.source === undefined)) {
+    const source = selected.find((item) => item.id === node.id)
+    const position = source === undefined ? { x: helperLeft, y } : {
+      x: source.x, y: source.y + (source.frame?.stripHeight ?? 0) + (source.frame?.headerExtra ?? 0),
+    }
+    if (source === undefined) y += node.layout.height + gap
+    const view = after.view.graphs[bodyId]?.nodes[node.id] ?? {}
+    tx.set(['view', 'graphs', bodyId, 'nodes', node.id], { ...view,
+      position: { x: position.x - origin.x, y: position.y - origin.y } } as unknown as Json)
+  }
+  for (const route of original.reroutes.filter((route) => pair.reroutes.includes(route.id) && route.source === undefined))
+    tx.set(['view', 'graphs', bodyId, 'reroutes', route.id, 'position'], { x: route.x - origin.x, y: route.y - origin.y })
+  tx.set(['view', 'graphs', graphId, 'nodes', pair.close, 'position'], origin)
+  const projected = sceneOf(tx.current, graphId).nodes.find((node) => node.id === pair.close)!
+  const frameOrigin = { x: projected.frame!.offsetX - projected.x,
+    y: projected.frame!.offsetY - projected.y - (projected.frame!.stripHeight ?? 0) - (projected.frame!.headerExtra ?? 0) }
+  tx.set(['view', 'graphs', graphId, 'nodes', pair.close], {
+    position: { x: origin.x - frameOrigin.x, y: origin.y - frameOrigin.y },
+    frame: { open: true, origin: frameOrigin },
+  })
+  return layoutImportedRepeatHelpers(tx.current, graphId, pair.close,
+    Object.keys(after.graphs[graphId]!.nodes).filter((id) => id !== pair.close && before.graphs[graphId]!.nodes[id] === undefined), sceneOf)
+}
+
+/** Ordinary replacements can change the frame bounds after its loop is converted. */
+export function layoutImportedRepeatHelpers(document: WorkflowDocument, graphId: string, frameId: string,
+  helperIds: readonly string[], sceneOf: (document: WorkflowDocument, graphId: string) => Scene,
+  selection: readonly SceneNode[] = []): WorkflowDocument {
+  let parentScene = sceneOf(document, graphId)
+  const frame = parentScene.nodes.find((node) => node.id === frameId)!
+  const selected = selection.map((original) => parentScene.nodes.find((node) =>
+    node.source?.frameId === frameId && node.source.nodeId === original.id) ?? original)
+  if (selected.length > 0) {
+    const geometry: ResolvedGeometryItem[] = selected.map((node) => ({ kind: 'node', id: node.id,
+      x: node.x, y: node.y, width: node.layout.width, height: node.layout.height }))
+    const room = repeatRoomInvocation(document, { ...parentScene,
+      nodes: parentScene.nodes.filter((node) => !helperIds.includes(node.id)) }, frame, geometry, defaultTokens.padX * 2)
+    if (room !== undefined) {
+      const tx = createTransactionBuilder(document)
+      executeCommand(coreCommandRegistry().get(room.command)!, document, room.params!, tx, { kind: 'initial' })
+      document = tx.current
+      parentScene = sceneOf(document, graphId)
+    }
+  }
+  const outsideHelpers = parentScene.nodes.filter((node) => node.source === undefined && helperIds.includes(node.id))
+  const neighbors = parentScene.nodes.filter((node) => node.source === undefined && !outsideHelpers.includes(node))
+  const gap = defaultTokens.padX * 2
+  const clearance = canvasPaintTokens.scene.boundaryGap
+  const suppliers = new Set([frameId])
+  const ranks = new Map(outsideHelpers.map((node) => [node.id as string, 0]))
+  const links = Object.values(document.graphs[graphId]!.links)
+  for (let pass = 0; pass < outsideHelpers.length; pass++)
+    for (const link of links) {
+      if (!isPortEndpoint(link.from) || !isPortEndpoint(link.to)) continue
+      if (ranks.has(link.from.node) && suppliers.has(link.to.node)) suppliers.add(link.from.node)
+      if (ranks.has(link.from.node) && ranks.has(link.to.node))
+        ranks.set(link.to.node, Math.max(ranks.get(link.to.node)!, ranks.get(link.from.node)! + 1))
+    }
+  const ordered = [...outsideHelpers].sort((a, b) => ranks.get(a.id)! - ranks.get(b.id)!)
+  const left = ordered.filter((node) => suppliers.has(node.id))
+  const right = ordered.filter((node) => !suppliers.has(node.id))
+  let leftX = frame.x - clearance
+  const tx = createTransactionBuilder(document)
+  const leftPositions = new Map<string, number>()
+  for (const node of [...left].reverse()) {
+    leftX -= node.layout.width
+    leftPositions.set(node.id, leftX)
+    leftX -= clearance
+  }
+  for (const column of [left, right]) {
+    let helperY = frame.y
+    if (column === left)
+      for (const neighbor of neighbors)
+        if (neighbor.x < frame.x && neighbor.x + neighbor.layout.width > leftX)
+          helperY = Math.max(helperY, neighbor.y + neighbor.layout.height + gap)
+    for (const node of column) {
+      const x = column === left ? leftPositions.get(node.id)! : frame.x + frame.layout.width + clearance
+      for (const neighbor of [...neighbors].sort((a, b) => a.y - b.y))
+        if (x < neighbor.x + neighbor.layout.width + gap && x + node.layout.width + gap > neighbor.x &&
+            helperY < neighbor.y + neighbor.layout.height + gap && helperY + node.layout.height + gap > neighbor.y)
+          helperY = neighbor.y + neighbor.layout.height + gap
+      tx.set(['view', 'graphs', graphId, 'nodes', node.id], {
+        ...tx.current.view.graphs[graphId]?.nodes[node.id], position: { x, y: helperY },
+      })
+      // Result links turn back across the column before entering the next helper.
+      helperY += node.layout.height + (column === right ? clearance * 2 : gap)
+    }
+  }
+  return tx.current
+}
 
 export interface LifecycleSelectionSnapshot extends LifecycleSelectionInput {
   readonly geometry: readonly ResolvedGeometryItem[]

@@ -287,9 +287,12 @@ function routeCommandForScene(
     const frameEnd = link?.from.kind === 'port' && link.from.node === link.source?.frameId ? link.from
       : link?.to.kind === 'port' && link.to.node === link.source?.frameId ? link.to : undefined
     const item = boundary?.item ?? frameEnd?.port
-    if (link?.boundary && link.effectiveIdentity === undefined && link.effectiveIdentities === undefined &&
+    const graphId = link?.source?.graphId ?? scene.graphId
+    if (link?.boundary && (document !== undefined ||
+        link.effectiveIdentity === undefined && link.effectiveIdentities === undefined) &&
         binding !== undefined && binding.kind !== 'unbound' && item !== undefined)
-      return { command: 'boundary.unbind', params: { graphId: link.source?.graphId ?? scene.graphId,
+      return { command: 'boundary.unbind', params: { graphId,
+        ...(document?.graphs[graphId]?.keepUnusedPins ? { keepItem: true } : {}),
         side: boundary?.side ?? (frameEnd === link.from ? 'inputs' : 'outputs'), itemId: item, ...binding,
       } }
   }
@@ -1741,7 +1744,7 @@ export class InteractionController {
     private readonly renderer: CanvasRenderer,
     private readonly host: InteractionHost,
   ) {
-    this.host = { ...host, dispatch: (invocation) => host.dispatch(commandForScene(renderer.getScene(), invocation)) }
+    this.host = { ...host, dispatch: (invocation, pin) => host.dispatch(commandForScene(renderer.getScene(), invocation), pin) }
     this.lastSceneGraphId = renderer.getScene().graphId
     const onWheel = (e: WheelEvent) => this.onWheel(e)
     const onPointerDown = (e: PointerEvent) => {
@@ -5039,6 +5042,8 @@ export class InteractionController {
               : 'lostpointercapture-cancel',
           )
         } else this.pointerTrace.recordGesture(g.kind, 'commit', reason)
+        this.idlePointer = { clientX, clientY }
+        this.refreshHover()
         this.pushOverlay()
         return
       }
@@ -5163,7 +5168,7 @@ export class InteractionController {
     return { ...hit, innerFace: true, direction: hit.pin.direction === 'in' ? 'out' : 'in', type: hit.pin.innerType ?? hit.type }
   }
 
-  private restoreBoundaryInput(scene: Scene, item: string | undefined, end: BoundaryEndpointJson, frame?: SceneNode): boolean {
+  private restoreBoundaryInput(scene: Scene, item: string | undefined, end: BoundaryEndpointJson, frame?: SceneNode, pin?: WireDropPin): boolean {
     if (!('port' in end)) return false
     const occurrence = frame?.frame?.occurrence ?? scene.occurrence
     const source = scene.nodes.find((node) => node.id === end.node)?.source
@@ -5173,7 +5178,7 @@ export class InteractionController {
       return leg !== undefined && (item === undefined || leg.boundaryId === item) && leg.binding.node === node && leg.binding.port === end.port
     })
     if (identity !== undefined && occurrence !== undefined) {
-      this.host.dispatchOccurrenceMutation?.({ kind: 'restore', owner: occurrence.owner, bodyGraph: occurrence.bodyGraph, link: identity })
+      this.host.dispatchOccurrenceMutation?.({ kind: 'restore', owner: occurrence.owner, bodyGraph: occurrence.bodyGraph, link: identity }, pin)
       return true
     }
     return scene.links.some((link) => link.boundary && link.hidden !== true && link.to.kind === 'port' && link.to.node === end.node && link.to.port === end.port &&
@@ -5382,7 +5387,7 @@ export class InteractionController {
         : side === 'inputs' ? g.intoPort : g.fromPort ?? g.fromTap
       const source = endpoint && scene.nodes.find((node) => node.id === endpoint.node)?.source
       if (endpoint !== undefined && source?.frameId === frame.id) {
-        if (side === 'inputs' && this.restoreBoundaryInput(scene, itemId, endpoint, frame)) return
+        if (side === 'inputs' && this.restoreBoundaryInput(scene, itemId, endpoint, frame, pin)) return
         if (g.boundaryRewire !== undefined && source.nodeId === g.boundaryRewire.prev.node &&
             'port' in endpoint && endpoint.port === g.boundaryRewire.prev.port) return
         const params = { graphId: frame.frame.graphId, side, itemId, ...endpoint, node: source.nodeId }
@@ -5672,7 +5677,7 @@ export class InteractionController {
           ? { node: hit.node.id, tap: hit.input }
           : pinLegal ? pinEndpoint(hit.node.id, hit.pin) : undefined)
       if (end !== undefined) {
-        if (bs.side === 'inputs' && this.restoreBoundaryInput(scene, bs.item, end)) return
+        if (bs.side === 'inputs' && this.restoreBoundaryInput(scene, bs.item, end, undefined, pin)) return
         const op: CommandInvocation =
           bs.side === 'inputs'
             ? bs.item === undefined
@@ -5719,7 +5724,7 @@ export class InteractionController {
     // fixed end (blank slot) or attach it to an existing boundary item.
     if (boundaryLegal && hit.kind === 'boundary-pin' && g.rewireLinkId === undefined) {
       if (hit.bnode.side === 'inputs' && g.seeking === 'out' && g.intoPort !== undefined) {
-        if (this.restoreBoundaryInput(scene, hit.item === BOUNDARY_ADD_SLOT ? undefined : hit.item, g.intoPort)) return
+        if (this.restoreBoundaryInput(scene, hit.item === BOUNDARY_ADD_SLOT ? undefined : hit.item, g.intoPort, undefined, pin)) return
         const op: CommandInvocation =
           hit.item === BOUNDARY_ADD_SLOT
             ? ({ command: 'boundary.addItem', params: { graphId, side: 'inputs', ...endParams(g.intoPort) } } as CommandInvocation)
@@ -5934,7 +5939,7 @@ export class InteractionController {
           wallX !== undefined && Math.abs(w.x - wallX) <= PIN_HIT_RADIUS &&
           w.y > frame.y + frame.layout.headerHeight && w.y < frame.y + frame.layout.height &&
           (hit.kind === 'empty' || (hit.kind === 'body' || hit.kind === 'resize') && hit.node.id === frame.id)) {
-        if (side === 'inputs' && this.restoreBoundaryInput(scene, undefined, fixed, frame)) return
+        if (side === 'inputs' && this.restoreBoundaryInput(scene, undefined, fixed, frame, pin)) return
         dispatch(composeBatch(scene.graphId, [g.fixedMaterialize], [{
           command: 'boundary.addItem',
           params: { graphId: frame.frame.graphId, side, ...fixed, node: source.nodeId },

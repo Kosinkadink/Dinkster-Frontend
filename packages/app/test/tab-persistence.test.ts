@@ -63,6 +63,39 @@ afterEach(() => {
 const flush = (): void => void vi.advanceTimersByTime(500)
 
 describe('open-tab persistence', () => {
+  it('restores unsaved Boards and workflows without a reload warning and keeps closed Boards closed', async () => {
+    vi.stubGlobal('window', new EventTarget())
+    const first = createEditableApp()
+    first.settings.set('features.board.enabled', true)
+    const board = first.boards.open(core.emptyBoard(), 'Keep notes', first.backends.get()[0]!.baseUrl)
+    first.pages.open(`board:${board.id}`)
+    expect(board.session.dispatch({ command: 'board.item.add', params: { items: [
+      { id: 'note', kind: 'note', text: 'Keep this note', rect: { x: 17, y: 29, width: 180, height: 90 } },
+    ] } }).ok).toBe(true)
+    const workflow = first.tabs.get()[0]!
+    expect((await first.dispatchTo(workflow, { command: 'node.setTitle', params: {
+      graphId: workflow.store.doc.root, nodeId: 'n0', title: 'Latest workflow edit',
+    } })).ok).toBe(true)
+    const expectedBoard = structuredClone(board.session.doc)
+    const expectedWorkflow = structuredClone(workflow.store.doc)
+    const order = first.pages.tabs().map((tab) => tab.id)
+    const leaving = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(leaving)
+    expect(leaving.defaultPrevented).toBe(false)
+    // No debounce advance: pagehide must capture the final edit too.
+    window.dispatchEvent(new Event('pagehide'))
+    const restored = createEditableApp()
+    expect(restored.boards.entries.get().map((entry) => entry.session.doc)).toEqual([expectedBoard])
+    expect(restored.boards.isDirty(board.id)).toBe(true)
+    expect(restored.pages.tabs().map((tab) => tab.id)).toEqual(order)
+    expect(restored.activeTabId.get()).toBe(`page:board:${board.id}`)
+    expect(restored.tabs.get().find((tab) => tab.id === workflow.id)?.store.doc).toEqual(expectedWorkflow)
+    restored.pages.close(`page:board:${board.id}`)
+    restored.dispose()
+    const closed = createEditableApp()
+    expect(closed.boards.entries.get()).toEqual([])
+    expect(closed.tabs.get().find((tab) => tab.id === workflow.id)?.store.doc).toEqual(expectedWorkflow)
+  })
 
 
 
