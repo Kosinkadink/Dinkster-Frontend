@@ -607,7 +607,14 @@ export class DocumentStore implements DocumentStoreContract {
 
     const invariantDiags = checkDocument(doc)
     if (hasErrors(invariantDiags)) {
-      return { ok: false, diagnostics: [...commandDiags, ...invariantDiags] }
+      const removal = ownedInvocation.command === 'boundary.unbind' && isJsonObject(ownedInvocation.params) &&
+        ownedInvocation.params['removeItem'] === true ? ownedInvocation.params : undefined
+      return { ok: false, diagnostics: [...commandDiags, ...invariantDiags.map((diagnostic) => removal === undefined ? diagnostic : ({
+        ...diagnostic,
+        data: { ...diagnostic.data, command: ownedInvocation.command,
+          graphId: removal['graphId'], side: removal['side'], itemId: removal['itemId'],
+        },
+      }))] }
     }
 
     return { ok: true, doc, forward, inverse, diagnostics: [...commandDiags, ...invariantDiags], invocation: ownedInvocation }

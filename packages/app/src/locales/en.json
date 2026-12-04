@@ -2026,6 +2026,7 @@
   "problemBox.subgraphRowAmbiguous": "This row matches more than one row inside the subgraph.",
   "problemBox.subgraphMissing": "The subgraph this node uses is missing.",
   "problemBox.wireThroughSubgraph": "A wire through this subgraph cannot be followed.",
+  "problemBox.pinRemovalOwnWiring": "Could not remove the pin \"{pin}\" from \"{subgraph}\": {uses, plural, one {one use of it has its own wiring for this pin. Disconnect that wire outside} other {# uses of it have their own wiring for this pin. Disconnect those wires outside}}, then remove the pin again.",
   "problemBox.wireEndUnavailable": "A wire here ends on a row that is not available.",
   "problemBox.inputManyWires": "This input has more than one wire.",
   "problemBox.nodeNotInstalled": "This node is not installed.",

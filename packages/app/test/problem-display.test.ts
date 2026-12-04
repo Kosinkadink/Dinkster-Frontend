@@ -85,13 +85,13 @@ const diagnostic = (refs?: Parameters<typeof diag>[4]) =>
   diag('error', 'command', 'link.connect', "link.connect: unknown port 'model'", refs)
 
 describe('problemDisplay', () => {
-  it('locates a refused pin removal on its changed subgraph use and allows repair', () => {
+  it.each([1, 2])('locates a refused pin removal with %i changed uses and allows repair', (uses) => {
     const base = subgraphDocument()
     const binding = { kind: 'port' as const, node: asNodeId('nested'), port: asPortId('model') }
     const doc: WorkflowDocument = { ...base, graphs: { ...base.graphs,
       g0: { ...base.graphs.g0!, nodes: {
         source: { id: asNodeId('source'), type: 'Sampler', values: {} },
-        instance: base.graphs.g0!.nodes.instance!,
+        instance: { ...base.graphs.g0!.nodes.instance!, title: 'Image tools' },
       }, links: {
         wire: { id: asLinkId('wire'), from: { node: asNodeId('source'), port: asPortId('image') },
           to: { node: asNodeId('instance'), port: asPortId('incoming') } },
@@ -104,14 +104,32 @@ describe('problemDisplay', () => {
           route: [{ graph: asGraphDefId('inner'), boundaryId: 'incoming' as never, binding }],
         }] },
     } }
-    const store = new DocumentStore(doc, coreCommandRegistry())
+    const repeated = uses === 1 ? doc : { ...doc, graphs: { ...doc.graphs, g0: { ...doc.graphs.g0!,
+      nodes: { ...doc.graphs.g0!.nodes, second: { ...doc.graphs.g0!.nodes.instance!, id: asNodeId('second') } },
+      links: { ...doc.graphs.g0!.links, secondWire: { ...doc.graphs.g0!.links.wire!, id: asLinkId('secondWire'),
+        to: { node: asNodeId('second'), port: asPortId('incoming') } } },
+    } }, occurrenceTopologies: { ...doc.occurrenceTopologies,
+      second: { ...doc.occurrenceTopologies!.instance!, owner: { instancePath: [], node: asNodeId('second') },
+        suppressedDeliveries: [{ kind: 'projectedLeg' as const,
+          delivery: { kind: 'link' as const, graph: asGraphDefId('g0'), linkId: asLinkId('secondWire') },
+          route: [{ graph: asGraphDefId('inner'), boundaryId: 'incoming' as never, binding }],
+        }] },
+    } }
+    const store = new DocumentStore(repeated, coreCommandRegistry())
     const remove = { command: 'boundary.unbind', params: { graphId: 'inner', side: 'inputs', itemId: 'incoming', removeItem: true } }
     const refused = store.dispatch(remove)
     expect(refused.ok).toBe(false)
     expect(groupNodeProblems(refused.diagnostics, store.doc, 'g0', []).map((group) => group.nodeId)).toEqual(['instance'])
     expect(Object.keys(deriveNodeProblems({ diagnostics: refused.diagnostics, document: store.doc,
-      graphId: 'g0', instancePath: [] }))).toEqual(['instance'])
+      graphId: 'g0', instancePath: [] }))).toEqual(uses === 1 ? ['instance'] : ['instance', 'second'])
+    expect(problemDisplay(refused.diagnostics[0]!, store.doc, registry)).toBe(
+      `Could not remove the pin "Model input" from "Image tools": ${uses === 1
+        ? 'one use of it has its own wiring for this pin. Disconnect that wire outside'
+        : '2 uses of it have their own wiring for this pin. Disconnect those wires outside'}, then remove the pin again.`,
+    )
+    expect(refused.diagnostics[0]!.message).toContain('projected-leg suppression')
     expect(store.dispatch({ command: 'link.disconnect', params: { graphId: 'g0', linkId: 'wire' } }).ok).toBe(true)
+    if (uses === 2) expect(store.dispatch({ command: 'link.disconnect', params: { graphId: 'g0', linkId: 'secondWire' } }).ok).toBe(true)
     expect(store.dispatch(remove).ok).toBe(true)
     expect(boundaryOf([], [])).toEqual(store.doc.graphs.inner!.boundary)
   })

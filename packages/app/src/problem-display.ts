@@ -10,6 +10,7 @@ import {
   messageName,
   messagePlainText,
   nameList,
+  generatedBoundaryLabel,
   subgraphDefIdOf,
   t,
   tNames,
@@ -644,6 +645,29 @@ export function compilerProblemMessage(
   document: WorkflowDocument | undefined,
   registry: ProblemSchemaRegistry | undefined,
 ): MessageParts | undefined {
+  if (diagnostic.origin === 'invariant' && diagnostic.data?.['command'] === 'boundary.unbind' &&
+    diagnostic.code === 'doc.occurrenceTopology.routeInvalid' && diagnostic.anchor?.occurrence !== undefined) {
+    const graphId = diagnostic.data['graphId']
+    const side = diagnostic.data['side']
+    const itemId = diagnostic.data['itemId']
+    const graph = typeof graphId === 'string' ? document?.graphs[graphId] : undefined
+    const item = graph === undefined || (side !== 'inputs' && side !== 'outputs') ? undefined
+      : boundaryItems(graph.boundary, side).find((entry) => entry.id === itemId)
+    const target = document === undefined ? undefined : diagnosticNodeTargets(diagnostic, document)[0]
+    const node = target?.graphId === undefined ? undefined : document?.graphs[target.graphId]?.nodes[target.nodeId]
+    if (item !== undefined && graph !== undefined) {
+      const schema = document === undefined || registry === undefined ? undefined : documentResolver(document, registry.resolve)(`#${graph.id}`)
+      const row = schema === undefined ? undefined : (side === 'inputs' ? inputsOf(schema) : outputsOf(schema)).find((row) => row.id === item.id)
+      const uses = Object.values(document?.occurrenceTopologies ?? {}).filter((topology) =>
+        topology.suppressedDeliveries?.some((suppression) => suppression.kind === 'projectedLeg' &&
+          suppression.route.some((leg) => leg.graph === graph.id && leg.boundaryId === item.id))).length
+      return tNames('problemBox.pinRemovalOwnWiring', {
+        pin: messageName(side === 'inputs' ? 'input' : 'output', item.displayName ?? row?.displayName ?? generatedBoundaryLabel(item)),
+        subgraph: messageName('subgraph', node?.title || graph.name),
+        uses,
+      })
+    }
+  }
   if (diagnostic.code === 'compile.schema.unknown' || diagnostic.code === 'validation.unknown-node-type') {
     const target = document === undefined ? undefined : diagnosticNodeTargets(diagnostic, document)[0]
     const nodeType = diagnostic.data?.['nodeType'] ?? (target?.graphId === undefined ? undefined
@@ -849,8 +873,12 @@ export function groupNodeProblems(diagnostics: readonly Diagnostic[], document: 
       !innerRefusals(group, line.row, line.diagnostic.code)) })).filter((group) => group.lines.length > 0)
     const findings = new Map<string, { group: NodeProblemGroup; line: NodeProblemLine }[]>()
     for (const group of result) for (const line of group.lines) {
-      const key = JSON.stringify([group.graphId, group.nodeId ?? group.key, line.row, line.kind,
-        line.diagnostic.code, line.diagnostic.data?.['nodeMessage'] ?? line.diagnostic.message])
+      const data = line.diagnostic.data
+      const key = JSON.stringify(line.diagnostic.origin === 'invariant' &&
+        line.diagnostic.code === 'doc.occurrenceTopology.routeInvalid' && data?.['command'] === 'boundary.unbind'
+        ? [line.diagnostic.code, data['graphId'], data['side'], data['itemId']]
+        : [group.graphId, group.nodeId ?? group.key, line.row, line.kind,
+          line.diagnostic.code, data?.['nodeMessage'] ?? line.diagnostic.message])
       const entries = findings.get(key) ?? []
       entries.push({ group, line })
       findings.set(key, entries)
