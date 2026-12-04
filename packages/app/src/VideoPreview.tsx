@@ -1,6 +1,8 @@
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js'
 import type { NodePreview } from '@dinkster/canvas'
-import { ProductFieldError, ProductIconButton, ProductNotice } from '@dinkster/ui'
+import { CanvasItemStrip, ProductFieldError, ProductIconButton, ProductNotice } from '@dinkster/ui'
+import ChevronLeft from 'lucide-solid/icons/chevron-left'
+import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Pause from 'lucide-solid/icons/pause'
 import Play from 'lucide-solid/icons/play'
 import Repeat from 'lucide-solid/icons/repeat'
@@ -30,6 +32,8 @@ export function VideoPreview(props: {
   readonly ariaLabel?: string | undefined
   readonly appView?: boolean
   readonly overview?: boolean
+  /** A list of videos is chosen from a strip of their first frames, as the Preview node shows a list. */
+  readonly strip?: boolean | undefined
 }) {
   const message = useAppMessage()
   let video: HTMLVideoElement | undefined
@@ -44,6 +48,26 @@ export function VideoPreview(props: {
   const [localPreferences, setLocalPreferences] = createSignal(DEFAULT_VIDEO_PREFERENCES)
   const preferences = () => props.preferences ?? localPreferences()
   const [inspection, setInspection] = createSignal<VideoInspection>()
+  // The first frame of each video in a list, loaded once per list; stepping keeps them.
+  const [posters, setPosters] = createSignal<readonly { readonly src?: string }[]>()
+  createEffect(on(() => props.strip === true ? props.media : undefined, (media) => {
+    const listed = media === undefined ? undefined : videoInspectionOf(media)
+    const poster = listed?.poster
+    if (listed === undefined || poster === undefined || listed.count < 2) { setPosters(undefined); return }
+    const controller = new AbortController()
+    const urls: string[] = []
+    setPosters(Array.from({ length: listed.count }, () => ({})))
+    void (async () => {
+      for (let index = 0; index < listed.count && !controller.signal.aborted; index++) {
+        const result = await poster.call(listed, index, controller.signal).catch(() => undefined)
+        if (controller.signal.aborted || result === undefined || !result.available) continue
+        const url = URL.createObjectURL(new Blob([result.bytes], { type: result.mime }))
+        urls.push(url)
+        setPosters((items) => items?.map((item, at) => at === index ? { src: url } : item))
+      }
+    })()
+    onCleanup(() => { controller.abort(); for (const url of urls) URL.revokeObjectURL(url) })
+  }))
   const [src, setSrc] = createSignal<string>()
   const [mime, setMime] = createSignal<string>()
   const [position, setPosition] = createSignal(0)
@@ -407,15 +431,21 @@ export function VideoPreview(props: {
       </div>
       </Show>
       <Show when={(inspection()?.count ?? 0) > 1}>
-          <div class="video-preview-navigation" aria-label={message('videoPreview.outputs')}>
-            <button type="button" aria-label={message('videoPreview.previousVideo')} disabled={busy() || inspection()!.index === 0} onClick={() => void select(inspection()!.index - 1)}>{message('videoPreview.previous')}</button>
-            <span>{inspection()!.index + 1} / {inspection()!.count}</span>
-            <For each={Array.from({ length: Math.min(9, inspection()!.count) }, (_, offset) => Math.max(0, Math.min(inspection()!.index - 4, inspection()!.count - 9)) + offset)}>{(index) =>
-              <button class="video-preview-dot" type="button" aria-label={message('videoPreview.video', { index: index + 1 })} aria-pressed={inspection()!.index === index} disabled={busy()} onClick={() => void select(index)} />
-            }</For>
-            <button type="button" aria-label={message('videoPreview.nextVideo')} disabled={busy() || inspection()!.index === inspection()!.count - 1} onClick={() => void select(inspection()!.index + 1)}>{message('videoPreview.next')}</button>
+        <Show when={props.strip === true && posters()} fallback={
+          <div class="video-preview-navigation" role="group" aria-label={message('videoPreview.outputs')}>
+            <ProductIconButton fill="outline" icon={ChevronLeft} label={message('videoPreview.previousVideo')}
+              disabled={busy() || inspection()!.index === 0} onClick={() => void select(inspection()!.index - 1)} />
+            <span class="video-preview-position">{inspection()!.index + 1} / {inspection()!.count}</span>
+            <ProductIconButton fill="outline" icon={ChevronRight} label={message('videoPreview.nextVideo')}
+              disabled={busy() || inspection()!.index === inspection()!.count - 1} onClick={() => void select(inspection()!.index + 1)} />
           </div>
-        </Show>
+        }>{(items) =>
+          <div class="video-preview-strip">
+            <CanvasItemStrip label={message('videoPreview.outputs')} items={items()} index={inspection()!.index}
+              itemLabel={(index) => message('videoPreview.video', { index: index + 1 })} onPick={(index) => void select(index)} />
+          </div>
+        }</Show>
+      </Show>
       <Show when={error() !== undefined && (!unavailable() || typeof error() === 'number')}>
         <ProductFieldError>{error() === 'frame' ? message('videoPreview.cannotShowFrame') : message('videoPreview.cannotLoadVideo', { index: error()! })}</ProductFieldError>
       </Show>

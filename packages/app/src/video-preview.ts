@@ -21,6 +21,8 @@ export interface VideoInspection {
   readonly thumbnailCount?: number
   request(kind: 'frame' | 'thumbs', options: RenditionOptions): Promise<RenditionResult>
   select(index: number, signal?: AbortSignal): Promise<PeekMedia & { readonly inspection: VideoInspection }>
+  /** The first frame of video `index` as a still picture, for a strip of the videos in a list. */
+  poster?(index: number, signal?: AbortSignal): Promise<RenditionResult>
 }
 
 export type VideoNodePreview = NodePreview & { readonly videoInspection?: VideoInspection }
@@ -88,10 +90,19 @@ export async function videoInspectionFor(
   const entries = await Promise.all(videoCandidates.map(async (candidate) => {
     const peek = await values.peek({ jobId, nodeId: candidate.node, outputId: candidate.output },
       signal === undefined ? undefined : { signal })
-    return { candidate, count: peek.available ? peek.descriptor.length ?? 1 : 1 }
+    return { candidate, count: peek.available ? peek.descriptor.length ?? 1 : 1, listed: peek.available && peek.descriptor.length !== undefined }
   }))
   signal?.throwIfAborted()
   const count = entries.reduce((sum, entry) => sum + entry.count, 0)
+  const placeOf = (selected: number) => {
+    if (!Number.isSafeInteger(selected) || selected < 0) return undefined
+    let offset = selected
+    for (const entry of entries) {
+      if (offset < entry.count) return { candidate: entry.candidate, offset, list: entry.listed }
+      offset -= entry.count
+    }
+    return undefined
+  }
   const make = (result: PeekMedia, index: number): VideoInspection => {
     const capability = (kind: 'frame' | 'thumbs') => result.video?.renditions.find(
       (rendition) => rendition.kind === kind && rendition.parameters?.includes(kind) === true,
@@ -115,6 +126,20 @@ export async function videoInspectionFor(
           ...options, descriptor: result.video.descriptor,
           ...(info.version === undefined ? {} : { rendererVersion: info.version }),
         })
+      },
+      poster: async (selected, signal) => {
+        const place = placeOf(selected)
+        if (place === undefined) throw new Error('Video selection is out of range')
+        const { candidate, offset, list } = place
+        const query = { jobId, nodeId: candidate.node, outputId: candidate.output, ...(list ? { element: [offset] } : {}) }
+        const options = signal === undefined ? {} : { signal }
+        const peek = await values.peek(query, options)
+        const info = peek.available ? peek.renditions.find((entry) => entry.kind === 'frame' && entry.parameters?.includes('frame') === true) : undefined
+        if (!peek.available || info === undefined) {
+          return { available: false, status: 406, reason: 'unadvertised-rendition', error: 'frame selector is not advertised' }
+        }
+        return values.rendition(query, 'frame', { ...options, frame: 0, descriptor: peek.descriptor,
+          ...(info.version === undefined ? {} : { rendererVersion: info.version }) })
       },
       select: async (selected, signal) => {
         if (!Number.isSafeInteger(selected) || selected < 0 || selected >= count) throw new Error('Video selection is out of range')

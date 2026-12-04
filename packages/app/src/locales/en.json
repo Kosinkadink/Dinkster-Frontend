@@ -3455,8 +3455,6 @@
   "videoPreview.previousVideo": "Previous video",
   "videoPreview.nextVideo": "Next video",
   "videoPreview.video": "Video {index}",
-  "videoPreview.previous": "Previous",
-  "videoPreview.next": "Next",
   "videoPreview.loading": "Loading video...",
   "typeProblem.group.value": "a group of {count, plural, one {# value} other {# values}}",
   "typeProblem.group.name": "group of {count, plural, one {# value} other {# values}}",

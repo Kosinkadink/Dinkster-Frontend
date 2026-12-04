@@ -206,7 +206,7 @@ import { drawnAnewInputs, RunStandingMemory, runStandingFor } from './run-proble
 import { createGlslMirrorRunner } from './mirror-glsl-runner.js'
 import { createMirrorImageEstimator } from './mirror-image-previews.js'
 import { assetRowThumbnails, createPreviewLoader, validateBrowserMediaRendition, type NodePreviewStripItem, type PreviewSource } from './node-previews.js'
-import { copyTextOf, regionMaskPicture } from './value-preview.js'
+import { anyKindPreviewOutput, copyTextOf, regionMaskPicture } from './value-preview.js'
 import { ProductSlider } from './ProductSlider.js'
 import { inRowValueKept, tabDocumentUnchanged, widgetEditorAnchorAlive, widgetEditorTarget } from './widget-editor-anchor.js'
 import { createAssetFieldImports } from './asset-field-imports.js'
@@ -1123,6 +1123,8 @@ export function NodeMediaOverlay(props: {
   readonly pointer?: { readonly x: number; readonly y: number } | undefined
   /** Opens the video or sound in the viewer, from Open in the heading. */
   readonly onOpen?: () => void
+  /** A list of videos shows a strip of them to choose from, as the Preview node shows a list. */
+  readonly strip?: boolean
 }) {
   const message = useAppMessage()
   const caption = () => props.heading === undefined ? 0 : defaultTokens.previewCaptionHeight
@@ -1193,7 +1195,7 @@ export function NodeMediaOverlay(props: {
             <AudioTransport media={props.media} interactive decodeWaveform={props.media.audio === undefined} onDuration={setLength} onActiveChange={(active) => props.onActiveChange?.(active)} />
           }>
             <VideoPreview media={props.media} preferences={props.videoPreferences} onPreferences={props.onVideoPreferences}
-              autoplay={props.autoplay} onFacts={setVideoFacts} onDownload={setVideoDownload}
+              autoplay={props.autoplay} onFacts={setVideoFacts} onDownload={setVideoDownload} strip={props.strip}
               onActiveChange={props.onActiveChange} />
           </Show>
         </div>
@@ -9874,6 +9876,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                   count: (currentItem().media.count ?? 0) > 1 ? `${(currentItem().media.index ?? 0) + 1}/${currentItem().media.count}` : undefined,
                 }}
                 pointer={previewPointer()}
+                strip={(() => {
+                  const tab = activeTab()
+                  const type = tab?.store.doc.graphs[currentGraphId(tab)]?.nodes[id]?.type
+                  return type !== undefined && anyKindPreviewOutput(registry()?.resolve(type)) !== undefined
+                })()}
                 onOpen={() => setMediaViewerId(id)}
                 onVideoPreferences={(video) => {
                   const tab = activeTab()

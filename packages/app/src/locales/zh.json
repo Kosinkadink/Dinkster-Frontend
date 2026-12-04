@@ -3450,8 +3450,6 @@
   "videoPreview.previousVideo": "上一个视频",
   "videoPreview.nextVideo": "下一个视频",
   "videoPreview.video": "视频 {index}",
-  "videoPreview.previous": "上一个",
-  "videoPreview.next": "下一个",
   "videoPreview.loading": "正在加载视频...",
   "typeProblem.group.value": "{count, plural, other {# 个值组成的一组}}",
   "typeProblem.group.name": "{count, plural, other {# 个值组成的组}}",
