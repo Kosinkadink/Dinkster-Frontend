@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createSignal, onCleanup, untrack, type JSX } from 'solid-js'
+import { For, Index, Show, createEffect, createSignal, onCleanup, untrack, type JSX } from 'solid-js'
 import { formatByteSize, type WidgetRegistry } from '@dinkster/core'
 import {
   boundaryFieldNode,
@@ -27,7 +27,9 @@ import {
   CanvasAnglePicture,
   CanvasCropOverlay,
   CanvasRegions,
-  type CanvasRegionBox,
+  CanvasRegionControls,
+  CanvasEditorControls,
+  type CanvasRegionFields,
   CanvasFrameRuler,
   CanvasShapeFrame,
   CanvasShapePath,
@@ -155,7 +157,7 @@ function GalleryNumbers(props: { label: string; value: readonly number[] }) {
 }
 
 /** What one unfolded editor's controls show in an example, by its view. */
-function EditorBody(props: { row: SpaceRow; example: InNodeEditorExample; declared: Readonly<Record<string, unknown>> }): JSX.Element {
+function EditorBody(props: { row: SpaceRow; example: InNodeEditorExample; declared: Readonly<Record<string, unknown>>; measured: (height: number) => void }): JSX.Element {
   const state = (): EditorExampleState => props.example.states?.[props.row.valueKey] ?? {}
   const stored = () => props.example.values?.[props.row.valueKey] as { name?: string } | undefined
   const picture = (content: JSX.Element, extra: { message?: JSX.Element; loading?: boolean; actions?: JSX.Element } = {}) => (
@@ -318,21 +320,32 @@ function EditorBody(props: { row: SpaceRow; example: InNodeEditorExample; declar
     }
     case 'core.regions': {
       const frame = { width: 640, height: 400 }
-      const [boxes, setBoxes] = createSignal<readonly CanvasRegionBox[]>(state()['empty'] === true ? [] : [
-        { x: 35, y: 28, width: 560, height: 330, label: 'background' },
-        { x: 230, y: 110, width: 210, height: 135, label: 'shop sign' },
+      const [boxes, setBoxes] = createSignal<readonly CanvasRegionFields[]>(state()['empty'] === true ? [] : [
+        { x: 35, y: 28, width: 560, height: 330, label: 'background', text: '', colors: [] },
+        { x: 230, y: 110, width: 210, height: 135, label: 'shop sign', text: 'OPEN', colors: [] },
       ])
       const [picked, setPicked] = createSignal<number | undefined>(state()['empty'] === true ? undefined : 1)
-      return picture(<CanvasShapeFrame size={frame}><CanvasRegions frame={frame} boxes={boxes()} color={defaultTokens.typeColors['REGION'] ?? ''}
+      const [added, setAdded] = createSignal(false)
+      const [textOpen, setTextOpen] = createSignal(state()['open'] === true)
+      const [positionOpen, setPositionOpen] = createSignal(state()['open'] === true)
+      const select = (index: number | undefined) => { setAdded(false); setPicked(index) }
+      return <>{picture(<CanvasShapeFrame size={frame}><CanvasRegions frame={frame} boxes={boxes()} color={defaultTokens.typeColors['REGION'] ?? ''}
         selected={picked()} label="Boxes picture" empty="Drag to draw a box." bringToFront="Bring to front" sendToBack="Send to back"
-        removeLabel="Remove box" resetLabel="Reset to wired regions" onSelect={setPicked}
-        onAdd={(box) => { setPicked(boxes().length); setBoxes([...boxes(), box]) }}
+        removeLabel="Remove box" resetLabel="Reset to wired regions" onSelect={select}
+        onAdd={(box) => { setPicked(undefined); setBoxes([...boxes(), { ...box, text: '', colors: [] }]); setAdded(true); setPicked(boxes().length - 1) }}
         onChange={(index, box) => setBoxes(boxes().map((item, at) => at === index ? { ...item, ...box } : item))}
         onRemove={(index) => { setPicked(undefined); setBoxes(boxes().filter((_, at) => at !== index)) }}
         onOrder={(index, front) => {
           const box = boxes()[index]!, rest = boxes().filter((_, at) => at !== index)
           setBoxes(front ? [...rest, box] : [box, ...rest]); setPicked(front ? rest.length : 0)
-        }} /></CanvasShapeFrame>)
+        }} /></CanvasShapeFrame>)}
+        <CanvasEditorControls measured={props.measured}><Show when={picked() === undefined ? undefined : picked()! + 1} keyed>{(ordinal) => <CanvasRegionControls box={boxes()[ordinal - 1]!} frame={frame}
+          defaultColor={defaultTokens.typeColors['REGION'] ?? ''} focusLabel={added()}
+          labels={{ label: 'Label', textAndColors: 'Text and colors', text: 'Text', colors: 'Colors', addColor: 'Add color', removeColor: 'Remove color',
+            position: 'Position', x: 'x', y: 'y', width: 'Width', height: 'Height' }}
+          textOpen={textOpen()} positionOpen={positionOpen()} onFold={(section, open) => section === 'text' ? setTextOpen(open) : setPositionOpen(open)}
+          onChange={(change) => setBoxes(boxes().map((item, at) => at === picked() ? { ...item, ...change } : item))} />}</Show></CanvasEditorControls>
+      </>
     }
     case 'core.shape': {
       const look = str(state(), 'shape') ?? 'polygon'
@@ -478,9 +491,11 @@ function boxOf(scene: Scene, example: InNodeEditorExample): Pick<SceneNode, 'x' 
 export function InNodeEditorExampleCard(props: { example: InNodeEditorExample; theme: 'dark' | 'light'; registry: WidgetRegistry }) {
   let canvas!: HTMLCanvasElement
   const [scene, setScene] = createSignal<Scene>()
+  const [controlHeights, setControlHeights] = createSignal<Readonly<Record<string, number>>>({})
   createEffect(() => {
     const theme = props.theme
     const example = props.example
+    const heights = controlHeights()
     let disposed = false
     let renderer: CanvasRenderer | undefined
     void document.fonts.load(`${defaultTokens.fontSize}px ${defaultTokens.fontFamily}`).then(() => {
@@ -511,7 +526,8 @@ export function InNodeEditorExampleCard(props: { example: InNodeEditorExample; t
         const shapeRows = shape === undefined ? undefined
           : (shape['shape'] === 'polygon' && shape['wired'] !== true) || shape['shape'] === 'points' ? 2 : num(shape, 'frames') !== undefined ? 1 : 0
         return { viewId: view.id, rows: view.measure(spec).rows,
-          ...(noBackend ? { editorControls: noBackendHeight(space) } : shapeRows !== undefined ? { editorControls: shapeRows * tokens.rowHeight } : {}) }
+          ...(view.id === 'core.regions' ? { editorControls: heights['picture'] ?? 0 }
+            : noBackend ? { editorControls: noBackendHeight(space) } : shapeRows !== undefined ? { editorControls: shapeRows * tokens.rowHeight } : {}) }
       }
       const built = createInNodeEditorScene(tokens, measure, widgetMeasure, example, { x: MARGIN, y: MARGIN })
       const node = boxOf(built, example)!
@@ -556,18 +572,24 @@ export function InNodeEditorExampleCard(props: { example: InNodeEditorExample; t
       <div class="dinkster-canvas-example-stage">
         <canvas ref={canvas} role="img" aria-label={`${props.example.caption} in ${props.theme} theme`}
           data-testid={`in-node-editor-${props.example.id}`} />
-        <For each={spaces()}>
-          {({ row, node, declared }) => (
+        <Index each={spaces()}>
+          {(space) => (
             <CanvasEditorSpace ref={(element) => {
-              element.style.left = `${node.x + row.inset}px`
-              element.style.top = `${node.y + row.y}px`
-              element.style.width = `${row.width ?? node.layout.width - row.inset * 2}px`
-              element.style.height = `${row.height - defaultTokens.rowGeometry.fieldInsetY}px`
+              createEffect(() => {
+                const { row, node } = space()
+                element.style.left = `${node.x + row.inset}px`
+                element.style.top = `${node.y + row.y}px`
+                element.style.width = `${row.width ?? node.layout.width - row.inset * 2}px`
+                element.style.height = `${row.height - defaultTokens.rowGeometry.fieldInsetY}px`
+              })
             }}>
-              <EditorBody row={row} example={props.example} declared={declared} />
+              <EditorBody row={space().row} example={props.example} declared={space().declared} measured={(height) => {
+                const key = space().row.valueKey
+                if (controlHeights()[key] !== height) setControlHeights({ ...controlHeights(), [key]: height })
+              }} />
             </CanvasEditorSpace>
           )}
-        </For>
+        </Index>
       </div>
       <figcaption class="dinkster-metadata">{`Card ${props.example.card}: ${props.example.caption}`}</figcaption>
     </figure><ProductScrollbar /></>

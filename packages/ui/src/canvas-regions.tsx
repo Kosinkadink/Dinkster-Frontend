@@ -1,9 +1,97 @@
-import { For, Show, createSignal, onCleanup, onMount } from 'solid-js'
+import { For, Index, Show, createEffect, createSignal, onCleanup, onMount } from 'solid-js'
+import Plus from 'lucide-solid/icons/plus'
+import X from 'lucide-solid/icons/x'
+import { CanvasClosedRow, CanvasRowField } from './canvas-field.js'
+import { CanvasEditorLine, CanvasEditorNumber, CanvasEditorSection } from './canvas-editor.js'
+import { ProductColorInput } from './color-input.js'
+import { ProductIconButton } from './controls.js'
 import { CanvasCropOverlay, type CanvasCropBox } from './canvas-media.js'
 import { ProductContextMenu, type ProductMenuItem } from './menu.js'
 
 /** One region's pixel box. The caller retains its mask, score and other properties. */
 export interface CanvasRegionBox extends CanvasCropBox { readonly label?: string | undefined }
+
+/** The picked area's fields; metadata not named here belongs to the caller. */
+export interface CanvasRegionFields extends CanvasRegionBox {
+  readonly text: string
+  readonly colors: readonly string[]
+}
+
+function RegionText(props: { label: string; value: string; focus?: boolean; onChange: (value: string) => void }) {
+  const [editing, setEditing] = createSignal(props.focus === true)
+  const [draft, setDraft] = createSignal(props.value)
+  let slot!: HTMLDivElement
+  const finish = () => {
+    if (!editing()) return
+    setEditing(false)
+    if (draft() !== props.value) props.onChange(draft())
+  }
+  const begin = () => { setDraft(props.value); setEditing(true) }
+  return <div ref={slot} class="dinkster-canvas-editor-field-slot" onFocusOut={(event) => {
+    if (!slot.contains(event.relatedTarget as Node | null)) finish()
+  }}>
+    <CanvasClosedRow label={props.label} value={props.value} onOpen={begin} />
+    <Show when={editing()}><CanvasRowField look="flat-title" rowWidth={slot.offsetWidth + 2} place="right"
+      label={props.label} value={draft()} inputLabel={props.label} onInput={setDraft}
+      inputRef={(input) => queueMicrotask(() => { input.focus(); input.select() })}
+      onKeyDown={(event) => {
+        if (event.isComposing) return
+        if (event.key === 'Enter') { event.preventDefault(); finish() }
+        if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setEditing(false) }
+      }} /></Show>
+  </div>
+}
+
+/** Shared picked-box controls. Fold state is owned by the node's persisted view. */
+export function CanvasRegionControls(props: {
+  box: CanvasRegionFields
+  frame: { readonly width: number; readonly height: number }
+  defaultColor: string
+  focusLabel?: boolean
+  textOpen: boolean
+  positionOpen: boolean
+  labels: { readonly label: string; readonly textAndColors: string; readonly text: string; readonly colors: string;
+    readonly addColor: string; readonly removeColor: string; readonly position: string;
+    readonly x: string; readonly y: string; readonly width: string; readonly height: string }
+  onFold: (section: 'text' | 'position', open: boolean) => void
+  onChange: (change: Partial<CanvasRegionFields>) => void
+}) {
+  const [colors, setColors] = createSignal(props.box.colors)
+  createEffect(() => setColors(props.box.colors))
+  const storeColors = () => props.onChange({ colors: colors() })
+  const place = (part: keyof CanvasCropBox, value: number) => {
+    const box = { ...props.box, [part]: value }
+    // A numeric edit stops at the same edge as a pointer gesture.
+    box.width = Math.min(props.frame.width - box.x, box.width)
+    box.height = Math.min(props.frame.height - box.y, box.height)
+    props.onChange({ x: box.x, y: box.y, width: box.width, height: box.height })
+  }
+  return <>
+    <CanvasEditorLine><RegionText label={props.labels.label} value={props.box.label ?? ''}
+      focus={props.focusLabel === true} onChange={(label) => props.onChange({ label })} /></CanvasEditorLine>
+    <CanvasEditorSection label={props.labels.textAndColors} open={props.textOpen} onToggle={(open) => props.onFold('text', open)}>
+      <CanvasEditorLine><RegionText label={props.labels.text} value={props.box.text} onChange={(text) => props.onChange({ text })} /></CanvasEditorLine>
+      <CanvasEditorLine><span class="dinkster-region-colors-label">{props.labels.colors}</span>
+        <Show when={colors().length < 5}><ProductIconButton icon={Plus} label={props.labels.addColor} intent="add"
+          onClick={() => { setColors([...colors(), props.box.colors.at(-1) ?? props.defaultColor]); storeColors() }} /></Show>
+      </CanvasEditorLine>
+      <Index each={colors()}>{(color, index) => <div class="dinkster-region-color"><CanvasEditorLine>
+        <ProductColorInput value={color()} aria-label={`${props.labels.colors} ${index + 1}`}
+          onChange={(next) => setColors(colors().map((item, at) => at === index ? next : item))} onCommit={storeColors} />
+        <ProductIconButton icon={X} label={`${props.labels.removeColor} ${index + 1}`} intent="remove"
+          onClick={() => { setColors(colors().filter((_, at) => at !== index)); storeColors() }} />
+      </CanvasEditorLine></div>}</Index>
+    </CanvasEditorSection>
+    <CanvasEditorSection label={props.labels.position} open={props.positionOpen} onToggle={(open) => props.onFold('position', open)}>
+      <For each={['x', 'y', 'width', 'height'] as const}>{(part) => <CanvasEditorLine>
+        <CanvasEditorNumber label={props.labels[part]} value={props.box[part]} min={part === 'x' || part === 'y' ? 0 : 1}
+          max={part === 'x' ? props.frame.width - props.box.width : part === 'y' ? props.frame.height - props.box.height
+            : part === 'width' ? props.frame.width - props.box.x : props.frame.height - props.box.y}
+          onChange={(value) => place(part, value)} />
+      </CanvasEditorLine>}</For>
+    </CanvasEditorSection>
+  </>
+}
 
 /** Ordered boxes on a picture; only the picked box moves, every other drag draws. */
 export function CanvasRegions(props: {
@@ -100,10 +188,10 @@ export function CanvasRegions(props: {
   }
   const menu = (): ProductMenuItem[] => {
     const index = menuBox()
-    return index === undefined ? props.wired ? [{ label: props.resetLabel, disabled: props.disabled || !props.changed, onSelect: () => props.onReset?.() }] : []
-      : [{ label: props.bringToFront, disabled: props.disabled || index === props.boxes.length - 1, onSelect: () => props.onOrder(index, true) },
-        { label: props.sendToBack, disabled: props.disabled || index === 0, onSelect: () => props.onOrder(index, false) },
-        { label: props.removeLabel, intent: 'remove', disabled: props.disabled === true, onSelect: () => props.onRemove(index) }]
+    return index === undefined ? props.wired ? [{ label: props.resetLabel, disabled: props.disabled || !props.changed, showWhenDisabled: true, onSelect: () => props.onReset?.() }] : []
+      : [{ label: props.bringToFront, disabled: props.disabled || index === props.boxes.length - 1, showWhenDisabled: true, onSelect: () => props.onOrder(index, true) },
+        { label: props.sendToBack, disabled: props.disabled || index === 0, showWhenDisabled: true, onSelect: () => props.onOrder(index, false) },
+        { label: props.removeLabel, intent: 'remove', disabled: props.disabled === true, showWhenDisabled: true, onSelect: () => props.onRemove(index) }]
   }
   return <ProductContextMenu label={props.label} items={menu()}>
     <div ref={root} class="dinkster-regions" onContextMenu={(event) => {
@@ -139,7 +227,7 @@ export function CanvasRegions(props: {
           width={box().width * sx()} height={box().height * sy()} />}</Show>
         <Show when={!props.boxes.length && !drawn()}><text class="dinkster-regions-empty" x={layout().width / 2} y={layout().height / 2}>{props.empty}</text></Show>
       </svg>
-      <Show when={normalized()}>{(box) => <CanvasCropOverlay box={draft() ?? box()} label={props.label} shade={false} square={props.frame}
+      <Show when={normalized()}>{(box) => <CanvasCropOverlay box={draft() ?? box()} label={props.label} shade={false} square={props.frame} bounded
         disabled={props.disabled === true} onMove={setDraft} onEnd={(cancelled) => {
           const moved = draft(), index = props.selected
           setDraft(undefined)

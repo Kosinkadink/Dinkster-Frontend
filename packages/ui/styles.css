@@ -1917,6 +1917,9 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-regions-empty { fill: var(--dinkster-text-muted); text-anchor: middle; font-family: var(--dinkster-font-family); font-size: var(--dinkster-type-body-size); pointer-events: none; }
 .dinkster-regions .dinkster-crop-overlay { pointer-events: none; }
 .dinkster-regions .dinkster-crop-box, .dinkster-regions .dinkster-crop-handle { pointer-events: auto; }
+.dinkster-region-colors-label { flex: 1; padding-left: var(--dinkster-space-8); color: var(--dinkster-text-secondary); }
+.dinkster-region-color .dinkster-color-input { flex: 1; min-height: 0; height: var(--dinkster-input-canvas-height); font: inherit; }
+.dinkster-region-color .dinkster-canvas-color-square { width: var(--dinkster-space-16); height: var(--dinkster-space-16); }
 .dinkster-shape-frame { background: var(--dinkster-surface-inset); box-shadow: inset 0 0 0 var(--dinkster-border-width) var(--dinkster-border-subtle); }
 .dinkster-shape-tint { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0.4; pointer-events: none; }
 .dinkster-shape-points { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; touch-action: none; user-select: none; outline: none; cursor: crosshair; }

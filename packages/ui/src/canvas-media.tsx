@@ -27,6 +27,8 @@ export function CanvasCropOverlay(props: {
   shade?: boolean
   /** The picture's size in pixels: with it, Shift keeps the box square. */
   square?: { readonly width: number; readonly height: number } | undefined
+  /** Resizing a square stops at the frame without changing its aspect ratio. */
+  bounded?: boolean
   onMove: (box: CanvasCropBox) => void
   onEnd: (cancelled: boolean) => void
 }) {
@@ -51,8 +53,13 @@ export function CanvasCropOverlay(props: {
     const square = props.square
     if (square && event.shiftKey) {
       // Shift keeps the box as wide as it is tall in the picture's pixels; the side held still stays put.
-      const across = drag.edge.length === 2 ? Math.max((right - left) * square.width, (bottom - top) * square.height)
+      let across = drag.edge.length === 2 ? Math.max((right - left) * square.width, (bottom - top) * square.height)
         : drag.edge === 'e' || drag.edge === 'w' ? (right - left) * square.width : (bottom - top) * square.height
+      if (props.bounded) {
+        const availableWidth = drag.edge.includes('w') ? right : drag.edge.includes('e') ? 1 - left : 2 * Math.min((left + right) / 2, 1 - (left + right) / 2)
+        const availableHeight = drag.edge.includes('n') ? bottom : drag.edge.includes('s') ? 1 - top : 2 * Math.min((top + bottom) / 2, 1 - (top + bottom) / 2)
+        across = Math.min(across, availableWidth * square.width, availableHeight * square.height)
+      }
       const wide = across / square.width, tall = across / square.height
       if (drag.edge.includes('w')) left = right - wide
       else if (drag.edge.includes('e')) right = left + wide
