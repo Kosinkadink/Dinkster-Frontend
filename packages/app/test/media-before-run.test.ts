@@ -2,10 +2,27 @@ import { describe, expect, it, vi } from 'vitest'
 import { asNodeId, asPortId, asPromptId, type GraphDef, type NodeSchema } from '@dinkster/core'
 import { buildDinksterRegistry } from '@dinkster/client'
 import { applyMediaEdits, mediaBeforeRun, pickFrames, registerMediaPassThrough } from '../src/media-before-run.js'
-import { pictureDescriptorFacts } from '../src/video-frames.js'
+import { pictureDescriptorFacts, videoFramesEdit } from '../src/video-frames.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 
 describe('media before a run', () => {
+  it('shows model fitting after selection, including custom odd multiples and too few frames', () => {
+    const values: Record<string, number | string> = { start_frame: 2, frame_count: 12,
+      'pick.nth': 2, fps: 0, width: 0, height: 0, fit_to: 'custom',
+      size_multiple: 7, frame_step: 5, frame_extra: 3 }
+    const edit = videoFramesEdit({ field: (part) => values[part], choice: () => 'every-nth' })!
+    const fitted = applyMediaEdits({ width: 28, height: 20, frameCount: 50, fps: 10 }, [edit])
+    expect(fitted).toMatchObject({ width: 28, height: 21, frames: [2, 4, 6, 8, 10, 12, 14, 16] })
+    const model = videoFramesEdit({ field: (part) => ({ ...values, start_frame: 0, frame_count: 0,
+      'pick.nth': 1, fit_to: 'Wan' })[part], choice: () => 'every-nth',
+      params: { fit_rules: { Wan: [8, 4, 1] } } })!
+    const wan = applyMediaEdits({ width: 1920, height: 1080, frameCount: 50, fps: 10 }, [model])
+    expect(wan).toMatchObject({ width: 1920, height: 1080 })
+    expect(typeof wan === 'string' ? undefined : wan.frames).toEqual(Array.from({ length: 49 }, (_, index) => index))
+    expect(applyMediaEdits({ width: 28, height: 20, frameCount: 2, fps: 10 }, [{ ...edit, start: 0, count: 0 }]))
+      .toBe('The video has too few frames for this rule.')
+  })
+
   it('uses completed selection sizes outside the full-run closure and rejects edited region bodies', async () => {
     vi.stubGlobal('location', { protocol: 'http:', host: 'test' })
     const app = createWorkflowApp(null)
