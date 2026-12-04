@@ -84,7 +84,7 @@ export async function openEditorPicture(app: AppState, tab: Tab, at: EditorInput
   const video = peek.descriptor.typeId === 'VIDEO'
   const info = peek.renditions.find((entry) => entry.kind === (video ? 'frame' : 'png') && entry.mime === 'image/png')
   if (!info) return undefined
-  return values.read(query, peek.descriptor, async () => {
+  const picture = await values.read(query, peek.descriptor, async () => {
     const result = await values.rendition(query, info.kind, { signal, descriptor: peek.descriptor,
       ...(video ? { frame: 0 } : info.parameters?.includes('batch') ? { batch: 0 } : {}),
       ...(info.version === undefined ? {} : { rendererVersion: info.version }) })
@@ -96,12 +96,14 @@ export async function openEditorPicture(app: AppState, tab: Tab, at: EditorInput
       if (!current()) return undefined
       const facts = video ? videoTiming(peek.descriptor.meta) : undefined
       const width = facts?.width ?? bitmap.width, height = facts?.height ?? bitmap.height
-      const src = URL.createObjectURL(blob)
-      signal.addEventListener('abort', () => URL.revokeObjectURL(src), { once: true })
-      return { src, video, still: true, media: { width, height,
+      return { blob, media: { width, height,
         box: { x: 0, y: 0, width: bitmap.width, height: bitmap.height }, frames: undefined, fps: undefined } }
     } finally {
       bitmap.close()
     }
   })
+  if (!current() || !picture) return undefined
+  const src = URL.createObjectURL(picture.blob)
+  signal.addEventListener('abort', () => URL.revokeObjectURL(src), { once: true })
+  return { src, video, still: true, media: picture.media }
 }
