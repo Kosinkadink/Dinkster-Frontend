@@ -113,7 +113,7 @@ async function openDocument(page: Page, lineage: string, includeOutput: boolean,
           ...(includeOutput ? { output: { id: 'output', type: 'dinkster.image.save_image', values: {} } } : {}),
         },
         links: includeOutput && includeLoad
-          ? { image: { id: 'image', from: { node: 'load', port: 'IMAGE' }, to: { node: 'output', port: 'images' } } }
+          ? { image: { id: 'image', from: { node: 'load', port: 'images' }, to: { node: 'output', port: 'images' } } }
           : {},
         nets: {}, reroutes: {}, nextOrdinal: 1 + Number(includeLoad) + Number(includeOutput),
       } },
@@ -186,7 +186,7 @@ async function connectOutputAndRun(page: Page): Promise<void> {
     const load = (Object.values(graph.nodes) as Array<{ id: string; type: string }>)
       .find((node) => node.type === 'dinkster.image.load_image')!
     graph.nodes.output = { id: 'output', type: 'dinkster.image.save_image', values: {} }
-    graph.links.image = { id: 'image', from: { node: load.id, port: 'IMAGE' }, to: { node: 'output', port: 'images' } }
+    graph.links.image = { id: 'image', from: { node: load.id, port: 'images' }, to: { node: 'output', port: 'images' } }
     graph.nextOrdinal += 1
     reopened.view.graphs[reopened.root].nodes.output = { position: { x: 500, y: 100 } }
     await window.__dinksterTest!.app.openDocument(reopened, 'Runnable image byte proof')

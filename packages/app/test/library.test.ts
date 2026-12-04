@@ -1102,7 +1102,7 @@ describe('Board card sources', () => {
 })
 
 describe('Board Library persistence', () => {
-  it('warns about empty documents only after they have been saved with content', async () => {
+  it('keeps close confirmation separate from recoverable unsaved documents on refresh', async () => {
     app.dispose()
     vi.stubGlobal('window', new EventTarget())
     app = createWorkflowApp(null)
@@ -1125,7 +1125,7 @@ describe('Board Library persistence', () => {
     } })
     expect(addNode().ok).toBe(true)
     expect(app.isTabDirty(workflow.id)).toBe(true)
-    expect(leavingWarns()).toBe(true)
+    expect(leavingWarns()).toBe(false)
     expect(removeNodes().ok).toBe(true)
     expect(app.isTabDirty(workflow.id)).toBe(false)
     expect(leavingWarns()).toBe(false)
@@ -1144,7 +1144,7 @@ describe('Board Library persistence', () => {
     expect(leavingWarns()).toBe(false)
     expect(addNote().ok).toBe(true)
     expect(app.boards.isDirty(board.id)).toBe(true)
-    expect(leavingWarns()).toBe(true)
+    expect(leavingWarns()).toBe(false)
     expect(removeNote().ok).toBe(true)
     expect(app.boards.isDirty(board.id)).toBe(false)
     expect(leavingWarns()).toBe(false)
@@ -1156,7 +1156,7 @@ describe('Board Library persistence', () => {
     expect(app.boards.isDirty(board.id)).toBe(false)
     expect(removeNote().ok).toBe(true)
     expect(app.boards.isDirty(board.id)).toBe(true)
-    expect(leavingWarns()).toBe(true)
+    expect(leavingWarns()).toBe(false)
     app.pages.close(`page:board:${board.id}`)
 
     const savedWorkflow = await app.createWorkflow()
@@ -1170,7 +1170,7 @@ describe('Board Library persistence', () => {
       graphId: savedWorkflow.store.doc.root, nodeIds: Object.keys(savedWorkflow.store.doc.graphs[savedWorkflow.store.doc.root]!.nodes),
     } }).ok).toBe(true)
     expect(app.isTabDirty(savedWorkflow.id)).toBe(true)
-    expect(leavingWarns()).toBe(true)
+    expect(leavingWarns()).toBe(false)
     expect(app.requestCloseTab(savedWorkflow.id, confirm)).toBe(false)
   })
 

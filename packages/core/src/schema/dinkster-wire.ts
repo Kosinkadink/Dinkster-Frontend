@@ -9,6 +9,7 @@
 import { diag, type Diagnostic } from '../diagnostics.js'
 import type { Json } from '../format/document.js'
 import { isReplacementRule, type ReplacementRule } from '../replace/model.js'
+import { isImportRule, type ImportRule } from '../replace/import-model.js'
 import { allRowsOf, canonicalTypeIdOf, inputsOf, isUpstreamSpec, KNOWN_VALUE_LIMITS, outputsOf, scopeRowsOf, UPSTREAM_SETTINGS } from './model.js'
 import { checkBody, formulaTablesOf, isLayoutId, isMemberKey, isOptionKey, isRowId, isVariantKey, MAX_GROUP_MEMBERS } from './body.js'
 import { isCanonicalUnsafeInteger } from './numeric-step.js'
@@ -2280,7 +2281,7 @@ export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema):
     const idempotent = wire.idempotent !== false
     const additionalInputs = wire.additionalInputs === undefined ? undefined : wireType(wire.additionalInputs, 'additionalInputs')
     const deprecation = decodeDeprecation(nodeType, wire.deprecation, diags)
-    const replacements = decodeReplacements(nodeType, wire.replacements, diags)
+    const { replacements, importRules } = decodeReplacements(nodeType, wire.replacements, diags)
     const searchVisibility = decodeSearchVisibility(nodeType, wire.searchVisibility, diags)
     const searchTerms = Array.isArray(wire.searchTerms) && wire.searchTerms.every((term) => typeof term === 'string') ? ([...wire.searchTerms] as string[]) : []
     const executionArms = Array.isArray(wire.executionArms)
@@ -2327,6 +2328,7 @@ export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema):
       ...(wire.hasDocs === true ? { hasDocs: true } : {}),
       ...(deprecation !== undefined ? { deprecation } : {}),
       ...(replacements !== undefined ? { replacements } : {}),
+      ...(importRules !== undefined ? { importRules } : {}),
       ...(searchVisibility !== undefined ? { searchVisibility } : {}),
       searchTerms,
       ext: {
@@ -2730,19 +2732,36 @@ function decodeSearchVisibility(nodeType: string, wire: unknown, diags: Diagnost
 }
 
 /** Malformed migration advice must not hide an otherwise valid current node. */
-function decodeReplacements(nodeType: string, wire: unknown, diags: Diagnostic[]): readonly ReplacementRule[] | undefined {
-  if (wire === undefined) return undefined
+function decodeReplacements(nodeType: string, wire: unknown, diags: Diagnostic[]): {
+  readonly replacements?: readonly ReplacementRule[]
+  readonly importRules?: readonly ImportRule[]
+} {
+  if (wire === undefined) return {}
   if (!Array.isArray(wire)) {
     diags.push(diag('warning', 'schema', 'schema.dinkster.badReplacements', `${nodeType}: replacements is not an array`))
-    return undefined
+    return {}
   }
   const rules: ReplacementRule[] = []
+  const importRules: ImportRule[] = []
   for (const [i, rule] of wire.entries()) {
+    if (isImportRule(rule)) {
+      const source = parseDinksterSchema(rule.from, { body: rule.sourceBody }).schema
+      const open = rule.kind === 'repeat' ? parseDinksterSchema(rule.open, { body: rule.openBody }).schema : undefined
+      if (source !== undefined && (rule.kind !== 'repeat' || open !== undefined) &&
+        (rule.kind !== 'join' || rule.joins.every((join) =>
+          inputsOf(source).some((input) => input.id === join.input) && outputsOf(source).some((output) => output.id === join.output)))) {
+        importRules.push(rule)
+        continue
+      }
+    }
     if (isReplacementRule(rule) && (rule.sourceBody === undefined ||
       parseDinksterSchema(rule.from, { body: rule.sourceBody }).schema !== undefined)) rules.push(rule)
     else diags.push(diag('warning', 'schema', 'schema.dinkster.badReplacements', `${nodeType}: replacements[${i}] is malformed`))
   }
-  return rules.length > 0 ? rules : undefined
+  return {
+    ...(rules.length > 0 ? { replacements: rules } : {}),
+    ...(importRules.length > 0 ? { importRules } : {}),
+  }
 }
 
 // ---------------------------------------------------------------------------

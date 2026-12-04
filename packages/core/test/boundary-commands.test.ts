@@ -9,13 +9,14 @@ import { coreCommandRegistry } from '../src/commands/core-commands.js'
 import { DocumentStore } from '../src/commands/store.js'
 import { loadDocument } from '../src/format/migrate.js'
 import type { Boundary, BoundaryItem, GraphDef, Json, WorkflowDocument } from '../src/format/document.js'
-import { asGraphDefId, asLineageId, asNodeId, asPortId, asRerouteId } from '../src/ids.js'
+import { asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, asRerouteId } from '../src/ids.js'
 import { documentResolver } from '../src/compile/compile.js'
 import { deriveBoundarySchema } from '../src/schema/derive-boundary.js'
 import type { NodeSchema } from '../src/schema/model.js'
 import { createMenuRegistry, type MenuActionItem } from '../src/menus/contract.js'
 import { coreMenuContributions } from '../src/menus/core-items.js'
 import { boundaryOf, boundaryItems } from '../src/format/document.js'
+import { checkDocument } from '../src/invariants.js'
 
 // ---------------------------------------------------------------------------
 // Builders
@@ -75,6 +76,106 @@ const portItem = (id: string): BoundaryItem => ({
 })
 
 const makeStore = (d: WorkflowDocument) => new DocumentStore(d, coreCommandRegistry())
+
+it('removes a last inside wire and all linked uses in one Undo, but keeps a surviving branch', () => {
+  const endpoint = (node: string, port: string) => ({ node: asNodeId(node), port: asPortId(port) })
+  const link = (id: string, target: string) => ({ id: asLinkId(id), from: endpoint('source', 'out'), to: endpoint(target, 'input') })
+  const first = { kind: 'port' as const, ...endpoint('first', 'in') }
+  const second = { kind: 'port' as const, ...endpoint('second', 'in') }
+  const document = doc({
+    g0: graph({ id: 'g0', nodes: { source: node('source'), a: node('a', { type: '#sub' }), b: node('b', { type: '#sub' }), control: node('control') },
+      links: { feedA: link('feedA', 'a'), feedB: link('feedB', 'b'), keep: link('keep', 'control') } }),
+    sub: graph({ id: 'sub', nodes: { first: node('first'), second: node('second') },
+      boundary: boundaryOf([{ id: 'input', binds: first, alsoBinds: [second] }], []) }),
+  })
+  const store = makeStore(document)
+  const remove = (id: string) => {
+    const outcome = store.dispatch({ command: 'node.remove', params: { graphId: 'sub', nodeIds: [id] } })
+    expect(outcome.ok, JSON.stringify(outcome.diagnostics)).toBe(true)
+  }
+  remove('first')
+  expect(store.doc.graphs.sub!.boundary).toEqual(document.graphs.sub!.boundary)
+  expect(store.doc.graphs.g0!.links).toEqual(document.graphs.g0!.links)
+  const before = store.doc
+  remove('second')
+  expect(boundaryItems(store.doc.graphs.sub!.boundary, 'inputs')).toEqual([])
+  expect(store.doc.graphs.g0!.links).toEqual({ keep: document.graphs.g0!.links.keep })
+  expect(store.undo()).toBe(true)
+  expect(store.doc).toEqual(before)
+  expect(store.dispatch({ command: 'boundary.setKeepUnusedPins', params: { graphId: 'sub', keep: true } }).ok).toBe(true)
+  remove('second')
+  const retained = store.doc
+  expect(retained.graphs.g0!.links).toEqual(before.graphs.g0!.links)
+  expect(retained.graphs.sub!.boundary).toEqual(before.graphs.sub!.boundary)
+  expect(store.dispatch({ command: 'boundary.setKeepUnusedPins', params: { graphId: 'sub', keep: false } }).ok).toBe(true)
+  expect(store.doc.graphs.g0!.links).toEqual({ keep: document.graphs.g0!.links.keep })
+  expect(store.undo()).toBe(true)
+  expect(store.doc).toEqual(retained)
+
+  const waiting = makeStore({ ...document, graphs: { ...document.graphs, sub: { ...document.graphs.sub!,
+    boundary: boundaryOf([{ id: 'input', binds: { kind: 'unbound', type: { kind: 'wildcard' } } }], []) } } })
+  const disconnect = (id: string) => waiting.dispatch({ command: 'link.disconnect', params: { graphId: 'g0', linkId: id } })
+  expect(disconnect('feedA').ok).toBe(true)
+  const pending = waiting.doc
+  expect(boundaryItems(pending.graphs.sub!.boundary, 'inputs')).toHaveLength(1)
+  expect(disconnect('feedB').ok).toBe(true)
+  expect(boundaryItems(waiting.doc.graphs.sub!.boundary, 'inputs')).toEqual([])
+  expect(waiting.undo()).toBe(true)
+  expect(waiting.doc).toEqual(pending)
+})
+
+describe('disconnected boundary cleanup', () => {
+  it('removes only unbound pins and every shared outside wire atomically, preserving wired order and exact Undo', () => {
+    const unused = (id: string): BoundaryItem => ({ id, binds: { kind: 'unbound', type: { kind: 'concrete', name: 'STRING' } } })
+    const original = subDoc([portItem('kept-first'), unused('unused-in'), portItem('kept-last')], [unused('unused-out'),
+      { id: 'rerouted', binds: { kind: 'unbound', type: { kind: 'concrete', name: 'STRING' }, viaReroute: asRerouteId('dot') } }, portItem('kept-out')])
+    const endpoint = (node: string, port: string) => ({ node: asNodeId(node), port: asPortId(port) })
+    const root = graph({ id: 'g0', nodes: {
+      a: node('a', { type: '#sub' }), b: node('b', { type: '#sub' }), c: node('c', { type: '#sub' }), source: node('source'), sink: node('sink'),
+    }, links: {
+      inA: { id: 'inA' as never, from: endpoint('source', 'out'), to: endpoint('a', 'unused-in') },
+      inB: { id: 'inB' as never, from: endpoint('source', 'out'), to: endpoint('b', 'unused-in') },
+      outA: { id: 'outA' as never, from: endpoint('a', 'unused-out'), to: endpoint('sink', 'in') },
+      kept: { id: 'kept' as never, from: endpoint('source', 'out'), to: endpoint('a', 'kept-first') },
+    }, nets: {
+      sourceNet: { id: 'sourceNet' as never, name: 'unused output', source: endpoint('b', 'unused-out'), sinks: [endpoint('sink', 'other')] },
+      sinkNet: { id: 'sinkNet' as never, name: 'mixed sinks', source: endpoint('source', 'other'), sinks: [endpoint('c', 'unused-in'), endpoint('sink', 'kept')] },
+    } })
+    const store = makeStore({ ...original, root: asGraphDefId('top'), graphs: { ...original.graphs,
+      sub: { ...original.graphs.sub!, keepUnusedPins: true, reroutes: { dot: { id: asRerouteId('dot') } } },
+      g0: { ...root, keepUnusedPins: true, boundary: boundaryOf([{ id: 'forwarded', binds: { kind: 'port', node: asNodeId('a'), port: asPortId('unused-in') } }], []) },
+      top: graph({ id: 'top', nodes: { outer: node('outer', { type: '#g0' }), producer: node('producer') },
+        links: { parent: { id: 'parent' as never, from: endpoint('producer', 'out'), to: endpoint('outer', 'forwarded') } } }),
+    }, view: { graphs: { sub: { nodes: {}, boundaryPinHeights: { inputs: { 'unused-in': 83 }, outputs: { 'unused-out': 147, rerouted: 221 } } } } },
+      occurrenceTopologies: { outer: {
+        owner: { instancePath: [], node: asNodeId('outer') }, bodyGraph: asGraphDefId('g0'), nextOrdinal: 0,
+        links: { local: { id: 'local' as never, from: { kind: 'body', endpoint: endpoint('source', 'local') },
+          to: { kind: 'body', endpoint: endpoint('b', 'unused-in') } } },
+        suppressedDeliveries: [{ kind: 'link', linkId: 'inB' as never }, { kind: 'projectedLeg', delivery: { kind: 'link', graph: asGraphDefId('top'), linkId: 'parent' as never },
+          route: [{ graph: asGraphDefId('g0'), boundaryId: 'forwarded', binding: { kind: 'port', node: asNodeId('a'), port: asPortId('unused-in') } }] }],
+      } },
+    })
+    const before = store.doc
+    expect(checkDocument(before).filter((diagnostic) => diagnostic.severity === 'error')).toEqual([])
+    const outcome = store.dispatch({ command: 'boundary.removeDisconnected', params: { graphId: 'sub' } })
+    expect(outcome.ok, JSON.stringify(outcome.diagnostics)).toBe(true)
+    expect(boundaryItems(store.doc.graphs.sub!.boundary, 'inputs').map((item) => item.id)).toEqual(['kept-first', 'kept-last'])
+    expect(boundaryItems(store.doc.graphs.sub!.boundary, 'outputs').map((item) => item.id)).toEqual(['rerouted', 'kept-out'])
+    expect(store.doc.graphs.sub!.nodes).toEqual(before.graphs.sub!.nodes)
+    expect(store.doc.graphs.g0!.links).toEqual({ kept: root.links.kept })
+    expect(store.doc.graphs.g0!.nets).toEqual({ sinkNet: { ...root.nets.sinkNet, sinks: [endpoint('sink', 'kept')] } })
+    expect(boundaryItems(store.doc.graphs.g0!.boundary, 'inputs')[0]!.binds).toEqual(unused('unused-in').binds)
+    expect(store.doc.occurrenceTopologies!.outer!.links).toEqual({})
+    expect(store.doc.occurrenceTopologies!.outer!.suppressedDeliveries).toEqual([{ kind: 'link', linkId: 'inB' }])
+    expect(store.doc.view.graphs.sub!.boundaryPinHeights).toEqual({ inputs: {}, outputs: { rerouted: 221 } })
+    const after = store.doc
+    expect(store.dispatch({ command: 'boundary.removeDisconnected', params: { graphId: 'sub' } }).ok).toBe(true)
+    expect(store.doc).toEqual(after)
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(before)
+    expect(store.canUndo).toBe(false)
+  })
+})
 
 // ---------------------------------------------------------------------------
 // batch atomicity
@@ -276,12 +377,13 @@ describe('boundary item lifecycle commands', () => {
     expect(boundaryItems(store.doc.graphs.sub!.boundary, 'outputs').map((item) => item.id)).toEqual(['widget'])
   })
 
-  it('retains an inert widget-tap boundary item when its node is removed', () => {
+  it('retains an inert widget-tap boundary item in manual mode when its node is removed', () => {
     const tapItem = {
       id: 'widget',
       binds: { kind: 'widgetTap', node: asNodeId('n1'), tap: asPortId('value') },
     } as BoundaryItem
     const store = makeStore(subDoc([], [tapItem]))
+    expect(store.dispatch({ command: 'boundary.setKeepUnusedPins', params: { graphId: 'sub', keep: true } }).ok).toBe(true)
 
     const outcome = store.dispatch({
       command: 'graph.deleteItems',
@@ -477,7 +579,7 @@ describe('boundary item lifecycle commands', () => {
           statePorts: ['start'], outputRoles: { next: { kind: 'state', statePort: 'start' } } } }),
         plain: node('plain', { type: '#body', values: { start: [7, 9] } }),
       } }),
-      body: graph({ id: 'body', nodes: { work: node('work', { type: schema.type }) }, boundary: boundaryOf([
+      body: graph({ id: 'body', keepUnusedPins: true, nodes: { work: node('work', { type: schema.type }) }, boundary: boundaryOf([
         { id: 'start', binds: { kind: 'port', node: asNodeId('work'), port: asPortId('value') } },
       ], [{ id: 'next', binds: { kind: 'port', node: asNodeId('work'), port: asPortId('result') } }]) }),
     })
@@ -498,6 +600,14 @@ describe('boundary item lifecycle commands', () => {
     expect(output.kind === 'output' && (output.isList === true ? { kind: 'list', element: output.type } : output.type)).toEqual(list)
     expect(initial.undo()).toBe(true)
     expect(initial.doc).toEqual(carried)
+    expect(initial.dispatch({ command: 'boundary.setKeepUnusedPins', params: { graphId: 'body', keep: false } }).ok).toBe(true)
+    const automatic = initial.doc
+    expect(initial.dispatch({ command: 'boundary.unbind', params }).ok).toBe(true)
+    expect(initial.doc.graphs.g0!.nodes.repeat!.region).toEqual({ kind: 'repeat', countPort: '$times' })
+    expect(boundaryItems(initial.doc.graphs.body!.boundary, 'outputs')).toEqual([])
+    expect(boundaryItems(initial.doc.graphs.body!.boundary, 'inputs')).toEqual(boundaryItems(carried.graphs.body!.boundary, 'inputs'))
+    expect(initial.undo()).toBe(true)
+    expect(initial.doc).toEqual(automatic)
   })
 })
 

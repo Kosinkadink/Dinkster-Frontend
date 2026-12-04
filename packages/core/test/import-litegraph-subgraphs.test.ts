@@ -216,7 +216,7 @@ describe('LiteGraph subgraphs', () => {
     const result = importLitegraph(raw as unknown as JsonObject, resolver)
     expect(result.diagnostics).toContainEqual(expect.objectContaining({
       severity: 'warning', code: 'import.subgraphs.boundaryTypeConflict',
-      data: { graphId: 'inner', boundaryId: 'in', promotedLink: 1767, conflictingLinks: [368] },
+      data: { graphId: 'inner', boundaryId: 'in', rowName: 'value', promotedLink: 1767, conflictingLinks: [368] },
     }))
     expect(raw).toEqual(original)
     const doc = imported(raw, resolver)
@@ -765,6 +765,7 @@ describe('LiteGraph subgraphs', () => {
     const before = JSON.stringify(raw)
     const result = importLitegraph(raw as JsonObject, resolver)
     expect(result.diagnostics.map((item) => item.code)).toEqual(warnings)
+    if (value === null) expect(result.diagnostics[0]!.refs).toEqual([{ graphId: 'g0', nodeId: 'n10' }])
     expect(result.document!.graphs.g0!.nodes.n10!.controllers).toEqual(controllers)
     expect(result.document!.graphs.g0!.nodes.n10!.values).toEqual({ in: 29 })
     expect(result.document!.graphs.inner!.nodes.n1!.controllers).toEqual({ value: 'decrement' })
