@@ -5811,6 +5811,68 @@ describe('subgraph wall pin creation and search', () => {
     expect(store.doc.view).toEqual(document.view)
   })
 
+  it('adds a shared wall-input binding in either direction or by Alt fan-out without replacing its source', () => {
+    const image: TypeExpr = { kind: 'concrete', name: 'IMAGE' }
+    const mask: TypeExpr = { kind: 'concrete', name: 'MASK' }
+    const schema = (type: string, input: TypeExpr): NodeSchema => ({ type, displayName: type, category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'input', id: 'value', type: input, optional: false }, { kind: 'output', id: 'result', type: input }] })
+    const resolve = (type: string) => schema(type, type === 'Mask' ? mask : image)
+    for (const fed of [false, true]) for (const mode of ['wall', 'reverse', 'alt']) {
+      const graph = (id: string, nodes: JsonObject, boundary?: JsonObject) => ({ id, name: id, nodes, boundary,
+        links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 })
+      const inner = { first: { id: 'first', type: 'Image', values: {} }, second: { id: 'second', type: 'Image', values: {} },
+        wrong: { id: 'wrong', type: 'Mask', values: {} } }
+      const boundary = { body: [{ kind: 'input', id: 'shared', binds: { kind: 'port', node: 'first', port: 'value' } }] }
+      const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'shared-wall-binding', root: 'root', graphs: {
+        root: { ...graph('root', { source: { id: 'source', type: 'Image', values: {} }, one: { id: 'one', type: '#body', values: {} },
+          two: { id: 'two', type: '#body', values: {} }, unique: { id: 'unique', type: '#unique', values: {} } }),
+          links: fed ? { incoming: { id: 'incoming', from: { node: 'source', port: 'result' }, to: { node: 'one', port: 'shared' } } } : {} },
+        body: graph('body', inner, boundary), unique: graph('unique', inner, boundary),
+      }, view: { graphs: { root: { nodes: { source: { position: { x: 0, y: 450 } },
+        one: { position: { x: 300, y: 100 }, frame: { open: true, width: 650, height: 700 } },
+        two: { position: { x: 1200, y: 100 }, frame: { open: true, width: 650, height: 700 } },
+      } }, body: { nodes: { first: { position: { x: 100, y: 100 } }, second: { position: { x: 300, y: 260 } },
+        wrong: { position: { x: 100, y: 420 } } } } } } }).document!
+      const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
+        () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+      const scene = () => buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, resolve),
+        tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+      const start = scene()
+      const harness = interactionHarness(start, { dispatch: (invocation) => store.dispatch(commandForScene(start, invocation, store.doc)) })
+      const frame = start.nodes.find((node) => node.id === 'one')!
+      const wallPin = frame.layout.pins.find((pin) => pin.portId === 'shared')!
+      const wall = { x: frame.x, y: frame.y + wallPin.y }
+      const point = (id: string) => {
+        const node = start.nodes.find((node) => node.source?.frameId === 'one' && node.source.nodeId === id)!
+        const pin = node.layout.pins.find((pin) => pin.direction === 'in')!
+        return { x: node.x, y: node.y + pin.y }
+      }
+      const from = mode === 'reverse' ? point('second') : mode === 'alt' ? point('first') : wall
+      const to = mode === 'reverse' ? wall : point('second')
+      harness.fire('pointerdown', from.x, from.y, { altKey: mode === 'alt' })
+      harness.fire('pointermove', to.x, to.y)
+      harness.fire('pointerup', to.x, to.y)
+      expect(boundaryItems(store.doc.graphs.body!.boundary, 'inputs')).toEqual([{
+        kind: 'input', id: 'shared', binds: { kind: 'port', node: 'first', port: 'value' },
+        alsoBinds: [{ kind: 'port', node: 'second', port: 'value' }],
+      }])
+      expect(store.doc.graphs.root).toEqual(document.graphs.root)
+      expect(store.doc.graphs.unique).toEqual(document.graphs.unique)
+      for (const id of ['one', 'two']) expect(scene().links.filter((link) => link.boundary && link.from.kind === 'port' &&
+        link.from.node === id && link.from.port === 'shared')).toHaveLength(2)
+      expect(store.undo()).toBe(true)
+      expect(store.doc).toEqual(document)
+      expect(store.undo()).toBe(false)
+      const wrong = point('wrong')
+      harness.fire('pointerdown', wrong.x, wrong.y)
+      harness.fire('pointermove', wall.x, wall.y)
+      harness.fire('pointerup', wall.x, wall.y)
+      expect(store.doc).toEqual(document)
+      expect(store.undo()).toBe(false)
+      harness.controller.dispose()
+    }
+  })
+
   it('opens source search from an individually exposed type-choice pin without moving the subgraph', () => {
     const schema: NodeSchema = { type: 'Crop', displayName: 'Crop', category: 'test', source: 'v3', isOutputNode: false,
       body: [{ kind: 'typeChoice', id: 'value', required: false, rows: [], variants: [
