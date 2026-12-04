@@ -1134,7 +1134,7 @@ describe('mount listing decode', () => {
       .mockResolvedValue(jsonResponse(200, current))
     const connection = new DinksterConnection({ id: C0, baseUrl: '', clientId: 'test', webSocketFactory: () => ({}) as WebSocketLike, fetchFn })
     const older = connection.fetchMountSettings()
-    await expect(connection.fetchMountSettings()).resolves.toEqual(current)
+    await expect(connection.fetchMountSettings({ fresh: true })).resolves.toEqual(current)
     finish(jsonResponse(status, { mounts: [{ id: 'removed', mode: 'read', state: 'ready' }], outputMount: 'removed' }))
     await expect(older).resolves.toEqual(current)
     expect(connection.mountError.get()).toBeUndefined()
@@ -1147,10 +1147,85 @@ describe('mount listing decode', () => {
       .mockResolvedValue(jsonResponse(503, {}))
     const connection = new DinksterConnection({ id: C0, baseUrl: '', clientId: 'test', webSocketFactory: () => ({}) as WebSocketLike, fetchFn })
     const older = connection.fetchMountSettings()
-    await expect(connection.fetchMountSettings()).rejects.toThrow('GET /api/mounts failed: 503')
+    await expect(connection.fetchMountSettings({ fresh: true })).rejects.toThrow('GET /api/mounts failed: 503')
     finish(jsonResponse(200, { mounts: [], outputMount: 'removed' }))
     await expect(older).rejects.toThrow('GET /api/mounts failed: 503')
     expect(connection.mountError.get()).toBe('The engine reported an error.')
+  })
+
+  it('shares in-flight and recent mount listings across callers and invalidates on mounts_changed', async () => {
+    let finish!: (response: Response) => void
+    let socket!: WebSocketLike
+    const firstPayload = { mounts: [{ id: 'alpha', mode: 'read', state: 'ready' }], mountChangesAllowed: true }
+    const secondPayload = { mounts: [{ id: 'beta', mode: 'read', state: 'ready' }], mountChangesAllowed: true }
+    const fetchFn = vi.fn<FetchLike>()
+      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+      .mockResolvedValueOnce(jsonResponse(200, secondPayload))
+    const connection = new DinksterConnection({
+      id: C0, baseUrl: '', clientId: 'test',
+      webSocketFactory: () => {
+        socket = { binaryType: '', onopen: null, onmessage: null, onclose: null, onerror: null, send() {}, close() {} }
+        return socket
+      },
+      fetchFn,
+    })
+    connection.connect()
+    socket.onopen?.({})
+    const a = connection.fetchMountSettings()
+    const b = connection.fetchMountSettings()
+    expect(fetchFn).toHaveBeenCalledTimes(1)
+    finish(jsonResponse(200, firstPayload))
+    await expect(Promise.all([a, b])).resolves.toEqual([firstPayload, firstPayload])
+    // A subsequent read within the recent window reuses the cached snapshot.
+    await expect(connection.fetchMountSettings()).resolves.toEqual(firstPayload)
+    expect(fetchFn).toHaveBeenCalledTimes(1)
+    // A live mounts_changed frame invalidates the cache so the next read refreshes.
+    const ping = vi.fn()
+    connection.onMountsChanged(ping)
+    socket.onmessage?.({ data: JSON.stringify({ type: 'mounts_changed' }) })
+    expect(ping).toHaveBeenCalledTimes(1)
+    await expect(connection.fetchMountSettings()).resolves.toEqual(secondPayload)
+    expect(fetchFn).toHaveBeenCalledTimes(2)
+    connection.disconnect()
+  })
+
+  it('batches asset location lookups via POST /api/mounts/locations and routes model_downloads_changed', async () => {
+    const digestA = `blake3:${'a'.repeat(64)}`
+    const digestB = `blake3:${'b'.repeat(64)}`
+    let socket!: WebSocketLike
+    const calls: { method: string; url: string; body?: string }[] = []
+    const fetchFn = vi.fn<FetchLike>(async (input, init) => {
+      calls.push({ method: init?.method ?? 'GET', url: String(input), ...(typeof init?.body === 'string' ? { body: init.body } : {}) })
+      return jsonResponse(200, {
+        locationsByDigest: {
+          [digestA]: [{ storage: 'vault', path: '/vault/a' }],
+          [digestB]: [{ storage: 'mount', mount: 'imports', virtualPath: 'mounts/imports/b.png', path: '/imports/b.png' }],
+        },
+      })
+    })
+    const connection = new DinksterConnection({
+      id: C0, baseUrl: '/native', clientId: 'test', project: 'film',
+      webSocketFactory: () => {
+        socket = { binaryType: '', onopen: null, onmessage: null, onclose: null, onerror: null, send() {}, close() {} }
+        return socket
+      },
+      fetchFn,
+    })
+    connection.connect()
+    socket.onopen?.({})
+    const downloadPing = vi.fn()
+    connection.onModelDownloadsChanged(downloadPing)
+    socket.onmessage?.({ data: JSON.stringify({ type: 'model_downloads_changed' }) })
+    expect(downloadPing).toHaveBeenCalledTimes(1)
+    const batch = await connection.fetchAssetLocationsBatch([digestA, digestB, digestA])
+    expect(calls).toEqual([{
+      method: 'POST',
+      url: '/native/api/mounts/locations',
+      body: JSON.stringify({ digests: [digestA, digestB], scope: 'local', project: 'film' }),
+    }])
+    expect(batch.get(digestA)).toEqual([{ storage: 'vault', path: '/vault/a' }])
+    expect(batch.get(digestB)).toEqual([{ storage: 'mount', mount: 'imports', virtualPath: 'mounts/imports/b.png', path: '/imports/b.png' }])
+    connection.disconnect()
   })
 
   it('times out a stalled mount read, ignores its late completion, and clears health on retry', async () => {
