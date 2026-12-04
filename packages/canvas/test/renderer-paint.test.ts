@@ -185,7 +185,8 @@ it('keeps pending fields and positions through late scenes without changing acce
   }, view: { graphs: { root: { nodes: { frame: { position: { x: 100, y: 100 }, frame: { open: true } },
     other: { position: { x: 1200, y: 100 } } } },
   body: { nodes: { inner: { position: { x: 40, y: 40 } } } } } } }).document!
-  const input = { document, graphId: 'root', resolve: documentResolver(document, () => schema), tokens: defaultTokens, measure, widgetMeasure }
+  const input = { document, graphId: 'root', resolve: documentResolver(document, () => schema), tokens: defaultTokens, measure,
+    widgetMeasure: (spec: InputSpec['widget']) => ({ viewId: spec?.widgetType === 'BOOLEAN' ? 'core.toggle' : 'core.line', rows: 1 }) }
   const accepted = buildScene(input)
   const original = structuredClone(accepted)
   const child = accepted.nodes.find((node) => node.source?.nodeId === 'inner')!
