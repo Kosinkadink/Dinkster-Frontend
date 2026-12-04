@@ -27,6 +27,7 @@ function RegionText(props: { label: string; value: string; focus?: boolean; onCh
     if (draft() !== props.value) props.onChange(draft())
   }
   const begin = () => { setDraft(props.value); setEditing(true) }
+  const focusPicture = () => slot.closest('.dinkster-canvas-editor')?.querySelector<SVGSVGElement>('.dinkster-regions-boxes')?.focus({ preventScroll: true })
   return <div ref={slot} class="dinkster-canvas-editor-field-slot" onFocusOut={(event) => {
     if (!slot.contains(event.relatedTarget as Node | null)) finish()
   }}>
@@ -36,8 +37,8 @@ function RegionText(props: { label: string; value: string; focus?: boolean; onCh
       inputRef={(input) => queueMicrotask(() => { input.focus(); input.select() })}
       onKeyDown={(event) => {
         if (event.isComposing) return
-        if (event.key === 'Enter') { event.preventDefault(); finish() }
-        if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setEditing(false) }
+        if (event.key === 'Enter') { event.preventDefault(); finish(); focusPicture() }
+        if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setEditing(false); focusPicture() }
       }} /></Show>
   </div>
 }
@@ -48,6 +49,7 @@ export function CanvasRegionControls(props: {
   frame: { readonly width: number; readonly height: number }
   defaultColor: string
   focusLabel?: boolean
+  readOnly?: boolean
   textOpen: boolean
   positionOpen: boolean
   labels: { readonly label: string; readonly textAndColors: string; readonly text: string; readonly colors: string;
@@ -67,15 +69,15 @@ export function CanvasRegionControls(props: {
     props.onChange({ x: box.x, y: box.y, width: box.width, height: box.height })
   }
   return <>
-    <CanvasEditorLine><RegionText label={props.labels.label} value={props.box.label ?? ''}
+    <CanvasEditorLine readOnly={props.readOnly}><RegionText label={props.labels.label} value={props.box.label ?? ''}
       focus={props.focusLabel === true} onChange={(label) => props.onChange({ label })} /></CanvasEditorLine>
     <CanvasEditorSection label={props.labels.textAndColors} open={props.textOpen} onToggle={(open) => props.onFold('text', open)}>
-      <CanvasEditorLine><RegionText label={props.labels.text} value={props.box.text} onChange={(text) => props.onChange({ text })} /></CanvasEditorLine>
-      <CanvasEditorLine><span class="dinkster-region-colors-label">{props.labels.colors}</span>
+      <CanvasEditorLine readOnly={props.readOnly}><RegionText label={props.labels.text} value={props.box.text} onChange={(text) => props.onChange({ text })} /></CanvasEditorLine>
+      <CanvasEditorLine readOnly={props.readOnly}><span class="dinkster-region-colors-label">{props.labels.colors}</span>
         <Show when={colors().length < 5}><ProductIconButton icon={Plus} label={props.labels.addColor} intent="add"
           onClick={() => { setColors([...colors(), props.box.colors.at(-1) ?? props.defaultColor]); storeColors() }} /></Show>
       </CanvasEditorLine>
-      <Index each={colors()}>{(color, index) => <div class="dinkster-region-color"><CanvasEditorLine>
+      <Index each={colors()}>{(color, index) => <div class="dinkster-region-color"><CanvasEditorLine readOnly={props.readOnly}>
         <ProductColorInput value={color()} aria-label={`${props.labels.colors} ${index + 1}`}
           onChange={(next) => setColors(colors().map((item, at) => at === index ? next : item))} onCommit={storeColors} />
         <ProductIconButton icon={X} label={`${props.labels.removeColor} ${index + 1}`} intent="remove"
@@ -83,7 +85,7 @@ export function CanvasRegionControls(props: {
       </CanvasEditorLine></div>}</Index>
     </CanvasEditorSection>
     <CanvasEditorSection label={props.labels.position} open={props.positionOpen} onToggle={(open) => props.onFold('position', open)}>
-      <For each={['x', 'y', 'width', 'height'] as const}>{(part) => <CanvasEditorLine>
+      <For each={['x', 'y', 'width', 'height'] as const}>{(part) => <CanvasEditorLine readOnly={props.readOnly}>
         <CanvasEditorNumber label={props.labels[part]} value={props.box[part]} min={part === 'x' || part === 'y' ? 0 : 1}
           max={part === 'x' ? props.frame.width - props.box.width : part === 'y' ? props.frame.height - props.box.height
             : part === 'width' ? props.frame.width - props.box.x : props.frame.height - props.box.y}
