@@ -98,6 +98,12 @@ test('Problems removes retained input findings when their node is deleted', asyn
   await expect(panel).toContainText('Workflow notice remains.')
   await expect(panel).not.toContainText('is required')
   await expect(panel).not.toContainText('needs a value or a wire')
+  await page.getByTestId('graph-canvas').click({ position: { x: 500, y: 300 } })
+  await page.keyboard.press('Control+z')
+  await expect(panel).toContainText('Blur Image')
+  await expect(panel).toContainText('is required')
+  await expect(panel.locator('.problem-box-line')).toHaveCount(2)
+  await page.screenshot({ path: testInfo.outputPath('after-undo.png'), animations: 'disabled' })
 })
 
 test('a blocked tab opens its full reason in the shared box and toggles closed', async ({ page }) => {
