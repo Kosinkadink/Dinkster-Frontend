@@ -295,7 +295,7 @@ import { DockLayout } from './dock-layout.js'
 import { EditorSplitStore } from './editor-split-store.js'
 import { setPanelOpen } from './panel-location.js'
 import { PanelRegistry, type PanelDescriptor } from './panels.js'
-import { resolveNodeOccurrence } from './problem-display.js'
+import { isObsoleteLayoutDiagnostic, resolveNodeOccurrence } from './problem-display.js'
 import { problemWireRemoval } from './problem-box.js'
 import { listInputActions, listInputInsertion, listInputTarget, type ListInputRepair } from './list-input-repairs.js'
 import { extractInvocation, layoutImportedRepeat, layoutImportedRepeatHelpers, repeatExtractInvocation } from './subgraph-lifecycle.js'
@@ -7492,6 +7492,7 @@ export class AppState {
     const unreadable = tab === undefined ? undefined : this.registryForTab(tab)?.unreadableNodes
     for (const diagnostic of diags) {
       if (diagnostic.origin === 'compile') this.log(diagnostic.severity === 'error' ? 'error' : diagnostic.severity === 'warning' ? 'warn' : 'info', 'Compiler', diagnostic.message)
+      else if (isObsoleteLayoutDiagnostic(diagnostic)) this.log('warn', 'Workflow', diagnostic.message)
     }
     this.problems.update((p) => [
       ...p.filter((d) => d.owner !== owner),
@@ -10410,6 +10411,13 @@ export class AppState {
       resolve: reg.resolve,
       ...(reg.packs !== undefined ? { packs: reg.packs } : {}),
     }).filter((entry) => entry.code !== 'env.node-missing' || !reg.unreadableNodes?.has(String(entry.data?.['nodeType'])))
+      .flatMap((entry) => {
+        if (typeof entry.data?.['nodeType'] !== 'string') return [entry]
+        const refs = Object.values(tab.store.doc.graphs).flatMap((graph) => Object.values(graph.nodes)
+          .filter((node) => node.type === entry.data!['nodeType'])
+          .map((node) => ({ graphId: graph.id, nodeId: node.id })))
+        return refs.length === 0 ? [entry] : refs.map((ref) => ({ ...entry, refs: [ref] }))
+      })
     batch(() => {
       this.problems.update((problems) => problems.filter((entry) =>
         entry.owner !== tab.id || entry.origin !== 'environment' ||

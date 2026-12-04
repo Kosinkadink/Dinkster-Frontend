@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   asConnectionId,
   messagePlainText,
+  loadDocument,
   asGraphDefId,
   asLineageId,
   asLinkId,
@@ -85,6 +86,28 @@ const diagnostic = (refs?: Parameters<typeof diag>[4]) =>
   diag('error', 'command', 'link.connect', "link.connect: unknown port 'model'", refs)
 
 describe('problemDisplay', () => {
+  it('cleans obsolete layout on open without hiding actionable workflow warnings or their node names', () => {
+    const original = document('Image sampler')
+    const saved = { ...original, graphs: { g0: { ...original.graphs.g0!, actorCursors: { a1b2: 6, c3d4: 7 } } }, view: { graphs: { g0: {
+      nodes: { 'n5-a1b2': { position: { x: 40, y: 80 } }, sink: { position: { x: 90, y: 30 } } },
+      reroutes: { gone: { position: { x: 15, y: 25 } } }, collapsedNets: ['gone'], guideNets: ['gone'],
+    }, absent: { nodes: {} } } } }
+    const loaded = loadDocument(saved)
+    expect(loaded.diagnostics.filter((entry) => entry.severity === 'error')).toEqual([])
+    expect(loaded.document?.view.graphs).toEqual({ g0: {
+      nodes: { 'n5-a1b2': { position: { x: 40, y: 80 } } }, reroutes: {}, collapsedNets: [], guideNets: [],
+    } })
+    expect(loaded.diagnostics.some((entry) => entry.code === 'doc.view.danglingNode')).toBe(true)
+    expect(saved.view.graphs.g0.nodes.sink).toEqual({ position: { x: 90, y: 30 } })
+    const imported = diag('warning', 'import', 'import.link.slot', 'link 7: node 5 has no input slot 9; dropped', {
+      refs: [{ graphId: 'g0', nodeId: 'n5-a1b2' }],
+    })
+    expect(uniqueProblemDiagnostics([...loaded.diagnostics, imported], loaded.document)).toEqual([imported])
+    expect(problemDisplay(imported, loaded.document, registry)).toBe('A wire to an input this node no longer has was left out.')
+    expect(groupNodeProblems([imported], loaded.document!, 'g0', []).map((group) => group.nodeId)).toEqual(['n5-a1b2'])
+    expect(loadDocument(JSON.parse(JSON.stringify(loaded.document))).diagnostics).toEqual([])
+  })
+
   it('explains why a repeating frame cannot run with an unknown collected type or bypass', () => {
     for (const mode of ['gather', 'compact', 'flatten', 'bypass'] as const) {
       const doc: WorkflowDocument = {
