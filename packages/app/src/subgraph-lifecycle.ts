@@ -87,7 +87,9 @@ export function layoutImportedRepeat(before: WorkflowDocument, after: WorkflowDo
       if (x < neighbor.x + neighbor.layout.width + gap && x + node.layout.width + gap > neighbor.x &&
           helperY < neighbor.y + neighbor.layout.height + gap && helperY + node.layout.height + gap > neighbor.y)
         helperY = neighbor.y + neighbor.layout.height + gap
-    tx.set(['view', 'graphs', graphId, 'nodes', node.id, 'position'], { x, y: helperY })
+    tx.set(['view', 'graphs', graphId, 'nodes', node.id], {
+      ...tx.current.view.graphs[graphId]?.nodes[node.id], position: { x, y: helperY },
+    })
     helperY += node.layout.height + gap
   }
   return tx.current
