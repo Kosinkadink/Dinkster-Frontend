@@ -50,8 +50,12 @@ async function rowPoint(page: Page, nodeId: string, inputId: string): Promise<{ 
   }, { nodeId, inputId })
 }
 
-const nodeHeight = (page: Page) => page.evaluate(() =>
-  window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'gen')!.layout.height)
+const nodeHeight = async (page: Page) => {
+  await page.waitForFunction(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.some((item) => item.id === 'gen'))
+  return page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'gen')!.layout.height)
+}
 
 test.beforeEach(async ({ page }) => {
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
@@ -292,6 +296,7 @@ test('numeric Ask me fixes keep other problems, recheck stale offers and undo on
   await expect.poll(values).toEqual({ amount: 12, other: 29 })
   await page.keyboard.press('Control+z')
   await expect.poll(values).toEqual({ amount: 14, other: 29 })
+  await expect(box.getByRole('button', { name: 'Use 12', exact: true })).toBeVisible()
 
   // A remote edit can change a cause without closing the box or granting
   // permission to silently replace the action the person already saw.
