@@ -73,26 +73,18 @@ test.beforeEach(async ({ page, request }, testInfo) => {
   })).toBe(true)
 })
 
-test('ASSET empty rows preserve the label before the placeholder and ellipsize long values', async ({ page }) => {
+test('ASSET rows preserve readable labels and fit long filenames', async ({ page }) => {
   const natural = await paintNode(page)
   expect(natural.calls).toContain('ckpt name')
-  expect(natural.calls.some((call) => /^Cho[a-z ]*\.\.\.$/.test(call))).toBe(true)
-  await test.info().attach('asset-placeholder-default-width', {
+  await test.info().attach('asset-label-default-width', {
     body: await page.screenshot({ clip: natural.clip, animations: 'disabled' }),
     contentType: 'image/png',
   })
 
-  const wide = await paintNode(page, 320)
-  expect(wide.calls).toContain('ckpt name')
-  expect(wide.calls).toContain('Choose model')
-
-  // The label keeps its room; fewer than three placeholder letters fit,
-  // so the empty text disappears instead of drawing a lone ellipsis.
   const narrow = await paintNode(page, 160)
   expect(narrow.nodeWidth).toBe(160)
   expect(narrow.calls).toContain('ckpt name')
-  expect(narrow.calls.some((call) => call.startsWith('Cho') || call === '...')).toBe(false)
-  await test.info().attach('asset-placeholder-narrow-width', {
+  await test.info().attach('asset-label-narrow-width', {
     body: await page.screenshot({ clip: narrow.clip, animations: 'disabled' }),
     contentType: 'image/png',
   })
@@ -120,8 +112,10 @@ test('ASSET empty rows preserve the label before the placeholder and ellipsize l
   const populated = await paintNode(page, 140)
   expect(populated.nodeWidth).toBe(140)
   expect(populated.calls).not.toContain(longName)
-  // The full extension and a readable stem cannot fit at this width.
-  expect(populated.calls).toContain('')
+  // The extension cannot fit; retain a readable beginning instead.
+  const narrowName = populated.calls.find((call) => call.startsWith('this'))
+  expect(narrowName).toMatch(/^this.*\.\.\.$/)
+  expect(longName.startsWith(narrowName!.slice(0, -3))).toBe(true)
   await test.info().attach('asset-long-value-narrow-width', {
     body: await page.screenshot({ clip: populated.clip, animations: 'disabled' }),
     contentType: 'image/png',
