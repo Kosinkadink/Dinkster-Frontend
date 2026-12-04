@@ -59,6 +59,7 @@ import {
   initialGroupMembership,
   groupBoxKey,
   dragNumericValue,
+  elabInputsOf,
   isIntegerWidgetValue,
   isNumberWidget,
   numericStepConstraints,
@@ -162,6 +163,61 @@ const rowValueCommand = (row: Extract<LayoutRow, { kind: 'widget' }>, graphId: s
 
 /** Resolve projected scene addresses before commands reach the document store. */
 export function commandForScene(
+  scene: Scene,
+  invocation: CommandInvocation,
+  document?: WorkflowDocument,
+  addedSources: ReadonlyMap<string, NonNullable<SceneNode['source']>> = new Map(),
+): CommandInvocation {
+  const routed = routeCommandForScene(scene, invocation, document, addedSources)
+  if (document === undefined) return routed
+  const params = invocation.params
+  const object = (value: Json | undefined): value is JsonObject => value !== null && typeof value === 'object' && !Array.isArray(value)
+  if (!object(params) || params.graphId !== scene.graphId) return routed
+  const roles: CommandInvocation[] = []
+  const choose = (from: Json | undefined, to: Json | undefined) => {
+    if (!object(from) || !object(to) || typeof to.node !== 'string' || typeof to.port !== 'string') return
+    const target = scene.nodes.find((node) => node.id === to.node)
+    const region = target?.node.region
+    if (target === undefined || region?.kind !== 'repeat' || region.statePorts?.includes(to.port) ||
+        !boundaryItems(document.graphs[target.node.type.slice(1)]?.boundary, 'inputs').some((item) => item.id === to.port)) return
+    const type = sceneEndpointType(scene, from)
+    if (type === undefined) return
+    roles.push({ command: 'region.setPortRole', params: {
+      graphId: target.source?.graphId ?? scene.graphId, nodeId: target.source?.nodeId ?? target.id,
+      side: 'input', portId: to.port, role: type.kind === 'list' ? 'element' : 'broadcast',
+    } })
+  }
+  if (invocation.command === 'link.connect') choose(params.from, params.to)
+  if (invocation.command === 'link.rewire') {
+    const link = scene.links.find((link) => link.id === params.linkId)
+    if (link?.from.kind === 'port') choose(link.from, params.to)
+  }
+  if (invocation.command === 'link.rewireSource' && Array.isArray(params.linkIds)) {
+    const ids = params.linkIds
+    for (const link of scene.links.filter((link) => ids.includes(link.id))) {
+      if (link.to.kind === 'port') choose(params.from, link.to)
+    }
+  }
+  if (roles.length === 0) return routed
+  const invocations = routed.command === 'batch' && object(routed.params) && Array.isArray(routed.params.invocations)
+    ? routed.params.invocations : [routed as unknown as Json]
+  return { command: 'batch', params: { invocations: [...invocations, ...roles] as unknown as Json[] } }
+}
+
+function sceneEndpointType(scene: Scene, end: JsonObject, visited = new Set<string>()): TypeExpr | undefined {
+  if (typeof end.reroute === 'string') {
+    if (visited.has(end.reroute)) return undefined
+    visited.add(end.reroute)
+    const link = scene.links.find((link) => link.to.kind === 'reroute' && link.to.reroute === end.reroute)
+    return link?.from.kind === 'reroute' || link?.from.kind === 'port'
+      ? sceneEndpointType(scene, link.from as unknown as JsonObject, visited) : undefined
+  }
+  return scene.nodes.find((node) => node.id === end.node)?.layout.pins.find((pin) => pin.direction === 'out' &&
+    (typeof end.tap === 'string' ? pin.widgetTap === true && pin.address.port === end.tap
+      : pin.widgetTap !== true && pin.portId === end.port))?.type
+}
+
+function routeCommandForScene(
   scene: Scene,
   invocation: CommandInvocation,
   document?: WorkflowDocument,
@@ -506,11 +562,13 @@ export function commandForScene(
                 ? { kind: 'widgetTap', node: asNodeId(end.node), tap: asPortId(end.tap), ...junction }
                 : { kind: 'port', node: asNodeId(end.node), port: asPortId(String(end.port)), ...junction } }
               pending.set(`${graphId}:${side}`, [...(pending.get(`${graphId}:${side}`) ?? []), item])
-              if (side === 'inputs' && eachFrames?.has(frameId)) invocations.push({ command: 'region.setPortRole', params: {
-                graphId: frame.source?.graphId ?? scene.graphId, nodeId: frame.source?.nodeId ?? frame.id,
-                side: 'input', portId: id, role: 'element',
-              } })
             }
+          }
+          if (side === 'inputs' && frame.regionKind === 'repeat' && !frame.node.region?.statePorts?.includes(item.id)) {
+            invocations.push({ command: 'region.setPortRole', params: {
+              graphId: frame.source?.graphId ?? scene.graphId, nodeId: frame.source?.nodeId ?? frame.id,
+              side: 'input', portId: item.id, role: eachFrames?.has(frameId) ? 'element' : 'broadcast',
+            } })
           }
           if (side === 'inputs' && sourceKey !== undefined) inputSources.set(inputKey, item.id)
           end = { node: frame.source?.nodeId ?? frame.id, port: item.id }
@@ -911,10 +969,9 @@ function frameCrossing(scene: Scene, from: BoundaryEndpointJson, to: BoundaryEnd
   const eachFrames = new Set<string>()
   for (const { frame, port } of inputs.reverse()) {
     if (frame.regionKind !== 'repeat') continue
-    if (port === undefined ? type.kind === 'list' : frame.node.region?.elementPorts?.includes(port)) {
-      if (type.kind !== 'list') return { type: undefined, eachFrames }
+    if (type.kind === 'list' && (port === undefined || !frame.node.region?.statePorts?.includes(port))) {
       type = type.element
-      if (port === undefined) eachFrames.add(frame.id)
+      eachFrames.add(frame.id)
     }
   }
   return { type, eachFrames }
@@ -3607,6 +3664,22 @@ export class InteractionController {
       const crossed = from === undefined || to === undefined || insideFrame !== undefined || origin?.source?.frameId === node.id
         ? (direction === 'in' ? type : targetType)
         : frameCrossing(scene, from, to, direction === 'in' ? type : targetType).type
+      const target = to === undefined ? undefined : scene.nodes.find((node) => node.id === to.node)
+      const pin = target?.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === to?.port)
+      if (target?.regionKind === 'repeat' && pin !== undefined && target.node.region?.countPort !== pin.portId &&
+          pin.repeatControl === undefined && !target.node.region?.statePorts?.includes(pin.portId) && crossed !== undefined) {
+        const declared = target.elaborated === undefined ? pin.type
+          : elabInputsOf(target.elaborated).find((input) => input.address.port === pin.portId)?.spec.type ?? pin.type
+        const inner = pin.innerType ?? (target.node.region?.elementPorts?.includes(pin.portId) && declared.kind === 'list'
+          ? declared.element : declared)
+        return linkTypesCompatible(scene, crossed.kind === 'list' ? crossed.element : crossed, inner, targetAcceptsList)
+      }
+      if (target?.source !== undefined && origin?.source?.frameId !== target.source.frameId &&
+          scene.nodes.some((frame) => frame.id === target.source!.frameId && frame.regionKind === 'repeat') &&
+          target.elaborated !== undefined && crossed !== undefined) {
+        const declared = elabInputsOf(target.elaborated).find((input) => input.address.port === to?.port)?.spec.type
+        if (declared !== undefined) return linkTypesCompatible(scene, crossed, declared, targetAcceptsList)
+      }
       return crossed !== undefined && linkTypesCompatible(scene, crossed,
         direction === 'in' ? targetType : type, direction === 'in' ? targetAcceptsList : acceptsList)
     }
