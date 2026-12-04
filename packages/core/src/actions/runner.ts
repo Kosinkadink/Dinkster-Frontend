@@ -33,6 +33,7 @@ import { buildBypassCandidates, matchBypassInput } from '../compile/bypass.js'
 import { innerConstructAddress, matchBoundaryItem, outerConstructAddress } from '../compile/crossing.js'
 import { effectiveOccurrenceTopology, occurrenceMemberReferenced, type EffectiveLink } from '../compile/effective-topology.js'
 import { occurrenceDynamicView, type ValueOwner } from '../compile/occurrence-view.js'
+import { occurrenceTypeSolver } from '../compile/occurrence-solve.js'
 import type { ControllerMode, GraphDef, Json, JsonObject, NodeData, WorkflowDocument } from '../format/document.js'
 import { asNodeId, asPortId, isExactWidgetTapRef, isPortEndpoint, portAddressKey, sameEndpoint, type LinkEndpoint } from '../ids.js'
 import { subgraphDefIdOf } from '../invariants.js'
@@ -535,8 +536,13 @@ function viewOf(doc: WorkflowDocument, target: StepPlace, host: ActionHost, read
     return field.automatic?.value ?? (readWhenUnset(field.spec) as Json | undefined)
   }
   const contexts = new Map<string, FormulaContext>()
+  let typeSolver: ReturnType<typeof occurrenceTypeSolver> | undefined
   const elaborated = elaborateInterface(schema, node, connectivity, {
     nodeId: node.id, formulaContexts: contexts, incomingValue, incomingType,
+    incomingCardinality: (port) => {
+      typeSolver ??= occurrenceTypeSolver(doc, resolve)
+      return typeSolver.solve(graph.id, path.map(asNodeId))?.result.incomingCardinalityOf(node.id, port) ?? 'unknown'
+    },
     ...(host.fileFacts === undefined ? {} : { fileFacts: host.fileFacts }),
     ...(host.lookupAnswers === undefined ? {} : { lookupAnswers: host.lookupAnswers }),
   })
@@ -1005,7 +1011,7 @@ function unknownWired(context: FormulaContext, locals: Locals, text: string, wir
     return value
   }, (name, fact, availability) => {
     onRead?.(name)
-    if (!availability && fact !== undefined && fact !== 'linked' && fact !== 'linked_type' &&
+    if (!availability && fact !== undefined && fact !== 'linked' && fact !== 'linked_type' && fact !== 'linked_list' &&
       context.values.facts?.get(`${fact}(${name})`) === undefined && wired(name)) needed.push(name)
   })
   return outcome.kind === 'unknown' ? needed : []
@@ -2285,7 +2291,7 @@ export function buttonAvailability(doc: WorkflowDocument, target: PressTarget, h
         try {
           evaluateIn(scope, locals, text, requiredRead, (name, fact, availability) => {
             checkRead(scope, name)
-            if (!availability && fact !== undefined && fact !== 'linked' && fact !== 'linked_type' &&
+            if (!availability && fact !== undefined && fact !== 'linked' && fact !== 'linked_type' && fact !== 'linked_list' &&
               scope.values.facts?.get(`${fact}(${name})`) === undefined && wiredName(name, scope)) needed.push(name)
           }, true)
         } catch (error) {
