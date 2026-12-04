@@ -2567,16 +2567,17 @@ describe('replace a node or selection', () => {
     const plan = test.replace(['old'], target)
     expect(plan.rowLosses).toEqual([])
     expect(plan.losses).toEqual([])
-    expect(plan.callerLosses.map(({ wire }) => wire.id)).toEqual(count === 3 ? [] : ['drop'])
+    const retainsLast = count === 3 || direction === 'output'
+    expect(plan.callerLosses.map(({ wire }) => wire.id)).toEqual(retainsLast ? [] : ['drop'])
     expect(test.store.doc.graphs.g0!.boundary!.body).toEqual([
       { kind: direction, id: 'public', binds: { kind: 'construct', node: 'n100', port: 'entries' } },
     ])
-    expect(test.store.doc.graphs.parent!.links).toEqual(count === 3 ? { keep, drop } : { keep })
+    expect(test.store.doc.graphs.parent!.links).toEqual(retainsLast ? { keep, drop } : { keep })
     const topology = effectiveOccurrenceTopology(test.store.doc, documentResolver(test.store.doc,
       (type) => [old, target, remote].find((item) => item.type === type)), { instancePath: [], node: asNodeId('instance') })!
     expect(topology.projectedParentLinks.map((wire) => direction === 'input' ? wire.to.endpoint : wire.from.endpoint)).toEqual([
       { node: 'n100', port: `entries.item0${suffix}` },
-      ...(count === 3 ? [{ node: 'n100', port: `entries.item2${suffix}` }] : []),
+      ...(retainsLast ? [{ node: 'n100', port: `entries.item2${suffix}` }] : []),
     ])
     test.undo()
     expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
