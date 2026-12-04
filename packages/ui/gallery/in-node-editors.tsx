@@ -26,6 +26,8 @@ import {
 import {
   CanvasAnglePicture,
   CanvasCropOverlay,
+  CanvasRegions,
+  type CanvasRegionBox,
   CanvasFrameRuler,
   CanvasShapeFrame,
   CanvasShapePath,
@@ -314,6 +316,24 @@ function EditorBody(props: { row: SpaceRow; example: InNodeEditorExample; declar
         <CanvasMediaSummary incoming="512 x 384 in" kept={state()['known'] === false ? 'Not known before a run' : 'keeps 328 x 292'} />
       </>
     }
+    case 'core.regions': {
+      const frame = { width: 640, height: 400 }
+      const [boxes, setBoxes] = createSignal<readonly CanvasRegionBox[]>(state()['empty'] === true ? [] : [
+        { x: 35, y: 28, width: 560, height: 330, label: 'background' },
+        { x: 230, y: 110, width: 210, height: 135, label: 'shop sign' },
+      ])
+      const [picked, setPicked] = createSignal<number | undefined>(state()['empty'] === true ? undefined : 1)
+      return picture(<CanvasShapeFrame size={frame}><CanvasRegions frame={frame} boxes={boxes()} color={defaultTokens.typeColors['REGION'] ?? ''}
+        selected={picked()} label="Boxes picture" empty="Drag to draw a box." bringToFront="Bring to front" sendToBack="Send to back"
+        removeLabel="Remove box" resetLabel="Reset to wired regions" onSelect={setPicked}
+        onAdd={(box) => { setPicked(boxes().length); setBoxes([...boxes(), box]) }}
+        onChange={(index, box) => setBoxes(boxes().map((item, at) => at === index ? { ...item, ...box } : item))}
+        onRemove={(index) => { setPicked(undefined); setBoxes(boxes().filter((_, at) => at !== index)) }}
+        onOrder={(index, front) => {
+          const box = boxes()[index]!, rest = boxes().filter((_, at) => at !== index)
+          setBoxes(front ? [...rest, box] : [box, ...rest]); setPicked(front ? rest.length : 0)
+        }} /></CanvasShapeFrame>)
+    }
     case 'core.shape': {
       const look = str(state(), 'shape') ?? 'polygon'
       const frames = num(state(), 'frames') ?? 1
@@ -572,6 +592,7 @@ export function InNodeEditorsGallery(props: { theme: 'dark' | 'light' }) {
     ['Crop', (example) => example.card === 41],
     ['Trim video', (example) => example.card === 42],
     ['Shape', (example) => example.card === 43],
+    ['Boxes', (example) => example.card === 44],
   ]
   return (
     <For each={groups}>

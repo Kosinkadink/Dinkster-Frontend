@@ -2,6 +2,7 @@
   "cropWidget.open": "裁剪画面",
   "trimWidget.open": "截取画面",
   "shapeWidget.open": "形状画面",
+  "regionsWidget.open": "框选画面",
   "inNodeShape.removePoint": "删除点",
   "inNodeShape.points": "点位图",
   "inNodeShape.frame": "{frame} / {count}",

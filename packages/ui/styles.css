@@ -1906,6 +1906,17 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-crop-box { fill: transparent; stroke: var(--dinkster-accent-border); stroke-width: 2; vector-effect: non-scaling-stroke; cursor: move; }
 .dinkster-crop-handle { fill: var(--dinkster-accent-border); cursor: crosshair; }
 .dinkster-crop-overlay[data-disabled='true'] { pointer-events: none; }
+.dinkster-regions { position: absolute; inset: 0; }
+.dinkster-regions-boxes { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; user-select: none; outline: none; cursor: crosshair; }
+.dinkster-region rect { fill-opacity: 0.08; stroke-width: 1.5; }
+.dinkster-region[data-selected='true'] rect { fill: var(--dinkster-accent-border); stroke: var(--dinkster-accent-border); }
+.dinkster-region[data-selected='true'] { color: var(--dinkster-accent-border); }
+.dinkster-region-tag { display: inline-block; max-width: 100%; box-sizing: border-box; padding: var(--dinkster-space-2) var(--dinkster-space-4); border-radius: var(--dinkster-radius-small); background: currentColor; font-family: var(--dinkster-font-family); font-size: var(--dinkster-type-body-size); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dinkster-region-tag span { color: var(--dinkster-surface-canvas); }
+.dinkster-region-draft { fill: var(--dinkster-accent-border); fill-opacity: 0.08; stroke: var(--dinkster-accent-border); stroke-width: 1.5; }
+.dinkster-regions-empty { fill: var(--dinkster-text-muted); text-anchor: middle; font-family: var(--dinkster-font-family); font-size: var(--dinkster-type-body-size); pointer-events: none; }
+.dinkster-regions .dinkster-crop-overlay { pointer-events: none; }
+.dinkster-regions .dinkster-crop-box, .dinkster-regions .dinkster-crop-handle { pointer-events: auto; }
 .dinkster-shape-frame { background: var(--dinkster-surface-inset); box-shadow: inset 0 0 0 var(--dinkster-border-width) var(--dinkster-border-subtle); }
 .dinkster-shape-tint { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0.4; pointer-events: none; }
 .dinkster-shape-points { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; touch-action: none; user-select: none; outline: none; cursor: crosshair; }

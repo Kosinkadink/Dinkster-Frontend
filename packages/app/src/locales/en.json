@@ -2,6 +2,7 @@
   "cropWidget.open": "Crop picture",
   "trimWidget.open": "Trim picture",
   "shapeWidget.open": "Shape picture",
+  "regionsWidget.open": "Boxes picture",
   "inNodeShape.removePoint": "Remove point",
   "inNodeShape.points": "Points picture",
   "inNodeShape.frame": "{frame} / {count}",
