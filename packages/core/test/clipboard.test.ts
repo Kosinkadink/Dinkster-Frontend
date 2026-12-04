@@ -95,6 +95,27 @@ const connectedPaste = (doc: WorkflowDocument, graphId: string, envelope: Dinkst
 }
 
 describe('Dinkster clipboard', () => {
+  it('refuses self and ancestor paste without changing the document or adding Undo history', () => {
+    const doc = nestedSubgraphDocument()
+    const envelope = serializeSelection(doc, 'g0', { nodes: ['instance'], reroutes: [] })!
+    for (const destination of ['outer', 'inner']) {
+      const store = new DocumentStore(doc, coreCommandRegistry())
+      const plan = planClipboardPaste(doc, destination, envelope)!
+      const before = store.doc
+      expect(store.dispatch(plan.invocation)).toMatchObject({
+        ok: false,
+        diagnostics: [{ code: 'clipboard.recursive', message: 'A subgraph cannot be pasted inside itself or one of its children.' }],
+      })
+      expect(store.doc).toBe(before)
+      expect(store.undo()).toBe(false)
+    }
+    const store = new DocumentStore(doc, coreCommandRegistry())
+    expect(store.dispatch(planClipboardPaste(doc, 'g0', envelope)!.invocation).ok).toBe(true)
+    expect(Object.values(store.doc.graphs.g0!.nodes).filter((node) => node.type === '#outer')).toHaveLength(2)
+    expect(store.undo()).toBe(true)
+    expect(Object.keys(store.doc.graphs.g0!.nodes)).toEqual(['instance'])
+  })
+
   it('preserves minimized state and expanded size through copy and paste', () => {
     const source = document()
     ;(source.view.graphs.g0!.nodes.a as { collapsed?: boolean; size?: { width: number; height: number } }).collapsed = true
