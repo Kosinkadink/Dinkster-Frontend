@@ -371,6 +371,7 @@ export interface ElaboratedOutput {
   readonly mirrorContext?: FormulaContext
   /** The declared scope of this output's item-count formula. */
   readonly countContext?: FormulaContext
+  readonly mediaFacts?: ReturnType<NonNullable<ElaborateOptions['inputFacts']>>
   readonly origin: ElaboratedOrigin
   /** Canonical backend output id when it differs from the flattened id. */
   readonly backendId?: string
@@ -815,6 +816,8 @@ export interface ElaborateOptions {
   readonly inputFacts?: (path: string) => (Readonly<Partial<Record<FileFactName, number>>> & {
     readonly sizes?: readonly string[]
     readonly kind?: string
+    /** Facts deferred to execution, rather than unavailable or invalid file facts. */
+    readonly pending?: readonly FileFactName[]
   }) | undefined
   /**
    * Flattened ids of rows that have a problem (an error or a warning) found
@@ -1287,6 +1290,8 @@ function elaboratePass(
   let readWaiting = false
   /** The last field a formula read that is empty, with nothing chosen and no default. */
   let readEmpty: string | undefined
+  let readFactUnavailable = false
+  let readFactPending = false
 
   /**
    * What a formula reads for an automatic field with nothing stored: its
@@ -1321,6 +1326,8 @@ function elaboratePass(
     working.add(path)
     const outer = readWaiting
     const outerEmpty = readEmpty
+    const outerFactPending = readFactPending
+    const outerFactUnavailable = readFactUnavailable
     const outerLookups = readingLookups
     const dependencies = new Set<LookupSite>()
     readingLookups = dependencies
@@ -1332,6 +1339,8 @@ function elaboratePass(
       working.delete(path)
       readWaiting = outer
       readEmpty = outerEmpty
+      readFactPending = outerFactPending
+      readFactUnavailable = outerFactUnavailable
       formulaLookups.set(path, dependencies)
       readingLookups = outerLookups
       for (const site of dependencies) readingLookups?.add(site)
@@ -1406,9 +1415,13 @@ function elaboratePass(
     } else {
       readWaiting = false
       readEmpty = undefined
+      readFactPending = false
+      readFactUnavailable = false
       const outcome = evaluate(automatic.formula, scope)
       if (outcome.kind === 'unknown' && readEmpty !== undefined)
         return { value: fallback, state: 'not-known', reason: 'argument-empty', waitingFor: readEmpty }
+      if (outcome.kind === 'unknown' && (readFactPending || readWaiting) && !readFactUnavailable && row.automaticFallbackSafe === true)
+        return { value: null, state: 'not-known', reason: 'argument-unknown' }
       if (outcome.kind === 'unknown') return standIn('unknown')
       if (outcome.kind === 'failed') return standIn('failed')
       found = outcome.value
@@ -1671,6 +1684,8 @@ function elaboratePass(
       if (fact === 'kind' && held?.kind !== undefined) return held.kind
       if (fact !== 'filename' && fact !== 'kind') {
         const numeric = (held ?? (isAssetRefValue(value) ? options.fileFacts?.(value.digest) : undefined))?.[fact]
+        if (numeric === undefined && held?.pending?.includes(fact)) readFactPending = true
+        else if (numeric === undefined || !Number.isFinite(numeric)) readFactUnavailable = true
         if (numeric === undefined || !Number.isFinite(numeric)) return undefined
         return fact === 'width' || fact === 'height' || fact === 'frames'
           ? Number.isSafeInteger(numeric) ? BigInt(numeric) : undefined : numeric
@@ -2147,6 +2162,20 @@ function elaboratePass(
       return
     }
     const own = labelOf(row.labelFormula ?? row.displayName, row.id, scope)
+    const mediaFacts: Partial<Record<FileFactName, number>> = {}
+    const pending: FileFactName[] = []
+    for (const [name, formula] of Object.entries(row.mediaFacts ?? {})) {
+      readFactUnavailable = false
+      readFactPending = false
+      const outcome = evaluate(formula.formula, scope)
+      if (outcome.kind === 'unknown' && !readFactUnavailable) pending.push(name as FileFactName)
+      else {
+        const value = outcome.kind === 'value' && (typeof outcome.value === 'number' || typeof outcome.value === 'bigint')
+          ? Number(outcome.value) : NaN
+        mediaFacts[name as FileFactName] = Number.isFinite(value) && value > 0
+          && (!['width', 'height', 'frames'].includes(name) || Number.isSafeInteger(value)) ? value : NaN
+      }
+    }
     const boxedLabel = label === undefined && scope.inMemberBox && scope.labelPrefix !== undefined
     push({
       kind: 'output',
@@ -2162,6 +2191,7 @@ function elaboratePass(
       ...common(scope),
       ...(scope.ghost || scope.dormant || row.unavailable !== undefined ? { wireable: false as const } : {}),
       ...(row.mirror !== undefined && !scope.mirrorUnavailable ? { mirrorContext: contextOf(scope) } : {}),
+      ...(row.mediaFacts !== undefined && !scope.mirrorUnavailable ? { mediaFacts: { ...mediaFacts, pending } } : {}),
       ...(isFormulaSpec(row.listCount) && !scope.mirrorUnavailable ? { countContext: contextOf(scope) } : {}),
       ...(scope.kept !== undefined ? { kept: scope.kept } : {}),
       ...(row.unavailable !== undefined ? { kept: row.unavailable.message } : {}),
