@@ -91,12 +91,12 @@ describe('problemDisplay', () => {
     const doc: WorkflowDocument = { ...base, graphs: { ...base.graphs,
       g0: { ...base.graphs.g0!, nodes: {
         source: { id: asNodeId('source'), type: 'Sampler', values: {} },
-        instance: { ...base.graphs.g0!.nodes.instance!, title: 'Image tools' },
+        instance: { ...base.graphs.g0!.nodes.instance!, title: 'Stale image tools' },
       }, links: {
         wire: { id: asLinkId('wire'), from: { node: asNodeId('source'), port: asPortId('image') },
           to: { node: asNodeId('instance'), port: asPortId('incoming') } },
       } },
-      inner: { ...base.graphs.inner!, boundary: boundaryOf([{ id: 'incoming' as never, binds: binding }], []) },
+      inner: { ...base.graphs.inner!, name: 'Image tools', boundary: boundaryOf([{ id: 'incoming' as never, binds: binding }], []) },
     }, occurrenceTopologies: {
       instance: { owner: { instancePath: [], node: asNodeId('instance') }, bodyGraph: asGraphDefId('inner'),
         links: {}, nextOrdinal: 0, suppressedDeliveries: [{ kind: 'projectedLeg',
