@@ -3,7 +3,7 @@
  * tabs, the box opened by a tab click and nothing else, highlight from a line
  * to its row, and one list behind the tab, the box and Problems.
  */
-import { expect, openRailPanel, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, mockProjectPacks, openRailPanel, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 interface Rect { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number }
 const overlaps = (a: Rect, b: Rect): boolean => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
@@ -59,6 +59,51 @@ test.beforeEach(async ({ page }) => {
   } }))
   await page.goto('/')
   await waitForWorkspaceReady(page)
+})
+
+test('Problems removes retained input findings when their node is deleted', async ({ page }, testInfo) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{
+      type: 'RequiredImage', displayName: 'Blur Image', category: 'test', source: 'v3', isOutputNode: true,
+      body: [{ kind: 'input', id: 'image', type: { kind: 'concrete', name: 'IMAGE' }, optional: false }],
+    }])
+    await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'deleted-problem', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'root', nodes: {
+        blur: { id: 'blur', type: 'RequiredImage', values: {} },
+      }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 } },
+      view: { graphs: { g0: { nodes: { blur: { position: { x: 100, y: 100 } } } } } },
+    }, 'Deleted problem')
+    const tab = app.activeTab()!
+    const result = app.compileTab(tab) as import('@dinkster/core').CompileResult
+    const missing = (result.ok ? result.artifact.diagnostics : result.diagnostics).find(diagnostic => diagnostic.code === 'compile.input.missing')!
+    if (!missing) throw new Error('Expected a real missing input compiler finding')
+    app.reportProblems(tab.id, [missing, {
+      ...missing, origin: 'validation', code: 'validation.missing-input', message: 'image needs a value or a wire.',
+    }, { severity: 'warning', origin: 'import', code: 'import.notice', message: 'Workflow notice remains.' }])
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  })
+  await openRailPanel(page, 'Problems')
+  const panel = page.getByTestId('problems-panel')
+  await expect(panel).toContainText('Blur Image')
+  await expect(panel).toContainText('is required')
+  await page.screenshot({ path: testInfo.outputPath('before-deletion.png'), animations: 'disabled' })
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.dispatchEditTo(app.activeTab()!, { command: 'node.remove', params: { graphId: 'g0', nodeIds: ['blur'] } })
+  })
+  await page.screenshot({ path: testInfo.outputPath('after-deletion.png'), animations: 'disabled' })
+  await expect(panel.locator('.problem-box-line')).toHaveCount(1)
+  await expect(panel).toContainText('Workflow notice remains.')
+  await expect(panel).not.toContainText('is required')
+  await expect(panel).not.toContainText('needs a value or a wire')
+  await page.getByTestId('graph-canvas').click({ position: { x: 500, y: 300 } })
+  await page.keyboard.press('Control+z')
+  await expect(panel).toContainText('Blur Image')
+  await expect(panel).toContainText('is required')
+  await expect(panel.locator('.problem-box-line')).toHaveCount(2)
+  await page.screenshot({ path: testInfo.outputPath('after-undo.png'), animations: 'disabled' })
 })
 
 test('a blocked tab opens its full reason in the shared box and toggles closed', async ({ page }) => {
@@ -484,4 +529,69 @@ test('a long declared fix wraps inside a narrow Problems panel and stays one wor
   })
   await page.mouse.click(box.x, box.y)
   await expect.poll(values).toEqual({ w: 6 })
+})
+
+test('removing a missing node refuses a used output until its wire is removed', async ({ page }) => {
+  await mockProjectPacks(page)
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 2, dinkster: { version: 'join-fix-fixture', schemaWire: 2 },
+    nodes: {
+      ImageSource: { body: [{ kind: 'output', id: 'image', type: { kind: 'concrete', types: ['IMAGE'] } }] },
+      ImagePreview: { displayName: 'Preview image', outputNode: true,
+        body: [{ kind: 'input', id: 'image', required: true, type: { kind: 'concrete', types: ['IMAGE'] } }],
+        replacements: [{ kind: 'join', from: 'MissingImageEffect', apply: 'fix', joins: [{ input: 'image', output: 'image' }],
+          sourceBody: [
+            { kind: 'input', id: 'image', required: true, type: { kind: 'concrete', types: ['IMAGE'] } },
+            { kind: 'output', id: 'image', type: { kind: 'concrete', types: ['IMAGE'] } },
+            { kind: 'output', id: 'mask', type: { kind: 'concrete', types: ['IMAGE'] } },
+          ] }],
+      },
+    },
+  } }))
+  await page.reload()
+  await waitForWorkspaceReady(page, 2)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.openDocument({ version: 0.4, nodes: [
+      { id: 1, type: 'ImageSource', pos: [30, 80], outputs: [{ name: 'image', links: [1] }] },
+      { id: 2, type: 'MissingImageEffect', pos: [350, 80], inputs: [{ name: 'image', link: 1 }],
+        outputs: [{ name: 'image', links: [2] }, { name: 'mask', links: [3] }] },
+      { id: 3, type: 'ImagePreview', pos: [760, 80], inputs: [{ name: 'image', link: 2 }] },
+      { id: 4, type: 'ImagePreview', pos: [760, 360], inputs: [{ name: 'image', link: 3 }] },
+    ], links: [[1, 1, 0, 2, 0, 'IMAGE'], [2, 2, 0, 3, 0, 'IMAGE'], [3, 2, 1, 4, 0, 'IMAGE']] }, 'Missing image effect')
+    const tab = app.activeTab()!
+    const result = app.compileTab(tab)!
+    if (!result.ok) app.reportProblems(tab.id, result.diagnostics)
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  })
+  await openRailPanel(page, 'Problems')
+  const panel = page.getByTestId('problems-panel')
+  await expect(panel.getByRole('button', { name: 'Fix all', exact: true })).toHaveCount(0)
+  const errorTab = await tabPoint(page, 'n2', 'core.problem.error')
+  await page.mouse.click(errorTab.x, errorTab.y)
+  const box = page.getByTestId('problem-box')
+  const remove = box.getByRole('button', { name: 'Remove and join wires', exact: true })
+  await expect(box).toContainText('Joining its wires can change the result.')
+  await expect(remove).toHaveAttribute('data-role', 'remove')
+  const original = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
+  await remove.click()
+  const refusal = 'Its mask output is still used by Preview image. Unplug it first.'
+  await expect(box).toContainText(refusal)
+  await expect(box.getByRole('button', { name: 'Check again', exact: true })).toBeVisible()
+  await page.getByTestId('graph-canvas').focus()
+  await expect(panel).toContainText(refusal)
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)).toEqual(original)
+  expect((await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.dispatch({
+    command: 'link.disconnect', params: { graphId: 'g0', linkId: 'l3' },
+  }))).ok).toBe(true)
+  await panel.getByRole('button', { name: 'Remove and join wires', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n2 === undefined)).toBe(true)
+  expect(await page.evaluate(() => Object.values(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.links)
+    .map((link) => [link.from, link.to]))).toEqual([
+    [{ node: 'n1', port: 'image' }, { node: 'n3', port: 'image' }],
+  ])
+  await page.getByTestId('graph-canvas').focus()
+  await page.keyboard.press('Control+z')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n2 !== undefined)).toBe(true)
+  expect(await page.evaluate(() => Object.keys(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.links))).toHaveLength(2)
 })
