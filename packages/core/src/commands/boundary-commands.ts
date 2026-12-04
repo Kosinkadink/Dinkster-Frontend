@@ -292,8 +292,15 @@ const newBindingParams = (doc: WorkflowDocument, params: JsonObject, context: Co
   if (!isSide(params.side) || context.kind !== 'initial') return params
   const binding = bindingFromParams(params, params.side)
   if (binding !== undefined && typeof params.graphId === 'string' && params.displayName === undefined) {
-    const label = newBoundaryDisplayName(doc, params.graphId, binding, params.side, context)
+    let label = newBoundaryDisplayName(doc, params.graphId, binding, params.side, context)
     const base = binding.kind === 'widgetTap' ? binding.tap : binding.port
+    if (params.side === 'outputs') {
+      const names = new Set(boundaryItems(doc.graphs[params.graphId]?.boundary, 'outputs').map((item) =>
+        item.displayName ?? (item.binds.kind === 'unbound' ? item.id : item.binds.kind === 'widgetTap' ? item.binds.tap : item.binds.port)))
+      const original = label ?? base
+      label = original
+      for (let suffix = 2; names.has(label); suffix++) label = `${original} ${suffix}`
+    }
     if (label !== undefined && label !== base) params = { ...params, displayName: label }
   }
   if (params.side !== 'inputs') return params

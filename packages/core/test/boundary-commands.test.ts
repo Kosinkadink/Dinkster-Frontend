@@ -110,6 +110,24 @@ describe('boundary commands in a batch', () => {
 // ---------------------------------------------------------------------------
 
 describe('boundary item lifecycle commands', () => {
+  it('gives repeated output exposures distinct labels without changing an explicit name', () => {
+    const schema: NodeSchema = { type: 'Batch', displayName: 'Batch', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'output', id: 'result', displayName: 'int', type: { kind: 'concrete', name: 'INT' } }] }
+    const store = new DocumentStore(subDoc([]), coreCommandRegistry(), 200, undefined,
+      () => ({ kind: 'initial', schemaResolverFor: () => () => schema }))
+    const expose = (displayName?: string) => store.dispatch({ command: 'boundary.addItem', params: {
+      graphId: 'sub', side: 'outputs', node: 'n1', port: 'result', ...(displayName === undefined ? {} : { displayName }),
+    } })
+    expect(expose().ok).toBe(true)
+    expect(expose('int 2').ok).toBe(true)
+    expect(expose().ok).toBe(true)
+    expect(boundaryItems(store.doc.graphs.sub!.boundary, 'outputs').map((item) => item.displayName)).toEqual(['int', 'int 2', 'int 3'])
+    expect(store.undo()).toBe(true)
+    expect(boundaryItems(store.doc.graphs.sub!.boundary, 'outputs').map((item) => item.displayName)).toEqual(['int', 'int 2'])
+    expect(expose('int').ok).toBe(true)
+    expect(boundaryItems(store.doc.graphs.sub!.boundary, 'outputs').at(-1)!.displayName).toBe('int')
+  })
+
   it('retargets a whole construct without changing its exposed identity, deterministically and undoably', () => {
     const exposure: BoundaryItem = {
       id: 'publicImages',
