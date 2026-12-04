@@ -30,8 +30,54 @@ import {
   type JsonObject,
   type PortRef,
   type SchemaResolver,
+  type RepeatPair,
 } from '@dinkster/core'
 import { defaultTokens, REROUTE_RADIUS, type Scene, type SceneNode } from '@dinkster/canvas'
+
+/** Use the real row geometry for imported frames, as for selection Repeat. */
+export function layoutImportedRepeat(before: WorkflowDocument, after: WorkflowDocument, graphId: string, pair: RepeatPair,
+  sceneOf: (document: WorkflowDocument, graphId: string) => Scene): WorkflowDocument {
+  const original = sceneOf(before, graphId)
+  const bodyId = after.graphs[graphId]!.nodes[pair.close]!.type.slice(1)
+  const bodyScene = sceneOf(after, bodyId)
+  const selected = original.nodes.filter((node) => pair.nodes.includes(node.id) && node.source === undefined)
+  const left = Math.min(...(selected.length > 0 ? selected : original.nodes.filter((node) => node.id === pair.open)).map((node) => node.x))
+  const top = Math.min(...(selected.length > 0 ? selected : original.nodes.filter((node) => node.id === pair.open)).map((node) => node.y))
+  const gap = defaultTokens.padX * 2
+  const helpers = bodyScene.nodes.filter((node) => !pair.nodes.includes(node.id) && node.source === undefined)
+  const helperLeft = left - Math.max(0, ...helpers.map((node) => node.layout.width)) - gap
+  const origin = { x: helpers.length > 0 ? helperLeft : left, y: top }
+  const tx = createTransactionBuilder(after)
+  let y = top
+  for (const node of bodyScene.nodes.filter((node) => node.source === undefined)) {
+    const source = selected.find((item) => item.id === node.id)
+    const position = source === undefined ? { x: helperLeft, y } : {
+      x: source.x, y: source.y + (source.frame?.stripHeight ?? 0) + (source.frame?.headerExtra ?? 0),
+    }
+    if (source === undefined) y += node.layout.height + gap
+    const view = after.view.graphs[bodyId]?.nodes[node.id] ?? {}
+    tx.set(['view', 'graphs', bodyId, 'nodes', node.id], { ...view,
+      position: { x: position.x - origin.x, y: position.y - origin.y } } as unknown as Json)
+  }
+  for (const route of original.reroutes.filter((route) => pair.reroutes.includes(route.id) && route.source === undefined))
+    tx.set(['view', 'graphs', bodyId, 'reroutes', route.id, 'position'], { x: route.x - origin.x, y: route.y - origin.y })
+  tx.set(['view', 'graphs', graphId, 'nodes', pair.close, 'position'], origin)
+  const projected = sceneOf(tx.current, graphId).nodes.find((node) => node.id === pair.close)!
+  const frameOrigin = { x: projected.frame!.offsetX - projected.x,
+    y: projected.frame!.offsetY - projected.y - (projected.frame!.stripHeight ?? 0) - (projected.frame!.headerExtra ?? 0) }
+  tx.set(['view', 'graphs', graphId, 'nodes', pair.close], {
+    position: { x: origin.x - frameOrigin.x, y: origin.y - frameOrigin.y },
+    frame: { open: true, origin: frameOrigin },
+  })
+  const scene = sceneOf(tx.current, graphId)
+  const frame = scene.nodes.find((node) => node.id === pair.close)!
+  const geometry: ResolvedGeometryItem[] = selected.map((node) => ({ kind: 'node', id: node.id,
+    x: node.x, y: node.y, width: node.layout.width, height: node.layout.height }))
+  const room = geometry.length === 0 ? undefined : repeatRoomInvocation(tx.current, scene, frame, geometry, gap)
+  if (room !== undefined)
+    executeCommand(coreCommandRegistry().get(room.command)!, tx.current, room.params!, tx, { kind: 'initial' })
+  return tx.current
+}
 
 export interface LifecycleSelectionSnapshot extends LifecycleSelectionInput {
   readonly geometry: readonly ResolvedGeometryItem[]

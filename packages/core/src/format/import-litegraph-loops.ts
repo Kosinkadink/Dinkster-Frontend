@@ -32,12 +32,22 @@ const endpointNode = (endpoint: Mutable): string | undefined =>
 export function convertLitegraphListConsumers(
   document: JsonObject,
   resolve: (type: string) => NodeSchema | undefined,
+  graphId = 'g0',
 ): void {
   const doc = document as Mutable
-  const graph = doc['graphs']['g0'] as Mutable
+  const graph = doc['graphs'][graphId] as Mutable
   const generated = new Map<string, NodeSchema>()
-  const localResolve = (type: string): NodeSchema | undefined =>
-    generated.get(type) ?? resolve(type)
+  const maps = new Map(Object.values(doc['graphs']).flatMap((definition: any) =>
+    Object.values(definition.nodes).filter((node: any) => node.region?.kind === 'map')
+      .map((node: any) => [node.type, node.region] as const)))
+  const localResolve = (type: string): NodeSchema | undefined => {
+    const known = generated.get(type)
+    if (known !== undefined) return known
+    const body = type.startsWith('#') ? doc['graphs'][type.slice(1)] : undefined
+    const schema = body ? deriveBoundarySchema(body, localResolve, maps.get(type)).schema : resolve(type)
+    if (schema !== undefined && body) generated.set(type, schema)
+    return schema
+  }
   const controls = new Set([
     'StartLoop',
     'EndLoop',
@@ -70,7 +80,10 @@ export function convertLitegraphListConsumers(
     const cached = sourceTypes.get(key)
     if (cached) return cached
     const source = graph['nodes'][traced.ref.node] as Mutable | undefined
-    const schema = source && localResolve(source['type'])
+    const body = source?.['type']?.startsWith('#') ? doc['graphs'][source['type'].slice(1)] : undefined
+    const schema = source && (body && source['region']
+      ? deriveBoundarySchema(body, localResolve, source['region']).schema
+      : localResolve(source['type']))
     if (!source || !schema || resolving.has(key)) return undefined
     resolving.add(key)
     const projectedInputs = incomingTo(traced.ref.node).flatMap((link) => {
@@ -85,7 +98,7 @@ export function convertLitegraphListConsumers(
         nets: {},
         reroutes: {},
       } as GraphDef,
-      localResolve,
+      (type) => type === source['type'] ? schema : localResolve(type),
       { projectedInputs },
     )
     const type = solved.portTypeOf(
@@ -191,8 +204,8 @@ export function convertLitegraphListConsumers(
             doc['view']['graphs'][defId] = {
               nodes: { body: { position: { x: 0, y: 0 } } },
             }
-            const endPosition = doc['view']['graphs']['g0']['nodes'][id]?.position
-            doc['view']['graphs']['g0']['nodes'][helperId] = {
+            const endPosition = doc['view']['graphs'][graphId]['nodes'][id]?.position
+            doc['view']['graphs'][graphId]['nodes'][helperId] = {
               position: { x: endPosition?.x ?? 0, y: (endPosition?.y ?? 0) + 400 },
             }
             generated.set(derived.schema.type, derived.schema)

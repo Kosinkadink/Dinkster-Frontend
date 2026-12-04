@@ -288,7 +288,7 @@ import { PanelRegistry, type PanelDescriptor } from './panels.js'
 import { resolveNodeOccurrence } from './problem-display.js'
 import { problemWireRemoval } from './problem-box.js'
 import { listInputActions, listInputInsertion, listInputTarget, type ListInputRepair } from './list-input-repairs.js'
-import { extractInvocation, repeatExtractInvocation } from './subgraph-lifecycle.js'
+import { extractInvocation, layoutImportedRepeat, repeatExtractInvocation } from './subgraph-lifecycle.js'
 import { ShellLayout } from './shell-layout.js'
 import { pollSupervisor } from './supervisor-poll.js'
 import { CommandRegistry, KeybindingRegistry, SettingsRegistry, SETTINGS_STORAGE_KEY, type AppCommand } from './settings.js'
@@ -9850,7 +9850,14 @@ export class AppState {
       ...installed.filter(({ rule }) => isImportRule(rule) || rule.sourceBody !== undefined || rule.migration !== undefined || rule.cases.every((branch) =>
         Object.entries(branch.inputs ?? {}).every(([target, mapping]) =>
           mapping.kind === 'constant' || mapping.input === target))),
-    ], registry.schemas.values())
+    ], registry.schemas.values(), (before, after, graphId, pair) => {
+      const measures = canvasMeasures(() => this.widgetRegistryForTab(undefined))
+      return layoutImportedRepeat(before, after, graphId, pair, (document, graphId) => buildScene({
+        document, graphId, resolve: documentResolver(document, registry.resolve), tokens: defaultTokens, ...measures,
+        seedControllerEnabled: this.settings.get<boolean>('features.seedController.enabled'),
+        renderVirtualNode: (node) => this.virtualNodeKinds.get(node.type)?.render(node),
+      }))
+    })
     const imported = result.document === undefined ? result : {
       ...result,
       document: initializeBoundaryViews(result.document, this.geometryResolvers(registry.resolve).boundaryPositionsFor).doc,

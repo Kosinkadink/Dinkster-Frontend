@@ -26,6 +26,7 @@
  */
 
 import { canonicalJson } from '../compile/hash.js'
+import { documentResolver } from '../compile/compile.js'
 import { diag, type Diagnostic } from '../diagnostics.js'
 import {
   allRowsOf,
@@ -70,6 +71,7 @@ import { joinedNodeRemovalInvocation, planReplacementJoins } from '../replace/jo
 import type { ReplacementPredicate, ReplacementRule } from '../replace/model.js'
 import type { SchemaResolver } from '../schema/derive-boundary.js'
 import { parseDinksterSchema } from '../schema/dinkster-wire.js'
+import { convertRepeatPairs } from '../replace/repeat-plan.js'
 
 // -- litegraph wire shapes (loose: this is foreign, hostile JSON) ------------
 
@@ -754,6 +756,7 @@ export function importLitegraph(
   translations: readonly ComfyTranslation[] = [],
   /** Installed schemas; a frontend PrimitiveNode becomes one of their primitives. */
   schemas: Iterable<NodeSchema> = [],
+  repeatLayout?: Parameters<typeof convertRepeatPairs>[4],
 ): ImportLitegraphResult {
   const available = [...schemas]
   const primitives = available.filter((schema) => primitiveOf(schema) !== undefined)
@@ -803,6 +806,21 @@ export function importLitegraph(
   for (const graph of Object.values(document.graphs)) for (const node of Object.values(graph.nodes)) {
     if (ambiguous.has(node.type)) diagnostics.push(imp('warning', 'import.translation.ambiguous', `node ${node.id} ('${node.type}'): multiple registry replacements; original node kept for review`))
   }
+  const repeatRules = [...bySource].flatMap(([source, { rule }]) => isRepeatReplacementRule(rule) ? [{ ...rule, from: source }] : [])
+  const repeated = convertRepeatPairs(document, repeatRules, available, resolveForImport, repeatLayout)
+  document = repeated.document
+  diagnostics.push(...repeated.diagnostics)
+  const mutable = JSON.parse(JSON.stringify(document)) as JsonObject
+  const mapped = new Set<string>()
+  const convertLists = (graphId: string): void => {
+    if (mapped.has(graphId)) return
+    mapped.add(graphId)
+    for (const node of Object.values(document.graphs[graphId]!.nodes))
+      if (node.type.startsWith('#')) convertLists(node.type.slice(1))
+    convertLitegraphListConsumers(mutable, documentResolver(mutable as unknown as WorkflowDocument, resolveForImport), graphId)
+  }
+  for (const graphId of Object.keys(document.graphs)) convertLists(graphId)
+  document = mutable as unknown as WorkflowDocument
   for (const [graphId, graph] of Object.entries(document.graphs)) {
     const pending = Object.values(graph.nodes).map((node) => ({ nodeId: node.id as string, sources: [] as string[], sourceClass: node.type }))
     for (let index = 0; index < pending.length; index++) {
@@ -2419,8 +2437,6 @@ function importLitegraphGraph(
       },
     },
   } as unknown as JsonObject
-
-  convertLitegraphListConsumers(document, resolve)
 
   // Error-level import diagnostics (e.g. untranslatable subgraph definitions)
   // block the import outright: a partially-translated workflow is corruption.

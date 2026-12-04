@@ -1,5 +1,6 @@
 import { createTransactionBuilder } from '../commands/contract.js'
 import { graphAllocator } from '../commands/alloc.js'
+import { documentResolver } from '../compile/compile.js'
 import { diag, type Diagnostic } from '../diagnostics.js'
 import { boundaryOf, mapBoundaryItems, type BoundaryBinding, type BoundaryItem, type GraphDef, type Json, type LinkData, type NamedNetData, type NodeData, type OccurrenceLinkData, type OccurrenceTopology, type RegionContract, type WorkflowDocument } from '../format/document.js'
 import { asGraphDefId, asLinkId, asNodeId, asPortId, isPortEndpoint, isRerouteRef, occurrenceKey, type LinkEndpoint, type NodeId, type OccurrenceRef, type PortRef } from '../ids.js'
@@ -8,9 +9,64 @@ import { primitiveForField, primitiveOf } from '../primitive.js'
 import { parseDinksterSchema } from '../schema/dinkster-wire.js'
 import { inputsOf, outputsOf, type NodeSchema } from '../schema/model.js'
 import type { SchemaResolver } from '../schema/derive-boundary.js'
-import type { LoopInput, LoopOutput } from './import-model.js'
+import type { LoopInput, LoopOutput, RepeatReplacementRule } from './import-model.js'
 import { resolveRepeatRecipe, type RepeatValue } from './repeat-recipe.js'
-import type { RepeatPair } from './repeat-topology.js'
+import { findRepeatPairs, type RepeatPair } from './repeat-topology.js'
+
+/** Nested pairs are one rewrite: an outer refusal must not leave its inner loop converted. */
+export function convertRepeatPairs(
+  document: WorkflowDocument,
+  rules: readonly RepeatReplacementRule[],
+  schemas: Iterable<NodeSchema>,
+  resolve: SchemaResolver,
+  layout?: (before: WorkflowDocument, after: WorkflowDocument, graphId: string, pair: RepeatPair) => WorkflowDocument,
+): { readonly document: WorkflowDocument; readonly diagnostics: readonly Diagnostic[] } {
+  const available = [...schemas]
+  const diagnostics: Diagnostic[] = []
+  for (const graphId of Object.keys(document.graphs)) {
+    const topology = findRepeatPairs(document.graphs[graphId]!, rules, documentResolver(document, resolve))
+    for (const refusal of topology.refusals) diagnostics.push(diag('warning', 'import', `import.repeat.${refusal.reason}`,
+      'This loop cannot be matched safely. Its nodes and wires were kept.', {
+        refs: refusal.nodes.map((nodeId) => ({ graphId, nodeId })),
+      }))
+    const units: { pairs: RepeatPair[]; nodes: Set<string> }[] = []
+    for (const pair of topology.pairs) {
+      const nodes = new Set([pair.open, pair.close, ...pair.nodes])
+      const related = units.filter((unit) => [...nodes].some((id) => unit.nodes.has(id)))
+      const merged = { pairs: [...related.flatMap((unit) => unit.pairs), pair],
+        nodes: new Set([...related.flatMap((unit) => [...unit.nodes]), ...nodes]) }
+      for (const unit of related) units.splice(units.indexOf(unit), 1)
+      units.push(merged)
+    }
+    for (const unit of units) {
+      let candidate = document
+      const pending: Diagnostic[] = []
+      let refused = false
+      for (const original of unit.pairs) {
+        const localResolve = documentResolver(candidate, resolve)
+        const pair = findRepeatPairs(candidate.graphs[graphId]!, rules, localResolve).pairs
+          .find((pair) => pair.open === original.open && pair.close === original.close)
+        if (pair === undefined) {
+          pending.push(diag('warning', 'import', 'import.repeat.changed',
+            'This loop cannot be kept around the loops inside it. Its nodes and wires were kept.', {
+              refs: [{ graphId, nodeId: original.open }, { graphId, nodeId: original.close }],
+            }))
+          refused = true
+          break
+        }
+        const planned = planRepeatReplacement(candidate, graphId, pair, available, localResolve)
+        pending.push(...planned.diagnostics)
+        if (planned.document === undefined) { refused = true; break }
+        candidate = layout?.(candidate, planned.document, graphId, pair) ?? planned.document
+      }
+      diagnostics.push(...pending.map((entry) => ({ ...entry,
+        severity: entry.severity === 'error' ? 'warning' as const : entry.severity,
+      })))
+      if (!refused) document = candidate
+    }
+  }
+  return { document, diagnostics }
+}
 
 /** Build on scratch records; publish one transaction only after every cut is accounted for. */
 export function planRepeatReplacement(
@@ -297,6 +353,7 @@ export function planRepeatReplacement(
   })
   if (diagnostics.some((entry) => entry.severity === 'error')) return { diagnostics }
   parentNodes[pair.close] = { id: asNodeId(pair.close), type: `#${bodyId}`, title: 'Repeat', values,
+    ext: { 'importer.comfyTranslation': { sourceClass: pair.rule.from, loopOpen: pair.rule.open } },
     ...(Object.keys(controllers).length === 0 ? {} : { controllers }),
     region: { kind: 'repeat', ...(countPort === undefined ? {} : { countPort }),
       ...(repeat.until === undefined ? {} : { untilOutput: repeat.until }),
@@ -309,6 +366,24 @@ export function planRepeatReplacement(
     ...(boundary === undefined ? {} : { boundary }) } as unknown as Json)
   allocator.commit()
   tx.set(['graphs', bodyId, 'nextOrdinal'], tx.current.graphs[graphId]!.nextOrdinal)
+  const view = document.view.graphs[graphId] ?? { nodes: {} }
+  tx.set(['view', 'graphs', graphId], { ...view,
+    nodes: { ...Object.fromEntries(Object.entries(view.nodes).filter(([id]) => parentNodes[id] !== undefined)),
+      [pair.close]: { position: { x: 0, y: 0 }, frame: { open: true } } },
+    reroutes: Object.fromEntries(Object.entries(view.reroutes ?? {}).filter(([id]) => !routes.has(id))),
+    ...(view.groupMembership === undefined ? {} : { groupMembership: { ...view.groupMembership,
+      nodes: Object.fromEntries(Object.entries(view.groupMembership.nodes).filter(([id]) => parentNodes[id] !== undefined)),
+      reroutes: Object.fromEntries(Object.entries(view.groupMembership.reroutes).filter(([id]) => !routes.has(id))),
+    } }),
+    collapsedNets: view.collapsedNets?.filter((id) => parentNets[id] !== undefined),
+    guideNets: view.guideNets?.filter((id) => parentNets[id] !== undefined),
+  } as unknown as Json)
+  tx.set(['view', 'graphs', bodyId], {
+    nodes: Object.fromEntries(Object.entries(view.nodes).filter(([id]) => bodyNodes[id] !== undefined)),
+    reroutes: Object.fromEntries(Object.entries(view.reroutes ?? {}).filter(([id]) => routes.has(id))),
+    collapsedNets: view.collapsedNets?.filter((id) => bodyNets[id] !== undefined),
+    guideNets: view.guideNets?.filter((id) => bodyNets[id] !== undefined),
+  } as unknown as Json)
   const rebaseOwner = (owner: OccurrenceRef): OccurrenceRef => {
     const path: NodeId[] = []
     let id: string = document.root
