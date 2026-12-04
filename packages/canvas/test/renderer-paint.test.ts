@@ -1704,6 +1704,25 @@ describe('graph image reuse', () => {
       renderer.setOverlay({ selection: new Set(['cached-2']), dragOffsets: new Map([['cached-2', { dx: 48, dy: 24 }]]) })
       renderer.renderNow()
       expect(images.length).toBe(afterDragStart)
+      // Background compile/diagnostic/preview-status refreshes mid-drag must not rebuild retained tiles.
+      renderer.setNodePreviews({ 'cached-0': { status: 'loading', download: { src: '/a', name: 'a.png', load: async () => new Blob() } } })
+      renderer.renderNow()
+      const afterInitialPreview = images.length
+      renderer.setScene({
+        ...draggedScene,
+        diagnostics: [{ severity: 'warning', origin: 'validation', code: 'bg.warn', message: 'background check' }],
+        typeAcceptance: { atoms: {}, assetDecoders: [], batchMerges: [] },
+        groupMembership: { nodes: { 'cached-2': 'g-1' }, groups: {}, reroutes: {}, boundary: {} },
+      })
+      renderer.setNodePreviews({ 'cached-0': { status: 'loading', download: { src: '/a', name: 'a.png', load: async () => new Blob() } } })
+      renderer.setTypeDisplayNames(renderer.getTokens().typeDisplayNames)
+      renderer.setGridVisible(renderer.getGridVisible())
+      renderer.setOverlay({ selection: new Set(['cached-2']), dragOffsets: new Map([['cached-2', { dx: 64, dy: 32 }]]) })
+      renderer.renderNow()
+      expect(images.length).toBe(afterInitialPreview)
+      renderer.setNodePreviews({})
+      renderer.renderNow()
+      const afterPreviewClear = images.length
       renderer.setPendingEdits([{
         command: 'node.move',
         params: {
@@ -1714,7 +1733,7 @@ describe('graph image reuse', () => {
       renderer.setOverlay({ selection: new Set(['cached-2']) })
       renderer.renderNow()
       const afterReleaseCommit = images.length
-      expect(afterReleaseCommit).toBeGreaterThan(afterDragStart)
+      expect(afterReleaseCommit).toBeGreaterThan(afterPreviewClear)
       const acceptedMovedScene: typeof draggedScene = {
         ...draggedScene,
         nodes: draggedScene.nodes.map((node) => node.id === 'cached-2'

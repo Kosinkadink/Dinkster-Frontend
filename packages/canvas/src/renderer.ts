@@ -966,6 +966,23 @@ function sameLinkTilePaintWithoutPosition(a: Scene['links'][number], b: Scene['l
   return structuralEqual(sourceA, sourceB)
 }
 
+function isMutablePreviewImage(image: CanvasImageSource | undefined): boolean {
+  if (image === undefined) return false
+  if (typeof ImageBitmap !== 'undefined' && image instanceof ImageBitmap) return false
+  if (typeof HTMLImageElement !== 'undefined' && image instanceof HTMLImageElement) return false
+  return true
+}
+
+function stripPreviewCallbacks(preview: PreviewMap[string] | undefined): unknown {
+  if (preview === undefined) return undefined
+  const { audio, download, ...rest } = preview
+  return {
+    ...rest,
+    ...(audio === undefined ? {} : { audio: { identity: audio.identity, meta: audio.meta, canScrub: audio.canScrub, canSelectBatch: audio.canSelectBatch, initialBatch: audio.initialBatch } }),
+    ...(download === undefined ? {} : { download: { src: download.src, name: download.name, previewOnly: download.previewOnly } }),
+  }
+}
+
 export class CanvasRenderer {
   private baseScene: Scene = { graphId: '', nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
   private pendingEdits: readonly CommandInvocation[] = []
@@ -1037,13 +1054,27 @@ export class CanvasRenderer {
   }
 
   private replacePaintScene(scene: Scene): void {
-    const { nodes: beforeNodes, links: beforeLinks, ...before } = this.scene
-    const { nodes: afterNodes, links: afterLinks, ...after } = scene
+    const {
+      nodes: beforeNodes, links: beforeLinks, groups: beforeGroups, reroutes: beforeReroutes,
+      diagnostics: _beforeDiagnostics, typeAcceptance: _beforeAcceptance,
+      groupMembership: _beforeMembership, occurrence: _beforeOccurrence,
+      ...before
+    } = this.scene
+    const {
+      nodes: afterNodes, links: afterLinks, groups: afterGroups, reroutes: afterReroutes,
+      diagnostics: _afterDiagnostics, typeAcceptance: _afterAcceptance,
+      groupMembership: _afterMembership, occurrence: _afterOccurrence,
+      ...after
+    } = scene
     if (!structuralEqual(before, after) ||
         beforeNodes.length !== afterNodes.length ||
         beforeNodes.some((node, index) => node.id !== afterNodes[index]?.id) ||
         beforeLinks.length !== afterLinks.length ||
-        beforeLinks.some((link, index) => link.id !== afterLinks[index]?.id)) {
+        beforeLinks.some((link, index) => link.id !== afterLinks[index]?.id) ||
+        beforeGroups.length !== afterGroups.length ||
+        beforeGroups.some((group, index) => group.id !== afterGroups[index]?.id) ||
+        beforeReroutes.length !== afterReroutes.length ||
+        beforeReroutes.some((reroute, index) => reroute.id !== afterReroutes[index]?.id)) {
       this.scene = scene
       this.invalidate()
       return
@@ -1736,6 +1767,7 @@ export class CanvasRenderer {
   }
 
   setTypeDisplayNames(typeDisplayNames: DesignTokens['typeDisplayNames']): void {
+    if (structuralEqual(this.tokens.typeDisplayNames, typeDisplayNames)) return
     this.tokens = { ...this.tokens, typeDisplayNames }
     this.invalidate()
   }
@@ -2225,8 +2257,15 @@ export class CanvasRenderer {
 
   /** Preview imagery/placeholders per node, allocated inside the node body. */
   setNodePreviews(previews: PreviewMap): void {
-    // Canvas/video pixels can change without replacing their source object.
-    this.invalidateNodeTiles(new Set(Object.keys(previews)))
+    // Canvas/video pixels can change without replacing their source object;
+    // immutable decoded images and status-only entries invalidate only when changed.
+    const mutableIds = new Set<string>()
+    for (const [id, preview] of Object.entries(previews)) {
+      if (isMutablePreviewImage(preview.image) || preview.animation?.frames.some((frame) => isMutablePreviewImage(frame))) {
+        mutableIds.add(id)
+      }
+    }
+    if (mutableIds.size > 0) this.invalidateNodeTiles(mutableIds)
     // Body regions follow which nodes have a preview and what each minimized
     // node has to show; caption contents do not change the node's width.
     const regionSignature = (map: PreviewMap): string => [
@@ -2240,7 +2279,9 @@ export class CanvasRenderer {
     ].join('\u0000')
     const before = regionSignature(this.previews)
     const after = regionSignature(previews)
-    this.updateNodePaint(this.previews, previews, () => {
+    const beforeStripped = Object.fromEntries(Object.entries(this.previews).map(([id, p]) => [id, stripPreviewCallbacks(p)]))
+    const afterStripped = Object.fromEntries(Object.entries(previews).map(([id, p]) => [id, stripPreviewCallbacks(p)]))
+    this.updateNodePaint(beforeStripped, afterStripped, () => {
       this.previews = previews
       if (before !== after) {
         this.replacePaintScene(this.sceneWithBodyRegions(withPendingSceneEdits(this.baseScene, this.pendingEdits)))
@@ -2328,8 +2369,9 @@ export class CanvasRenderer {
   private gridVisible = true
 
   setGridVisible(visible: boolean): void {
+    if (this.gridVisible === visible) return
     this.gridVisible = visible
-    this.invalidate()
+    this.requestRender()
   }
 
   getGridVisible(): boolean {
@@ -2455,7 +2497,10 @@ export class CanvasRenderer {
     const sameDynamic = prevDynamicIds.size === nextDynamicIds.size &&
       [...prevDynamicIds].every((id) => nextDynamicIds.has(id))
     if (prevScene === nextScene && sameDynamic) return
-    if (prevScene.nodes.length !== nextScene.nodes.length || prevScene.links.length !== nextScene.links.length) {
+    if (prevScene.nodes.length !== nextScene.nodes.length ||
+        prevScene.links.length !== nextScene.links.length ||
+        prevScene.groups.length !== nextScene.groups.length ||
+        prevScene.reroutes.length !== nextScene.reroutes.length) {
       this.clearGraphTiles()
       return
     }
@@ -2477,6 +2522,22 @@ export class CanvasRenderer {
         if (!prevDynamicIds.has(prevNode.id)) prevInvalidateIds.add(prevNode.id)
         if (!nextDynamicIds.has(nextNode.id)) nextInvalidateIds.add(nextNode.id)
       }
+    }
+    for (let index = 0; index < nextScene.groups.length; index++) {
+      const prevGroup = prevScene.groups[index]!
+      const nextGroup = nextScene.groups[index]!
+      if (nextDynamicIds.has(nextGroup.id) && prevDynamicIds.has(nextGroup.id)) continue
+      if (prevGroup === nextGroup || structuralEqual(prevGroup, nextGroup)) continue
+      if (!prevDynamicIds.has(prevGroup.id)) prevInvalidateIds.add(prevGroup.id)
+      if (!nextDynamicIds.has(nextGroup.id)) nextInvalidateIds.add(nextGroup.id)
+    }
+    for (let index = 0; index < nextScene.reroutes.length; index++) {
+      const prevReroute = prevScene.reroutes[index]!
+      const nextReroute = nextScene.reroutes[index]!
+      if (nextDynamicIds.has(nextReroute.id) && prevDynamicIds.has(nextReroute.id)) continue
+      if (prevReroute === nextReroute || structuralEqual(prevReroute, nextReroute)) continue
+      if (!prevDynamicIds.has(prevReroute.id)) prevInvalidateIds.add(prevReroute.id)
+      if (!nextDynamicIds.has(nextReroute.id)) nextInvalidateIds.add(nextReroute.id)
     }
     for (let index = 0; index < nextScene.links.length; index++) {
       const prevLink = prevScene.links[index]!
