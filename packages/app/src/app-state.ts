@@ -243,7 +243,7 @@ import {
   webcamKind,
   type TextWidgetEditorExtension,
 } from '@dinkster/widgets'
-import { BYPASSED_BADGE, boundaryPositions, buildScene, groupItemGeometry, canvasGridLayer, defaultTokens, MAX_SCALE, MIN_SCALE, MUTED_BADGE, type Model3dCameraState, type Model3dTransform, type Viewport } from '@dinkster/canvas'
+import { BYPASSED_BADGE, boundaryPositions, buildScene, frameBoundaryGrowthCommands, groupItemGeometry, canvasGridLayer, defaultTokens, MAX_SCALE, MIN_SCALE, MUTED_BADGE, type Model3dCameraState, type Model3dTransform, type Viewport } from '@dinkster/canvas'
 import { canvasMeasures } from './canvas-measures.js'
 import { batch, createComponent } from 'solid-js'
 import { layoutGroups, moveTabToGroup, repairEditorLayout } from './editor-layout.js'
@@ -7423,6 +7423,42 @@ export class AppState {
   /** Dispatch to the tab's session; ordinary command failures append to Problems. */
   dispatchTo(tab: Tab, invocation: CommandInvocation, reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics)): CommandOutcome | Promise<CommandOutcome> {
     if (isReadOnlyTab(tab) && !this.frozenPresentationCommand(invocation)) return this.refuseFrozenEdit(tab)
+    const editsBoundary = (edit: CommandInvocation): boolean => edit.command.startsWith('boundary.') ||
+      edit.command === 'batch' && Array.isArray((edit.params as JsonObject)?.invocations) &&
+        ((edit.params as JsonObject).invocations as unknown as CommandInvocation[]).some(editsBoundary)
+    const before = tab.store.doc
+    if (editsBoundary(invocation) && Object.values(before.view.graphs).some((graph) =>
+      Object.values(graph.nodes).some((node) => node.frame?.open === true))) {
+      const prepared = tab.store.prepareDispatch?.(invocation)
+      if (prepared?.ok) {
+        const after = prepared.document
+        const changed = new Set<string>(Object.values(before.graphs).filter((graph) =>
+          graph.boundary !== after.graphs[graph.id]?.boundary).map((graph) => graph.id))
+        const resolve = this.resolverWithVirtualNodes((this.registryForTab(tab) ?? this.keptRegistryForTab(tab))?.resolve ?? (() => undefined))
+        const measures = canvasMeasures(() => this.widgetRegistryForTab(tab), () => this.backendForTab(tab).protocol !== 'dinkster')
+        const growth = new Map<string, CommandInvocation>()
+        for (const [graphId, view] of Object.entries(before.view.graphs)) {
+          if (!Object.values(view.nodes).some((node) => node.frame?.open === true)) continue
+          const scene = buildScene({ document: before, graphId, resolve: documentResolver(before, resolve),
+            tokens: defaultTokens, ...measures, seedControllerEnabled: this.settings.get<boolean>('features.seedController.enabled') })
+          const frames = new Set(scene.nodes.filter((node) => {
+            if (node.frame === undefined || !changed.has(node.frame.graphId)) return false
+            const sourceGraph = node.source?.graphId ?? graphId
+            const sourceId = node.source?.nodeId ?? node.id
+            // Cross-frame gestures already carry their compensating geometry.
+            return jsonSameValue(before.view.graphs[sourceGraph]?.nodes[sourceId] as unknown as Json,
+              after.view.graphs[sourceGraph]?.nodes[sourceId] as unknown as Json)
+          }).map((node) => node.id))
+          for (const command of frameBoundaryGrowthCommands(scene, after, frames)) {
+            const params = command.params as JsonObject
+            growth.set(JSON.stringify([params.graphId, params.nodeId]), command)
+          }
+        }
+        if (growth.size > 0) invocation = { ...invocation, command: 'batch', params: {
+          invocations: [invocation, ...growth.values()] as unknown as Json[],
+        } }
+      }
+    }
     const outcome = tab.store.dispatch(invocation)
     if (!outcome.ok) reportFailure(outcome.diagnostics)
     return outcome

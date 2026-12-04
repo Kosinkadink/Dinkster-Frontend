@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppState, pushGraph, truncateGraphStack } from '../src/app-state.js'
 import { BoundaryPanel } from '../src/BoundaryPanel.js'
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
+import { buildScene, defaultTokens } from '@dinkster/canvas'
+import { canvasMeasures } from '../src/canvas-measures.js'
 
 const apps: AppState[] = []
 
@@ -122,6 +124,49 @@ const delayDispatch = (app: AppState) => {
 }
 
 describe('BoundaryPanel rows and settings', () => {
+  it('keeps open shared frame contents fixed through wall-label edits and Undo', async () => {
+    const source = blendDocument()
+    const workflow = { ...source, graphs: { ...source.graphs, sub: { ...source.graphs.sub!, boundary: {
+      body: [{ kind: 'output' as const, id: asPortId('out'), displayName: 'value',
+        binds: { kind: 'port' as const, node: asNodeId('n1'), port: asPortId('out') } }],
+    } } }, view: { ...source.view, graphs: { ...source.view.graphs,
+      g0: { nodes: Object.fromEntries(Object.entries(source.view.graphs.g0!.nodes).map(([id, view]) =>
+        [id, { ...view, frame: { open: true, width: 600, height: 800 } }])) },
+    } } }
+    const { app, tab, unmount } = await mountPanel({ document: workflow })
+    const scene = () => buildScene({ document: tab.store.doc, graphId: 'g0',
+      resolve: app.registryForTab(tab)!.resolve, tokens: defaultTokens,
+      ...canvasMeasures(() => app.widgetRegistryForTab(tab)) })
+    const positions = () => scene().nodes.filter((node) => node.source !== undefined)
+      .map((node) => ({ id: node.id, x: node.x, y: node.y }))
+    const before = tab.store.doc
+    const original = positions()
+    expect(original).toHaveLength(4)
+    expect((await app.dispatchTo(tab, { command: 'boundary.addItem', params: {
+      graphId: 'sub', side: 'outputs', node: 'n2', port: 'out', itemId: 'second', displayName: 'value 2',
+    } })).ok).toBe(true)
+    expect(positions()).toEqual(original)
+    const added = tab.store.doc
+    expect((await app.dispatchTo(tab, { command: 'boundary.renameItem', params: {
+      graphId: 'sub', side: 'outputs', itemId: 'second', displayName: 'a much longer wall label',
+    } })).ok).toBe(true)
+    expect(positions()).toEqual(original)
+    const renamed = tab.store.doc
+    const widths = scene().nodes.filter((node) => node.frame !== undefined).map((node) => node.layout.width)
+    expect((await app.dispatchTo(tab, { command: 'boundary.unbind', params: {
+      graphId: 'sub', side: 'outputs', itemId: 'second', node: 'n2', port: 'out',
+    } })).ok).toBe(true)
+    expect(positions()).toEqual(original)
+    expect(scene().nodes.filter((node) => node.frame !== undefined).map((node) => node.layout.width)).toEqual(widths)
+    for (const expected of [renamed, added, before]) {
+      expect(tab.store.undo()).toBe(true)
+      expect(tab.store.doc.graphs.sub!.boundary).toEqual(expected.graphs.sub!.boundary)
+      expect(tab.store.doc.view).toEqual(expected.view)
+      expect(positions()).toEqual(original)
+    }
+    unmount()
+  })
+
   it('opens an existing broken row with its explanation and keeps valid rows editable', async () => {
     const source = blendDocument()
     const sub = source.graphs.sub!
