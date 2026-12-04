@@ -1766,7 +1766,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     if (diagnostic.code !== 'Frozen' && diagnostic.code !== 'subgraph.extract.mixedSurfaces' &&
       diagnostic.code !== 'replacement.unstable' && input === undefined) {
       props.app.showTransientStatus((diagnostic?.code.startsWith('solve.') || diagnostic?.code === 'subgraph.flatten.repeatUnsupported' ||
-        diagnostic?.code === 'subgraph.flatten.modeUnsupported' || diagnostic?.code === 'boundary.tapUnsupported') && diagnostic.message
+        diagnostic?.code === 'subgraph.flatten.modeUnsupported' || diagnostic?.code === 'boundary.tapUnsupported' ||
+        diagnostic?.code === 'boundary.choiceOptionsMismatch') && diagnostic.message
         ? diagnostic.message : message(diagnostic?.code === 'dynamic.notReorderable'
           ? 'canvas.members.cannotReorder' : 'canvas.editRefused'), { tone: 'info' }, 'canvas-gesture-refusal')
       return

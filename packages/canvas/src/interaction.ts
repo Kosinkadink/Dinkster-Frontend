@@ -1464,7 +1464,7 @@ type Gesture =
        * blank "expose..." slot (drop creates a boundary item); present =
        * an existing item (inputs drop fans out, outputs drop re-points).
        */
-      readonly boundarySource?: { readonly side: 'inputs' | 'outputs'; readonly item?: string }
+      readonly boundarySource?: { readonly side: 'inputs' | 'outputs'; readonly item?: string; readonly choice?: true }
       readonly frameBoundary?: { readonly frameId: string; readonly side: 'inputs' | 'outputs'; readonly item: string }
       /** A zero-width wall shares one socket; the first drag chooses its inside or outside face. */
       readonly framePinPress?: { readonly hit: Extract<Hit, { kind: 'pin' }>; readonly shift: boolean; readonly alt: boolean }
@@ -4509,6 +4509,17 @@ export class InteractionController {
       case 'widget':
         if (passed && !g.moved) {
           g.moved = true
+          if (g.hit.bnode?.side === 'inputs' && g.hit.row.selector !== undefined) {
+            this.gesture = {
+              kind: 'link',
+              anchor: { x: g.hit.bnode.x + g.hit.bnode.layout.width, y: g.hit.bnode.y + g.hit.row.y + g.hit.row.height / 2 },
+              seeking: 'in', anchorType: { kind: 'wildcard' },
+              boundarySource: { side: 'inputs', item: g.hit.row.inputId, choice: true },
+              dropTargets: new Set(), moved: true,
+            }
+            this.processPointerMove(e)
+            return
+          }
           const drag = this.numberDragStart(g.hit, e.pointerType)
           if (drag !== undefined) {
             this.gesture = drag
@@ -5201,6 +5212,16 @@ export class InteractionController {
       widgetTaps: this.widgetTapHits(scene, g.dropTargets),
       pinRevealed: this.pinRevealed(scene, g.dropTargets),
     })), g)
+    if (g.boundarySource?.choice === true) {
+      if (rawHit.kind === 'widget' && rawHit.bnode === undefined && rawHit.row.selector !== undefined &&
+          (rawHit.node.source === undefined || rawHit.node.source.graphId === scene.graphId)) {
+        this.host.dispatch({ command: 'boundary.addBinding', params: {
+          graphId: scene.graphId, itemId: g.boundarySource.item!,
+          node: rawHit.node.source?.nodeId ?? rawHit.node.id, port: rawHit.row.selector.construct,
+        } })
+      }
+      return
+    }
     if (selectedPin === undefined && list?.row === undefined &&
         ((rawHit.kind === 'pin' && rawHit.direction === g.seeking) || (rawHit.kind === 'widgetTap' && g.seeking === 'out')) &&
         this.showFoldedLine(rawHit)) {

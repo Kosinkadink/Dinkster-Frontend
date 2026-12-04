@@ -114,6 +114,18 @@ const boundaryAddBinding: CommandDefinition = {
       .filter((d) => d.severity === 'error')
     const before = new Set(errorsOf(def).map((d) => JSON.stringify([d.code, d.message])))
     const errors = errorsOf(withTarget).filter((d) => !before.has(JSON.stringify([d.code, d.message])))
+    if (errors.length > 0 && found.item.binds.kind === 'construct' && binding.kind === 'construct') {
+      const primaryPort = found.item.binds.port
+      const primary = def.nodes[found.item.binds.node]
+      const target = def.nodes[binding.node]
+      const primarySchema = primary && resolveNode(primary)
+      const targetSchema = target && resolveNode(target)
+      if (primarySchema && targetSchema &&
+          constructsAround(primarySchema, primaryPort).some((row) => row.path === primaryPort && row.kind === 'choice') &&
+          constructsAround(targetSchema, binding.port).some((row) => row.path === binding.port && row.kind === 'choice'))
+        return errors.map((diagnostic) => diagnostic.code === 'boundary.constructShapeMismatch'
+          ? err('boundary.choiceOptionsMismatch', 'These choices have different options, so one choice cannot set both.') : diagnostic)
+    }
     if (errors.length > 0) return errors
     // A new target can narrow a group's capacity on every containing boundary.
     // Check stored members there too, before changing any definition or instance.

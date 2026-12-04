@@ -244,6 +244,25 @@ test('the subgraph node shows the whole group and choice; entering shows definit
   await page.keyboard.press('Control+z')
   await expect.poll(async () => (await activeDoc(page)).graphs['g0']!.nodes['i0']!.dynamic?.['look']?.selected).toBe('text')
 
+  const beforeFanout = await activeDoc(page)
+  const sourceChoice = await widgetPoint(page, 'inputs', 'look')
+  const targetChoice = await widgetPoint(page, 'spare', 'mode')
+  await page.mouse.move(sourceChoice.x, sourceChoice.y)
+  await page.mouse.down()
+  await page.mouse.move(targetChoice.x, targetChoice.y, { steps: 12 })
+  await page.mouse.up()
+  await expect.poll(async () => boundaryItems((await activeDoc(page)).graphs['sub']!.boundary as Boundary, 'inputs')
+    .find((item) => item.id === 'look')?.alsoBinds).toEqual([{ kind: 'construct', node: 'spare', port: 'mode' }])
+  await expect.poll(() => widgetRows(page, 'spare')).toContainEqual({ key: 'mode', label: expect.any(String), value: 'text' })
+  await shot(page, 'choice-fanout')
+  await page.getByTestId('graph-canvas').focus()
+  await page.keyboard.press('Control+z')
+  await expect.poll(() => activeDoc(page)).toEqual(beforeFanout)
+  await page.keyboard.press('Control+Shift+z')
+  await expect.poll(() => widgetRows(page, 'spare')).toContainEqual({ key: 'mode', label: expect.any(String), value: 'text' })
+  await page.keyboard.press('Control+z')
+  await expect.poll(() => activeDoc(page)).toEqual(beforeFanout)
+
   // Show the spare node's choice on the subgraph node from its own row's
   // menu, which offers the whole choice and not its dropdown as a field.
   const before = (await activeDoc(page)).graphs['sub']!.boundary
