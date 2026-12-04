@@ -803,6 +803,39 @@ describe('input family replacement', () => {
   }
   const familyResolve = (type: string): NodeSchema | undefined => familySchemas[type]
 
+  it('keeps an internally wired family member without a source mapping', () => {
+    const target = schemaOf('InternalFamily', [{
+      ...familyInput('values', ['a']), value: input('value'),
+    }])
+    const resolver = (type: string) => type === target.type ? target : familyResolve(type)
+    const original = doc({ g0: graph({ id: 'g0', nodes: {
+      old: node('old', 'StaticOld', { a: 29 }),
+    } }) })
+    const rule: ReplacementRule = { from: 'StaticOld', cases: [{
+      to: target.type,
+      nodes: { number: { type: 'IntegerValue' } },
+      inputs: { 'number:value': { kind: 'copy', input: 'a' } },
+      inputFamilies: { values: { kind: 'members', members: [{ suffix: 'a', inputs: {} }] } },
+      links: [{ from: 'number:value', to: 'values.a' }],
+    }] }
+    expect(isReplacementRule(rule)).toBe(true)
+    const planned = planReplacement(original, 'g0', 'old', rule, resolver)
+    expect(planned.diagnostics).toEqual([])
+    const store = new DocumentStore(original, coreCommandRegistry())
+    expect(store.dispatch({ command: 'node.replace', params: { plan: planned.plan! } as unknown as Json }).ok).toBe(true)
+    const changed = store.doc.graphs.g0!
+    expect(changed.nodes['old:number']!.values.value).toBe(29)
+    expect(Object.values(changed.links).map(({ from, to }) => ({ from, to }))).toEqual([
+      { from: port('old:number', 'value'), to: port('old', 'values.a') },
+    ])
+    const invalid = structuredClone(rule)
+    ;(invalid.cases[0]!.links![0] as { to: string }).to = 'values.missing'
+    expect(planReplacement(original, 'g0', 'old', invalid, resolver).plan).toBeUndefined()
+    expect(isReplacementRule({ ...rule, cases: [{ ...rule.cases[0], inputFamilies: {
+      values: { kind: 'members', members: [{ suffix: 'not.a.member', inputs: {} }] },
+    } }] })).toBe(false)
+  })
+
   it.each([false, true].flatMap((named) =>
     [false, true].map((sameType) => ({ named, sameType })),
   ))('maps authored family order to canonical target positions (named=$named, sameType=$sameType)', ({ named, sameType }) => {

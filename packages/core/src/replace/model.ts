@@ -301,7 +301,7 @@ const isInputFamilyMapping = (v: unknown): v is InputFamilyMapping => {
     for (const member of v.members) {
       if (!isObj(member) || typeof member.suffix !== 'string' || !STRUCTURAL_ID.test(member.suffix))
         return false
-      if (suffixes.has(member.suffix) || !isObj(member.inputs) || Object.keys(member.inputs).length === 0)
+      if (suffixes.has(member.suffix) || !isObj(member.inputs))
         return false
       suffixes.add(member.suffix)
       if (!Object.entries(member.inputs).every(([id, mapping]) => STRUCTURAL_ID.test(id) && isMapping(mapping)))
