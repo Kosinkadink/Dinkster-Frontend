@@ -1930,6 +1930,15 @@ describe('buildScene', () => {
           tokens: defaultTokens, measure, widgetMeasure, occurrenceView: occurrenceDynamicView(doc, resolve, path),
           occurrence: { owner: { instancePath: path.slice(0, -1), node: path.at(-1)! }, plannerAvailable: true } })
         expect(scene.diagnostics).toEqual([])
+        const panel = scene.boundaryNodes.find((node) => node.side === 'inputs')!
+        for (const link of scene.links) {
+          if (link.from.kind !== 'boundary' || link.from.item !== 'rows' || link.to.kind !== 'port') continue
+          const port = `rows${link.to.port.slice('items'.length)}`
+          const row = panel.layout.rows.find((row) => row.kind === 'ports' && row.input?.portId === port)
+          expect(link.from.port).toBe(port)
+          expect(row).toBeDefined()
+          expect(link.y1).toBe(panel.y + row!.y + row!.height / 2)
+        }
         const members = scene.nodes.find((item) => item.id === 'members')!
         const match = scene.nodes.find((item) => item.id === 'match')!
         return [...['items.a.in', 'items.a.out', 'items.b.in', 'items.b.out'].map((port) => members.layout.pins.find((pin) => pin.portId === port)?.type),

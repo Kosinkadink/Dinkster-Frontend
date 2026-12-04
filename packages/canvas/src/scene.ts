@@ -467,7 +467,7 @@ export type SceneLinkEnd =
   | { readonly kind: 'reroute'; readonly reroute: string }
   | { readonly kind: 'widgetTap'; readonly node: string; readonly input: string }
   /** A boundary pseudo-node pin; `item` is the boundary item id (opaque - never split). */
-  | { readonly kind: 'boundary'; readonly side: 'inputs' | 'outputs'; readonly item: string }
+  | { readonly kind: 'boundary'; readonly side: 'inputs' | 'outputs'; readonly item: string; readonly port?: string }
 
 export const netDeliveryLinkId = (netId: string, sinkIndex: number): string => `${netId}:${sinkIndex}`
 
@@ -2942,12 +2942,16 @@ export function buildScene(input: BuildSceneInput): Scene {
         targets.forEach(({ anchor: to, identities }, aliasIndex) => {
           const type = identities.map((identity) => parentInputTypes.get(identity)).find((value) => value !== undefined) ?? pinType
           const typeName = type === undefined ? undefined : canonicalTypeIdOf(type)
+          const port = b.kind === 'construct' && to.end.kind === 'port'
+            ? outerConstructAddress(def, b, item.id, to.end.port, (node) => resolveNode(def.id, node, sourcePath)) : undefined
+          const row = port === undefined ? undefined : inputsNode.layout.rows.find((row) => row.kind === 'ports'
+            ? row.input?.portId === port || row.output?.portId === port : row.kind === 'widget' && row.valueKey === port)
           links.push({
             id: `${i === 0 ? `boundary:inputs:${item.id}` : `boundary:inputs:${item.id}:${i}`}${aliasIndex === 0 ? '' : `:alias:${aliasIndex}`}`,
-            from: { kind: 'boundary', side: 'inputs', item: item.id },
+            from: { kind: 'boundary', side: 'inputs', item: item.id, ...(port === undefined ? {} : { port }) },
             to: to.end,
             x1: from.x,
-            y1: from.y,
+            y1: row === undefined ? from.y : inputsNode.y + row.y + row.height / 2,
             x2: to.x,
             y2: to.y,
             ...(type === undefined ? {} : { fromType: type }),
@@ -3187,14 +3191,14 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
     const height = Math.max(minHeight, view?.height ?? 0)
     const scopedId = (kind: string, id: string): string => JSON.stringify(['frame', node.id, kind, id])
     const scopedEnd = (end: SceneLinkEnd): SceneLinkEnd => end.kind === 'boundary'
-      ? { kind: 'port', node: node.id, port: end.item }
+      ? { kind: 'port', node: node.id, port: end.port ?? end.item }
       : end.kind === 'reroute' ? { ...end, reroute: scopedId('reroute', end.reroute) }
         : { ...end, node: scopedId('node', end.node) }
     const pinY = new Map<string, number>()
     for (const link of body.links) {
       if (link.hidden) continue
       if (link.from.kind === 'boundary') {
-        const key = `in:${link.from.item}`
+        const key = `in:${link.from.port ?? link.from.item}`
         pinY.set(key, Math.min(pinY.get(key) ?? Infinity, link.y2 + offsetY - node.y))
       }
       if (link.to.kind === 'boundary') pinY.set(`out:${link.to.item}`, link.y1 + offsetY - node.y)
@@ -3344,7 +3348,7 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
     })))
     for (const link of body.links) {
       const { from, to } = link
-      const fromPin = from.kind === 'boundary' ? layout.pins.find((pin) => pin.portId === from.item &&
+      const fromPin = from.kind === 'boundary' ? layout.pins.find((pin) => pin.portId === (from.port ?? from.item) &&
         (pin.direction === 'in' || pin.repeatControl === 'round')) : undefined
       const toPin = to.kind === 'boundary' ? layout.pins.find((pin) => pin.portId === to.item &&
         (pin.direction === 'out' || pin.repeatControl === 'until')) : undefined
