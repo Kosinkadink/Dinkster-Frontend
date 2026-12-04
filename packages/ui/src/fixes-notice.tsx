@@ -17,9 +17,10 @@ import {
   ProductButton,
   ProductIcon,
   ProductIconButton,
-  ProductTextButton,
 } from './controls.js'
 import { CanvasEditorNote } from './canvas-editor.js'
+import { ProductScrollbar } from './scroll.js'
+import Settings from 'lucide-solid/icons/settings'
 
 /** One change the editor made by itself and reports in the notice. */
 export interface FixesNoticeChange {
@@ -155,6 +156,7 @@ export function ProductFixesNotice(props: {
   const reviewing = () => review() && props.state !== 'undone'
   let title!: HTMLSpanElement
   let fullTitle!: HTMLSpanElement
+  let reviewList!: HTMLDivElement
   const [compact, setCompact] = createSignal(false)
   onMount(() => {
     if (props.presentation !== 'toast') return
@@ -203,7 +205,7 @@ export function ProductFixesNotice(props: {
               {props.strings.summary(count(), nodes())}
             </span>
           </div>
-          <div class="dinkster-fixes-review-list">
+          <div ref={reviewList} class="dinkster-fixes-review-list">
             <For each={groups().map((group) => group.key)}>
               {(key) => {
                 const group = () =>
@@ -262,14 +264,18 @@ export function ProductFixesNotice(props: {
               }}
             </For>
           </div>
+          <ProductScrollbar target={() => reviewList} />
           <Show
             when={props.changes.some((change) => change.kind === 'replaced')}
           >
             <div class="dinkster-fixes-review-foot">
-              <ProductTextButton
-                label={props.strings.settings}
+              <ProductButton
+                density="panel"
+                icon={Settings}
                 onClick={() => props.onSettings()}
-              />
+              >
+                {props.strings.settings}
+              </ProductButton>
             </div>
           </Show>
         </div>

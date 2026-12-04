@@ -72,13 +72,17 @@ function evict(map: Map<string, unknown>): void {
   }
 }
 
-/** Memoized ctx.measureText(text).width for the context's CURRENT font. */
-export function measureWidth(ctx: CanvasRenderingContext2D, text: string): number {
+/** Memoized ctx.measureText(text).width for the context's CURRENT (or supplied) font. */
+export function measureWidth(ctx: CanvasRenderingContext2D, text: string, font?: string): number {
   const cache = cacheFor(ctx).widths
-  const key = `${ctx.font}\u0000${text}`
+  const activeFont = font ?? ctx.font
+  const key = `${activeFont}\u0000${text}`
   const hit = cache.get(key)
   if (hit !== undefined) return hit
+  const previous = font !== undefined && ctx.font !== font ? ctx.font : undefined
+  if (previous !== undefined) ctx.font = font!
   const w = ctx.measureText(text).width
+  if (previous !== undefined) ctx.font = previous
   evict(cache)
   cache.set(key, w)
   return w
@@ -120,7 +124,11 @@ function computeFit(ctx: CanvasRenderingContext2D, text: string, width: number):
   return `${text.slice(0, lo).trimEnd()}${ELLIPSIS}`
 }
 
-/** Share the stem's room between its beginning and end, keeping the extension whole. */
+/**
+ * Share the stem's room between its beginning and end, keeping the extension
+ * whole. A name too long for that is cut at its end instead, and is left out
+ * only when not even its first letter fits before the ellipsis.
+ */
 export function fitFileName(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
   const width = Math.floor(maxWidth)
   if (!Number.isFinite(width) || width <= 0) return ''
@@ -147,6 +155,9 @@ export function fitFileName(ctx: CanvasRenderingContext2D, text: string, maxWidt
         else high = middle - 1
       }
       fitted = candidate(low)
+    } else {
+      const cut = fitText(ctx, text, width)
+      fitted = cut === ELLIPSIS ? '' : cut
     }
   }
   evict(cache)

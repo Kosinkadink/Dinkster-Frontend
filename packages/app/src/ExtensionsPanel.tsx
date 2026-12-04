@@ -1,8 +1,9 @@
 import type { Diagnostic, PackStatus, ReadonlySignal } from '@dinkster/core'
 import { createMemo, Index, Show } from 'solid-js'
-import { ProductFieldError, ProductPanelMessage, ProductSwitch, ProductTextButton } from '@dinkster/ui'
+import { ProductFieldError, ProductPanelMessage, ProductSwitch, ProductButton, ProductScrollbar } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 import { useSignal } from './solid-adapter.js'
+import CircleAlert from 'lucide-solid/icons/circle-alert'
 
 interface ExtensionManagementHost {
   readonly changed: ReadonlySignal<number>
@@ -44,10 +45,10 @@ export function ExtensionsPanel(props: {
   const failure = (diagnostic?: Diagnostic) => <div class="extension-failure">
     <ProductFieldError>{message('extensions.couldNotStart')}</ProductFieldError>
     <Show when={diagnostic}>{(entry) => <Show when={Boolean(props.showProblem)}>
-      <ProductTextButton label={message('extensions.showProblems')} onClick={() => props.showProblem?.(entry())} />
+      <ProductButton density="panel" icon={CircleAlert} onClick={() => props.showProblem?.(entry())}>{message('extensions.showProblems')}</ProductButton>
     </Show>}</Show>
   </div>
-  return <div class="rail-panel-body extensions-panel" data-testid="extensions-panel">
+  return <><div class="rail-panel-body extensions-panel" data-testid="extensions-panel">
     <Show when={packs().length > 0} fallback={<ProductPanelMessage testId="extensions-empty" message={message('extensions.empty')} />}>
       <div class="extension-pack-list">
         <Index each={packs()}>{(pack) => {
@@ -94,5 +95,5 @@ export function ExtensionsPanel(props: {
         }}</Index>
       </div>
     </Show>
-  </div>
+  </div><ProductScrollbar /></>
 }

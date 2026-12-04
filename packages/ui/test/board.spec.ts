@@ -92,57 +92,26 @@ test('background crosses keep one device-pixel arms and uniform color after pan 
   }
 })
 
-test('empty board actions create editable notes and media and return after undo', async ({
+test('the empty board hint offers a workflow and returns after undo', async ({
   page,
 }) => {
   await page.goto('/#board')
   await page.getByRole('button', { name: 'Undo', exact: true }).click()
-  const start = page.locator('.dinkster-board-start')
-  await expect(start).toContainText(
-    'Drag pictures, video or sound onto the board',
-  )
-  await expect(
-    start
-      .getByRole('button', { name: 'Add media', exact: true })
-      .locator('svg.dinkster-icon.lucide-images'),
-  ).toBeVisible()
-  await expect(
-    start
-      .getByRole('button', { name: 'Add note', exact: true })
-      .locator('svg.dinkster-icon.lucide-type'),
-  ).toBeVisible()
-  await expect(
-    start.getByRole('button', { name: 'Add workflow', exact: true }),
-  ).toHaveCount(0)
-  await start.getByRole('button', { name: 'Add note', exact: true }).click()
-  const text = page.getByRole('textbox', { name: 'Note text', exact: true })
-  await expect(text).toBeFocused()
-  await text.fill('Try the wider shot')
-  await text.press('Tab')
-  await expect(page.locator('[data-kind="note"]')).toContainText(
-    'Try the wider shot',
-  )
-  await expect(start).toHaveCount(0)
-  await page.getByRole('button', { name: 'Undo', exact: true }).click()
-  await page.getByRole('button', { name: 'Undo', exact: true }).click()
-  await expect(start).toBeVisible()
-  await start.getByRole('button', { name: 'Add media', exact: true }).click()
-  await expect(page.locator('[data-kind="picture"]')).toHaveCount(1)
-  await expect(start).toHaveCount(0)
-  await page.getByRole('button', { name: 'Undo', exact: true }).click()
-  await expect(start).toBeVisible()
+  const hint = page.getByTestId('board-empty-hint')
+  await expect(hint).toHaveText('Drop pictures, video or sound here')
+  await expect(hint.getByRole('button')).toHaveCount(0)
   await page.goto('/#board-cards')
   await page.getByRole('button', { name: 'Undo', exact: true }).click()
-  const workflow = start.getByRole('button', {
-    name: 'Add workflow',
-    exact: true,
-  })
+  await expect(hint).toContainText('Drop pictures, video or sound hereor add a workflow')
+  const workflow = hint.getByRole('button', { name: 'add a workflow', exact: true })
   await expect(
     workflow.locator('svg.dinkster-icon.lucide-workflow'),
   ).toBeVisible()
   await workflow.click()
   await expect(page.locator('[data-kind="workflow"]')).toHaveCount(1)
-  await expect(start).toHaveCount(0)
+  await expect(hint).toHaveCount(0)
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect(hint).toBeVisible()
 })
 
 test('wheel zoom anchors the pointer, the shared mode pans, and Ctrl still zooms', async ({

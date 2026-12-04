@@ -141,7 +141,7 @@ afterEach(() => {
 
 describe('default backend', () => {
 
-  it('keeps catalog failure causes and version details through to the editor and Problems', async () => {
+  it('keeps catalog failure causes and version details for the editor, in plain words and out of Problems', async () => {
     let answer = () => Response.json({ schemaVersion: 1, dinkster: { version: '0.0.18', schemaWire: 1 }, nodes: {} })
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const path = new URL(String(input), 'http://test').pathname
@@ -152,15 +152,16 @@ describe('default backend', () => {
     const detail = 'schema wire version mismatch: this build decodes 2; the server encodes 1; engine version 0.0.18'
     expect(backend.registry.get()).toBeUndefined()
     expect(backend.schemaState.get()).toEqual(expect.objectContaining({ status: 'error', reason: 'older', message: detail }))
-    expect(app.problems.get()).toContainEqual(expect.objectContaining({ code: 'schema.fetchFailed', message: expect.stringContaining(detail) }))
+    expect(app.problems.get().filter((problem) => problem.origin === 'schema')).toEqual([])
     const cases = [
       { reason: 'newer', answer: () => Response.json({ schemaVersion: 1, dinkster: { version: '0.0.19', schemaWire: 3 }, nodes: {} }) },
       { reason: 'incompatible', answer: () => Response.json({ schemaVersion: 1, nodes: {} }) },
       { reason: 'incompatible', answer: () => Response.json({ schemaVersion: 1, dinkster: { version: '0.0.20', schemaWire: '3' }, nodes: {} }) },
-      { reason: 'access', answer: () => new Response(null, { status: 401 }) },
-      { reason: 'access', answer: () => new Response(null, { status: 403 }) },
-      { reason: 'server', answer: () => new Response(null, { status: 502 }) },
-      { reason: 'unanswered', answer: () => { throw new TypeError('fetch failed') } },
+      { reason: 'access', answer: () => new Response(null, { status: 401 }), message: 'You do not have access.' },
+      { reason: 'access', answer: () => new Response(null, { status: 403 }), message: 'You do not have access.' },
+      { reason: 'server', answer: () => new Response(null, { status: 502 }), message: 'The engine reported an error.' },
+      { reason: 'server', answer: () => Response.json({ message: 'Disk is full' }, { status: 500 }), message: 'Disk is full' },
+      { reason: 'unanswered', answer: () => { throw new TypeError('fetch failed') }, message: 'The engine did not answer.' },
       { reason: 'unreadable', answer: () => new Response('{') },
       { reason: 'packs', answer: () => Response.json({ schemaVersion: 1, dinkster: { version: '0.0.18', schemaWire: 2 }, nodes: {}, extensionSnapshotDigest: `sha256:${'a'.repeat(64)}` }) },
     ]
@@ -170,7 +171,9 @@ describe('default backend', () => {
       const state = backend.schemaState.get()
       expect(state).toMatchObject({ status: 'error', reason: failure.reason })
       if (state.status !== 'error') throw new Error('Expected failed catalog read')
-      expect(app.problems.get()).toContainEqual(expect.objectContaining({ code: 'schema.fetchFailed', message: expect.stringContaining(state.message) }))
+      if ('message' in failure) expect(state.message).toBe(failure.message)
+      expect(state.message).not.toMatch(/\/api\/|\b[45]\d\d\b/)
+      expect(app.problems.get().filter((problem) => problem.origin === 'schema')).toEqual([])
       expect(backend.registry.get()).toBeUndefined()
     }
   })
@@ -199,7 +202,6 @@ describe('default backend', () => {
     finishCatalog(Response.json(nodesPayload))
     await initial
     expect(backend.registry.get()).toBeUndefined()
-    expect(app.problems.get().filter(problem => problem.code === 'schema.fetchFailed')).toEqual([])
 
     const current = app.refreshBackendSchemas(backend)
     await Promise.resolve()
@@ -211,7 +213,6 @@ describe('default backend', () => {
     failCatalog = true
     await app.refreshBackendSchemas(backend)
     expect(backend.schemaState.get().status).toBe('error')
-    expect(app.problems.get()).toContainEqual(expect.objectContaining({ code: 'schema.fetchFailed' }))
   })
 
   it('drops lookup, choice and scoped answers when the engine reports another account', async () => {

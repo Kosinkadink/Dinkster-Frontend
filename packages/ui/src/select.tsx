@@ -23,6 +23,7 @@ import { ProductIcon, ProductTextInput } from './controls.js'
 import { createListPointer } from './list-pointer.js'
 import { ProductMiddleText } from './log.js'
 import { createProductMenuPresence } from './motion.js'
+import { ProductScrollbar } from './scroll.js'
 
 export interface ProductSelectOption {
   readonly value: string
@@ -387,9 +388,12 @@ export function ProductSelect(
             onClick={() => (open() ? close() : show())}
             onKeyDown={keydown}
           >
-            <span class="dinkster-canvas-list-label">
+            <span
+              class="dinkster-canvas-list-label"
+              data-placeholder={value() === '' && local.placeholder ? '' : undefined}
+            >
               {local.options.find((option) => option.value === value())
-                ?.label ?? value()}
+                ?.label ?? (value() || local.placeholder)}
             </span>
             <ChevronDown class="dinkster-icon" aria-hidden="true" />
           </button>
@@ -444,7 +448,7 @@ export function ProductSelect(
             data-closing={presence.closing() ? '' : undefined}
             inert={presence.closing()}
             aria-hidden={presence.closing() || undefined}
-            onWheel={pointer.wheel}
+            on:wheel={{ handleEvent: pointer.wheel, capture: true }}
             onPointerLeave={pointer.leave}
             onPointerDown={pointer.wheel}
             onScroll={() => pointer.scroll(list)}
@@ -494,6 +498,7 @@ export function ProductSelect(
                 </div>
               )}
             </For>
+            <ProductScrollbar target={() => list} />
           </div>
         </Portal>
       </Show>

@@ -31,7 +31,7 @@
         "body": {
           "nodes": {
             "input": {
-              "nodeType": "dinkster.utilities.comfy_math_expression",
+              "nodeType": "dinkster.utilities.math_expression",
               "inputs": {
                 "expression": "a + 0",
                 "values.a": {
@@ -60,7 +60,7 @@
               }
             },
             "add": {
-              "nodeType": "dinkster.utilities.comfy_math_expression",
+              "nodeType": "dinkster.utilities.math_expression",
               "inputs": {
                 "expression": "a + 0",
                 "values.a": {

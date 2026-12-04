@@ -24,6 +24,7 @@ import Plus from 'lucide-solid/icons/plus'
 import { CanvasRowList, canvasListBox, canvasListLayout } from './canvas-list.js'
 import { ProductButton, ProductTextArea } from './controls.js'
 import { useProductStrings } from './strings.js'
+import { ProductScrollbar } from './scroll.js'
 
 /** A box in screen pixels. */
 export interface CanvasBox {
@@ -81,7 +82,8 @@ export interface CanvasSideSize {
  * `row` and `bounds` are screen boxes; `side` is at normal size.
  * `nodeBelow` and `nodeAbove` are the distances, at normal size, from the
  * field's top down to where the side part starts under the node and up to
- * where it ends over the node.
+ * where it ends over the node; without them it never goes under or over
+ * the node.
  * `edges` marks the ends of the horizontal line: a cell may join a side part only
  * at an exposed edge, never through another cell on its line.
  */
@@ -90,8 +92,8 @@ export function canvasSideLayout(
   bounds: CanvasBox,
   side: CanvasSideSize,
   scale: number,
-  nodeBelow: number,
-  nodeAbove: number,
+  nodeBelow: number | undefined,
+  nodeAbove: number | undefined,
   edges?: { readonly left: boolean; readonly right: boolean },
 ): CanvasSideLayout {
   // Zoomed in, the field and its side part scale with the canvas.
@@ -115,7 +117,7 @@ export function canvasSideLayout(
     const sideTop = Math.min(Math.max(onCanvas, 1 - side.height), fieldHeight - 1)
     return { place: beside, sideTop, sideMaxHeight: Math.max(0, bottom - sideTop) }
   }
-  if (scale >= 1) {
+  if (scale >= 1 && nodeBelow !== undefined && nodeAbove !== undefined) {
     const sideMaxWidth = bounds.width / zoom
     const sideLeft = Math.max(
       (bounds.x - row.x) / zoom,
@@ -282,7 +284,11 @@ interface CanvasRowFrameProps {
   rowWidth: number
   /** Only the editable row magnifies; panels and side parts do not. */
   rowScale?: number
-  /** Screen-sized panel width, independent of a magnified or clipped row. */
+  /**
+   * A screen-sized panel width, independent of a magnified or clipped row:
+   * above normal zoom such a panel has its own outline. Without it the panel
+   * takes the row's width and shares its outline at every zoom.
+   */
   panelWidth?: number
   /** Height of a painted row whose focus frame has no content of its own. */
   rowHeight?: number
@@ -341,7 +347,7 @@ export function CanvasRowFrame(
   let openingFrame: number | undefined
   const [rowHeight, setRowHeight] = createSignal(0)
   const [panelHeight, setPanelHeight] = createSignal(0)
-  const separatePanel = () => (props.rowScale ?? 1) > 1 && props.panel !== undefined
+  const separatePanel = () => (props.rowScale ?? 1) > 1 && props.panel !== undefined && props.panelWidth !== undefined
   const [sideSize, setSideSize] = createSignal<{
     width: number
     height: number
@@ -356,7 +362,7 @@ export function CanvasRowFrame(
     row.style.height = props.rowHeight === undefined ? '' : `${props.rowHeight}px`
     setRowHeight(row.offsetHeight * (props.rowScale ?? 1))
     if (panel) {
-      panel.style.width = `${props.panelWidth ?? props.rowWidth / (props.rowScale ?? 1)}px`
+      panel.style.width = `${(separatePanel() ? props.panelWidth : undefined) ?? props.rowWidth}px`
       panel.style.maxHeight =
         props.panelMaxHeight === undefined ? '' : `${props.panelMaxHeight}px`
       setPanelHeight(panel.offsetHeight)
@@ -476,6 +482,7 @@ export function CanvasRowFrame(
         >
           {props.panel}
         </div>
+        <ProductScrollbar target={() => panel} />
       </Show>
       <Show when={props.side}>
         <div
@@ -501,13 +508,18 @@ export function CanvasRowFrame(
         >
           {props.side}
         </div>
+        <ProductScrollbar target={() => side} />
       </Show>
       <svg class="dinkster-canvas-field-outline" aria-hidden="true">
-        <path d={outline()} transform={`translate(0 ${separatePanel() ? 0 : columnTop()})`} />
+        <path
+          class="dinkster-canvas-field-outline-path"
+          d={outline()}
+          transform={`translate(0 ${separatePanel() ? 0 : columnTop()})`}
+        />
         <Show when={separatePanel()}>
-          <path d={canvasFieldOutline({ width: props.panelWidth ?? props.rowWidth / (props.rowScale ?? 1), height: panelHeight() }, undefined, 'right', 0, 4, 1)}
+          <path class="dinkster-canvas-field-outline-path" d={canvasFieldOutline({ width: props.panelWidth!, height: panelHeight() }, undefined, 'right', 0, 4, 1)}
             transform={`translate(0 ${props.panelPlace === 'above' ? -panelHeight() : rowHeight()})`} />
-          <Show when={sideSize()}>{(size) => <path d={canvasFieldOutline(size(), undefined, 'right', 0, 4, 1)}
+          <Show when={sideSize()}>{(size) => <path class="dinkster-canvas-field-outline-path" d={canvasFieldOutline(size(), undefined, 'right', 0, 4, 1)}
             transform={`translate(${props.place === 'right' ? props.rowWidth : props.place === 'left' ? -size().width : (props.sideLeft ?? 0)} ${(props.sideTop ?? 0) + columnTop()})`} />}</Show>
         </Show>
       </svg>
@@ -543,6 +555,8 @@ export function CanvasRowField(
     mark?: JSX.Element
     /** Keep the canvas row's subgraph mark before its name while editing. */
     subgraphMark?: boolean
+    /** Keep the name whole; a longer value scrolls in the space left and fades at its cut edge. */
+    wholeLabel?: boolean
   },
 ) {
   let fill: HTMLDivElement | undefined
@@ -586,7 +600,18 @@ export function CanvasRowField(
     let opening = true
     let live = true
     const fit = (): void => {
-      if (!live || props.wrapLabel) return
+      if (!live) return
+      if (props.wrapLabel) {
+        // A wrapping row's control is as wide as its content, so it shares the
+        // name's line when both fit. Without field-sizing (Firefox) the control
+        // would take its default width; give it the content width instead.
+        if (CSS.supports('field-sizing', 'content')) return
+        const style = getComputedStyle(input)
+        ctx.font = `${props.value ? '' : 'italic '}${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
+        input.style.width = `${Math.ceil(measureWidth(ctx, props.value || props.placeholder || ''))
+          + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)}px`
+        return
+      }
       const row = label.parentElement!
       row.dataset.fittedName = 'true'
       const font = getComputedStyle(label)
@@ -601,11 +626,12 @@ export function CanvasRowField(
       const gap = canvasPaintTokens.widget.labelValueGap
       const separation = Math.max(0, gap - parseFloat(font.paddingRight) - parseFloat(controlStyle.paddingLeft))
       const available = Math.max(0, row.clientWidth - reserve - namePadding - controlPadding - separation)
-      const floor = rowLabelFloor(ctx, props.label)
       const nameWidth = Math.ceil(measureWidth(ctx, props.label))
+      const floor = props.wholeLabel ? nameWidth : rowLabelFloor(ctx, props.label)
       ctx.font = `${controlStyle.fontWeight} ${controlStyle.fontSize} ${controlStyle.fontFamily}`
       const value = (props.value || props.placeholder || '').split('\n')[0]!
       const valueWidth = Math.min(measureWidth(ctx, value), rowValueWidth(ctx, props.label, value, available, nameWidth, floor))
+      if (props.wholeLabel) input.dataset.cut = String(measureWidth(ctx, value) > valueWidth)
       const initial = props.initialValue ?? props.value
       const openingWidth = opening ? Math.min(measureWidth(ctx, initial),
         rowValueWidth(ctx, props.label, initial, available, nameWidth, floor)) : 0
@@ -1039,7 +1065,7 @@ export function CanvasSideRepresentation(props: CanvasSideRepresentationProps) {
     const bounds = { x: left, y: top, width: right - left, height: bottom - top }
     const menu = canvasListBox(box, bounds, headingSize(), scale)
     const layout = canvasListLayout(menu,
-      bounds, listHeight() * scale, { width: 0, height: 0 }, 1, 0, 0)
+      bounds, listHeight() * scale, { width: 0, height: 0 }, 1)
     setPosition({ x: (menu.x - origin.left) / scale, y: (menu.y - origin.top) / scale,
       width: menu.width / scale, scale, listPlace: layout.listPlace, listMaxHeight: (layout.listMaxHeight ?? listHeight() * scale) / scale })
   }

@@ -10,12 +10,12 @@ type DynamicState = Record<string, {
 
 // Node types whose live body holds a group.
 const groupNodeTypes = [
-  'dinkster.image.batch_images_node',
-  'dinkster.latent.batch_latents_node',
-  'dinkster.image.batch_masks_node',
-  'dinkster.utilities.comfy_and_node',
-  'dinkster.utilities.comfy_or_node',
-  'dinkster.utilities.comfy_math_expression',
+  'dinkster.image.batch_images',
+  'dinkster.latent.batch_latents',
+  'dinkster.image.batch_masks',
+  'dinkster.utilities.and',
+  'dinkster.utilities.or',
+  'dinkster.utilities.math_expression',
   'dinkster.video.concatenate_video',
   'dinkster.utilities.create_list',
   'dinkster.image.glsl_shader',
@@ -256,15 +256,15 @@ test('Math Expression keeps named inputs ordered through growth and compaction',
   const source = await pinPoint(page, sourceId, 'out', 'FLOAT')
   await drag(page, source, { x: 800, y: 500 })
   await expect(page.getByTestId('node-palette')).toBeVisible()
-  await page.getByTestId('palette-search').fill('dinkster.utilities.comfy_math_expression')
-  await page.locator('[data-key="entry:dinkster.utilities.comfy_math_expression"]').click()
+  await page.getByTestId('palette-search').fill('dinkster.utilities.math_expression')
+  await page.locator('[data-key="entry:dinkster.utilities.math_expression"]').click()
 
   const mathId = await expect.poll(() => page.evaluate(() => {
     const doc = window.__dinksterTest!.app.activeTab()!.store.doc
-    return Object.values(doc.graphs.g0!.nodes).find((node) => node.type === 'dinkster.utilities.comfy_math_expression')?.id
+    return Object.values(doc.graphs.g0!.nodes).find((node) => node.type === 'dinkster.utilities.math_expression')?.id
   })).not.toBeUndefined().then(() => page.evaluate(() => {
     const doc = window.__dinksterTest!.app.activeTab()!.store.doc
-    return Object.values(doc.graphs.g0!.nodes).find((node) => node.type === 'dinkster.utilities.comfy_math_expression')!.id
+    return Object.values(doc.graphs.g0!.nodes).find((node) => node.type === 'dinkster.utilities.math_expression')!.id
   }))
 
   let state = await page.evaluate((mathId) => {

@@ -1,5 +1,5 @@
 import { createSignal, For, onCleanup, Show } from 'solid-js'
-import { ProductCommandBlock } from '@dinkster/ui'
+import { copyText, ProductCommandBlock, ProductScrollbar } from '@dinkster/ui'
 import Check from 'lucide-solid/icons/check'
 import Eye from 'lucide-solid/icons/eye'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
@@ -128,7 +128,7 @@ export function NodeInstallPrompt(props: { readonly app: AppState; readonly requ
       }
       throw error
     }
-    await navigator.clipboard.writeText(command)
+    await copyText(command)
     try { backend() }
     catch (error) {
       if (!disposed && plan() === reviewed) {
@@ -180,5 +180,6 @@ export function NodeInstallPrompt(props: { readonly app: AppState; readonly requ
       <Show when={busy() && uncertain()}><p>{message('search.installCancelWarning')}</p></Show>
       <ProductButton icon={X} labels={[message('search.installCancelWaiting'), message('search.close')]} onClick={close}>{message(busy() ? 'search.installCancelWaiting' : 'search.close')}</ProductButton>
     </div>
+    <ProductScrollbar />
   </ModalSurface>
 }

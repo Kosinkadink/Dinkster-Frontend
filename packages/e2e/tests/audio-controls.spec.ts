@@ -75,7 +75,8 @@ test('recorded audio downloads only on click in Canvas and App View', async ({ p
       await page.getByTestId('views-switcher').click()
       await page.getByRole('menuitemradio', { name: 'App', exact: true }).click()
     }
-    const link = appView ? page.getByTestId('app-preview-download') : page.locator('.node-media-overlay .node-output-download')
+    const link = appView ? page.getByTestId('app-preview-download') : page.locator('.node-media-overlay .node-output-heading-download')
+    if (!appView) await page.locator('.node-media-overlay').hover()
     await expect(link).toBeVisible()
     expect(requests).toBe(appView ? 1 : 0)
     if (!appView) {
@@ -84,6 +85,7 @@ test('recorded audio downloads only on click in Canvas and App View', async ({ p
       await page.locator('.node-media-overlay').screenshot({ path: info.outputPath('audio-download-refusal.png') })
       refuse = false
     }
+    if (appView) await page.getByTestId('app-preview-row').hover()
     const pending = page.waitForEvent('download')
     await link.click()
     const download = await pending
@@ -140,8 +142,8 @@ test('waveform, window scrub, batch, local loop/gain and App playback', async ({
   await transport.getByRole('button', { name: 'Pause audio' }).click()
   await transport.getByRole('button', { name: 'Loop', exact: true }).click()
   await expect(transport.getByRole('button', { name: 'Loop', exact: true })).toHaveAttribute('aria-pressed', 'true')
-  await transport.getByRole('button', { name: 'Preview volume', exact: true }).click()
-  await transport.getByRole('slider', { name: 'Preview volume', exact: true }).press('Home')
+  await transport.getByRole('button', { name: 'Volume', exact: true }).click()
+  await transport.getByRole('slider', { name: 'Volume', exact: true }).press('Home')
   expect(await transport.locator('audio').evaluate((el) => (el as HTMLAudioElement).volume)).toBe(0)
   await transport.getByRole('button', { name: 'Next audio batch' }).click()
   await expect(transport).toContainText('2 of 3')
@@ -194,8 +196,8 @@ test('audio chooser uses the waveform to seek and toggles the chosen file', asyn
     return { x: canvas.left + node.x + node.layout.width / 2, y: canvas.top + node.y + row.y + row.height / 2 }
   })
   await page.mouse.dblclick(point.x, point.y)
-  await page.getByRole('button', { name: 'Browse folders', exact: true }).click()
   const editor = page.getByTestId('asset-editor')
+  await page.getByRole('button', { name: 'Browse', exact: true }).click()
   await expect(editor).toBeVisible()
   await editor.screenshot({ path: info.outputPath('chooser-empty.png') })
   await editor.getByText(asset.name, { exact: true }).first().click()
@@ -212,9 +214,9 @@ test('audio chooser uses the waveform to seek and toggles the chosen file', asyn
   await transport.getByRole('button', { name: 'Play audio' }).click()
   await expect(transport.getByRole('button', { name: 'Pause audio' })).toBeVisible()
   await editor.screenshot({ path: info.outputPath('chooser-playing.png') })
-  await expect(transport.getByRole('slider', { name: 'Preview volume', exact: true })).toBeHidden()
-  await transport.getByRole('button', { name: 'Preview volume', exact: true }).click()
-  await transport.getByRole('slider', { name: 'Preview volume', exact: true }).press('Home')
+  await expect(transport.getByRole('slider', { name: 'Volume', exact: true })).toBeHidden()
+  await transport.getByRole('button', { name: 'Volume', exact: true }).click()
+  await transport.getByRole('slider', { name: 'Volume', exact: true }).press('Home')
   expect(await transport.locator('audio').evaluate((audio) => (audio as HTMLAudioElement).volume)).toBe(0)
   await expect(editor.getByRole('radio', { name: 'List', exact: true })).toBeVisible()
   await expect(editor.getByRole('radio', { name: 'Grid', exact: true })).toBeVisible()
@@ -225,7 +227,6 @@ test('audio chooser uses the waveform to seek and toggles the chosen file', asyn
   await editor.getByText('Grid', { exact: true }).click()
   await expect(editor.getByRole('radio', { name: 'Grid', exact: true })).toBeChecked()
   await expect(editor.locator('.collection-items')).toHaveClass(/grid/)
-  await expect(editor.getByText('Clear selection', { exact: true })).toHaveCount(0)
   await expect(editor.getByText('Copy path', { exact: true })).toHaveCount(0)
   await editor.locator('.collection-items').getByText(asset.name, { exact: true }).click()
   await expect(editor.getByTestId('asset-selection-summary')).toContainText('Nothing selected')
@@ -264,12 +265,12 @@ for (const denied of [true, false]) test(`recording asset flow, permission denie
     return { x: canvas.left + node.x + node.layout.width / 2, y: canvas.top + node.y + row.y + row.height / 2 }
   })
   await page.mouse.dblclick(point.x, point.y)
-  await page.getByRole('button', { name: 'Browse folders', exact: true }).click()
-  const recorder = page.getByRole('region', { name: 'Record audio', exact: true })
+  await page.getByRole('button', { name: 'Browse', exact: true }).click()
+  await page.getByTestId('asset-record').click()
+  const recorder = page.getByTestId('audio-recorder')
   await expect(recorder).toBeVisible()
   await page.getByTestId('asset-editor').screenshot({ path: info.outputPath('recorder-ready.png') })
   expect(uploads).toBe(0)
-  await recorder.getByRole('button', { name: 'Record', exact: true }).click()
   if (denied) {
     await expect(recorder).toContainText('Microphone permission denied')
     await recorder.screenshot({ path: info.outputPath('audio-permission-denied.png') })
@@ -277,10 +278,8 @@ for (const denied of [true, false]) test(`recording asset flow, permission denie
   } else {
     await expect(recorder.getByTestId('audio-recording-time')).toHaveText('0:01 / 1:00')
     await page.getByTestId('asset-editor').screenshot({ path: info.outputPath('recorder-recording.png') })
-    await recorder.getByRole('button', { name: 'Stop recording' }).click()
-    await expect(recorder.getByRole('button', { name: 'Save recording' })).toBeVisible()
-    await recorder.getByRole('button', { name: 'Save recording' }).click()
-    await expect(recorder).toContainText('Recording saved to the asset selection')
+    await recorder.getByTestId('audio-recorder-stop').click()
+    await expect(page.getByTestId('asset-picked-file')).toContainText('recording.webm')
     expect(uploads).toBe(1)
     expect(uploadedBytes?.subarray(0, 4)).toEqual(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))
     expect(uploadedContentType).toBe('audio/webm')

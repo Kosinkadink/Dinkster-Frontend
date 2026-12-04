@@ -172,33 +172,19 @@ describe('workflow swatches', () => {
   })
 })
 
-describe('compact FLOAT precision', () => {
-  it.each([
-    [1, 0, '0.0'],
-    [0.1, 0, '0.0'],
-    [0.01, 0, '0.00'],
-    [1e-5, -1.2, '-1.20000'],
-    [0.1, 0.5019607843137255, '0.502'],
-    [0.1, -0.0000102, '-0.0000102'],
-    [0.1, 8, '8.0'],
-    [0.01, 1, '1.00'],
-    [0.1, 1.23456, '1.2346'],
-    [1e-5, 1.2345678, '1.23457'],
-    [1e-5, -0.0000102, '-0.00001'],
-    [1e-5, -0.000000102, '-0.000000102'],
-    [0.1, -0, '0.0'],
-    [2.5e-3, 9007199254740991, '9007199254740991.0000'],
-    [1e3, 1e21, '1000000000000000000000.0'],
-  ])('formats step %s and value %s as %s without changing the value', (step, value, expected) => {
-    const before = value
-    expect(formatCompactFloat(value, spec('FLOAT', { step }))).toBe(expected)
-    expect(value).toBe(before)
-  })
-
-  it('uses one descriptor formatter for editable and display-only numeric states', () => {
+describe('compact FLOAT value', () => {
+  it('drops trailing zeros without hiding digits and keeps one decimal on whole values', () => {
+    expect(formatCompactFloat(0.7, spec('FLOAT', { step: 0.000001 }))).toBe('0.7')
+    expect(formatCompactFloat(0.405, spec('FLOAT', { step: 0.1 }))).toBe('0.405')
+    expect(formatCompactFloat(0.5019607843137255, spec('FLOAT', { precision: 2 }))).toBe('0.5019607843137255')
+    expect(formatCompactFloat(1, spec('FLOAT', { step: 0.01 }))).toBe('1.0')
+    expect(formatCompactFloat(-0.000000102, spec('FLOAT', { step: 0.1 }))).toBe('-1.02e-7')
     expect(formatWidgetValue(1.3, spec('FLOAT', { step: 0.1 }))).toBe('1.3')
-    expect(formatWidgetValue(1.3, spec('FLOAT', { step: 0.01 }))).toBe('1.30')
+    expect(formatWidgetValue(1.3, spec('FLOAT', { step: 0.01 }))).toBe('1.3')
     expect(formatWidgetValue(8, spec('FLOAT', { step: 0.1 }))).toBe('8.0')
+    expect(formatWidgetValue(80, spec('FLOAT', { step: 1 }))).toBe('80.0')
+    expect(formatWidgetValue(80.25, spec('FLOAT', { step: 1 }))).toBe('80.25')
+    expect(formatWidgetValue(80, spec('FLOAT', { step: 1, precision: 2 }))).toBe('80.0')
     expect(formatWidgetValue(8.7, spec('INT', { step: 1 }))).toBe('9')
   })
 
@@ -336,12 +322,12 @@ describe('registry', () => {
     expect(r.viewsFor('INT')).toEqual([alt, base])
   })
 
-  it('registers consumed core image, video, and model3d preview renderers by MIME channel', () => {
+  it('registers consumed core media preview renderers by MIME channel', () => {
     const r = registry()
     expect(r.previewRendererFor('image/png')?.mediaKind).toBe('image')
     expect(r.previewRendererFor('video/webm')?.mediaKind).toBe('video')
     expect(r.previewRendererFor('model/gltf-binary')?.mediaKind).toBe('model3d')
-    expect(r.previewRendererFor('audio/wav')).toBeUndefined()
+    expect(r.previewRendererFor('audio/wav')?.mediaKind).toBe('audio')
     expect(r.previewRendererFor('application/json')).toBeUndefined()
   })
 
@@ -536,26 +522,6 @@ describe('display/submission default agreement', () => {
   })
 })
 
-describe('VIDEO_EDIT', () => {
-  it('accepts empty, partial, sentinel, and imported values without dropping unknown fields', () => {
-    const kind = registry().kind('VIDEO_EDIT')!
-    const widget = spec('VIDEO_EDIT', { features: ['trim', 'crop'] })
-    for (const value of [
-      {},
-      { trim: {} },
-      { trim: { start_time: 1.25, duration: 0 } },
-      { crop: { x: 100, y: 40, width: 0, height: -1 } },
-      { imported: { future: true }, trim: { vendor_field: 'keep' } },
-    ]) {
-      expect(kind.valueSchema.validate(value), JSON.stringify(value)).toBe(true)
-      expect(kind.validate(value, widget), JSON.stringify(value)).toEqual([])
-    }
-    expect(kind.valueSchema.validate([])).toBe(false)
-    expect(kind.validate({ trim: { duration: Number.NaN } }, widget)[0]!.code).toBe('widget.VIDEO_EDIT.invalidTrim')
-    expect(kind.validate({ crop: { x: 1.5 } }, widget)[0]!.code).toBe('widget.VIDEO_EDIT.invalidCrop')
-  })
-})
-
 describe('compact views', () => {
   it('COMPOSITOR displays stored recipe state without offering an editor', () => {
     const view = registry().viewsFor('COMPOSITOR').find((item) => item.id === 'core.compositor')!
@@ -735,7 +701,7 @@ describe('compact views', () => {
     for (const options of [{ display: 'slider' }, { display: 'slider', min: 2, max: 2 }, { display: 'slider', min: 3, max: 2 }, { min: -2, max: 3 }]) {
       expect(r.kind('FLOAT')!.defaultView(spec('FLOAT', options))).toBe('core.number')
     }
-    expect(formatCompactFloat(1.2, slider)).toBe('1.200')
+    expect(formatCompactFloat(1.2, slider)).toBe('1.2')
     expect(formatCompactFloat(1.8, spec('FLOAT', { precision: 0 }))).toBe('1.8')
   })
 

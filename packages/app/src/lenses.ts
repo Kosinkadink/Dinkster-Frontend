@@ -1,16 +1,22 @@
+import type { LucideIcon } from 'lucide-solid'
+import Check from 'lucide-solid/icons/check'
+import PanelTop from 'lucide-solid/icons/panel-top'
+import SquareCheck from 'lucide-solid/icons/square-check'
 import { type DataPanelRow, type SceneNode } from '@dinkster/canvas'
-import { dataPanelForNode, type DataLensContext } from './data-lens.js'
+import { dataPanelForNode, nodeResultFor, type DataLensContext, type NodeResult } from './data-lens.js'
 
 /** Presentation-only canvas lens extension point. */
 export interface LensDefinition {
   readonly id: string
   readonly label: string
-  readonly description: string
-  readonly detailedPinTooltips?: boolean
+  readonly icon: LucideIcon
+  /** The key that turns the lens on and off, shown beside its name in the menu. */
+  readonly shortcut?: string
   readonly widgetRowAffordance?: boolean
   readonly previewSurfaceAffordance?: boolean
-  readonly typeAdornments?: boolean
   readonly nodeBodyContent?: (node: SceneNode, context: DataLensContext) => readonly DataPanelRow[] | null
+  /** The mark a node's header shows for how it took part in the run. */
+  readonly nodeResult?: (node: SceneNode, context: DataLensContext) => NodeResult | undefined
 }
 
 export class LensRegistry {
@@ -35,24 +41,12 @@ export class LensRegistry {
 
 export function createCoreLensRegistry(): LensRegistry {
   const registry = new LensRegistry()
-  registry.register({ id: 'standard', label: 'Standard', description: 'The standard graph editing view.' })
-  registry.register({
-    id: 'types',
-    label: 'Types',
-    description: 'Emphasize pin and noodle data types.',
-    detailedPinTooltips: true,
-    typeAdornments: true,
-  })
-  registry.register({
-    id: 'data',
-    label: 'Data',
-    description: 'Show recorded execution states and outputs on node bodies.',
-    nodeBodyContent: dataPanelForNode,
-  })
+  registry.register({ id: 'standard', label: 'Standard', icon: PanelTop })
+  registry.register({ id: 'data', label: 'Results', icon: Check, shortcut: 'D', nodeBodyContent: dataPanelForNode, nodeResult: nodeResultFor })
   registry.register({
     id: 'exposure',
-    label: 'Exposure',
-    description: 'Show and toggle inputs and preview surfaces exposed in App view.',
+    label: 'App inputs',
+    icon: SquareCheck,
     widgetRowAffordance: true,
     previewSurfaceAffordance: true,
   })

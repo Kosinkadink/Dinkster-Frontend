@@ -942,6 +942,98 @@ describe('stableActorId', () => {
   })
 })
 
+describe('background edit authority', () => {
+  it('publishes a checked edit once and refuses candidates after schemas or navigation change', async () => {
+    const app = makeApp(new FakeCollabServer())
+    const tab = activeTab(app)
+    expect((await addNode(app, tab, 'PreviewImage')).ok).toBe(true)
+    const graphId = tab.store.doc.root
+    const nodeId = Object.keys(tab.store.doc.graphs[graphId]!.nodes)[0]!
+    const invocation = { command: 'node.move', params: { graphId, positions: { [nodeId]: { x: 43, y: -27 } } } }
+    const before = tab.store.doc
+    const candidate = await app.prepareEditInBackground(tab, invocation)
+    expect(candidate.ok).toBe(true)
+    if (!candidate.ok) return
+    expect(tab.store.doc).toBe(before)
+    expect(candidate.commit().ok).toBe(true)
+    expect(tab.store.doc.view.graphs[graphId]!.nodes[nodeId]!.position).toEqual({ x: 43, y: -27 })
+    expect(candidate.commit().ok).toBe(false)
+    expect(tab.store.undo()).toBe(true)
+    expect(tab.store.doc).toEqual(before)
+
+    const oldSchema = await app.prepareEditInBackground(tab, invocation)
+    expect(oldSchema.ok).toBe(true)
+    const backend = app.backendForTab(tab)
+    backend.registry.set({ ...backend.registry.get()! })
+    if (oldSchema.ok) expect(oldSchema.commit().ok).toBe(false)
+    expect(tab.store.doc).toEqual(before)
+
+    const pending = app.prepareEditInBackground(tab, invocation)
+    tab.instancePath.set([...tab.instancePath.get()])
+    expect((await pending).ok).toBe(false)
+    expect(tab.store.doc).toEqual(before)
+
+    const queued = [app.dispatchEditInBackground(tab, invocation), app.dispatchEditInBackground(tab, invocation)]
+    tab.instancePath.set([...tab.instancePath.get()])
+    expect((await Promise.all(queued)).map((outcome) => outcome.ok)).toEqual([false, false])
+    expect(tab.store.doc).toEqual(before)
+    expect(app.pendingEdits.get().has(tab.store)).toBe(false)
+
+    const oldCompanion = await app.prepareEditInBackground(tab, invocation)
+    expect(oldCompanion.ok).toBe(true)
+    const companion = () => undefined
+    app.editCompanions.add(companion)
+    if (oldCompanion.ok) expect(oldCompanion.commit().ok).toBe(false)
+    app.editCompanions.delete(companion)
+    expect(tab.store.doc).toEqual(before)
+
+    const oldPolicy = await app.prepareEditInBackground(tab, invocation)
+    expect(oldPolicy.ok).toBe(true)
+    app.settings.set('automaticFixes.numberOutsideLimits', 'ask')
+    if (oldPolicy.ok) expect(oldPolicy.commit().ok).toBe(false)
+    const oldFacts = await app.prepareEditInBackground(tab, invocation)
+    expect(oldFacts.ok).toBe(true)
+    backend.fileFacts.reset()
+    if (oldFacts.ok) expect(oldFacts.commit().ok).toBe(false)
+    const changingFacts = app.prepareEditInBackground(tab, invocation)
+    backend.fileFacts.reset()
+    expect((await changingFacts).ok).toBe(false)
+    expect(tab.store.doc).toEqual(before)
+
+    const prepare = app.prepareEditInBackground.bind(app)
+    let resets = 0
+    const spy = vi.spyOn(app, 'prepareEditInBackground').mockImplementation(async (owner, command) => {
+      const pending = prepare(owner, command)
+      if (resets === 0) {
+        resets += 1
+        backend.fileFacts.reset()
+      } else if (resets === 1) {
+        resets += 1
+        expect((await app.dispatchTo(owner, { command: 'node.setTitle', params: { graphId, nodeId, title: 'Concurrent' } })).ok).toBe(true)
+      }
+      return pending
+    })
+    const failures = vi.fn()
+    expect((await app.dispatchEditInBackground(tab, invocation, failures)).ok).toBe(true)
+    expect(resets).toBe(2)
+    expect(spy).toHaveBeenCalledTimes(3)
+    expect(failures).not.toHaveBeenCalled()
+    expect(tab.store.doc.view.graphs[graphId]!.nodes[nodeId]!.position).toEqual({ x: 43, y: -27 })
+    expect(tab.store.doc.graphs[graphId]!.nodes[nodeId]!.title).toBe('Concurrent')
+    spy.mockRestore()
+    expect(tab.store.undo()).toBe(true)
+    expect(tab.store.undo()).toBe(true)
+    expect(tab.store.doc).toEqual(before)
+
+    backend.keptRegistry.set(backend.registry.get())
+    backend.registry.set(undefined)
+    const controller = { command: 'node.setController', params: { graphId, nodeId, inputId: 'missing', mode: 'increment' } }
+    expect(tab.store.prepareDispatch!(controller).ok).toBe(false)
+    expect((await app.prepareEditInBackground(tab, controller)).ok).toBe(false)
+    expect(tab.store.doc).toEqual(before)
+  })
+})
+
 describe('the notice of the editor\'s own fixes in a shared workflow', () => {
   it('reports a confirmed automatic numeric correction before peer limits arrive and keeps peer Undo', async () => {
     const server = new FakeCollabServer()
@@ -989,7 +1081,7 @@ describe('the notice of the editor\'s own fixes in a shared workflow', () => {
     expect(appB.adjustmentNotices.get().has(tabB.id)).toBe(false)
   })
 
-  it('refuses numeric notice Undo after a peer changes a correction joined to a personal edit', async () => {
+  it.each([false, true])('refuses numeric notice Undo after a peer changes a correction joined to a personal edit (background %s)', async (background) => {
     const server = new FakeCollabServer()
     const appA = makeApp(server)
     const appB = makeApp(server)
@@ -1009,9 +1101,45 @@ describe('the notice of the editor\'s own fixes in a shared workflow', () => {
     const tabA = activeTab(appA)
     const edit = (inputId: string, value: number) => ({ command: 'node.setValue',
       params: { graphId: 'g0', nodeId: 'n1', inputId, value } })
-    expect((await appA.dispatchEditTo(tabA, edit('cap', 13))).ok).toBe(true)
+    if (background) {
+      expect(await appA.shareActiveTab()).toBeUndefined()
+      await sharedSession(appA, tabA.id).settle()
+      const sharedTab = activeTab(appA)
+      const connection = [...server.sessions.get(appA.collabFor(tabA.id)!.descriptor.sessionId)!.connections][0]!
+      const post = connection.postOp.bind(connection)
+      let release!: () => void
+      let began!: () => void
+      const blocked = new Promise<void>((resolve) => { release = resolve })
+      const started = new Promise<void>((resolve) => { began = resolve })
+      const hold = vi.spyOn(connection, 'postOp').mockImplementationOnce(async (op) => {
+        began()
+        await blocked
+        return post(op)
+      })
+      const first = appA.dispatchEditInBackground(sharedTab, edit('cap', 24))
+      const second = appA.dispatchEditInBackground(sharedTab, edit('cap', 20))
+      await started
+      expect((await first).ok).toBe(true)
+      expect(sharedTab.store.doc.graphs.g0!.nodes.n1!.values).toEqual({ amount: 16, cap: 24 })
+      expect(appA.pendingEdits.get().get(sharedTab.store)).toHaveLength(1)
+      release()
+      expect((await second).ok).toBe(true)
+      await sharedSession(appA, tabA.id).settle()
+      expect(sharedTab.store.doc.graphs.g0!.nodes.n1!.values).toEqual({ amount: 16, cap: 20 })
+      expect(sharedTab.store.undo()).toBe(true)
+      expect(sharedTab.store.doc.graphs.g0!.nodes.n1!.values).toEqual({ amount: 16, cap: 24 })
+      expect(sharedTab.store.undo()).toBe(true)
+      await sharedSession(appA, tabA.id).settle()
+      expect(sharedTab.store.doc.graphs.g0!.nodes.n1!.values).toEqual({ amount: 16, cap: 20 })
+      hold.mockRestore()
+      const outcome = await appA.dispatchEditInBackground(sharedTab, edit('cap', 13))
+      expect(outcome.ok, outcome.ok ? undefined : JSON.stringify(outcome.diagnostics)).toBe(true)
+      await sharedSession(appA, tabA.id).settle()
+      expect(sharedTab.store.doc.graphs.g0!.nodes.n1!.values).toEqual({ amount: 12, cap: 13 })
+    } else expect((await appA.dispatchEditTo(tabA, edit('cap', 13))).ok).toBe(true)
     expect(appA.undoAdjustments(tabA.id)).toBe(true)
-    expect(await appA.shareActiveTab()).toBeUndefined()
+    if (background) await sharedSession(appA, tabA.id).settle()
+    else expect(await appA.shareActiveTab()).toBeUndefined()
     expect(appA.scanTabNumberFixes(activeTab(appA)).map((fix) => fix.valueKey)).toEqual([])
     expect(appA.redoAdjustments(tabA.id)).toBe(true)
     expect(await appB.joinCollabSession(appA.collabFor(tabA.id)!.descriptor.sessionId)).toBeUndefined()
@@ -2174,13 +2302,6 @@ describe('lifecycle races', () => {
     expect(tabB.store.doc.graphs[root]!.nodes[winnerNodeId]?.type).toBe(`#${fixedGraphId}`)
     expect(tabB.store.doc.graphs[root]!.nodes[loserNodeId]).toBeUndefined()
     expect(tabB.store.doc.graphs[fixedGraphId]).toEqual(tabA.store.doc.graphs[fixedGraphId])
-    expect(tabB.store.doc.view.graphs[fixedGraphId]).toEqual({
-      nodes: {},
-      boundary: {
-        inputs: { position: { x: -260, y: 0 } },
-        outputs: { position: { x: 440, y: 0 } },
-      },
-    })
     expect(tabB.graphStack.get()).toEqual([root])
     expect(tabB.instancePath.get()).toEqual([])
     expect(appB.problems.get()).toContainEqual(expect.objectContaining({

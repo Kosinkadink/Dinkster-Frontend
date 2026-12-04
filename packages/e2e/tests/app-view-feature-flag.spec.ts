@@ -61,7 +61,7 @@ test('with Board off, default-off restores app tabs as Graph and hides every App
   await page.screenshot({ path: evidencePath('app-view-feature-flag', 'default-off.png') })
   await page.keyboard.press('Escape')
   await page.getByTestId('lens-switcher').click()
-  await expect(page.getByRole('menuitemradio', { name: /Exposure/ })).toHaveCount(0)
+  await expect(page.getByRole('menuitemradio', { name: /App inputs/ })).toHaveCount(0)
   await page.keyboard.press('Escape')
   const promotionItems = await page.evaluate(() => {
     const app = window.__dinksterTest!.app
@@ -84,7 +84,7 @@ test('with Board off, default-off restores app tabs as Graph and hides every App
 test('Board enables exposure without enabling App View and keeps it until both features are off', async ({ page }) => {
   mkdirSync(evidenceGroupDir('board-exposure'), { recursive: true })
   await page.getByTestId('lens-switcher').click()
-  await expect(page.getByRole('menuitemradio', { name: /Exposure/ })).toHaveCount(0)
+  await expect(page.getByRole('menuitemradio', { name: /App inputs/ })).toHaveCount(0)
   await page.screenshot({ path: evidencePath('board-exposure', 'board-off.png') })
   await page.keyboard.press('Escape')
   await page.evaluate(() => window.__dinksterTest!.app.settings.set('features.board.enabled', true))
@@ -93,7 +93,7 @@ test('Board enables exposure without enabling App View and keeps it until both f
   await page.keyboard.press('Escape')
   await page.getByTestId('lens-switcher').click()
   await page.screenshot({ path: evidencePath('board-exposure', 'board-on.png') })
-  await page.getByRole('menuitemradio', { name: /Exposure/ }).click()
+  await page.getByRole('menuitemradio', { name: /App inputs/ }).click()
   await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-lens', 'exposure')
   const exposureToggle = page.getByTestId('canvas-exposure-a11y').filter({ hasText: 'steps' })
   await expect(exposureToggle).toHaveAttribute('aria-pressed', 'true')
@@ -115,7 +115,7 @@ test('Board enables exposure without enabling App View and keeps it until both f
   await page.evaluate(() => window.__dinksterTest!.app.settings.set('features.board.enabled', false))
   await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-lens', 'standard')
   await page.getByTestId('lens-switcher').click()
-  await expect(page.getByRole('menuitemradio', { name: /Exposure/ })).toHaveCount(0)
+  await expect(page.getByRole('menuitemradio', { name: /App inputs/ })).toHaveCount(0)
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.ext?.['dinkster.exposed'])).toEqual(reexposed)
 })
 

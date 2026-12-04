@@ -1,4 +1,5 @@
 import { createSignal } from 'solid-js'
+import { copyText } from '@dinkster/ui'
 import {
   asNodeId,
   buttonAvailability,
@@ -225,7 +226,7 @@ export function createActionHost(app: AppState, surfaces: ButtonSurfaces | undef
         if (value === undefined) throw new Error('The image was not stored.')
         return (await preparePicked(value, signal))!
       },
-      copy: (text) => navigator.clipboard.writeText(text),
+      copy: copyText,
       async download(filename, content) {
         // Desktop shows its own Save As dialog and says whether it was closed; a browser saves an ordinary download.
         const native = desktopSaveBridge()

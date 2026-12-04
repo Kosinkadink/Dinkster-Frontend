@@ -10,7 +10,6 @@ test.beforeEach(async ({ page }, testInfo) => {
   await page.route('/system_stats', (route) =>
     route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }),
   )
-  await page.route('/api/workflows/plan', (route) => route.fulfill({ json: { packs: [], assets: [], errors: [] } }))
   await page.goto('/')
   await waitForWorkspaceReady(page)
   await page.evaluate(async () => {
@@ -182,8 +181,8 @@ test('Problems shows each declared rule once per occurrence and edits its intend
     for (const block of [first, second]) {
       const lines = block.getByTestId('problem-box-line')
       await expect(lines).toHaveCount(3)
-      await expect(lines.filter({ hasText: 'w: Use a smaller even value' })).toHaveCount(2)
-      await expect(lines.filter({ hasText: 'h: Use a smaller even value' })).toHaveCount(1)
+      await expect(lines.filter({ hasText: 'w Use a smaller even value' })).toHaveCount(2)
+      await expect(lines.filter({ hasText: 'h Use a smaller even value' })).toHaveCount(1)
       await expect(block.getByRole('button', { name: 'Edit field', exact: true })).toHaveCount(3)
     }
     await expect(root.getByTestId('problem-box-line')).toHaveCount(1)
@@ -212,7 +211,7 @@ test('Problems shows each declared rule once per occurrence and edits its intend
             params: { graphId: 'inner', nodeId: 'target', sectionId: 'size', collapsed: true } })
         })
         const before = await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc.graphs))
-        await block.getByTestId('problem-box-line').filter({ hasText: `${field}: Use a smaller even value` })
+        await block.getByTestId('problem-box-line').filter({ hasText: `${field} Use a smaller even value` })
           .first().getByRole('button', { name: 'Edit field', exact: true }).click()
         await expect(input).toBeFocused()
         await expect(input).toHaveValue(value)
@@ -224,7 +223,7 @@ test('Problems shows each declared rule once per occurrence and edits its intend
       }
     }
   }
-  await first.getByTestId('problem-box-line').filter({ hasText: 'w: Use a smaller even value' })
+  await first.getByTestId('problem-box-line').filter({ hasText: 'w Use a smaller even value' })
     .first().getByRole('button', { name: 'Edit field', exact: true }).click()
   await expect(input).toBeFocused()
   await input.fill('4')
@@ -421,4 +420,15 @@ test('pointing at a pin with a problem opens nothing; the message is in the node
   await expect(page.getByTestId('app-tooltip')).toContainText('Input: input', { timeout: 1_500 })
   await expect(page.getByTestId('app-tooltip')).not.toContainText('cannot feed')
   await expect(page.getByTestId('problem-box')).toHaveCount(0)
+})
+
+test('a clicked Problems tab shows no focus ring; keyboard focus does', async ({ page }) => {
+  const tab = page.getByTestId('dock-zone-right').locator('[role="tab"][data-tab-id="problems"]')
+  await tab.click()
+  await expect(tab).toBeFocused()
+  await expect(tab).toHaveCSS('outline-style', 'none')
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('ArrowRight')
+  await expect(tab).toBeFocused()
+  await expect(tab).toHaveCSS('outline-style', 'solid')
 })

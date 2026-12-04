@@ -20,13 +20,13 @@ import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { CanvasRowField } from '../../src/canvas-field.js'
 
-export function mountTyping() {
+export function mountTyping(wholeLabel = false) {
   const container = document.createElement('div')
   document.body.replaceChildren(container)
   const [value, setValue] = createSignal('1')
   const dispose = render(() => <CanvasRowField look="flat-title" rowWidth={222}
     label="A considerably longer field name" subgraphMark value={value()} initialValue="1"
-    onInput={setValue} inputLabel="Drag name" onStep={() => undefined} place="right" sideTop={0} />, container)
+    onInput={setValue} inputLabel="Drag name" onStep={() => undefined} place="right" sideTop={0} wholeLabel={wholeLabel} />, container)
   return { dispose }
 }
 
@@ -197,6 +197,18 @@ export function mount(pointer = false) {
       editorSummary: { thumbnails: value.map(() => canvas) } })
     policies.push({ label: 'files', width, value, draws })
   }
+  const places: { width: number; draws: Draw[] }[] = []
+  for (const width of [124, 154, 168, 180, 264]) {
+    for (const prefix of ['3d/ComfyUI', 'video/Dinkster', 'a/considerably/longer/saved/name']) {
+      draws = []
+      painter({
+        ctx, row: { ...original, label: '', viewId: 'core.saveTarget', spec: { widgetType: 'SAVE_TARGET', options: {} } },
+        value: { prefix }, x: 0, y: 0, width, rowHeight: original.height,
+        tokens: { ...tokens, widgetRowLook: 'raised-editors' }, connected: false,
+      })
+      places.push({ width, draws: draws.filter((draw) => draw.text !== '') })
+    }
+  }
   ctx.restore()
   document.body.replaceChildren(canvas)
   const dragCanvas = document.createElement('canvas')
@@ -258,7 +270,7 @@ export function mount(pointer = false) {
     new InteractionController(dragCanvas, renderer, {
       dispatch: () => ({ ok: true }),
     })
-    return { samples, policies, idle, edits: [], point: { x: 20 + (original.inset + 150) * scale, y: 20 + (original.y + original.height / 2) * scale } }
+    return { samples, policies, places, idle, edits: [], point: { x: 20 + (original.inset + 150) * scale, y: 20 + (original.y + original.height / 2) * scale } }
   }
   const edits = [1, 10, 100, 1000, 999, 1000, 1, 1].map((value, index) => {
     renderer.setRowDrag(
@@ -270,5 +282,5 @@ export function mount(pointer = false) {
     return name
   })
   renderer.dispose()
-  return { samples, policies, idle, edits }
+  return { samples, policies, places, idle, edits }
 }

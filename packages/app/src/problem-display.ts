@@ -1,4 +1,5 @@
 import {
+  asNodeId,
   boundaryItems,
   documentResolver,
   diag,
@@ -6,15 +7,20 @@ import {
   inputsOf,
   outputsOf,
   parseOccurrenceKey,
+  messageName,
+  messagePlainText,
+  nameList,
   subgraphDefIdOf,
   t,
+  tNames,
   type Diagnostic,
   type DiagnosticRef,
+  type MessageParts,
   type NodeSchema,
   type Occurrence,
   type WorkflowDocument,
 } from '@dinkster/core'
-import { outputRowKey, type ProblemKind, type RowProblemMap } from '@dinkster/canvas'
+import { boundarySceneId, outputRowKey, type ProblemKind, type RowProblemMap } from '@dinkster/canvas'
 import type { ExecutionState } from '@dinkster/client'
 
 export interface ProblemSchemaRegistry {
@@ -70,14 +76,38 @@ export function uniqueProblemDiagnostics(diagnostics: readonly Diagnostic[], doc
     const port = direction === undefined ? undefined : diagnostic.data?.[direction]
     if (typeof port !== 'string') return []
     return diagnosticNodeTargets(diagnostic, document).filter((target) => target.graphId !== undefined)
-      .map((target) => JSON.stringify([target.graphId, target.nodeId, direction, port]))
+      .flatMap((target) => [
+        JSON.stringify([target.graphId, target.nodeId, direction, port]),
+        JSON.stringify([target.graphId, target.nodeId, direction, port, target.instancePath]),
+      ])
   }))
+  // The engine repeats graph checks the editor and Run already made; a node
+  // the app already reports as unable to run keeps that row, not the engine's.
+  const occurrenceKey = (target: DiagnosticNodeTarget): string | undefined =>
+    target.instancePath === undefined ? undefined : JSON.stringify([target.nodeId, target.instancePath])
+  const engineCheck = (d: Diagnostic): boolean => d.origin === 'validation' && d.code.startsWith('validation.') && d.anchor?.occurrence !== undefined
+  const blockedNodes = new Set(diagnostics.filter((d) => d.severity === 'error' || diagnosticBlocksExecution(d))
+    .filter((d) => !engineCheck(d))
+    .flatMap((d) => diagnosticNodeTargets(d, document).map(occurrenceKey).filter((key) => key !== undefined)))
+  const boundTwice = diagnostics.some((d) => d.code === 'boundary.duplicateBind')
+  const notInstalled = new Set(diagnostics.filter((d) => d.code === 'compile.schema.unknown').map((d) => d.data?.['nodeType']))
   const seen = new Set<string>()
   return diagnostics.filter((diagnostic) => {
+    if (engineCheck(diagnostic) && diagnosticNodeTargets(diagnostic, document)
+      .some((target) => blockedNodes.has(occurrenceKey(target) ?? ''))) return false
+    if (diagnostic.code === 'schema.unresolvedType' && notInstalled.has(diagnostic.data?.['nodeType'])) return false
+    // Only a subgraph row bound twice to the same place makes a route ambiguous; that row says so.
+    if (diagnostic.code === 'occurrence.topology.routeAmbiguous' && boundTwice) return false
     const boundary = boundaryCause(diagnostic)
     if (diagnostic.severity === 'warning' && boundary !== undefined && blockingBoundaries.has(boundary)) return false
     if (diagnostic.code === 'solve.portMissing' && diagnostic.refs?.some((ref) =>
-      missingPorts.has(JSON.stringify([ref.graphId, ref.nodeId, ref.direction, ref.portId])))) return false
+      missingPorts.has(JSON.stringify([ref.graphId, ref.nodeId, ref.direction, ref.portId,
+        ...(diagnostic.anchor?.occurrence === undefined ? [] : [diagnostic.anchor.occurrence.instancePath])])))) return false
+    if (diagnostic.code === 'solve.portMissing') {
+      const key = JSON.stringify([diagnostic.code, diagnostic.refs, diagnostic.anchor?.occurrence])
+      if (seen.has(key)) return false
+      seen.add(key)
+    }
     const missingPort = diagnostic.code === 'compile.port.unknownInput' ? diagnostic.data?.['input']
       : diagnostic.code === 'compile.port.unknownOutput' ? diagnostic.data?.['output'] : undefined
     if (typeof missingPort === 'string' && diagnostic.anchor?.occurrence !== undefined) {
@@ -87,9 +117,11 @@ export function uniqueProblemDiagnostics(diagnostics: readonly Diagnostic[], doc
       seen.add(key)
     }
     const typeConflict = diagnostic.code === 'solve.varConflict' || diagnostic.code === 'compile.typeVariableConflict'
+    const wireMismatch = diagnostic.code === 'solve.linkMismatch' || diagnostic.code === 'compile.inputTypeMismatch' ||
+      diagnostic.code === 'solve.listIntoScalar' || diagnostic.code === 'solve.scalarIntoList'
     const rule = diagnostic.code === 'node.rule.failed' ? diagnostic.data?.['rule'] : undefined
     const retained = diagnostic.code === 'elab.group.retainedOutputs' ? diagnostic.data?.['construct'] : undefined
-    if (!typeConflict && rule === undefined && retained === undefined) return true
+    if (!typeConflict && !wireMismatch && rule === undefined && retained === undefined) return true
     const occurrence = diagnostic.anchor?.occurrence
     const ref = diagnostic.refs?.find((entry) => entry.nodeId !== undefined)
     const resolved = occurrence === undefined || document === undefined ? undefined : resolveNodeOccurrence(document, occurrence)
@@ -97,8 +129,10 @@ export function uniqueProblemDiagnostics(diagnostics: readonly Diagnostic[], doc
     const graph = resolved?.graphId ?? ref?.graphId
     if (node === undefined || graph === undefined) return true
     const key = JSON.stringify([graph, occurrence?.instancePath ?? [], node, diagnostic.severity,
-      ...(typeConflict
-        ? ['type-conflict', diagnostic.anchor?.port?.port ?? ref?.portId,
+      ...(typeConflict || wireMismatch
+        ? [typeConflict ? 'type-conflict' : diagnostic.code === 'compile.inputTypeMismatch' ? 'solve.linkMismatch' : diagnostic.code,
+          diagnostic.anchor?.port?.port ?? ref?.portId,
+          ...(wireMismatch ? [diagnostic.data?.['sourceNode'], diagnostic.data?.['sourcePort']] : []),
           diagnostic.data?.['nodeMessage'] ?? diagnostic.message]
         : retained !== undefined ? ['retained-outputs', retained] : ['rule', rule])])
     if (seen.has(key)) return false
@@ -216,16 +250,16 @@ function diagnosticRow(diagnostic: Diagnostic, nodeId: string, portSideOf: PortS
     // A field can have a companion output but no input pin. Its declared
     // input identity takes precedence over the visible pin's direction.
     if (diagnostic.data?.['input'] === port.port) return port.port
-    return portSideOf?.(nodeId, port.port) === 'output' ? outputRowKey(port.port) : port.port
+    const direction = diagnostic.refs?.find((ref) => ref.nodeId === nodeId && ref.portId === port.port)?.direction
+      ?? portSideOf?.(nodeId, port.port)
+    return direction === 'output' ? outputRowKey(port.port) : port.port
   }
   for (const ref of diagnostic.refs ?? []) {
     if (ref.nodeId !== nodeId) continue
-    if (ref.direction === 'output') {
-      if (ref.portId !== undefined) return outputRowKey(ref.portId)
-      continue
-    }
-    const row = ref.valueKey ?? ref.portId
-    if (row !== undefined) return row
+    if (ref.portId === undefined) continue
+    const direction = ref.direction ?? (diagnostic.data?.['input'] === ref.portId
+      ? 'input' : portSideOf?.(nodeId, ref.portId))
+    return direction === 'output' ? outputRowKey(ref.portId) : ref.portId
   }
   return undefined
 }
@@ -247,7 +281,7 @@ function withoutSupersededTypeProblems(diagnostics: readonly Diagnostic[]): read
 }
 
 /**
- * Project current document diagnostics onto nodes in one visible graph: one
+ * Project diagnostics onto a visible graph and its inline body nodes: one
  * line per cause, so a cause reported by several sources counts once. Info is
  * omitted. Refs are preferred; occurrence anchors cover compiler diagnostics.
  */
@@ -256,49 +290,98 @@ export function deriveProblemProjection(args: {
   readonly document?: WorkflowDocument
   readonly graphId: string
   readonly instancePath: readonly string[] | undefined
+  readonly visibleNodes?: readonly {
+    readonly id: string
+    readonly source?: { readonly graphId: string; readonly nodeId: string; readonly instancePath: readonly string[] }
+  }[]
   /** Tells an anchored output port from an input; anchors default to inputs. */
   readonly portSideOf?: PortSideOf
 }): ProblemProjection {
   const lines: Record<string, NodeProblemLine[]> = {}
+  const rows: Record<string, Record<string, NodeProblemKind>> = {}
+  const ownerId = args.instancePath?.at(-1)
+  const ownerPath = args.instancePath?.slice(0, -1) ?? []
+  const owner = args.document === undefined || ownerId === undefined ? undefined
+    : resolveNodeOccurrence(args.document, { node: asNodeId(ownerId), instancePath: ownerPath.map(asNodeId) })
+  const boundary = args.document?.graphs[args.graphId]?.boundary
   const seen = new Set<string>()
+  const groups = args.document === undefined ? [] : groupNodeProblems(args.diagnostics, args.document, args.graphId, args.instancePath, false)
   for (const diagnostic of uniqueProblemDiagnostics(withoutSupersededTypeProblems(args.diagnostics), args.document)) {
     if (diagnostic.severity === 'info') continue
-    const nodeIds = new Set<string>()
-    for (const target of diagnosticNodeTargets(diagnostic, args.document)) {
+    const nodeIds = new Map<string, string>()
+    const ancestors = new Set<string>()
+    const targets = diagnosticNodeTargets(diagnostic, args.document)
+    for (const target of targets) {
       if (target.source === 'ref') {
         // Node ids are graph-local. A graph-less ref remains useful to
         // problemDisplay, but cannot soundly select a node in this view.
         if (target.graphId === args.graphId && (target.instancePath === undefined ||
           (args.instancePath !== undefined && target.instancePath.length === args.instancePath.length &&
-            target.instancePath.every((id, index) => id === args.instancePath![index])))) nodeIds.add(target.nodeId)
+            target.instancePath.every((id, index) => id === args.instancePath![index])))) nodeIds.set(target.nodeId, target.nodeId)
       } else if (target.source === 'occurrence' && args.instancePath !== undefined &&
         (args.document === undefined || target.graphId === args.graphId) &&
         target.instancePath?.length === args.instancePath.length &&
         target.instancePath.every((id, index) => id === args.instancePath![index])) {
-        nodeIds.add(target.nodeId)
+        nodeIds.set(target.nodeId, target.nodeId)
       } else if (target.source === 'port' && args.instancePath !== undefined &&
         args.document?.graphs[args.graphId]?.nodes[target.nodeId] !== undefined) {
         // A port-only anchor has no graph identity. Qualify it only against
         // the active graph instead of scanning graph-local node ids.
-        nodeIds.add(target.nodeId)
+        nodeIds.set(target.nodeId, target.nodeId)
+      }
+      for (const node of args.visibleNodes ?? []) {
+        const source = node.source
+        if (source === undefined || target.graphId !== source.graphId || target.nodeId !== source.nodeId) continue
+        if (target.instancePath === undefined ? target.source !== 'ref'
+          : target.instancePath.length !== source.instancePath.length ||
+            !target.instancePath.every((id, index) => id === source.instancePath[index])) continue
+        nodeIds.set(node.id, source.nodeId)
+      }
+    }
+    if (args.document !== undefined && args.instancePath !== undefined) {
+      for (const group of groups) {
+        if (!group.lines.some((line) => line.diagnostic === diagnostic)) continue
+        const path = group.instancePath
+        if (path === undefined || path.length <= args.instancePath.length ||
+          !args.instancePath.every((id, index) => id === path[index])) continue
+        const nodeId = path[args.instancePath.length]!
+        if (args.document.graphs[args.graphId]?.nodes[nodeId] === undefined) continue
+        nodeIds.set(nodeId, nodeId)
+        ancestors.add(nodeId)
       }
     }
     const kind = problemKindOf(diagnostic)
-    for (const nodeId of nodeIds) {
-      const row = diagnosticRow(diagnostic, nodeId, args.portSideOf)
+    if (owner !== undefined && ownerId !== undefined &&
+      subgraphDefIdOf(args.document!.graphs[owner.graphId]!.nodes[ownerId]!.type) === args.graphId &&
+      targets.some((target) => target.nodeId === ownerId && target.graphId === owner.graphId &&
+        (target.instancePath === undefined || target.instancePath.length === ownerPath.length &&
+          target.instancePath.every((id, index) => id === ownerPath[index])))) {
+      const row = diagnosticRow(diagnostic, ownerId, (_node, port) =>
+        boundaryItems(boundary, 'inputs').some((item) => item.id === port) ? 'input'
+          : boundaryItems(boundary, 'outputs').some((item) => item.id === port) ? 'output' : undefined)
+      for (const side of ['inputs', 'outputs'] as const) {
+        for (const item of boundaryItems(boundary, side)) {
+          const key = side === 'inputs' ? item.id : outputRowKey(item.id)
+          if (row !== key) continue
+          const marks = (rows[boundarySceneId(side)] ??= {})
+          if (marks[key] !== 'error') marks[key] = kind
+        }
+      }
+    }
+    for (const [sceneId, nodeId] of nodeIds) {
+      const row = ancestors.has(sceneId) ? undefined : diagnosticRow(diagnostic, nodeId, (_node, port) => args.portSideOf?.(sceneId, port))
       // A failed node rule reaches the view from the editor and from compile,
       // whose copy prefixes the node's name; the rule's index names the cause.
       const rule = diagnostic.code === 'node.rule.failed' ? diagnostic.data?.['rule'] : undefined
       const key = JSON.stringify(rule === undefined
-        ? [nodeId, row ?? null, diagnostic.code, diagnostic.message]
-        : [nodeId, diagnostic.code, rule])
+        ? [sceneId, row ?? null, diagnostic.code, diagnostic.message, diagnostic.anchor?.occurrence]
+        : [sceneId, diagnostic.code, rule, diagnostic.anchor?.occurrence])
       if (seen.has(key)) continue
       seen.add(key)
-      ;(lines[nodeId] ??= []).push({ kind, diagnostic, ...(row === undefined ? {} : { row }) })
+      ;(lines[sceneId] ??= []).push({ kind, diagnostic, ...(row === undefined ? {} : { row }) })
     }
   }
   const nodes: Record<string, readonly NodeProblemLine[]> = {}
-  const rows: Record<string, Record<string, NodeProblemKind>> = {}
   for (const [nodeId, nodeLines] of Object.entries(lines)) {
     nodes[nodeId] = [...nodeLines.filter((line) => line.kind === 'error'), ...nodeLines.filter((line) => line.kind === 'warning')]
     for (const line of nodeLines) {
@@ -359,30 +442,262 @@ function displayRef(
   return parts.join(', ')
 }
 
+/** The sentence that says what is wrong for each run check, by code. */
+const OWN_SENTENCES: Readonly<Record<string, string>> = {
+  'prompt.bad_dynamic_choice': 'problemBox.savedOptionStale',
+  'doc.region.outputRequired': 'problemBox.frameNothingLeaves',
+  'elab.combo.removedOption': 'problemBox.optionRemoved',
+  'elab.slot.removedVariant': 'problemBox.typeRemoved',
+  'elab.choice.unsettled': 'problemBox.choicesNeverSettle',
+  'elab.dynamic.unknownState': 'problemBox.partGone',
+  'elab.autogrow.badMember': 'problemBox.groupItemBadName',
+  'elab.autogrow.overMax': 'problemBox.groupTooMany',
+  'elab.autogrow.underMin': 'problemBox.groupTooFew',
+  'elab.group.followList': 'problemBox.groupFollowsFiles',
+  'elab.outputDescriptors.linkedSource': 'problemBox.descriptionWired',
+  'elab.outputDescriptors.invalid': 'problemBox.descriptionUnreadable',
+  'elab.additionalInput.closed': 'problemBox.noExtraInputs',
+  'elab.additionalInput.reserved': 'problemBox.extraInputNameTaken',
+  'elab.record.selection': 'problemBox.fieldCannotBeTaken',
+  'elab.tuple.literalIndex': 'problemBox.pickItemByNumber',
+  'elab.budget.depth': 'problemBox.nodeTooLarge',
+  'elab.budget.items': 'problemBox.nodeTooLarge',
+  'elab.budget.members': 'problemBox.nodeTooLarge',
+  'elab.projectedNamespaceCollision': 'problemBox.rowNameTwice',
+  'compile.interface.duplicatePort': 'problemBox.rowNameTwice',
+  'compile.interface.duplicateValueKey': 'problemBox.rowNameTwice',
+  'compile.interface.duplicateApiName': 'problemBox.rowNameTwice',
+  'boundary.missing': 'problemBox.notASubgraph',
+  'boundary.reroute': 'problemBox.junctionWiredWrong',
+  'boundary.duplicateId': 'problemBox.subgraphRowNameTwice',
+  'boundary.unresolvedSchema': 'problemBox.innerNodeMissing',
+  'boundary.innerUnresolved': 'problemBox.innerNodeMissing',
+  'boundary.tapSide': 'problemBox.inputRowFromFieldOutput',
+  'compile.boundary.invalidInputBinding': 'problemBox.inputRowFromFieldOutput',
+  'boundary.familyBind': 'problemBox.groupAsOneRow',
+  'boundary.notAConstruct': 'problemBox.rowAsGroup',
+  'boundary.constructConflict': 'problemBox.groupShownTwice',
+  'boundary.constructOwned': 'problemBox.rowShownTwice',
+  'boundary.constructRegion': 'problemBox.frameSingleRows',
+  'boundary.sideMismatch': 'problemBox.rowWrongSide',
+  'boundary.fanoutKind': 'problemBox.sharedRowKind',
+  'boundary.constructShapeMismatch': 'problemBox.sharedGroupShape',
+  'boundary.familyOverCap': 'problemBox.groupsNoRoom',
+  'boundary.duplicateBind': 'problemBox.rowSamePlaceTwice',
+  'boundary.secretFanout': 'problemBox.secretRowShared',
+  'boundary.fanoutOnOutput': 'problemBox.outputRowOneSource',
+  'boundary.fanoutTypeMismatch': 'problemBox.sharedPlaceWrongType',
+  'boundary.limitsNotNumber': 'problemBox.limitsNotNumber',
+  'boundary.limitsOutside': 'problemBox.limitsOutside',
+  'boundary.visibleBroken': 'problemBox.showRuleBroken',
+  'boundary.buttonUnavailable': 'problemBox.buttonUnavailable',
+  'boundary.tapMissing': 'problemBox.innerFieldNotFound',
+  'boundary.tapAmbiguous': 'problemBox.innerFieldNotFound',
+  'boundary.tapUnsupported': 'problemBox.innerFieldNotFound',
+  'boundary.tapRoute': 'problemBox.innerFieldNotFound',
+  'boundary.unboundRoute': 'problemBox.rowLeadsNowhere',
+  'boundary.memberPath': 'problemBox.rowLeadsNowhere',
+  'compile.boundary.missingInput': 'problemBox.subgraphRowGone',
+  'compile.boundary.missingOutput': 'problemBox.subgraphRowGone',
+  'compile.boundary.ambiguousAddress': 'problemBox.subgraphRowAmbiguous',
+  'compile.graph.missing': 'problemBox.subgraphMissing',
+  'compile.subgraph.missing': 'problemBox.subgraphMissing',
+  'occurrence.topology.routeOwner': 'problemBox.wireThroughSubgraph',
+  'occurrence.topology.routeMissing': 'problemBox.wireThroughSubgraph',
+  'occurrence.topology.ownerMissing': 'problemBox.wireThroughSubgraph',
+  'occurrence.topology.bodyMismatch': 'problemBox.wireThroughSubgraph',
+  'occurrence.topology.routeAmbiguous': 'problemBox.wireThroughSubgraph',
+  'occurrence.topology.endpointMissing': 'problemBox.wireEndUnavailable',
+  'occurrence.topology.endpointDirection': 'problemBox.wireEndUnavailable',
+  'occurrence.topology.multipleDrivers': 'problemBox.inputManyWires',
+  'compile.schema.unknown': 'problemBox.nodeNotInstalled',
+  'compile.link.danglingNode': 'problemBox.wireToMissingNode',
+  'compile.link.invalidTarget': 'problemBox.wireIntoFieldOutput',
+  'compile.port.unknownOutput': 'problemBox.bypassOutputNotPassed',
+  'compile.port.unwirable': 'problemBox.rowNotInRun',
+  'compile.port.unmaterialized': 'problemBox.rowNotSetUp',
+  'compile.port.selector': 'problemBox.choiceNotWired',
+  'compile.internal.overrideUnresolved': 'problemBox.outsideValueInputGone',
+  'compile.reroute.cycle': 'problemBox.rerouteLoop',
+  'compile.reroute.undriven': 'problemBox.rerouteNoInput',
+  'compile.tap.cycle': 'problemBox.fieldWireLoop',
+  'compile.knownValue.cycle': 'problemBox.passedValueLoop',
+  'compile.tap.missingInput': 'problemBox.wireFieldMissing',
+  'compile.tap.nonConcrete': 'problemBox.typeNotKnown',
+  'dinksterGraph.literalOnNonConcrete': 'problemBox.typeNotKnown',
+  'compile.tap.nonConcreteTarget': 'problemBox.typeNotWorkedOut',
+  'compile.tap.decimalIntNonConcreteTarget': 'problemBox.largeWholeNumberInput',
+  'compile.value.decimalIntUnsupported': 'problemBox.largeWholeNumberExact',
+  'compile.value.numericUnionUnsupported': 'problemBox.numberKindUnknown',
+  'compile.value.assetSourceUnsupported': 'problemBox.fileSourceLost',
+  'compile.value.additionalInputType': 'problemBox.extraInputNeedsType',
+  'compile.bypass.cycle': 'problemBox.bypassLoop',
+  'compile.bypass.structuralRouteDropped': 'problemBox.bypassPathNoValue',
+  'compile.switch.noChooser': 'problemBox.randomPickUnavailable',
+  'compile.scope.inactiveAncestor': 'problemBox.insideInactiveSubgraph',
+  'compile.scope.missingTarget': 'problemBox.notInRun',
+  'compile.scope.inactiveSelection': 'problemBox.selectionCannotRun',
+  'compile.region.invalidIndex': 'problemBox.itemNumberOutsideFrame',
+  'compile.region.outputUnresolved': 'problemBox.frameOutputNoSource',
+  'compile.region.portTypeUnsupported': 'problemBox.rowTypeNotSendable',
+  'dinksterGraph.danglingOutput': 'problemBox.wireFromMissingOutput',
+  'dinksterGraph.danglingSeedField': 'problemBox.frameNoSuchRow',
+  'dinksterGraph.undeclaredPort': 'problemBox.frameNoSuchRow',
+  'dinksterGraph.lastNonConcrete': 'problemBox.collectedTypeUnknown',
+  'dinksterGraph.flattenNonList': 'problemBox.flattenNeedsList',
+  'dinksterGraph.missingInput': 'problemBox.frameRowNoInput',
+  'dinksterGraph.regionShape': 'problemBox.frameSetUpWrong',
+  'dinksterGraph.stateChain': 'problemBox.carriedValueNoRow',
+  'dinksterGraph.invalidNodeId': 'problemBox.storedNameUnusable',
+  'dinksterGraph.reservedNodeId': 'problemBox.storedNameUnusable',
+  'occurrence.topology.regionUntil': 'problemBox.untilInsideFrame',
+  'occurrence.topology.regionIndex': 'problemBox.frameControlDirect',
+  'compile.region.backendUnsupported': 'problemBox.framesUnsupported',
+  'compile.seedFields.unsupported': 'problemBox.seedFieldsInFrame',
+  'dinksterGraph.residentProcessBoundary': 'problemBox.valueInOtherProcess',
+  'submit.noTargets': 'problemBox.nothingToRun',
+  'submit.staleSchemas': 'problemBox.engineNodesChanged',
+  'submit.wrongConnection': 'problemBox.builtForOtherEngine',
+  'submit.invalidOutputIds': 'problemBox.runNotBuilt',
+  'submit.unresolvedLink': 'problemBox.runNotBuilt',
+  'submit.placementInvalid': 'problemBox.workerCannotRun',
+  'submit.placementUnsupported': 'problemBox.workersUnsupported',
+}
+
+/** The engine's own graph checks, which refuse a run with developer text, by code. */
+const ENGINE_SENTENCES: Readonly<Record<string, string>> = {
+  'validation.missing-input': 'problemBox.inputNeedsValue',
+  'validation.elaboration-failed': 'problemBox.settingsUnreadable',
+  'validation.unknown-node-type': 'problemBox.nodeNotInstalled',
+  'validation.type-variable-conflict': 'problemBox.typesDoNotFit',
+  'validation.type-mismatch': 'problemBox.wireWrongType',
+  'validation.output-type-invalid': 'problemBox.outputTypeUnknown',
+  'validation.absent-input': 'problemBox.wireGivesNothing',
+  'validation.maybe-absent': 'problemBox.wireMayGiveNothing',
+  'validation.dangling-seed-field': 'problemBox.frameNoSuchRow',
+  'validation.dangling-port': 'problemBox.frameNoSuchRow',
+  'validation.undeclared-port': 'problemBox.frameNoSuchRow',
+  'validation.dangling-link': 'problemBox.wireToMissingNode',
+  'validation.dangling-output': 'problemBox.wireFromMissingOutput',
+  'validation.record-field-mismatch': 'problemBox.fieldCannotBeTaken',
+  'validation.unstamped-asset-widget-literal': 'problemBox.valueDoesNotFit',
+  'validation.literal-on-nonconcrete': 'problemBox.valueDoesNotFit',
+  'validation.literal-shape': 'problemBox.valueDoesNotFit',
+  'validation.literal-type': 'problemBox.valueDoesNotFit',
+  'validation.typed-literal-malformed': 'problemBox.valueDoesNotFit',
+  'validation.typed-literal-unknown-type': 'problemBox.valueDoesNotFit',
+  'validation.typed-literal-on-concrete': 'problemBox.valueDoesNotFit',
+  'validation.asset-coercion-unavailable': 'problemBox.fileKindNotTaken',
+  'validation.unknown-target': 'problemBox.notInRun',
+  'validation.seed-field': 'problemBox.frameSetUpWrong',
+  'validation.unknown-region-kind': 'problemBox.frameSetUpWrong',
+  'validation.unknown-binding-mode': 'problemBox.frameSetUpWrong',
+  'validation.unknown-cache-policy': 'problemBox.frameSetUpWrong',
+  'validation.unknown-output-mode': 'problemBox.frameSetUpWrong',
+  'validation.reserved-node-id': 'problemBox.storedNameUnusable',
+  'validation.invalid-node-id': 'problemBox.storedNameUnusable',
+  'validation.state-chain': 'problemBox.carriedValueNoRow',
+  'validation.gather-nonconcrete': 'problemBox.collectedTypeUnknown',
+  'validation.flatten-nonconcrete': 'problemBox.collectedTypeUnknown',
+  'validation.flatten-non-list': 'problemBox.flattenNeedsList',
+  'validation.unknown-input': 'problemBox.inputNoLongerThere',
+  'validation.invalid-secret-name': 'problemBox.secretTakesName',
+  'validation.list-into-scalar': 'problemBox.listIntoSingle',
+  'validation.scalar-into-list': 'problemBox.singleIntoList',
+}
+
+/** The app's own run refusals and file checks that were written for developers, by code. */
+const APP_CHECK_SENTENCES: Readonly<Record<string, string>> = {
+  'submit.transportFailed': 'problemBox.runNotSent',
+  'submit.assetsMissing': 'problemBox.runFilesMissing',
+  'submit.assetsStillMissing': 'problemBox.runFilesStillMissing',
+  'asset.availability.unchecked': 'problemBox.filesUnchecked',
+  'asset.facts.failed': 'problemBox.fileUnreadable',
+  'workflow.exportFailed': 'problemBox.exportFailed',
+  'workflow.importFailed': 'problemBox.importFailed',
+  'library.ownerGone': 'problemBox.ownerGone',
+  'blueprint.saveFailed': 'problemBox.blueprintNotSaved',
+  'template.openFailed': 'problemBox.templateNotOpened',
+  'history.unstamped': 'problemBox.runWorkflowNotRecorded',
+}
+
+function ownSentence(diagnostic: Diagnostic): string | undefined {
+  const data = diagnostic.data
+  if (diagnostic.code === 'prompt.missing_dynamic_choice') {
+    return t(data?.['choice'] === 'type' ? 'problemBox.noTypeChosen' : 'problemBox.noOptionChosen')
+  }
+  if (diagnostic.code === 'compile.slot.missingVariant') {
+    return t(data?.['selected'] === undefined ? 'problemBox.noTypeChosen' : 'problemBox.typeRemoved')
+  }
+  if (diagnostic.code === 'compile.link.dropped') {
+    const reason = data?.['reason']
+    return t(reason === 'muted' ? 'problemBox.wireSourceMuted' : reason === 'unavailable' ? 'problemBox.wireSourceCannotRun' : 'problemBox.wireFieldGone')
+  }
+  // The node check's own sentence already says what changed, in the user's words.
+  if (diagnostic.code === 'record-field-removed' && typeof data?.['compilerMessage'] === 'string') return data['compilerMessage']
+  const key = OWN_SENTENCES[diagnostic.code]
+  return key === undefined ? undefined : t(key)
+}
+
 /** Compiler details stay in Log; Problems uses current drawn names. */
 export function compilerProblemMessage(
   diagnostic: Diagnostic,
   document: WorkflowDocument | undefined,
   registry: ProblemSchemaRegistry | undefined,
-): string | undefined {
+): MessageParts | undefined {
+  if (diagnostic.code === 'compile.schema.unknown' || diagnostic.code === 'validation.unknown-node-type') {
+    const target = document === undefined ? undefined : diagnosticNodeTargets(diagnostic, document)[0]
+    const nodeType = diagnostic.data?.['nodeType'] ?? (target?.graphId === undefined ? undefined
+      : document?.graphs[target.graphId]?.nodes[target.nodeId]?.type)
+    const removed: Readonly<Record<string, string>> = {
+      CheckpointLoader: 'problemBox.removedCheckpointConfig',
+      'dinkster.models.checkpoint_loader': 'problemBox.removedCheckpointConfig',
+      DiffusersLoader: 'problemBox.removedDiffusers',
+      'dinkster.models.diffusers_loader': 'problemBox.removedDiffusers',
+      Preview3D: 'problemBox.removedPreview3d',
+      'dinkster.3d.preview3_d': 'problemBox.removedPreview3d',
+      PerpNeg: 'problemBox.removedPerpNeg',
+      'dinkster.sampling.perp_neg': 'problemBox.removedPerpNeg',
+      ControlNetApply: 'problemBox.removedControlNet',
+      'dinkster.conditioning.control_net_apply': 'problemBox.removedControlNet',
+      wanBlockSwap: 'problemBox.removedBlockSwap',
+      'dinkster.wan.wan_block_swap': 'problemBox.removedBlockSwap',
+    }
+    const key = typeof nodeType === 'string' ? removed[nodeType] : undefined
+    if (key !== undefined) return tNames(key)
+  }
+  if (diagnostic.origin === 'validation') {
+    if (typeof diagnostic.data?.['nodeMessage'] === 'string') return undefined
+    const key = ENGINE_SENTENCES[diagnostic.code] ?? APP_CHECK_SENTENCES[diagnostic.code]
+    return key === undefined ? undefined : tNames(key)
+  }
   if (diagnostic.origin !== 'compile' || typeof diagnostic.data?.['nodeMessage'] === 'string') return undefined
+  if (diagnostic.code === 'dinksterGraph.gatherNonConcrete' || diagnostic.code === 'dinksterGraph.flattenNonConcrete') {
+    return tNames('problemBox.collectedTypeUnknown')
+  }
+  if (diagnostic.code === 'compile.region.bypassUnsupported') return tNames('problemBox.repeatCannotBypass')
+  const cycle = diagnostic.data?.['cycle']
+  if (diagnostic.code === 'dinksterGraph.cycle' && Array.isArray(cycle) && cycle.every((title) => typeof title === 'string')) {
+    const others = (cycle as readonly string[]).slice(1).map((title) => messageName('node', title))
+    return others.length === 0 ? tNames('problemBox.cycleSelf') : tNames('problemBox.cycle', { nodes: nameList(others) })
+  }
   const input = diagnostic.data?.['input']
   const output = diagnostic.data?.['output']
-  if (diagnostic.code === 'compile.port.unknownInput' && typeof input === 'string') return t('problemBox.inputGone', { input })
+  if (diagnostic.code === 'compile.port.unknownInput' && typeof input === 'string') return tNames('problemBox.inputGone', { input: messageName('input', input) })
   if (diagnostic.code === 'compile.port.unknownOutput' && typeof output === 'string') {
     const count = diagnostic.data?.['wireCount']
     return typeof count === 'number' && count > 1
-      ? t('problemBox.outputGoneMany', { output, count }) : t('problemBox.outputGone', { output })
+      ? tNames('problemBox.outputGoneMany', { output: messageName('output', output), count }) : tNames('problemBox.outputGone', { output: messageName('output', output) })
   }
-  if (diagnostic.code === 'compile.value.unknownInput' && typeof input === 'string') return t('problemBox.fieldGone', { field: input })
+  if (diagnostic.code === 'compile.value.unknownInput' && typeof input === 'string') return tNames('problemBox.fieldGone', { field: messageName('input', input) })
   if (diagnostic.code === 'compile.bypass.unrouted' && typeof diagnostic.data?.['outputName'] === 'string') {
-    return t('problemBox.bypassNoInput', { output: diagnostic.data['outputName'] })
+    return tNames('problemBox.bypassNoInput', { output: messageName('output', diagnostic.data['outputName']) })
   }
   if (diagnostic.code === 'compile.tap.novalue' || diagnostic.code === 'compile.knownValue.novalue' || diagnostic.code === 'compile.tap.secret') {
     const field = diagnostic.data?.['inputName']
     return typeof field === 'string' && typeof diagnostic.data?.['secret'] === 'boolean'
-      ? t(diagnostic.data['secret'] ? 'problemBox.secretNotPassed' : 'problemBox.noValueToPass', { field })
-      : t('problemBox.cannotRunWiring')
+      ? tNames(diagnostic.data['secret'] ? 'problemBox.secretNotPassed' : 'problemBox.noValueToPass', { field: messageName('input', field) })
+      : tNames('problemBox.noValueHere')
   }
   if (diagnostic.code.startsWith('boundary.') && document !== undefined) {
     for (const ref of diagnostic.refs ?? []) {
@@ -392,7 +707,7 @@ export function compilerProblemMessage(
       const side = ref.direction === 'input' ? 'inputs' : 'outputs'
       const item = child?.boundary === undefined ? undefined : boundaryItems(child.boundary, side).find((entry) => entry.id === ref.portId)
       if (item === undefined) continue
-      if (diagnostic.code === 'boundary.danglingNode') return t('problemBox.innerNodeGone')
+      if (diagnostic.code === 'boundary.danglingNode') return tNames('problemBox.innerNodeGone')
       if (item.binds.kind !== 'port') continue
       const origin = diagnostic.data?.['boundarySource'] as DiagnosticRef | undefined
       const source = origin?.graphId !== undefined && origin.nodeId !== undefined
@@ -400,14 +715,17 @@ export function compilerProblemMessage(
       const title = source?.title || (source === undefined || registry === undefined ? undefined : documentResolver(document, registry.resolve)(source.type)?.displayName)
       if (diagnostic.code === 'boundary.unknownPort') {
         return ref.direction === 'input'
-          ? title === undefined ? t('problemBox.inputSourceGone') : t('problemBox.namedInputSourceGone', { node: title })
-          : title === undefined ? t('problemBox.outputSourceGone') : t('problemBox.namedOutputSourceGone', { node: title })
+          ? title === undefined ? tNames('problemBox.inputSourceGone') : tNames('problemBox.namedInputSourceGone', { node: messageName('node', title) })
+          : title === undefined ? tNames('problemBox.outputSourceGone') : tNames('problemBox.namedOutputSourceGone', { node: messageName('node', title) })
       }
       if (diagnostic.code === 'boundary.memberMissing' && ref.direction === 'input' && title !== undefined) {
-        return t('problemBox.memberGone', { node: title })
+        return tNames('problemBox.memberGone', { node: messageName('node', title) })
       }
     }
   }
+  const own = ownSentence(diagnostic)
+  if (own !== undefined) return [own]
+  // Reaching the generic sentences below means a run check has no sentence of its own, which is a bug.
   const rawNames: string[] = []
   if (document !== undefined && registry !== undefined) {
     const resolve = documentResolver(document, registry.resolve)
@@ -428,7 +746,7 @@ export function compilerProblemMessage(
   const message = diagnostic.message
   const compilerWords = message.includes('[') || /\b(?:boundary|port)\b/iu.test(message) || rawNames.some((name) =>
     new RegExp(`(^|['"./])${name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}($|['".:/])`, 'u').test(message))
-  return compilerWords ? t(diagnosticBlocksExecution(diagnostic) ? 'problemBox.cannotRunWiring' : 'problemBox.wiringWarning') : undefined
+  return compilerWords ? tNames(diagnosticBlocksExecution(diagnostic) ? 'problemBox.cannotRunWiring' : 'problemBox.wiringWarning') : undefined
 }
 
 /** Adds drawn names without exposing compiler addresses in Problems. */
@@ -438,7 +756,7 @@ export function problemDisplay(
   registry: ProblemSchemaRegistry | undefined,
 ): string {
   const compilerMessage = compilerProblemMessage(diagnostic, document, registry)
-  if (compilerMessage !== undefined) return compilerMessage
+  if (compilerMessage !== undefined) return messagePlainText(compilerMessage)
   if (typeof diagnostic.data?.['nodeMessage'] === 'string') return diagnostic.message
   if (document === undefined || registry === undefined || diagnostic.refs?.length === 0 || diagnostic.refs === undefined) {
     return diagnostic.message
@@ -461,12 +779,13 @@ export interface NodeProblemGroup {
   readonly graphId: string
   readonly nodeId?: string
   readonly instancePath?: readonly string[]
+  readonly places?: number
   readonly lines: readonly NodeProblemLine[]
 }
 
-/** One block per node occurrence; diagnostics without a node stay visible together. */
+/** Shared findings count once in Problems; canvas projection retains every occurrence. */
 export function groupNodeProblems(diagnostics: readonly Diagnostic[], document: WorkflowDocument, graphId: string,
-  instancePath: readonly string[] | undefined): readonly NodeProblemGroup[] {
+  instancePath: readonly string[] | undefined, mergeShared = true): readonly NodeProblemGroup[] {
   const groups = new Map<string, NodeProblemGroup & { lines: NodeProblemLine[] }>()
   const paths = new Map<string, readonly string[][]>()
   const visit = (id: string, path: readonly string[], parents: ReadonlySet<string>): void => {
@@ -479,6 +798,7 @@ export function groupNodeProblems(diagnostics: readonly Diagnostic[], document: 
   }
   visit(document.root, [], new Set())
   for (const diagnostic of uniqueProblemDiagnostics(withoutSupersededTypeProblems(diagnostics), document)) {
+    if (diagnostic.anchor?.occurrence !== undefined && resolveNodeOccurrence(document, diagnostic.anchor.occurrence) === undefined) continue
     const targets = diagnosticNodeTargets(diagnostic, document)
     const places = targets.length === 0 ? [{ nodeId: undefined,
       graphId: diagnostic.refs?.find((ref) => ref.graphId !== undefined)?.graphId ?? document.root,
@@ -491,6 +811,7 @@ export function groupNodeProblems(diagnostics: readonly Diagnostic[], document: 
     })
     const seen = new Set<string>()
     for (const place of places) {
+      if (place.nodeId !== undefined && document.graphs[place.graphId]?.nodes[place.nodeId] === undefined) continue
       const key = JSON.stringify([place.graphId, place.instancePath ?? null, place.nodeId ?? null])
       if (seen.has(key)) continue
       seen.add(key)
@@ -506,7 +827,48 @@ export function groupNodeProblems(diagnostics: readonly Diagnostic[], document: 
       groups.set(key, group)
     }
   }
-  return [...groups.values()].map((group) => ({ ...group,
+  let result: readonly NodeProblemGroup[] = [...groups.values()]
+  if (mergeShared) {
+    const innerRefusals = (group: NodeProblemGroup, row: string, code: string, parents = new Set<string>()): boolean => {
+      const node = group.nodeId === undefined ? undefined : document.graphs[group.graphId]?.nodes[group.nodeId]
+      const child = node === undefined ? undefined : subgraphDefIdOf(node.type)
+      if (child === undefined || parents.has(child)) return false
+      const boundary = boundaryItems(document.graphs[child]?.boundary, 'inputs').find((item) => item.id === row)
+      const path = [...(group.instancePath ?? []), group.nodeId!]
+      return [boundary?.binds, ...(boundary?.alsoBinds ?? [])].some((binding) => {
+        if (binding?.kind !== 'port') return false
+        return [...groups.values()].some((inner) => inner.graphId === child && inner.nodeId === binding.node &&
+          inner.instancePath?.length === path.length && inner.instancePath.every((id, index) => id === path[index]) &&
+          inner.lines.some((line) => line.row === binding.port && line.diagnostic.code === code)) ||
+          innerRefusals({ key: '', graphId: child, nodeId: binding.node, instancePath: path, lines: [] }, binding.port, code,
+            new Set([...parents, child]))
+      })
+    }
+    result = result.map((group) => ({ ...group, lines: group.lines.filter((line) =>
+      line.row === undefined || !['solve.listIntoScalar', 'solve.scalarIntoList',
+        'validation.list-into-scalar', 'validation.scalar-into-list'].includes(line.diagnostic.code) ||
+      !innerRefusals(group, line.row, line.diagnostic.code)) })).filter((group) => group.lines.length > 0)
+    const findings = new Map<string, { group: NodeProblemGroup; line: NodeProblemLine }[]>()
+    for (const group of result) for (const line of group.lines) {
+      const key = JSON.stringify([group.graphId, group.nodeId ?? group.key, line.row, line.kind,
+        line.diagnostic.code, line.diagnostic.data?.['nodeMessage'] ?? line.diagnostic.message])
+      const entries = findings.get(key) ?? []
+      entries.push({ group, line })
+      findings.set(key, entries)
+    }
+    const merged = new Map<string, NodeProblemGroup & { lines: NodeProblemLine[] }>()
+    for (const entries of findings.values()) {
+      entries.sort((a, b) => (a.group.instancePath?.length ?? 0) - (b.group.instancePath?.length ?? 0))
+      const { group, line } = entries[0]!
+      const places = [...new Set(entries.map((entry) => JSON.stringify(entry.group.instancePath)))].sort()
+      const key = JSON.stringify([group.graphId, group.nodeId ?? group.key, places])
+      const block = merged.get(key) ?? { ...group, key, ...(places.length > 1 ? { places: places.length } : {}), lines: [] }
+      block.lines.push(line)
+      merged.set(key, block)
+    }
+    result = [...merged.values()]
+  }
+  return result.map((group) => ({ ...group,
     lines: [...group.lines].sort((a, b) => Number(b.kind === 'error') - Number(a.kind === 'error')),
   })).sort((a, b) => Number(b.lines.some((line) => line.kind === 'error')) - Number(a.lines.some((line) => line.kind === 'error')))
 }

@@ -2,6 +2,7 @@ import { render } from 'solid-js/web'
 import { Compass } from 'lucide-solid'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { LibraryProject, LibraryRecord } from '@dinkster/client'
+import { createSignal } from '@dinkster/core'
 import { ProjectImportDialog } from '../src/ProjectImportDialog.js'
 
 const kind = { title: 'Add blueprints', icon: Compass, label: 'blueprint', searchLabel: 'Search blueprints', emptyLabel: (project: string) => `No saved blueprints in ${project}` }
@@ -17,21 +18,29 @@ it('browses other projects and keeps a refused row retryable until its copy comp
   let attempt = 0
   let failRead = true
   let failProjects = true
-  const dispose = render(() => <ProjectImportDialog project="Current" kind={kind} connection={{
+  let held: Promise<void> | undefined
+  const principalGeneration = createSignal(0)
+  const connection = {
+    principalGeneration,
     listProjects: async (cursor) => {
+      await held
       if (failProjects) { failProjects = false; throw new Error('Read refused') }
       return cursor === undefined
         ? { items: [project('Current', '2026-11-30'), project('Older', '2026-11-20')], cursor: 'next' }
         : { items: [project('Recent', '2026-11-29'), { ...project('Deleted', '2026-11-30'), deleted: true }], cursor: null }
     },
     listLibrary: async ({ project: id, query, cursor }) => {
+      const principal = principalGeneration.get()
+      await held
       if (failRead) { failRead = false; throw new Error('Read refused') }
-      return { records: id !== 'Recent' || query !== '' ? [] : [record(cursor ? 'Second tools' : 'First tools')], ...(id === 'Recent' && !query && !cursor ? { cursor: 'next' } : {}) }
+      return { records: principal !== 0 || id !== 'Recent' || query !== '' ? [] : [record(cursor ? 'Second tools' : 'First tools')], ...(principal === 0 && id === 'Recent' && !query && !cursor ? { cursor: 'next' } : {}) }
     },
-  }} onCopy={async () => {
+  } satisfies Parameters<typeof ProjectImportDialog>[0]['connection']
+  const mount = () => render(() => <ProjectImportDialog project="Current" kind={kind} connection={connection} onCopy={async () => {
     if (++attempt === 1) throw new Error('Refused')
     await new Promise<void>((resolve) => { finish = resolve })
   }} />, root)
+  let dispose = mount()
   const add = () => root.querySelector<HTMLButtonElement>('.dinkster-row button')!
   try {
     await vi.waitFor(() => expect(root.textContent).toContain('Could not load projects'))
@@ -61,5 +70,29 @@ it('browses other projects and keeps a refused row retryable until its copy comp
     options[1]!.click()
     await vi.waitFor(() => expect(root.textContent).toContain('No saved blueprints in Older'))
     expect(input.value).toBe('')
+    let release!: () => void
+    held = new Promise<void>((resolve) => { release = resolve })
+    root.querySelector<HTMLButtonElement>('[role="combobox"]')!.click()
+    document.querySelector<HTMLElement>('[role="option"]')!.click()
+    expect(root.textContent).toContain('Second tools')
+    expect(root.textContent).not.toContain('No saved blueprints in Older')
+    expect(root.querySelector('input')).toBe(input)
+    const second = [...root.querySelectorAll('.dinkster-row')].find((row) => row.textContent?.includes('Second tools'))
+    release()
+    held = undefined
+    await vi.waitFor(() => expect(root.querySelector('[aria-busy="true"]')).toBeNull())
+    expect([...root.querySelectorAll('.dinkster-row')].find((row) => row.textContent?.includes('Second tools'))).toBe(second)
+    dispose()
+    held = new Promise<void>((resolve) => { release = resolve })
+    dispose = mount()
+    expect(root.textContent).toContain('Second tools')
+    expect(root.textContent).not.toContain('Loading')
+    principalGeneration.set(1)
+    expect(root.textContent).not.toContain('Second tools')
+    expect(root.querySelector('[role="combobox"]')).toBeNull()
+    release()
+    held = undefined
+    await vi.waitFor(() => expect(root.textContent).toContain('No saved blueprints in Recent'))
+    expect(root.textContent).not.toContain('Second tools')
   } finally { dispose() }
 })

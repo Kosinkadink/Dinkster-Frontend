@@ -90,6 +90,46 @@ function doc(graphs: Record<string, GraphDef>, root = 'g0'): WorkflowDocument {
 
 const node = (id: string, type = 'KSampler') => ({ id: asNodeId(id), type, values: {} })
 
+it('opens only the placed subgraph without consuming edit undo or redo, and persists that view', () => {
+  const store = new DocumentStore(doc({
+    g0: graph({ id: 'g0', nodes: { first: node('first', '#body'), second: node('second', '#body') } }),
+    body: graph({ id: 'body', nodes: { inner: node('inner') } }),
+  }), coreCommandRegistry())
+  const semantic = semanticHashOf(store.doc)
+  const open = (value: boolean) => store.dispatch({ command: 'view.setSubgraphFrame', params: { graphId: 'g0', nodeId: 'first', open: value } })
+  expect(open(true).ok).toBe(true)
+  expect(store.canUndo).toBe(false)
+  expect(store.dispatch({ command: 'node.setTitle', params: { graphId: 'body', nodeId: 'inner', title: 'Detail' } }).ok).toBe(true)
+  expect(open(false).ok).toBe(true)
+  expect(store.undo()).toBe(true)
+  expect(store.doc.graphs.body!.nodes.inner!.title).toBeUndefined()
+  expect(open(true).ok).toBe(true)
+  expect(store.canRedo).toBe(true)
+  expect(store.redo()).toBe(true)
+  expect(store.doc.graphs.body!.nodes.inner!.title).toBe('Detail')
+  expect(store.doc.view.graphs.g0!.nodes.first!.frame?.open).toBe(true)
+  expect(store.doc.view.graphs.g0!.nodes.second?.frame).toBeUndefined()
+  expect(semanticHashOf(store.doc)).toBe(semantic)
+  expect(loadDocument(JSON.parse(JSON.stringify(store.doc))).document!.view.graphs.g0!.nodes.first!.frame?.open).toBe(true)
+  expect(store.dispatch({ command: 'view.setNodeSize', params: { graphId: 'g0', nodeId: 'first', size: { width: 650, height: 380 } } }).ok).toBe(true)
+  expect(open(false).ok).toBe(true)
+  expect(store.undo()).toBe(true)
+  expect(store.doc.view.graphs.g0!.nodes.first!.frame?.open).toBe(false)
+  expect(store.doc.view.graphs.g0!.nodes.first!.frame?.width).toBeUndefined()
+  expect(store.redo()).toBe(true)
+  expect(store.doc.view.graphs.g0!.nodes.first!.frame).toEqual({ open: false, width: 650, height: 380 })
+  const moved = new DocumentStore(doc({ g0: store.doc.graphs.g0!, body: store.doc.graphs.body! }), coreCommandRegistry())
+  expect(moved.dispatch({ command: 'node.move', params: { graphId: 'g0', positions: { first: { x: 50, y: 60 } } } }).ok).toBe(true)
+  for (const nodeId of ['first', 'second'])
+    expect(moved.dispatch({ command: 'view.setSubgraphFrame', params: { graphId: 'g0', nodeId, open: true } }).ok).toBe(true)
+  expect(moved.undo()).toBe(true)
+  expect(moved.doc.view.graphs.g0!.nodes.first!.frame?.open).toBe(true)
+  expect(moved.doc.view.graphs.g0!.nodes.second!.frame?.open).toBe(true)
+  expect(moved.doc.view.graphs.g0!.nodes.first!.position).toBeUndefined()
+  expect(moved.redo()).toBe(true)
+  expect(moved.doc.view.graphs.g0!.nodes.first!.frame?.open).toBe(true)
+})
+
 function makeStore(d?: WorkflowDocument) {
   return new DocumentStore(
     d ??
@@ -751,6 +791,32 @@ describe('DocumentStore.dispatch', () => {
     expect(JSON.stringify(store.doc.graphs.g0!.nodes.n1)).not.toContain('"title"')
   })
 
+  it('renaming a subgraph use renames its linked definition and one undo restores every use', () => {
+    const initial = doc({
+      g0: graph({ id: 'g0', nodes: {
+        first: { id: asNodeId('first'), type: '#body', values: {} },
+        second: { id: asNodeId('second'), type: '#body', title: 'Old per-use name', values: {} },
+        unique: { id: asNodeId('unique'), type: '#unique', values: {} },
+      } }),
+      body: graph({ id: 'body', name: 'New Subgraph 4', boundary: { body: [] } }),
+      unique: graph({ id: 'unique', name: 'Unique copy', boundary: { body: [] }, nodes: {
+        nested: { id: asNodeId('nested'), type: '#body', title: 'Nested per-use name', values: {} },
+      } }),
+    })
+    const store = new DocumentStore(initial, coreCommandRegistry())
+    expect(store.dispatch({
+      command: 'node.setTitle',
+      params: { graphId: 'g0', nodeId: 'first', title: 'Image preparation' },
+    }).ok).toBe(true)
+    expect(store.doc.graphs.body!.name).toBe('Image preparation')
+    expect(store.doc.graphs.g0!.nodes.first!.title).toBeUndefined()
+    expect(store.doc.graphs.g0!.nodes.second!.title).toBeUndefined()
+    expect(store.doc.graphs.unique!.nodes.nested!.title).toBeUndefined()
+    expect(store.doc.graphs.unique!.name).toBe('Unique copy')
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(initial)
+  })
+
   it('node.move updates view positions for a multi-node drag as ONE undo step', () => {
     const store = makeStore()
     store.dispatch({
@@ -1263,11 +1329,12 @@ describe('view.setTextBoxLines', () => {
     expect(store.doc.view.graphs.g0!.nodes.n1).toEqual({ position: { x: 10, y: 20 } })
   })
 
-  it('refuses a height that is not a positive whole number of lines', () => {
+  it('keeps parts of a line and refuses a height that is not a positive number of lines', () => {
     const store = makeStore()
-    for (const lines of [0, -2, 2.5, '4']) {
+    for (const lines of [0, -2, Number.POSITIVE_INFINITY, '4']) {
       expect(store.dispatch(invocation(lines)).ok).toBe(false)
     }
+    expect(store.dispatch(invocation(2.5)).ok).toBe(true)
     expect(store.dispatch({ ...invocation(4), params: { ...invocation(4).params, nodeId: 'missing' } }).ok).toBe(false)
   })
 })
@@ -2168,6 +2235,70 @@ describe('group commands (view-only)', () => {
     ).toBe(true)
     expect(store.dispatch({ command: 'view.removeGroup', params: { graphId: 'g0', groupId: 'grp0' } }).ok).toBe(true)
     expect(semanticHashOf(store.doc)).toBe(before)
+  })
+
+  it('skips full group-geometry evaluation on moveGroup, setGroupBounds, setNodeSize and setValue once membership exists', () => {
+    let geometryCalls = 0
+    const initial = doc({ g0: graph({ id: 'g0', nodes: { n1: node('n1'), n2: node('n2') } }) })
+    const store = new DocumentStore(
+      initial,
+      coreCommandRegistry(),
+      20,
+      undefined,
+      () => ({ kind: 'initial' }),
+      undefined,
+      undefined,
+      undefined,
+      (document, graphId) => {
+        geometryCalls++
+        const gView = document.view.graphs[graphId]
+        return [
+          ...Object.keys(document.graphs[graphId]?.nodes ?? {}).map((id) => {
+            const pos = gView?.nodes[id]?.position ?? { x: 0, y: 0 }
+            const size = gView?.nodes[id]?.size ?? { width: 100, height: 60 }
+            return { kind: 'nodes' as const, id, x: pos.x, y: pos.y, width: size.width, height: size.height }
+          }),
+          ...Object.entries(gView?.groups ?? {}).map(([id, g]) => ({
+            kind: 'groups' as const, id, x: g.bounds.x, y: g.bounds.y, width: g.bounds.width, height: g.bounds.height,
+          })),
+        ]
+      },
+    )
+    expect(store.dispatch({ command: 'node.move', params: { graphId: 'g0', positions: { n1: { x: 20, y: 20 }, n2: { x: 500, y: 500 } } } }).ok).toBe(true)
+    expect(store.dispatch({ command: 'view.createGroup', params: { graphId: 'g0', title: 'Outer', bounds: { x: 0, y: 0, width: 300, height: 300 } } }).ok).toBe(true)
+    expect(store.dispatch({ command: 'view.createGroup', params: { graphId: 'g0', title: 'Wrapper', bounds: { x: -50, y: -50, width: 900, height: 900 } } }).ok).toBe(true)
+    expect(store.doc.view.graphs.g0!.groupMembership!.nodes).toEqual({ n1: 'grp0', n2: 'grp1' })
+    expect(store.doc.view.graphs.g0!.groupMembership!.groups).toEqual({ grp0: 'grp1' })
+
+    geometryCalls = 0
+    expect(store.dispatch({
+      command: 'view.moveGroup',
+      params: { graphId: 'g0', groupId: 'grp0', bounds: { x: 1000, y: 1000 }, positions: { n1: { x: 1020, y: 1020 } } },
+    }).ok).toBe(true)
+    expect(geometryCalls).toBe(0)
+    expect(store.doc.view.graphs.g0!.groupMembership!.nodes).toEqual({ n1: 'grp0', n2: 'grp1' })
+    expect(store.doc.view.graphs.g0!.groupMembership!.groups).toEqual({})
+
+    expect(store.dispatch({
+      command: 'view.setGroupBounds',
+      params: { graphId: 'g0', groupId: 'grp0', bounds: { x: 1000, y: 1000, width: 450, height: 380 } },
+    }).ok).toBe(true)
+    expect(store.dispatch({
+      command: 'view.setNodeSize',
+      params: { graphId: 'g0', nodeId: 'n1', size: { width: 240, height: 140 }, position: { x: 1020, y: 1020 } },
+    }).ok).toBe(true)
+    expect(store.dispatch({
+      command: 'node.setValue',
+      params: { graphId: 'g0', nodeId: 'n1', inputId: 'x', value: 42 },
+    }).ok).toBe(true)
+    expect(geometryCalls).toBe(0)
+
+    expect(store.dispatch({
+      command: 'node.move',
+      params: { graphId: 'g0', positions: { n2: { x: 1050, y: 1050 } } },
+    }).ok).toBe(true)
+    expect(geometryCalls).toBe(1)
+    expect(store.doc.view.graphs.g0!.groupMembership!.nodes).toEqual({ n1: 'grp0', n2: 'grp0' })
   })
 
   it('groups are scoped to one graph definition', () => {

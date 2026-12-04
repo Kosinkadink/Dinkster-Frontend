@@ -14,8 +14,8 @@ export interface LayoutFinding {
 }
 
 /** Audit every interactive element inside rootSelector. */
-export function auditLayout(page: Page, rootSelector: string): Promise<LayoutFinding[]> {
-  return page.evaluate((selector) => {
+export function auditLayout(page: Page, rootSelector: string, numberHitWidth?: number): Promise<LayoutFinding[]> {
+  return page.evaluate(({ selector, numberHitWidth }) => {
     const findings: { element: string; finding: string }[] = []
     const describe = (el: Element): string => {
       const tag = el.tagName.toLowerCase()
@@ -92,8 +92,12 @@ export function auditLayout(page: Page, rootSelector: string): Promise<LayoutFin
         if (raw.width < 100) findings.push({ element: describe(el), finding: `list surface is a ${Math.round(raw.width)}px sliver (minimum 100px)` })
         continue
       }
-      // Every control must be large enough to read and hit.
-      if (raw.width < 24) findings.push({ element: describe(el), finding: `control is ${Math.round(raw.width)}px wide (minimum 24px)` })
+      // A fitted canvas number input draws only its text; the closed row's
+      // value area opens the editor. Its measured pointer target supplies
+      // the width check without changing drawn-control geometry audits.
+      const canvasNumber = control.matches('.widget-in-row-field:is([data-editor-mode="INT"], [data-editor-mode="FLOAT"]) input')
+      const hitWidth = canvasNumber && numberHitWidth !== undefined ? numberHitWidth : raw.width
+      if (hitWidth < 24) findings.push({ element: describe(el), finding: `control is ${Math.round(hitWidth)}px wide (minimum 24px)` })
       if (raw.height < 16) findings.push({ element: describe(el), finding: `control is ${Math.round(raw.height)}px tall (minimum 16px)` })
       // And single-line controls must not be stretched into blocks. Options
       // (tiles) and textareas are legitimately tall.
@@ -128,5 +132,5 @@ export function auditLayout(page: Page, rootSelector: string): Promise<LayoutFin
       }
     }
     return findings
-  }, rootSelector)
+  }, { selector: rootSelector, numberHitWidth })
 }

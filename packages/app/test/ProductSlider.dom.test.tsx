@@ -33,7 +33,7 @@ describe('ProductSlider', () => {
     document.body.append(root)
     render(() => <div onPointerDown={outside}><ProductSlider value={0} min={0} max={10} step={1} onInput={changes} /></div>, root)
     const slider = root.querySelector<HTMLElement>('[role="slider"]')!
-    slider.getBoundingClientRect = () => ({ left: 10, right: 110, top: 0, bottom: 32, width: 100, height: 32, x: 10, y: 0, toJSON: () => ({}) })
+    slider.querySelector<HTMLElement>('.product-slider-rail')!.getBoundingClientRect = () => ({ left: 10, right: 110, top: 0, bottom: 32, width: 100, height: 32, x: 10, y: 0, toJSON: () => ({}) })
     slider.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, clientX: 60, bubbles: true, cancelable: true }))
     slider.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, clientX: 90, bubbles: true, cancelable: true }))
     expect(changes.mock.calls.map(([value]) => value)).toEqual([5, 8])
@@ -47,7 +47,7 @@ describe('ProductSlider', () => {
     document.body.append(root)
     render(() => <ProductSlider value={0} min={0} max={10} step={1} onInput={changes} onCommit={commits} />, root)
     const slider = root.querySelector<HTMLElement>('[role="slider"]')!
-    slider.getBoundingClientRect = () => ({ left: 0, right: 100, top: 0, bottom: 32, width: 100, height: 32, x: 0, y: 0, toJSON: () => ({}) })
+    slider.querySelector<HTMLElement>('.product-slider-rail')!.getBoundingClientRect = () => ({ left: 0, right: 100, top: 0, bottom: 32, width: 100, height: 32, x: 0, y: 0, toJSON: () => ({}) })
 
     slider.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, clientX: 20, bubbles: true, cancelable: true }))
     slider.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, clientX: 70, bubbles: true, cancelable: true }))

@@ -1,4 +1,4 @@
-import { expect, nativeTest as test, waitForWorkspaceReady } from './fixtures.js'
+import { expect, mockProjectPacks, nativeTest as test, waitForWorkspaceReady } from './fixtures.js'
 
 declare global {
   interface Window {
@@ -8,6 +8,7 @@ declare global {
 }
 
 test('select, context menu and drag release do not compile availability before the next frame', async ({ page }, info) => {
+  await mockProjectPacks(page)
   await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'e2e', schemaWire: 2 },
     packs: { demo: { displayName: 'Demo' } }, nodes: {
@@ -40,6 +41,8 @@ test('select, context menu and drag release do not compile availability before t
       requestAnimationFrame(() => { counts.nextFrame = counts.calls })
     }, { capture: true })
   })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(2)
+  expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getViewport())).toEqual({ x: 0, y: 0, scale: 1 })
   const point = await page.evaluate(() => {
     const r = window.__dinksterTest!.renderer!, vp = r.getViewport()
     const n = r.getScene().nodes.find((node) => node.id === 'n0')!
@@ -106,7 +109,8 @@ test('select, context menu and drag release do not compile availability before t
   await arm('pointerdown')
   await page.mouse.click(unselected.x, unselected.y, { button: 'right' })
   await check()
-  await expect.poll(() => page.evaluate(() => window.canvasWorkCounts.calls)).toBeGreaterThan(0)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.previewSelectionExecutionScopes(
+    window.__dinksterTest!.app.activeTab()!, ['n1'])?.upTo)).toEqual({ kind: 'partial', targets: [{ instancePath: [], node: 'n1' }] })
   await expect(page.getByTestId('context-menu')).toBeVisible()
   await page.locator('[data-item-id="core.node.mode"]').hover()
   await expect(page.getByTestId('context-submenu')).toBeVisible()
@@ -114,6 +118,7 @@ test('select, context menu and drag release do not compile availability before t
 })
 
 test('numeric increments paint without synchronous whole-workflow comparison', async ({ page }, info) => {
+  await mockProjectPacks(page)
   await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'numeric-counting', schemaWire: 2 },
     nodes: { 'demo.numeric': { displayName: 'Numeric node', unavailableReason: 'Comparison fixture', body: [
@@ -143,7 +148,10 @@ test('numeric increments paint without synchronous whole-workflow comparison', a
       requestAnimationFrame(() => { counts.nextFrame = counts.calls })
     }, { capture: true })
   })
-  await expect.poll(() => page.evaluate(() => window.canvasWorkCounts.calls)).toBeGreaterThan(0)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(1)
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.app.previewComparisonCompile(window.__dinksterTest!.app.activeTab()!) !== undefined)).toBe(true)
+  expect(await page.evaluate(() => window.canvasWorkCounts.calls)).toBe(0)
   const point = await page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!, viewport = renderer.getViewport()
     const node = renderer.getScene().nodes[0]!

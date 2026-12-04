@@ -18,18 +18,10 @@ import { asGraphDefId, parseOccurrenceKey } from '../ids.js'
 import { subgraphDefIdOf } from '../invariants.js'
 import type { Provenance } from './artifact.js'
 
-/**
- * How animated previews travel: `ring` ships per-frame stills cycled in a
- * fixed frame ring; `encoded` ships one self-contained animation container
- * (an animated WebP) per emit. Run-wide, never per node.
- */
-export type PreviewAnimation = 'ring' | 'encoded'
-
 /** The submit body's `previews` field (backend PR #407). */
 export interface SubmitPreviewPolicy {
   readonly mode: PreviewMode
   readonly nodes?: Readonly<Record<string, PreviewMode>>
-  readonly animation?: PreviewAnimation
 }
 
 /**
@@ -41,7 +33,6 @@ export function resolvePreviewPolicy(
   snapshot: WorkflowDocument,
   provenance: Provenance,
   globalMode: PreviewMode,
-  animation: PreviewAnimation = 'ring',
 ): SubmitPreviewPolicy {
   const base = snapshot.previews ?? globalMode
   const nodes: Record<string, PreviewMode> = {}
@@ -52,8 +43,6 @@ export function resolvePreviewPolicy(
   return {
     mode: base,
     ...(Object.keys(nodes).length > 0 ? { nodes } : {}),
-    // The ring default stays implicit so older backends never see the field.
-    ...(animation === 'encoded' ? { animation } : {}),
   }
 }
 

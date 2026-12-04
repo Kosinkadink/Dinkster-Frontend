@@ -107,16 +107,10 @@ export function registerAppSettings(settings: SettingsRegistry): void {
     get description() { return t('settings.execution.mirrorPreviews.description') },
   })
   settings.register({
-    id: 'execution.previewAnimation',
-    get name() { return t('settings.execution.previewAnimation.name') },
-    type: 'combo',
-    defaultValue: 'ring',
-    get description() { return t('settings.execution.previewAnimation.description') },
-    get options() {
-      return [
-        { value: 'ring', label: t('settings.execution.previewAnimation.option.ring') },
-        { value: 'encoded', label: t('settings.execution.previewAnimation.option.encoded') },
-      ]
-    },
+    id: 'execution.videoAutoplay',
+    get name() { return t('settings.execution.videoAutoplay.name') },
+    type: 'boolean',
+    defaultValue: true,
+    get description() { return t('settings.execution.videoAutoplay.description') },
   })
 }

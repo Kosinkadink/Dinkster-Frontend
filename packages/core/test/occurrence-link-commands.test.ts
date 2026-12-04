@@ -310,6 +310,24 @@ describe('occurrence-local link commands', () => {
     }).invocation).ok).toBe(true)
     expect(store.doc.graphs.root!.links.parentLink).toBeDefined()
     expect(store.doc.occurrenceTopologies!.a!.suppressedDeliveries?.[0]?.kind).toBe('projectedLeg')
+    const detached = store.doc
+    expect(effectiveOccurrenceTopology(detached, resolve, owner('a')).projectedParentLinks).toHaveLength(1)
+    expect(store.dispatch(planned(store.doc, {
+      command: 'occurrence.link.restore', owner: owner('a'), bodyGraph: 'body', link: identity,
+    }).invocation).ok).toBe(true)
+    expect(effectiveOccurrenceTopology(store.doc, resolve, owner('a')).projectedParentLinks).toHaveLength(2)
+    expect(store.doc.graphs).toEqual(projected.graphs)
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(detached)
+    expect(store.redo()).toBe(true)
+    expect(effectiveOccurrenceTopology(store.doc, resolve, owner('a')).projectedParentLinks).toHaveLength(2)
+    expect(store.undo()).toBe(true)
+    expect(store.dispatch({ command: 'graph.deleteItems', params: { graphId: 'body', nodeIds: ['sink'] } }).ok).toBe(true)
+    expect(store.doc.graphs.body!.nodes.sink).toBeUndefined()
+    expect(store.doc.graphs.body!.boundary).toEqual(projected.graphs.body!.boundary)
+    expect(store.doc.occurrenceTopologies!.a!.suppressedDeliveries).toBeUndefined()
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(detached)
   })
 
   it('refuses digest mismatch, snapshot coverage mismatch, and stale topology', () => {

@@ -434,6 +434,8 @@ export class DockLayout {
   /** True while applying a settings-driven fallback that must not persist. */
   private muted = false
 
+  private readonly listeners = new Set<(before: PanelDockState, after: PanelDockState) => void>()
+
   constructor(
     private readonly settings: SettingsRegistry,
     private readonly panelsProvider: () => readonly DockablePanel[] = () => [],
@@ -466,30 +468,46 @@ export class DockLayout {
   }
 
   dock(id: string, zone: DockZoneId, index?: number, section?: number): void {
-    this.state.set(dockPanelTab(this.effective(), id, zone, index, section))
+    this.commit(dockPanelTab(this.effective(), id, zone, index, section))
   }
 
   remove(id: string): void {
-    this.state.set(removePanelTab(this.effective(), id))
+    this.commit(removePanelTab(this.effective(), id))
   }
 
   activate(zone: DockZoneId, id: string): void {
-    this.state.set(activatePanelTab(this.effective(), zone, id))
+    this.commit(activatePanelTab(this.effective(), zone, id))
   }
 
   setOpen(zone: DockZoneId, open: boolean): void {
-    this.state.set(setZoneOpen(this.effective(), zone, open))
+    this.commit(setZoneOpen(this.effective(), zone, open))
   }
 
   setSplit(zone: DockZoneId, split: number): void {
-    this.state.set(setZoneSplit(this.effective(), zone, split))
+    this.commit(setZoneSplit(this.effective(), zone, split))
   }
 
   /** Restore default zone visibility; membership and tab order stay. */
   resetOpen(): void {
     let next = this.effective()
     for (const zone of DOCK_ZONE_IDS) next = setZoneOpen(next, zone, OPEN_BY_DEFAULT[zone])
+    this.commit(next)
+  }
+
+  /**
+   * Observe every change made through this layout's mutations, with the
+   * rendered state before and after. Settings-driven updates (another window,
+   * a reset) and direct state writes are not reported.
+   */
+  onCommit(listener: (before: PanelDockState, after: PanelDockState) => void): () => void {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  private commit(next: PanelDockState): void {
+    const before = this.effective()
     this.state.set(next)
+    for (const listener of [...this.listeners]) listener(before, next)
   }
 
   private write(next: PanelDockState): void {

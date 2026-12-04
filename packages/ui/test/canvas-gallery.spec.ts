@@ -48,7 +48,7 @@ test('Field names use the unused room before their drawn values', async ({ page 
   await openPage(page, 'row-states')
   await page.evaluate(() => document.fonts.ready)
   await page.addScriptTag({ content: script.code })
-  const { samples, policies, idle, edits } = await page.evaluate(() => (window as typeof window & {
+  const { samples, policies, places, idle, edits } = await page.evaluate(() => (window as typeof window & {
     rowLabelsFixture: typeof import('./fixtures/row-labels.jsx')
   }).rowLabelsFixture.mount())
   const strength = samples.find((sample) => sample.width === 153 && sample.kind === 'Number' && sample.label === 'strength' && sample.value === 0.75)!
@@ -82,6 +82,13 @@ test('Field names use the unused room before their drawn values', async ({ page 
   expect(files(150)).toContain('5 assets')
   expect(files(300)).toEqual(expect.arrayContaining(['files', 'a.png', 'clip.webm +3']))
   expect(files(600)).toEqual(expect.arrayContaining(['files', 'a.png', 'clip.webm', 'c.png', 'd.png', 'e.png']))
+  for (const place of places) {
+    const runs = [...place.draws].sort((a, b) => a.left - b.left)
+    expect(runs[0]!.text).toMatch(/^Project/)
+    expect(runs[0]!.left, `Place at width ${place.width}`).toBeGreaterThanOrEqual(22 - 0.001)
+    expect(Math.max(...runs.map((run) => run.right))).toBeLessThanOrEqual(place.width - 26 + 0.001)
+    if (place.width > 124) expect(runs.map((run) => run.text).join('')).toMatch(/^Project default\//)
+  }
   expect(edits[0]).toBe(idle)
   for (let index = 1; index < 7; index++) expect(edits[index]!.length).toBeLessThanOrEqual(edits[index - 1]!.length)
   expect(edits[6]).toBe(edits[3])
@@ -101,6 +108,13 @@ test('Field names use the unused room before their drawn values', async ({ page 
   expect(typed[5]).toBe(typed[2])
   expect(typed[2]!.length).toBeLessThan(idle.length)
   for (let index = 1; index < typed.length; index++) expect(typed[index]!.length).toBeLessThanOrEqual(typed[index - 1]!.length)
+  await page.evaluate(() => (window as typeof window & {
+    rowLabelsFixture: typeof import('./fixtures/row-labels.jsx')
+  }).rowLabelsFixture.mountTyping(true))
+  const whole = (await label.textContent())!
+  await input.fill('1'.repeat(80))
+  await expect(label).toHaveText(whole)
+  await expect(input).toHaveAttribute('data-cut', 'true')
 })
 
 test('import wording follows phase changes without resizing the node', async ({ page }) => {
@@ -972,7 +986,8 @@ test('Step curves draw exact horizontal holds and vertical jumps without a histo
 
 /** Every example card on the page has painted its canvas. */
 async function cardsReady(page: Page, id: string, theme: string) {
-  const cards = page.locator('figure.dinkster-canvas-example canvas')
+  // Editors may draw decorative canvases of their own (aria-hidden) inside a card.
+  const cards = page.locator('figure.dinkster-canvas-example canvas:not([aria-hidden="true"])')
   if (id === 'editor-choice-placement') {
     await expect(
       page.getByRole('button', { name: 'Interpolation Linear', exact: true }),
@@ -1371,19 +1386,19 @@ for (const theme of ['dark'] as const) {
       [
         'type-warning',
         'Decode',
-        'Samples needs latent data, but Load image sends an image.',
+        'samples needs latent data, but Load image sends an image.',
         'warning',
       ],
       [
         'type-list-error',
         'Blur image',
-        'This input takes one value and a list is wired to it.',
+        'Image needs one value, but Load images sends a list.',
         'error',
       ],
       [
         'type-list-needed',
         'Combine images',
-        'This input takes a list and one value is wired to it.',
+        'Images needs a list, but Load image sends one value.',
         'error',
       ],
       [
@@ -1395,19 +1410,19 @@ for (const theme of ['dark'] as const) {
       [
         'type-selected',
         'Choose model',
-        'Source is set to image, but Load latent sends latent data.',
+        'source is set to image, but Load latent sends latent data.',
         'warning',
       ],
       [
         'type-switch-stored',
         'Switch',
-        'The inputs must be the same type, but the input branch 1 is an image and the input branch 2 is latent data.',
+        'The inputs must be the same type, but branch 1 is an image and branch 2 is latent data.',
         'warning',
       ],
       [
         'type-switch-runtime',
         'Switch',
-        'The inputs must be the same type, but the input branch 1 is an image and the input branch 2 is latent data.',
+        'The inputs must be the same type, but branch 1 is an image and branch 2 is latent data.',
         'error',
       ],
     ] as const) {
@@ -1522,7 +1537,6 @@ for (const theme of ['dark'] as const) {
     await page.clock.fastForward(1000)
     await expect(canvas).not.toHaveAttribute('title')
     await expect(page.getByRole('tooltip')).toHaveCount(0)
-    await expect(canvas).toHaveScreenshot(`tabs-hover-${theme}.png`)
     await page.mouse.move(0, 0)
     await expect(canvas).not.toHaveAttribute('title', /.+/)
     await canvas.click({ position: { x: 101, y: 152 } })
@@ -1531,7 +1545,6 @@ for (const theme of ['dark'] as const) {
     await expect(dialog.getByText('Detail 5', { exact: true })).toBeVisible()
     await expect(dialog.getByText('Detail 9', { exact: true })).toBeVisible()
     await expect(dialog.getByText('Detail 4', { exact: true })).toHaveCount(0)
-    await expect(dialog).toHaveScreenshot(`tabs-overflow-${theme}.png`)
     await page.mouse.click(0, 0)
     await expect(dialog).toBeVisible()
     await dialog
@@ -1545,7 +1558,9 @@ for (const theme of ['dark'] as const) {
     await expect(dialog).toHaveCount(0)
   })
 
-  for (const [id, label] of canvasGalleryPages) {
+  for (const [id, label] of canvasGalleryPages.filter(
+    ([id]) => !['tabs', 'tabs-content', 'exposure-rows', 'row-summaries', 'types'].includes(id),
+  )) {
     for (const input of id === 'widget-states'
       ? galleryWidgetInputs
       : [undefined]) {

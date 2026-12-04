@@ -103,6 +103,11 @@ export interface SemanticDesignTokens {
     readonly dark: string
     readonly light: string
   }
+  /** Picture transparency, shared by the canvas renderer and DOM previews. */
+  readonly transparency: {
+    readonly base: string
+    readonly square: string
+  }
   readonly text: {
     readonly primary: string
     readonly secondary: string
@@ -234,6 +239,10 @@ export const semanticTokensForTheme = (
       ),
     },
     checker: { dark: '#8D97A1', light: '#E8E8E8' },
+    transparency: {
+      base: colors.bg.field,
+      square: mixHex(colors.border.default, colors.bg.field, 0.6),
+    },
     text: {
       primary: colors.text.primary,
       secondary: colors.text.secondary,
@@ -425,6 +434,8 @@ export const semanticCssVariablesForTheme = (
       semanticDesignTokens.surface.textSelection,
     '--dinkster-checker-dark': semanticDesignTokens.checker.dark,
     '--dinkster-checker-light': semanticDesignTokens.checker.light,
+    '--dinkster-transparency-base': semanticDesignTokens.transparency.base,
+    '--dinkster-transparency-square': semanticDesignTokens.transparency.square,
     '--dinkster-text-primary': semanticDesignTokens.text.primary,
     '--dinkster-text-secondary': semanticDesignTokens.text.secondary,
     '--dinkster-text-muted': semanticDesignTokens.text.muted,
@@ -573,6 +584,7 @@ export const semanticCssVariablesForTheme = (
     '--dinkster-elevation-low': semanticDesignTokens.elevation.low,
     '--dinkster-elevation-high': semanticDesignTokens.elevation.high,
     '--dinkster-modal-backdrop': components.modalBackdrop,
+    '--dinkster-media-backdrop': components.mediaBackdrop,
   } as const satisfies Readonly<Record<SemanticCssVariableName, string>>)
 
 export const semanticCssVariables =

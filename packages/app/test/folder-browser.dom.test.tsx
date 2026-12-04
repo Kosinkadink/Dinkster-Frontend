@@ -11,11 +11,13 @@ import {
   type ProductFolderSource,
 } from '@dinkster/ui'
 import { createFolderChooser } from '../src/ChooseFolder.js'
+import { MountFolderForm } from '../src/MountFolderForm.js'
 
 let dispose: (() => void) | undefined
 afterEach(() => {
   dispose?.()
   document.body.replaceChildren()
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   delete window.dinksterDesktop
 })
@@ -45,6 +47,216 @@ const enter = async (name: string, value: string) => {
   key(input, 'Enter')
   await settle()
 }
+
+it('waits for the initial folder answer, keeps its slow sign visible, and retains navigation and recovery', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  let answer!: (value: Awaited<ReturnType<ProductFolderSource['open']>>) => void
+  let failure!: (reason: unknown) => void
+  const source: ProductFolderSource = {
+    open: () =>
+      new Promise((resolve, reject) => {
+        answer = resolve
+        failure = reject
+      }),
+    create: async () => {
+      throw new Error('Unexpected creation')
+    },
+  }
+  dispose = render(
+    () => (
+      <ProductFolderDialog
+        places={[{ path: '/home', label: 'Home' }]}
+        source={source}
+        onChoose={() => undefined}
+        onDismiss={() => undefined}
+      />
+    ),
+    document.body,
+  )
+  expect(document.body.textContent).not.toContain('No folders here.')
+  expect(document.querySelector('[role="status"]')).toBeNull()
+  await vi.advanceTimersByTimeAsync(199)
+  expect(document.querySelector('[role="status"]')).toBeNull()
+  await vi.advanceTimersByTimeAsync(1)
+  expect(document.querySelector('[role="status"]')?.textContent).toContain(
+    'Loading',
+  )
+  answer({
+    path: '/home',
+    parent: '/',
+    folders: [{ name: 'models', path: '/home/models' }],
+  })
+  await vi.advanceTimersByTimeAsync(299)
+  expect(document.querySelector('[role="status"]')).not.toBeNull()
+  expect(button('models')).toBeUndefined()
+  await vi.advanceTimersByTimeAsync(1)
+  expect(document.querySelector('[role="status"]')).toBeNull()
+  const path = field('Folder path')
+  expect(path.value).toBe('/home')
+  const row = button('models')
+  row.click()
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(button('models')).toBe(row)
+  expect(field('Folder path')).toBe(path)
+  expect(document.querySelector('[role="status"]')).toBeNull()
+  failure(new ProductFolderError('cannot-open'))
+  await settle()
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+    'Cannot open this folder.',
+  )
+  expect(button('models')).toBe(row)
+  await enter('Folder path', '/empty')
+  answer({ path: '/empty', parent: '/', folders: [] })
+  await settle()
+  expect(field('Folder path')).toBe(path)
+  expect(path.value).toBe('/empty')
+  expect(document.body.textContent).toContain('No folders here.')
+  expect(document.querySelector('[role="alert"]')).toBeNull()
+
+  for (const stage of ['opening', 'navigation']) {
+    for (const action of ['Cancel', 'Close']) {
+      dispose?.()
+      const [open, setOpen] = createSignal(true)
+      let signal: AbortSignal | undefined
+      dispose = render(
+        () => (
+          <Show when={open()}>
+            <ProductFolderDialog
+              places={[{ path: '/home', label: 'Home' }]}
+              source={{
+                ...source,
+                open: (path, nearest, nextSignal) => {
+                  signal = nextSignal
+                  return source.open(path, nearest, nextSignal)
+                },
+              }}
+              onChoose={() => {
+                throw new Error('Unexpected choice')
+              }}
+              onDismiss={() => setOpen(false)}
+            />
+          </Show>
+        ),
+        document.body,
+      )
+      if (stage === 'navigation') {
+        answer({
+          path: '/home',
+          parent: '/',
+          folders: [{ name: 'models', path: '/home/models' }],
+        })
+        await vi.advanceTimersByTimeAsync(0)
+        button('models').click()
+      }
+      await vi.advanceTimersByTimeAsync(200)
+      expect(button('Cancel').disabled).toBe(false)
+      const close = document.querySelector<HTMLButtonElement>(
+        'button[aria-label="Close"]',
+      )!
+      expect(close).not.toBeNull()
+      expect(close.disabled).toBe(false)
+      if (action === 'Cancel') button('Cancel').click()
+      else close.click()
+      await settle()
+      expect(document.querySelector('dialog')).toBeNull()
+      expect(signal?.aborted).toBe(true)
+      if (action === 'Cancel')
+        answer({ path: '/late', parent: '/', folders: [] })
+      else failure(new Error('Late read failure'))
+      await vi.advanceTimersByTimeAsync(500)
+      expect(document.querySelector('dialog')).toBeNull()
+      expect(document.querySelector('[role="alert"]')).toBeNull()
+    }
+  }
+})
+
+it('reopens known folders immediately, refreshes unchanged rows in place, and isolates other paths', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  let answer!: (value: Awaited<ReturnType<ProductFolderSource['open']>>) => void
+  const owner = {}
+  const listing = {
+    path: '/home',
+    parent: '/',
+    folders: [{ name: 'models', path: '/home/models' }],
+  }
+  const mount = (path: string) => {
+    dispose = render(
+      () => (
+        <ProductFolderDialog
+          places={[{ path: '/home', label: 'Home' }]}
+          initialPath={path}
+          source={{
+            readIdentity: () => ({ owner, key: 'local' }),
+            open: () =>
+              new Promise((resolve) => {
+                answer = resolve
+              }),
+            create: async (parent, name) => ({
+              path: `${parent}/${name}`,
+              parent,
+              folders: [],
+            }),
+          }}
+          onChoose={() => undefined}
+          onDismiss={() => undefined}
+        />
+      ),
+      document.body,
+    )
+  }
+  mount('/home')
+  answer(listing)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(button('models')).toBeDefined()
+  dispose?.()
+  mount('/home')
+  const row = button('models')
+  expect(row).toBeDefined()
+  expect(field('Folder path').value).toBe('/home')
+  expect(button('Choose this folder').disabled).toBe(false)
+  await vi.advanceTimersByTimeAsync(600)
+  expect(document.querySelector('[role="status"]')).toBeNull()
+  answer({
+    ...listing,
+    folders: listing.folders.map((folder) => ({ ...folder })),
+  })
+  await vi.advanceTimersByTimeAsync(0)
+  expect(button('models')).toBe(row)
+  await enter('Folder path', '/home')
+  answer({
+    ...listing,
+    folders: listing.folders.map((folder) => ({ ...folder })),
+  })
+  await vi.advanceTimersByTimeAsync(0)
+  const refreshedRow = button('models')
+  await enter('Folder path', '/home')
+  answer({
+    ...listing,
+    folders: [{ name: 'imports', path: '/home/imports' }, ...listing.folders],
+  })
+  await vi.advanceTimersByTimeAsync(0)
+  expect(button('models')).toBe(refreshedRow)
+  expect(button('imports')).toBeDefined()
+  dispose?.()
+  mount('/disk')
+  expect(button('models')).toBeUndefined()
+  expect(document.body.textContent).not.toContain('No folders here.')
+  answer({ path: '/disk', parent: '/', folders: [] })
+  await vi.advanceTimersByTimeAsync(0)
+  expect(document.body.textContent).toContain('No folders here.')
+  dispose?.()
+  mount('/disk')
+  expect(document.body.textContent).toContain('No folders here.')
+  expect(button('Choose this folder').disabled).toBe(false)
+  button('New folder').click()
+  await enter('Folder name', 'renders')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(field('Folder path').value).toBe('/disk/renders')
+  dispose?.()
+  mount('/disk')
+  expect(document.body.textContent).not.toContain('No folders here.')
+  expect(button('Choose this folder').disabled).toBe(true)
+})
 
 it('navigates folders and typed paths, retains the shown folder on failure, and chooses the created folder', async () => {
   const directories = new Map([
@@ -258,4 +470,79 @@ it('keeps Desktop native choosing and cancellation behind the same call', async 
   button('Choose folder').click()
   await settle()
   expect(field('Destination').value).toBe('/native/models')
+})
+
+it('waits for folder capability before publishing grant controls and distinguishes unavailable, failed and refused reads', async () => {
+  const pending: { url: string; resolve: (response: Response) => void }[] = []
+  vi.stubGlobal(
+    'fetch',
+    (url: string) =>
+      new Promise<Response>((resolve) => pending.push({ url, resolve })),
+  )
+  const [backend, setBackend] = createSignal('/first')
+  dispose = render(
+    () => (
+      <MountFolderForm
+        backendUrl={backend()}
+        connection={{
+          addMount: async () => {
+            throw new Error('Not submitted')
+          },
+        }}
+      />
+    ),
+    document.body,
+  )
+  await vi.waitFor(() => expect(pending).toHaveLength(1))
+  expect(document.querySelector('input')).toBeNull()
+  expect(button('Choose folder')).toBeUndefined()
+  expect(button('Grant folder')).toBeUndefined()
+  pending
+    .shift()!
+    .resolve(
+      Response.json({
+        places: [
+          { kind: 'home', name: 'Home', path: '/home', freeBytes: null },
+        ],
+      }),
+    )
+  await vi.waitFor(() => expect(button('Choose folder')).toBeDefined())
+  expect(document.querySelector('#desktop-mount-path')).toBeNull()
+
+  setBackend('/unavailable')
+  await vi.waitFor(() => expect(pending).toHaveLength(1))
+  expect(button('Choose folder')).toBeUndefined()
+  expect(document.querySelector('input')).toBeNull()
+  pending.shift()!.resolve(Response.json({ places: [] }))
+  await vi.waitFor(() =>
+    expect(document.querySelector('#desktop-mount-path')).not.toBeNull(),
+  )
+  const path = document.querySelector<HTMLInputElement>('#desktop-mount-path')!
+  path.value = '/typed/models'
+  path.dispatchEvent(new Event('input', { bubbles: true }))
+  expect(
+    document.querySelector<HTMLInputElement>('#desktop-mount-id')!.value,
+  ).toBe('models')
+  expect(button('Choose folder')).toBeUndefined()
+
+  setBackend('/failure')
+  await vi.waitFor(() => expect(pending).toHaveLength(1))
+  pending
+    .shift()!
+    .resolve(Response.json({ message: '/private/detail' }, { status: 503 }))
+  await vi.waitFor(() => expect(button('Try again')).toBeDefined())
+  expect(document.querySelector('input')).toBeNull()
+  expect(document.body.textContent).toContain('Could not load folder choice')
+  expect(document.body.textContent).not.toContain('/private/detail')
+  button('Try again').click()
+  await vi.waitFor(() => expect(pending).toHaveLength(1))
+  pending
+    .shift()!
+    .resolve(Response.json({ message: '/private/detail' }, { status: 403 }))
+  await vi.waitFor(() =>
+    expect(document.body.textContent).toContain('You do not have access'),
+  )
+  expect(button('Try again')).toBeUndefined()
+  expect(document.querySelector('input')).toBeNull()
+  expect(button('Grant folder')).toBeUndefined()
 })

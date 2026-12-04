@@ -543,9 +543,8 @@ The output descriptor editor uses compact `ProductButton` actions,
 containers. The editor retains draft commits, profile probing, read-only
 metadata, exact stored JSON and stale-link disconnection behavior.
 
-Disabled primary buttons use the plain dim body without an outline and secondary text
-without fading their labels. The missing accent fill distinguishes them from
-enabled primary actions while keeping the action name readable.
+Disabled primary buttons keep their accent body and fade as a whole, like every
+dimmed button, so the main action stays recognisable while it is not ready.
 
 | Primitive            | Contract                                                                                                                                          | Adopted surfaces                                                                                                        |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
@@ -571,7 +570,7 @@ The raw-control baseline after these adoptions is 441 controls, 70 inline-style
 attributes and 423 CSS color/radius literals. The largest remaining control
 surfaces are App view (60), Canvas host overlays (39), Image document's editor
 controls outside its converted empty state (36), App shell (20), Executed image
-viewer (18), Compositor editor (15), Runtime settings (13), and Video edit,
+viewer (18), Compositor editor (15), Runtime settings (13), and
 Output descriptor and Combo editor (12 each). Their counts may shrink but may
 not grow. This inventory is a migration queue, not a second component system.
 
@@ -607,9 +606,11 @@ remove buttons keep the product coral. A plain
 button uses primary text over an 8%, 12%, then 16% primary-text tint of its
 containing surface, keeping it visible on pages, panels, raised blocks and
 dialogs without an outline. Quiet buttons and keyboard focus rings are
-unchanged, and solid buttons keep their own fill. An unavailable ordinary button
-uses the plain dim body with no outline, preserving its existing words; an
-unavailable solid button keeps secondary text. Pending buttons keep their working fill.
+unchanged, and solid buttons keep their own fill. An unavailable button keeps
+its own fill, border, icon and words and fades as a whole at the shared
+`interaction-disabled-opacity`, with no hover or pressed look and the plain
+cursor; no button has its own dimmed look. Pending buttons keep their working fill
+and spinner and fade at the same strength, in dialogs too.
 
 Each screen and each dialog shows at most one solid coloured button, the one
 that does its main job. Its other actions have dim filled bodies of their role.
@@ -617,14 +618,15 @@ A popover or dialog counts on its own, and so does a confirmation step that
 replaces the button that opened it.
 
 Every scrolling surface in the app, the gallery and the site uses one scrollbar
-from the shared stylesheet: `scrollbar-size` (8 px) with no track or arrows, so
-the surface behind shows, and a fully rounded thumb 1 px clear of each side.
-The thumb is `border-subtle` at rest, `border-hover` under the pointer and
-`border-strong` while dragged. Firefox, which has no `::-webkit-scrollbar`,
-gets `scrollbar-width: thin` with the resting color on a transparent track.
-Chrome ignores the WebKit rules on an element that sets `scrollbar-width` or
-`scrollbar-color`, so a surface does not set either; it may reserve the space
-with `scrollbar-gutter: stable`.
+that Dinkster draws itself, `ProductScrollbar`, and no surface shows the
+browser's, so every browser shows the same bar: `scrollbar-size` (8 px) with
+no track or arrows, so the surface behind shows, and a fully rounded thumb 1 px
+clear of each side. The thumb is `border-subtle` at rest, `border-hover` under
+the pointer and `border-strong` while dragged. Render it right after the
+scrolling element, or inside a popover or floating surface with `inside`. The
+bar overlays the element's inline end; a surface that keeps that space clear
+pads for `--dinkster-scrollbar-size`. The canvas paints a text box's bar the
+same way.
 
 `pnpm check:raw-controls` also rejects undefined `--dinkster-*` references in
 app TypeScript and every app stylesheet. Use a name from the shared projection
@@ -866,7 +868,7 @@ Closed row summaries draws each kind's closed row empty, populated and in a
 narrow node, with incoming values, problems and the pointer readout.
 The default `widgetRowLook: 'raised-editors'` keeps a value typed in its row,
 color included, in an inset field, and raises every row that opens an editor:
-asset, recording, camera, 3D model, crop, compare, save target, video edit,
+asset, recording, camera, 3D model, crop, trim, compare, save target,
 list, colors, curve and camera angle. A raised row has a
 lucide icon for its kind and an opening chevron; an output mount is drawn as a
 choice row. A row whose editor is parked (`PARKED_EDITOR_VIEWS`, today the
@@ -881,8 +883,8 @@ option label, an empty item as `""`. When none fits whole the first is cut,
 unless less of it would stay visible than the count, which then stands alone
 (`3 selected`, `3 items`, `3 assets`). Markdown shows its first line
 with text and its line count, `# Heading (3 lines)`. A crop region reads
-`x 8, y 12; 512 x 768` and a video edit its trim and crop numbers, each with
-a shorter form for a narrow row (`8, 12 / 512 x 768`, `Trim + crop`); a value that fails its kind's
+`x 8, y 12; 512 x 768`, with
+a shorter form for a narrow row (`8, 12 / 512 x 768`); a value that fails its kind's
 validation reads `Invalid value` with its problem outline. The 3D, image
 comparison and camera angle rows say what they open (`Open 3D viewport`,
 `Open image comparison`, `Open camera angle`). Pointing at a row shows its
@@ -1008,12 +1010,7 @@ paint ownership. A measured hex-value label is text, not a paint color.
 ### Extension descriptors
 
 Extensions never receive canvas, DOM, CSS, theme, app-store, socket, network,
-or full-scene handles. The Types lens uses renderer-owned retained text
-descriptors instead of a raw paint callback. Its link-midpoint and node-output
-anchors have stable ids, semantic text/font roles, conservative local bounds,
-the fixed `over-scene` phase, retained scene ordering, host culling/clipping,
-a 512-code-unit text limit, an 8,192-visible-descriptor frame limit, and zero
-authored path segments or hit regions.
+or full-scene handles.
 
 Future adornments use retained typed descriptors containing a namespaced
 stable id, semantic token roles, an anchor, conservative bounds, one fixed

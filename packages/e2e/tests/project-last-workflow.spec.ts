@@ -10,8 +10,8 @@ function document(lineage: string, name: string) {
   return {
     format: 'dinkster-workflow', formatVersion: 1, lineage, root: 'g0',
     meta: { description: name },
-    graphs: { g0: { id: 'g0', name, nodes: {}, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
-    view: { graphs: { g0: { nodes: {} } } },
+    graphs: { g0: { id: 'g0', name, nodes: { n0: { id: 'n0', type: 'std.math.add_ints', values: {} } }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
+    view: { graphs: { g0: { nodes: { n0: { position: { x: 120, y: 80 } } } } } },
   }
 }
 
@@ -108,7 +108,8 @@ test('Projects counts only this browser and person recoverable unsaved workflows
   await expect(row('Mountain lanterns')).not.toContainText('unsaved')
 })
 
-test('Projects Open restores only this person and project selection without losing unsaved work', async ({ page }, testInfo) => {
+for (const scenario of ['saved selection', 'unsaved recovery'] as const)
+test(`Projects Open preserves ${scenario}`, async ({ page }, testInfo) => {
   let person = 'alice'
   let homeAvailable = true
   let reachable = true
@@ -120,6 +121,12 @@ test('Projects Open restores only this person and project selection without losi
   let availability: 'saved' | 'deleted' | 'moved' = 'saved'
   let installationRoot = '/installs/test'
   let openedRoot = installationRoot
+  let releaseRecord!: () => void
+  let recordRead!: () => void
+  let recordGate: Promise<void> | undefined = new Promise(resolve => { releaseRecord = resolve })
+  const recordStarted = new Promise<void>(resolve => { recordRead = resolve })
+  let releaseTables!: () => void
+  let tablesGate: Promise<void> | undefined = new Promise(resolve => { releaseTables = resolve })
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.route('**/supervisor/**', async route => {
     const path = new URL(route.request().url()).pathname
@@ -135,7 +142,7 @@ test('Projects Open restores only this person and project selection without losi
       : path.includes('/setup') ? { activeJob: null }
         : { protocol: 1, ...(homeAvailable ? { role: 'home' } : {}), state: 'ready', installations: 2, open: { root: openedRoot, engine: 'main' } } })
   })
-  await page.route('**/api/**', route => {
+  await page.route('**/api/**', async route => {
     if (!reachable) return route.abort('connectionrefused')
     const path = new URL(route.request().url()).pathname
     if (path === '/api/principals') return route.fulfill({ json: [{ principalId: person, kind: 'person', categories: {}, self: true }] })
@@ -143,22 +150,33 @@ test('Projects Open restores only this person and project selection without losi
     if (projects.some(project => path === `/api/projects/${project.id}/needs`)) return route.fulfill({ json: { packs: [], extra: [], unknown: [] } })
     const project = projects.find(candidate => path === `/api/projects/${candidate.id}`)
     if (project) return route.fulfill({ json: { project } })
-    if (path === '/api/nodes') return route.fulfill({ json: {
-      schemaVersion: 1, epoch: 1, dinkster: { version: 'project-opening-test', schemaWire: 2 }, nodes: {},
-    } })
+    if (path === '/api/nodes') {
+      await tablesGate
+      return route.fulfill({ json: {
+        schemaVersion: 1, epoch: 1, dinkster: { version: 'project-opening-test', schemaWire: 2 },
+        nodes: { 'test.note': { schemaVersion: 2, displayName: 'Saved note', pack: 'test', signature: 'note', body: [] } },
+      } })
+    }
     if (path === '/api/library') return route.fulfill({ json: { records: [], cursor: null } })
-    if (path === '/api/library/chosen') return availability === 'deleted'
-      ? route.fulfill({ status: 404 })
-      : route.fulfill({ json: {
+    if (path === '/api/library/chosen') {
+      recordRead()
+      await recordGate
+      return availability === 'deleted' ? route.fulfill({ status: 404 }) : route.fulfill({ json: {
         id: 'chosen', scope: 'local', name: openedRoot === '/installs/second' ? 'Second installation workflow' : 'Selected saved workflow', digest: 'chosen-asset',
         mediaType: 'application/x-dinkster-workflow+json', labels: [], created: 1, modified: 1, revision: 1,
         project: availability === 'moved' ? 'mountains' : 'bookshop',
       } })
-    if (path === '/api/assets/chosen-asset') return route.fulfill({ json: document('chosen-document', 'Saved contents') })
+    }
+    if (path === '/api/assets/chosen-asset') {
+      const saved = document('chosen-document', 'Saved contents')
+      saved.graphs.g0.nodes = { n0: { id: 'n0', type: 'test.note', values: {} } }
+      return route.fulfill({ json: saved })
+    }
     return route.fulfill({ status: 404, json: { error: 'not-found' } })
   })
   await page.goto('/')
   await expect(page.getByTestId('projects-page')).toBeVisible()
+  if (scenario === 'saved selection') {
   const projectsPage = page.getByTestId('projects-page')
   for (const width of [1440, 900, 769, 768, 480]) {
     await page.setViewportSize({ width, height: 900 })
@@ -195,11 +213,44 @@ test('Projects Open restores only this person and project selection without losi
     }))
   }, { selected: document('chosen-document', 'Old selected contents'), background: document('background', 'Background contents') })
 
-  await openProject(page, projects[0]!.name)
+  await page.goto('/?dinksterProject=bookshop')
+  await recordStarted
+  await expect(page.locator('.dinkster-window-toolbar-host')).toBeVisible()
+  await expect(page.locator('nav.left-sidebar')).toBeVisible()
+  await expect(page.locator('.canvas-pane')).toBeVisible()
+  await expect(page.getByTestId('graph-canvas')).toHaveCount(0)
+  await expect(page.getByTestId('dinkster-menu-button')).toBeDisabled()
+  await expect(page.getByTestId('topbar-search')).toBeDisabled()
+  const pendingRuns = page.getByTestId('runs-panel')
+  await expect(pendingRuns).toContainText('Loading...')
+  await expect(pendingRuns.getByTestId('runs-scope')).toHaveAttribute('data-selected-id', 'workflow')
+  await expect(pendingRuns.getByRole('radio', { name: 'This workflow', exact: true })).toBeDisabled()
+  await expect(pendingRuns.getByRole('radio', { name: 'All workflows', exact: true })).toBeDisabled()
+  await expect(pendingRuns.getByTestId('collection-panel')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('pending-recovery-runs.png') })
+  await home(page)
+  recordGate = undefined
+  releaseRecord()
+  await expect(page.getByTestId('app-shell-editor').locator('.shell')).toHaveCount(0)
+  await expect(page.getByTestId('projects-page')).toBeVisible()
+  await page.getByRole('option').filter({ hasText: projects[0]!.name }).click()
+  await page.getByTestId('projects-open').click()
+  await expect(page.locator('.dinkster-project-name')).toHaveText(projects[0]!.name)
   await expect(page.locator('.tab')).toHaveCount(1)
   await expect(page.locator('.tab.active')).toContainText('Selected saved workflow')
+  await expect(page.locator('.canvas-stage-toolbar')).toBeVisible()
+  await expect(page.getByTestId('queue-button')).toBeVisible()
+  await expect(page.getByTestId('queue-button')).toBeDisabled()
+  await expect(page.getByTestId('graph-canvas')).toHaveCount(0)
+  tablesGate = undefined
+  releaseTables()
+  await expect(page.getByTestId('graph-canvas')).toBeVisible()
+  await expect(page.getByTestId('runs-scope')).toHaveAttribute('data-selected-id', 'workflow')
+  await expect(page.getByTestId('runs-panel').getByRole('radio', { name: 'This workflow', exact: true })).toBeEnabled()
+  await page.screenshot({ path: testInfo.outputPath('recovered-workflow-runs.png') })
   await expect.poll(() => page.evaluate(() => (window.__dinksterTest!.app.activeTab()!.store.doc as unknown as WorkflowDocument).meta?.description)).toBe('Saved contents')
   expect(await page.evaluate(() => 'status' in window.__dinksterTest!.app.activeTab()!.store)).toBe(true)
+  await expect(page.getByTestId('app-shell-page')).toHaveCount(0)
   for (const [index, event] of ['focus', 'visibilitychange', 'popstate', 'pageshow'].entries()) {
     installationRoot = index % 2 === 0 ? '/installs/second' : '/installs/test'
     await page.evaluate(event => {
@@ -266,6 +317,13 @@ test('Projects Open restores only this person and project selection without losi
     await home(page)
   }
 
+  return
+  }
+
+  recordGate = undefined
+  releaseRecord()
+  tablesGate = undefined
+  releaseTables()
   person = 'bob'
   await page.evaluate(({ selected, background, clean }) => {
     localStorage.setItem('dinkster.person.bob.p.mountains.openTabs', JSON.stringify({
@@ -303,6 +361,13 @@ test('Projects Open restores only this person and project selection without losi
   const refusal = page.getByRole('alert').filter({ hasText: 'Run refused' })
   await expect(refusal).toContainText('Dinkster is restarting. Run again when it is back.')
   expect(submissions).toBe(0)
+  await refusal.getByRole('button', { name: 'Dismiss notification' }).evaluate(button => {
+    button.addEventListener('click', () => setTimeout(() => {
+      window.__dinksterTest!.app.reportProblems('dismiss-refresh', [{
+        severity: 'info', origin: 'runtime', code: 'notification.refresh', message: 'Background status refreshed.',
+      }])
+    }, 0), { once: true })
+  })
   await refusal.getByRole('button', { name: 'Dismiss notification' }).click()
   await expect(refusal).toHaveCount(0)
   await page.clock.setFixedTime(new Date('2026-12-01T12:01:01Z'))

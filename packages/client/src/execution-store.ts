@@ -121,6 +121,8 @@ export interface ExecutionState {
   readonly status: ExecutionStatus
   /** runtime node id -> latest progress. */
   readonly nodes: Readonly<Record<string, NodeProgress>>
+  /** Round completion times observed on the live stream, keyed by iteration path. */
+  readonly roundFinishedAt?: Readonly<Record<string, number>>
   /** Reports retain their original position and final facts after node exit. */
   readonly progressReports?: Readonly<Record<string, ExecutionProgressReport>>
   /** runtime node id -> one root-absence explanation. */
@@ -461,7 +463,7 @@ export class ExecutionStore {
     ref: ExecutionRef,
     artifact: CompileArtifact,
     now: number = Date.now(),
-    identity?: { readonly jobRef?: string; readonly sourceDocument?: string; readonly workflowName?: string },
+    identity?: { readonly jobRef?: string; readonly sourceDocument?: string; readonly workflowName?: string; readonly submittedBy?: ExecutionSubmitter },
   ): void {
     const key = executionKey(ref)
     // A fresh local submission is a new, confirmed run - never late chatter.
@@ -644,6 +646,10 @@ export class ExecutionStore {
         if (region === undefined) return
         this.put({
           ...state,
+          ...(event.state !== 'completed' ? {} : { roundFinishedAt: {
+            ...state.roundFinishedAt,
+            [`${event.runtimeNodeId}[${event.iteration}]`]: event.timestamp,
+          } }),
           regions: {
             ...state.regions,
             [event.runtimeNodeId]: {

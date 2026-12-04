@@ -15,6 +15,7 @@ export function ProductSlider(props: {
   const [value, setValue] = createSignal(props.value)
   const [pointerFocus, setPointerFocus] = createSignal(false)
   let track: HTMLDivElement | undefined
+  let rail: HTMLSpanElement | undefined
   let dragging = false
   let dragStartValue = props.value
 
@@ -37,8 +38,9 @@ export function ProductSlider(props: {
     return next
   }
   const updatePointer = (event: PointerEvent): void => {
-    if (!track) return
-    const rect = track.getBoundingClientRect()
+    if (!rail) return
+    // The rail, not the whole control: a host may inset the rail so the thumb stays whole at its ends.
+    const rect = rail.getBoundingClientRect()
     if (rect.width <= 0) return
     update(props.min + Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)) * (props.max - props.min))
   }
@@ -108,7 +110,7 @@ export function ProductSlider(props: {
         if (props.onCommit !== undefined) setValue(props.value)
       }}
     >
-      <span class="product-slider-rail" aria-hidden="true">
+      <span ref={rail} class="product-slider-rail" aria-hidden="true">
         <span class="product-slider-fill" style={{ width: `${percent()}%` }} />
         <span class="product-slider-thumb" style={{ left: `${percent()}%` }} />
       </span>

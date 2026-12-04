@@ -17,6 +17,7 @@ import components from '@dinkster/branding/components' with { type: 'json' }
 import {
   Bell,
   CircleAlert,
+  Check,
   Download,
   Ellipsis,
   Grid2X2,
@@ -30,7 +31,6 @@ import {
   Play,
   Settings,
   SlidersHorizontal,
-  Star,
   Trash2,
   TriangleAlert,
   User,
@@ -77,6 +77,7 @@ import {
   ProductMenu,
   ProductNotice,
   ProductRefusal,
+  ProductPointerChoice,
   ProductPanelMessage,
   ProductProgress,
   ProductProjectFacts,
@@ -88,15 +89,16 @@ import {
   ProductRadio,
   ProductSection,
   ProductSegmented,
+  ProductScrollbar,
   ProductSelect,
   ProductShell,
   ProductSpinner,
   ProductStringsProvider,
   ProductSwitch,
   ProductTable,
+  ProductTableNote,
   ProductTextArea,
   ProductTextListEditor,
-  ProductTextButton,
   ProductTextInput,
   ProductSearchInput,
   ProductToast,
@@ -113,6 +115,7 @@ import {
   selectCanvasPage,
 } from './canvas.js'
 import { ContextMenuGallery } from './context-menus.js'
+import { MessageNamesGallery } from './message-names.js'
 import { PageLoadingGallery, ProjectLoadingGallery } from './page-loading.js'
 import { CanvasChromeGallery } from './canvas-chrome.js'
 import { RunControlsGallery } from './run-controls.js'
@@ -144,7 +147,18 @@ import { FieldAlignmentGallery, SelectGallery } from './select.js'
 import { TooltipsGallery } from './tooltips.js'
 import { ToastGallery } from './toasts.js'
 import { ResizeGallery } from './resize.js'
+import { ScrollbarsGallery } from './scrollbars.js'
 import { attachDomTooltips, ProductTooltip, TooltipController, type DomTooltipTarget } from '../src/index.js'
+import Boxes from 'lucide-solid/icons/boxes'
+import Copy from 'lucide-solid/icons/copy'
+import Crosshair from 'lucide-solid/icons/crosshair'
+import Folder from 'lucide-solid/icons/folder'
+import Globe from 'lucide-solid/icons/globe'
+import MemoryStick from 'lucide-solid/icons/memory-stick'
+import RefreshCw from 'lucide-solid/icons/refresh-cw'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import ImageIcon from 'lucide-solid/icons/image'
+import Workflow from 'lucide-solid/icons/workflow'
 
 const navigation = [
   { label: 'Buttons and fields', href: '#controls', icon: MousePointer },
@@ -214,12 +228,16 @@ function SegmentedStates() {
 
 function Gallery() {
   const [route, setRoute] = createSignal(window.location.hash || '#controls')
+  const [replacement, setReplacement] = createSignal('1.9')
+  const [growing, setGrowing] = createSignal(false)
+  const [grown, setGrown] = createSignal(false)
   const [brushColor, setBrushColor] = createSignal(canvasPaintTokens.editor.painter.initialColor)
   const [toast, setToast] = createSignal<{ readonly message: string }>()
   const [error, setError] = createSignal(true)
   const [refusal, setRefusal] = createSignal<{ x: number; y: number }>()
+  const [pointerChoice, setPointerChoice] = createSignal<{ x: number; y: number }>()
   const [dialog, setDialog] = createSignal(false)
-  const [confirmationCase, setConfirmationCase] = createSignal<'one' | 'several' | 'safe' | 'working' | 'failed'>('one')
+  const [confirmationCase, setConfirmationCase] = createSignal<'one' | 'several' | 'safe' | 'folder' | 'tracking' | 'working' | 'failed'>('one')
   const [wideDialog, setWideDialog] = createSignal(false)
   const [pending, setPending] = createSignal(false)
   const [fail, setFail] = createSignal(false)
@@ -306,8 +324,12 @@ function Gallery() {
             ? 'Tooltips'
             : route() === '#resize'
             ? 'Resize surfaces'
+            : route() === '#scrollbars'
+            ? 'Scrollbars'
             : route() === '#search-field'
             ? 'Search field'
+            : route() === '#message-names'
+            ? 'Names in messages'
             : route() === '#refusals'
             ? 'Pointer refusals'
             : route() === '#toasts'
@@ -376,6 +398,11 @@ function Gallery() {
                     { label: 'Video', onSelect: () => setActivity('Video selected') },
                   ]}
                 />
+                <ProductMenu label="Folder actions" items={[
+                  { label: 'Open in Assets', onSelect: () => setActivity('Assets opened') },
+                  { label: 'Delete folder and files', intent: 'remove', icon: Trash2,
+                    disabledReason: 'Used by "Harbour at dawn". Stop using it there first.', onSelect: () => {} },
+                ]} />
               </Section>
             </Match>
             <Match when={route() === '#menu-alignment'}>
@@ -389,7 +416,7 @@ function Gallery() {
                     { label: 'View package', onSelect: () => complete('Package viewed') },
                     { label: 'Unavailable action', disabled: true, onSelect: () => {} },
                   ]} />
-                  <ProductMenu label="Copy path" textAction fitTo={() => pathMenuContainer} items={[
+                  <ProductMenu label="Copy path" density="panel" icon={Copy} fitTo={() => pathMenuContainer} items={[
                     { label: 'imports', description: 'videos/project-with-a-long-name/scene.mp4', descriptionMono: true, onSelect: () => complete('Video location chosen') },
                     { label: 'output', description: 'archive/scene.mp4', descriptionMono: true, onSelect: () => complete('Archive location chosen') },
                   ]} />
@@ -416,24 +443,60 @@ function Gallery() {
                 ]} />
                 </div>
               </Section>
-              <Section title="Quiet pack rows" components="ProductPanel, ProductTable, ProductTextButton">
+              <Section title="Quiet pack rows" components="ProductPanel, ProductTable, ProductButton">
                 <ProductPanel fill="quiet">
                   <ProductTable variant="quiet" label="Installed packs" columns={[
                     { label: 'Pack', cell: (row: { name: string; graphics: string; count: string }) => row.name },
                     { label: 'Graphics card', cell: (row) => row.graphics },
-                    { label: 'Internet', cell: (row) => <ProductTextButton label={row.count} onClick={() => complete('Addresses opened')} /> },
+                    { label: 'Internet', cell: (row) => <ProductButton density="panel" icon={Globe} onClick={() => complete('Addresses opened')}>{row.count}</ProductButton> },
                   ]} rows={[
                     { name: 'requesting-pack', graphics: 'Uses it', count: '3 addresses' },
                     { name: 'local-tools', graphics: 'Not used', count: '0 addresses' },
                   ]} />
                 </ProductPanel>
               </Section>
+              <Section title="Changes with a note" components="ProductTable, ProductTableNote, ProductSelect">
+                <ProductTable variant="quiet" label="What changes" columns={[
+                  { label: 'Software', cell: (row: { name: string; now: string; after: string; gone?: string; choices?: readonly string[] }) => <>
+                    {row.name}<Show when={row.gone}>{(gone) => <ProductTableNote tone="warning">{gone()} is no longer available</ProductTableNote>}</Show>
+                  </> },
+                  { label: 'Now', cell: (row) => row.now },
+                  { label: 'After restore', cell: (row) => <Show when={row.choices} fallback={row.after}>{(choices) =>
+                    <ProductSelect aria-label={`${row.name} after restore`} value={replacement()} onChange={setReplacement}
+                      options={choices().map((value) => ({ value, label: value }))} />}</Show> },
+                ]} rows={[
+                  { name: 'Dinkster', now: '2.0', after: '1.9', gone: '1.8', choices: ['1.9', '1.10'] },
+                  { name: 'Flux pack', now: '0.4.2', after: '0.3.1' },
+                ]} />
+              </Section>
+              <Section title="Dialog that grows downward" components="ProductDialog, ProductPanelMessage, ProductLoading, ProductTable">
+                <ProductButton onClick={() => { setGrowing(true); setGrown(false); setTimeout(() => setGrown(true), 1500) }}>Open growing dialog</ProductButton>
+                <Show when={growing()}>
+                  <ProductDialog title="Restore to Oct 31, 2026, 5:00 PM" growth="down" onDismiss={() => setGrowing(false)}
+                    action={<ProductButton fill="solid" disabled={!grown()} onClick={() => setGrowing(false)}>Restore</ProductButton>}>
+                    <p class="dinkster-description">The title and this line stay where they are drawn; the answer extends the dialog downward.</p>
+                    <ProductPanelMessage tone="error" message="A short message spans the dialog" />
+                    <Show when={grown()} fallback={<ProductLoading label="Checking what can be restored" />}>
+                      <ProductTable variant="quiet" label="What changes" columns={[
+                        { label: 'Software', cell: (row: { name: string; now: string; after: string }) => row.name },
+                        { label: 'Now', cell: (row) => row.now },
+                        { label: 'After restore', cell: (row) => row.after },
+                      ]} rows={[
+                        { name: 'Dinkster', now: '0.3.7', after: '0.3.1' },
+                        { name: 'Editor', now: '0.9.2', after: '0.8.4' },
+                        { name: 'PyTorch', now: '2.9.1', after: '2.8.0' },
+                        { name: 'Flux pack', now: '0.5.0', after: '0.4.2' },
+                      ]} />
+                    </Show>
+                  </ProductDialog>
+                </Show>
+              </Section>
               <Section title="Plain address rows" components="ProductList, ProductListRow, ProductField, ProductTextInput, ProductButton">
                 <ProductList variant="plain" label="Allowed internet addresses">
                   <ProductListRow title={<span class="dinkster-mono">https://models.example.com</span>} description="Asked by the pack"
-                    action={<ProductTextButton intent="remove" label="Remove" onClick={() => complete('Address removed')} />} />
+                    action={<ProductButton density="panel" icon={Trash2} intent="remove" onClick={() => complete('Address removed')}>Remove</ProductButton>} />
                   <ProductListRow title={<span class="dinkster-mono">https://mirror.example.com</span>} description="Added by you"
-                    action={<ProductTextButton intent="remove" label="Remove" onClick={() => complete('Address removed')} />} />
+                    action={<ProductButton density="panel" icon={Trash2} intent="remove" onClick={() => complete('Address removed')}>Remove</ProductButton>} />
                 </ProductList>
                 <ProductField label="Allow another address">{(attributes) => <div class="dinkster-actions" data-layout="input">
                   <ProductTextInput {...attributes} placeholder="https://" />
@@ -468,7 +531,7 @@ function Gallery() {
                       options={['input', 'reference'].map((value) => ({ value, label: value }))} />}
                   </ProductField>
                   <ProductField label="Folder" layout="responsive"
-                    description={<ProductTextButton label="Choose another folder" onClick={() => setFormFolder('input/chosen')} />}
+                    description={<ProductButton density="panel" icon={Folder} onClick={() => setFormFolder('input/chosen')}>Choose another folder</ProductButton>}
                     controls={<div class="dinkster-actions"><ProductSwitch label="Run from this folder" checked={formRemember()} onChange={setFormRemember} /><span>Run from this folder</span></div>}
                     {...(formFolder().startsWith('/') || formFolder().split('/').includes('..')
                       ? { error: 'Enter a folder inside this Mount.' } : {})}>
@@ -522,7 +585,7 @@ function Gallery() {
                 </ProductPanel>
                 <ProductNotice tone="error">Setup failed. Check the connection, then try again.</ProductNotice>
                 <ProductNotice tone="status">Checking the installation...</ProductNotice>
-                <ProductNotice tone="status" action={<ProductTextButton label="Check again" pending={activity() === 'Checking the installation...'} onClick={() => setActivity('Checking the installation...')} />}>Checking the installation...</ProductNotice>
+                <ProductNotice tone="status" action={<ProductButton density="panel" icon={RotateCcw} pending={activity() === 'Checking the installation...'} onClick={() => setActivity('Checking the installation...')}>Check again</ProductButton>}>Checking the installation...</ProductNotice>
                 <ProductPanel fill="quiet">
                   <ProductNotice tone="warning" detail="Stop it, then check again.">Another Dinkster installation is running.</ProductNotice>
                 </ProductPanel>
@@ -577,7 +640,7 @@ function Gallery() {
                     <span>Flux model</span><span>3.0 GB</span>
                     <span class="dinkster-resource-model-action">
                       <span aria-hidden="true">Unload</span>
-                      <Show when={inUse} fallback={<ProductButton intent="remove" fill="quiet" data-resource-release>Unload</ProductButton>}>
+                      <Show when={inUse} fallback={<ProductButton density="panel" icon={MemoryStick}>Unload</ProductButton>}>
                         <span>In use</span>
                       </Show>
                     </span>
@@ -744,6 +807,9 @@ function Gallery() {
             </Match>
             <Match when={route() === '#resize'}>
               <ResizeGallery />
+            </Match>
+            <Match when={route() === '#scrollbars'}>
+              <ScrollbarsGallery />
             </Match>
             <Match when={route() === '#search-field'}>
               <Section title="Search field" components="ProductSearchInput, ProductField, ProductIconButton">
@@ -1227,7 +1293,7 @@ function Gallery() {
                     action={<ProductMenu label="Server actions" icon={Ellipsis} iconOnly fill="quiet" items={[{ label: 'Change access token', onSelect: () => complete('Change access token chosen') }]} />}
                   >
                     <ProductFacts label="This computer" items={[{ label: 'Address', value: 'This computer' }, { label: 'Engine', value: 'Running' }]} />
-                    <ProductTextButton label="Restart engine" onClick={() => complete('Restart engine chosen')} />
+                    <ProductButton density="panel" icon={RefreshCw} onClick={() => complete('Restart engine chosen')}>Restart engine</ProductButton>
                   </ProductListRow>
                   <ProductListRow title="Studio" trailing="Not connected" />
                 </ProductList>
@@ -1244,31 +1310,29 @@ function Gallery() {
                     <p class="dinkster-metadata">Download continues when details are closed.</p>
                   </ProductListRow>
                   <ProductListRow title="Pending checkpoint" description="Checkpoint, not downloaded"
-                    action={<ProductTextButton icon={Download} label="7.1 GB" aria-label="Download Pending checkpoint, 7.1 GB" intent="add" onClick={() => complete('Checkpoint download chosen')} />} />
+                    action={<ProductButton density="panel" icon={Download} aria-label="Download Pending checkpoint, 7.1 GB" intent="add" onClick={() => complete('Checkpoint download chosen')}>7.1 GB</ProductButton>} />
                 </ProductList>
               </Section>
-              <Section title="Selectable rows" components="ProductList, ProductListRow, ProductTextButton">
-                <ProductTextButton label="Focus version" onClick={() => versionButton?.focus()} />
+              <Section title="Selectable rows" components="ProductList, ProductListRow, ProductButton">
+                <ProductButton density="panel" icon={Crosshair} onClick={() => versionButton?.focus()}>Focus version</ProductButton>
                 <ProductList label="Model versions" variant="plain">
                   <ProductListRow title="Studio checkpoint fp16" ref={(element) => { versionButton = element }} tabIndex={-1}
                     pressed={versionSelected()} onActivate={() => setVersionSelected(!versionSelected())} />
                 </ProductList>
               </Section>
-              <Section title="Storage folders" components="ProductList, ProductListRow, ProductMenu, ProductFacts">
+              <Section title="Storage places" components="ProductList, ProductListRow, ProductMenu, ProductCountStrip, ProductFacts">
                 <div class="storage-folders">
-                  <div class="storage-group-heading"><h3>Model folders</h3><ProductTextButton icon={Plus} onClick={() => complete('Add models folder chosen')} label="Add" /></div>
-                  <ProductList label="Storage model folders" variant="grouped">
-                    <ProductListRow title={<strong>Studio models folder with a long descriptive name</strong>} trailing="60 models" expanded={storageOpen()} onToggle={setStorageOpen}
-                      description={<span class="storage-folder-description"><code class="storage-folder-path">/home/name/Dinkster/Models</code><span class="storage-folder-role storage-folder-mark"><ProductIcon icon={Download} />Downloads land here</span></span>}
+                  <div class="storage-places-heading"><span class="dinkster-metadata">6 TB in 2 places</span><ProductMenu intent="add" icon={Plus} label="Add" align="end" items={[{ label: 'Add a model folder', onSelect: () => complete('Add a model folder chosen') }, { label: 'Add a mount', onSelect: () => complete('Add a mount chosen') }]} /></div>
+                  <ProductCountStrip label="Places" legend={false} segments={[{ label: 'Studio models', count: 60, weight: 6000, value: '6 TB', color: canvasTypePaintForTheme('dark').typeColors.CONTROL_NET! }, { label: 'Renders', count: 24, weight: 400, value: '400 GB', color: canvasTypePaintForTheme('dark').typeColors.IMAGE! }]} />
+                  <ProductList label="Places" variant="plain">
+                    <ProductListRow title={<span class="storage-place-title"><svg class="storage-place-color" aria-hidden="true" width="8" height="8"><rect width="100%" height="100%" rx="2" fill={canvasTypePaintForTheme('dark').typeColors.CONTROL_NET!} /></svg><strong>Studio models folder with a long descriptive name</strong></span>} trailing="6 TB" expanded={storageOpen()} onToggle={setStorageOpen}
+                      description={<span class="storage-folder-description"><span class="storage-place-facts"><code class="storage-folder-path">/home/name/Dinkster/Models</code><span class="storage-place-files">60 files</span></span><span class="storage-folder-role"><ProductIcon icon={Download} />Model downloads land here</span></span>}
                       action={<ProductMenu label="Folder actions" fill="quiet" icon={Ellipsis} iconOnly items={[{ label: 'Edit', onSelect: () => complete('Edit folder chosen') }]} />}>
                       <ProductFacts label="Model kinds" items={[{ label: 'Checkpoints', value: 12 }, { label: 'LoRAs', value: 48 }]} />
-                      <ProductTextButton label="Show these models" onClick={() => complete('Models chosen')} />
+                      <ProductButton density="panel" icon={Boxes} onClick={() => complete('Models chosen')}>Show these models</ProductButton>
                     </ProductListRow>
-                  </ProductList>
-                  <div class="storage-group-heading"><h3>Mounts</h3><ProductTextButton icon={Plus} onClick={() => complete('Add mount chosen')} label="Add" /></div>
-                  <ProductList label="Storage mounts" variant="grouped">
-                    <ProductListRow title={<strong>Renders</strong>} trailing="24 files" onActivate={() => complete('Assets chosen')}
-                      description={<span class="storage-folder-description"><code class="storage-folder-path">/home/name/Portraits/renders</code><span class="storage-folder-role storage-folder-mark"><ProductIcon icon={Star} />New saves go here</span></span>} />
+                    <ProductListRow title={<span class="storage-place-title"><svg class="storage-place-color" aria-hidden="true" width="8" height="8"><rect width="100%" height="100%" rx="2" fill={canvasTypePaintForTheme('dark').typeColors.IMAGE!} /></svg><strong>Renders</strong></span>} trailing="400 GB" onActivate={() => complete('Assets chosen')}
+                      description={<span class="storage-folder-description"><span class="storage-place-facts"><code class="storage-folder-path">/home/name/Portraits/renders</code><span class="storage-place-files">24 files</span></span><span class="storage-folder-role"><ProductIcon icon={Check} />New saves go here</span></span>} />
                   </ProductList>
                 </div>
               </Section>
@@ -1397,11 +1461,19 @@ function Gallery() {
                   rows={[]}
                 />
               </Section>
-              <Section title="Panel messages" components="ProductPanelMessage, ProductTextButton">
-                <ProductPanelMessage tone="info" message="Restart the engine to use these folder changes" action={<ProductTextButton label="Restart engine" onClick={() => complete('Engine restart chosen')} />} />
-                <ProductPanelMessage tone="warning" message="Engine not connected" action={<ProductTextButton label="Try again" onClick={() => complete('Connection retry chosen')} />} />
-                <ProductPanelMessage tone="error" message="Could not load runs" action={<ProductTextButton label="Try again" onClick={() => complete('Read retry chosen')} />} />
+              <Section title="Panel messages" components="ProductPanelMessage, ProductButton">
+                <ProductPanelMessage tone="info" message="Restart the engine to use these folder changes" action={<ProductButton density="panel" icon={RefreshCw} onClick={() => complete('Engine restart chosen')}>Restart engine</ProductButton>} />
+                <ProductPanelMessage tone="warning" message="Engine not connected" action={<ProductButton density="panel" icon={RotateCcw} onClick={() => complete('Connection retry chosen')}>Try again</ProductButton>} />
+                <ProductPanelMessage tone="error" message="Could not load runs" action={<ProductButton density="panel" icon={RotateCcw} onClick={() => complete('Read retry chosen')}>Try again</ProductButton>} />
                 <ProductPanelMessage message="No packs installed" />
+              </Section>
+            </Match>
+            <Match when={route() === '#message-names'}>
+              <Section
+                title="Names in messages"
+                components="ProductMessageText, ProductNodeName, ProductNameChip"
+              >
+                <MessageNamesGallery />
               </Section>
             </Match>
             <Match when={route() === '#refusals'}>
@@ -1414,6 +1486,17 @@ function Gallery() {
                 })} onDismiss={() => setRefusal(undefined)}>
                   Desktop is still working. Try again when it is done.
                 </ProductRefusal>}</Show>
+              </Section>
+              <Section title="Pointer choices" components="ProductPointerChoice">
+                <ProductButton onClick={(event) => setPointerChoice({ x: event.clientX, y: event.clientY })}>Show pointer choice</ProductButton>
+                <Show when={pointerChoice()} keyed>{(point) => <ProductPointerChoice ref={(element) => queueMicrotask(() => {
+                  const box = element.getBoundingClientRect()
+                  element.style.left = `${Math.max(12, Math.min(point.x, window.innerWidth - box.width - 12))}px`
+                  element.style.top = `${Math.max(12, Math.min(point.y, window.innerHeight - box.height - 12))}px`
+                })} message="sunset.png holds a workflow" onDismiss={() => setPointerChoice(undefined)} actions={[
+                  { label: 'Open its workflow', icon: Workflow, onSelect: () => setPointerChoice(undefined) },
+                  { label: 'Use as image', icon: ImageIcon, onSelect: () => setPointerChoice(undefined) },
+                ]} />}</Show>
               </Section>
             </Match>
             <Match when={route() === '#toasts'}>
@@ -1645,6 +1728,7 @@ function Gallery() {
               <For each={[
                 { id: 'several' as const, title: 'Several things' },
                 { id: 'safe' as const, title: 'Nothing is lost' },
+                { id: 'folder' as const, title: 'Folder path' },
                 { id: 'working' as const, title: 'Working' },
                 { id: 'failed' as const, title: 'Failed' },
               ]}>{(example) => <Section title={example.title} components="ProductConfirmationDialog">
@@ -1654,6 +1738,10 @@ function Gallery() {
                   setDialog(true)
                   if (example.id === 'working') window.setTimeout(() => setPending(false), 600)
                 }}>Review {example.title.toLowerCase()}</ProductButton>
+                <Show when={example.id === 'folder'}><ProductButton onClick={() => {
+                  setConfirmationCase('tracking')
+                  setDialog(true)
+                }}>Review list removal</ProductButton></Show>
               </Section>}</For>
               <Section
                 title="Replaced built-in text"
@@ -1684,12 +1772,16 @@ function Gallery() {
       />
       <Show when={dialog()}>
         <ProductConfirmationDialog
-          title={confirmationCase() === 'several' ? 'Close 3 other tabs?' : confirmationCase() === 'safe' ? 'Show "strength" on Portrait fix?' : 'Remove "Studio B"?'}
+          title={confirmationCase() === 'several' ? 'Close 3 other tabs?' : confirmationCase() === 'safe' ? 'Show "strength" on Portrait fix?' : confirmationCase() === 'folder' ? 'Delete folder "archive"?' : confirmationCase() === 'tracking' ? 'Remove "archive" from list?' : 'Remove "Studio B"?'}
           pending={pending()}
           pendingMessage={confirmationCase() === 'working' ? 'Working...' : undefined}
-            consequence={confirmationCase() === 'several' ? 'Two of them have unsaved changes, which will be lost.' : confirmationCase() === 'safe' ? 'The row is added to each subgraph on the way up. A subgraph used in several places gets it in every place.' : 'Studio B and its saved access tokens are removed from this project. No files are deleted.'}
-            actionLabel={confirmationCase() === 'several' ? 'Close and discard' : confirmationCase() === 'safe' ? 'Show on Portrait fix' : 'Remove backend'}
-            intent={confirmationCase() === 'safe' ? 'add' : 'remove'}
+            consequence={confirmationCase() === 'folder' || confirmationCase() === 'tracking' ? <span class="dinkster-stack">
+              <span class="dinkster-list-row-detail dinkster-mono" dir="ltr">/home/artist/production/landscapes/retained-materials/archive</span>
+              <span>{confirmationCase() === 'tracking' ? 'Dinkster stops tracking this folder. Nothing on disk changes.' : 'The folder and its 14 files (96 MB) are removed from disk.'}</span>
+            </span> : confirmationCase() === 'several' ? 'Two of them have unsaved changes, which will be lost.' : confirmationCase() === 'safe' ? 'The row is added to each subgraph on the way up. A subgraph used in several places gets it in every place.' : 'Studio B and its saved access tokens are removed from this project. No files are deleted.'}
+            actionLabel={confirmationCase() === 'tracking' ? 'Remove from list' : confirmationCase() === 'folder' ? 'Delete folder and files' : confirmationCase() === 'several' ? 'Close and discard' : confirmationCase() === 'safe' ? 'Show on Portrait fix' : 'Remove backend'}
+            actionFill={confirmationCase() === 'tracking' ? 'outline' : 'solid'}
+            intent={confirmationCase() === 'tracking' ? 'neutral' : confirmationCase() === 'safe' ? 'add' : 'remove'}
             items={confirmationCase() === 'several' ? [
               { name: 'Valley matte paintings', outcome: 'Unsaved changes' },
               { name: 'Film grain experiments', outcome: 'Unsaved changes' },
@@ -2134,24 +2226,31 @@ function GalleryRoot() {
     <Show
       when={route().startsWith('#site-') && route() !== '#site-field-alignment'}
       fallback={
+        // These pages render without ProductShell, so each draws the document's bar itself.
         <Switch fallback={<Gallery />}>
           <Match when={route() === '#window-toolbar'}>
             <WindowToolbarGallery />
+            <ProductScrollbar page />
           </Match>
           <Match when={route() === '#editor-bar'}>
             <EditorBarGallery />
+            <ProductScrollbar page />
           </Match>
           <Match when={route() === '#projects'}>
             <ProjectsGallery />
+            <ProductScrollbar page />
           </Match>
           <Match when={route() === '#templates'}>
             <TemplatesGallery />
+            <ProductScrollbar page />
           </Match>
           <Match when={route() === '#model-downloads'}>
             <ModelDownloadsGallery />
+            <ProductScrollbar page />
           </Match>
           <Match when={route() === '#page-tabs'}>
             <PageTabsGallery />
+            <ProductScrollbar page />
           </Match>
         </Switch>
       }

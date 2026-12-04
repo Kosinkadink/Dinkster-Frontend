@@ -1,0 +1,224 @@
+/**
+ * The columns of the chooser dialog: the places at the left, and at the right
+ * what is picked. The middle column is the shared control bar with the shared
+ * cards and rows, drawn by the picker itself.
+ */
+
+import { createSignal, For, Show, type JSX } from 'solid-js'
+import type { LucideIcon } from 'lucide-solid'
+import { formatByteSize, type CollectionEntry } from '@dinkster/core'
+import { ProductDisclosure, ProductScrollbar } from '@dinkster/ui'
+import Folder from 'lucide-solid/icons/folder'
+import GripVertical from 'lucide-solid/icons/grip-vertical'
+import X from 'lucide-solid/icons/x'
+import { FileName } from '../FileName.js'
+import { FolderPath } from '../FolderPath.js'
+import { Icon } from '../Icon.js'
+import { ProductButton } from '../ProductControls.js'
+import { useAppMessage, useModelKindLabel } from '../locale.js'
+import { assetEntryKindOf, assetItemOf } from '../asset-browser/collection-adapter.js'
+import { AssetFolderRows, type AssetFolderRow } from '../asset-browser/control-bar.js'
+import { assetFamilyOf, AssetPicture, createAssetPreview, type AssetPreview } from '../asset-browser/asset-tiles.js'
+import { assetAgeLabel } from '../asset-browser/presentation.js'
+
+export interface ChooserPlace {
+  readonly id: string
+  readonly label: string
+  readonly icon: LucideIcon
+}
+
+/**
+ * "All", then every place. The open place is filled, with the folders that
+ * lead to the open folder under it and the open folder's own folders under
+ * those, each a step further in. Pressing the open place again goes back to
+ * its top.
+ */
+export function ChooserPlaces(props: {
+  readonly label: string
+  readonly places: readonly ChooserPlace[]
+  readonly selectedId: string
+  /** The open folder inside the open place, '/' between its names; '' at the top. */
+  readonly folder: string
+  /** The folders of the open folder. */
+  readonly folders: readonly AssetFolderRow[]
+  readonly onSelect: (id: string) => void
+  readonly onFolder: (path: string) => void
+  readonly onOpenFolder: (id: string) => void
+}) {
+  const message = useAppMessage()
+  const path = () => props.folder.split('/').filter(Boolean)
+  /** The folder at `index` along the open path, with the rest a step further in; past the end, the open folder's own folders. */
+  const Trail = (level: { readonly index: number }): JSX.Element => <Show when={level.index < path().length} fallback={
+    <div class="asset-chooser-subfolders">
+      <AssetFolderRows rows={props.folders} icon={Folder} label={message('assets.folders.label')}
+        more={(count) => message('assets.folders.more', { count })} scope={JSON.stringify([props.selectedId, props.folder])}
+        onOpen={props.onOpenFolder} />
+    </div>
+  }>
+    <ProductButton class="asset-chooser-place" variant="ghost" size="compact" data-testid="asset-chooser-folder"
+      data-open={level.index === path().length - 1 ? '' : undefined}
+      onClick={() => props.onFolder(path().slice(0, level.index + 1).join('/'))}>
+      <Icon icon={Folder} />
+      <span class="asset-chooser-place-name">{path()[level.index]}</span>
+    </ProductButton>
+    <div class="asset-chooser-nest"><Trail index={level.index + 1} /></div>
+  </Show>
+  return <><nav class="asset-chooser-places" aria-label={props.label} data-testid="asset-chooser-places">
+    <For each={props.places}>{(place) => {
+      const open = () => place.id === props.selectedId
+      return <>
+        <ProductButton class="asset-chooser-place" variant="ghost" size="compact" data-testid="asset-chooser-place"
+          data-open={open() && path().length === 0 ? '' : undefined} aria-current={open() ? 'location' : undefined}
+          onClick={() => props.onSelect(place.id)}>
+          <Icon icon={place.icon} />
+          <span class="asset-chooser-place-name">{place.label}</span>
+        </ProductButton>
+        <Show when={open()}><div class="asset-chooser-nest"><Trail index={0} /></div></Show>
+      </>
+    }}</For>
+  </nav><ProductScrollbar /></>
+}
+
+const join = (facts: readonly (string | undefined)[]): string => facts.filter((fact) => fact !== undefined && fact !== '').join(', ')
+
+/** The two lines of facts under a picked file's name: what kind of thing it is, then its size and age. */
+export function pickedFacts(entry: CollectionEntry, preview: AssetPreview | undefined, measured: { readonly width: number; readonly height: number } | undefined,
+  typeLabel: (kind: string) => string, lineLabel: (count: number) => string): readonly string[] {
+  const family = assetFamilyOf(entry)
+  const item = assetItemOf(entry)
+  const width = measured?.width ?? preview?.width
+  const height = measured?.height ?? preview?.height
+  const pixels = width !== undefined && height !== undefined ? `${width} x ${height}` : undefined
+  const kind = assetEntryKindOf(entry)
+  const first = family === 'image' ? join([pixels])
+    : family === 'video' ? join([pixels])
+      : family === 'audio' ? ''
+        : family === 'text' ? join([preview?.lineCount !== undefined ? lineLabel(preview.lineCount) : undefined])
+          : family === 'model' && kind?.startsWith('model/') && kind !== 'model/other' ? typeLabel(kind) : ''
+  const second = join([item?.size !== undefined ? formatByteSize(item.size) : undefined,
+    item?.modifiedAt !== undefined ? assetAgeLabel(item.modifiedAt) : undefined])
+  return [first, second].filter((line) => line !== '')
+}
+
+/**
+ * One picked file: its picture larger (or the player, for a video or a
+ * sound), its name, two lines of facts, where it is in words, and a folded
+ * "Details" holding its path.
+ */
+export function PickedFile(props: {
+  readonly entry: CollectionEntry
+  readonly assetUrl: (digest: string) => string
+  /** The picture or player; absent draws the shared picture (first lines, or the kind's icon). */
+  readonly picture?: JSX.Element
+  readonly measured?: { readonly width: number; readonly height: number } | undefined
+  /** "Imports" or "Inputs / faces". */
+  readonly place?: string | undefined
+  readonly path?: string | undefined
+  readonly children?: JSX.Element
+}) {
+  const message = useAppMessage()
+  const typeLabel = useModelKindLabel('singular')
+  const [element, setElement] = createSignal<Element>()
+  const preview = createAssetPreview(() => props.entry, props.assetUrl, element)
+  const facts = () => pickedFacts(props.entry, preview(), props.measured, typeLabel, (count) => message('assets.fact.lines', { count }))
+  const name = () => <h3 class="asset-chooser-name"><FileName value={props.entry.title} /></h3>
+  return <div ref={setElement} class="asset-chooser-picked-file" data-testid="asset-picked-file" data-family={assetFamilyOf(props.entry)}>
+    <div class="asset-chooser-picture">
+      <Show when={props.picture} fallback={<AssetPicture entry={props.entry} preview={preview()} place="card" />}>{props.picture}</Show>
+    </div>
+    {name()}
+    <For each={facts()}>{(line) => <p class="asset-chooser-fact" data-testid="asset-picked-fact">{line}</p>}</For>
+    <Show when={props.place}>{(place) => <p class="asset-chooser-fact" data-testid="asset-picked-place">{message('assets.chooser.in', { place: place() })}</p>}</Show>
+    {props.children}
+    <Show when={props.path}>{(path) => <div class="asset-chooser-details">
+      <ProductDisclosure title={message('assets.details.title')}><FolderPath value={path()} /></ProductDisclosure>
+    </div>}</Show>
+  </div>
+}
+
+/**
+ * Several picked files, in the order they are used: a grip, a small picture,
+ * the name and a cross each. Dragging a row by its grip, or pressing the
+ * arrow keys on the grip, moves it.
+ */
+export function PickedList(props: {
+  readonly entries: readonly CollectionEntry[]
+  readonly assetUrl: (digest: string) => string
+  readonly onMove: (from: number, to: number) => void
+  readonly onRemove: (index: number) => void
+}) {
+  const message = useAppMessage()
+  const [dragged, setDragged] = createSignal<number>()
+  const [over, setOver] = createSignal<number>()
+  let list: HTMLOListElement | undefined
+  const focusGrip = (index: number) => queueMicrotask(() => list?.querySelectorAll<HTMLElement>('.asset-chooser-grip')[index]?.focus())
+  return <div class="asset-chooser-picked-list" data-testid="asset-multi-selection">
+    <h3 class="asset-chooser-name">{message('assets.chooser.selected', { count: props.entries.length })}</h3>
+    <ol ref={list} class="asset-chooser-order" aria-label={message('assets.chooser.order')}>
+      <For each={props.entries}>{(entry, index) => {
+        const [element, setElement] = createSignal<Element>()
+        const preview = createAssetPreview(() => entry, props.assetUrl, element)
+        return <li ref={setElement} class="asset-chooser-order-row" data-testid="asset-chip"
+          data-dragging={dragged() === index() ? '' : undefined} data-over={over() === index() && dragged() !== index() ? '' : undefined}
+          onDragOver={(event) => { if (dragged() === undefined) return; event.preventDefault(); setOver(index()) }}
+          onDrop={(event) => {
+            event.preventDefault()
+            const from = dragged()
+            setDragged(undefined); setOver(undefined)
+            if (from !== undefined && from !== index()) props.onMove(from, index())
+          }}>
+          <ProductButton class="asset-chooser-grip" variant="ghost" size="compact" icon={GripVertical} draggable="true"
+            aria-label={message('assets.chooser.move', { name: entry.title })} aria-describedby={undefined}
+            onDragStart={(event) => {
+              setDragged(index())
+              event.dataTransfer?.setData('text/plain', entry.title)
+              if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'
+            }}
+            onDragEnd={() => { setDragged(undefined); setOver(undefined) }}
+            onKeyDown={(event) => {
+              const to = event.key === 'ArrowUp' ? index() - 1 : event.key === 'ArrowDown' ? index() + 1 : undefined
+              if (to === undefined || to < 0 || to >= props.entries.length) return
+              event.preventDefault()
+              props.onMove(index(), to)
+              focusGrip(to)
+            }} />
+          <AssetPicture entry={entry} preview={preview()} place="row" />
+          <FileName class="asset-chooser-order-name" value={entry.title} />
+          <ProductButton class="asset-chooser-remove" variant="ghost" size="compact" icon={X}
+            aria-label={message('assets.chooser.remove', { name: entry.title })} onClick={() => props.onRemove(index())} />
+        </li>
+      }}</For>
+    </ol>
+  </div>
+}
+
+/** A picked model version: name, type, version and size, where it is, and Details. */
+export function PickedModel(props: {
+  readonly name: string
+  readonly type: string
+  /** The version's name and its size, as one line. */
+  readonly version: string
+  readonly place?: string | undefined
+  readonly facts: readonly { readonly label: string; readonly value: JSX.Element }[]
+}) {
+  const message = useAppMessage()
+  return <div class="asset-chooser-picked-file" data-testid="asset-picked-model">
+    <h3 class="asset-chooser-name">{props.name}</h3>
+    <p class="asset-chooser-fact">{props.type}</p>
+    <Show when={props.version}><p class="asset-chooser-fact">{props.version}</p></Show>
+    <Show when={props.place}>{(place) => <p class="asset-chooser-fact">{message('assets.chooser.in', { place: place() })}</p>}</Show>
+    <div class="asset-chooser-details">
+      <ProductDisclosure title={message('assets.details.title')}>
+        <dl class="asset-chooser-facts">
+          <For each={props.facts}>{(fact) => <div><dt>{fact.label}</dt><dd>{fact.value}</dd></div>}</For>
+        </dl>
+      </ProductDisclosure>
+    </div>
+  </div>
+}
+
+/** "checkpoint" from "Checkpoint", so a type reads as one word in a sentence; "LoRA" and "VAE" stay as they are. */
+export function typeWord(label: string): string {
+  const first = label.split(' ', 1)[0]!
+  return /^\p{Lu}\p{Ll}+$/u.test(first) ? label.charAt(0).toLocaleLowerCase() + label.slice(1) : label
+}

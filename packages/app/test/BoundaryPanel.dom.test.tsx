@@ -355,7 +355,7 @@ describe('BoundaryPanel rows and settings', () => {
     root.querySelector<HTMLButtonElement>('[data-testid="boundary-show-select"]')!.click()
     const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')].filter((option) => option.closest('[data-testid="boundary-panel"]') === null)
     expect(options.map((option) => option.textContent)).toEqual([
-      'Always', 'When image is plugged in', 'When mask is plugged in', 'When mode is plugged in', 'When mode is as is', 'When mode is screen',
+      'Always', 'When image is plugged in', 'When mask is plugged in', 'When mode is plugged in', 'When mode is as is', 'When mode is screen', 'Its own rule',
     ])
     options[2]!.click()
     await idle(root)
@@ -371,9 +371,40 @@ describe('BoundaryPanel rows and settings', () => {
     unmount()
   })
 
+  it('shows the Formula box only on Its own rule, with the rule in plain words', async () => {
+    const { tab, root, unmount } = await mountPanel()
+    select(root, 'strength')
+    const choice = () => root.querySelector<HTMLButtonElement>('[data-testid="boundary-show-select"]')!.textContent
+    const box = () => root.querySelector<HTMLInputElement>('[data-testid="boundary-show-formula"]')
+    const rule = () => root.querySelector<HTMLElement>('[data-testid="boundary-show-rule"]')
+    const setVisible = (formula: string) =>
+      expect(tab.store.dispatch({ command: 'boundary.setVisible', params: { graphId: 'sub', itemId: 'strength', formula } }).ok).toBe(true)
+    expect(choice()).toBe('Always')
+    expect(box()).toBeNull()
+    setVisible('linked(mask)')
+    expect(choice()).toBe('When mask is plugged in')
+    expect(box()).toBeNull()
+    setVisible('mode == "screen"')
+    expect(choice()).toBe('When mode is screen')
+    expect(box()).toBeNull()
+
+    setVisible('not linked(mask) or (mode != "as is" and linked(image))')
+    expect(choice()).toBe('Its own rule')
+    expect(box()!.value).toBe('not linked(mask) or (mode != "as is" and linked(image))')
+    expect(rule()!.textContent).toBe('When mask is not plugged in or (mode is not as is and image is plugged in)')
+    setVisible('not (linked(mask) and mode == "screen")')
+    expect(rule()!.textContent).toBe('When mask is not plugged in or mode is not screen')
+    setVisible('len(mode) > 2')
+    expect(box()!.value).toBe('len(mode) > 2')
+    expect(rule()).toBeNull()
+    unmount()
+  })
+
   it('edits one Show condition, preserving saved state for invalid and cancelled drafts', async () => {
     const { app, tab, root, unmount } = await mountPanel()
     select(root, 'strength')
+    root.querySelector<HTMLButtonElement>('[data-testid="boundary-show-select"]')!.click()
+    ;[...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent === 'Its own rule')!.click()
     const input = () => root.querySelector<HTMLInputElement>('[data-testid="boundary-show-formula"]')!
     const draft = (value: string) => {
       input().focus()
@@ -425,6 +456,10 @@ describe('BoundaryPanel rows and settings', () => {
     root.querySelector<HTMLButtonElement>('[data-testid="boundary-show-select"]')!.click()
     ;[...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent === 'When image is plugged in')!.click()
     await idle(root)
+    expect(itemOf(app, 'strength')!.visible).toEqual({ formula: 'linked(image)' })
+    expect(root.querySelector('[data-testid="boundary-show-formula"]')).toBeNull()
+    root.querySelector<HTMLButtonElement>('[data-testid="boundary-show-select"]')!.click()
+    ;[...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent === 'Its own rule')!.click()
     expect(input().value).toBe('linked(image)')
     draft('')
     input().blur()
@@ -463,18 +498,19 @@ describe('BoundaryPanel rows and settings', () => {
     expect(problem.getAttribute('role')).toBe('alert')
     expect(problem.dataset.code).toBe('boundary.visibleBroken')
     expect(problem.textContent).toContain('reads an input that is no longer on the subgraph node')
-    expect(root.querySelector<HTMLButtonElement>('[data-testid="boundary-show-select"]')!.textContent).toBe('When linked(mask)')
+    expect(root.querySelector<HTMLButtonElement>('[data-testid="boundary-show-select"]')!.textContent).toBe('Its own rule')
+    expect(root.querySelector<HTMLInputElement>('[data-testid="boundary-show-formula"]')!.value).toBe('linked(mask)')
     expect(app.boundaryFocus.get()?.item).toBe('strength')
     unmount()
   })
 
-  it('removes a row in one batch, extra bindings first and the primary last, after a confirmation', async () => {
+  it('removes a complete row after confirmation and restores its fan-out with one Undo', async () => {
     const { app, tab, root, unmount } = await mountPanel()
-    const dispatch = vi.spyOn(app, 'dispatchTo')
+    const before = tab.store.doc
     select(root, 'image')
     expect(root.querySelector('[data-testid="boundary-show-on-canvas"]')?.textContent).toBe('image on Blend, and 1 more')
     root.querySelector<HTMLButtonElement>('[data-testid="boundary-remove"]')!.click()
-    expect(dispatch).not.toHaveBeenCalled()
+    expect(tab.store.doc).toEqual(before)
     expect(root.querySelector('[data-testid="boundary-remove-confirm"] h2')?.textContent).toBe('Remove "image" from Soften?')
     expect(root.querySelector('[data-testid="boundary-remove-confirm"]')?.textContent).toContain('The row is removed in 2 places; the nodes inside stay unchanged.')
     const buttons = [...root.querySelectorAll<HTMLButtonElement>('[data-testid="boundary-remove-confirm"] button')]
@@ -482,14 +518,11 @@ describe('BoundaryPanel rows and settings', () => {
     expect(document.activeElement).toBe(buttons.find((button) => button.textContent === 'Cancel'))
     buttons.find((button) => button.textContent === 'Remove row')!.click()
     await idle(root)
-    expect(dispatch).toHaveBeenLastCalledWith(tab, { command: 'batch', params: { invocations: [
-      { command: 'boundary.unbind', params: { graphId: 'sub', side: 'inputs', itemId: 'image', node: 'n2', port: 'image' } },
-      { command: 'boundary.unbind', params: { graphId: 'sub', side: 'inputs', itemId: 'image', node: 'n1', port: 'image' } },
-    ] } })
     expect(itemOf(app, 'image')).toBeUndefined()
     expect(settings(root)).toBeNull()
     expect(tab.store.undo()).toBe(true)
     expect(itemOf(app, 'image')).toMatchObject({ binds: { node: 'n1' }, alsoBinds: [{ node: 'n2' }] })
+    expect(tab.store.doc).toEqual(before)
     expect(tab.store.dispatch({ command: 'node.remove', params: { graphId: 'g0', nodeIds: ['occ2'] } }).ok).toBe(true)
     select(root, 'mask')
     root.querySelector<HTMLButtonElement>('[data-testid="boundary-remove"]')!.click()
@@ -570,7 +603,7 @@ describe('BoundaryPanel rows and settings', () => {
     Object.defineProperty(tab, 'execution', { value: { backendId: 'proof', executionId: 'proof' }, configurable: true })
     app.tabs.set([...app.tabs.get()])
     expect(root.querySelector('[data-testid="boundary-frozen"]')?.getAttribute('role')).toBe('status')
-    for (const testId of ['boundary-name-input', 'boundary-help-input', 'boundary-show-formula', 'boundary-show-select', 'boundary-remove']) {
+    for (const testId of ['boundary-name-input', 'boundary-help-input', 'boundary-show-select', 'boundary-remove']) {
       expect([testId, root.querySelector<HTMLInputElement>(`[data-testid="${testId}"]`)?.disabled]).toEqual([testId, true])
     }
     expect(root.querySelector('[data-testid="boundary-show-on-canvas"]')!.hasAttribute('disabled')).toBe(false)
@@ -661,16 +694,21 @@ describe('BoundaryPanel rows and settings', () => {
     unmount()
   })
 
-  it('keeps an output off the line of the pin above it with Force its own row', async () => {
-    const { tab, root, unmount } = await mountPanel()
+  it('names an inner pin in From as the node draws it, never by its stored id', async () => {
+    // Like Math Expression's INT output: a pin with no display name draws its id in lowercase words.
+    const schema: NodeSchema = { ...blend, body: blend.body.map((row) => row.kind === 'output'
+      ? { kind: 'output', id: 'IMAGE_OUT', type: { kind: 'concrete', name: 'IMAGE' } }
+      : row) }
+    const document = blendDocument()
+    const sub = document.graphs.sub!
+    const workflow: WorkflowDocument = { ...document, graphs: { ...document.graphs, sub: { ...sub, boundary: {
+      body: sub.boundary!.body.map((row) => row.kind === 'output'
+        ? { ...row, binds: { kind: 'port', node: asNodeId('n1'), port: asPortId('IMAGE_OUT') } }
+        : row),
+    } } } }
+    const { root, unmount } = await mountPanel({ schema, document: workflow })
     select(root, 'out')
-    const own = root.querySelector<HTMLInputElement>('[data-testid="boundary-own-row"]')!
-    expect(own.checked).toBe(false)
-    own.checked = true
-    own.dispatchEvent(new Event('change', { bubbles: true }))
-    await idle(root)
-    expect(tab.store.doc.graphs.sub!.boundary!.body.at(-1)).toMatchObject({ kind: 'output', id: 'out', ownRow: true })
-    expect(root.querySelector<HTMLInputElement>('[data-testid="boundary-own-row"]')!.checked).toBe(true)
+    expect(root.querySelector('[data-testid="boundary-show-on-canvas"]')?.textContent).toBe('image out on Blend')
     unmount()
   })
 
@@ -735,6 +773,13 @@ const mountRegionPanel = async (occurrence = 'fold') => {
               continueOutput: 'continue', maxIterations: 10,
             },
           },
+          repeat: {
+            id: 'repeat', type: '#body', values: { $times: 3, state: 0 },
+            region: {
+              kind: 'repeat', countPort: '$times', statePorts: ['state'],
+              outputRoles: { stateResult: { kind: 'state', statePort: 'state' } },
+            },
+          },
         },
       },
       body: {
@@ -769,6 +814,27 @@ const mountRegionPanel = async (occurrence = 'fold') => {
 }
 
 describe('BoundaryPanel region occurrence context', () => {
+  it('keeps Repeat controls on the canvas while retaining older region panel controls', async () => {
+    const { tab, root, unmount } = await mountRegionPanel('repeat')
+    expect(root.querySelector('[data-testid="region-panel"]')).toBeNull()
+    for (const row of ['item', 'state', 'capture', 'gathered', 'stateResult', 'flattened', 'continue']) {
+      select(root, row)
+      expect(root.querySelector('.region-role-controls')).toBeNull()
+    }
+    truncateGraphStack(tab, 1)
+    pushGraph(tab, 'body', 'while')
+    expect(root.querySelector('[data-testid="region-max-iterations"]')).not.toBeNull()
+    select(root, 'continue')
+    expect(root.querySelector('[data-role-choice="continue"]')).not.toBeNull()
+    select(root, 'capture')
+    expect(root.querySelector<HTMLButtonElement>('[data-role-choice="state"]')!.disabled).toBe(false)
+    select(root, 'gathered')
+    root.querySelector<HTMLButtonElement>('[data-state-port="state"]')!.click()
+    await vi.waitFor(() => expect(tab.store.doc.graphs.root!.nodes.while!.region?.outputRoles?.gathered)
+      .toEqual({ kind: 'state', statePort: 'state' }))
+    unmount()
+  })
+
   it('awaits occurrence edits and keeps stale refusal out of another occurrence', async () => {
     const { app, tab, root, unmount } = (await mountRegionPanel())
     const releases = delayDispatch(app)

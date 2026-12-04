@@ -23,7 +23,7 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { asConnectionId, asPromptId, executionKey } from '../src/ids.js'
-import { DinksterNormalizer, nodeStatesFromDinksterJob, type DinksterJobWire, type DinksterRawJson, type DinksterRawMessage } from '../src/events/dinkster.js'
+import { automaticValuesOfJob, DinksterNormalizer, nodeStatesFromDinksterJob, type DinksterJobWire, type DinksterRawJson, type DinksterRawMessage } from '../src/events/dinkster.js'
 import { isExecutionEvent, type NodeProgress, type NormalizedEvent } from '../src/events/contract.js'
 import { compositorStateOf } from '../src/compositor.js'
 
@@ -359,6 +359,25 @@ describe('dinkster stream replay: fail-policy failure (no node_failed event)', (
 
 describe('routing guards', () => {
 
+  it('keeps regions readouts on finished and cached nodes without letting bad metadata hide completion', () => {
+    for (const type of ['node_finished', 'node_cached']) {
+      const events = replay([{ type, runId: 'r', jobId: 'j', nodeId: 'n', detail: { outputs: {
+        regions: { typeId: 'REGION', meta: { region_count: 3, region_frames: 2, region_fields: ['score', 'custom', 'score'] } },
+        invalid: { typeId: 'REGION', meta: { region_count: -1, region_frames: 2, region_fields: [] } },
+        legacy: { typeId: 'REGION' },
+      } } }])
+      expect(nodeEntries(events)[0]?.[1]).toMatchObject({
+        state: type === 'node_cached' ? 'cached' : 'done',
+        outputs: {
+          regions: { typeId: 'REGION', meta: { region_count: 3, region_frames: 2, region_fields: ['custom', 'score'] } },
+          invalid: { typeId: 'REGION' },
+          legacy: { typeId: 'REGION' },
+        },
+      })
+      expect(nodeEntries(events)[0]?.[1].outputs?.invalid?.meta).toBeUndefined()
+    }
+  })
+
   it('FR-4 a terminal job never emits a SECOND terminal event, in any order', () => {
     // failed -> straggling run_finished: must not read as a success reversal
     const n1 = new DinksterNormalizer(CONN, () => 0)
@@ -681,6 +700,21 @@ describe('connection-level control events (schema epochs, composition)', () => {
 })
 
 describe('completed-job hydration (nodeStatesFromDinksterJob)', () => {
+  it('retains exact nested-round seeds after a failed run without turning them into automatic answers', () => {
+    const automaticValues = [
+      { nodeId: 'outer[1]/inner[3]/sample', inputId: 'seed', value: { $int: '18446744073709551615' }, source: 'round-seed', roundNumbers: [1, 3] },
+      { nodeId: 'outer[1]/sample', inputId: 'seed', value: -17, source: 'round-seed', roundNumbers: [1] },
+      { nodeId: 'outer[1]/sample', inputId: 'rate', value: 24, source: 'worked-out' },
+      ...[[], [-1], [0.5]].map((roundNumbers) => ({ nodeId: 'bad', inputId: 'seed', value: 3, source: 'round-seed', roundNumbers })),
+      ...[0.5, 9007199254740992, { $int: '01' }, { $int: '5' }].map((value) => ({ nodeId: 'bad', inputId: 'seed', value, source: 'round-seed', roundNumbers: [0] })),
+    ]
+    expect(automaticValuesOfJob({ ...failureStream.job, automaticValues })).toEqual([
+      { runtimeNodeId: 'outer[1]/inner[3]/sample', inputId: 'seed', value: { $int: '18446744073709551615' }, source: 'round-seed', roundNumbers: [1, 3] },
+      { runtimeNodeId: 'outer[1]/sample', inputId: 'seed', value: -17, source: 'round-seed', roundNumbers: [1] },
+      { runtimeNodeId: 'outer[1]/sample', inputId: 'rate', value: 24, workedOut: true },
+    ])
+  })
+
   it('reconstructs the success job as done, with output summaries for targets', () => {
     // Job-result descriptors cover TARGET nodes only (p, r); intermediates
     // get their summaries from the live event stream, not hydration.

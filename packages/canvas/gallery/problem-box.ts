@@ -8,6 +8,8 @@ import {
   type NodeSchema,
   type OutputSpec,
   type TypeExpr,
+  type MessageName,
+  type MessageParts,
 } from '@dinkster/core'
 import {
   buildScene,
@@ -34,8 +36,8 @@ export interface ProblemBoxGalleryLine {
   readonly key: string
   readonly kind: 'error' | 'warning'
   readonly row?: string
-  readonly rowName?: string
-  readonly message: string
+  readonly rowName?: string | MessageName
+  readonly message: string | MessageParts
   /** Action labels at the right end of the line, wrapping when needed. */
   readonly actions: readonly { readonly label: string; readonly labels?: readonly string[]; readonly disabled?: boolean }[]
 }
@@ -584,7 +586,7 @@ export function problemBoxGallery(
       { id: 'run-error', caption: 'One run error: its Error tab is the title; Log holds the details.', level: 'error', messages: ['The image could not be read.'] },
       { id: 'run-input-error', caption: 'An error naming an input outlines that row. The input prefix leaves the message.', level: 'error', messages: ["input 'file': The image could not be read."] },
       { id: 'run-python-error', caption: 'A Python error shows only its message here. Its traceback and input values stay in Log.', level: 'error', messages: ['The decoder could not read this image because its file is incomplete. Select another image or replace the incomplete file before running this node again.'] },
-      { id: 'run-two-errors', caption: 'Two errors on one node, one entry for each, with the shared text actions.', level: 'error', messages: ['The image could not be read.', 'The selected image format is not supported.'] },
+      { id: 'run-two-errors', caption: 'Two errors on one node, one entry for each, with the same actions.', level: 'error', messages: ['The image could not be read.', 'The selected image format is not supported.'] },
       { id: 'run-warning', caption: 'A run warning opens the same box under its Warning tab.', level: 'warning', messages: ['The image has no color profile.'] },
       { id: 'run-message', caption: 'A run message opens the same box under its Message tab.', level: 'info', messages: ['The image was loaded.'] },
     ].map(({ id, caption, level, messages }): ProblemBoxGalleryCard => ({

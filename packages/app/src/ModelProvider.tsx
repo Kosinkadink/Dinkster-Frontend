@@ -6,27 +6,44 @@ import RotateCw from 'lucide-solid/icons/rotate-cw'
 import KeyRound from 'lucide-solid/icons/key-round'
 import Save from 'lucide-solid/icons/save'
 import type { DinksterConnection, ModelProviderSignIn, ModelProviderStatus } from '@dinkster/client'
-import { PageLoadError, ProductButton, ProductConfirmation, ProductField, ProductLink, ProductNotice, ProductPanelMessage, ProductTextButton, ProductTextInput } from '@dinkster/ui'
+import { createPageLoad, ProductPageLoad, ProductButton, ProductConfirmation, ProductField, ProductLink, ProductNotice, ProductTextInput, useProductStrings } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 import { pageLoadFailure } from './request-failure.js'
 
 export type ModelProviderConnection = Pick<DinksterConnection, 'fetchModelProvider' | 'saveModelProviderToken' |
   'forgetModelProvider' | 'startModelProviderSignIn' | 'pollModelProviderSignIn' | 'cancelModelProviderSignIn'>
 
-export function ModelProvider(props: { readonly connection: ModelProviderConnection; readonly backendUrl?: string; readonly onChanged?: () => void }) {
+export function ModelProvider(props: { readonly connection: ModelProviderConnection; readonly backendUrl?: string; readonly initialStatus?: Promise<ModelProviderStatus>; readonly onChanged?: () => void }) {
   const message = useAppMessage()
-  const [status, setStatus] = createSignal<ModelProviderStatus>()
+  const strings = useProductStrings()
+  const page = createPageLoad<ModelProviderStatus | undefined>()
+  const status = page.value
   const [flow, setFlow] = createSignal<ModelProviderSignIn>()
-  const [busy, setBusy] = createSignal(false)
+  const [working, setBusy] = createSignal(false)
+  const busy = () => working() || page.pending()
   const [fallback, setFallback] = createSignal(false)
   const [token, setToken] = createSignal('')
   const [forgetting, setForgetting] = createSignal(false)
   const [error, setError] = createSignal(false)
-  const [loadError, setLoadError] = createSignal<PageLoadError>()
   let generation = 0
   let timer: ReturnType<typeof setTimeout> | undefined
   let active: ModelProviderSignIn | undefined
   let connection: ModelProviderConnection
+  const readStatus = async (initial = false, supplied?: Promise<ModelProviderStatus>) => {
+    if (!initial && (working() || active)) return page.value()
+    const owner = generation
+    const target = connection
+    setError(false)
+    try {
+      const value = await (supplied ?? target.fetchModelProvider())
+      if (owner !== generation) return page.value()
+      if (!initial) { setForgetting(false); setFallback(false); props.onChanged?.() }
+      return value
+    } catch (cause) {
+      if (owner !== generation) return page.value()
+      throw pageLoadFailure(cause, message('request.settingsLoadFailed'))
+    }
+  }
   const stop = () => {
     clearTimeout(timer)
     const previous = active
@@ -43,10 +60,10 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
         if (result.status === 'pending') { poll(current, owner, result.interval ?? interval); return }
         const next = await connection.fetchModelProvider()
         if (owner !== generation || active !== current) return
+        await page.load(async () => next)
+        if (owner !== generation || active !== current) return
         active = undefined
         setFlow(undefined)
-        setStatus(next)
-        setLoadError(undefined)
         props.onChanged?.()
       } catch {
         if (owner === generation && active === current) { stop(); setError(true) }
@@ -56,34 +73,30 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
   createEffect(() => {
     const next = props.connection
     const backend = props.backendUrl
+    const supplied = props.initialStatus
     void backend
     generation++
-    const owner = generation
     connection = next
-    setStatus(undefined); setToken(''); setFlow(undefined); setBusy(true); setError(false); setFallback(false); setForgetting(false)
-    setLoadError(undefined)
-    untrack(() => { void next.fetchModelProvider().then((value) => { if (owner === generation) setStatus(value) }).catch((cause: unknown) => { if (owner === generation) setLoadError(pageLoadFailure(cause, message('request.settingsLoadFailed'))) }).finally(() => { if (owner === generation) setBusy(false) }) })
+    setToken(''); setFlow(undefined); setBusy(false); setError(false); setFallback(false); setForgetting(false)
+    untrack(() => { void page.load(() => readStatus(true, supplied), { retainValue: false }) })
     onCleanup(() => { generation++; stop(); setToken('') })
   })
-  const perform = async (action: () => Promise<ModelProviderStatus>, reading = false) => {
+  const perform = async (action: () => Promise<ModelProviderStatus>) => {
     if (busy() || active) return
     const owner = generation
     setBusy(true); setError(false)
-    if (reading) setLoadError(undefined)
     try {
       const value = await action()
       if (owner !== generation) return
-      setLoadError(undefined)
-      setStatus(value); setForgetting(false); setFallback(false); props.onChanged?.()
-    } catch (cause) {
-      if (owner === generation) {
-        if (reading) setLoadError(pageLoadFailure(cause, message('request.settingsLoadFailed')))
-        else setError(true)
-      }
+      await page.load(async () => value)
+      if (owner !== generation) return
+      setForgetting(false); setFallback(false); props.onChanged?.()
+    } catch {
+      if (owner === generation) setError(true)
     }
     finally { if (owner === generation) setBusy(false) }
   }
-  const refresh = () => { void perform(() => connection.fetchModelProvider(), true) }
+  const refresh = () => { if (!busy() && !active) void page.load(() => readStatus()) }
   const signIn = async () => {
     if (busy() || active) return
     const owner = generation
@@ -118,10 +131,9 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
   }
   return <section class="dinkster-stack dinkster-model-provider" data-testid="model-provider">
     <h4 class="dinkster-heading">{message('modelProvider.title')}</h4>
-    <Show when={loadError()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
-      action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} disabled={busy()} onClick={refresh} /> : undefined} />}</Show>
+    <ProductPageLoad page={page} read={() => readStatus()} loadingLabel={strings.loading} inert={working() && !!page.error()}>
     <Show when={error()}><ProductNotice tone="error" dismissLabel={message('modelProvider.dismiss')} onDismiss={() => setError(false)}>{message('modelProvider.error')}</ProductNotice></Show>
-    <Show when={status() && !loadError()}><p class="dinkster-description" role="status">{message(status()?.expired ? 'modelProvider.expired' : status()?.configured ? 'modelProvider.connected' : 'modelProvider.disconnected')}</p></Show>
+    <p class="dinkster-description" role="status">{message(status()?.expired ? 'modelProvider.expired' : status()?.configured ? 'modelProvider.connected' : 'modelProvider.disconnected')}</p>
     <Show when={flow()}>{(current) => <>
       <ProductNotice tone="info">{message('modelProvider.pending')}</ProductNotice>
       <Show when={current().method === 'device'}><div class="dinkster-stack"><span class="dinkster-description">{message('modelProvider.code')}</span><code class="dinkster-mono">{current().method === 'device' ? (current() as Extract<ModelProviderSignIn, { method: 'device' }>).userCode : ''}</code></div></Show>
@@ -141,5 +153,6 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
     <Show when={forgetting()}><ProductConfirmation surface="inherit" consequence={message('modelProvider.forgetNotice')}
       actionIcon={LogOut} actionLabel={message('modelProvider.forget')} intent="remove" pending={busy()}
       onCancel={() => setForgetting(false)} onConfirm={() => void perform(() => connection.forgetModelProvider())} /></Show>
+    </ProductPageLoad>
   </section>
 }

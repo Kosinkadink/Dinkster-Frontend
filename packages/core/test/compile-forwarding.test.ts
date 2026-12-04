@@ -14,9 +14,11 @@ import { definitionPick, occurrenceDynamicView } from '../src/compile/occurrence
 import { elabInputsOf, elaborateInterface } from '../src/schema/elaborate.js'
 import { boundaryOf } from '../src/format/document.js'
 import type { BoundaryItem, WorkflowDocument } from '../src/format/document.js'
-import { asConnectionId, asNodeId } from '../src/ids.js'
+import { asConnectionId, asGraphDefId, asNodeId } from '../src/ids.js'
 import type { BodyRow, ChoiceSpec, GroupSpec, InputSpec, NodeSchema, OutputSpec, TypeExpr } from '../src/schema/model.js'
 import { withPrimitives } from './fixtures/primitive-schemas.js'
+import { coreCommandRegistry } from '../src/commands/core-commands.js'
+import { DocumentStore } from '../src/commands/store.js'
 
 // ---------------------------------------------------------------------------
 // Schemas
@@ -155,6 +157,43 @@ const okPrompt = (doc: WorkflowDocument) => {
 // ---------------------------------------------------------------------------
 
 describe('unavailable boundary routes', () => {
+  it('replaces a growing input driver when connecting a boundary, with undo and an anchored saved-conflict error', () => {
+    for (const command of ['boundary.addItem', 'boundary.addBinding', 'boundary.setBinding']) {
+      const initial = { ...docOf({
+        g0: { nodes: { source: { type: 'Src' }, s: { type: '#sub' } },
+          links: [[['source', 'out'], ['s', 'in']]] },
+        sub: { nodes: { local: { type: 'Src' }, batch: { type: 'Batch', dynamic: { images: { members: ['image0', 'image1'], seq: 2 } } } },
+          links: [[['local', 'out'], ['batch', 'images.image0']]],
+          boundary: {
+            inputs: command === 'boundary.addItem' ? [] : [{ id: 'in', binds: { kind: 'port', node: 'batch', port: 'images.image1' } }],
+            outputs: [{ id: 'out', binds: { kind: 'port', node: 'batch', port: 'out' } }],
+          } },
+      }), occurrenceTopologies: { s: { owner: { instancePath: [], node: asNodeId('s') }, bodyGraph: asGraphDefId('sub'), links: {}, nextOrdinal: 1 } } }
+      const store = new DocumentStore(initial, coreCommandRegistry())
+      const before = store.doc
+      expect(store.dispatch({ command, params: {
+        graphId: 'sub', side: 'inputs', itemId: 'in', node: 'batch', port: 'images.image0',
+      } }).ok).toBe(true)
+      const prompt = okPrompt(store.doc)
+      expect(prompt['s.batch']!.inputs).toEqual(command === 'boundary.addBinding'
+        ? { 'images.image0': ['source', 0], 'images.image1': ['source', 0] }
+        : { 'images.image0': ['source', 0] })
+      expect(store.undo()).toBe(true)
+      expect(store.doc).toEqual(before)
+      expect(store.redo()).toBe(true)
+      const conflicting = { ...store.doc, graphs: { ...store.doc.graphs, sub: {
+        ...store.doc.graphs.sub!, links: initial.graphs.sub!.links,
+      } } }
+      const result = run(conflicting)
+      expect(result.ok).toBe(false)
+      if (result.ok) throw new Error('conflicting input ran')
+      expect(result.diagnostics.find((d) => d.code === 'occurrence.topology.multipleDrivers')).toMatchObject({
+        anchor: { occurrence: { instancePath: ['s'], node: 'batch' }, port: { node: 'batch', port: 'images.image0' } },
+        refs: [{ graphId: 'sub', nodeId: 'batch', portId: 'images.image0', direction: 'input' }],
+      })
+    }
+  })
+
   const choice = schemaOf('Choice', [{ kind: 'choice', id: 'mode', required: true, default: 'on', shared: [], options: [
     { key: 'on', rows: [input('in', { optional: true }), output('out'), group('images', 'image', input('image', { optional: true }))] },
     { key: 'off', rows: [] },

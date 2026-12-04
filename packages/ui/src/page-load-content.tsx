@@ -1,3 +1,4 @@
+import { ProductScrollbar } from './scroll.js'
 import {
   Show,
   children,
@@ -6,11 +7,12 @@ import {
   onMount,
   type JSX,
 } from 'solid-js'
-import { ProductTextButton } from './controls.js'
+import { ProductButton } from './controls.js'
 import { ProductLoading } from './layout.js'
 import { ProductPanelMessage } from './messages.js'
 import { createPageLoad, PageLoadError } from './page-load.js'
 import { useProductStrings } from './strings.js'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 
 /** An additional region shares its main region's read, without duplicate feedback. */
 export function ProductPageAnswer<T>(props: {
@@ -19,9 +21,10 @@ export function ProductPageAnswer<T>(props: {
   children: JSX.Element | ((value: T) => JSX.Element)
 }) {
   const content = props.children
+  const value = createMemo(() => props.page.value())
   const answer = createMemo(() => {
-    const value = props.page.value()
-    return value === undefined ? undefined : { value }
+    const current = value()
+    return current === undefined ? undefined : { value: current }
   })
   // Solid JSX can be a zero-argument accessor rather than a value renderer.
   if (typeof content !== 'function' || content.length === 0) {
@@ -29,7 +32,7 @@ export function ProductPageAnswer<T>(props: {
       <Show when={answer() !== undefined}>
         <div
           class="dinkster-page-load-answer"
-          data-arrival={props.arrival ?? 'rise'}
+          data-arrival={props.page.kept() ? 'none' : (props.arrival ?? 'rise')}
         >
           {content as JSX.Element}
         </div>
@@ -41,7 +44,7 @@ export function ProductPageAnswer<T>(props: {
       {(result) => (
         <div
           class="dinkster-page-load-answer"
-          data-arrival={props.arrival ?? 'rise'}
+          data-arrival={props.page.kept() ? 'none' : (props.arrival ?? 'rise')}
         >
           {content(result.value)}
         </div>
@@ -75,11 +78,14 @@ export function ProductPageLoad<T>(props: {
           message={error.message}
           action={
             !(error instanceof PageLoadError) || error.retryable ? (
-              <ProductTextButton
-                label={strings.tryAgain}
+              <ProductButton
+                density="panel"
+                icon={RotateCcw}
                 disabled={props.page.pending()}
                 onClick={() => void props.page.load(props.read)}
-              />
+              >
+                {strings.tryAgain}
+              </ProductButton>
             ) : undefined
           }
         />
@@ -125,7 +131,7 @@ export function ProductPageLoad<T>(props: {
   })
   onCleanup(() => observer?.disconnect())
   return (
-    <div
+    <><div
       ref={host}
       class="dinkster-page-load"
       data-arrival={props.arrival}
@@ -168,6 +174,6 @@ export function ProductPageLoad<T>(props: {
           </Show>
         </Show>
       </div>
-    </div>
+    </div><ProductScrollbar /></>
   )
 }

@@ -307,6 +307,8 @@ export interface WidgetDescriptorSpec {
   readonly allowUpload?: true
   /** Source-named file, pair, directory or file-free option under exact grants. */
   readonly selection?: true
+  /** A mount-relative place whose members are read at run time. */
+  readonly place?: true
   readonly default?: unknown
   /** Controller slot (control_after_generate / control_after_refresh). */
   readonly controller?: 'after_generate' | 'after_refresh'
@@ -321,6 +323,8 @@ export interface WidgetDescriptorSpec {
   readonly remote?: RemoteSourceSpec
   /** Ordered choices authored on an occurrence, independently of its selected value. */
   readonly editableOptions?: true
+  /** Reserve static option labels in the node's automatic width. */
+  readonly fitOptions?: true
   /** With editableOptions: the hidden list<STRING> input the compiler fills with the authored options. */
   readonly optionsInput?: string
   /** Schema-declared text completion vocabulary (wire 36). */
@@ -512,6 +516,18 @@ export interface LookupSpec {
   readonly args: readonly (string | FormulaSpec)[]
 }
 
+export const UPSTREAM_SETTINGS = ['prompt', 'negative_prompt', 'seed', 'steps', 'cfg', 'sampler', 'scheduler', 'model'] as const
+export type UpstreamSetting = typeof UPSTREAM_SETTINGS[number]
+
+/** A generation setting the editor finds in the workflow feeding `input`, one of the node's own inputs. */
+export interface UpstreamSpec {
+  readonly upstream: UpstreamSetting
+  readonly input: string
+}
+
+export const isUpstreamSpec = (value: unknown): value is UpstreamSpec =>
+  typeof value === 'object' && value !== null && typeof (value as { upstream?: unknown }).upstream === 'string'
+
 /** A number field's limits and offset that may be worked out. */
 export type LookedNumberField = 'min' | 'max' | 'step' | 'offset'
 /** Widget fields that may be a formula or a lookup. */
@@ -544,7 +560,7 @@ export interface StepSpec {
 /** A validation rule: a formula that must be true, its message, and an optional fix. */
 export interface RuleSpec {
   readonly check: FormulaSpec
-  readonly message: string
+  readonly message: Formulated<string>
   readonly fix: readonly StepSpec[]
   readonly fixLabel?: string
   readonly severity?: 'error' | 'warning'
@@ -643,6 +659,8 @@ export interface InputSpec extends PortSpecBase {
   readonly lazy?: true
   /** Execution binding for a staged Comfy source filename (wire 22). */
   readonly sourceFilename?: SourceFilenameSpec
+  /** The ordinary node that reads a media file tap for a content consumer. */
+  readonly fileReader?: { readonly nodeType: string; readonly input: string; readonly output: string }
   /** Stored and executed, never shown. */
   readonly hidden?: true
   /** Steps the host applies together with the user's own change of this field; kept as declared. */
@@ -660,10 +678,13 @@ export interface InputSpec extends PortSpecBase {
   readonly disabledReason?: Formulated<string>
   /**
    * The value used while nothing is stored for this field: a formula the
-   * editor works out, or a lookup. A field that declares it always has a
-   * default, used when the value cannot be worked out.
+   * editor works out, or a lookup. A field that declares one of those always
+   * has a default, used when the value cannot be worked out. An upstream
+   * setting is found by the editor in the workflow feeding one of the node's
+   * inputs; its field has no default and is left out of a run when nothing
+   * is found.
    */
-  readonly automatic?: FormulaSpec | LookupSpec
+  readonly automatic?: FormulaSpec | LookupSpec | UpstreamSpec
   /** Store this list input's known count with its causing edit, never from a run. */
   readonly listCountOf?: string
   /**
@@ -710,7 +731,7 @@ export interface OutputKnownValue {
   readonly limits?: Readonly<Partial<Record<KnownValueLimit, string>>>
 }
 
-/** A preserved list count, or the sum of scalar/list contributions in a joining group. */
+/** A top-level output preserves a list input's count or sums a joining group's contributions. */
 export interface OutputListCount {
   readonly input: string
   readonly group?: string
@@ -915,6 +936,8 @@ export interface UseSpec {
   readonly widget?: WidgetSpec | null
   readonly default?: unknown
   readonly required?: boolean
+  /** For an input: replace its edit steps here; an empty list clears them. */
+  readonly onEdit?: readonly StepSpec[]
   /** For a shared choice: which of its option keys are offered here. */
   readonly only?: readonly string[]
   /** For a shared choice: overrides of rows inside it, by id. */
@@ -968,7 +991,7 @@ export interface TypeChoiceSpec {
   readonly required: boolean
   /** Node-level type variable bound by the chosen variant. */
   readonly typeVariable?: string
-  /** On a subgraph node that shows it whole: the variant the definition picks, used while the node stores none. */
+  /** The variant used while the node stores none. */
   readonly default?: string
   readonly outer?: OuterScope
   readonly visibleWhen?: readonly ScopedVisibility[]
@@ -1202,8 +1225,6 @@ export const selectedMember = (
   return undefined
 }
 
-export type SelectorBranchDisplay = 'active' | 'inactive' | 'neutral'
-
 export type ExecutionArm = 'native' | 'comfyui'
 
 export type MirrorKind = 'expression' | 'glsl'
@@ -1358,26 +1379,6 @@ export function schemaForEditorRole(schemas: Iterable<NodeSchema>, role: string)
 }
 
 /**
- * Derive display treatment from the STORED pick: the picked member is active
- * and the others inactive. `members` are the node's member input ids in
- * stored order. A pick the server would refuse is neutral: the server remains
- * authoritative for value validation, and the canvas must not guess which
- * branch will run.
- */
-export const selectorBranchDisplay = (
-  schema: NodeSchema,
-  values: Readonly<Record<string, unknown>>,
-  members: readonly string[],
-): Readonly<Record<string, SelectorBranchDisplay>> | undefined => {
-  const selector = schema.selector
-  if (selector === undefined) return undefined
-  const picked = selectedMember(selector, members, values[selector.input])
-  return Object.fromEntries(
-    members.map((member) => [member, picked === undefined ? 'neutral' : member === picked ? 'active' : 'inactive']),
-  )
-}
-
-/**
  * Effective search listing for a schema. Explicit `searchVisibility` wins;
  * otherwise deprecation (structured or legacy boolean) infers a soft
  * demotion. This inference is deliberately FRONTEND-side: the backend never
@@ -1397,7 +1398,7 @@ export const inputsOf = (s: NodeSchema): readonly InputSpec[] =>
 export const outputsOf = (s: NodeSchema): readonly OutputSpec[] =>
   scopeRowsOf(s.body).filter((row): row is OutputSpec => row.kind === 'output')
 export const hasPreviewSurface = (s: NodeSchema): boolean =>
-  s.emitsPreviews === true || outputsOf(s).some((output) => output.preview === true)
+  s.emitsPreviews === true || allRowsOf(s.body).some((row) => row.kind === 'output' && row.preview === true)
 
 /** Every row of the body at any depth, boxes before the rows they hold. */
 export function allRowsOf(rows: readonly OptionRow[]): readonly OptionRow[] {
@@ -1438,6 +1439,21 @@ export const isComboWidgetInput = (spec: Pick<InputSpec, 'widget'>): boolean =>
 export const isAssetWidgetInput = (spec: Pick<InputSpec, 'widget'>): boolean =>
   spec.widget?.widgetType === 'ASSET'
 
+/** File rows draw their content type, not their stored file reference. */
+export const fileRowPinType = (spec: InputSpec): TypeExpr => {
+  if (spec.fileReader === undefined) return spec.type
+  const content = spec.type.kind === 'list' ? spec.type.element : spec.type
+  if (content.kind !== 'union') return spec.type
+  const type: TypeExpr = { kind: 'concrete', name: content.names.find((name) => name !== 'ASSET')! }
+  return spec.type.kind === 'list' ? { kind: 'list', element: type } : type
+}
+
+/** The stored value of a file row: a file, or a list of files; other inputs store their declared type. */
+export const fileRowLiteralType = (spec: { readonly type: TypeExpr; readonly fileReader?: InputSpec['fileReader'] | undefined }): TypeExpr => spec.fileReader === undefined
+  ? spec.type
+  : spec.type.kind === 'list' ? { kind: 'list', element: { kind: 'concrete', name: 'ASSET' } }
+    : { kind: 'concrete', name: 'ASSET' }
+
 /** A widget edited as a number field: INT or FLOAT. */
 export const isNumberWidget = (widget: Pick<WidgetSpec, 'widgetType'> | undefined): boolean =>
   widget?.widgetType === 'INT' || widget?.widgetType === 'FLOAT'
@@ -1446,5 +1462,5 @@ export const isImageAssetInput = (spec: InputSpec): boolean => {
   const type = canonicalTypeIdOf(spec.type)
   return spec.hidden !== true && isAssetWidgetInput(spec) &&
     (type === 'asset<IMAGE>' || type === 'asset<comfy.IMAGE>' ||
-      (type === 'ASSET' && spec.widget?.kind === 'media/image'))
+      ((type === 'ASSET' || spec.fileReader !== undefined) && spec.widget?.kind === 'media/image'))
 }

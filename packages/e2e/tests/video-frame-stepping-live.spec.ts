@@ -49,14 +49,14 @@ test('real video frame stepping follows playback and seeking and synchronizes th
   await expect.poll(() => video.evaluate((v) => (v as HTMLVideoElement).currentTime)).toBeGreaterThan(0.3)
   await controls.getByRole('button', { name: 'Pause video', exact: true }).click()
   await next.click()
-  await expect(readout).toContainText(/Frame \d+/)
+  await expect(readout).toContainText(/frame \d+/)
   await controls.screenshot({ path: info.outputPath('after-playback-selection.png') })
-  const first = Number((await readout.innerText()).match(/Frame (\d+)/)![1])
-  expect.soft(first).toBeGreaterThan(0)
+  const first = Number((await readout.innerText()).match(/frame (\d+)/)![1])
+  expect.soft(first).toBeGreaterThan(1)
   await next.click()
-  await expect(readout).toContainText(`Frame ${first + 1} `)
+  await expect(readout).toContainText(`frame ${first + 1} of`)
   await previous.click()
-  await expect(readout).toContainText(`Frame ${first} `)
+  await expect(readout).toContainText(`frame ${first} of`)
 
   // This fixture has 60 frames at 30 fps, with millisecond container PTS.
   const box = (await slider.boundingBox())!
@@ -64,7 +64,7 @@ test('real video frame stepping follows playback and seeking and synchronizes th
   await page.mouse.down()
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 6 })
   await page.mouse.up()
-  await expect.soft(readout).toContainText('Frame 30 ')
+  await expect.soft(readout).toContainText('frame 31 of')
   await expect(slider).toHaveAttribute('aria-valuenow', '1')
   await video.evaluate((element) => {
     const observe: VideoFrameRequestCallback = (_now, metadata) => {
@@ -75,7 +75,7 @@ test('real video frame stepping follows playback and seeking and synchronizes th
   })
   await next.click()
   await controls.screenshot({ path: info.outputPath('real-video-selected-frame.png') })
-  await expect(readout).toContainText('Frame 31 ')
+  await expect(readout).toContainText('frame 32 of')
   await expect(slider).toHaveAttribute('aria-valuenow', '1.033')
   expect(await video.evaluate((v) => (v as HTMLVideoElement).currentTime)).toBeCloseTo(1.033, 5)
   await expect(controls.locator('.video-preview-frame')).toBeVisible()
@@ -86,16 +86,21 @@ test('real video frame stepping follows playback and seeking and synchronizes th
 
   await slider.focus()
   await page.keyboard.press('Home')
-  await expect(readout).toContainText('Frame 0 ')
-  await previous.click()
-  await expect(readout).toContainText('Frame 0 ')
-  await expect(previous).toBeEnabled()
+  await expect(readout).toContainText('frame 1 of')
+  await expect(previous).toBeDisabled()
+  await controls.focus()
+  await page.keyboard.press(',')
+  await expect(readout).toContainText('frame 1 of')
+  await expect(slider).toHaveAttribute('aria-valuenow', '0')
+  await controls.screenshot({ path: info.outputPath('real-video-first-frame.png') })
   await slider.focus()
   await page.keyboard.press('End')
-  await expect(readout).toContainText('Frame 59 ')
+  await expect(readout).toContainText('frame 60 of')
+  // This container's count is estimated, so indexed stepping stays available beyond it.
   await next.click()
-  await expect(readout).toContainText('Frame 59 ')
+  await expect(readout).toContainText('frame 60 of')
   await expect(next).toBeEnabled()
+  await controls.screenshot({ path: info.outputPath('real-video-last-frame.png') })
   await controls.getByRole('button', { name: 'Play video', exact: true }).click()
   await expect(controls.locator('.video-preview-frame')).toHaveCount(0)
 
@@ -106,6 +111,7 @@ test('real video frame stepping follows playback and seeking and synchronizes th
   expect(vfr.ok(), await vfr.text()).toBe(true)
   const diagnostics = await page.evaluate(async (asset) => {
     const app = window.__dinksterTest!.app
+    app.settings.set('execution.videoAutoplay', false)
     const diagnostics = await app.openDocument({
       format: 'dinkster-workflow', formatVersion: 1, lineage: 'trimmed-video-frame-stepping', root: 'g0',
       graphs: { g0: { id: 'g0', name: 'Trimmed video', nodes: {
@@ -144,10 +150,10 @@ test('real video frame stepping follows playback and seeking and synchronizes th
     expect(Math.max(...picture.pixel.map((value, index) => Math.abs(value - color[index]!)))).toBeLessThanOrEqual(10)
   }
   await previous.click()
-  await expect(readout).toContainText('Frame 0 ')
+  await expect(readout).toContainText('frame 1 of')
   await expect(slider).toHaveAttribute('aria-valuenow', '0.12')
   await next.click()
-  await expect(readout).toContainText('Frame 1 ')
+  await expect(readout).toContainText('frame 2 of')
   await expect(slider).toHaveAttribute('aria-valuenow', '0.46')
   await expect(video).toHaveJSProperty('currentTime', 0.46)
   await controls.screenshot({ path: info.outputPath('trimmed-video-selected-frame.png') })

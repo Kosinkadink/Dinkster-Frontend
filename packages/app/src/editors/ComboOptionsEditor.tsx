@@ -1,7 +1,7 @@
 import { createSignal, onCleanup } from 'solid-js'
 import { Check, X } from 'lucide-solid'
 import type { CommandInvocation } from '@dinkster/core'
-import { ProductTextListEditor } from '@dinkster/ui'
+import { ProductTextListEditor, ProductScrollbar } from '@dinkster/ui'
 import { ProductActionFooter } from '../ProductForm.js'
 import { ProductButton } from '../ProductControls.js'
 import { useAppMessage } from '../locale.js'
@@ -44,5 +44,6 @@ export function ComboOptionsEditor(props: WidgetEditorImplementationProps & {
     <props.header />
     <ProductTextListEditor initialValues={props.options} label={message('choiceList.options', { label: ed.label })} addLabel={message('comboAuthoring.add')} fieldLabel={(index) => message('comboAuthoring.option', { number: index + 1 })} moveLabel={(label) => message('comboAuthoring.move', { label })} removeLabel={(label) => message('choiceList.remove', { label })} onChange={setDraft} disabled={props.commitPending()} />
     <ProductActionFooter><ProductButton icon={X} data-testid="combo-menu-cancel" disabled={props.commitPending()} onClick={cancel}>{message('comboAuthoring.cancel')}</ProductButton><ProductButton icon={Check} variant="primary" data-testid="combo-menu-apply" aria-busy={props.commitPending()} onClick={() => void done()}>{message('comboAuthoring.done')}</ProductButton></ProductActionFooter>
+    <ProductScrollbar inside />
   </div>
 }

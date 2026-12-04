@@ -5,8 +5,8 @@ import { assetSourcesStatus, assetUploadPolicy, committableAssetRef, isBrowserPr
 import { importAssetFile } from '../src/asset-browser/import-file.js'
 import { assetCollectionSource, assetEntryOf, assetEntryPickable } from '../src/asset-browser/collection-adapter.js'
 import { clearMetadataCache, inspectAssetMetadata } from '../src/asset-browser/metadata.js'
-import { mountAssetSource, mountAssetSources, normalizeMountEntry } from '../src/asset-browser/mountAssetSource.js'
-import { localAssetSource } from '../src/asset-browser/localAssetSource.js'
+import { firstAssetFile, mountAssetSource, mountAssetSources, normalizeMountEntry } from '../src/asset-browser/mountAssetSource.js'
+import { firstModelFile } from '../src/asset-browser/model-inventory.js'
 import type { AssetBrowserItem, AssetSourceAdapter } from '../src/asset-browser/types.js'
 import { initializeProjectScope } from '../src/projects.js'
 
@@ -72,35 +72,6 @@ it('renders model thumbnails from enrolled bytes and revokes the temporary sourc
   expect(revoke).toHaveBeenCalledWith(createUrl.mock.results[0]!.value)
 })
 
-describe('local recorded asset source', () => {
-  it('retains aliases and job provenance, but never picks or previews missing bytes', async () => {
-    const held = { ...item, digest: `blake3:${'a'.repeat(64)}`, name: 'same.png' }
-    const missing = { ...held, digest: `blake3:${'b'.repeat(64)}` }
-    const listLocalAssets = vi.fn().mockResolvedValue({ assets: [held, missing].map((asset) => ({
-      asset, aliases: ['original.png', 'same.png'], observations: [{
-        id: 'job', asset, originalName: 'original.png', kind: 'media/image', project: 'default', created: 100,
-        origin: { kind: 'produced', job: 'job-123', node: 'save' },
-      }],
-    })), cursor: 'next' })
-    const source = localAssetSource({ listLocalAssets,
-      checkAssetAvailability: vi.fn().mockResolvedValue([{ digest: held.digest, status: 'available' }, { digest: missing.digest, status: 'missing' }]),
-    } as unknown as DinksterConnection)
-    const page = await source.page({ query: 'original', kind: 'media/*', limit: 24 })
-    expect(page.cursor).toBe('next')
-    expect(listLocalAssets).toHaveBeenCalledWith({ scope: 'local', q: 'original', limit: 24 })
-    expect(page.items.map((row) => row.id)).toEqual([`local-assets:${held.digest}`, `local-assets:${missing.digest}`])
-    expect(committableAssetRef(page.items[0]!)).toEqual({ digest: held.digest, name: held.name, size: held.size, mediaType: held.mediaType, virtualPath: held.virtualPath })
-    expect(page.items[0]!.details).toContainEqual({ label: 'Origin job', text: 'job-123' })
-    expect(page.items[0]!.details).toContainEqual({ label: 'Aliases', text: 'original.png, same.png' })
-    const absent = assetEntryOf(page.items[1]!, (digest) => `/assets/${digest}`)
-    expect(absent.badges).toContain('missing')
-    expect(absent.thumbUrl).toBeUndefined()
-    expect(absent.thumbRender).toBeUndefined()
-    expect(assetEntryPickable(['image/*'], 'media/image')(absent)).toBe(false)
-    expect(committableAssetRef(page.items[1]!)).toBeUndefined()
-  })
-})
-
 describe('asset browser helpers', () => {
   it('imports 3D files through classified admission with their own cap and inferred MIME type', async () => {
     vi.stubGlobal('window', {})
@@ -140,6 +111,10 @@ describe('asset browser helpers', () => {
     expect(isCompatible(latent, ['.latent'], 'data/latent')).toBe(true)
     expect(isCompatible({ ...latent, name: 'example.latent.bak' }, ['.latent'], 'data/latent')).toBe(false)
     expect(isCompatible(latent, ['.latent'], 'media/image')).toBe(false)
+    const upscaler = { ...item, name: 'upscaler.safetensors', mediaType: 'application/octet-stream', kind: 'model/upscaler' }
+    expect(isCompatible(upscaler, ['application/octet-stream'], 'model/upscale')).toBe(true)
+    expect(isCompatible({ ...upscaler, kind: 'model/upscale' }, [], 'model/upscaler')).toBe(true)
+    expect(isCompatible(upscaler, [], 'model/latent-upscaler')).toBe(false)
   })
   it('accepts video wildcard browse rows without admitting image or audio MIME types', () => {
     const video = { ...item, name: 'clip.webm', mediaType: 'video/webm', kind: 'media/video' }
@@ -176,7 +151,7 @@ describe('asset -> collection adapter', () => {
   it('maps folder rows to navigation entries without a ref (AP10)', () => {
     const folder: AssetBrowserItem = { id: 'mount:m:sub', name: 'sub', folder: true, childCount: 3, virtualPath: 'sub', source: { id: 'mount:m', label: 'm' } }
     const entry = assetEntryOf(folder)
-    expect(entry.folder).toEqual({ path: 'sub' })
+    expect(entry.folder).toEqual({ path: 'sub', count: 3 })
     expect(entry.ref).toBeUndefined()
     expect(entry.badges).toEqual(['folder', '3 items'])
     // and therefore the pick predicate can never accept it
@@ -262,6 +237,38 @@ describe('asset collection source paging', () => {
 })
 
 describe('mount source discovery', () => {
+  it('chooses the first compatible file in display order across pages and leaves an empty list empty', async () => {
+    const newest = { virtualPath: 'mounts/input/z.png', name: 'z.png', digest: 'blake3:z', size: 27, mediaType: 'image/png', kind: 'media/image' }
+    const older = { ...newest, virtualPath: 'mounts/input/a.png', name: 'a.png', digest: 'blake3:a' }
+    const connection = {
+      listMounts: async () => [{ id: 'input', mode: 'read', state: 'ready', kind: 'media/image' }],
+      listMountEntries: async (_mount: string | undefined, options: { cursor?: string; sort?: string }) =>
+        options.cursor === undefined ? { entries: [{ ...older, mediaType: 'image/tiff' }], cursor: 'next' }
+          : { entries: options.sort === 'name' ? [older, newest] : [newest, older] },
+    } as unknown as DinksterConnection
+    expect(await firstAssetFile(connection, ['image/png'], 'media/image', 'newest')).toEqual({
+      digest: 'blake3:z', name: 'z.png', size: 27, mediaType: 'image/png', virtualPath: 'mounts/input/z.png',
+    })
+    expect((await firstAssetFile(connection, ['image/png'], 'media/image', 'name'))?.name).toBe('a.png')
+    expect(await firstAssetFile(connection, ['video/*'], 'media/image', 'newest')).toBeUndefined()
+  })
+
+  it('chooses model files by logical model name rather than mount scan order and ignores disabled folders', async () => {
+    const file = (name: string, digest: string) => ({ name, virtualPath: `mounts/models/${name}`, digest: `blake3:${digest.repeat(64)}`,
+      size: 31, mediaType: 'application/x-safetensors', kind: 'model/checkpoint' })
+    const connection = {
+      fetchModelSettings: async () => ({ locations: [{ enabled: false, mounts: ['disabled'] }, { enabled: true, mounts: ['models'] }] }),
+      listMounts: async () => ['disabled', 'models'].map((id) => ({ id, mode: 'read', state: 'ready' })),
+      listMountEntries: async (mount: string) => ({ entries: mount === 'disabled' ? [file('aaa.safetensors', 'a')]
+        : [file('zeta.safetensors', 'b'), file('beta.safetensors', 'c')] }),
+    } as unknown as DinksterConnection
+    expect(await firstModelFile(connection, 'model/checkpoint')).toEqual({
+      digest: `blake3:${'c'.repeat(64)}`, name: 'beta.safetensors', size: 31,
+      mediaType: 'application/x-safetensors', virtualPath: 'mounts/models/beta.safetensors',
+    })
+    expect(await firstModelFile(connection, 'model/vae')).toBeUndefined()
+  })
+
   it('browses ready and scanning mounts while excluding pending and failed mounts', async () => {
     // The live server exposed comfy-input and comfy-models as mode 'read';
     // a filter written against the invented 'readonly' vocabulary silently
@@ -308,7 +315,7 @@ describe('mount source discovery', () => {
     listMountEntries.mockClear()
     const checkpointSources = await mountAssetSources(connection, 'model/checkpoint')
     expect(checkpointSources.map((source) => source.label)).toEqual(['checkpoints'])
-    expect(listMountEntries).toHaveBeenCalledTimes(3)
+    expect(listMountEntries).toHaveBeenCalledTimes(1)
   })
 
   it('keeps matching typed mounts when one generic-mount probe fails', async () => {

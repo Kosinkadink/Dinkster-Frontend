@@ -21,7 +21,7 @@
  * the backend.
  */
 
-import type { CommandDefinition, CommandExecutionContext, CommandInvocation } from '../commands/contract.js'
+import type { CommandDefinition, CommandExecutionContext, CommandInvocation, CommandOutcome } from '../commands/contract.js'
 import { predictAllocatedId } from '../commands/alloc.js'
 import { coreCommandRegistry } from '../commands/core-commands.js'
 import type { DocumentSession } from '../commands/session.js'
@@ -33,8 +33,8 @@ import { buildBypassCandidates, matchBypassInput } from '../compile/bypass.js'
 import { innerConstructAddress, matchBoundaryItem, outerConstructAddress } from '../compile/crossing.js'
 import { effectiveOccurrenceTopology, occurrenceMemberReferenced, type EffectiveLink } from '../compile/effective-topology.js'
 import { occurrenceDynamicView, type ValueOwner } from '../compile/occurrence-view.js'
-import { solveOccurrenceTypes } from '../compile/occurrence-solve.js'
-import type { ControllerMode, GraphDef, Json, NodeData, WorkflowDocument } from '../format/document.js'
+import { occurrenceTypeSolver, solveOccurrenceTypes } from '../compile/occurrence-solve.js'
+import type { ControllerMode, GraphDef, Json, JsonObject, NodeData, WorkflowDocument } from '../format/document.js'
 import { asNodeId, asPortId, isExactWidgetTapRef, isPortEndpoint, occurrenceKey, portAddressKey, sameEndpoint, type LinkEndpoint } from '../ids.js'
 import { subgraphDefIdOf } from '../invariants.js'
 import { buildRerouteIndex, traceEndpoint } from '../reroute.js'
@@ -60,7 +60,7 @@ import {
   type MaterializeFrame,
 } from '../schema/elaborate.js'
 import type { ButtonSpec, DescribedSpec, GroupSpec, InputSpec, NodeSchema, OptionRow } from '../schema/model.js'
-import { canonicalTypeIdOf, typeExprFromTypeId } from '../schema/model.js'
+import { canonicalTypeIdOf, isUpstreamSpec, typeExprFromTypeId } from '../schema/model.js'
 import { correctNumericValue, integerWidgetValue, isIntegerWidgetValue, numericStepConstraints, type IntegerWidgetValue } from '../schema/numeric-step.js'
 import { solveGraphTypes } from '../schema/solve.js'
 import { typesCompatible } from '../schema/type-relations.js'
@@ -125,6 +125,11 @@ export interface AskRequest {
   readonly target: StepPlace
   readonly title: string
   readonly rows: readonly InputSpec[]
+}
+
+/** A live session or an isolated planner with the same allocation authority. */
+export type ActionSession = Pick<DocumentSession, 'doc' | 'allocationActor' | 'dispatch'> & {
+  onOp(listener: () => void): () => void
 }
 
 /**
@@ -208,9 +213,13 @@ export interface PressOptions {
   readonly insideOnly?: boolean
   /** As `insideOnly`, and also refuse a step that waits on a pack function or a lookup. */
   readonly noWait?: boolean
+  /** Field-change steps read one post-edit snapshot and the pre-edit state. */
+  readonly onEdit?: boolean
   /** Commands staged first and stored with the run as its one undo step, such as the user's own edit that led to it. */
   readonly lead?: readonly CommandInvocation[]
   readonly numericCorrections?: CommandInvocation['numericCorrections']
+  /** Commit through the editor's automatic-correction path when supplied. */
+  readonly dispatch?: (invocation: CommandInvocation) => CommandOutcome | Promise<CommandOutcome>
   /** The exact stored batch and its document, before any outside steps run; absent for no change or refusal. */
   readonly onStored?: (record: HistorySnapshotRecord, document: WorkflowDocument) => void
 }
@@ -372,6 +381,8 @@ function defaultValueOf(field: ElaboratedInput, name: string): Json | undefined 
 // ---------------------------------------------------------------------------
 // Looking at a node
 
+export type ActionViewHost = Pick<ActionHost, 'schemaOf' | 'schemaResolverFor' | 'fileFacts' | 'lookupAnswers'>
+
 interface View {
   readonly doc: WorkflowDocument
   readonly graph: GraphDef
@@ -386,7 +397,7 @@ interface View {
   readonly listCountOf: (path: string) => number | undefined
 }
 
-function viewOf(doc: WorkflowDocument, target: StepPlace, host: ActionHost, reading = new Set<string>()): View | undefined {
+function viewOf(doc: WorkflowDocument, target: StepPlace, host: ActionViewHost, reading = new Set<string>()): View | undefined {
   const graph = doc.graphs[target.graphId]
   const stored = graph?.nodes[target.nodeId]
   const path = target.instancePath ?? []
@@ -497,8 +508,11 @@ function viewOf(doc: WorkflowDocument, target: StepPlace, host: ActionHost, read
       if (child !== undefined && sourceNode.mode !== 'bypassed') {
         const def = doc.graphs[child]
         const match = matchBoundaryItem(boundaryItems(def?.boundary, 'outputs'), endpoint)
-        if (!def || !match.ok || match.item.binds.kind === 'unbound') return undefined
+        if (!def || !match.ok) return undefined
         const binding = match.item.binds
+        if (binding.viaReroute !== undefined)
+          return endpointRead(child, [...instancePath, sourceNode.id], { reroute: binding.viaReroute }, mode, onRead)
+        if (binding.kind === 'unbound') return undefined
         const port = binding.kind === 'construct'
           ? innerConstructAddress(def, binding, match.item.id, endpoint.port, (node) => host.schemaOf(doc, child, node)) : undefined
         return endpointRead(child, [...instancePath, sourceNode.id], binding.kind === 'widgetTap'
@@ -535,8 +549,13 @@ function viewOf(doc: WorkflowDocument, target: StepPlace, host: ActionHost, read
     counts ??= solveOccurrenceTypes(doc, resolve, target.graphId, path.map(asNodeId))
     return counts?.listCountOf(node.id, 'input', port)
   }
+  let typeSolver: ReturnType<typeof occurrenceTypeSolver> | undefined
   const elaborated = elaborateInterface(schema, node, connectivity, {
     nodeId: node.id, formulaContexts: contexts, incomingValue, incomingType, listCountOf,
+    incomingCardinality: (port, source) => {
+      typeSolver ??= occurrenceTypeSolver(doc, resolve)
+      return typeSolver.incomingCardinalityOf(graph.id, path.map(asNodeId), node.id, port, source)
+    },
     ...(host.fileFacts === undefined ? {} : { fileFacts: host.fileFacts }),
     ...(host.lookupAnswers === undefined ? {} : { lookupAnswers: host.lookupAnswers }),
   })
@@ -557,7 +576,7 @@ export interface StoredNumberFix {
 }
 
 /** Wired, derived, unstored and not-yet-known values are never correction targets. */
-export function storedNumberFixes(doc: WorkflowDocument, target: StepPlace, host: ActionHost): readonly StoredNumberFix[] {
+export function storedNumberFixes(doc: WorkflowDocument, target: StepPlace, host: ActionViewHost): readonly StoredNumberFix[] {
   const view = viewOf(doc, target, host)
   if (view === undefined) return []
   return elabInputsOf(view.elaborated).flatMap((field): StoredNumberFix[] => {
@@ -597,7 +616,7 @@ export interface StoredSaveTargetFix {
 
 /** Only stored, unwired targets are offered; Project default and derived values stay as they are. */
 export function storedSaveTargetFixes(
-  doc: WorkflowDocument, target: StepPlace, host: ActionHost, readyMounts: ReadonlySet<string>,
+  doc: WorkflowDocument, target: StepPlace, host: ActionViewHost, readyMounts: ReadonlySet<string>,
 ): readonly StoredSaveTargetFix[] {
   const view = viewOf(doc, target, host)
   if (view === undefined) return []
@@ -638,7 +657,7 @@ export interface StoredRuleFix {
 export type StoredProblemFix = StoredNumberFix | StoredRuleFix
 
 /** A failed rule stays manual unless its declaration explicitly enrolls a local fix. */
-export function storedRuleFixes(doc: WorkflowDocument, target: StepPlace, host: ActionHost): readonly StoredRuleFix[] {
+export function storedRuleFixes(doc: WorkflowDocument, target: StepPlace, host: ActionViewHost): readonly StoredRuleFix[] {
   const view = viewOf(doc, target, host)
   if (view === undefined) return []
   const failed = new Set(view.elaborated.diagnostics.filter((diagnostic) => diagnostic.code === 'node.rule.failed')
@@ -686,7 +705,7 @@ export function storedRuleFixes(doc: WorkflowDocument, target: StepPlace, host: 
       })
       return outcome.kind === 'value'
     })
-    return [{ kind: 'rule', rule: index, label: rule.fixLabel, message: rule.message, severity: rule.severity ?? 'warning', fields, cause, stamp,
+    return [{ kind: 'rule', rule: index, label: rule.fixLabel, message: diagnostic.message, severity: rule.severity ?? 'warning', fields, cause, stamp,
       ...(automatic ? { automaticFix: rule.automaticFix! } : {}),
       part: { ...target, prefix: '', steps } }]
   })
@@ -694,7 +713,7 @@ export function storedRuleFixes(doc: WorkflowDocument, target: StepPlace, host: 
 
 /** Recheck every offered correction, then store all of them as one strict step run. */
 export function applyStoredProblemFixes(
-  session: DocumentSession,
+  session: ActionSession,
   fixes: readonly StoredProblemFix[],
   host: ActionHost,
   options: PressOptions & {
@@ -846,7 +865,7 @@ function definitionDriverOf(graph: GraphDef, node: string, port: string): { read
   return net === undefined ? undefined : { from: net.source }
 }
 
-function occurrenceDriverOf(doc: WorkflowDocument, target: StepPlace, port: string, host: ActionHost): { readonly chain: readonly EffectiveLink[]; readonly outside: boolean } {
+function occurrenceDriverOf(doc: WorkflowDocument, target: StepPlace, port: string, host: ActionViewHost): { readonly chain: readonly EffectiveLink[]; readonly outside: boolean } {
   const path = target.instancePath ?? []
   if (path.length === 0) return { chain: [], outside: false }
   const topology = effectiveOccurrenceTopology(doc, host.schemaResolverFor!(doc), {
@@ -1051,7 +1070,7 @@ function unknownWired(context: FormulaContext, locals: Locals, text: string, wir
     return value
   }, (name, fact, availability) => {
     onRead?.(name)
-    if (!availability && fact !== undefined && fact !== 'linked' && fact !== 'linked_type' &&
+    if (!availability && fact !== undefined && fact !== 'linked' && fact !== 'linked_type' && fact !== 'linked_list' &&
       context.values.facts?.get(`${fact}(${name})`) === undefined && wired(name)) needed.push(name)
   })
   return outcome.kind === 'unknown' ? needed : []
@@ -1076,7 +1095,7 @@ class Press {
 
   /** Runs on `store`, a scratch copy shared by every part of one run, so a later part sees what an earlier one staged. */
   constructor(
-    readonly session: DocumentSession,
+    readonly session: ActionSession,
     readonly target: StepPlace,
     readonly host: ActionHost,
     readonly prefix: string,
@@ -1085,6 +1104,13 @@ class Press {
     readonly shownWrites?: ReadonlySet<string>,
   ) {
     this.view = viewOf(store.doc, target, host) ?? refuse('The node is not in the workflow.')
+    if (options.onEdit === true) {
+      const previous = viewOf(session.doc, target, host)
+      this.view = { ...this.view, contexts: new Map([...this.view.contexts].map(([key, context]) => [key, {
+        ...context, scope: { ...context.scope, inOnEdit: true },
+        values: { ...context.values, previous: previous?.contexts.get(key)?.values ?? {} },
+      }])) }
+    }
     this.context = this.view.contexts.get(prefix) ?? refuse('The button is not on the node.')
     this.signal = options.signal ?? new AbortController().signal
     if (prefix !== '') this.retainRead(prefix.slice(0, -1))
@@ -1093,6 +1119,10 @@ class Press {
   // -- staging ---------------------------------------------------------------
 
   stage(actions: readonly Action[]): void {
+    if (this.options.onEdit === true) {
+      this.actions.push(...actions)
+      return
+    }
     for (const action of actions) {
       const invocations = invocationsOf(action, this.store.doc, this.target, this.session.allocationActor, this.host)
       dispatchOn(this.store, invocations, this.session.allocationActor)
@@ -1174,7 +1204,8 @@ class Press {
     if (this.automaticValues.has(path)) return this.automaticValues.get(path)
     const field = inputAt(this.view, path)
     if (field?.spec.automatic !== undefined && !this.wired(path) && !Object.hasOwn(this.view.node.values, path)) {
-      if (this.resolvingAutomatic.has(path)) return UNKNOWN
+      // A setting found upstream is never worked out here.
+      if (this.resolvingAutomatic.has(path) || isUpstreamSpec(field.spec.automatic)) return UNKNOWN
       if (availability) return 'lookup' in field.spec.automatic ? UNKNOWN : context.values.values?.get(name)
       throw new AutomaticNeeded(field)
     }
@@ -1233,7 +1264,7 @@ class Press {
           if (result.state === 'paused') return refuse(PAUSED_MESSAGE)
           if (result.state !== 'ready') return refuse(LOOKUP_FAILED_MESSAGE)
           value = result.value
-        } else {
+        } else if ('formula' in automatic) {
           value = await this.formula(automatic.formula, scope, localOf(defaultValue, rowKind(pending.spec)), this.declarationLocals)
         }
         this.automaticValues.set(path, localOf(automaticValueOf(pending.spec, value as Json) ?? defaultValue, rowKind(pending.spec)))
@@ -1874,7 +1905,7 @@ const ASKS_THE_USER = new Set<Step['step']>(['pick', 'ask', 'openPicker', 'openE
  * press is one undo step, or nothing when it fails or is cancelled.
  */
 export async function runPress(
-  session: DocumentSession,
+  session: ActionSession,
   target: PressTarget,
   host: ActionHost,
   options: PressOptions = {},
@@ -1896,7 +1927,7 @@ export async function runPress(
  * Steps outside the workflow run after that, part by part.
  */
 export async function runSteps(
-  session: DocumentSession,
+  session: ActionSession,
   parts: readonly StepPart[],
   host: ActionHost,
   options: PressOptions = {},
@@ -1904,13 +1935,98 @@ export async function runSteps(
   return run(session, parts, host, options)
 }
 
+/** Declarations triggered by explicit field edits, never by their resulting writes. */
+export function onEditParts(before: WorkflowDocument, after: WorkflowDocument, invocation: CommandInvocation, host: ActionViewHost,
+  instancePath: readonly string[] = []): readonly (StepPart & { readonly field: string })[] {
+  const targets = new Map<string, { place: StepPlace; fields: Set<string> }>()
+  const wireGraphs = new Set<string>()
+  const paths = new Map<string, readonly string[]>()
+  const add = (graphId: string, nodeId: string, field: string): void => {
+    const key = JSON.stringify([graphId, nodeId])
+    const target = targets.get(key) ?? { place: { graphId, nodeId,
+      ...(graphId === after.root ? {} : { instancePath: paths.get(graphId) ?? instancePath }) }, fields: new Set<string>() }
+    target.fields.add(field)
+    targets.set(key, target)
+  }
+  const visit = ({ command, params: raw }: CommandInvocation): void => {
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return
+    const params = raw as JsonObject
+    if (command === 'batch' && Array.isArray(params.invocations)) {
+      for (const child of params.invocations) visit(child as unknown as CommandInvocation)
+      return
+    }
+    const graphId = params.graphId, nodeId = params.nodeId
+    if (typeof graphId === 'string' && ['link.connect', 'link.disconnect', 'link.rewire', 'link.rewireSource',
+      'net.connectInput', 'net.disconnectInput', 'net.setSource', 'net.remove', 'reroute.remove',
+      'graph.deleteItems', 'node.remove'].includes(command)) wireGraphs.add(graphId)
+    if (command.startsWith('occurrence.link.') && typeof params.bodyGraph === 'string') {
+      const owner = params.owner as JsonObject
+      if (Array.isArray(owner?.instancePath) && typeof owner.node === 'string') {
+        wireGraphs.add(params.bodyGraph)
+        paths.set(params.bodyGraph, [...owner.instancePath as string[], owner.node])
+      }
+    }
+    if (typeof graphId !== 'string' || typeof nodeId !== 'string' || before.graphs[graphId]?.nodes[nodeId] === undefined) return
+    if (command === 'node.setValue' && typeof params.inputId === 'string' &&
+      JSON.stringify(before.graphs[graphId]?.nodes[nodeId]?.values[params.inputId]) !== JSON.stringify(after.graphs[graphId]?.nodes[nodeId]?.values[params.inputId])) add(graphId, nodeId, params.inputId)
+    if (command === 'node.setValues') {
+      const oldValues = before.graphs[graphId]!.nodes[nodeId]!.values
+      const values = after.graphs[graphId]?.nodes[nodeId]?.values ?? {}
+      for (const field of new Set([...Object.keys(oldValues), ...Object.keys(values)])) {
+        if (JSON.stringify(oldValues[field]) !== JSON.stringify(values[field])) add(graphId, nodeId, field)
+      }
+    }
+    if (command === 'dynamic.selectOption' && typeof params.construct === 'string' &&
+      before.graphs[graphId]?.nodes[nodeId]?.dynamic?.[params.construct]?.selected !== after.graphs[graphId]?.nodes[nodeId]?.dynamic?.[params.construct]?.selected) add(graphId, nodeId, params.construct)
+  }
+  visit(invocation)
+  for (const graphId of wireGraphs) {
+    const previous = before.graphs[graphId], current = after.graphs[graphId]
+    if (previous === undefined || current === undefined) continue
+    for (const node of Object.values(current.nodes)) {
+      if (previous.nodes[node.id] === undefined) continue
+      const place = { graphId, nodeId: node.id, ...(graphId === after.root ? {} : { instancePath: paths.get(graphId) ?? instancePath }) }
+      const view = viewOf(after, place, host)
+      if (view === undefined) continue
+      for (const field of elabInputsOf(view.elaborated)) {
+        if (!field.spec.onEdit?.length) continue
+        const path = valueKeyOf(field)
+        const driver = (doc: WorkflowDocument, graph: GraphDef): unknown => {
+          if (place.instancePath?.length) return occurrenceDriverOf(doc, place, path, host).chain.map((link) => link.from)
+          const from = definitionDriverOf(graph, node.id, path)?.from
+          if (from === undefined) return undefined
+          const trace = traceEndpoint(graph, from)
+          return trace.kind === 'output' ? trace.ref : trace.kind === 'tapValue' ? { node: trace.node, tap: trace.input } : trace.kind
+        }
+        if (JSON.stringify(driver(before, previous)) !== JSON.stringify(driver(after, current))) add(graphId, node.id, path)
+      }
+    }
+  }
+  return [...targets.values()].flatMap(({ place, fields }) => {
+    const view = viewOf(after, place, host)
+    if (view === undefined) return []
+    const constructs = constructsOf(view.schema, view.node.dynamic)
+    return [...fields].flatMap((field) => {
+      const input = inputAt(view, field)
+      const construct = constructs.get(field)
+      const specs = input?.spec.onEdit ?? (construct?.kind === 'choice' ? construct.onEdit : undefined)
+      if (!specs?.length) return []
+      const prefix = [...view.contexts].find(([, context]) => [...context.paths.values()].includes(field))?.[0]
+      if (prefix === undefined) return []
+      return [{ ...place, field, prefix, steps: decodeSteps(specs) }]
+    })
+  })
+}
+
 /** A failure; a message the caller passed is shown as it is, any other after "Nothing was changed." */
 const failedOutcome = (message: string, notes: readonly string[] = [], own = false): PressOutcome =>
   ({ kind: 'failed', message: own ? message : `Nothing was changed. ${message}`, warning: true, skipped: [], notes })
 
-async function run(session: DocumentSession, parts: readonly StepPart[], host: ActionHost, options: PressOptions, shownWrites?: ReadonlySet<string>): Promise<PressOutcome> {
+async function run(session: ActionSession, parts: readonly StepPart[], host: ActionHost, options: PressOptions, shownWrites?: ReadonlySet<string>): Promise<PressOutcome> {
   const original = session.doc
   const stale = options.staleMessage ?? STALE_MESSAGE
+  if (options.onEdit === true && parts.some((part) => part.steps.some((step) =>
+    !['set', 'reset', 'swap', 'setEach'].includes(step.step)))) return failedOutcome('A field change can only Set, Reset, Swap or SetEach.')
   if (options.insideOnly === true || options.noWait === true) {
     const steps = parts.flatMap((part) => part.steps)
     if (steps.some((step) => isOutsideStep(step) || ASKS_THE_USER.has(step.step))) return failedOutcome(INSIDE_ONLY_MESSAGE)
@@ -2009,9 +2125,10 @@ async function run(session: DocumentSession, parts: readonly StepPart[], host: A
       changed += rebuilt.written
     }
     if (invocations.length > 0) {
-      const outcome = session.dispatch({ ...batch(invocations),
+      const invocation = { ...batch(invocations),
         ...(options.numericCorrections === undefined ? {} : { numericCorrections: options.numericCorrections }),
-      })
+      }
+      const outcome = options.dispatch === undefined ? session.dispatch(invocation) : await options.dispatch(invocation)
       if (!outcome.ok) refuse(outcome.diagnostics.find((item) => item.severity === 'error')?.message ?? 'The change could not be made.')
       else if (outcome.forward.length > 0) stored = { record: { forward: outcome.forward, inverse: outcome.inverse }, document: outcome.doc }
     }
@@ -2252,7 +2369,7 @@ export function buttonAvailability(doc: WorkflowDocument, target: PressTarget, h
         try {
           evaluateIn(scope, locals, text, requiredRead, (name, fact, availability) => {
             checkRead(scope, name)
-            if (!availability && fact !== undefined && fact !== 'linked' && fact !== 'linked_type' &&
+            if (!availability && fact !== undefined && fact !== 'linked' && fact !== 'linked_type' && fact !== 'linked_list' &&
               scope.values.facts?.get(`${fact}(${name})`) === undefined && wiredName(name, scope)) needed.push(name)
           }, true)
         } catch (error) {

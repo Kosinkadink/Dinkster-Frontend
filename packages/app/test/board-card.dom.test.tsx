@@ -166,6 +166,7 @@ it('edits exposed save destinations through the canvas choosers and keeps summar
   vi.spyOn(HTMLDialogElement.prototype, 'close').mockImplementation(function (this: HTMLDialogElement) { this.open = false })
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const backend = app.backends.get()[0]!
+  vi.spyOn(backend.connection, 'fetchModelSettings').mockResolvedValue({ locations: [] } as never)
   vi.spyOn(backend.connection, 'fetchMountSettings').mockResolvedValue({ activeOutputMount: 'output', mountChangesAllowed: false,
     mounts: [{ id: 'output', mode: 'readwrite', state: 'ready' }, { id: 'alternate', mode: 'readwrite', state: 'ready' }] })
   const entry = (inputId: string) => ({ graphId: 'g0', nodeId: 'n0', inputId, ...(inputId === 'layers' ? { label: 'Compositor' } : {}) })
@@ -206,7 +207,11 @@ it('edits exposed save destinations through the canvas choosers and keeps summar
       root.querySelector<HTMLButtonElement>('[aria-label="Edit destination"]')!.click()
       const dialog = () => document.querySelector('[data-testid="exposed-editor-space"]')!
       await vi.waitFor(() => expect(dialog()?.querySelector('input')).not.toBeNull())
-      const mount = [...dialog().querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.includes('Project default'))!
+      const mount = await vi.waitFor(() => {
+        const button = [...dialog().querySelectorAll<HTMLButtonElement>('button')].find((candidate) => candidate.textContent?.includes('Project default'))
+        expect(button).toBeDefined()
+        return button!
+      })
       mount.click()
       await vi.waitFor(() => expect(document.querySelector('[role="option"]')).not.toBeNull())
       ;[...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((button) => button.textContent === 'alternate')!.click()
@@ -249,7 +254,7 @@ it('chooses secrets on cards and in App View without storing credentials or acce
   const principal = createSignal(0)
   Object.defineProperty(backend.connection, 'principalGeneration', { value: principal })
   const presence = { name: 'original', set: true, source: 'account' as const, fallback: false, canManageDeployment: false }
-  vi.spyOn(backend.connection, 'fetchSecretNames').mockResolvedValue({ names: ['original', 'saved'], canManageDeployment: false })
+  const names = vi.spyOn(backend.connection, 'fetchSecretNames').mockResolvedValue({ names: ['original', 'saved'], canManageDeployment: false })
   vi.spyOn(backend.connection, 'fetchSecretPresence').mockResolvedValue(presence)
   const save = vi.spyOn(backend.connection, 'saveSecret').mockRejectedValue(new Error('Never display this server detail'))
   const input = { graphId: 'g0', nodeId: 'n0', inputId: 'credential' }
@@ -292,12 +297,24 @@ it('chooses secrets on cards and in App View without storing credentials or acce
       expect(dialog().textContent).not.toContain('typed-credential')
       expect(password.value).toBe('typed-credential')
       button('Cancel').click()
-      await open()
+      await Promise.resolve()
+      let finishNames!: (value: { names: readonly string[]; canManageDeployment: boolean }) => void
+      names.mockImplementationOnce(() => new Promise((resolve) => { finishNames = resolve }))
+      root.querySelector<HTMLButtonElement>('[data-testid="exposed-widget-editor"]')!.click()
+      expect(dialog().querySelector('input[type="password"]')).not.toBeNull()
       expect(dialog().querySelector<HTMLInputElement>('input[type="password"]')!.value).toBe('')
       const name = dialog().querySelector<HTMLInputElement>('input[role="combobox"]')!
-      name.value = 'saved'
-      name.dispatchEvent(new Event('input', { bubbles: true }))
+      name.click()
+      const savedOption = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent === 'saved')!
+      const keptOption = savedOption()
+      expect(keptOption).toBeDefined()
+      finishNames({ names: ['added', 'original', 'saved'], canManageDeployment: false })
+      await vi.waitFor(() => expect([...document.querySelectorAll('[role="option"]')].map((option) => option.textContent)).toContain('added'))
+      expect(savedOption()).toBe(keptOption)
+      savedOption().click()
       await vi.waitFor(() => expect(button('Use secret')?.disabled).toBe(false))
+      expect(dialog().querySelector('input[role="combobox"]')).toBe(name)
+      expect(dialog().textContent).not.toContain('Loading')
       button('Use secret').click()
       await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull())
       if (surface === 'board') {
@@ -337,10 +354,7 @@ it('commits an exposed editor and its writable companions atomically without cha
   const boolean = (id: string, readOnly = false) => ({ kind: 'input' as const, id, optional: false, readOnly,
     type: { kind: 'concrete' as const, name: 'BOOLEAN' }, widget: { widgetType: 'BOOLEAN', options: {}, default: false } })
   const schema: NodeSchema = { type: 'EditorCard', displayName: 'Editor', category: 'test', source: 'v3', isOutputNode: false,
-    body: [{ kind: 'input', id: 'clip', optional: false, type: { kind: 'concrete', name: 'VIDEO_EDIT' },
-      widget: { widgetType: 'VIDEO_EDIT', options: {}, default: {},
-        writes: { strict_duration: 'strict', locked: 'locked', wired: 'wired' } } },
-    { kind: 'group', id: 'curves', keys: { kind: 'numbered', prefix: 'curve', start: 0, pad: 0 },
+    body: [{ kind: 'group', id: 'curves', keys: { kind: 'numbered', prefix: 'curve', start: 0, pad: 0 },
       grows: 'link', minMembers: 1, maxMembers: 2, member: [
         { kind: 'input', id: 'state', optional: false, type: { kind: 'concrete', name: 'CURVE' },
           widget: { widgetType: 'CURVE', options: {}, default: { interpolation: 'linear', points: [{ position: 0, value: 0.2 }, { position: 1, value: 0.7 }] } } },
@@ -364,7 +378,7 @@ it('commits an exposed editor and its writable companions atomically without cha
       producer: { id: 'producer', type: producer.type, values: {} },
     }, links: { wire: { id: 'wire', from: { node: 'producer', port: 'flag' }, to: { node: 'n0', port: 'wired' } } },
     nets: {}, reroutes: {}, nextOrdinal: 2 } }, view: { graphs: {} }, ext: {
-      'dinkster.exposed': [input('clip'), { ...input('curves.curve0.edit'), label: 'Curve' }],
+      'dinkster.exposed': [input('strict'), { ...input('curves.curve0.edit'), label: 'Curve' }],
     },
   }
   try {
@@ -398,19 +412,8 @@ it('commits an exposed editor and its writable companions atomically without cha
       const doc = useSignal(board.session.document)
       return <BoardCard app={app} entry={board} card={doc().items[card.id] as BoardCardItem} onOpen={openWorkflow} onRemove={() => undefined} />
     }, root)
-    const edit = async () => {
-      await vi.waitFor(() => expect(root.querySelector('[data-testid="exposed-widget-editor"]')).not.toBeNull())
-      root.querySelector<HTMLButtonElement>('[data-testid="exposed-widget-editor"]')!.click()
-      await vi.waitFor(() => expect(document.querySelector('[data-testid="video-edit-editor"]')).not.toBeNull())
-      const start = document.querySelector<HTMLInputElement>('[data-testid="video-trim-start-seconds"]')!
-      start.value = '1.75'
-      start.dispatchEvent(new Event('input', { bubbles: true }))
-      start.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-      document.querySelector<HTMLButtonElement>('[data-testid="video-trim-strict"]')!.click()
-      document.querySelector<HTMLButtonElement>('[data-testid="video-edit-apply"]')!.click()
-      await vi.waitFor(() => expect(document.querySelector('[data-testid="video-edit-editor"]')).toBeNull())
-    }
     const editCurve = async () => {
+      await vi.waitFor(() => expect(root.querySelector('[aria-label="Edit Curve"]')).not.toBeNull())
       root.querySelector<HTMLButtonElement>('[aria-label="Edit Curve"]')!.click()
       const dialog = () => document.querySelector('[data-testid="exposed-editor-space"]')!
       await vi.waitFor(() => expect(dialog()).not.toBeNull())
@@ -427,15 +430,6 @@ it('commits an exposed editor and its writable companions atomically without cha
       dialog().querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click()
     }
     try {
-      await edit()
-      const values = (board.session.doc.items[card.id] as BoardCardItem).values
-      expect(values[exposedKey(input('clip'))]).toEqual({ trim: { start_time: 1.75 } })
-      expect(values[exposedKey(input('strict'))]).toBe(true)
-      expect(JSON.stringify(saved.store.doc)).toBe(before)
-      expect(applyCardInputs(saved.store.doc, values, app.registryForTab(saved)!.resolve)
-        .graphs['g0']!.nodes['n0']!.values).toMatchObject({ clip: { trim: { start_time: 1.75 } }, strict: true, locked: false, wired: false, unrelated: false })
-      board.session.undo()
-      expect((board.session.doc.items[card.id] as BoardCardItem).values).toEqual({})
       await editCurve()
       const curveValues = (board.session.doc.items[card.id] as BoardCardItem).values
       expect(curveValues[exposedKey(input('curves.curve0.state'))]).toEqual({
@@ -450,10 +444,6 @@ it('commits an exposed editor and its writable companions atomically without cha
       expect(JSON.stringify(saved.store.doc)).toBe(before)
       dispose()
       dispose = render(() => <AppView app={app} />, root)
-      await edit()
-      expect(saved.store.doc.graphs['g0']!.nodes['n0']!.values).toMatchObject({ clip: { trim: { start_time: 1.75 } }, strict: true })
-      saved.store.undo()
-      expect(JSON.stringify(saved.store.doc)).toBe(before)
       await editCurve()
       expect(saved.store.doc.graphs['g0']!.nodes['n0']!.values['curves.curve0.state']).toMatchObject({ interpolation: 'linear' })
       expect(saved.store.doc.graphs['g0']!.nodes['n0']!.dynamic?.['curves']?.members).toEqual(['curve0'])
@@ -774,7 +764,7 @@ it('chooses an exposed picture through the canvas quick list without changing th
     field().click()
     await vi.waitFor(() => expect(document.querySelector('[data-editor-surface="asset-quick-list"]')).not.toBeNull())
     const browse = [...document.querySelectorAll<HTMLButtonElement>('[data-editor-surface="asset-quick-list"] button')]
-      .find((button) => button.textContent?.includes('Browse folders'))!
+      .find((button) => button.textContent === 'Browse')!
     browse.click()
     await vi.waitFor(() => expect(document.querySelector<HTMLDialogElement>('[data-modal="widget-asset"]')?.open).toBe(true))
     await vi.waitFor(() => expect(document.querySelector('[data-modal="widget-asset"]')?.textContent).toContain('The backend is not connected.'))

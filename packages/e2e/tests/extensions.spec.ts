@@ -336,6 +336,7 @@ test('fixture WidgetView opens a bounded host-rendered editor and dispatches dec
 
   await page.getByRole('button', { name: 'Toggle right rail' }).click()
   await page.getByTestId('extensions-toggle').click()
+  await expect(page.locator('.body > :is(.dock-panel, .rail)')).toHaveCount(0)
   await page.setViewportSize({ width: 360, height: 640 })
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: -120, y: 80, scale: 1 }))
   await page.mouse.click(...xy(await widgetPoint(page, 'n0', 'stars')))

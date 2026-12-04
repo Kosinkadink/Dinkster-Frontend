@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ButtonSpec, InputSpec, NodeData, NodeSchema, NoteSpec, OutputSpec } from '@dinkster/core'
 import { asNodeId, elaborateInterface, EMPTY_CONNECTIVITY, registerCatalog } from '@dinkster/core'
-import { layoutNode, rowSideEdges, TITLE_START, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, withCompactPreviewRegion, withPreviewRegion, withTextOutputRegion, type TextMeasurer, type WidgetMeasure } from '../src/layout.js'
+import { connectedPortKey, layoutNode, rowSideEdges, TITLE_START, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, withCompactPreviewRegion, withPreviewRegion, withTextOutputRegion, type TextMeasurer, type WidgetMeasure } from '../src/layout.js'
 import { canvasPaintTokens, defaultTokens } from '../src/tokens.js'
 import english from '../../app/src/locales/en.json'
 
@@ -674,29 +674,32 @@ describe('Switch branch display', () => {
     ...schemaOf([pick, branches(input('value', { optional: true, lazy: true }), ['a', 'b', 'c']), output('result')]),
     selector: { input: 'switch', group: 'branch' },
   })
-  const branchState = (values: NodeData['values']) => {
+  const branchState = (values: NodeData['values'], connectedPorts?: ReadonlySet<string>) => {
     const rows = layoutNode(
       selectorSchema(),
       { ...nodeData, values, dynamic: { branch: { members: ['c', 'a', 'b'] } } },
       defaultTokens,
       measure,
       widgetMeasure,
+      connectedPorts === undefined ? {} : { connectedPorts },
     ).rows
     return Object.fromEntries(rows.flatMap((row) =>
-      row.kind === 'ports' && row.input
-        ? [[row.input.portId, row.input.inactive === true ? 'inactive' : 'normal']]
+      row.kind === 'ports' && row.input?.portId.startsWith('branch.')
+        ? [[row.input.portId, row.input.inactive === true ? 'dimmed' : row.input.picked === true ? 'picked' : 'plain']]
         : [],
     ))
   }
 
-  it('dims every branch but the one the stored pick names', () => {
-    const only = (live: string) => Object.fromEntries(['a', 'b', 'c'].map((key) => [`branch.${key}`, key === live ? 'normal' : 'inactive']))
-    expect(branchState({ switch: 'a' })).toMatchObject(only('a'))
-    expect(branchState({ switch: 2 })).toMatchObject(only('b'))
-    expect(branchState({ switch: 'gone' })).toMatchObject(only('c'))
-    expect(branchState({})).toMatchObject(only('c'))
-    expect(branchState({ switch: 3 })).toMatchObject({ 'branch.a': 'normal', 'branch.b': 'normal', 'branch.c': 'normal' })
-    expect(branchState({ switch: true })).toMatchObject({ 'branch.a': 'normal', 'branch.b': 'normal', 'branch.c': 'normal' })
+  it('marks the branch the stored pick names and dims none', () => {
+    const only = (live: string) => Object.fromEntries(['a', 'b', 'c'].map((key) => [`branch.${key}`, key === live ? 'picked' : 'plain']))
+    const none = { 'branch.a': 'plain', 'branch.b': 'plain', 'branch.c': 'plain' }
+    expect(branchState({ switch: 'a' })).toEqual(only('a'))
+    expect(branchState({ switch: 2 })).toEqual(only('b'))
+    expect(branchState({ switch: 'gone' })).toEqual(only('c'))
+    expect(branchState({})).toEqual(only('c'))
+    expect(branchState({ switch: 3 })).toEqual(none)
+    expect(branchState({ switch: true })).toEqual(none)
+    expect(branchState({ switch: 'a' }, new Set([connectedPortKey('in', 'switch')]))).toEqual(none)
   })
 })
 
@@ -812,12 +815,25 @@ describe('sizing', () => {
     }
   })
 
-  it('auto width grows with the title but stays clamped', () => {
+  it('auto width fits titles and opted-in static options but stays clamped', () => {
     const short = doLayout([output('x')], 'A')
     const long = doLayout([output('x')], 'A very long node display name indeed')
     expect(long.width).toBeGreaterThan(short.width)
     const absurd = doLayout([output('x')], 'x'.repeat(500))
     expect(absurd.width).toBe(defaultTokens.nodeMaxAutoWidth)
+
+    const combo = (options: string[], fitOptions?: true) => schemaOf([widget('ratio', {
+      widget: { widgetType: 'COMBO', options: { options }, ...(fitOptions ? { fitOptions } : {}) },
+    })])
+    const narrow = layoutNode(combo(['1:1']), nodeData, defaultTokens, measure, widgetMeasure)
+    const choices = ['1:1', '2:3 (Portrait Photo)', '9:16 (Portrait Widescreen)']
+    const ordinary = layoutNode(combo(choices), nodeData, defaultTokens, measure, widgetMeasure)
+    expect(ordinary.width).toBe(narrow.width)
+    const ratios = combo(choices, true)
+    const first = layoutNode(ratios, { ...nodeData, values: { ratio: '1:1' } }, defaultTokens, measure, widgetMeasure)
+    const selected = layoutNode(ratios, { ...nodeData, values: { ratio: '2:3 (Portrait Photo)' } }, defaultTokens, measure, widgetMeasure)
+    expect(first.width).toBeGreaterThan(narrow.width)
+    expect(selected.width).toBe(first.width)
   })
 
   it('keeps auto width independent of above-node execution-arm indicators', () => {
@@ -875,17 +891,20 @@ describe('sizing', () => {
     expect(opened.preview).toEqual({ ...compact.preview, compact: undefined, height: openPreview.height })
     expect(opened.height).toBe(compact.height - defaultTokens.previewCaptionHeight + openPreview.height)
 
-    // Rows the open node hides are laid out while minimized only for their
-    // pins; a long label in the collapsed Advanced section must not widen it.
+    // Opening or closing a section never changes the node's width: a long
+    // label in the collapsed Advanced section widens it closed, open and minimized.
     const hiddenWide = schemaOf([
       output('result'),
       { kind: 'section', id: 'advanced', displayName: 'Advanced', collapsedByDefault: true, rows: [widget('a deliberately long advanced setting label')] },
     ], 'A')
-    const open = layoutNode(hiddenWide, nodeData, defaultTokens, measure, widgetMeasure)
-    expect(open.rows.some((row) => row.kind === 'widget')).toBe(false)
-    expect(open.width).toBe(defaultTokens.nodeMinWidth)
+    const closed = layoutNode(hiddenWide, nodeData, defaultTokens, measure, widgetMeasure)
+    const expanded = layoutNode(hiddenWide, nodeData, defaultTokens, measure, widgetMeasure, { sectionOverrides: { advanced: false } })
+    expect(closed.rows.some((row) => row.kind === 'widget')).toBe(false)
+    expect(expanded.rows.some((row) => row.kind === 'widget')).toBe(true)
+    expect(expanded.width).toBeGreaterThan(defaultTokens.nodeMinWidth)
+    expect(closed.width).toBe(expanded.width)
     expect(layoutNode(hiddenWide, nodeData, defaultTokens, measure, widgetMeasure, { minimized: true }).width)
-      .toBe(defaultTokens.nodeMinWidth)
+      .toBe(expanded.width)
 
     const familySchema = schemaOf([{
       kind: 'group',
@@ -1047,38 +1066,6 @@ describe('manual size override', () => {
     expect(second.minHeight).toBe(natural.height + 2 * lines)
   })
 
-  it('does not give manual height surplus to an inactive core.text branch', () => {
-    const items: NodeSchema['body'] = [
-      input('switch', { type: { kind: 'union', names: ['INT', 'BOOLEAN'] }, optional: true }),
-      {
-        kind: 'group', id: 'branch', keys: { kind: 'named', names: ['active', 'inactive'] }, grows: 'link', minMembers: 1,
-        value: input('value', {
-          type: { kind: 'concrete', name: 'STRING' },
-          optional: true,
-          lazy: true,
-          widget: { widgetType: 'STRING', options: { multiline: true } },
-        }),
-      },
-      input('after'),
-    ]
-    const schema: NodeSchema = {
-      ...schemaOf(items),
-      selector: { input: 'switch', group: 'branch' },
-    }
-    const selected = { ...nodeData, values: { switch: 'active' }, dynamic: { branch: { members: ['active', 'inactive'] } } }
-    const natural = layoutNode(schema, selected, defaultTokens, measure, widgetMeasure)
-    const grown = layoutNode(schema, selected, defaultTokens, measure, widgetMeasure, {
-      size: { width: natural.width, height: natural.height + 61 },
-    })
-    const multilineHeight = defaultTokens.rowGeometry.fieldInsetY * 2 + defaultTokens.multilineText.labelHeight +
-      2 * defaultTokens.multilineText.lineHeight + 2 * defaultTokens.multilineText.padding
-    expect(grown.rows[1]).toMatchObject({ kind: 'section', sectionId: 'group:branch' })
-    expect(grown.rows[2]).toMatchObject({ kind: 'widget', inputId: 'branch.active', height: multilineHeight + 61 })
-    expect(grown.rows[3]).toMatchObject({ kind: 'widget', inputId: 'branch.inactive', height: multilineHeight, inactive: true })
-    expect(grown.rows[4]!.y - natural.rows[4]!.y).toBe(61)
-    expect(grown.pins.find((pin) => pin.portId === 'after')!.y - natural.pins.find((pin) => pin.portId === 'after')!.y).toBe(61)
-  })
-
   it('leaves core.line and every following row at natural geometry when manually grown', () => {
     const represented = widget('text', {
       type: { kind: 'concrete', name: 'STRING' },
@@ -1164,23 +1151,23 @@ describe('in-node text output region', () => {
     expect(folded.height).toBe(withTextOutputRegion(base, defaultTokens, 20).height - row * 6)
   })
 
-  it('takes the node height in whole rows, at least two, and keeps the text boxes', () => {
+  it('takes the node height by the pixel, at least two rows, and keeps the text boxes', () => {
     const base = doLayout([widget('prompt', { type: { kind: 'concrete', name: 'STRING' }, widget: { widgetType: 'STRING', options: { multiline: true } } }), widget('w')])
     const caption = defaultTokens.previewCaptionHeight
     const row = defaultTokens.rowHeight
     const two = withTextOutputRegion(base, defaultTokens, 1)
-    // A node made two and a half rows taller shows two more whole rows.
+    // A node made two and a half rows taller gives all of it to the region.
     const taller = withTextOutputRegion({ ...base, height: two.height + row * 2.5 }, defaultTokens, 1)
-    expect(taller.textOutput?.height).toBe(caption + row * 4)
-    expect(taller.height).toBe(two.height + row * 2)
+    expect(taller.textOutput?.height).toBe(caption + row * 4.5)
+    expect(taller.height).toBe(two.height + row * 2.5)
     expect(taller.rows).toEqual(two.rows)
     // Sized shorter than two rows, it keeps two.
     expect(withTextOutputRegion({ ...base, height: base.minHeight + 1 }, defaultTokens, 6).textOutput?.height).toBe(caption + row * 2)
     expect(two.minHeight).toBe(two.height)
-    // Dragging the bar moves the edge by whole rows.
-    const dragged = projectNodeLayoutHeight(two, two.height + row * 1.5, defaultTokens)
-    expect(dragged.textOutput?.height).toBe(caption + row * 3)
-    expect(dragged.height).toBe(two.height + row)
+    // Dragging the bar moves the edge with the pointer.
+    const dragged = projectNodeLayoutHeight(two, two.height + 7, defaultTokens)
+    expect(dragged.textOutput?.height).toBe(caption + row * 2 + 7)
+    expect(dragged.height).toBe(two.height + 7)
     expect(dragged.rows).toEqual(two.rows)
     expect(projectNodeLayoutHeight(two, 0, defaultTokens).textOutput?.height).toBe(caption + row * 2)
   })

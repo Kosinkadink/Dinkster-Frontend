@@ -4,6 +4,7 @@ import Copy from 'lucide-solid/icons/copy'
 import { ProductActionLabel, ProductButton, ProductIcon, ProductIconButton } from './controls.js'
 import { ProductErrorBanner } from './messages.js'
 import { useProductStrings } from './strings.js'
+import { copyText } from './clipboard.js'
 
 export function ProductCommandBlock(props: {
   value: string
@@ -34,7 +35,7 @@ export function ProductCommandBlock(props: {
           setFailed(false)
           setPending(true)
           try {
-            await (props.copy ? props.copy(props.value) : navigator.clipboard.writeText(props.value))
+            await (props.copy ? props.copy(props.value) : copyText(props.value))
             if (!disposed) {
               setCopied(true)
               timer = setTimeout(() => setCopied(false), 2000)
@@ -111,7 +112,7 @@ export function ProductCopyValue(props: {
               if (pending()) return
               setPending(true)
               try {
-                await navigator.clipboard.writeText(props.value)
+                await copyText(props.value)
                 setFailed(false)
                 props.onCopied()
               } catch {

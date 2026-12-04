@@ -254,16 +254,16 @@ describe('companion value painting', () => {
     ['current expected', { companion: { value: 1.3, state: 'expected' as const }, connected: true }],
     ['recipe-proven cached', { companion: { value: 1.3, state: 'cached' as const }, connected: true }],
     ['stale/unproven', { companion: { value: 1.3, state: 'stale' as const }, connected: true }],
-  ])('formats %s FLOAT values with the row step precision', (_name, extra) => {
+  ])('shows %s FLOAT values without step padding', (_name, extra) => {
     const { ctx, calls, measured } = fakeCtx()
     createRegistryPainter(registry)({ ...argsWith(ctx, extra), row: floatRow })
-    expect(calls.some((call) => call.text === '1.30')).toBe(true)
-    expect(measured).toContain('1.30')
+    expect(calls.some((call) => call.text === '1.3')).toBe(true)
+    expect(measured).toContain('1.3')
   })
 
-  it('formats dormant struck FLOAT values with the same descriptor precision', () => {
+  it('shows dormant struck whole FLOAT values with a decimal point', () => {
     const { ctx, calls } = fakeCtx()
     createRegistryPainter(registry)({ ...argsWith(ctx, { connected: true, value: 8 }), row: floatRow })
-    expect(calls.some((call) => call.text === '8.00')).toBe(true)
+    expect(calls.some((call) => call.text === '8.0')).toBe(true)
   })
 })

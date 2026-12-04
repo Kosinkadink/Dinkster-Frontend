@@ -29,8 +29,9 @@ import {
   sameLineSchema,
   type RowStateExample,
 } from '../../canvas/gallery/row-states.js'
-import { CanvasRowFocus, CanvasRowFrame, CanvasRowList, CanvasSidePart, ProductSection } from '../src/index.js'
+import { CanvasRowFocus, CanvasRowFrame, CanvasRowList, CanvasSidePart, ProductSection, ProductScrollbar } from '../src/index.js'
 import { ButtonAskContent, ButtonBoxView } from '../../app/src/ButtonOverlays.js'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import {
   MARGIN,
   NODE_WIDTH,
@@ -129,7 +130,7 @@ function SceneCard(props: {
     data-testid={`row-states-${props.example.id}`}
   />
   return (
-    <figure class="dinkster-canvas-example">
+    <><figure class="dinkster-canvas-example">
       <Show when={props.example.focus !== undefined || props.example.result !== undefined || props.example.pick !== undefined || props.example.ask !== undefined} fallback={picture}>
       <div class="dinkster-canvas-example-stage" data-fixed-surfaces={props.example.result !== undefined}>
         {picture}
@@ -184,13 +185,13 @@ function SceneCard(props: {
             {...(props.example.pick!.state === 'ready' ? { highlight: 0 } : {})}
             listMaxHeight={156}
             {...(props.example.pick!.state === 'empty' ? { empty: 'No options available' } : {})}
-            {...(props.example.pick!.state === 'failed' ? { status: { tone: 'error' as const, text: 'Could not load options', action: { id: 'retry', label: 'Try again', onClick: () => undefined } } } : {})}
+            {...(props.example.pick!.state === 'failed' ? { status: { tone: 'error' as const, text: 'Could not load options', action: { id: 'retry', label: 'Try again', icon: RotateCcw, onClick: () => undefined } } } : {})}
           />
         )}</Show>
       </div>
       </Show>
       <figcaption class="dinkster-metadata">{props.example.caption}</figcaption>
-    </figure>
+    </figure><ProductScrollbar /></>
   )
 }
 

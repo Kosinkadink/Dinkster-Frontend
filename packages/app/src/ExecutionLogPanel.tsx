@@ -7,9 +7,11 @@
  */
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import ArrowDownToLine from 'lucide-solid/icons/arrow-down-to-line'
+import FolderOpen from 'lucide-solid/icons/folder-open'
+import LocateFixed from 'lucide-solid/icons/locate-fixed'
 import { activeLocale, formatDate, formatNumber, type RuntimeErrorDetail } from '@dinkster/core'
 import type { ExecutionLogEntry, ExecutionState } from '@dinkster/client'
-import { ProductLogRow, ProductProgress } from '@dinkster/ui'
+import { ProductButton as SharedProductButton, ProductLogRow, ProductProgress, ProductScrollbar } from '@dinkster/ui'
 import { LogCopyButton, LogTimestamp } from './ActivityLog.js'
 import { useAppMessage } from './locale.js'
 import { useSignal } from './solid-adapter.js'
@@ -96,6 +98,7 @@ export interface ExecutionLogPanelProps {
   /** Focus/center the node on canvas. */
   readonly onFocusNode?: (execution: ExecutionState, runtimeNodeId: string) => void
   readonly canFocusNode?: (execution: ExecutionState, runtimeNodeId: string) => boolean
+  readonly onShowProjects?: () => void
   /**
    * External ask to show one scene node's rows, as the set of runtime ids
    * attributed to it; the token distinguishes repeats.
@@ -255,17 +258,15 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
     const id = row.runtimeNodeId
     if (props.onFocusNode === undefined || props.canFocusNode?.(entry, id) === false) return <span>{nodeTitle(entry, id)}</span>
     return (
-      <ProductButton
-        type="button"
-        variant="ghost"
-        size="compact"
-        class="execution-log-node"
+      <SharedProductButton
+        density="panel"
+        icon={LocateFixed}
         data-testid="execution-log-node"
         data-tooltip-label={message('executionLog.title.showNode', { id: nodeTitle(entry, id) })}
         onClick={() => props.onFocusNode?.(entry, id)}
       >
         {nodeTitle(entry, id)}
-      </ProductButton>
+      </SharedProductButton>
     )
   }
 
@@ -354,10 +355,18 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
                   detail={row().runtime === undefined ? undefined : <Show when={row().runtime}>{(runtime) => <>
                     <Show when={runtime().hints?.length}><RuntimeErrorHints hints={runtime().hints!} /></Show>
                     <pre class="traceback">{runtime().traceback.join('\n')}</pre>
-                    <Show when={runtime().currentInputs}><pre class="traceback">{JSON.stringify(runtime().currentInputs, null, 2)}</pre></Show>
+                    <ProductScrollbar />
+                    <Show when={runtime().currentInputs}><pre class="traceback">{JSON.stringify(runtime().currentInputs, null, 2)}</pre><ProductScrollbar /></Show>
                   </>}</Show>}
                 >
-                  <Show when={row().progress} fallback={<span classList={{ 'execution-log-console': row().rewriteId !== undefined }}>{row().message}</span>}>{(progress) => {
+                  <Show when={row().progress} fallback={<>
+                    <span classList={{ 'execution-log-console': row().rewriteId !== undefined }}>{row().message}</span>
+                    <Show when={row().runtime?.exceptionType === 'project-environment' && props.onShowProjects}>
+                      {' '}<SharedProductButton intent="neutral" icon={FolderOpen} onClick={() => props.onShowProjects?.()}>
+                        {message('shell.panel.projects.title')}
+                      </SharedProductButton>
+                    </Show>
+                  </>}>{(progress) => {
                     const count = (lowercase = false) => progress().total !== undefined && progress().total! > 0
                       ? message(lowercase ? 'executionLog.progress.phaseCount' : 'executionLog.progress.count', { step: progress().step ?? 0, total: progress().total! })
                       : message(lowercase ? 'executionLog.progress.phaseStep' : 'executionLog.progress.step', { step: progress().step ?? 0 })
@@ -384,6 +393,7 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
           </Show>
         </Show>
       </div>
+      <ProductScrollbar />
       <Show when={!followsTail() && visibleRows().length > 0}>
         <ProductButton
           icon={ArrowDownToLine}

@@ -874,7 +874,7 @@ describe('shared model management', () => {
   const folder = { id: 'studio', path: '/models/checkpoints', mode: 'read' as const, visibility: 'opt-in' as const, kind: 'model/checkpoint' }
   const state = { settings: { version: 1 as const, locations: [folder], downloadLocation: null },
     locations: [{ ...folder, mounts: ['studio-checkpoint'], enabled: false, active: true }],
-    revision: 'revision-one', project: 'work / client', changesAllowed: true, restartRequired: false, pendingRemovals: [], hiddenModels: [] }
+    revision: 'revision-one', project: 'work / client', changesAllowed: true, changesNeedRestart: false, restartRequired: false, pendingRemovals: [], hiddenModels: [] }
 
   it('keeps discovery incomplete and unavailable facts distinct and rejects mismatched or malformed observations', async () => {
     const fixtures = JSON.parse(readFileSync(new URL('./fixtures/model-location-children.json', import.meta.url), 'utf8')) as Record<string, unknown>
@@ -931,6 +931,34 @@ describe('shared model management', () => {
     closing.abort(new Error('Panel closed'))
     await canceled
     expect(transportSignal?.aborted).toBe(true)
+  })
+
+  it('inspects a folder that is not added yet and reads whether folder changes wait for a restart', async () => {
+    const fixtures = JSON.parse(readFileSync(new URL('./fixtures/model-location-children.json', import.meta.url), 'utf8')) as Record<string, Record<string, unknown>>
+    const { location: _location, revision: _revision, ...listing } = fixtures['available']!
+    let payload: unknown = { ...listing, path: '/new models' }
+    let requested: { url: string; init: RequestInit | undefined } | undefined
+    const connection = new DinksterConnection({ id: C0, baseUrl: '/engine', clientId: 'test',
+      webSocketFactory: () => ({}) as WebSocketLike, fetchFn: async (url, init) => {
+        requested = { url, init }
+        return jsonResponse(200, payload)
+      } })
+    const inspected = await connection.inspectModelFolder('/new models')
+    expect(requested?.url).toBe('/engine/api/models/inspect')
+    expect(requested?.init?.method).toBe('POST')
+    expect(JSON.parse(String(requested?.init?.body))).toEqual({ path: '/new models' })
+    expect(inspected.path).toBe('/new models')
+    expect(inspected.children.status).toBe('available')
+    payload = { ...listing }
+    await expect(connection.inspectModelFolder('/new models')).rejects.toThrow('Malformed model folder children')
+
+    const { changesNeedRestart: _changesNeedRestart, ...olderEngine } = state
+    payload = olderEngine
+    expect((await connection.fetchModelSettings()).changesNeedRestart).toBe(false)
+    payload = { ...state, changesNeedRestart: true }
+    expect((await connection.fetchModelSettings()).changesNeedRestart).toBe(true)
+    payload = { ...state, changesNeedRestart: 'yes' }
+    await expect(connection.fetchModelSettings()).rejects.toThrow('Malformed model settings')
   })
 
   it('preserves shared configuration separately from project state and sends revision-checked edits', async () => {
@@ -1409,7 +1437,7 @@ describe('local asset catalog and availability', () => {
     return { conn, requests, reply: (value: unknown, code = 200) => { payload = value; status = code } }
   }
 
-  it('rejects malformed and cross-project catalog responses instead of treating them as empty', async () => {
+  it('keeps unassigned file metadata and rejects malformed or foreign-project catalog responses', async () => {
     const { conn, reply } = harness()
     for (const payload of [null, {}, { assets: [null] }, { assets: [entry], cursor: 3 },
       { assets: [{ ...entry, aliases: [42] }] },
@@ -1420,6 +1448,10 @@ describe('local asset catalog and availability', () => {
       reply(payload)
       await expect(conn.listLocalAssets({ scope: 'local' })).rejects.toThrow('malformed')
     }
+    const unassigned = { ...observation, id: 'retained-upload', project: '' }
+    const retained = { ...entry, observations: [observation, unassigned] }
+    reply({ assets: [retained] })
+    expect(await conn.listLocalAssets({ scope: 'local' })).toEqual({ assets: [retained] })
     reply({}, 403)
     await expect(conn.listLocalAssets({ scope: 'local' })).rejects.toThrow('403')
   })
@@ -1436,7 +1468,7 @@ describe('local asset catalog and availability', () => {
     expect(await conn.listProjectOutputs('music', { cursor: 'page/2' })).toEqual({ assets: [] })
     expect(requests.at(-1)?.url).toBe('http://native/api/projects/music/outputs?cursor=page%2F2')
     // A row observed in another project, or a missing cursor, is not this project's answer.
-    for (const payload of [{ assets: [row] }, { assets: [{ ...row, observations: [{ ...produced, project: 'film' }] }], cursor: null }]) {
+    for (const payload of [{ assets: [row] }, ...['film', ''].map((project) => ({ assets: [{ ...row, observations: [{ ...produced, project }] }], cursor: null }))]) {
       reply(payload)
       await expect(conn.listProjectOutputs('music')).rejects.toThrow('malformed')
     }
@@ -3776,22 +3808,31 @@ describe('websocket', () => {
     expect(events[0]).toMatchObject({ kind: 'schemaChanged', connection: C0, epoch: 4 })
   })
 
-  it.each(['mounts_changed', 'library_changed'])('invalidates snapshots on %s without emitting asset or execution data', (type) => {
+  it.each([
+    { message: { type: 'mounts_changed' }, mountsExpected: 1, libraryExpected: 0, kindsExpected: undefined },
+    { message: { type: 'library_changed' }, mountsExpected: 1, libraryExpected: 1, kindsExpected: undefined },
+    { message: { type: 'library_changed', kinds: ['project'] }, mountsExpected: 0, libraryExpected: 1, kindsExpected: ['project'] },
+    { message: { type: 'library_changed', kinds: ['project', 'observation'] }, mountsExpected: 0, libraryExpected: 1, kindsExpected: ['project', 'observation'] },
+    { message: { type: 'library_changed', kinds: ['permissions', 'grant'] }, mountsExpected: 1, libraryExpected: 1, kindsExpected: ['permissions', 'grant'] },
+    { message: { type: 'library_changed', kinds: ['grant', 3] }, mountsExpected: 1, libraryExpected: 1, kindsExpected: undefined },
+  ])('routes snapshot notification %j without emitting asset or execution data', ({ message, mountsExpected, libraryExpected, kindsExpected }) => {
     const { conn, ws, events } = connected()
     let mounts = 0
     let library = 0
+    let kinds: readonly string[] | undefined
     const unsubscribeMounts = conn.onMountsChanged(() => { mounts++ })
-    const unsubscribeLibrary = conn.onLibraryChanged(() => { library++ })
+    const unsubscribeLibrary = conn.onLibraryChanged((changed) => { library++; kinds = changed })
     ws.onopen?.({})
-    ws.onmessage?.({ data: JSON.stringify({ type }) })
-    expect(mounts).toBe(1)
-    expect(library).toBe(type === 'library_changed' ? 1 : 0)
+    ws.onmessage?.({ data: JSON.stringify(message) })
+    expect(mounts).toBe(mountsExpected)
+    expect(library).toBe(libraryExpected)
+    expect(kinds).toEqual(kindsExpected)
     expect(events).toEqual([])
     unsubscribeMounts()
     unsubscribeLibrary()
-    ws.onmessage?.({ data: JSON.stringify({ type }) })
-    expect(mounts).toBe(1)
-    expect(library).toBe(type === 'library_changed' ? 1 : 0)
+    ws.onmessage?.({ data: JSON.stringify(message) })
+    expect(mounts).toBe(mountsExpected)
+    expect(library).toBe(libraryExpected)
     conn.disconnect()
   })
 
@@ -4350,6 +4391,8 @@ describe('workflow library wire', () => {
     const { conn } = submitHarness(() => jsonResponse(200, { project }))
     await expect(conn.getProject('p-film')).rejects.toThrow('unavailable')
     await expect(conn.getProject('p-other')).rejects.toThrow('another project')
+    const { conn: missing } = submitHarness(() => jsonResponse(200, { project: null }))
+    await expect(missing.getProject('p-film')).rejects.toMatchObject({ status: 404, serverMessage: 'Project is unavailable' })
   })
 
   it.each([
@@ -4386,38 +4429,18 @@ describe('workflow library wire', () => {
     expect(queries[1]!.has('project')).toBe(false)
   })
 
-  it('deleteProject sends the revision it read and refuses an answer that is not deleted', async () => {
-    const deleted = { id: 'p-film', name: 'Film', created: '2026-11-18T12:34:56Z', revision: 4, deleted: true }
-    const { conn, requests } = submitHarness(() => jsonResponse(200, { project: deleted }))
+  it('deleteProject retains files by default and sends only explicitly reviewed folder revisions', async () => {
+    const { conn, requests } = submitHarness(() => jsonResponse(200, { deleted: true }))
     expect((await conn.deleteProject('p-film', 3)).deleted).toBe(true)
     expect(requests[0]!.init?.method).toBe('DELETE')
     expect(requests[0]!.url).toBe('http://test/api/projects/p-film')
     expect(JSON.parse(String(requests[0]!.init?.body))).toEqual({ revision: 3 })
-    const { conn: kept } = submitHarness(() => jsonResponse(200, { project: { ...deleted, deleted: false } }))
+    await conn.deleteProject('p-film', 3, { folderRevision: 7, projectFoldersRevision: 2 })
+    expect(JSON.parse(String(requests[1]!.init?.body))).toEqual({ revision: 3, deleteFolders: true, folderRevision: 7, projectFoldersRevision: 2 })
+    const { conn: kept } = submitHarness(() => jsonResponse(200, { deleted: false }))
     await expect(kept.deleteProject('p-film', 3)).rejects.toThrow('did not delete')
     const { conn: stale } = submitHarness(() => jsonResponse(409, { error: 'stale' }))
     await expect(stale.deleteProject('p-film', 2)).rejects.toThrow('changed elsewhere')
-  })
-
-  it('restoreProject posts the revision it read and refuses an answer that is still deleted', async () => {
-    const restored = { id: 'p-film', name: 'Film', created: '2026-11-18T12:34:56Z', modified: '2026-11-25T13:00:00Z', revision: 5, deleted: false }
-    const { conn, requests } = submitHarness(() => jsonResponse(200, { project: restored }))
-    expect(await conn.restoreProject('p-film', 4)).toMatchObject({ deleted: false, revision: 5, modified: '2026-11-25T13:00:00Z' })
-    expect(requests[0]!.init?.method).toBe('POST')
-    expect(requests[0]!.url).toBe('http://test/api/projects/p-film/restore')
-    expect(JSON.parse(String(requests[0]!.init?.body))).toEqual({ revision: 4 })
-    const { conn: kept } = submitHarness(() => jsonResponse(200, { project: { ...restored, deleted: true } }))
-    await expect(kept.restoreProject('p-film', 4)).rejects.toThrow('did not restore')
-    const { conn: stale } = submitHarness(() => jsonResponse(409, { error: 'stale' }))
-    await expect(stale.restoreProject('p-film', 3)).rejects.toThrow('changed elsewhere')
-  })
-
-  it('listProjects asks for deleted projects only when told to', async () => {
-    const { conn, requests } = submitHarness(() => jsonResponse(200, { items: [], cursor: null }))
-    await conn.listProjects()
-    await conn.listProjects(undefined, undefined, true)
-    expect(new URL(requests[0]!.url).searchParams.has('includeDeleted')).toBe(false)
-    expect(new URL(requests[1]!.url).searchParams.get('includeDeleted')).toBe('true')
   })
 
   it('listLibrary throws on a rejected cursor (restart from page one)', async () => {
@@ -4758,26 +4781,4 @@ describe('memory telemetry transport', () => {
     expect(memory).toHaveBeenCalledOnce()
   })
 
-})
-
-it.each([
-  [undefined, {}],
-  ['default', { project: 'default' }],
-  ['p-film', { project: 'p-film' }],
-] as const)('reads workflow plans for project %s without a hardware guess or acquisition consent', async (project, scope) => {
-  const workflow = loadDocument(readJson('fixtures/workflows/minimal.json')).document
-  expect(workflow).toBeDefined()
-  const plan = {
-    packs: [{ pack: 'tools-a', version: '1.2.3' }],
-    assets: [{ digest: `blake3:${'a'.repeat(64)}`, name: 'first.bin', sources: ['https://models.example.test/first'], packagedFrom: ['starter'] }],
-    errors: [],
-  }
-  let payload: unknown = plan
-  const { conn, requests } = submitHarness(() => jsonResponse(200, payload), project)
-  await expect(conn.planWorkflowRequirements(workflow!)).resolves.toEqual(plan)
-  expect(JSON.parse(String(requests[0]?.init?.body))).toEqual({ workflows: [workflow], ...scope })
-  payload = { ...plan, packs: [{ pack: 'tools-a', version: 123 }] }
-  await expect(conn.planWorkflowRequirements(workflow!)).rejects.toThrow('invalid workflow requirement plan')
-  payload = { ...plan, assets: [{ ...plan.assets[0], sources: 'not-a-list' }] }
-  await expect(conn.planWorkflowRequirements(workflow!)).rejects.toThrow('invalid workflow requirement plan')
 })

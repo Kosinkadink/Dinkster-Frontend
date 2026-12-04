@@ -1,5 +1,5 @@
 import { Show, type JSX } from 'solid-js'
-import { ProductPanelMessage } from '@dinkster/ui'
+import { ProductPanelMessage, ProductScrollbar } from '@dinkster/ui'
 
 export function ProductPanelHeader(props: {
   readonly title: JSX.Element
@@ -98,7 +98,7 @@ export function ProductTable(props: {
   readonly ariaLabel?: string
 }) {
   return (
-    <div class="product-table-scroll" tabindex="0" aria-label={props.ariaLabel}>
+    <><div class="product-table-scroll" tabindex="0" aria-label={props.ariaLabel}>
       <table
         class={`product-table${props.class ? ` ${props.class}` : ''}`}
         classList={{ 'product-table-sticky': props.stickyHeader === true }}
@@ -109,6 +109,6 @@ export function ProductTable(props: {
         </Show>
         {props.children}
       </table>
-    </div>
+    </div><ProductScrollbar /></>
   )
 }

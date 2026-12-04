@@ -219,6 +219,7 @@ const paintMultilineDetails = (
   width: number,
   value = 'one\ntwo\nthree\nfour\nfive',
   hovered = false,
+  companion?: WidgetPaintArgs['companion'],
 ) => {
   const stringKind: WidgetKind = {
     ...stubKind,
@@ -266,8 +267,9 @@ const paintMultilineDetails = (
     y: 0,
     width,
     rowHeight: 24,
-    connected: false,
+    connected: companion !== undefined,
     hovered,
+    ...(companion === undefined ? {} : { companion }),
     tokens: defaultTokens,
   })
   return painted
@@ -355,20 +357,22 @@ describe('registry painter label/value split', () => {
     expect(painted.fills.some((candidate) => candidate.fillStyle === defaultTokens.colors.widgetRangeFill)).toBe(false)
   })
 
-  it('reserves a permanent multiline scrollbar gutter and paints a slim thumb only for overflow', () => {
+  it('reserves a permanent multiline scrollbar gutter and paints the shared trackless thumb only for overflow', () => {
     const fits = paintMultilineDetails(74, 160, 'one\ntwo')
     const idle = paintMultilineDetails(74, 160)
-    const scrollbar = idle.roundedFills.find((fill) =>
-      fill.fillStyle === defaultTokens.colors.widgetAffordance && fill.width === defaultTokens.multilineText.scrollbarWidth,
-    )
+    const thumbs = idle.roundedFills.filter((fill) => fill.fillStyle === defaultTokens.colors.scrollbarThumb)
+    const scrollbar = thumbs[0]
 
     // The text starts at the x of the label over it.
     const label = idle.textCalls.find((call) => call.text === 'text' && call.y < 24)!
     expect(label.x).toBe(6)
     expect(idle.textCalls.find((call) => call.text === 'one')).toMatchObject({ x: label.x })
     expect(idle.clips.filter((clip) => clip.x === 0).map((clip) => clip.width)).toContain(152)
-    expect(fits.roundedFills.some((fill) => fill.fillStyle === defaultTokens.colors.widgetAffordance)).toBe(false)
-    expect(scrollbar).toMatchObject({ x: 152, y: 19, width: 6, radius: 3 })
+    expect(fits.roundedFills.some((fill) => fill.fillStyle === defaultTokens.colors.scrollbarThumb)).toBe(false)
+    // One thumb and no track: 6 px wide, 1 px inside each side of the 8 px gutter.
+    expect(thumbs).toHaveLength(1)
+    expect(idle.roundedFills.some((fill) => fill.fillStyle === defaultTokens.colors.widgetAffordance)).toBe(false)
+    expect(scrollbar).toMatchObject({ x: 153, y: 20, width: 6, radius: 3 })
     expect(scrollbar!.y + scrollbar!.height).toBeLessThanOrEqual(72)
   })
 
@@ -646,6 +650,37 @@ describe('registry painter label/value split', () => {
     }
   })
 
+  it('shows one chosen file\'s picture in place of its type icon, and its name while any of it fits', () => {
+    const name = 'ComfyUI_00042_.png'
+    const assetKind: WidgetKind = { ...stubKind, type: 'ASSET', defaultValue: () => null, defaultView: () => 'core.asset' }
+    const assetView: WidgetView = {
+      ...stubView, id: 'core.asset', kind: 'ASSET',
+      drawCompact: (scene) => scene.text(1, 0, name, { role: 'widgetValue', align: 'right', width: 1 }),
+    }
+    const paintWith = (picture: CanvasImageSource | null, width: number) => {
+      const painted = fakeCtx(7)
+      createRegistryPainter({
+        ...registry,
+        kind: (type) => type === 'ASSET' ? assetKind : undefined,
+        viewsFor: (type) => type === 'ASSET' ? [assetView] : [],
+      })({
+        ctx: painted.ctx,
+        row: { ...rowWith(null), label: 'image', viewId: 'core.asset', spec: { widgetType: 'ASSET', options: { accept: ['image/*'] }, default: null } },
+        value: { name }, x: 0, y: 0, width, rowHeight: 24, connected: false, tokens: defaultTokens,
+        editorSummary: { thumbnails: [picture] },
+      })
+      return { images: painted.images, value: painted.textCalls.find((call) => call.align === 'right')?.text ?? '' }
+    }
+    const picture = {} as CanvasImageSource
+    const { iconInset, iconSize } = canvasPaintTokens.widget.opener
+    expect(paintWith(picture, 400)).toEqual({ images: [{ image: picture, x: iconInset, y: (24 - iconSize) / 2, width: iconSize, height: iconSize }], value: name })
+    // A picture still loading keeps the type icon and reserves nothing beside the name.
+    expect(paintWith(null, 400)).toEqual({ images: [], value: name })
+    // Too narrow for both ends of the name, its beginning stays.
+    const narrow = paintWith(picture, 130).value
+    expect(narrow).toMatch(/^C.*\.\.\.$/)
+  })
+
   it('paints the host summary of a folded editor row in place of the view text, an empty one whole', () => {
     const editorKind: WidgetKind = {
       ...stubKind, type: 'LOAD_3D', defaultValue: () => null, defaultView: () => 'core.load3d',
@@ -693,6 +728,38 @@ describe('registry painter label/value split', () => {
     const { size, gap } = canvasPaintTokens.widget.valueThumbnail
     expect(withPicture.images).toEqual([{ image: thumbnail, x: Math.round(call.x - call.text.length * 6 - gap - size), y: (24 - size) / 2, width: size, height: size }])
     expect(paintSummary({ text: 'No model', placeholder: true }).images).toEqual([])
+  })
+
+  it('drops a save row\'s name before cutting its place, and cuts the place only when it alone does not fit', () => {
+    const saveKind: WidgetKind = { ...stubKind, type: 'SAVE_TARGET', defaultValue: () => null, defaultView: () => 'core.saveTarget' }
+    const saveView = (valueFirst: boolean): WidgetView => ({
+      ...stubView, id: 'core.saveTarget', kind: 'SAVE_TARGET',
+      drawCompact: (scene) => scene.text(1, 0, 'Outputs/ComfyUI', {
+        role: 'widgetValue', align: 'right', width: 1, ...(valueFirst ? { valueFirst: true } : {}),
+        parts: [{ text: 'Outputs', look: 'resolved' }, { text: '/ComfyUI' }],
+      }),
+    })
+    const paintAt = (width: number, valueFirst = true) => {
+      const painted = fakeCtx()
+      createRegistryPainter({
+        ...registry,
+        kind: (type) => type === 'SAVE_TARGET' ? saveKind : undefined,
+        viewsFor: (type) => type === 'SAVE_TARGET' ? [saveView(valueFirst)] : [],
+      })({
+        ctx: painted.ctx,
+        row: { ...rowWith(null), label: 'save to', viewId: 'core.saveTarget', spec: { widgetType: 'SAVE_TARGET', options: {}, default: null } },
+        value: { prefix: 'ComfyUI' }, x: 0, y: 0, width, rowHeight: 24, connected: false,
+        tokens: { ...defaultTokens, widgetRowLook: 'raised-editors' },
+      })
+      return [...painted.texts].reverse().join('|')
+    }
+    expect(paintAt(300)).toBe('save to|Outputs|/ComfyUI')
+    // Too narrow for both: the name goes and the place reads in full.
+    expect(paintAt(170)).toBe('Outputs|/ComfyUI')
+    // A row whose name matters keeps it and cuts both, as before.
+    expect(paintAt(170, false)).toMatch(/^sa.*\.\.\.\|/)
+    // Too narrow for the place alone: its end is cut.
+    expect(paintAt(135)).toMatch(/^Outputs\|\/\w+\.\.\.$/)
   })
 
   it.each([200, 360])('keeps a Curve header fixed when folded and puts its picture before the count at width %s', (width) => {
@@ -842,6 +909,21 @@ describe('registry painter label/value split', () => {
     const valueClip = painted.clips.find((clip) => clip.y === 25 && clip.x === 0)!
     expect(valueClip).toMatchObject({ x: 0, width: 152 })
     expect(valueClip.x).toBeLessThan(label.x)
+  })
+
+  it('draws a wired value inside the box where typed text sits, in the wired-value style', () => {
+    const arriving = 'hello there\nsecond line'
+    const typed = paintMultilineDetails(100, 160, arriving)
+    const wired = paintMultilineDetails(100, 160, 'stored words', false, { value: arriving, state: 'expected' })
+    const lines = (painted: ReturnType<typeof paintMultilineDetails>) =>
+      painted.textCalls.filter((call) => call.text !== 'text').map(({ text, x, y }) => ({ text, x, y }))
+    expect(lines(wired)).toEqual(lines(typed))
+    expect(wired.textCalls.find((call) => call.text === 'text')).toMatchObject(typed.textCalls.find((call) => call.text === 'text')!)
+    const value = wired.textCalls.find((call) => call.text === 'hello there')!
+    expect(value.font).toContain('italic')
+    expect(value.fill).toBe(defaultTokens.colors.companionValue)
+    // An arriving value is what the box holds, so it is not struck through.
+    expect(wired.strokes).toEqual([])
   })
 
   it('keeps the following canonical line at row one after consuming trailing wrap whitespace', () => {

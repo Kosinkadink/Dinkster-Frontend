@@ -17,8 +17,8 @@
 
 @media (pointer: coarse) {
   .backends-panel :is(.dinkster-button, .product-text-input, summary),
-  .workflow-queue-submit,
-  .workflow-queue-toggle,
+  .workflow-queue-buttons > .dinkster-button,
+  .workflow-queue-buttons > .engine-run-control > .dinkster-button,
   .execution-open,
   .run-details-actions .product-button,
   :is(.library-panel[data-source='history'], .library-panel[data-source='runs']) :is(.collection-expand, .collection-action, .collection-source-action),
@@ -35,7 +35,7 @@
   padding: var(--dinkster-space-12);
   overflow: auto;
   overscroll-behavior: contain;
-  scrollbar-gutter: stable;
+  padding-inline-end: calc(var(--dinkster-space-12) + var(--dinkster-scrollbar-size));
   color: var(--dinkster-text-primary);
   touch-action: pan-y;
 }
@@ -50,7 +50,7 @@
 .backend-row-destinations { flex-wrap: nowrap; gap: var(--dinkster-space-4); font-size: var(--dinkster-type-metadata-size); line-height: var(--dinkster-type-metadata-line); }
 .backend-row-actions { flex-wrap: wrap; }
 .backend-row-actions > .dinkster-panel-message { flex-shrink: 0; }
-.backend-row-destinations { flex: none; margin-left: auto; gap: var(--dinkster-space-12); }
+.backend-row-destinations { flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; margin-left: auto; gap: var(--dinkster-space-8); }
 .backends-panel > .dinkster-list { flex: none; }
 .backends-panel .dinkster-row-heading { min-height: var(--dinkster-type-body-line); }
 .backends-panel .dinkster-row-action > .dinkster-menu-anchor { display: flex; }
@@ -92,6 +92,7 @@
 .runtime-settings-toggle { display: flex; justify-content: space-between; width: 100%; margin-top: var(--dinkster-space-8); text-align: left; }
 .runtime-settings-toggle > span:last-child { color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); }
 .runtime-settings-body { display: grid; gap: var(--dinkster-space-8); padding-top: var(--dinkster-space-12); }
+.upload-destination-load:not([data-picker]) { height: calc(var(--dinkster-space-32) * 10); }
 .upload-destination > .dinkster-panel-message { margin-inline: var(--dinkster-space-8); }
 .runtime-settings-toolbar { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--dinkster-space-12); }
 .runtime-settings-toolbar h3 { margin: 0; font-size: var(--dinkster-type-section-size); line-height: var(--dinkster-type-section-line); }

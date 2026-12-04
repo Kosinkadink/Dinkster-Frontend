@@ -39,6 +39,8 @@ import { applyOwnedOps, invertOps, type PatchOp } from './patch.js'
 export interface CommandInvocation {
   readonly command: string
   readonly params: Json
+  /** Session-local history ownership for an edit completed asynchronously. */
+  readonly historyGroup?: { readonly id: string; readonly continuation?: true }
   /**
    * Allocation scope for shared sessions (must satisfy isValidActorId).
    * Absent = solo/local allocation from nextOrdinal, byte-for-byte the
@@ -79,6 +81,8 @@ export type SharedReplayPreparation =
  */
 export interface CommandDefinition {
   readonly id: string
+  /** Persist navigation presentation without consuming or clearing edit history. */
+  readonly history?: 'omit'
   /** Recorded history patches already contain their complete view changes. */
   readonly replaysHistory?: true
   /**
@@ -141,6 +145,7 @@ export interface TransactionRecord {
   readonly forward: readonly PatchOp[]
   readonly inverse: readonly PatchOp[]
   readonly timestamp: number
+  readonly historyGroup?: string
 }
 
 /**

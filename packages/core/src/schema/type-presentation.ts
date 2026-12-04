@@ -6,6 +6,8 @@ export const typeDisplayAliases: Readonly<Record<string, string>> = Object.freez
   Object.assign(Object.create(null) as Record<string, string>, {
     'comfy.IMAGE': 'IMAGE',
     'comfy.MASK': 'MASK',
+    REGION: 'regions',
+    POINTS: 'points',
   }),
 )
 
@@ -18,6 +20,36 @@ export interface TypeDisplayNames extends ReadonlyMap<string, string> {
 export const recordTypeLabel = (type: Extract<TypeExpr, { kind: 'record' }>): string =>
   type.displayName ? `${type.displayName} record` : 'record'
 
+const builtinProblemWords: Readonly<Record<string, readonly [string, string, string]>> = {
+  IMAGE: ['image', 'an image', 'images'], MASK: ['mask', 'a mask', 'masks'],
+  VIDEO: ['video', 'a video', 'videos'],
+  STRING: ['text', 'text', 'text values'], INT: ['whole number', 'a whole number', 'whole numbers'],
+  FLOAT: ['number', 'a number', 'numbers'], LATENT: ['latent data', 'latent data', 'latent values'],
+  BOOLEAN: ['true/false value', 'a true/false value', 'true/false values'],
+  MOUNT: ['place', 'a place', 'places'],
+}
+
+/**
+ * Whether typeProblemWords says this type in words. A type known only by its
+ * canonical id, such as `dev.gallery.mask`, has none, and a message names the
+ * rows instead.
+ */
+export function typeHasProblemWords(type: TypeExpr, names?: TypeDisplayNames): boolean {
+  switch (type.kind) {
+    case 'concrete': {
+      if (names?.records?.has(type.name)) return true
+      const parsed = typeExprFromTypeId(type.name)
+      if (parsed.kind !== 'concrete') return typeHasProblemWords(parsed, names)
+      return Object.hasOwn(builtinProblemWords, typeDisplayAliases[type.name] ?? type.name) || typeAtomDisplayLabel(type.name, names) !== type.name
+    }
+    case 'union': return type.names.every((name) => typeHasProblemWords(typeExprFromTypeId(name), names))
+    case 'variable': return type.allowedTypes?.every((allowed) => typeHasProblemWords(allowed, names)) ?? true
+    case 'tuple_element': return type.element === undefined || typeHasProblemWords(type.element, names)
+    case 'list': case 'asset': case 'stream': return typeHasProblemWords(type.element, names)
+    default: return true
+  }
+}
+
 /** Shared diagnostic words; canonical identities are not record display names. */
 export function typeProblemWords(type: TypeExpr, form: 'value' | 'name' | 'plural' | 'one' = 'value', names?: TypeDisplayNames): string {
   if (type.kind === 'concrete') {
@@ -25,12 +57,7 @@ export function typeProblemWords(type: TypeExpr, form: 'value' | 'name' | 'plura
     if (record !== undefined) return typeProblemWords(record, form, names)
     const parsed = typeExprFromTypeId(type.name)
     if (parsed.kind !== 'concrete') return typeProblemWords(parsed, form, names)
-    const words: Readonly<Record<string, readonly [string, string, string]>> = {
-      IMAGE: ['image', 'an image', 'images'], MASK: ['mask', 'a mask', 'masks'],
-      STRING: ['text', 'text', 'text values'], INT: ['whole number', 'a whole number', 'whole numbers'],
-      FLOAT: ['number', 'a number', 'numbers'], LATENT: ['latent data', 'latent data', 'latent values'],
-      BOOLEAN: ['true/false value', 'a true/false value', 'true/false values'],
-    }
+    const words = builtinProblemWords
     const shown = typeAtomDisplayLabel(type.name, names)
     const builtin = typeDisplayAliases[type.name] ?? type.name
     const [name, value, plural] = Object.hasOwn(words, builtin) ? words[builtin]! : [shown, shown, `${shown} values`]

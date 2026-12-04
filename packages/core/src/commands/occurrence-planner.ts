@@ -21,7 +21,7 @@ export type OccurrenceLinkIntention =
       readonly to: OccurrenceLinkEndpoint
     }
   | {
-      readonly kind: 'disconnect'
+      readonly kind: 'disconnect' | 'restore'
       readonly owner: OccurrenceRef
       readonly bodyGraph: string
       readonly link: EffectiveLinkIdentity

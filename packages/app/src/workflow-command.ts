@@ -1,0 +1,176 @@
+import { defaultTokens, type BuildSceneInput, type WidgetMeasure } from '@dinkster/canvas'
+import { lookupArgsJson } from '@dinkster/client'
+import {
+  applyStoredProblemFixes, asNodeId, coreCommandRegistry, diag, DocumentStore, documentNodeResolver, documentResolver,
+  occurrenceDynamicView, onEditParts, runSteps, schemaForEditorRole, setLocale, t,
+  type ActionHost, type ActionSession, type CommandInvocation, type CommandOutcome, type DocumentCommandEvaluator,
+  type JsonObject, type NodeSchema, type PressOutcome, type SchemaResolver, type StoredNumberFix, type StoredRuleFix, type WorkflowDocument,
+} from '@dinkster/core'
+import { commandGeometry } from './command-geometry.js'
+import { scanWorkflowProblems } from './workflow-problem-scan.js'
+import { sameExecutionDocument, type ViewRead } from './workflow-view-worker.js'
+
+export interface WorkflowCommandInput {
+  readonly document: WorkflowDocument
+  readonly schemas: ReadonlyMap<string, NodeSchema>
+  readonly virtualSchemas?: ReadonlyMap<string, NodeSchema>
+  readonly invocation: CommandInvocation
+  readonly typeDisplayNames: SchemaResolver['typeDisplayNames']
+  readonly typeAcceptance: ReturnType<NonNullable<SchemaResolver['typeAcceptance']>>
+  readonly locale: string
+  readonly seedControllerEnabled: boolean
+  readonly graphId: string
+  readonly path: readonly string[]
+  readonly analyzeEdit?: boolean
+  readonly completeEdit?: boolean
+  readonly keptNumberCauses?: ReadonlyMap<string, Pick<StoredNumberFix, 'before' | 'stamp' | 'owner'>>
+  readonly actionSchemasAvailable?: boolean
+  readonly checkNumbers?: boolean
+  readonly checkItems?: boolean
+}
+export interface WorkflowEditAnalysis {
+  readonly parts: ReturnType<typeof onEditParts>
+  readonly beforeNumberFixes: readonly StoredNumberFix[]
+  readonly afterNumberFixes: readonly StoredNumberFix[]
+  readonly beforeRuleFixes?: readonly StoredRuleFix[]
+  readonly afterRuleFixes?: readonly StoredRuleFix[]
+  readonly edit?: {
+    readonly invocation: CommandInvocation
+    readonly numberFixes: readonly StoredNumberFix[]
+    readonly stepsOutcome?: PressOutcome
+  }
+}
+export type WorkflowCommandResult = Awaited<ReturnType<DocumentCommandEvaluator>> & { readonly analysis?: WorkflowEditAnalysis }
+
+/** Commands, start states, geometry and invariant checks run with captured host measurements. */
+export async function workflowCommand(input: WorkflowCommandInput, read?: (query: ViewRead) => unknown): Promise<WorkflowCommandResult> {
+  setLocale(input.locale)
+  const ask = (method: string, args: readonly unknown[]): unknown => read?.({ key: JSON.stringify([method, args]), method, args })
+  const base = Object.assign((type: string) => input.virtualSchemas?.get(type) ?? input.schemas.get(type), {
+    forEditorRole: (role: string) => schemaForEditorRole(input.virtualSchemas?.values() ?? [], role) ?? schemaForEditorRole(input.schemas.values(), role),
+    typeDisplayNames: input.typeDisplayNames, typeAcceptance: () => input.typeAcceptance,
+  })
+  const widgetMeasure: WidgetMeasure = (spec) => ask('widgetMeasure', [spec]) as ReturnType<WidgetMeasure>
+  widgetMeasure.representations = (spec) => ask('representations', [spec]) as ReturnType<NonNullable<WidgetMeasure['representations']>>
+  widgetMeasure.unavailable = (spec) => ask('unavailable', [spec]) as boolean
+  const geometry = commandGeometry((document, graphId): BuildSceneInput => {
+    const path = input.graphId === graphId ? input.path : []
+    const resolve = documentResolver(document, base)
+    return {
+      document, graphId, resolve, tokens: defaultTokens,
+      measure: (text, role) => ask('measure', [text, role]) as number ?? 0,
+      widgetMeasure, seedControllerEnabled: input.seedControllerEnabled,
+      renderVirtualNode: (node) => ask('virtual', [node]) as ReturnType<NonNullable<BuildSceneInput['renderVirtualNode']>>,
+      occurrenceView: occurrenceDynamicView(document, resolve, path, path.length === 0 ? graphId : document.root),
+      ...(path.length === 0 ? {} : { occurrence: {
+        owner: { instancePath: path.slice(0, -1).map(asNodeId), node: asNodeId(path[path.length - 1]!) },
+        plannerAvailable: false,
+      } }),
+    }
+  })
+  const commands = coreCommandRegistry([], base)
+  const store = new DocumentStore(input.document, commands, 0, undefined,
+    () => ({ kind: 'initial', schemaResolverFor: (document) => documentResolver(document, base) }),
+    undefined, geometry.boundaryPositionsFor, geometry.nodeHeightFor, geometry.groupGeometryFor)
+  // Session history belongs to the caller, not the detached evaluation store.
+  const { historyGroup: _historyGroup, ...invocation } = input.invocation
+  const result = store.dispatch(invocation)
+  if (!result.ok) return result
+  let analysis: WorkflowEditAnalysis | undefined
+  if (input.analyzeEdit && result.forward.length > 0) {
+    if (sameExecutionDocument(input.document, result.doc)) {
+      analysis = { parts: [], beforeNumberFixes: [], afterNumberFixes: [] }
+      return { ok: true, forward: result.forward, inverse: result.inverse, diagnostics: result.diagnostics, analysis }
+    }
+    const schemas = input.actionSchemasAvailable === false ? new Map<string, NodeSchema>() : input.schemas
+    const actionBase = Object.assign((type: string) => schemas.get(type), {
+      forEditorRole: (role: string) => schemaForEditorRole(schemas.values(), role),
+      typeDisplayNames: input.typeDisplayNames, typeAcceptance: () => input.typeAcceptance,
+    })
+    const reads: Pick<ActionHost, 'lookupAnswers' | 'fileFacts'> = {
+      lookupAnswers: (lookup, args) => read?.({ key: lookupArgsJson(['lookup', lookup, args], true), method: 'lookup', args: [lookup, args] }) as ReturnType<NonNullable<ActionHost['lookupAnswers']>>,
+      fileFacts: (digest) => ask('file', [digest]) as ReturnType<NonNullable<ActionHost['fileFacts']>>,
+    }
+    const unavailable = (): never => { throw new Error('A background edit cannot act outside the workflow') }
+    const host: ActionHost = { ...reads, commands: coreCommandRegistry([], actionBase),
+      schemaResolverFor: (document) => documentResolver(document, actionBase),
+      schemaOf: (document, graph, node, path) => documentNodeResolver(document, actionBase)(graph, node, path?.map(asNodeId)),
+      lookup: unavailable, call: unavailable, pick: unavailable, ask: unavailable, openPicker: unavailable,
+      editorFor: unavailable, pasteImage: unavailable, copy: unavailable, download: unavailable, queue: unavailable,
+      interrupt: unavailable, openLink: unavailable, random: unavailable,
+    }
+    const numbers = (document: WorkflowDocument): readonly StoredNumberFix[] => input.checkNumbers
+      ? scanWorkflowProblems({ ...input, schemas, document }, reads, true).fixes.filter((fix): fix is StoredNumberFix => fix.kind === 'number') : []
+    const rules = (document: WorkflowDocument): readonly StoredRuleFix[] => input.checkItems
+      ? scanWorkflowProblems({ ...input, schemas, document }, reads).fixes.filter((fix): fix is StoredRuleFix => fix.kind === 'rule' && fix.automaticFix === 'itemOutsideList') : []
+    analysis = { parts: onEditParts(input.document, result.doc, invocation, host, input.path),
+      beforeNumberFixes: numbers(input.document), afterNumberFixes: numbers(result.doc),
+      beforeRuleFixes: rules(input.document), afterRuleFixes: rules(result.doc) }
+    if (input.completeEdit) {
+      // The action runner plans on the pre-edit document, just as the live
+      // session does; the leading command is staged only in its scratch copy.
+      let document = input.document
+      const session: ActionSession = {
+        get doc() { return document }, allocationActor: invocation.actor,
+        dispatch: unavailable, onOp: () => () => {},
+      }
+      let planned = invocation
+      const leadOf = (command: CommandInvocation): readonly CommandInvocation[] => command.command === 'batch'
+        ? (command.params as JsonObject)['invocations'] as unknown as readonly CommandInvocation[] : [command]
+      const stage = (command: CommandInvocation): CommandOutcome => {
+        command = { ...invocation, ...command }
+        const candidate = new DocumentStore(input.document, commands, 0, undefined,
+          () => ({ kind: 'initial', schemaResolverFor: (document) => documentResolver(document, base) }),
+          undefined, geometry.boundaryPositionsFor, geometry.nodeHeightFor, geometry.groupGeometryFor).dispatch(command)
+        if (candidate.ok) planned = command
+        return candidate
+      }
+      let numberFixes: readonly StoredNumberFix[] = []
+      const correct = async (command: CommandInvocation): Promise<CommandOutcome> => {
+        const candidate = command === invocation ? result : stage(command)
+        if (!candidate.ok || candidate.forward.length === 0) return candidate
+        const kept = (fix: StoredNumberFix): boolean => {
+          const cause = input.keptNumberCauses?.get(JSON.stringify([fix.owner.graphId, fix.owner.nodeId, fix.owner.valueKey, fix.stamp]))
+          return fix.before === cause?.before && fix.stamp === cause.stamp
+        }
+        const existing = analysis!.beforeNumberFixes.filter((fix) => !kept(fix))
+        const numericFixes = (command === invocation ? analysis!.afterNumberFixes : numbers(candidate.doc)).filter((fix) => !kept(fix) && !existing.some((before) =>
+          before.stamp === fix.stamp && before.before === fix.before && before.after === fix.after &&
+          before.part.graphId === fix.part.graphId && before.part.nodeId === fix.part.nodeId &&
+          JSON.stringify(before.part.instancePath) === JSON.stringify(fix.part.instancePath) && before.valueKey === fix.valueKey))
+        const ruleFixes = (command === invocation ? analysis!.afterRuleFixes ?? [] : rules(candidate.doc)).filter((fix) =>
+          !analysis!.beforeRuleFixes?.some((before) => before.rule === fix.rule && before.cause === fix.cause &&
+            before.part.graphId === fix.part.graphId && before.part.nodeId === fix.part.nodeId &&
+            JSON.stringify(before.part.instancePath) === JSON.stringify(fix.part.instancePath)))
+        const fixes = [...numericFixes, ...ruleFixes]
+        if (fixes.length === 0) { document = candidate.doc; return candidate }
+        let stored: CommandOutcome | undefined
+        const outcome = await applyStoredProblemFixes(session, fixes, host, { noWait: true, lead: leadOf(command),
+          dispatch: (batch) => {
+            const result = stage(batch)
+            if (result.ok) { stored = result; numberFixes = numericFixes; document = result.doc }
+            return result
+          },
+        })
+        return stored ?? { ok: false, diagnostics: [diag('error', 'command', 'problemFix.editRefused', outcome.message ?? t('problemFix.workflowChanged'))] }
+      }
+      let stepsOutcome: PressOutcome | undefined
+      let completed: CommandOutcome | undefined
+      if (analysis.parts.length > 0) {
+        stepsOutcome = await runSteps(session, analysis.parts, host, { onEdit: true, noWait: true, lead: leadOf(invocation),
+          dispatch: async (batch) => {
+            const result = await correct(batch)
+            if (result.ok) completed = result
+            return result
+          },
+        })
+      }
+      completed ??= await correct(invocation)
+      if (!completed.ok) return completed
+      if (planned !== invocation || numberFixes.length > 0 || stepsOutcome !== undefined) analysis = { ...analysis, edit: { invocation: planned, numberFixes,
+        ...(stepsOutcome === undefined ? {} : { stepsOutcome }) } }
+    }
+  }
+  return { ok: true, forward: result.forward, inverse: result.inverse, diagnostics: result.diagnostics,
+    ...(analysis === undefined ? {} : { analysis }) }
+}
