@@ -237,7 +237,7 @@ function Gallery() {
   const [refusal, setRefusal] = createSignal<{ x: number; y: number }>()
   const [pointerChoice, setPointerChoice] = createSignal<{ x: number; y: number }>()
   const [dialog, setDialog] = createSignal(false)
-  const [confirmationCase, setConfirmationCase] = createSignal<'one' | 'several' | 'safe' | 'folder' | 'working' | 'failed'>('one')
+  const [confirmationCase, setConfirmationCase] = createSignal<'one' | 'several' | 'safe' | 'folder' | 'tracking' | 'working' | 'failed'>('one')
   const [wideDialog, setWideDialog] = createSignal(false)
   const [pending, setPending] = createSignal(false)
   const [fail, setFail] = createSignal(false)
@@ -1738,6 +1738,10 @@ function Gallery() {
                   setDialog(true)
                   if (example.id === 'working') window.setTimeout(() => setPending(false), 600)
                 }}>Review {example.title.toLowerCase()}</ProductButton>
+                <Show when={example.id === 'folder'}><ProductButton onClick={() => {
+                  setConfirmationCase('tracking')
+                  setDialog(true)
+                }}>Review list removal</ProductButton></Show>
               </Section>}</For>
               <Section
                 title="Replaced built-in text"
@@ -1768,15 +1772,16 @@ function Gallery() {
       />
       <Show when={dialog()}>
         <ProductConfirmationDialog
-          title={confirmationCase() === 'several' ? 'Close 3 other tabs?' : confirmationCase() === 'safe' ? 'Show "strength" on Portrait fix?' : confirmationCase() === 'folder' ? 'Delete folder "archive"?' : 'Remove "Studio B"?'}
+          title={confirmationCase() === 'several' ? 'Close 3 other tabs?' : confirmationCase() === 'safe' ? 'Show "strength" on Portrait fix?' : confirmationCase() === 'folder' ? 'Delete folder "archive"?' : confirmationCase() === 'tracking' ? 'Remove "archive" from list?' : 'Remove "Studio B"?'}
           pending={pending()}
           pendingMessage={confirmationCase() === 'working' ? 'Working...' : undefined}
-            consequence={confirmationCase() === 'folder' ? <span class="dinkster-stack">
+            consequence={confirmationCase() === 'folder' || confirmationCase() === 'tracking' ? <span class="dinkster-stack">
               <span class="dinkster-list-row-detail dinkster-mono" dir="ltr">/home/artist/production/landscapes/retained-materials/archive</span>
-              <span>The folder and its 14 files (96 MB) are removed from disk.</span>
+              <span>{confirmationCase() === 'tracking' ? 'Dinkster stops tracking this folder. Nothing on disk changes.' : 'The folder and its 14 files (96 MB) are removed from disk.'}</span>
             </span> : confirmationCase() === 'several' ? 'Two of them have unsaved changes, which will be lost.' : confirmationCase() === 'safe' ? 'The row is added to each subgraph on the way up. A subgraph used in several places gets it in every place.' : 'Studio B and its saved access tokens are removed from this project. No files are deleted.'}
-            actionLabel={confirmationCase() === 'folder' ? 'Delete folder and files' : confirmationCase() === 'several' ? 'Close and discard' : confirmationCase() === 'safe' ? 'Show on Portrait fix' : 'Remove backend'}
-            intent={confirmationCase() === 'safe' ? 'add' : 'remove'}
+            actionLabel={confirmationCase() === 'tracking' ? 'Remove from list' : confirmationCase() === 'folder' ? 'Delete folder and files' : confirmationCase() === 'several' ? 'Close and discard' : confirmationCase() === 'safe' ? 'Show on Portrait fix' : 'Remove backend'}
+            actionFill={confirmationCase() === 'tracking' ? 'outline' : 'solid'}
+            intent={confirmationCase() === 'tracking' ? 'neutral' : confirmationCase() === 'safe' ? 'add' : 'remove'}
             items={confirmationCase() === 'several' ? [
               { name: 'Valley matte paintings', outcome: 'Unsaved changes' },
               { name: 'Film grain experiments', outcome: 'Unsaved changes' },
