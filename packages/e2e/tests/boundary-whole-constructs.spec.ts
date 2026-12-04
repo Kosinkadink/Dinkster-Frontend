@@ -231,7 +231,7 @@ test('the subgraph node shows the whole group and choice; entering shows definit
   // A field the subgraph node does not store yet is still its own: the edit
   // lands outside, and the definition keeps nothing.
   await page.getByTestId('graph-canvas').focus()
-  const strength = await widgetPoint(page, 'inputs', 'look.strength')
+  const strength = await widgetPoint(page, 'm', 'mode.strength')
   await page.mouse.click(strength.x, strength.y)
   const editor = page.getByTestId('widget-editor').locator('input')
   await expect(editor).toBeVisible()
