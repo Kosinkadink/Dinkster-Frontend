@@ -166,6 +166,7 @@ export function ProblemLines(props: {
             data-key={key}
             tabIndex={-1}
             data-kind={line().kind}
+            data-working={line().working ? 'true' : undefined}
             aria-description={line().accessibleDescription}
             data-run={line().actions.some((action) => action.id === 'show-log') ? 'true' : undefined}
             data-row={line().row}
@@ -179,7 +180,7 @@ export function ProblemLines(props: {
               </Show>}
             >
               <CircleX class="problem-box-icon" aria-hidden="true" />
-            </Show>}><ProductSpinner /></Show>
+            </Show>}><span class="problem-box-icon"><ProductSpinner /></span></Show>
             <p ref={text} class="problem-box-text">
               <Show when={line().rowName}>
                 {(name) => <><span class="problem-box-row"><ProductMessageText

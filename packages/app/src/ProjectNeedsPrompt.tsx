@@ -87,6 +87,9 @@ export function ProjectNeedsPrompt(props: { readonly app: AppState; readonly rev
   }
   const reviewAgain = async (): Promise<void> => {
     if (busy()) return
+    clearTimeout(expiry)
+    setPlan(undefined)
+    setProgress(undefined)
     setBusy(true)
     setChecking(true)
     try { await props.app.checkProjectNeeds(props.review.backend) }
