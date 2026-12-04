@@ -124,7 +124,7 @@ const delayDispatch = (app: AppState) => {
 }
 
 describe('BoundaryPanel rows and settings', () => {
-  it('keeps open shared frame contents fixed through wall-label edits and Undo', async () => {
+  it.each(['direct', 'background'] as const)('keeps open shared frame contents fixed through %s wall-label edits and Undo', async (mode) => {
     const source = blendDocument()
     const workflow = { ...source, graphs: { ...source.graphs, sub: { ...source.graphs.sub!, boundary: {
       body: [{ kind: 'output' as const, id: asPortId('out'), displayName: 'value',
@@ -134,6 +134,7 @@ describe('BoundaryPanel rows and settings', () => {
         [id, { ...view, frame: { open: true, width: 600, height: 800 } }])) },
     } } }
     const { app, tab, unmount } = await mountPanel({ document: workflow })
+    const dispatch = mode === 'direct' ? app.dispatchTo.bind(app) : app.dispatchEditInBackground.bind(app)
     const scene = () => buildScene({ document: tab.store.doc, graphId: 'g0',
       resolve: app.registryForTab(tab)!.resolve, tokens: defaultTokens,
       ...canvasMeasures(() => app.widgetRegistryForTab(tab)) })
@@ -142,20 +143,21 @@ describe('BoundaryPanel rows and settings', () => {
     const before = tab.store.doc
     const original = positions()
     expect(original).toHaveLength(4)
-    expect((await app.dispatchTo(tab, { command: 'boundary.addItem', params: {
+    expect((await dispatch(tab, { command: 'boundary.addItem', params: {
       graphId: 'sub', side: 'outputs', node: 'n2', port: 'out', itemId: 'second', displayName: 'value 2',
     } })).ok).toBe(true)
     expect(positions()).toEqual(original)
     const added = tab.store.doc
-    expect((await app.dispatchTo(tab, { command: 'boundary.renameItem', params: {
+    expect((await dispatch(tab, { command: 'boundary.renameItem', params: {
       graphId: 'sub', side: 'outputs', itemId: 'second', displayName: 'a much longer wall label',
     } })).ok).toBe(true)
     expect(positions()).toEqual(original)
     const renamed = tab.store.doc
     const widths = scene().nodes.filter((node) => node.frame !== undefined).map((node) => node.layout.width)
-    expect((await app.dispatchTo(tab, { command: 'boundary.unbind', params: {
+    const removed = await dispatch(tab, { command: 'boundary.unbind', params: {
       graphId: 'sub', side: 'outputs', itemId: 'second', node: 'n2', port: 'out',
-    } })).ok).toBe(true)
+    } })
+    expect(removed.ok, JSON.stringify(removed.diagnostics)).toBe(true)
     expect(positions()).toEqual(original)
     expect(scene().nodes.filter((node) => node.frame !== undefined).map((node) => node.layout.width)).toEqual(widths)
     for (const expected of [renamed, added, before]) {

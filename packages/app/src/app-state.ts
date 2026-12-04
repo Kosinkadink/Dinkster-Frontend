@@ -244,14 +244,14 @@ import {
   webcamKind,
   type TextWidgetEditorExtension,
 } from '@dinkster/widgets'
-import { BYPASSED_BADGE, buildScene, frameBoundaryGrowthCommands, canvasGridLayer, defaultTokens, MAX_SCALE, MIN_SCALE, MUTED_BADGE, type Model3dCameraState, type Model3dTransform, type Viewport } from '@dinkster/canvas'
+import { BYPASSED_BADGE, buildScene, canvasGridLayer, defaultTokens, MAX_SCALE, MIN_SCALE, MUTED_BADGE, type Model3dCameraState, type Model3dTransform, type Viewport } from '@dinkster/canvas'
 import { canvasMeasures } from './canvas-measures.js'
 import { batch, createComponent } from 'solid-js'
 import { layoutGroups, moveTabToGroup, repairEditorLayout } from './editor-layout.js'
 import pkg from '../package.json'
 import { WorkflowPersistenceCodec } from './workflow-persistence-codec.js'
 import { WorkflowProblemWorker } from './workflow-problem-worker.js'
-import { commandGeometry } from './command-geometry.js'
+import { boundaryFrameGrowth, commandGeometry } from './command-geometry.js'
 import { WorkflowCommandWorker } from './workflow-command-worker.js'
 import type { WorkflowEditAnalysis } from './workflow-command.js'
 import { WorkflowViewWorker, type ViewRead } from './workflow-view-worker.js'
@@ -7539,32 +7539,17 @@ export class AppState {
       Object.values(graph.nodes).some((node) => node.frame?.open === true))) {
       const prepared = tab.store.prepareDispatch?.(invocation)
       if (prepared?.ok) {
-        const after = prepared.document
-        const changed = new Set<string>(Object.values(before.graphs).filter((graph) =>
-          graph.boundary !== after.graphs[graph.id]?.boundary).map((graph) => graph.id))
         const resolve = this.resolverWithVirtualNodes((this.registryForTab(tab) ?? this.keptRegistryForTab(tab))?.resolve ?? (() => undefined))
         const measures = canvasMeasures(() => this.widgetRegistryForTab(tab), () => this.backendForTab(tab).protocol !== 'dinkster')
-        const growth = new Map<string, CommandInvocation>()
-        for (const [graphId, view] of Object.entries(before.view.graphs)) {
-          if (!Object.values(view.nodes).some((node) => node.frame?.open === true)) continue
-          const scene = buildScene({ document: before, graphId, resolve: documentResolver(before, resolve),
-            tokens: defaultTokens, ...measures, seedControllerEnabled: this.settings.get<boolean>('features.seedController.enabled') })
-          const frames = new Set(scene.nodes.filter((node) => {
-            if (node.frame === undefined || !changed.has(node.frame.graphId)) return false
-            const sourceGraph = node.source?.graphId ?? graphId
-            const sourceId = node.source?.nodeId ?? node.id
-            // Cross-frame gestures already carry their compensating geometry.
-            return jsonSameValue(before.view.graphs[sourceGraph]?.nodes[sourceId] as unknown as Json,
-              after.view.graphs[sourceGraph]?.nodes[sourceId] as unknown as Json)
-          }).map((node) => node.id))
-          for (const command of frameBoundaryGrowthCommands(scene, after, frames)) {
-            const params = command.params as JsonObject
-            growth.set(JSON.stringify([params.graphId, params.nodeId]), command)
-          }
+        const growth = boundaryFrameGrowth(before, prepared.document, invocation, (document, graphId) => ({
+          document, graphId, resolve: documentResolver(document, resolve), tokens: defaultTokens, ...measures,
+          seedControllerEnabled: this.settings.get<boolean>('features.seedController.enabled'),
+        }))
+        if (growth.length > 0) {
+          const leading = invocation.command === 'batch'
+            ? (invocation.params as JsonObject)['invocations'] as readonly Json[] : [invocation as unknown as Json]
+          invocation = { ...invocation, command: 'batch', params: { invocations: [...leading, ...growth] as unknown as Json[] } }
         }
-        if (growth.size > 0) invocation = { ...invocation, command: 'batch', params: {
-          invocations: [invocation, ...growth.values()] as unknown as Json[],
-        } }
       }
     }
     const outcome = tab.store.dispatch(invocation)
