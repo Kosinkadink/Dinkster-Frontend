@@ -179,6 +179,7 @@ export function planNodeDrop(
           if (pin === undefined) return
           const unbind = commandForScene(scene, { command: 'boundary.unbind', params: {
             graphId, side, itemId: item.id, ...binding, keepItem: true, retainType: pin.type as unknown as Json,
+            ...(pin.label === undefined ? {} : { retainName: pin.label }),
           } }, document)
           if (!append(unbind)) return
         }

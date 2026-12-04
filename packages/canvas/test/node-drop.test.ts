@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import {
-  asNodeId, asPortId, coreCommandRegistry, createTransactionBuilder, documentResolver, DocumentStore, executeCommand, loadDocument,
+  asNodeId, asPortId, boundaryItems, coreCommandRegistry, createTransactionBuilder, documentResolver, DocumentStore, executeCommand, loadDocument,
   planOccurrenceLinkCommand,
   type NodeSchema, type WorkflowDocument,
 } from '@dinkster/core'
@@ -8,9 +8,10 @@ import { buildScene } from '../src/scene.js'
 import { planNodeDrop } from '../src/node-drop.js'
 import { defaultTokens } from '../src/tokens.js'
 
-it.each([[false, false, false], [true, false, false], [false, true, false], [true, true, false],
-  [false, false, true], [true, false, true], [false, true, true], [true, true, true]])(
-  'moves wired nodes into and out of shared frames in one undoable drop (Repeat: %s, nested: %s, boundary view: %s)', (repeat, nested, entered) => {
+it.each([[false, false, false, false], [true, false, false, false], [false, true, false, false], [true, true, false, false],
+  [false, false, true, false], [true, false, true, false], [false, true, true, false], [true, true, true, false],
+  [false, false, false, true], [true, false, false, true]])(
+  'moves wired nodes into and out of shared frames in one undoable drop (Repeat: %s, nested: %s, boundary view: %s, keep pins: %s)', (repeat, nested, entered, keep) => {
   const owner = nested ? 'nested' : 'body'
   const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: true,
     body: [{ kind: 'input', id: 'in', type: { kind: 'concrete', name: 'INT' }, optional: true },
@@ -29,7 +30,7 @@ it.each([[false, false, false], [true, false, false], [false, true, false], [tru
         { id: 'outer_out', kind: 'output', binds: { kind: 'port', node: 'moving', port: 'out' } },
       ] } } : {}),
     },
-    body: { id: 'body', name: 'Body', nextOrdinal: nested ? 10 : 0,
+    body: { id: 'body', name: 'Body', keepUnusedPins: keep, nextOrdinal: nested ? 10 : 0,
       nodes: nested ? { nest: { id: 'nest', type: '#nested', values: {} } }
         : repeat ? { retained: { id: 'retained', type: 'Pass', values: {} } } : {},
       links: {}, nets: {}, reroutes: {}, boundary: { body: [] } },
@@ -86,8 +87,14 @@ it.each([[false, false, false], [true, false, false], [false, true, false], [tru
   } })
   expect(store.redo()).toBe(true)
   const inner = sceneOf(store.doc).nodes.find((node) => node.source?.graphId === owner && node.source.nodeId !== 'retained')!
+  const pinLabels = (doc: WorkflowDocument) => sceneOf(doc).nodes.find((node) => node.frame?.graphId === owner)!.layout.pins
+    .map((pin) => ({ id: pin.portId, direction: pin.direction, label: pin.label }))
+  const labelsBefore = pinLabels(store.doc)
   const outsideId = drop(inner.id, 220, 300)
   expect(Object.keys(store.doc.graphs[owner]!.nodes)).toEqual(repeat ? ['retained'] : [])
+  if (keep) expect(pinLabels(store.doc)).toEqual(labelsBefore)
+  else for (const side of ['inputs', 'outputs'] as const)
+    expect(boundaryItems(store.doc.graphs[owner]!.boundary, side)).toEqual([])
   expect(Object.values(store.doc.graphs.root!.links)).toHaveLength(entered ? 0 : 2)
   if (entered) expect(store.doc.graphs.root!.boundary).toMatchObject({ body: [
     { id: 'outer_in', binds: { kind: 'port', node: outsideId, port: 'in' } },

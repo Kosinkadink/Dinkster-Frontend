@@ -1842,9 +1842,9 @@ export class CanvasRenderer {
 
   /**
    * Live toolbox placement, or undefined when hidden: no buttons, no node
-   * selection, or a marquee, wire or resize in flight - chrome must never
-   * sit under an active gesture. It stays through node drags and follows
-   * the selection where this frame paints it: drag offsets, open-in-place
+   * selection, or a marquee, wire, node drag or resize in flight - chrome
+   * must never cover the drop target. It follows the selection where this
+   * frame paints it: open-in-place
    * and fold morphs, and the grow-in of placed nodes. One shared answer for
    * drawing AND hit-testing, so a click can never land on an invisible button.
    */
@@ -1852,7 +1852,7 @@ export class CanvasRenderer {
     if (this.toolbox.length === 0) return undefined
     if (this.getDetailLevel() === 'overview') return undefined
     const o = this.overlay
-    if (o.marquee || o.ghostLink || o.ghostLinks || o.resizePreview) return undefined
+    if (o.marquee || o.ghostLink || o.ghostLinks || o.resizePreview || o.dragOffsets?.size) return undefined
     if (!o.selection || o.selection.size === 0) return undefined
     const union = this.selectionUnionOutlineRect()
     const unionOuterTop = union

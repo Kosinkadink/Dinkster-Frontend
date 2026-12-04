@@ -340,7 +340,7 @@ it('clears the whole canvas on the next frame while an open frame fades in', () 
   }
 })
 
-it('keeps the selection toolbox on the painted node while a frame opens in place and while it is dragged', () => {
+it('keeps the toolbox on an opening frame, hides it during drag and restores it afterwards', () => {
   let now = 0
   const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
   const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
@@ -382,8 +382,10 @@ it('keeps the selection toolbox on the painted node while a frame opens in place
     const settledX = centerX()
     expect(settledX).toBeCloseTo(committed.x + committed.layout.width / 2)
     renderer.setOverlay({ selection: new Set(['box']), dragOffsets: new Map([['box', { dx: 37, dy: -23 }]]) })
-    expect(centerX()).toBeCloseTo(settledX + 37)
-    expect(renderer.getToolboxLayout()!.y).toBeCloseTo(restingY - 23)
+    expect(renderer.getToolboxLayout()).toBeUndefined()
+    renderer.setOverlay({ selection: new Set(['box']) })
+    expect(centerX()).toBeCloseTo(settledX)
+    expect(renderer.getToolboxLayout()!.y).toBeCloseTo(restingY)
   } finally {
     renderer.dispose()
     clock.mockRestore()
