@@ -4679,7 +4679,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }
         if (b.id === 'core.toggleSubgraphFrame') {
           const nodeId = nodeIds[0]!
-          tab.store.dispatch({ command: 'view.setSubgraphFrame', params: {
+          void props.app.dispatchTo(tab, { command: 'view.setSubgraphFrame', params: {
             graphId, nodeId,
             open: tab.store.doc.view.graphs[graphId]?.nodes[nodeId]?.frame?.open !== true,
           } })
