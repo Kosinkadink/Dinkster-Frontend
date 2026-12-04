@@ -12,7 +12,6 @@ test.beforeEach(async ({ page }) => {
   await page.route('/api/nodes*', (route) => route.fulfill({ json: { schemaVersion: 1, epoch: 1, dinkster: { version: 'media-test', schemaWire: 2 }, nodes: {} } }))
   await page.routeWebSocket('**/api/events?*', () => {})
   await mockProjectPacks(page)
-  await page.route('/api/workflows/plan', (route) => route.fulfill({ json: { packs: [], assets: [], errors: [] } }))
 })
 
 for (const [colorTransform, video] of [[undefined, false], ['PQ to sRGB', false], [undefined, true]] as const)
@@ -104,7 +103,7 @@ test(`shows transparent pixels without changing source bytes, server conversion 
   expect(alpha).toBe(0)
   if (colorTransform !== undefined) await expect(page.getByTestId('app-preview-color-transform')).toHaveText(`Preview color: ${colorTransform}`)
   if (colorTransform !== undefined || video) {
-    await expect(page.getByTestId('app-preview-download')).toHaveText('Download preview')
+    await expect(page.getByTestId('app-preview-download')).toHaveAccessibleName('Download')
     const downloaded = await page.getByTestId('app-preview-download').evaluate(async (element) =>
       Array.from(new Uint8Array(await (await fetch((element as HTMLAnchorElement).href)).arrayBuffer())))
     expect(Buffer.from(downloaded).toString('base64')).toBe(png)

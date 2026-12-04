@@ -241,12 +241,6 @@
     "text:image",
     "text:x"
   ],
-  "Model3dPosterImage.tsx": [
-    "attribute:alt:3D model preview",
-    "attribute:label:Download model",
-    "text:3D preview unavailable.",
-    "text:Rendering 3D preview..."
-  ],
   "NodePalette.tsx": [
     "text:x"
   ],
@@ -300,36 +294,6 @@
     "text:Up/Down: Navigate | Enter: Open | Esc: Close",
     "text:more"
   ],
-  "VideoEditEditor.tsx": [
-    "attribute:alt:Crop source frame",
-    "attribute:alt:Selected source frame",
-    "attribute:alt:Source thumbnails",
-    "attribute:aria-label:Bounded source preview",
-    "attribute:aria-label:Crop ratio presets",
-    "attribute:aria-label:Crop video",
-    "attribute:aria-label:Trim video",
-    "text:Apply",
-    "text:Cancel",
-    "text:Crop",
-    "text:Draft controls overlay the source preview. Apply and run the node for the rendered trim/crop result.",
-    "text:Duration seconds",
-    "text:End frame",
-    "text:Filmstrip unavailable",
-    "text:Frame selection is not advertised. Only the provider's default source frame or poster can be shown.",
-    "text:Full frame",
-    "text:One clip - seconds stored, frames shown",
-    "text:Preview color transform:",
-    "text:Source pixels - chroma-even",
-    "text:Source timing or dimensions are unavailable. Trim handles require timing; crop handles require dimensions. Numeric fields remain editable.",
-    "text:Start frame",
-    "text:Start seconds",
-    "text:Strict duration",
-    "text:Trim",
-    "text:fps (average)",
-    "text:s |",
-    "text:source pixels",
-    "text:x"
-  ],
   "VideoPreview.tsx": [
     "attribute:alt:Video poster",
     "attribute:aria-label:Next video",
@@ -356,7 +320,6 @@
     "attribute:aria-label:Workflow jobs",
     "attribute:data-tooltip-detail:Ctrl+Enter",
     "attribute:data-tooltip-label:Queue workflow",
-    "attribute:title:No jobs for this workflow.",
     "text:Queue",
     "text:Workflow",
     "text:nodes",

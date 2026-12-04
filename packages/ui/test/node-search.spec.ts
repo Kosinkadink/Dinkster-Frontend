@@ -1,5 +1,51 @@
 import { expect, test } from '@playwright/test'
 
+test('replacement search names lost wires and shortens long loss lists', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1600, height: 900 })
+  await page.goto('/#node-search')
+  const search = page.getByTestId('node-search-replace')
+  await expect(search.getByRole('option').first()).toHaveText('Blend Masked Imagesdev / image')
+  await expect(search.locator('.dinkster-search-node-losses')).toHaveCount(0)
+  const input = search.getByRole('combobox')
+  await input.focus()
+  await input.press('ArrowDown')
+  await expect(search.getByRole('option', { selected: true })).toHaveText('Mask Imageloses 1 wiredev / image')
+  await expect(search.locator('.dinkster-search-node-losses')).toHaveText('Losesdetail from Load Detail')
+  await expect(search.locator('.dinkster-search-node-loss-wire circle')).toHaveAttribute('fill', '#64B5F6')
+  await search.getByRole('button', { name: 'Remove Takes mask', exact: true }).click()
+  await search.getByRole('button', { name: 'Takes', exact: true }).click()
+  await search.getByRole('menuitemcheckbox', { name: 'Takes mask', exact: true }).click()
+  await expect(search.getByRole('group', { name: 'Takes mask', exact: true })).toBeVisible()
+  await expect(search.getByRole('option')).toHaveCount(4)
+  for (const name of ['Remove Takes image', 'Remove Takes mask', 'Remove Gives image']) {
+    await search.getByRole('button', { name, exact: true }).click()
+  }
+  await input.fill('Blend Image Rows')
+  await expect(search.getByRole('option')).toHaveText('Blend Image Rowsloses 1 subgraph rowdev / image')
+  await expect(search.locator('.dinkster-search-node-losses')).toHaveText('Losesimages on Blur stack')
+  await expect(search.locator('.dinkster-search-node-losses')).toBeVisible()
+  await expect(search.locator('.dinkster-search-node-loss-wire svg')).toHaveCount(0)
+  await input.fill('Mask Image Rows')
+  await expect(search.getByRole('option')).toHaveText('Mask Image Rowsloses 2 wires and 1 subgraph rowdev / image')
+  await expect(search.locator('.dinkster-search-node-losses > p')).toHaveText([
+    'Loses', 'image 1 from Load Image, 2 wires', 'images on Blur stack',
+  ])
+  await search.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: testInfo.outputPath('merged-loss-gallery-dark.png') })
+  await input.press('Enter')
+  await expect(page.getByRole('status').filter({ hasText: '2 wires and 1 subgraph row removed' })).toBeVisible()
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect(page.getByTestId('node-search-replace-chosen')).toHaveText('Original selection restored')
+  await page.getByRole('button', { name: 'Replace selection', exact: true }).click()
+  await input.fill('Latent Passthrough')
+  await expect(search.getByRole('option')).toHaveText('Latent Passthroughloses 5 wires and 1 subgraph rowdev / image')
+  await expect(search.locator('.dinkster-search-node-losses > p')).toHaveText([
+    'Loses', 'image from Load Image', 'detail from Load Detail', 'mask from Load Image', 'and 3 more',
+  ])
+  await expect(search.locator('.dinkster-search-node-loss-wire circle')).toHaveCount(3)
+  await expect(search.locator('.dinkster-search-node-loss-more svg')).toHaveCount(0)
+})
+
 test('catalog recovery replaces empty-search announcements until nodes return', async ({ page }) => {
   await page.goto('/#node-search')
   const search = page.getByTestId('node-search-disabled')
@@ -19,6 +65,25 @@ test('catalog recovery replaces empty-search announcements until nodes return', 
   await expect(search.getByRole('option').first()).toBeVisible()
   await input.fill('not-a-node')
   await expect(search.getByRole('status')).toHaveText('No matches')
+})
+
+test('a recovery notice in a short search scrolls with the results and keeps the current row inside the panel', async ({ page }) => {
+  await page.goto('/#node-search')
+  const search = page.getByTestId('node-search-disabled')
+  await search.evaluate((root) => { root.style.maxHeight = '200px' })
+  await search.getByRole('combobox').fill('reroute')
+  const results = search.locator('.dinkster-search-results')
+  const panel = (await search.locator('.dinkster-search-panel').boundingBox())!
+  const row = search.getByRole('option', { name: /Reroute/ })
+  await expect(row).toHaveAttribute('aria-selected', 'true')
+  const inside = async (target: typeof row) => {
+    const box = (await results.boundingBox())!
+    const item = (await target.boundingBox())!
+    return item.y >= box.y && item.y + item.height <= box.y + box.height && box.y + box.height <= panel.y + panel.height
+  }
+  await expect.poll(() => inside(row)).toBe(true)
+  await results.evaluate((element) => { element.scrollTop = 0 })
+  expect(await inside(search.getByText('No packs are enabled in this project', { exact: true }))).toBe(true)
 })
 
 test('ordinary empty node search omits empty groups and restores populated headings', async ({ page }) => {

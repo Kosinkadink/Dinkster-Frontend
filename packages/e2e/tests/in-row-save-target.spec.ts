@@ -1,10 +1,10 @@
 import { expect, nativeTest as test, waitForWorkspaceReady, type Page, type Route } from './fixtures.js'
 
 const READY = {
-  outputMount: 'output',
-  activeOutputMount: 'output',
+  outputMount: 'exports',
+  activeOutputMount: 'exports',
   mounts: [
-    { id: 'output', mode: 'readwrite', state: 'ready' },
+    { id: 'exports', mode: 'readwrite', state: 'ready' },
     { id: 'archive', mode: 'readwrite', state: 'ready' },
     { id: 'reference', mode: 'read', state: 'ready' },
     { id: 'offline', mode: 'readwrite', state: 'missing' },
@@ -42,8 +42,8 @@ async function openTargets(page: Page, mounts: Mounts = (route) => route.fulfill
     await window.__dinksterTest!.app.openDocument({
       format: 'dinkster-workflow', formatVersion: 1, lineage: 'save-target-box', root: 'g0',
       graphs: { g0: { id: 'g0', name: 'root', nodes: {
-        save: { id: 'save', type: 'SaveImage', values: { target: { mount: 'output', prefix: 'renders/portrait' }, quality: 90 } },
-        gallery: { id: 'gallery', type: 'Gallery', values: { target: { mount: 'output', prefix: 'gallery/shots' } } },
+        save: { id: 'save', type: 'SaveImage', values: { target: { mount: 'exports', prefix: 'renders/portrait' }, quality: 90 } },
+        gallery: { id: 'gallery', type: 'Gallery', values: { target: { mount: 'exports', prefix: 'gallery/shots' } } },
         ...(wired ? { source: { id: 'source', type: 'TargetSource', values: {} } } : {}),
       }, links: wired ? { l1: { id: 'l1', from: { node: 'source', port: 'target' }, to: { node: 'save', port: 'target' } } } : {}, nets: {}, reroutes: {}, nextOrdinal: 4 } },
       view: { graphs: { g0: { nodes: {
@@ -72,8 +72,8 @@ async function rowPoint(page: Page, nodeId: string, inputId: string): Promise<{ 
 const target = (page: Page, nodeId = 'save') => page.evaluate((nodeId) => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes[nodeId]!.values['target'], nodeId)
 const undo = (page: Page) => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.undo())
 const box = (page: Page) => page.locator('.node-editor-space-overlay .dinkster-canvas-target-box')
-const mount = (page: Page) => box(page).getByRole('button', { name: /^Mount/ })
-const prefix = (page: Page) => box(page).getByRole('textbox', { name: 'Name', exact: true })
+const mount = (page: Page) => box(page).getByRole('button', { name: /^place/ })
+const prefix = (page: Page) => box(page).getByRole('textbox', { name: 'name', exact: true })
 
 async function openRow(page: Page, nodeId = 'save'): Promise<void> {
   const open = page.locator('.node-editor-space-overlay')
@@ -92,7 +92,7 @@ async function openRow(page: Page, nodeId = 'save'): Promise<void> {
 async function pickMount(page: Page, id: string): Promise<void> {
   await mount(page).click()
   await page.getByRole('option', { name: id, exact: true }).click()
-  await expect(page.getByRole('listbox', { name: 'Mount options', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('listbox', { name: 'place options', exact: true })).toHaveCount(0)
 }
 
 test('closed save destinations retain their written prefix and one ellipsis for explicit and default mounts', async ({ page }, testInfo) => {
@@ -114,7 +114,7 @@ test('closed save destinations retain their written prefix and one ellipsis for 
     window.__dinksterTest!.renderer!.setViewport({ x: 100, y: 0, scale: 1 })
   })
   for (const explicit of [false, true]) {
-    const mountId = explicit ? 'archive' : 'output'
+    const mountId = explicit ? 'archive' : 'exports'
     const destination = `${mountId}/pictures/portraits/final-session`
     await page.evaluate(async (explicit) => {
       const app = window.__dinksterTest!.app
@@ -135,7 +135,7 @@ test('closed save destinations retain their written prefix and one ellipsis for 
       const restore = [CanvasRenderingContext2D.prototype, OffscreenCanvasRenderingContext2D.prototype].map((prototype) => {
         const original = prototype.fillText
         prototype.fillText = function (text, x, y, maxWidth) {
-          if (x >= node.x && x <= node.x + node.layout.width && y >= node.y + row.y && y <= node.y + row.y + row.height && /^(?:archive|output|\/)/.test(text))
+          if (x >= node.x && x <= node.x + node.layout.width && y >= node.y + row.y && y <= node.y + row.y + row.height && /^(?:archive|exports|\/)/.test(text))
             runs.push({ text, x, font: this.font })
           return original.call(this, text, x, y, maxWidth)
         }
@@ -148,13 +148,13 @@ test('closed save destinations retain their written prefix and one ellipsis for 
         restore.forEach((reset) => reset())
       }
       runs.sort((a, b) => a.x - b.x)
-      return { text: runs.map((run) => run.text).join(''), italicMount: runs.some((run) => /^(?:archive|output)/.test(run.text) && run.font.includes('italic')) }
+      return { text: runs.map((run) => run.text).join(''), italicMount: runs.some((run) => /^(?:archive|exports)/.test(run.text) && run.font.includes('italic')) }
     })
     await expect.poll(async () => (await paintedDestination()).text).toContain(mountId)
     await page.mouse.move(900, 700)
     await page.screenshot({ path: testInfo.outputPath(`closed-${explicit ? 'explicit' : 'default'}-dark.png`) })
     const painted = await paintedDestination()
-    expect.soft(painted.text, destination).toMatch(/^(?:archive|output)\/p[a-z]*\.{3}$/)
+    expect.soft(painted.text, destination).toMatch(/^(?:archive|exports)\/p[a-z]*\.{3}$/)
     expect.soft(destination.startsWith(painted.text.slice(0, -3)), painted.text).toBe(true)
     expect.soft(painted.italicMount).toBe(!explicit)
   }
@@ -227,7 +227,7 @@ test('a closed mapped destination hover reads the full open-row destination befo
       await expect(tooltip).toBeVisible()
       await page.screenshot({ path: testInfo.outputPath(`destination-${locale}-${picked ?? 'default'}.png`) })
       await expect.soft(tooltip.locator('.app-tooltip-line')).toHaveText([
-        `${picked ?? 'output'}/pictures/portraits/final-session`,
+        `${picked ?? 'exports'}/pictures/portraits/final-session`,
         ...help!.split('\n\n'),
       ])
       await page.mouse.move(900, 700)
@@ -255,12 +255,12 @@ test('an unfolded Save target draft stays in its document when an equal target o
     await app.openDocument({ ...app.activeTab()!.store.doc, lineage: 'another-save-target-document' }, 'Other Save targets')
   })
   await expect(name).toHaveValue('renders/portrait')
-  expect(await target(page)).toEqual({ mount: 'output', prefix: 'renders/portrait' })
+  expect(await target(page)).toEqual({ mount: 'exports', prefix: 'renders/portrait' })
 })
 
 test('a picked mount and typed name are stored together on leaving, as one undo step; Escape stores nothing', async ({ page }, testInfo) => {
   await openTargets(page)
-  const stored = { mount: 'output', prefix: 'renders/portrait' }
+  const stored = { mount: 'exports', prefix: 'renders/portrait' }
   const leaves: readonly [string, (page: Page) => Promise<void>, { mount: string; prefix: string }][] = [
     ['Enter', (page) => page.keyboard.press('Enter'), { mount: 'archive', prefix: 'renders/final' }],
     ['Tab', async (page) => {
@@ -287,7 +287,7 @@ test('a picked mount and typed name are stored together on leaving, as one undo 
   await prefix(page).fill('renders/escaped')
   await page.keyboard.press('Escape')
   await expect(prefix(page)).toHaveValue('renders/portrait')
-  await expect(mount(page)).toContainText('output')
+  await expect(mount(page)).toContainText('exports')
   expect(await target(page)).toEqual(stored)
 })
 
@@ -315,7 +315,7 @@ test('unreadable mounts preserve the target, while Project default keeps name ed
     // The list does not open. Project default still permits a name edit
     // after settings load, even when no output mount is ready.
     await mount(page).click({ force: true })
-    await expect(page.getByRole('listbox', { name: 'Mount options', exact: true }), state).toHaveCount(0)
+    await expect(page.getByRole('listbox', { name: 'place options', exact: true }), state).toHaveCount(0)
     await prefix(page).fill('renders/other')
     await page.keyboard.press('Enter')
     await expect(box(page), state).toBeVisible()
@@ -342,9 +342,9 @@ test('a stored mount this machine lacks stays stored until another mount or Use 
   await expect(missing).toHaveAttribute('aria-disabled', 'true')
   await expect(missing).toBeVisible()
   await missing.click({ force: true })
-  await expect(page.getByRole('listbox', { name: 'Mount options', exact: true })).toBeVisible()
+  await expect(page.getByRole('listbox', { name: 'place options', exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
-  await expect(page.getByRole('listbox', { name: 'Mount options', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('listbox', { name: 'place options', exact: true })).toHaveCount(0)
   await expect(box(page)).toBeVisible()
   await prefix(page).focus()
   await page.keyboard.press('Enter')
@@ -373,7 +373,7 @@ test('a name that cannot be used is not stored and the earlier target stays', as
     await expect(box(page), bad).toContainText('Use / between folders. A name cannot contain a backslash, ".." or an empty folder name.')
     await page.keyboard.press('Enter')
     await expect(prefix(page), bad).toHaveValue(bad)
-    expect(await target(page), bad).toEqual({ mount: 'output', prefix: 'renders/portrait' })
+    expect(await target(page), bad).toEqual({ mount: 'exports', prefix: 'renders/portrait' })
     await page.keyboard.press('Escape')
     await expect(prefix(page)).toHaveValue('renders/portrait')
   }
@@ -385,14 +385,14 @@ test('Project default stores no mount, an empty target shows its default name, a
   await openRow(page, 'gallery')
   await expect(page.getByRole('button', { name: 'Clear destination' })).toHaveCount(0)
   await mount(page).click()
-  await expect(page.getByRole('option').first()).toHaveText('Project default (output)')
-  await page.getByRole('option', { name: 'Project default (output)' }).click()
+  await expect(page.getByRole('option').first()).toHaveText('Project default (exports)')
+  await page.getByRole('option', { name: 'Project default (exports)' }).click()
   await expect(mount(page)).toContainText('Project default')
-  expect(await target(page, 'gallery')).toEqual({ mount: 'output', prefix: 'gallery/shots' })
+  expect(await target(page, 'gallery')).toEqual({ mount: 'exports', prefix: 'gallery/shots' })
   await page.mouse.click(900, 700)
   await expect.poll(() => target(page, 'gallery')).toEqual({ prefix: 'gallery/shots' })
   expect(await undo(page)).toBe(true)
-  expect(await target(page, 'gallery')).toEqual({ mount: 'output', prefix: 'gallery/shots' })
+  expect(await target(page, 'gallery')).toEqual({ mount: 'exports', prefix: 'gallery/shots' })
   // Inspecting an empty target shows its declared name without storing it.
   await page.evaluate(() => window.__dinksterTest!.app.dispatchTo(window.__dinksterTest!.app.activeTab()!, {
     command: 'node.setValue', params: { graphId: 'g0', nodeId: 'gallery', inputId: 'target', value: null },
@@ -413,10 +413,10 @@ test('Project default stores no mount, an empty target shows its default name, a
   await expect(prefix(page)).toHaveValue('ComfyUI')
   await expect.poll(() => target(page)).toEqual({ prefix: 'ComfyUI' })
   expect(await undo(page)).toBe(true)
-  expect(await target(page)).toEqual({ mount: 'output', prefix: 'renders/portrait' })
+  expect(await target(page)).toEqual({ mount: 'exports', prefix: 'renders/portrait' })
   for (const [part, expected] of [
     [mount, { prefix: 'renders/portrait' }],
-    [prefix, { mount: 'output', prefix: 'ComfyUI' }],
+    [prefix, { mount: 'exports', prefix: 'ComfyUI' }],
   ] as const) {
     await mount(page).focus()
     await part(page).click({ button: 'right' })
@@ -492,12 +492,12 @@ test('a whole target wire permits read-only inspection without editing its store
   await page.keyboard.type('cannot/replace')
   await page.keyboard.press('Enter')
   await mount(page).click({ force: true })
-  await expect(page.getByRole('listbox', { name: 'Mount options', exact: true })).toHaveCount(0)
-  expect(await target(page)).toEqual({ mount: 'output', prefix: 'renders/portrait' })
+  await expect(page.getByRole('listbox', { name: 'place options', exact: true })).toHaveCount(0)
+  expect(await target(page)).toEqual({ mount: 'exports', prefix: 'renders/portrait' })
   await expect(page.getByTestId('save-target-editor')).toHaveCount(0)
 })
 
-test('the keyboard walks Mount and Name, and Escape closes the list before resetting the draft', async ({ page }) => {
+test('the keyboard walks place and name, and Escape closes the list before resetting the draft', async ({ page }) => {
   await openTargets(page)
   await openRow(page, 'gallery')
   await expect(prefix(page)).toBeFocused()
@@ -507,13 +507,14 @@ test('the keyboard walks Mount and Name, and Escape closes the list before reset
   await expect(prefix(page)).toBeFocused()
   await page.keyboard.press('Alt+ArrowUp')
   await expect(mount(page)).toBeFocused()
-  // The list opens from the dropdown on the picked mount; Down and Enter pick, the box stays open.
+  // The list opens from the dropdown on the picked mount once the places are read; Down and Enter pick, the box stays open.
+  await expect(mount(page)).toHaveAttribute('data-state', 'ready')
   await page.keyboard.press('Space')
-  await expect(page.getByRole('listbox', { name: 'Mount options', exact: true })).toBeVisible()
+  await expect(page.getByRole('listbox', { name: 'place options', exact: true })).toBeVisible()
   await expect(mount(page)).toHaveAttribute('aria-expanded', 'true')
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Enter')
-  await expect(page.getByRole('listbox', { name: 'Mount options', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('listbox', { name: 'place options', exact: true })).toHaveCount(0)
   await expect(box(page)).toBeVisible()
   await expect(mount(page)).toContainText('archive')
   // Up from archive reaches Project default.
@@ -524,13 +525,13 @@ test('the keyboard walks Mount and Name, and Escape closes the list before reset
   await expect(mount(page)).toContainText('Project default')
   // Escape closes the list first, then restores the stored draft without folding.
   await page.keyboard.press('ArrowDown')
-  await expect(page.getByRole('listbox', { name: 'Mount options', exact: true })).toBeVisible()
+  await expect(page.getByRole('listbox', { name: 'place options', exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
-  await expect(page.getByRole('listbox', { name: 'Mount options', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('listbox', { name: 'place options', exact: true })).toHaveCount(0)
   await expect(box(page)).toBeVisible()
   await expect(mount(page)).toBeFocused()
   await page.keyboard.press('Escape')
   await expect(box(page)).toBeVisible()
-  await expect(mount(page)).toContainText('output')
-  expect(await target(page, 'gallery')).toEqual({ mount: 'output', prefix: 'gallery/shots' })
+  await expect(mount(page)).toContainText('exports')
+  expect(await target(page, 'gallery')).toEqual({ mount: 'exports', prefix: 'gallery/shots' })
 })

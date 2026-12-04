@@ -3,7 +3,7 @@ import { buildScene, defaultTokens, type Hit } from '@dinkster/canvas'
 import { asNodeId, boundaryItems, coreCommandRegistry, coreMenuContributions, createLocalSession, createMenuRegistry, DocumentStore, effectiveOccurrenceTopology, isPortEndpoint, loadDocument, planOccurrenceLinkMutation, resolveWidgetRepresentation, type MenuContext, type MenuItem, type NodeSchema, type ResolvedMenuGroup, type WidgetSpec, type WorkflowDocument } from '@dinkster/core'
 import { intKind } from '@dinkster/widgets'
 import { toolboxMenuRequest } from '../src/CanvasHost.js'
-import { ancestorPromotionMenuGroup, canvasMenuContext, curveHistogramMenuGroup, memberRemovalInvocation, menuFlat, menuTargetOf, resolveNodeMenuGroups, selectionLifecycleMenuGroups, widgetRepresentationAddress, widgetRepresentationMenuGroup } from '../src/menu-target.js'
+import { ancestorPromotionMenuGroup, canvasMenuContext, carriedPairMenuGroup, curveHistogramMenuGroup, memberRemovalInvocation, menuFlat, menuTargetOf, regionControlMenuGroup, resolveNodeMenuGroups, selectionLifecycleMenuGroups, widgetRepresentationAddress, widgetRepresentationMenuGroup } from '../src/menu-target.js'
 
 const item = (id: string): MenuItem => ({
   id,
@@ -348,6 +348,219 @@ describe('curve histogram menu', () => {
       expect(menu(store.doc, 1, false, occurrence).label).toBe('Show histogram input')
     })
   }
+})
+
+it('pairs compatible Repeat pins from either menu and ends the pair in one undo step', () => {
+  const number = { kind: 'concrete' as const, name: 'FLOAT' }
+  const schema: NodeSchema = { type: 'Work', displayName: 'Work', category: 'test', source: 'v3', isOutputNode: false,
+    body: [
+      { kind: 'input', id: 'value', type: number, optional: false },
+      { kind: 'input', id: 'items', type: number, optional: false },
+      { kind: 'input', id: 'text', type: { kind: 'concrete', name: 'STRING' }, optional: false },
+      { kind: 'output', id: 'next', type: number }, { kind: 'output', id: 'alternate', type: number },
+      { kind: 'output', id: 'done', type: { kind: 'concrete', name: 'BOOLEAN' } },
+    ] }
+  const resolve = () => schema
+  const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'carry-menu', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 2, links: {}, nets: {}, reroutes: {}, nodes: {
+      first: { id: 'first', type: '#body', values: { value: 2, items: [1, 3] }, region: { kind: 'repeat', elementPorts: ['items'] } },
+      second: { id: 'second', type: '#body', values: {}, region: { kind: 'repeat', countPort: '$times' } },
+    } },
+    body: { id: 'body', name: 'Body', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
+      nodes: { work: { id: 'work', type: 'Work', values: {} } }, boundary: { body: [
+        ...['value', 'items', 'text'].map((id) => ({ kind: 'input', id, binds: { kind: 'port', node: 'work', port: id } })),
+        ...['next', 'alternate', 'done'].map((id) => ({ kind: 'output', id, displayName: `${id} result`, binds: { kind: 'port', node: 'work', port: id } })),
+      ] } },
+  }, view: { graphs: {} } })
+  expect(loaded.diagnostics).toEqual([])
+  const document = loaded.document!
+  const store = new DocumentStore(document, coreCommandRegistry())
+  const menu = (side: 'in' | 'out', port: string, disabled = false) => {
+    const scene = buildScene({ document: store.doc, graphId: 'root', resolve, tokens: defaultTokens,
+      measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    return carriedPairMenuGroup({ document: store.doc, scene, graphId: 'root', nodeId: 'first', instancePath: [], side, port, resolve, disabled })?.items[0]
+  }
+  expect(menu('in', 'items')).toBeUndefined()
+  expect(menu('in', 'text')).toBeUndefined()
+  expect(menu('out', 'done')).toBeUndefined()
+  expect(menu('in', 'value', true)?.disabled).toBe(true)
+  const choices = menu('in', 'value')!.children!
+  expect(choices.map((item) => item.label)).toEqual(['next result', 'alternate result'])
+  const selected = choices[1]!
+  if (selected.action?.kind !== 'command') throw new Error('pair command missing')
+  expect(store.dispatch(selected.action.invocation).ok).toBe(true)
+  expect(store.doc.graphs.root!.nodes.first!.region?.outputRoles?.alternate).toEqual({ kind: 'state', statePort: 'value' })
+  const pairedChoices = menu('in', 'value')!.children!
+  expect(pairedChoices.map((item) => [item.label, item.checked])).toEqual([
+    ['next result', false], ['alternate result', true],
+  ])
+  const pairedDocument = store.doc
+  const move = pairedChoices[0]!
+  if (move.action?.kind !== 'command') throw new Error('move pair command missing')
+  expect(store.dispatch(move.action.invocation).ok).toBe(true)
+  expect(store.doc.graphs.root!.nodes.first!.region?.outputRoles).toEqual({
+    alternate: { kind: 'last' }, next: { kind: 'state', statePort: 'value' },
+  })
+  expect(store.undo()).toBe(true)
+  expect(store.doc).toEqual(pairedDocument)
+  const unpair = menu('out', 'alternate')!
+  expect(unpair.checked).toBe(true)
+  expect(store.doc.graphs.body).toEqual(document.graphs.body)
+  expect(store.doc.graphs.root!.nodes.second).toEqual(document.graphs.root!.nodes.second)
+  expect(store.undo()).toBe(true)
+  expect(store.doc).toEqual(document)
+  const direct = menu('out', 'next')!
+  expect(direct.children).toBeUndefined()
+  if (direct.action?.kind !== 'command') throw new Error('direct pair command missing')
+  expect(store.dispatch(direct.action.invocation).ok).toBe(true)
+  const end = menu('in', 'value')!.children!.find((item) => item.checked)!
+  if (end.action?.kind !== 'command') throw new Error('unpair command missing')
+  expect(store.dispatch(end.action.invocation).ok).toBe(true)
+  expect(store.doc.graphs.root!.nodes.first!.region?.statePorts).toBeUndefined()
+  expect(store.doc.graphs.root!.nodes.first!.region?.outputRoles?.next).toEqual({ kind: 'last' })
+  expect(store.undo()).toBe(true)
+  expect(menu('in', 'value')!.children!.find((item) => item.checked)?.label).toBe('next result')
+})
+
+it('offers hidden Repeat fields only for the clicked occurrence delivery and keeps unpair available', () => {
+  const number = { kind: 'concrete' as const, name: 'FLOAT' }
+  const schema: NodeSchema = { type: 'Work', displayName: 'Work', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'input', id: 'value', type: number, optional: false }, { kind: 'output', id: 'next', type: number }] }
+  const resolve = () => schema
+  const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'carry-hidden', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 2, links: {}, nets: {}, reroutes: {}, nodes: {
+      first: { id: 'first', type: '#container', values: {} },
+      second: { id: 'second', type: '#container', values: {} },
+    } },
+    container: { id: 'container', name: 'Container', nextOrdinal: 2, links: {}, nets: {}, reroutes: {}, boundary: { body: [] }, nodes: {
+      loop: { id: 'loop', type: '#body', values: { value: 2 }, region: { kind: 'repeat', countPort: '$times' } },
+      source: { id: 'source', type: 'Work', values: { value: 3 } },
+    } },
+    body: { id: 'body', name: 'Body', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
+      nodes: { work: { id: 'work', type: 'Work', values: {} } }, boundary: { body: [
+        { kind: 'input', id: 'value', promoted: true, wireHidden: true, binds: { kind: 'port', node: 'work', port: 'value' } },
+        { kind: 'output', id: 'next', binds: { kind: 'port', node: 'work', port: 'next' } },
+      ] } },
+  }, occurrenceTopologies: { first: { owner: { instancePath: [], node: 'first' }, bodyGraph: 'container', nextOrdinal: 1,
+    links: { local: { id: 'local', from: { kind: 'body', endpoint: { node: 'source', port: 'next' } },
+      to: { kind: 'body', endpoint: { node: 'loop', port: 'value' } } } },
+  } }, view: { graphs: {} } })
+  expect(loaded.diagnostics).toEqual([])
+  const document = loaded.document!
+  const menu = (doc: WorkflowDocument, occurrence: string) => carriedPairMenuGroup({ document: doc,
+    instancePath: [occurrence],
+    scene: buildScene({ document: doc, graphId: 'container', resolve, tokens: defaultTokens, measure: (text) => text.length * 6,
+      occurrence: { owner: { instancePath: [], node: asNodeId(occurrence) }, plannerAvailable: true },
+      widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) }), graphId: 'container', nodeId: 'loop', side: 'out', port: 'next', resolve, disabled: false })?.items[0]
+  expect(menu(document, 'first')?.label).toBe('Carry to next round')
+  expect(menu(document, 'second')).toBeUndefined()
+  const linked = loadDocument({ ...document, occurrenceTopologies: { first: {
+    owner: { instancePath: [], node: 'first' }, bodyGraph: 'container', nextOrdinal: 1, links: {},
+    suppressedDeliveries: [{ kind: 'link', linkId: 'shared' }],
+  } }, graphs: { ...document.graphs, container: { ...document.graphs.container!, links: {
+    shared: { id: 'shared', from: { node: 'source', port: 'next' }, to: { node: 'loop', port: 'value' } },
+  } } } })
+  expect(linked.diagnostics).toEqual([])
+  expect(menu(linked.document!, 'first')).toBeUndefined()
+  expect(menu(linked.document!, 'second')?.label).toBe('Carry to next round')
+  const { occurrenceTopologies: _topologies, ...unwired } = document
+  const projected = loadDocument({ ...unwired, graphs: { ...document.graphs,
+    root: { ...document.graphs.root!, nodes: { ...document.graphs.root!.nodes,
+      feed: { id: 'feed', type: 'Work', values: { value: 9 } },
+    }, links: { delivery: { id: 'delivery', from: { node: 'feed', port: 'next' }, to: { node: 'first', port: 'start' } } } },
+    container: { ...document.graphs.container!, boundary: { body: [
+      { kind: 'input', id: 'start', binds: { kind: 'port', node: 'loop', port: 'value' } },
+    ] } },
+  } })
+  expect(projected.diagnostics).toEqual([])
+  expect(menu(projected.document!, 'first')?.label).toBe('Carry to next round')
+  expect(menu(projected.document!, 'second')).toBeUndefined()
+  const store = new DocumentStore(document, coreCommandRegistry())
+  expect(store.dispatch({ command: 'region.setCarriedPair', params: { graphId: 'container', nodeId: 'loop', inputId: 'value', outputId: 'next', carried: true } }).ok).toBe(true)
+  expect(menu(store.doc, 'second')?.checked).toBe(true)
+  const alternatives = loadDocument({ ...store.doc, graphs: { ...store.doc.graphs,
+    container: { ...store.doc.graphs.container!, nodes: { ...store.doc.graphs.container!.nodes,
+      loop: { ...store.doc.graphs.container!.nodes.loop!, values: { value: 2, other: 3, third: 5 } },
+    } },
+    body: { ...store.doc.graphs.body!, nodes: { ...store.doc.graphs.body!.nodes,
+      ...Object.fromEntries(['other', 'third', 'hidden'].map((id) => [id, { id, type: 'Work', values: {} }])),
+    }, boundary: { body: [...store.doc.graphs.body!.boundary!.body,
+      ...['other', 'third', 'hidden'].map((id) => ({ kind: 'input', id, displayName: id,
+        ...(id === 'hidden' ? { promoted: true, wireHidden: true } : {}),
+        binds: { kind: 'port', node: id, port: 'value' },
+      })),
+    ] } },
+  } })
+  expect(alternatives.diagnostics).toEqual([])
+  const changed = new DocumentStore(alternatives.document!, coreCommandRegistry())
+  const choices = menu(changed.doc, 'second')!.children!
+  expect(choices.map((item) => [item.label, item.checked])).toEqual([
+    ['value', true], ['other', false], ['third', false],
+  ])
+  const move = choices[1]!
+  if (move.action?.kind !== 'command') throw new Error('move pair command missing')
+  expect(changed.dispatch(move.action.invocation).ok).toBe(true)
+  expect(changed.doc.graphs.container!.nodes.loop!.region).toMatchObject({
+    statePorts: ['other'], outputRoles: { next: { kind: 'state', statePort: 'other' } },
+  })
+  expect(changed.undo()).toBe(true)
+  expect(changed.doc).toEqual(alternatives.document)
+  const unpair = choices[0]!
+  if (unpair.action?.kind !== 'command') throw new Error('unpair command missing')
+  expect(changed.dispatch(unpair.action.invocation).ok).toBe(true)
+  expect(changed.doc.graphs.container!.nodes.loop!.region?.statePorts).toBeUndefined()
+  expect(menu(changed.doc, 'second')!.children!.map((item) => item.label)).toEqual(['other', 'third'])
+  expect(changed.undo()).toBe(true)
+  expect(changed.doc).toEqual(alternatives.document)
+})
+
+it('disconnects Until through its short menu without changing its body or sibling', () => {
+  const schema: NodeSchema = { type: 'Check', displayName: 'Check', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'output', id: 'done', type: { kind: 'concrete', name: 'BOOLEAN' } }] }
+  const resolve = () => schema
+  const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'until-menu', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 2, links: {}, nets: {}, reroutes: {}, nodes: {
+      first: { id: 'first', type: '#body', values: { $times: 3 }, region: { kind: 'repeat', countPort: '$times' } },
+      second: { id: 'second', type: '#body', values: { $times: 5 }, region: { kind: 'repeat', countPort: '$times' } },
+    } },
+    body: { id: 'body', name: 'Body', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
+      nodes: { check: { id: 'check', type: 'Check', values: {} } }, boundary: { body: [] } },
+  }, occurrenceTopologies: Object.fromEntries(['first', 'second'].map((node) => [node, {
+    owner: { instancePath: [], node }, bodyGraph: 'body', nextOrdinal: 1, links: { l0: { id: 'l0',
+      from: { kind: 'body', endpoint: { node: 'check', port: 'done' } },
+      to: { kind: 'body', endpoint: { node: '$region', port: 'until' } },
+    } },
+  }])), view: { graphs: {} } })
+  expect(loaded.diagnostics).toEqual([])
+  const document = loaded.document!
+  const store = new DocumentStore(document, coreCommandRegistry())
+  const registry = createMenuRegistry()
+  for (const contribution of coreMenuContributions()) registry.register(contribution)
+  const menu = (control: 'counter' | 'until', disabled = false) => {
+    const scene = buildScene({ document: store.doc, graphId: 'body', resolve, tokens: defaultTokens,
+      measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+      occurrence: { owner: { instancePath: [], node: asNodeId('first') }, plannerAvailable: true } })
+    const bnode = scene.boundaryNodes.find((node) => node.side === (control === 'until' ? 'outputs' : 'inputs'))!
+    const pin = bnode.layout.pins.find((pin) => control === 'until' ? pin.regionUntil : pin.regionIndex)!
+    const hit: Extract<Hit, { kind: 'boundary-pin' }> = { kind: 'boundary-pin', bnode, item: pin.portId,
+      direction: pin.direction, x: 0, y: 0, type: pin.type, ...(control === 'until' ? { regionUntil: true } : { regionIndex: true }) }
+    const extra = regionControlMenuGroup({ document: store.doc, scene, hit, resolve, disabled, planner: { planOccurrenceLinkMutation } })
+    return [...registry.resolve(canvasMenuContext({ doc: store.doc, graphId: 'body', namedNets: true,
+      target: menuTargetOf(hit), selection: { nodes: [], links: [], reroutes: [] }, worldX: 0, worldY: 0 })),
+      ...(extra === undefined ? [] : [extra])].flatMap((group) => group.items)
+  }
+  expect(menu('counter')).toEqual([])
+  expect(menu('until', true)[0]!.disabled).toBe(true)
+  const items = menu('until')
+  expect(items.map((item) => item.label)).toEqual(['Disconnect'])
+  const item = items[0]!
+  if (item.action?.kind !== 'command') throw new Error('disconnect command missing')
+  expect(store.dispatch(item.action.invocation).ok).toBe(true)
+  expect(menu('until')).toEqual([])
+  expect(store.doc.graphs).toEqual(document.graphs)
+  expect(store.doc.occurrenceTopologies!.second).toEqual(document.occurrenceTopologies!.second)
+  expect(store.undo()).toBe(true)
+  expect(store.doc).toEqual(document)
 })
 
 describe('menuFlat', () => {

@@ -32,7 +32,7 @@ import {
   registerCoreWidgets,
   widgetRegistrationDoors,
 } from '@dinkster/widgets'
-import { CanvasSidePart, ProductLink, ProductSection } from '../src/index.js'
+import { CanvasSidePart, ProductLink, ProductSection, ProductScrollbar } from '../src/index.js'
 
 const NODE_WIDTH = 300
 const MARGIN = 16
@@ -319,12 +319,12 @@ function NodeExample(props: { example: Example; theme: 'dark' | 'light'; registr
     })
   })
   return (
-    <figure class="dinkster-canvas-example" data-testid={`lookup-${props.example.id}`}>
+    <><figure class="dinkster-canvas-example" data-testid={`lookup-${props.example.id}`}>
       <canvas ref={canvas} role="img" aria-label={`${props.example.title} in ${props.theme} theme`} />
       <figcaption class="dinkster-metadata">
         <strong>{props.example.title}.</strong> {props.example.caption}
       </figcaption>
-    </figure>
+    </figure><ProductScrollbar /></>
   )
 }
 
@@ -346,7 +346,7 @@ function RangeExampleView(props: { example: RangeExample }) {
     return numberFieldFacts(input.spec.widget!, looked)
   }
   return (
-    <figure class="dinkster-canvas-example" data-testid={`lookup-${props.example.id}`}>
+    <><figure class="dinkster-canvas-example" data-testid={`lookup-${props.example.id}`}>
       <div class="dinkster-canvas-example-side dinkster-canvas-field-side">
         <p class="dinkster-metadata">{props.example.row}</p>
         <CanvasSidePart
@@ -367,7 +367,7 @@ function RangeExampleView(props: { example: RangeExample }) {
       <figcaption class="dinkster-metadata">
         <strong>{props.example.title}.</strong> {props.example.caption}
       </figcaption>
-    </figure>
+    </figure><ProductScrollbar /></>
   )
 }
 

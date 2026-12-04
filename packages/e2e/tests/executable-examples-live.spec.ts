@@ -30,6 +30,7 @@ async function importExample(page: Page, file: string): Promise<void> {
   }
   const chooserPromise = page.waitForEvent('filechooser')
   await page.getByTestId('dinkster-menu-button').click()
+  await page.locator('[data-item-id="appMenu.file"]').hover()
   await page.locator('[data-item-id="workflow.importFile"]').click()
   const chooser = await chooserPromise
   await chooser.setFiles(`${EXAMPLES_ROOT}${file}`)
@@ -105,7 +106,7 @@ test.beforeEach(async ({ page }) => {
   } catch { /* unreachable backend stays unavailable */ }
   test.skip(!graphFeatures?.includes('regions'),
     `native backend at ${NATIVE_BACKEND} does not advertise region graphs`)
-  for (const nodeType of ['dinkster.utilities.primitive_int', 'dinkster.utilities.comfy_math_expression']) {
+  for (const nodeType of ['dinkster.utilities.primitive_int', 'dinkster.utilities.math_expression']) {
     expect(nodes?.[nodeType], `current example node ${nodeType}`).toBeDefined()
   }
 

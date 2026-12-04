@@ -7,6 +7,9 @@ interface DinksterBridgeSceneNode {
   id: string
   x: number
   y: number
+  node: { mode?: 'active' | 'muted' | 'bypassed' }
+  source?: { graphId: string; nodeId: string; instancePath: readonly string[]; frameId: string }
+  frame?: { graphId: string; offsetX: number; offsetY: number }
   color?: string
   virtual?: { text: string; format: 'plain' | 'markdown' }
   unrecognized?: true
@@ -196,6 +199,7 @@ interface DinksterBridgeTab {
             }
           >
           nextOrdinal: number
+          actorCursors?: Readonly<Record<string, number>>
           boundary?: {
             body: ReadonlyArray<
               | { kind: 'input' | 'output'; id: string; binds: { kind: string; node: string; port?: string; tap?: string } }
@@ -240,12 +244,14 @@ interface DinksterBridgeTab {
                 position?: { x: number; y: number }
                 size?: { width: number; height: number }
                 collapsed?: boolean
+                frame?: { readonly open: boolean }
                 video?: { loop: boolean; muted: boolean; autoplay: boolean }
                 sections?: Record<string, { collapsed: boolean }>
                 views?: Record<string, string>
               }
             >
             reroutes?: Record<string, { position: { x: number; y: number } }>
+            groupMembership?: import('@dinkster/core').GroupMembership
             groups?: Record<
               string,
               {
@@ -352,6 +358,7 @@ interface DinksterTestBridge {
     setGraphViewport(tabId: string, graphId: string, viewport: { x: number; y: number; scale: number }): void
     confirmStartupOwnership(): Promise<void>
     enableWorkspaceAuthority(): Promise<void>
+    disableWorkspaceAuthority(keepLocalTabs: boolean): void
     activeTab(): DinksterBridgeTab | undefined
     createWorkflow(): Promise<DinksterBridgeTab>
     renameTab(id: string, title: string): Promise<string | undefined>
@@ -364,6 +371,11 @@ interface DinksterTestBridge {
     dispatchTo(tab: DinksterBridgeTab, invocation: { command: string; params: unknown }):
       | { ok: boolean; diagnostics?: readonly unknown[] }
       | Promise<{ ok: boolean; diagnostics?: readonly unknown[] }>
+    dispatchEditTo(tab: DinksterBridgeTab, invocation: import('@dinkster/core').CommandInvocation,
+      reportFailure?: (diagnostics: readonly import('@dinkster/core').Diagnostic[]) => void):
+      import('@dinkster/core').CommandOutcome | Promise<import('@dinkster/core').CommandOutcome>
+    dispatchEditInBackground(tab: DinksterBridgeTab, invocation: import('@dinkster/core').CommandInvocation,
+      reportFailure?: (diagnostics: readonly import('@dinkster/core').Diagnostic[]) => void): Promise<import('@dinkster/core').CommandOutcome>
     /** Queue a tab against its target backend (same path as the queue button). */
     queue(tab: DinksterBridgeTab, scope?: import('@dinkster/core').ExecutionScope): Promise<void>
     queueSelection(tab: DinksterBridgeTab, nodeIds: readonly string[]): Promise<void>
@@ -373,6 +385,9 @@ interface DinksterTestBridge {
     saveWorkflow(tabId: string): Promise<boolean>
     importWorkflowFile(file: Pick<File, 'name' | 'text'>): Promise<boolean>
     selectionExecutionScopes(tab: DinksterBridgeTab, nodeIds: readonly string[]): unknown
+    previewSelectionExecutionScopes(tab: DinksterBridgeTab, nodeIds: readonly string[]): {
+      readonly upTo?: import('@dinkster/core').ExecutionScope
+    } | undefined
     /** Compile a tab against its target backend (undefined: no registry). */
     compileTab(tab: DinksterBridgeTab, scope?: import('@dinkster/core').ExecutionScope):
       | { ok: true; artifact: DinksterBridgeCompileArtifact & { snapshot: DinksterBridgeTab['store']['doc']; revision: number } }
@@ -502,8 +517,9 @@ interface DinksterTestBridge {
         protocol: 'v1' | 'dinkster'
         scopedClient: Pick<import('@dinkster/client').RefreshableScopedClient, 'remoteChoices'>
         lookups: Pick<import('@dinkster/client').LookupClient, 'request'>
+        lookupGeneration: { update(fn: (value: number) => number): void }
         connection: Pick<import('@dinkster/client').DinksterConnection,
-          'fetchMountSettings' | 'fetchMountLocations' | 'fetchModelSettings' | 'retryMount'> & {
+          'fetchMountSettings' | 'fetchMountLocations' | 'fetchModelSettings' | 'retryMount' | 'principalGeneration'> & {
           status: { get(): string }
           accountStatus(): Promise<unknown>
           ingest(event: Readonly<Record<string, unknown>> & { type: string }): void
@@ -546,6 +562,7 @@ interface DinksterTestBridge {
     fitToScene(margin?: number): void
     getDetailLevel(): 'overview' | 'content' | 'controls'
     getViewport(): { x: number; y: number; scale: number }
+    nodePresentationForPaint(nodeId: string): { opacity: number; scale: number }
     setViewport(viewport: { x: number; y: number; scale: number }): void
     /** Grid preference as the renderer holds it (canvas.grid.visible). */
     getGridVisible(): boolean

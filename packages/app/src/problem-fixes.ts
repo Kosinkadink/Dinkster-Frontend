@@ -1,9 +1,13 @@
-import { asNodeId, createSignal, diag, isOutsideStep, ruleProblemRefs, t, type Diagnostic, type DocumentSession, type StoredProblemFix, type StoredSaveTargetFix } from '@dinkster/core'
+import { asNodeId, companionSourcesOf, createSignal, diag, documentResolver, isOutsideStep, messageName, ruleProblemRefs, t, type CompanionSourceMap, type Diagnostic, type DocumentSession, type StoredProblemFix, type StoredSaveTargetFix } from '@dinkster/core'
 import Check from 'lucide-solid/icons/check'
 import FolderOpen from 'lucide-solid/icons/folder-open'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
+import Wrench from 'lucide-solid/icons/wrench'
 import type { MountSettings } from '@dinkster/client'
 import type { AppState, Backend, Tab } from './app-state.js'
+import { fetchSavePlaces } from './storage-places.js'
+import type { WorkflowProblems } from './workflow-problem-scan.js'
+import { sameExecutionDocument } from './workflow-view-worker.js'
 
 interface SaveTargetGroup {
   readonly kind: 'save-targets'
@@ -43,7 +47,7 @@ export function problemFixLabels(fix: ProblemFix, message: typeof t = t): readon
 
 export const problemFixIcon = (fix: ProblemFix) => fix.state === 'stale' ? RotateCw
   : fix.offered.kind === 'save-targets' && !fix.offered.defaultReady ? FolderOpen
-  : fix.offered.kind === 'rule' ? undefined : Check
+  : fix.offered.kind === 'rule' ? Wrench : Check
 
 export const problemFixKey = (fix: StoredProblemFix): string => JSON.stringify([
   fix.part.graphId, fix.part.instancePath ?? [], fix.part.nodeId, fix.kind, fix.kind === 'rule' ? fix.rule : fix.valueKey,
@@ -69,6 +73,16 @@ export class ProblemFixes {
   readonly changed = createSignal(0)
   private readonly offers = new WeakMap<DocumentSession, Map<string, ProblemFix>>()
   private readonly mounts = new WeakMap<Backend, { settings?: MountSettings }>()
+  private readonly scans = new WeakMap<DocumentSession, {
+    document: DocumentSession['doc']
+    readonly registry: ReturnType<AppState['registryForTab']>
+    readonly backend: Backend
+    readonly generation: number
+    readonly fileGeneration: number
+    readonly notices: ReturnType<AppState['adjustmentNotices']['get']>
+    pending: boolean
+    result: WorkflowProblems
+  }>()
 
   constructor(private readonly app: AppState) {}
 
@@ -81,7 +95,7 @@ export class ProblemFixes {
     let entry = this.mounts.get(backend)
     if (entry === undefined) { entry = {}; this.mounts.set(backend, entry) }
     try {
-      const settings = await backend.connection.fetchMountSettings()
+      const settings = await fetchSavePlaces(backend.connection)
       if (this.mounts.get(backend) !== entry) return undefined
       entry.settings = settings
       this.changed.update((value) => value + 1)
@@ -95,25 +109,67 @@ export class ProblemFixes {
     }
   }
 
-  private saveTargets(tab: Tab): SaveTargetGroup | null | undefined {
+  private backgroundScan(tab: Tab): WorkflowProblems {
+    const store = tab.store
     const backend = this.app.backendForTab(tab)
-    if (backend === undefined || this.app.scanTabSaveTargetFixes(tab, new Set()).length === 0) return null
+    const registry = this.app.registryForTab(tab)
+    const generation = backend.lookupGeneration.get()
+    const fileGeneration = backend.fileFacts.generation.get()
+    const notices = this.app.adjustmentNotices.get()
+    const previous = this.scans.get(store)
+    if (previous !== undefined && sameExecutionDocument(previous.document, store.doc) && previous.registry === registry &&
+        previous.backend === backend && previous.generation === generation && previous.fileGeneration === fileGeneration &&
+        previous.notices === notices) {
+      previous.document = store.doc
+      return previous.result
+    }
+    const entry = { document: store.doc, registry, backend, generation, fileGeneration, notices, pending: true,
+      result: previous?.backend === backend ? previous.result : { fixes: [], saveTargets: [], companions: new Map() } }
+    this.scans.set(store, entry)
+    void this.app.scanTabProblemsInBackground(tab).then((result) => {
+      if (this.scans.get(store) !== entry || tab.store !== store || !sameExecutionDocument(store.doc, entry.document) ||
+          this.app.registryForTab(tab) !== registry || this.app.backendForTab(tab) !== backend || backend.lookupGeneration.get() !== generation ||
+          backend.fileFacts.generation.get() !== fileGeneration || this.app.adjustmentNotices.get() !== notices ||
+          !this.app.tabs.get().includes(tab)) return
+      entry.document = store.doc
+      entry.pending = false
+      entry.result = result
+      this.changed.update((value) => value + 1)
+    }).catch((error: unknown) => console.warn('Workflow problem check failed', error))
+    return entry.result
+  }
+
+  companionInputs(tab: Tab, graphId: string, instancePath: readonly string[]): CompanionSourceMap {
+    if (typeof Worker === 'undefined') {
+      const registry = this.app.registryForTab(tab)
+      return companionSourcesOf(tab.store.doc.graphs[graphId]!, undefined, undefined,
+        documentResolver(tab.store.doc, (type) => registry?.resolve(type)), { document: tab.store.doc, instancePath })
+    }
+    return this.backgroundScan(tab).companions.get(JSON.stringify([graphId, instancePath])) ?? new Map()
+  }
+
+  private saveTargets(tab: Tab, candidates: readonly StoredSaveTargetFix[]): SaveTargetGroup | null | undefined {
+    const backend = this.app.backendForTab(tab)
+    if (backend === undefined || candidates.length === 0) return null
     if (!this.mounts.has(backend)) void this.readMounts(backend)
     const settings = this.mounts.get(backend)?.settings
     if (settings === undefined) return undefined
     const ready = readyMounts(settings)
-    const fixes = this.app.scanTabSaveTargetFixes(tab, ready)
+    const fixes = candidates.filter((fix) => !ready.has(fix.before.mount))
     return fixes.length === 0 ? null : { kind: 'save-targets', backend, fixes,
       defaultMount: settings.activeOutputMount,
       defaultReady: settings.activeOutputMount !== undefined && ready.has(settings.activeOutputMount) }
   }
 
   scan(tab: Tab): readonly ProblemFix[] {
-    const live: { key: string; offered: ProblemFix['offered'] }[] = this.app.scanTabProblemFixes(tab)
+    const result = typeof Worker === 'undefined'
+      ? { fixes: this.app.scanTabProblemFixes(tab), saveTargets: this.app.scanTabSaveTargetFixes(tab, new Set()) }
+      : this.backgroundScan(tab)
+    const live: { key: string; offered: ProblemFix['offered'] }[] = result.fixes
       .map((offered) => ({ key: problemFixKey(offered), offered }))
     let offers = this.offers.get(tab.store)
     if (offers === undefined) { offers = new Map(); this.offers.set(tab.store, offers) }
-    const targets = this.saveTargets(tab)
+    const targets = this.saveTargets(tab, result.saveTargets)
     const held = offers.get('save-targets')?.offered
     if (targets != null) live.push({ key: 'save-targets', offered: targets })
     else if (targets === undefined && held?.kind === 'save-targets') live.push({ key: 'save-targets', offered: held })
@@ -188,7 +244,8 @@ export class ProblemFixes {
       const text = offered.kind === 'rule' ? fix.message ?? offered.message
         : `${offered.label}: ${fix.message ?? t('problemFix.numberOutsideLimits', { value: String(offered.before) })}`
       const data = { problemFixKey: fix.key, nodeMessage: text,
-        ...(offered.kind === 'rule' ? { rule: offered.rule, hasFix: true, fields: offered.fields } : {}) }
+        ...(offered.kind === 'rule' ? { rule: offered.rule, hasFix: true, fields: offered.fields }
+          : { nodeMessageParts: [messageName('input', offered.label), ` ${fix.message ?? t('problemFix.numberOutsideLimits', { value: String(offered.before) })}`] }) }
       const diagnostic = diag(offered.kind === 'rule' ? offered.severity : 'warning', offered.kind === 'rule' ? 'compile' : 'environment',
         offered.kind === 'rule' ? 'node.rule.failed' : 'automatic.numberOutsideLimits', `${title}: ${text}`, {
           ...(offered.kind === 'number' ? { refs: [{ graphId: offered.part.graphId, nodeId: offered.part.nodeId,

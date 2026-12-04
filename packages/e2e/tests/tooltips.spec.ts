@@ -594,5 +594,5 @@ test('mismatch noodle midpoint grab-dot tooltip names the shown nodes and types'
   await page.mouse.move(point.x, point.y)
   const tooltip = page.getByTestId('app-tooltip')
   await expect(tooltip).toContainText('Type mismatch', { timeout: 1_500 })
-  await expect(tooltip).toContainText('Latent sink: Input needs latent data, but Image source sends an image.')
+  await expect(tooltip).toContainText('Latent sink: input needs latent data, but Image source sends an image.')
 })

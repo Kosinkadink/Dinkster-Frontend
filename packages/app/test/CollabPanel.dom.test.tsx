@@ -9,6 +9,7 @@ import {
   type SharedSessionStatus,
 } from '@dinkster/core'
 import { render } from 'solid-js/web'
+import { createSignal, Show } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AppState, type CollabTabState, type Tab } from '../src/app-state.js'
 import type { CollabTransport } from '../src/collab.js'
@@ -91,6 +92,7 @@ function mount(options: {
   const settings = new SettingsRegistry(undefined)
   settings.register({ id: 'canvas.grid.visible', name: 'Show canvas grid', type: 'boolean', defaultValue: true })
   settings.register({ id: 'features.board.enabled', name: 'Enable Boards', type: 'boolean', defaultValue: false })
+  const backend = { baseUrl: 'http://collab.test', connection: { principalGeneration: createCoreSignal(0) } }
   const app = {
     tabs,
     activeTabId,
@@ -99,7 +101,7 @@ function mount(options: {
     backends: createCoreSignal([]),
     backendsTick: createCoreSignal(0),
     collabActorId: 'local-actor-with-a-deliberately-long-identity',
-    collabBackend: () => options.backend === false ? undefined : {},
+    collabBackend: () => options.backend === false ? undefined : backend,
     listCollabSessions: list,
     joinCollabSession: join,
     leaveCollabSession: leave,
@@ -108,8 +110,9 @@ function mount(options: {
   } as unknown as AppState
   const root = document.createElement('div')
   document.body.append(root)
-  const unmount = render(() => <CollabPanel app={app} requestClose={requestClose} />, root)
-  return { root, app, tabs, activeTabId, collabTabs, list, join, leave, end, requestClose, unmount }
+  const [open, setOpen] = createSignal(true)
+  const unmount = render(() => <Show when={open()}><CollabPanel app={app} requestClose={requestClose} /></Show>, root)
+  return { root, app, tabs, activeTabId, collabTabs, list, join, leave, end, requestClose, unmount, setOpen, backend }
 }
 
 const productionApps: AppState[] = []
@@ -205,6 +208,7 @@ function mountProductionRace() {
 }
 
 afterEach(() => {
+  vi.useRealTimers()
   for (const app of productionApps.splice(0)) app.dispose()
   document.body.replaceChildren()
   vi.restoreAllMocks()
@@ -309,18 +313,59 @@ describe('CollabPanel', () => {
     mounted.unmount()
   })
 
-  it('distinguishes initial loading, no backend, empty, and list failure', async () => {
+  it('delays first loading, restores known sessions, keeps unchanged rows and isolates principal and failed reads', async () => {
+    vi.useFakeTimers()
     const loadingList = deferred<readonly CollabSessionDescriptor[]>()
-    const loading = mount({ list: () => loadingList.promise })
+    let next = loadingList
+    const loading = mount({ list: () => next.promise })
+    expect(loading.root.querySelector('[data-testid="collab-loading"]')).toBeNull()
+    await vi.advanceTimersByTimeAsync(200)
     expect(loading.root.querySelector('[data-testid="collab-loading"]')).not.toBeNull()
-    expect(loading.root.querySelector('[data-testid="collab-loading"]')?.getAttribute('role')).toBe('status')
+    expect(loading.root.querySelector('[data-testid="collab-loading"] [role="status"]')).not.toBeNull()
     expect(loading.root.querySelector('[data-testid="collab-loading"]')?.getAttribute('aria-live')).toBe('polite')
     expect(loading.root.querySelector('[data-testid="collab-refresh"]')?.getAttribute('aria-disabled')).toBe('true')
-    loadingList.resolve([])
-    await flush()
+    loadingList.resolve([descriptor()])
+    await vi.advanceTimersByTimeAsync(300)
+    const first = () => loading.root.querySelector('[data-session-id="session-one"]')
+    expect(first()).not.toBeNull()
+    loading.setOpen(false)
+    next = deferred()
+    loading.setOpen(true)
+    const retained = first()
+    expect(retained).not.toBeNull()
+    await vi.advanceTimersByTimeAsync(700)
+    expect(first()).toBe(retained)
+    expect(loading.root.querySelector('[data-testid="collab-loading"]')).toBeNull()
+    next.resolve([descriptor('inserted'), descriptor()])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(loading.root.querySelectorAll('[data-testid="collab-session"]')).toHaveLength(2)
+    expect(first()).toBe(retained)
+    next = deferred()
+    loading.root.querySelector<HTMLButtonElement>('[data-testid="collab-refresh"]')!.click()
+    next.reject(new Error('/private/list-failure'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(first()).toBe(retained)
+    expect(loading.root.textContent).not.toContain('/private/list-failure')
+    loading.setOpen(false)
+    next = deferred()
+    loading.setOpen(true)
+    expect(first()).toBeNull()
+    next.resolve([descriptor()])
+    await vi.advanceTimersByTimeAsync(0)
+    next = deferred()
+    loading.backend.connection.principalGeneration.set(1)
+    expect(first()).toBeNull()
+    const retired = next
+    next = deferred()
+    loading.backend.connection.principalGeneration.set(2)
+    retired.resolve([descriptor('retired')])
+    next.resolve([])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(loading.root.querySelector('[data-session-id="retired"]')).toBeNull()
     expect(loading.root.querySelector('[data-testid="collab-empty"]')?.textContent).toContain('No shared sessions')
     loading.unmount()
     loading.root.remove()
+    vi.useRealTimers()
 
     const unavailable = mount({ backend: false })
     await flush()
@@ -333,7 +378,7 @@ describe('CollabPanel', () => {
 
     const failed = mount({ list: async () => { throw new RequestFailure('GET', '/api/sessions', 503, 'backend unavailable') } })
     await flush()
-    expect(failed.root.querySelector('[data-testid="collab-list-error"]')?.textContent).toContain('backend unavailable')
+    expect(failed.root.querySelector('[data-testid="collab-list-error"]')?.textContent).toContain('Shared sessions could not be loaded')
     expect(failed.root.querySelector('[data-testid="collab-list-error"]')?.getAttribute('role')).toBe('alert')
     expect(failed.root.querySelector('[data-testid="collab-empty"]')).toBeNull()
   })

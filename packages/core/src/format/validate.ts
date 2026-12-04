@@ -146,7 +146,8 @@ function checkBoundaryBinding(c: ShapeChecker, v: unknown, path: string): void {
   const kind = binding['kind']
   if (kind === 'unbound') {
     checkTypeExpr(c, binding['type'], `${path}.type`)
-    for (const field of ['node', 'port', 'tap', 'viaReroute']) {
+    if (binding['viaReroute'] !== undefined) c.str(binding['viaReroute'], `${path}.viaReroute`, { nonEmpty: true })
+    for (const field of ['node', 'port', 'tap']) {
       if (binding[field] !== undefined) c.fail(`${path}.${field}`, `invalid on kind '${kind}'`)
     }
     return
@@ -260,8 +261,6 @@ function checkBoundaryEntries(c: ShapeChecker, entries: readonly unknown[], path
     const kind = entry['kind']
     if (kind === 'input' || kind === 'output') {
       checkBoundaryItem(c, entry, p, kind === 'input' ? 'inputs' : 'outputs')
-      if (entry['ownRow'] !== undefined && (kind !== 'output' || entry['ownRow'] !== true))
-        c.fail(`${p}.ownRow`, 'must be true when present, and only on an output')
     } else if (kind === 'button') {
       c.str(entry['id'], `${p}.id`, { nonEmpty: true })
       c.str(entry['node'], `${p}.node`, { nonEmpty: true })
@@ -624,6 +623,12 @@ function checkNodeView(c: ShapeChecker, v: unknown, path: string): void {
     c.num(v['size']['width'], `${path}.size.width`)
     c.num(v['size']['height'], `${path}.size.height`)
   }
+  if (v['frame'] !== undefined && c.obj(v['frame'], `${path}.frame`)) {
+    c.bool(v['frame']['open'], `${path}.frame.open`)
+    if (v['frame']['width'] !== undefined) c.num(v['frame']['width'], `${path}.frame.width`)
+    if (v['frame']['height'] !== undefined) c.num(v['frame']['height'], `${path}.frame.height`)
+    if (v['frame']['origin'] !== undefined) checkVec2(c, v['frame']['origin'], `${path}.frame.origin`)
+  }
   c.optBool(v['collapsed'], `${path}.collapsed`)
   if (v['views'] !== undefined && c.obj(v['views'], `${path}.views`)) {
     for (const [k, view] of Object.entries(v['views'])) c.str(view, `${path}.views.${k}`)
@@ -711,6 +716,13 @@ function checkGraphView(c: ShapeChecker, v: unknown, path: string): void {
       if (!c.obj(b, p)) continue
       checkVec2(c, b['position'], `${p}.position`)
       c.optExt(b['ext'], `${p}.ext`)
+    }
+  }
+  if (v['boundaryPinHeights'] !== undefined && c.obj(v['boundaryPinHeights'], `${path}.boundaryPinHeights`)) {
+    for (const [side, heights] of Object.entries(v['boundaryPinHeights'])) {
+      const p = `${path}.boundaryPinHeights.${side}`
+      if (side !== 'inputs' && side !== 'outputs') c.fail(p, 'boundary side must be inputs or outputs')
+      else if (c.obj(heights, p)) for (const [id, height] of Object.entries(heights)) c.num(height, `${p}.${id}`)
     }
   }
   if (v['inputsPanel'] !== undefined && c.obj(v['inputsPanel'], `${path}.inputsPanel`)) {

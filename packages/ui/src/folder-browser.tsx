@@ -1,3 +1,4 @@
+import { ProductScrollbar } from './scroll.js'
 import { For, Show, createSignal, onCleanup, onMount } from 'solid-js'
 import ArrowUp from 'lucide-solid/icons/arrow-up'
 import Check from 'lucide-solid/icons/check'
@@ -9,13 +10,19 @@ import {
   ProductFieldError,
   ProductIcon,
   ProductIconButton,
-  ProductTextButton,
   ProductTextInput,
 } from './controls.js'
 import { ProductDialog } from './messages.js'
+import { ProductLoading } from './layout.js'
+import {
+  createPageLoad,
+  invalidatePageReads,
+  type PageReadKey,
+} from './page-load.js'
 import { ProductPathInput } from './projects.js'
 import { ProductSelect } from './select.js'
 import { useProductStrings } from './strings.js'
+import FolderPlus from 'lucide-solid/icons/folder-plus'
 
 export interface ProductFolderPlace {
   readonly path: string
@@ -30,8 +37,13 @@ export interface ProductFolderListing {
 }
 
 export interface ProductFolderSource {
+  readonly readIdentity?: () => PageReadKey
   /** Initial opening resolves to the nearest existing, accessible folder. */
-  open(path: string, nearest: boolean): Promise<ProductFolderListing>
+  open(
+    path: string,
+    nearest: boolean,
+    signal?: AbortSignal,
+  ): Promise<ProductFolderListing>
   create(parent: string, name: string): Promise<ProductFolderListing>
 }
 
@@ -49,42 +61,88 @@ export function ProductFolderDialog(props: {
   readonly onDismiss: () => void
 }) {
   const strings = useProductStrings()
+  const opening = createPageLoad<ProductFolderListing>()
   const [listing, setListing] = createSignal<ProductFolderListing>()
   const [draft, setDraft] = createSignal('')
   const [busy, setBusy] = createSignal(false)
+  const [creating, setCreating] = createSignal(false)
   const [error, setError] = createSignal<string>()
   const [newName, setNewName] = createSignal<string>()
+  const [skipOpeningFade, setSkipOpeningFade] = createSignal(false)
   let list!: HTMLDivElement
   let nameField: HTMLInputElement | undefined
   let generation = 0
+  let read: AbortController | undefined
   onCleanup(() => {
     generation++
+    read?.abort()
   })
+  const dismiss = () => {
+    generation++
+    read?.abort()
+    props.onDismiss()
+  }
 
   const show = async (path: string, nearest = false) => {
     const request = ++generation
+    read?.abort()
+    const controller = new AbortController()
+    read = controller
     const focusList = list?.contains(document.activeElement)
     setBusy(true)
     setError(undefined)
     setNewName(undefined)
     try {
-      const next = await props.source.open(path, nearest)
+      const identity = props.source.readIdentity?.() ?? {
+        owner: props.source,
+        key: '',
+      }
+      const pending = opening.load(
+        () => props.source.open(path, nearest, controller.signal),
+        {
+          loading: listing() === undefined,
+          cache: {
+            owner: identity.owner,
+            key: JSON.stringify([
+              'folder-listing',
+              identity.key,
+              path,
+              nearest,
+            ]),
+          },
+        },
+      )
+      if (nearest) setSkipOpeningFade(opening.kept())
+      const cached = opening.value()
+      if (cached) {
+        setListing(cached)
+        setDraft(cached.path)
+        setBusy(false)
+      }
+      await pending
       if (request !== generation) return
+      if (opening.error()) throw opening.error()
+      const next = opening.value()!
+      if (listing()?.path !== next.path) setDraft(next.path)
       setListing(next)
-      setDraft(next.path)
-      if (focusList)
+      if (
+        focusList &&
+        (list.contains(document.activeElement) ||
+          document.activeElement === document.body)
+      )
         queueMicrotask(() =>
           (list.querySelector<HTMLButtonElement>('button') ?? list).focus(),
         )
     } catch (failure) {
       if (request !== generation) return
-      setDraft(path)
+      if (!opening.kept()) setDraft(path)
       setError(
         failure instanceof ProductFolderError && failure.reason === 'not-found'
           ? strings.folderMissing
           : strings.folderCannotOpen,
       )
     } finally {
+      if (read === controller) read = undefined
       if (request === generation) setBusy(false)
     }
   }
@@ -97,9 +155,12 @@ export function ProductFolderDialog(props: {
     const name = newName()?.trim()
     if (busy() || !current || !name) return
     const request = ++generation
+    read?.abort()
     setBusy(true)
+    setCreating(true)
     setError(undefined)
     try {
+      invalidatePageReads(props.source.readIdentity?.().owner ?? props.source)
       const next = await props.source.create(current.path, name)
       if (request !== generation) return
       setListing(next)
@@ -112,7 +173,10 @@ export function ProductFolderDialog(props: {
         queueMicrotask(() => nameField?.focus())
       }
     } finally {
-      if (request === generation) setBusy(false)
+      if (request === generation) {
+        setBusy(false)
+        setCreating(false)
+      }
     }
   }
   const up = () => {
@@ -162,8 +226,8 @@ export function ProductFolderDialog(props: {
   return (
     <ProductDialog
       title={strings.chooseFolder}
-      onDismiss={props.onDismiss}
-      pending={busy()}
+      onDismiss={dismiss}
+      pending={creating()}
     >
       <div class="dinkster-folder-browser" onKeyDown={keyboard}>
         <div class="dinkster-folder-surface" aria-busy={busy()}>
@@ -214,15 +278,16 @@ export function ProductFolderDialog(props: {
             </div>
           </div>
           <Show when={error()}>
-            {(detail) => (
-              <ProductFieldError>
-                {detail()}
-              </ProductFieldError>
-            )}
+            {(detail) => <ProductFieldError>{detail()}</ProductFieldError>}
           </Show>
           <div
             ref={list}
-            class="dinkster-folder-list"
+            class="dinkster-folder-list dinkster-page-load-answer"
+            data-arrival={
+              !skipOpeningFade() && (listing() || opening.error())
+                ? 'fade'
+                : 'none'
+            }
             role="group"
             aria-label={strings.folderContents}
             tabIndex={0}
@@ -233,6 +298,11 @@ export function ProductFolderDialog(props: {
                   ?.focus()
             }}
           >
+            <Show when={opening.loading() && !listing()}>
+              <div class="dinkster-page-load-loading">
+                <ProductLoading label={strings.loading} />
+              </div>
+            </Show>
             <Show when={newName() !== undefined}>
               <div class="dinkster-folder-new">
                 <ProductIcon icon={Folder} />
@@ -290,18 +360,22 @@ export function ProductFolderDialog(props: {
               <p class="dinkster-description">{strings.folderEmpty}</p>
             </Show>
           </div>
+          <ProductScrollbar />
         </div>
         <footer class="dinkster-folder-footer">
-          <ProductTextButton
-            label={strings.folderNew}
+          <ProductButton
+            density="panel"
+            icon={FolderPlus}
             disabled={busy() || !listing()}
             onClick={() => {
               setNewName('')
               queueMicrotask(() => nameField?.focus())
             }}
-          />
+          >
+            {strings.folderNew}
+          </ProductButton>
           <div class="dinkster-dialog-actions">
-            <ProductButton icon={X} disabled={busy()} onClick={props.onDismiss}>
+            <ProductButton icon={X} disabled={creating()} onClick={dismiss}>
               {strings.cancel}
             </ProductButton>
             <ProductButton

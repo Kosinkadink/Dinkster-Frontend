@@ -1,5 +1,5 @@
 import { splitProps, type JSX } from 'solid-js'
-import { ProductActionLabel, ProductResizeHandle, useProductSpellcheck } from '@dinkster/ui'
+import { ProductActionLabel, ProductResizeHandle, useProductSpellcheck, ProductScrollbar } from '@dinkster/ui'
 import { ChevronDown, type LucideIcon } from 'lucide-solid'
 import { useAppMessage } from './locale.js'
 
@@ -75,6 +75,7 @@ export function ProductTextArea(props: JSX.TextareaHTMLAttributes<HTMLTextAreaEl
         class={`product-text-area${local.class ? ` ${local.class}` : ''}`}
         aria-invalid={local.invalid === true ? 'true' : textarea['aria-invalid']}
       />
+      <ProductScrollbar />
       <ProductResizeHandle target={() => control} label={message('common.resizeTextArea')} axis="vertical" disabled={textarea.disabled === true} />
     </div>
   )

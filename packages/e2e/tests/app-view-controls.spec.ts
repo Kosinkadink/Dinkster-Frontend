@@ -17,8 +17,7 @@ async function controls(page: Page, width: number) {
       Colour: { widgetType: 'COLOR', options: {}, default: '#32e6c5' },
       Tags: { widgetType: 'LIST', options: {}, element: { widgetType: 'STRING', options: {} }, default: ['lake', 'morning'] },
       Integers: { widgetType: 'LIST', options: {}, element: { widgetType: 'INT', options: {} }, default: [7, 19] },
-      Floats: { widgetType: 'LIST', options: {}, element: { widgetType: 'FLOAT', options: { round: 0.25, precision: 2 } }, default: [1.25, -3.5] },
-      Video: { widgetType: 'VIDEO_EDIT', options: {}, default: {} },
+      Floats: { widgetType: 'LIST', options: {}, element: { widgetType: 'FLOAT', options: { multiple: 0.25, precision: 2 } }, default: [1.25, -3.5] },
     }
     app.registerSchemas([
       { type: 'Controls', displayName: 'Controls', category: 'test', source: 'v3', isOutputNode: false,
@@ -119,26 +118,5 @@ test('lists use typed lines, preserve an invalid draft with its line error and r
     await floats.fill('')
     await floats.press('Tab')
     await expect.poll(() => stored(page, 'Floats')).toEqual([])
-  }
-})
-
-test('video painting opens its editor by click and keyboard while a connected row stays nonoperable', async ({ page }) => {
-  for (const width of [1440, 390]) {
-    const row = await controls(page, width)
-    const editable = row('editable Video')
-    const editor = editable.getByRole('button', { name: 'Edit editable Video video' })
-    await expect(editor.locator('canvas')).toHaveCount(1)
-    await expect(editor).toHaveCSS('border-top-width', '0px')
-    await expect(editable).not.toContainText('Edit trim/crop')
-    for (const method of ['click', 'Enter', 'Space']) {
-      if (method === 'click') await editor.click()
-      else { await editor.focus(); await page.keyboard.press(method) }
-      await expect(page.getByTestId('widget-editor')).toHaveAttribute('data-editor-mode', 'VIDEO_EDIT')
-      await page.keyboard.press('Escape')
-      await expect(page.getByTestId('widget-editor')).toHaveCount(0)
-    }
-    await expect(row('connected Video').getByRole('button')).toHaveCount(0)
-    await expect(row('connected Video').getByTestId('app-view-readonly')).toContainText('Set by a wire')
-    expect(await stored(page, 'Video')).toBeUndefined()
   }
 })

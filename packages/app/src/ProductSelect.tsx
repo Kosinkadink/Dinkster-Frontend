@@ -3,7 +3,7 @@ import { Portal } from 'solid-js/web'
 import Check from 'lucide-solid/icons/check'
 import { semanticDesignTokens } from '@dinkster/core'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
-import { createListPointer, createProductMenuPresence } from '@dinkster/ui'
+import { createListPointer, createProductMenuPresence, ProductScrollbar } from '@dinkster/ui'
 import { ProductChoiceField } from './ProductControls.js'
 
 export interface ProductSelectOption<T> {
@@ -304,7 +304,7 @@ export function ProductSelect<T>(props: {
             aria-hidden={presence.closing() || undefined}
             data-density={trigger?.closest('[data-density]')?.getAttribute('data-density') ?? undefined}
             role="listbox"
-            onWheel={pointer.wheel}
+            on:wheel={{ handleEvent: pointer.wheel, capture: true }}
             onPointerLeave={pointer.leave}
             onScroll={() => { if (listbox) pointer.scroll(listbox) }}
             aria-busy={pending()}
@@ -348,6 +348,7 @@ export function ProductSelect<T>(props: {
                 )
               }}
             </For>
+            <ProductScrollbar inside />
           </div>
         </Portal>
       </Show>

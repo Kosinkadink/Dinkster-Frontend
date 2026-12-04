@@ -2,7 +2,7 @@ import { canvasPaintTokens } from '@dinkster/canvas'
 import { Check, CircleX, Eraser, Images, X } from 'lucide-solid'
 import { defaultRenditionOf, RequestFailure } from '@dinkster/client'
 import { asNodeId, asPortId, buildRerouteIndex, companionSourcesOf, isAssetRefValue, occurrencesForView, portRefKey } from '@dinkster/core'
-import { ProductColorInput } from '@dinkster/ui'
+import { ProductColorInput, ProductScrollbar } from '@dinkster/ui'
 import { createSignal, onCleanup, onMount, Show, type Component } from 'solid-js'
 import { viewInstancePath } from '../app-state.js'
 import { liveExactnessFor } from '../companion-display.js'
@@ -25,6 +25,7 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
   const backends = useSignal(props.editor.app.backends)
   const project = activeProjectId()
   const [destination, setDestination] = createSignal(readUploadDestination(String(backend.id), project))
+  const [destinationAvailable, setDestinationAvailable] = createSignal(false)
   const revision = ed.tab.store.revision
   const target = ed.target
   const graphId = target.kind === 'input' ? target.familyOwner?.graphId ?? ed.graphId : ed.graphId
@@ -179,7 +180,7 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
         await load()
       }
       ready = true
-    })().catch((reason: unknown) => { if (live) setError(failureMessage(reason, message('painterWidget.unavailable'))) })
+    })().catch((reason: unknown) => { if (live) setError(reason instanceof RequestFailure ? failureMessage(reason, message('painterWidget.unavailable')) : reason instanceof Error ? reason.message : message('painterWidget.unavailable')) })
       .finally(() => { if (live) setBusy(false) })
   })
   const pickFile = async (file: File): Promise<void> => {
@@ -262,13 +263,15 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
       onPointerUp={(event) => { if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId); point = undefined }}
       onPointerCancel={() => { point = undefined }} onLostPointerCapture={() => { point = undefined }} />
     </div>
-    <UploadDestination connection={backend.connection} machine={backend.label} multipleMachines={backends().length > 1} value={destination()} disabled={busy()} onChange={setDestination} />
+    <UploadDestination connection={backend.connection} machine={backend.label} multipleMachines={backends().length > 1} value={destination()} disabled={busy()} onChange={setDestination} onAvailabilityChange={setDestinationAvailable} />
     <Show when={error()}>{(detail) => <ProductNotice tone="error">{detail()}</ProductNotice>}</Show>
     </div>
+    <ProductScrollbar />
     <ProductActionFooter>
       <ProductButton icon={X} onClick={props.close}>{message('common.cancel')}</ProductButton>
-      <ProductButton icon={Check} variant="primary" disabled={busy()} loading={busy()} onClick={() => void apply()}>{message('common.apply')}</ProductButton>
+      <Show when={destinationAvailable()}><ProductButton icon={Check} variant="primary" disabled={busy()} loading={busy()} onClick={() => void apply()}>{message('common.apply')}</ProductButton></Show>
     </ProductActionFooter>
+    <ProductScrollbar inside />
   </div>
 }
 

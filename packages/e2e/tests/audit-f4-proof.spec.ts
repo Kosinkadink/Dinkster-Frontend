@@ -43,7 +43,7 @@ async function openAsset(page: Page): Promise<void> {
     return { x: rect.left + node.x + node.layout.width / 2, y: rect.top + node.y + row.y + row.height / 2 }
   })
   await page.mouse.click(point.x, point.y)
-  const browse = page.getByRole('button', { name: 'Browse folders', exact: true })
+  const browse = page.getByRole('button', { name: 'Browse', exact: true })
   if (await browse.isVisible()) await browse.click()
   await expect(page.getByTestId('asset-editor')).toBeVisible()
 }
@@ -60,7 +60,6 @@ test('proves product upload control and hidden workflow picker lifecycle', async
     expect(route.request().method()).toBe('GET')
     return route.fulfill({ json: { instance: 'audit-f4-proof', jobs: [] } })
   })
-  await page.route('/api/workflows/plan', (route) => route.fulfill({ json: { packs: [], assets: [], errors: [] } }))
   await page.route('/api/settings', (route) => route.fulfill({ json: { categories: { granted: [], available: [] }, settings: {} } }))
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: catalog }))

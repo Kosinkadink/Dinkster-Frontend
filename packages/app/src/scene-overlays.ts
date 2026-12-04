@@ -26,6 +26,7 @@ import {
   problemBadge,
   regionIterationBadge,
   subgraphBadge,
+  subgraphOccurrenceCounts,
   UNAVAILABLE_BADGE,
   type CompanionMap,
   type NodeBadge,
@@ -46,8 +47,6 @@ import {
   diag,
   deriveGlslMirrorBindings,
   deriveMirrorEstimates,
-  documentPrimitiveResolver,
-  elabInputsOf,
   elabOutputsOf,
   elaborateInterface,
   formatReadOnlyValue,
@@ -55,24 +54,20 @@ import {
   isMathExpressionGrammar,
   outputsOf,
   parseListTypeId,
+  parseDinksterRuntimePath,
   parseOccurrenceKey,
-  primitiveOf,
   supportsFormulaMirror,
   supportsOutputRepresentation,
-  withPrimitiveValue,
-  effectiveWidgetDefault,
   documentIdentityOf,
   occurrencesForView,
   runtimeIdsFor,
   subgraphDefIdOf,
-  valueKeyOf,
   type CompanionSourceMap,
   type CompileArtifact,
   type Diagnostic,
   type GraphDef,
   type Json,
-  type NodeData,
-  type NodeId,
+  type RegionOutputMetadata,
   type NodeProgress,
   type NodeSchema,
   type OccurrenceListCountEstimate,
@@ -85,6 +80,7 @@ import {
 } from '@dinkster/core'
 import { imageAssetRefsOf, type DinksterValuesClient, type ExecutionLogEntry, type ExecutionState } from '@dinkster/client'
 import { deriveCompanions, liveExactnessFor, recordedProducerDisplay } from './companion-display.js'
+import { displayCompanionSources, type DisplayCompanionSnapshot } from './display-companion-sources.js'
 import { projectExecutionNodeStates, projectRegionIterationLabels } from './execution-projection.js'
 import {
   mirrorImageEstimateIdentity,
@@ -160,7 +156,7 @@ const digestOutputs = (outputs: ExecutionState['outputs'][string]) => {
   return Object.keys(retained).length > 0 ? retained : undefined
 }
 
-type RecordedAutomatic = NonNullable<ExecutionState['automaticValues']>[number]
+type RecordedAutomatic = Extract<NonNullable<ExecutionState['automaticValues']>[number], { readonly workedOut: boolean }>
 
 /** Calls `visit` for each automatic row of the viewed scene that the run recorded a value for. */
 function eachRecordedAutomaticRow(
@@ -170,11 +166,10 @@ function eachRecordedAutomaticRow(
   keep: (record: RecordedAutomatic) => boolean,
   visit: (node: Scene['nodes'][number], row: Extract<Scene['nodes'][number]['layout']['rows'][number], { kind: 'widget' }>, record: RecordedAutomatic) => void,
 ): void {
-  const records = execution?.automaticValues?.filter(keep) ?? []
+  const records = execution?.automaticValues?.filter((record): record is RecordedAutomatic => record.source !== 'round-seed' && keep(record)) ?? []
   const artifact = execution?.artifact
   if (records.length === 0 || artifact === undefined || instancePath === undefined) return
   const toSource = artifact.provenance.toSource
-  const view = occurrencesForView({ instancePath, runtimeIds: records.map((record) => record.runtimeNodeId), toSource })
   // A field promoted to a subgraph node is recorded on the inner node that
   // ran, under the inner input; the run's own document says which boundary
   // item reaches it, through every subgraph in between.
@@ -193,12 +188,15 @@ function eachRecordedAutomaticRow(
     return inputs.find((item) => item.binds.kind === 'port' && item.binds.node === hop && item.binds.port === port)?.id
   }
   const keyOf = (node: Scene['nodes'][number], record: RecordedAutomatic): string | undefined => {
-    if ((view.own.get(node.id) ?? []).includes(record.runtimeNodeId)) return record.inputId
-    if (!(view.inner.get(node.id) ?? []).includes(record.runtimeNodeId)) return undefined
     const occurrence = documentIdentityOf(record.runtimeNodeId, toSource)?.occurrence
     if (occurrence === undefined) return undefined
-    const hops = [...occurrence.instancePath.slice(instancePath.length + 1), occurrence.node]
-    return boundaryItemOf(defOf(viewedGraph, node.id), hops, record.inputId)
+    const path = node.source?.instancePath ?? instancePath
+    const nodeId = node.source?.nodeId ?? node.id
+    if (!path.every((part, index) => occurrence.instancePath[index] === part)) return undefined
+    if (occurrence.instancePath.length === path.length) return occurrence.node === nodeId ? record.inputId : undefined
+    if (occurrence.instancePath[path.length] !== nodeId) return undefined
+    const hops = [...occurrence.instancePath.slice(path.length + 1), occurrence.node]
+    return boundaryItemOf(defOf(node.source?.graphId ?? viewedGraph, nodeId), hops, record.inputId)
   }
   for (const node of scene.nodes) {
     const recorded = records.flatMap((record) => {
@@ -289,8 +287,17 @@ export function lastRunAutomaticDiagnostics(args: {
   // A node that got the field's value copied in at compile time ran with
   // that value, while the field's own node was worked out again when queued.
   const taps = args.execution?.artifact?.automaticTaps ?? []
-  const differing = (record: RecordedAutomatic) => taps.filter((tap) =>
-    tap.runtimeNodeId === record.runtimeNodeId && tap.inputId === record.inputId && !sameJson(tap.value, record.value))
+  const toSource = args.execution?.artifact?.provenance.toSource
+  const differing = (record: RecordedAutomatic) => {
+    const occurrence = documentIdentityOf(record.runtimeNodeId, toSource)?.occurrence
+    return taps.filter((tap) => {
+      if (tap.inputId !== record.inputId || sameJson(tap.value, record.value)) return false
+      if (tap.runtimeNodeId === record.runtimeNodeId) return true
+      const source = documentIdentityOf(tap.runtimeNodeId, toSource)?.occurrence
+      return occurrence !== undefined && source !== undefined && source.node === occurrence.node &&
+        sameJson(source.instancePath, occurrence.instancePath)
+    })
+  }
   eachRecordedAutomaticRow(args.scene, args.execution, args.instancePath, (record) => differing(record).length > 0, (node, row, record) => {
     // A compile passes one value on for a field, so the nodes that got it
     // share one warning; a group per value keeps any other value apart.
@@ -484,6 +491,7 @@ export interface SceneOverlayModel {
   readonly companions: CompanionMap
   /** Driven inputs of the CURRENT graph (read-only widget guard). */
   readonly companionSources: CompanionSourceMap
+  readonly regionMetadataFor: (nodeId: string, outputId: string, path?: readonly string[]) => RegionOutputMetadata | undefined
   /**
    * Runtime ids a document node's OWN occurrence holds in this view;
    * undefined when navigation provenance is untrustworthy (occurrence-keyed
@@ -735,6 +743,12 @@ function mirroredImageOutputId(schema: NodeSchema): string | undefined {
 
 export function deriveSceneOverlays(args: {
   readonly scene: Scene
+  readonly companionSources?: (
+    def: GraphDef | undefined,
+    path: readonly string[] | undefined,
+    defaults: boolean,
+    producerValue?: (nodeId: string, outputId: string, path?: readonly string[]) => Json | undefined,
+  ) => DisplayCompanionSnapshot
   /** The tab's BOUND execution (frozen pin or lineage latest). */
   readonly exec: ExecutionState | undefined
   readonly graphId: string
@@ -889,9 +903,14 @@ export function deriveSceneOverlays(args: {
   // and feeds its popover details and tooltip - all views over the job error
   // report, never a second error channel (Dinkster issue #368).
   const runErrorsByNode = new Map<string, Diagnostic[]>()
+  // Problems drops the engine's repeat of a problem the app already shows on
+  // the node; its tab goes with it, so one problem draws one tab.
+  const shownProblems = args.nodeProblems === undefined ? undefined
+    : new Set(Object.values(args.nodeProblems).flatMap((lines) => lines.map((line) => line.diagnostic)))
   if (exec !== undefined && instancePath !== undefined) {
     for (const d of exec.errors) {
       if (d.severity !== 'error') continue
+      if (d.origin === 'validation' && shownProblems !== undefined && !shownProblems.has(d)) continue
       const anchor = d.anchor?.occurrence
       if (anchor === undefined) continue
       const path = anchor.instancePath
@@ -953,50 +972,29 @@ export function deriveSceneOverlays(args: {
     rowProblems = rows
   }
 
-  // Resolve tap defaults from the elaborated interface, not only top-level
-  // schema items: a persisted dynamic member is a real widget source too.
-  // Cache one elaboration per source node for this overlay pass.
-  // A primitive's value field takes the widget its own row draws, so a field
-  // it feeds shows the value an empty primitive passes on in a run. An
-  // automatic field passes on the value its own row has in use, as a run does.
-  const tapDefaults = new Map<string, ReadonlyMap<string, Json | undefined>>()
-  let connectivity: ReturnType<typeof buildGraphConnectivity> | undefined
-  let resolvePrimitive: ReturnType<typeof documentPrimitiveResolver> | undefined
-  const tapSchemaOf = (node: NodeData): NodeSchema | undefined => {
-    const schema = args.resolveSchema?.(node.type)
-    const shape = schema && args.doc !== undefined ? primitiveOf(schema) : undefined
-    if (schema === undefined || shape === undefined) return schema
-    resolvePrimitive ??= documentPrimitiveResolver(args.doc!, args.resolveSchema!)
-    const effective = resolvePrimitive(gid, node, instancePath as readonly NodeId[] | undefined)
-    return effective === undefined ? schema : withPrimitiveValue(schema, shape, effective)
-  }
-  const tapValueOf = (nodeId: string, inputId: string) => {
-    let defaults = tapDefaults.get(nodeId)
-    if (defaults === undefined) {
-      const resolved = new Map<string, Json | undefined>()
-      const node = args.def?.nodes[nodeId]
-      const schema = node === undefined ? undefined : tapSchemaOf(node)
-      if (node !== undefined && schema !== undefined) {
-        const items = elabInputsOf(elaborateInterface(
-          schema,
-          node,
-          (connectivity ??= buildGraphConnectivity(args.def!))(node.id),
-          { promoteGhosts: false },
-        ))
-        const rows = args.scene.nodes.find((candidate) => candidate.id === nodeId)?.layout.rows ?? []
-        for (const item of items) {
-          if (item.spec.widget === undefined) continue
-          const key = valueKeyOf(item)
-          const row = rows.find((candidate) => candidate.kind === 'widget' && candidate.valueKey === key)
-          resolved.set(key, row?.kind === 'widget' && row.automatic !== undefined
-            ? row.automatic.value
-            : effectiveWidgetDefault(item.spec.widget))
-        }
-      }
-      defaults = resolved
-      tapDefaults.set(nodeId, defaults)
-    }
-    return defaults.get(inputId)
+  const sourceSnapshot = (
+    def: GraphDef | undefined,
+    path: readonly string[] | undefined,
+    defaults: boolean,
+    producerValue?: (nodeId: string, outputId: string, path?: readonly string[]) => Json | undefined,
+  ): DisplayCompanionSnapshot => {
+    if (args.companionSources !== undefined) return args.companionSources(def, path, defaults, producerValue)
+    const types = new Set([
+      ...Object.values(def?.nodes ?? {}).map((node) => node.type),
+      ...Object.values(args.doc?.graphs ?? {}).flatMap((graph) => Object.values(graph.nodes).map((node) => node.type)),
+    ])
+    const evaluated = displayCompanionSources({
+      document: args.doc, def, instancePath: path,
+      schemas: new Map([...types].flatMap((type) => {
+        const schema = args.resolveSchema?.(type)
+        return schema === undefined ? [] : [[type, schema] as const]
+      })),
+      automaticValues: defaults ? new Map(scene.nodes.map((node) => [node.id,
+        new Map(node.layout.rows.flatMap((row) => row.kind === 'widget' && row.automatic !== undefined
+          ? [[row.valueKey, row.automatic.value] as const] : [])),
+      ])) : undefined,
+    })
+    return { pending: false, sources: evaluated.sources }
   }
 
   // Companion (propagated) values: every link/net-driven widget row displays
@@ -1029,8 +1027,24 @@ export function deriveSceneOverlays(args: {
     const display = recordedProducerDisplay(recordedProducerArgs, nodeId, outputId, true, path)
     return display?.stale === true ? undefined : display?.value
   }
-  const estimates =
-    mirrorsOn && !args.frozen && args.def !== undefined && args.resolveSchema !== undefined
+  const regionMetadataFor: SceneOverlayModel['regionMetadataFor'] = (nodeId, outputId, path) => {
+    const ids = recordedProducerArgs.runtimeIdsOf(nodeId, path)
+    if (ids.length === 0) return undefined
+    let agreed: RegionOutputMetadata | undefined
+    for (const id of ids) {
+      if (!args.frozen && args.retainedRuntimeIds?.has(id) !== true && args.exactProducer?.(id) !== true) return undefined
+      const output = recordedProducerArgs.outputAliases?.[id]?.[outputId] ?? outputId
+      const summary = exec?.nodes[id]?.outputs?.[output]
+      if (summary?.typeId !== 'REGION' || summary.meta === undefined) return undefined
+      if (agreed !== undefined && JSON.stringify(agreed) !== JSON.stringify(summary.meta)) return undefined
+      agreed = summary.meta
+    }
+    return agreed
+  }
+  const viewedSnapshot = sourceSnapshot(args.def, instancePath, true, currentProducerValue)
+  const estimates = viewedSnapshot.estimates !== undefined
+    ? viewedSnapshot.estimates
+    : args.companionSources === undefined && mirrorsOn && !args.frozen && args.def !== undefined && args.resolveSchema !== undefined
       ? deriveMirrorEstimates(args.def, args.resolveSchema, {
           producerValue: currentProducerValue,
           ...(args.doc === undefined || instancePath === undefined ? {} : {
@@ -1051,33 +1065,50 @@ export function deriveSceneOverlays(args: {
     rowProblems[nodeId] = { ...rowProblems[nodeId], expression: 'error' }
   }
 
-  const derived = deriveCompanions({
+  const viewed = deriveCompanions({
     def: args.def,
+    sourceSnapshot: viewedSnapshot,
     ...(args.doc === undefined || instancePath === undefined ? {} : { occurrence: { document: args.doc, instancePath } }),
     ...recordedProducerArgs,
-    tapValueOf,
     resolveSchema: args.resolveSchema,
     estimates,
   })
-
-  const subgraphOccurrences = new Map<string, number>()
-  if (args.doc !== undefined) {
-    const visited = new Set<string>()
-    const pending: string[] = [args.doc.root]
-    while (pending.length > 0) {
-      const graphId = pending.pop()!
-      if (visited.has(graphId)) continue
-      visited.add(graphId)
-      const graph = args.doc.graphs[graphId]
-      if (graph === undefined) continue
-      for (const node of Object.values(graph.nodes)) {
-        const defId = subgraphDefIdOf(node.type)
-        if (defId === undefined) continue
-        subgraphOccurrences.set(defId, (subgraphOccurrences.get(defId) ?? 0) + 1)
-        pending.push(defId)
-      }
+  // A subgraph opened in place shows its body's arriving values as entering
+  // that occurrence shows them, keyed by the drawn copies of its nodes.
+  const companions = { ...viewed.companions }
+  const sources = new Map(viewed.sources)
+  const frameEstimates = new Map<string, ReturnType<typeof deriveMirrorEstimates> extends ReadonlyMap<string, infer E> ? E : never>()
+  for (const frame of args.doc === undefined ? [] : scene.nodes) {
+    if (frame.frame === undefined) continue
+    const occurrence = { document: args.doc!, instancePath: frame.frame.instancePath }
+    const body = args.doc!.graphs[frame.frame.graphId]
+    const innerSnapshot = sourceSnapshot(body, frame.frame.instancePath, false, currentProducerValue)
+    const innerEstimates = innerSnapshot.estimates !== undefined
+      ? innerSnapshot.estimates
+      : args.companionSources === undefined && mirrorsOn && !args.frozen && body !== undefined && args.resolveSchema !== undefined
+        ? deriveMirrorEstimates(body, args.resolveSchema, { producerValue: currentProducerValue, occurrence })
+        : undefined
+    const inner = deriveCompanions({
+      def: body,
+      sourceSnapshot: innerSnapshot,
+      occurrence,
+      ...recordedProducerArgs,
+      resolveSchema: args.resolveSchema,
+      ...(innerEstimates === undefined ? {} : { estimates: innerEstimates }),
+    })
+    for (const node of scene.nodes) {
+      if (node.source?.frameId !== frame.id) continue
+      const values = inner.companions[node.source.nodeId]
+      if (values !== undefined) companions[node.id] = values
+      const nodeSources = inner.sources.get(node.source.nodeId)
+      if (nodeSources !== undefined) sources.set(node.id, nodeSources)
+      const estimate = innerEstimates?.get(node.source.nodeId)
+      if (estimate !== undefined) frameEstimates.set(node.id, estimate)
     }
   }
+  const derived = { companions, sources }
+
+  const subgraphOccurrences = args.doc === undefined ? undefined : subgraphOccurrenceCounts(args.doc)
 
   const badges: Record<string, NodeBadge[]> = {}
   for (const n of scene.nodes) {
@@ -1123,7 +1154,7 @@ export function deriveSceneOverlays(args: {
     if (warningLines.length > 0) list.push(problemBadge(PROBLEM_WARNING_BADGE, warningLines.length))
     if (n.isSubgraph) {
       const defId = subgraphDefIdOf(n.node.type)
-      const occurrences = defId === undefined || args.doc === undefined ? 1 : subgraphOccurrences.get(defId) ?? 0
+      const occurrences = defId === undefined || subgraphOccurrences === undefined ? 1 : subgraphOccurrences.get(defId) ?? 0
       list.push(subgraphBadge(occurrences))
     }
     else if (args.reviewReplacements === true && (args.replacementNodes?.has(n.id) || s !== undefined && isDeprecated(s))) list.push(DEPRECATED_BADGE)
@@ -1140,8 +1171,64 @@ export function deriveSceneOverlays(args: {
   const executedImages: Record<string, ExecutedImagePreview> = {}
   const selectedInputPreviews: Record<string, SelectedInputPreview> = {}
   const outputTexts: Record<string, NodeOutputText> = {}
+  const previewOccurrences = new Map<string, NonNullable<typeof occ>>()
+  if (occ !== undefined) previewOccurrences.set(JSON.stringify(instancePath), occ)
+  const previewRuntimeIds = (node: Scene['nodes'][number], own: boolean, id = node.source?.nodeId ?? node.id): readonly string[] => {
+    const path = node.source?.instancePath ?? instancePath
+    if (path === undefined || exec === undefined) return []
+    const key = JSON.stringify(path)
+    let view = previewOccurrences.get(key)
+    if (view === undefined) {
+      view = occurrencesForView({ instancePath: path, runtimeIds: Object.keys(exec.nodes), toSource: executionToSource })
+      previewOccurrences.set(key, view)
+    }
+    const ids = own ? view.own.get(id) ?? [] : runtimeIdsFor(view, id)
+    const rounds = ids.map((runtimeId) => {
+      const path = parseDinksterRuntimePath(runtimeId)
+      const roundIndex = path?.reduce((last, segment, index) => segment.iteration === undefined ? last : index, -1) ?? -1
+      const roundPath = roundIndex < 0 ? undefined : runtimeId.split('/').slice(0, roundIndex + 1).join('/')
+      return { runtimeId, path, roundIndex, roundPath }
+    })
+    if (!rounds.some((round) => round.path?.some((segment) => segment.iteration !== undefined))) return ids
+    const finished = rounds.filter(({ runtimeId, path, roundIndex, roundPath }) => {
+      if (exec.nodes[runtimeId]?.state !== 'done' && exec.nodes[runtimeId]?.state !== 'cached') return false
+      if (roundPath === undefined) return true
+      const region = roundPath.replace(/\[\d+\]$/, '')
+      const state = exec.regions?.[region]?.iterationStates?.[path![roundIndex]!.iteration!]
+      return state === undefined || state === 'completed'
+    })
+    finished.sort((a, b) => {
+      const aFinished = a.roundPath === undefined ? undefined : exec.roundFinishedAt?.[a.roundPath]
+      const bFinished = b.roundPath === undefined ? undefined : exec.roundFinishedAt?.[b.roundPath]
+      if (aFinished !== undefined && bFinished !== undefined && aFinished !== bFinished) return bFinished - aFinished
+      const aRounds = a.path?.flatMap((segment) => segment.iteration === undefined ? [] : [segment.iteration]) ?? []
+      const bRounds = b.path?.flatMap((segment) => segment.iteration === undefined ? [] : [segment.iteration]) ?? []
+      for (let i = 0; i < Math.max(aRounds.length, bRounds.length); i++) {
+        const difference = (bRounds[i] ?? -1) - (aRounds[i] ?? -1)
+        if (difference !== 0) return difference
+      }
+      return 0
+    })
+    return finished[0] === undefined ? [] : [finished[0].runtimeId]
+  }
+  const exactPreviewProducer = (runtimeId: string): boolean => {
+    if (args.exactProducer?.(runtimeId) === true) return true
+    const source = executionToSource[runtimeId.replace(/\[\d+\]/g, '')]
+    return source !== undefined && args.exactProducer?.(source) === true
+  }
   for (const n of scene.nodes) {
-    const runtimeIds = occ ? runtimeIdsFor(occ, n.id) : []
+    const runtimeIds = previewRuntimeIds(n, false)
+    const previewRuntimeIdsOf = (nodeId: string): readonly string[] =>
+      previewRuntimeIds(n, true, nodeId === n.id ? n.source?.nodeId ?? n.id : nodeId)
+    const previewProducerValue = (outputId: string): Json | undefined => {
+      if (draftAffected.has(n.id)) return undefined
+      const display = recordedProducerDisplay({
+        ...recordedProducerArgs,
+        runtimeIdsOf: previewRuntimeIdsOf,
+        exactProducer: exactPreviewProducer,
+      }, n.id, outputId, true)
+      return display?.stale === true ? undefined : display?.value
+    }
     const schema = n.isSubgraph ? undefined : args.resolveSchema?.(n.node.type)
     const representedAsset = schema !== undefined && !args.frozen && mirrorsOn
       ? representedPreviewAssetForNode(n, schema, args.previewRendererFor)
@@ -1150,12 +1237,13 @@ export function deriveSceneOverlays(args: {
       nodeId: n.id,
       isSubgraph: n.isSubgraph,
       schema,
+      ...(n.elaborated === undefined ? {} : { elaborated: n.elaborated }),
       exec,
       runtimeIds,
-      runtimeIdsOf: ownRuntimeIds,
+      runtimeIdsOf: previewRuntimeIdsOf,
       running: states[n.id]?.state === 'running',
       frozen: args.frozen,
-      exactProducer: args.exactProducer,
+      exactProducer: exactPreviewProducer,
       ...(args.retainedRuntimeIds === undefined ? {} : { retainedRuntimeIds: args.retainedRuntimeIds }),
       companionSources: derived.sources,
       values: args.values,
@@ -1174,7 +1262,7 @@ export function deriveSceneOverlays(args: {
     if (surface.executedOutput !== undefined) executedImages[n.id] = surface.executedOutput
     if (surface.selectedInput !== undefined) selectedInputPreviews[n.id] = surface.selectedInput
     if (surface.text !== undefined) outputTexts[n.id] = surface.text
-    const estimate = estimates?.get(n.id)
+    const estimate = estimates?.get(n.id) ?? frameEstimates.get(n.id)
     const textOutputs = schema === undefined ? [] : outputsOf(schema).filter((output) =>
       output.preview === true && output.type.kind === 'concrete' && output.type.name === 'STRING')
     if (textOutputs.length > 0) {
@@ -1184,11 +1272,9 @@ export function deriveSceneOverlays(args: {
     }
     if (schema?.mirror?.kind === 'expression' && isMathExpressionGrammar(schema.mirror.grammarVersion)) {
       const output = outputsOf(schema).find((item) => item.type.kind === 'concrete' && item.type.name === 'FLOAT')
-      const recorded = output === undefined ? undefined : currentProducerValue(n.id, output.id)
+      const recorded = output === undefined ? undefined : previewProducerValue(output.id)
       const value = recorded ?? (output === undefined ? undefined : estimate?.outputs[output.id])
-      // Reserve one result row while typing, including when its value is unknown.
-      // Runtime and locally computed results use the same ordinary text surface.
-      outputTexts[n.id] = { text: value === undefined ? '' : companionText(value) }
+      outputTexts[n.id] = value === undefined ? { text: '', unknown: true } : { text: companionText(value) }
       continue
     }
     if (schema !== undefined && supportsFormulaMirror(schema)) {
@@ -1198,17 +1284,18 @@ export function deriveSceneOverlays(args: {
       const outputs = nodeInterface === undefined ? [] : elabOutputsOf(nodeInterface)
         .filter((output) => output.spec.mirror !== undefined && output.kept === undefined && output.wireable !== false)
       const lines = outputs.flatMap((output) => {
-        const recorded = currentProducerValue(n.id, output.address.port)
+        const recorded = previewProducerValue(output.address.port)
         const value = recorded !== undefined ? recorded : estimate?.outputs[output.address.port]
         if (value === undefined) return []
         const text = typeof value === 'string' ? value : companionText(value)
         return [outputs.length === 1 ? text : `${output.spec.displayName ?? output.spec.id}: ${text}`]
       })
-      if (lines.length > 0 || !args.frozen && mirrorsOn) outputTexts[n.id] = { text: lines.join('\n') }
+      if (lines.length > 0) outputTexts[n.id] = { text: lines.join('\n') }
+      else if (mirrorsOn) outputTexts[n.id] = { text: '', unknown: true }
       continue
     }
     const hasCurrentOutput = schema?.mirror?.kind === 'expression' && outputsOf(schema).some((output) =>
-      currentProducerValue(n.id, output.id) !== undefined)
+      previewProducerValue(output.id) !== undefined)
     const replacesText = !args.frozen && mirrorsOn && schema?.mirror?.kind === 'expression' &&
       draftAffected.has(n.id)
     if (replacesText) delete outputTexts[n.id]
@@ -1307,6 +1394,7 @@ export function deriveSceneOverlays(args: {
     states: shownStates,
     companions: derived.companions,
     companionSources: derived.sources,
+    regionMetadataFor,
     ownRuntimeIds,
     badges,
     runLogsByNode,

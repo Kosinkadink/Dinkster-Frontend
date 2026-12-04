@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup, Show } from 'sol
 import Folder from 'lucide-solid/icons/folder'
 import X from 'lucide-solid/icons/x'
 import type { MountDescriptor, MountGrantOptions } from '@dinkster/client'
-import { ProductButton as SharedButton, ProductSwitch, ProductField as SharedField, ProductPathInput, ProductTextButton, ProductTextInput as SharedInput } from '@dinkster/ui'
+import { ProductButton as SharedButton, ProductSwitch, ProductField as SharedField, ProductPathInput, ProductTextInput as SharedInput } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 import { createFolderChooser } from './ChooseFolder.js'
 import { ProductButton, ProductCheckbox, ProductTextInput } from './ProductControls.js'
@@ -106,6 +106,7 @@ export function MountFolderForm(props: {
 
   return (
     <>
+    <folderChooser.Content>
     <Show when={props.variant === 'storage'} fallback={<>
       <div class="project-folder-grant-options">
         <ProductField controlId="folder-purpose" label={message('projectFolders.purpose')} layout="stack">
@@ -147,9 +148,9 @@ export function MountFolderForm(props: {
     </>}>
       <form class="dinkster-stack" onSubmit={(event) => { event.preventDefault(); void addMount() }}>
         <SharedField label={message('storagePanel.mountFolder')} error={status() && 'raw' in status()! ? statusText() : ''}>
-          {(attributes) => <div class="dinkster-actions">
+          {(attributes) => <div class="dinkster-actions" data-layout="input">
             <ProductPathInput {...attributes} value={mountPath()} disabled={busy()} required onInput={(event) => enterPath(event.currentTarget.value)} />
-            <Show when={folderChooser.available()}><ProductTextButton icon={Folder} label={message('desktopManagement.folders.choose')} disabled={busy()} onClick={() => void choose()} /></Show>
+            <Show when={folderChooser.available()}><SharedButton density="panel" icon={Folder} disabled={busy()} onClick={() => void choose()}>{message('desktopManagement.folders.choose')}</SharedButton></Show>
           </div>}
         </SharedField>
         <SharedField label={message('storagePanel.mountName')}>
@@ -163,6 +164,7 @@ export function MountFolderForm(props: {
         </div>
       </form>
     </Show>
+    </folderChooser.Content>
     <folderChooser.Dialog />
     </>
   )

@@ -453,12 +453,12 @@ test('overview keeps painting on a frozen historical tab', async ({ page }) => {
 
 nativeTest('Board minimap shares visibility and size with workflows and navigates without editing', async ({ page }) => {
   await page.getByTestId('minimap-toggle').click()
-  const workflowId = await page.evaluate(() => {
+  const workflowId = await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     const id = app.activeTabId.get()
     app.settings.set('features.board.enabled', true)
     app.settings.set('canvas.minimap.size', 'medium')
-    app.commands.get('board.new')!.run()
+    await app.commands.get('board.new')!.run()
     const entry = app.boards.entries.get().at(-1)!
     const result = entry.session.dispatch({ command: 'board.item.add', params: { items: [
       { id: 'left', kind: 'note', text: 'Left', rect: { x: -200, y: 30, width: 260, height: 120 } },
@@ -500,11 +500,11 @@ nativeTest('Board minimap shares visibility and size with workflows and navigate
 })
 
 nativeTest('Board minimap keeps icons fixed-size, omits them below the fit boundary and outlines sections', async ({ page }) => {
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     app.settings.set('features.board.enabled', true)
     app.settings.set('canvas.minimap.size', 'small')
-    app.commands.get('board.new')!.run()
+    await app.commands.get('board.new')!.run()
     const entry = app.boards.entries.get().at(-1)!
     entry.session.dispatch({ command: 'board.item.add', params: { items: [
       { id: 'section', kind: 'section', name: 'Study', rect: { x: 0, y: 0, width: 400, height: 240 } },

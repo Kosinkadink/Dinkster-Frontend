@@ -13,12 +13,12 @@ import { t } from '@dinkster/core'
 
 export type CanvasIconName =
   | 'volume-x' | 'ban' | 'play' | 'play-to' | 'play-from' | 'play-between'
-  | 'trash-2' | 'circle' | 'ellipsis-vertical' | 'folder-open' | 'group' | 'ungroup' | 'subgraph'
+  | 'trash-2' | 'circle' | 'ring' | 'minus' | 'x' | 'ellipsis-vertical' | 'folder-open' | 'group' | 'ungroup' | 'subgraph'
   | 'sliders-horizontal' | 'panel-top-close' | 'panel-top-open'
   | 'check' | 'clock' | 'database' | 'triangle-alert' | 'info'
   | 'image' | 'audio-lines' | 'file' | 'palette' | 'chevron-right' | 'chevron-down' | 'list' | 'list-checks' | 'spline'
   | 'circle-x' | 'list-tree' | 'scroll-text' | 'forward' | 'arrow-right' | 'archive' | 'unplug' | 'repeat' | 'lock' | 'key-round'
-  | 'mic' | 'camera' | 'box' | 'crop' | 'columns-2' | 'folder-output' | 'film' | 'rotate-3d' | 'layers' | 'ruler'
+  | 'mic' | 'camera' | 'box' | 'crop' | 'shapes' | 'columns-2' | 'folder-output' | 'film' | 'rotate-3d' | 'layers' | 'ruler'
 
 export interface ToolboxButton {
   /** Stable namespaced id ('core.mode.muted', 'core.delete'). */

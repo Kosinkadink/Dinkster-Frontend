@@ -5,7 +5,7 @@ import { formatByteSize } from '@dinkster/core'
 import { requestFailure, requestFetch } from '@dinkster/client'
 import {
   ProductButton, ProductDialog, ProductErrorBanner, ProductField, ProductPanel,
-  ProductPath, ProductPathInput, ProductProjectSection, ProductTextButton,
+  ProductPath, ProductPathInput, ProductProjectSection,
 } from '@dinkster/ui'
 import { createFolderChooser } from '../ChooseFolder.js'
 import { useAppMessage } from '../locale.js'
@@ -79,7 +79,7 @@ export function InstallationMove(props: {
     }
   }
   const apply = async () => {
-    if (busy()) return
+    if (busy() || !folderChooser.ready()) return
     if (props.jobs.blocked()) { setError(message('installations.jobs.failed')); return }
     setInvalid(undefined)
     setError(undefined)
@@ -99,8 +99,9 @@ export function InstallationMove(props: {
     } else setError(message('installations.move.failed'))
   }
   return <><ProductDialog title={message('installations.move.title', { name: props.name })} pending={busy()} onDismiss={props.onDismiss}
-      action={<ProductButton icon={FolderInput} type="submit" form={form} fill="solid">{message('installations.move.apply')}</ProductButton>}>
+      action={<Show when={folderChooser.ready()}><ProductButton icon={FolderInput} type="submit" form={form} fill="solid">{message('installations.move.apply')}</ProductButton></Show>}>
       <Show when={error() ?? props.jobs.error()}>{(problem) => <ProductErrorBanner onDismiss={() => { setError(undefined); props.jobs.dismissError() }}>{problem()}</ProductErrorBanner>}</Show>
+      <folderChooser.Content>
       <form id={form} class="dinkster-stack" noValidate onSubmit={(event) => { event.preventDefault(); void apply() }}>
         <ProductPanel fill="quiet"><ProductProjectSection title={message('installations.move.from')}
           aside={size() === null ? undefined : formatByteSize(size()!)}><ProductPath value={props.root} /></ProductProjectSection></ProductPanel>
@@ -108,8 +109,9 @@ export function InstallationMove(props: {
           aside={free() === null ? undefined : message('installations.move.free', { size: formatByteSize(free()!) })}>
           <ProductField label="" error={invalid() ?? ''}>{(attributes) => <ProductPathInput {...attributes} aria-label={message('installations.move.to')}
             ref={input} value={destination()} autofocus required readOnly={busy()} onInput={(event) => edit(event.currentTarget.value)} />}</ProductField>
-          <Show when={folderChooser.available()}><ProductTextButton icon={Folder} label={message('installations.move.chooseFolder')} disabled={busy()} onClick={() => { void choose() }} /></Show>
+          <Show when={folderChooser.available()}><ProductButton density="panel" icon={Folder} disabled={busy()} onClick={() => { void choose() }}>{message('installations.move.chooseFolder')}</ProductButton></Show>
         </ProductProjectSection></ProductPanel>
       </form>
+      </folderChooser.Content>
     </ProductDialog><folderChooser.Dialog /></>
 }

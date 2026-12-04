@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
 import type { CollectionEntry, SchemaResolver, WorkflowDocument } from '@dinkster/core'
 import { ProductButton, ProductErrorBanner, ProductTemplateDetail, ProductTemplatesPage, type ProductTemplateEntry } from '@dinkster/ui'
-import { normalizeTemplateSearch, type TemplateCollectionRef } from '../collections.js'
+import { normalizeTemplateSearch, sortTemplateFamilies, templateFamily, type TemplateCollectionRef } from '../collections.js'
 import { useAppMessage } from '../locale.js'
 import { WorkflowPicture } from './workflow-picture.js'
 import X from 'lucide-solid/icons/x'
@@ -42,7 +42,7 @@ export function TemplatePicker(props: {
   let live = true
   onCleanup(() => { live = false })
   const ref = (entry: CollectionEntry) => entry.ref as TemplateCollectionRef
-  const family = (entry: CollectionEntry) => ref(entry).template.family ?? message('templateGallery.family.other')
+  const family = (entry: CollectionEntry) => templateFamily(ref(entry), message)
   const inGroup = (entry: CollectionEntry, id: string) => id === 'all' || id === `family:${family(entry)}`
     || (id.startsWith('makes:') && ref(entry).template.tags?.includes(id.slice(6)) === true)
   const groups = createMemo(() => {
@@ -54,7 +54,7 @@ export function TemplatePicker(props: {
         ...['image', 'video', 'audio', '3d', 'tool'].map((make) => ({ id: `makes:${make}`, label: message(`templatesPage.makes.${make}`), count: count(`makes:${make}`) }))
           .filter((row) => row.count > 0),
       ] },
-      ...(entries.length === 0 ? [] : [{ label: message('templatesPage.modelFamily'), rows: [...new Set(entries.map(family))].sort().map((label) => ({ id: `family:${label}`, label, count: count(`family:${label}`) })) }]),
+      ...(entries.length === 0 ? [] : [{ label: message('templatesPage.modelFamily'), rows: sortTemplateFamilies(entries.map(family), message).map((label) => ({ id: `family:${label}`, label, count: count(`family:${label}`) })) }]),
     ]
   })
   const shown = createMemo(() => props.catalog.entries.filter((entry) => inGroup(entry, group()) &&

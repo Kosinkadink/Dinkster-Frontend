@@ -94,6 +94,18 @@ The tab strip belongs to the center workspace column. It starts after both
 the icon sidebar and an open left dock, so those left-side regions own their
 full height and tabs never cover them.
 
+Back and Forward arrows sit directly left of the centered search box
+(`navigation-back`, `navigation-forward`; also the Go back and Go forward
+commands). The left panel, right panel, bottom panel and main tab area each
+keep their own history for the editor session (`navigation-history.ts`): a
+side panel records each change of the panel it shows, including opening and
+closing, and the tab area records each change of the active tab. The arrows
+act on the area last clicked or focused, or the one that last changed because
+of the user. Steps whose panel left the area or whose tab closed are skipped.
+Their one-line tooltip names the destination ("Back to Backends"). With
+nothing to go to, the arrow is disabled, drawn at the shared disabled strength,
+and its tooltip reads "Nothing to go back to".
+
 The **Dinkster** wordmark is the application menu. It uses the same grouped,
 keyboard-navigable menu idiom as canvas context menus: click or Enter opens,
 arrow keys move, Enter invokes, and Escape or an outside press closes. The
@@ -116,10 +128,10 @@ Queue is a graph-local center-region control, not a tab-strip action. Its
 top-right disclosure shows only executions owned by the active workflow's
 lineage and reads their status directly from the execution store; App View
 retains its form-header Queue action instead of inheriting graph chrome. See
-`docs/workflow-queue.md`. App view and Data lens have no duplicate tab-strip
+`docs/workflow-queue.md`. App view and Results lens have no duplicate tab-strip
 buttons. Both remain discoverable in the center-stage top-left Views/Lenses
 cluster. Views switches Graph/App through the existing editor-kind command
-path, while the registry-driven Lenses menu includes Data. Alt+V and D remain
+path, while the registry-driven Lenses menu includes Results. Alt+V and D remain
 available. The menus reuse the same tab editor-kind and per-tab lens state
 rather than maintaining parallel mode state. An outside Canvas press dismisses
 either menu without consuming that press, so the same gesture can pan, select,
@@ -1016,8 +1028,9 @@ row is fully visible even at fractional shell dimensions.
 ## Boot indicator
 
 Before the shell mounts, `main.tsx` loads fonts and reads the native window
-context when present. The boot indicator fills that window with a centered pulse
-and the product name. Startup constructs a native Dinkster connection directly;
+context when present. The boot indicator fills that window with a breathing
+product wordmark that stays in place when its waiting line appears or leaves.
+Startup constructs a native Dinkster connection directly;
 backend metadata loads after construction rather than blocking the shell on
 a protocol-choice probe. URL-based backend addition recognizes only a native
 engine or supervisor and reports a named problem for stock ComfyUI servers.
@@ -1032,14 +1045,16 @@ Timing contract (`packages/app/src/boot-indicator.ts`):
 
 - The indicator appears only after **150ms**. A fast boot that loads
   and renders before then never flashes it.
-- After **3000ms** an additional line names what it is waiting on
-  ("Starting Dinkster...").
+- After **3000ms** an additional line reads "Loading...". While the always-on
+  process confirms that Dinkster is starting, it reads "Starting Dinkster...";
+  the status is reread until the indicator is removed.
 - `hide()` cancels both timers and removes the element. It is called the
-  moment setup completes, before Solid's `render()`.
+  moment the editor frame or projects page is mounted. Workflow recovery,
+  node tables and the project name do not hold back the editor frame.
 
 The indicator is plain DOM/CSS (no framework, no new dependencies) and
-never blocks or delays startup - it is appended to `#root` and removed
-before `render()` replaces the root's content.
+never blocks or delays startup - it is appended to the document body so
+rendering the shell cannot remove it before visible content is ready.
 
 Coverage: `app/test/boot-indicator.test.ts` pins the show-after-delay,
 no-flash-on-fast-boot, message-after-3000ms, hide-cancels-both-timers,

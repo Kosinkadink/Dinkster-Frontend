@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import {
   asConnectionId,
   asNodeId,
+  boundaryItems,
   compile,
   createLocalSession,
   coreCommandRegistry,
@@ -16,6 +17,7 @@ import {
   lifecycleCanonicalHash,
   lifecycleFlattenFingerprint,
   loadDocument,
+  importLitegraph,
   planFlattenBoundaryRoutes,
   planFlattenOccurrenceTopology,
   runPress,
@@ -38,6 +40,144 @@ const types: Record<string, string> = {
 }
 
 describe.skipIf(!LIVE_URL)('live Boundary sample execution', () => {
+  it('joins imported loop execution lists without flattening native nested values', async () => {
+    const connection = new DinksterConnection({ id: asConnectionId('loop-lists'), baseUrl: LIVE_URL!, clientId: `loop-lists-${process.pid}` })
+    const registry = await connection.fetchSchemas()
+    const schemas = [...registry.schemas.values()]
+    const translations = schemas.flatMap((schema) => (schema.replacements ?? []).map((rule) => ({ rule, schema, interfaces: schemas })))
+    for (const listOutput of [true, false]) for (const accumulate of [true, false]) {
+      const source = {
+        nodes: [
+          { id: 1, type: 'SeedNode', inputs: [{ name: 'seed', widget: { name: 'seed' } }], outputs: [{ name: 'seed' }], widgets_values: [17, 'fixed'] },
+          { id: 2, type: 'StartLoop', inputs: [], outputs: [{ name: 'iteration_index' }], widgets_values: ['simple', 2, false], widgets_values_named: { mode: 'simple', 'mode.num_iterations': 2, cache_iterations: false } },
+          { id: 3, type: 'CreateList', inputs: [{ name: 'inputs.input0', link: 1 }, { name: 'inputs.input1', link: 2 }], outputs: [{ name: 'list' }] },
+          { id: 4, type: 'EndLoop', inputs: [{ name: 'output_value', link: 3 }], outputs: [{ name: 'outputs' }], widgets_values: [accumulate], widgets_values_named: { accumulate } },
+          { id: 5, type: 'GetItemFromList', inputs: [{ name: 'list', link: 4 }, { name: 'index', widget: { name: 'index' } }], outputs: [{ name: 'item' }], widgets_values: [0] },
+          { id: 6, type: 'PreviewAny', inputs: [{ name: 'source', link: 5 }], outputs: [{ name: 'STRING' }] },
+        ],
+        links: [[1, 1, 0, 3, 0, 'INT'], [2, 2, 0, 3, 1, 'INT'], [3, listOutput ? 3 : 2, 0, 4, 0, '*'], [4, 4, 0, 5, 0, '*'], [5, 5, 0, 6, 0, '*']],
+      }
+      const imported = importLitegraph(source, registry.resolve, undefined, translations, schemas)
+      expect(imported.diagnostics.filter((item) => item.severity === 'error' || item.code.startsWith('replace.'))).toEqual([])
+      const current = structuredClone(imported.document!)
+      // Native lists are values, not ComfyUI execution lists.
+      Object.assign(current.graphs.g0!.nodes, {
+        nativeStart: { id: 'nativeStart', type: 'dinkster.utilities.start_loop', values: { 'mode.num_iterations': 2 }, dynamic: { mode: { selected: 'simple' } } },
+        nativePair: { id: 'nativePair', type: 'dinkster.utilities.make_list', values: {}, dynamic: { items: { members: ['0', '1'], seq: 2 } } },
+        nativeEnd: { id: 'nativeEnd', type: 'dinkster.utilities.end_loop', values: { accumulate } },
+        nativePreview: { id: 'nativePreview', type: 'dinkster.utilities.preview_any', values: {} },
+        importedPreview: { id: 'importedPreview', type: 'dinkster.utilities.preview_any', values: {} },
+      })
+      const links = current.graphs.g0!.links as Record<string, unknown>
+      links.importedDisplay = { id: 'importedDisplay', from: current.graphs.g0!.links.l4!.from, to: { node: 'importedPreview', port: 'source' } }
+      for (const [id, node, port, target, input] of [
+        ['nativeFirst', 'n1', 'seed', 'nativePair', 'items.0'],
+        ['nativeSecond', 'nativeStart', 'iteration_index', 'nativePair', 'items.1'],
+        ['nativeResult', 'nativePair', 'list', 'nativeEnd', 'output_value'],
+        ['nativeDisplay', 'nativeEnd', 'outputs', 'nativePreview', 'source'],
+      ]) links[id!] = { id, from: { node, port }, to: { node: target, port: input } }
+      const compiled = compile({ document: current, revision: 1, resolve: registry.resolve,
+        scope: { kind: 'full' }, connection: registry.connection, schemaHash: registry.hash, graphFeatures: registry.graphFeatures ?? [] })
+      expect(compiled.ok, JSON.stringify(!compiled.ok && compiled.diagnostics)).toBe(true)
+      if (!compiled.ok) throw new Error('Loop lists did not compile')
+      const submitted = await connection.submit(compiled.artifact)
+      expect(submitted.ok, JSON.stringify(!submitted.ok && submitted.diagnostics)).toBe(true)
+      if (!submitted.ok) throw new Error('Loop lists were refused')
+      const deadline = Date.now() + 30_000
+      let completed = false
+      while (Date.now() < deadline) {
+        const job = await connection.fetchJob(submitted.execution.prompt)
+        if (job?.state === 'failed' || job?.state === 'cancelled') throw new Error(JSON.stringify(job))
+        if (job?.state === 'completed') {
+          const scalar = await connection.values().peek({ jobId: submitted.execution.prompt, nodeId: 'n6', outputId: 'STRING' })
+          expect(scalar.available && scalar.descriptor.value).toBe(listOutput ? '17' : accumulate ? '0' : '1')
+          const collected = await connection.values().peek({ jobId: submitted.execution.prompt, nodeId: 'importedPreview', outputId: 'STRING' })
+          expect(collected.available && JSON.parse(String(collected.descriptor.value))).toEqual(listOutput ? accumulate ? [17, 0, 17, 1] : [17, 1] : accumulate ? [0, 1] : [1])
+          const nested = await connection.values().peek({ jobId: submitted.execution.prompt, nodeId: 'nativePreview', outputId: 'STRING' })
+          expect(nested.available && JSON.parse(String(nested.descriptor.value))).toEqual(accumulate ? [[17, 0], [17, 1]] : [[17, 1]])
+          completed = true
+          break
+        }
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      }
+      expect(completed, 'Loop lists did not complete').toBe(true)
+    }
+  }, 120_000)
+
+  it('imports a boundary-fed If/Else Switch and executes only its selected branch', async () => {
+    const connection = new DinksterConnection({ id: asConnectionId('imported-switch'), baseUrl: LIVE_URL!, clientId: `imported-switch-${process.pid}` })
+    const registry = await connection.fetchSchemas()
+    const schemas = [...registry.schemas.values()]
+    const translations = schemas.flatMap((schema) => (schema.replacements ?? []).map((rule) => ({ rule, schema, interfaces: schemas })))
+    const raw = {
+      nodes: [
+        { id: 10, type: 'choice', inputs: [{ name: 'switch', type: 'BOOLEAN', widget: { name: 'switch' } }], outputs: [{ name: 'output' }], widgets_values: [false] },
+        { id: 20, type: 'PreviewAny', inputs: [{ name: 'source', link: 5 }], outputs: [{ name: 'STRING' }] },
+      ],
+      links: [[5, 10, 0, 20, 0, 'INT']],
+      definitions: { subgraphs: [{
+        id: 'choice', name: 'Choose a number', version: 1,
+        inputs: [{ id: 'decision', name: 'switch', type: 'BOOLEAN', linkIds: [1] }],
+        outputs: [{ id: 'result', name: 'output', type: 'INT', linkIds: [4] }],
+        nodes: [
+          { id: 1, type: 'SeedNode', inputs: [{ name: 'seed', widget: { name: 'seed' } }], outputs: [{ name: 'seed' }], widgets_values: [11, 'fixed'] },
+          { id: 2, type: 'SeedNode', inputs: [{ name: 'seed', widget: { name: 'seed' } }], outputs: [{ name: 'seed' }], widgets_values: [37, 'fixed'] },
+          { id: 3, type: 'ComfySwitchNode', inputs: [
+            { name: 'switch', type: 'BOOLEAN', widget: { name: 'switch' }, link: 1 },
+            { name: 'on_false', link: 2 }, { name: 'on_true', link: 3 },
+          ], outputs: [{ name: 'output' }], widgets_values: [true] },
+        ],
+        links: [
+          { id: 1, origin_id: -10, origin_slot: 0, target_id: 3, target_slot: 0, type: 'BOOLEAN' },
+          { id: 2, origin_id: 1, origin_slot: 0, target_id: 3, target_slot: 1, type: 'INT' },
+          { id: 3, origin_id: 2, origin_slot: 0, target_id: 3, target_slot: 2, type: 'INT' },
+          { id: 4, origin_id: 3, origin_slot: 0, target_id: -20, target_slot: 0, type: 'INT' },
+        ],
+      }] },
+    }
+    const original = structuredClone(raw)
+    const imported = importLitegraph(raw, registry.resolve, undefined, translations, schemas)
+    expect(imported.diagnostics.filter((item) => item.severity === 'error' || item.code.startsWith('replace.'))).toEqual([])
+    const document = imported.document!
+    expect(document.graphs[document.root]!.nodes.n10!.type).toBe('#choice')
+    const body = document.graphs.choice!
+    expect(body.nodes.n3!.type, JSON.stringify(imported.diagnostics)).toBe('dinkster.utilities.switch')
+    expect(body.nodes.n3!.dynamic!.branch!.members).toEqual(['branch1', 'branch2'])
+    expect(boundaryItems(body.boundary, 'inputs')[0]!.binds).toEqual({ kind: 'port', node: 'n3', port: 'pick' })
+    expect(boundaryItems(body.boundary, 'outputs')[0]!.binds).toEqual({ kind: 'port', node: 'n3', port: 'value' })
+    for (const [pick, expected, selected, unused] of [[false, 11, 'n1', 'n2'], [true, 37, 'n2', 'n1']] as const) {
+      const current = structuredClone(document)
+      Object.assign(current.graphs[current.root]!.nodes.n10!.values, { decision: pick })
+      const compiled = compile({ document: current, revision: 1, resolve: registry.resolve,
+        scope: { kind: 'full' },
+        connection: registry.connection, schemaHash: registry.hash, graphFeatures: registry.graphFeatures ?? [] })
+      expect(compiled.ok, JSON.stringify(!compiled.ok && compiled.diagnostics)).toBe(true)
+      if (!compiled.ok) throw new Error('Imported Switch did not compile')
+      const submitted = await connection.submit(compiled.artifact)
+      expect(submitted.ok, JSON.stringify(!submitted.ok && submitted.diagnostics)).toBe(true)
+      if (!submitted.ok) throw new Error('Imported Switch was refused')
+      const deadline = Date.now() + 30_000
+      let completed = false
+      while (Date.now() < deadline) {
+        const job = await connection.fetchJob(submitted.execution.prompt)
+        if (job?.state === 'failed' || job?.state === 'cancelled') throw new Error(JSON.stringify(job))
+        if (job?.state === 'completed') {
+          const peek = await connection.values().peek({ jobId: submitted.execution.prompt, nodeId: 'n20', outputId: 'STRING' })
+          expect(peek.available, JSON.stringify(peek)).toBe(true)
+          if (!peek.available) throw new Error('Imported Switch result unavailable')
+          expect(peek.descriptor.value).toBe(String(expected))
+          expect(job.executed).toContain(`n10.${selected}`)
+          expect(job.executed).not.toContain(`n10.${unused}`)
+          completed = true
+          break
+        }
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      }
+      expect(completed, 'Imported Switch did not complete').toBe(true)
+    }
+    expect(raw).toEqual(original)
+  }, 45_000)
+
   for (const depth of [1, 2]) {
     it(`boundary/type-following-scalar/native-depth-${depth}`, async () => {
       const connection = new DinksterConnection({ id: asConnectionId('following-scalar'), baseUrl: LIVE_URL!, clientId: `following-${process.pid}` })

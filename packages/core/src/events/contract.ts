@@ -17,6 +17,7 @@
  */
 
 import type { Diagnostic, RuntimeErrorDetail } from '../diagnostics.js'
+import type { Json } from '../format/document.js'
 import type { ConnectionId, ExecutionRef } from '../ids.js'
 import type { ExecutionArm } from '../schema/model.js'
 
@@ -69,13 +70,19 @@ export interface NodeOutputSummary {
    */
   readonly length?: number
   /**
-   * Inline small scalar (backend commit a58cdb6): present only for types
-   * with a registered inline serializer (core int/float/bool/string; packs
-   * can register more). JSON-native scalars only - lists never inline at
-   * top level and absence never inlines. Omission means "not inline",
+   * Inline small scalar or bounded nested list of registered inline scalars.
+   * Absence never inlines. Omission means "not inline",
    * NEVER null/absent: absence keeps its own channel (node_skipped).
    */
-  readonly value?: string | number | boolean
+  readonly value?: string | number | boolean | readonly Json[]
+  readonly meta?: RegionOutputMetadata
+}
+
+export interface RegionOutputMetadata {
+  /** Area records across all frames, not distinct tracked identities. */
+  readonly region_count: number
+  readonly region_frames: number
+  readonly region_fields: readonly string[]
 }
 
 export interface NodeProgress {
@@ -115,6 +122,8 @@ export interface NodeProgress {
    * intermediate nodes mid-run (job results only cover targets).
    */
   readonly outputs?: Readonly<Record<string, NodeOutputSummary>>
+  /** Declared outputs deliberately not made because this invocation did not need them. */
+  readonly unmadeOutputs?: readonly string[]
 }
 
 /** One absence reason, emitted once for the runtime node that became blocked. */

@@ -112,7 +112,7 @@ describe('buildParamRows', () => {
       const schema = resolveBoundarySample(type)
       return schema?.type === 'Boundary sample' ? { ...schema, body: schema.body.map((row) =>
         row.kind === 'described' ? { ...row, fixedIds: false, kinds: [...row.kinds, {
-          kind: 'input', id: 'mount', type: { kind: 'concrete', name: 'STRING' }, optional: false,
+          kind: 'input', id: 'mount', type: { kind: 'concrete', name: 'MOUNT' }, optional: false,
           widget: { widgetType: 'MOUNT', options: {}, default: 'kind mount' },
         } as InputSpec] } : row) } : schema
     }
@@ -1061,6 +1061,17 @@ describe('buildPreviewRows', () => {
         mediaKind: 'image',
       },
     })
+  })
+
+  it('names a preview by its display name, never its stored type name', () => {
+    const named = (type: string): NodeSchema | undefined =>
+      type === 'Sink' ? { ...schemas['Sink']!, displayName: 'Sink node' } : resolve(type)
+    const card = (label?: string) => buildPreviewRows(doc({
+      exposedPreviews: [{ graphId: 'g0', nodeId: 'sink', ...(label === undefined ? {} : { label }) }],
+    }), named, rendererFor)[0]
+
+    expect(card()).toMatchObject({ kind: 'candidate', label: 'Sink node', context: undefined })
+    expect(card('Result')).toMatchObject({ kind: 'candidate', label: 'Result', context: 'Sink node' })
   })
 
   it('retains entries for missing graphs and nodes as stale rows', () => {

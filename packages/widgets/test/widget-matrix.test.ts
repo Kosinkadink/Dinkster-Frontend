@@ -78,19 +78,25 @@ describe('registered widget disposition inventory', () => {
     const facts = { SAVE_TARGET: { projectMount: 'output', ready: ['output', 'archive'] } }
     expect(drawn({ prefix: 'renders/portrait' }, facts)).toEqual({ run: 'output/renders/portrait', parts: [{ text: 'output', look: 'resolved' }, { text: '/renders/portrait' }] })
     expect(drawn({ mount: 'archive', prefix: 'renders/portrait' }, facts)).toEqual({ run: 'archive/renders/portrait', parts: undefined })
+    // A stored mount this machine lacks shows as stored, in the warning colour, with no fallback after it.
     expect(drawn({ mount: 'usb1', prefix: 'renders/portrait' }, facts)).toEqual({
-      run: 'usb1/renders/portrait',
-      parts: [{ text: 'usb1', look: 'gone' }, { text: 'output', look: 'resolved' }, { text: '/renders/portrait' }],
+      run: 'usb1/renders/portrait', parts: [{ text: 'usb1/renders/portrait', look: 'warning' }],
     })
     // Without the mounts nothing is struck through and Project default is named as such.
     expect(drawn({ mount: 'usb1', prefix: 'renders/portrait' })).toEqual({ run: 'usb1/renders/portrait', parts: undefined })
     expect(drawn({ prefix: 'renders/portrait' }).parts).toEqual([{ text: t('saveTargetWidget.projectDefault'), look: 'resolved' }, { text: '/renders/portrait' }])
     // An empty target reads as Project default with the declared name.
     expect(drawn(null, facts).run).toBe('output/ComfyUI')
+    // The host's place names replace ready mount ids; a missing mount keeps its stored id.
+    const named = { SAVE_TARGET: { ...facts.SAVE_TARGET, names: { output: 'Outputs', archive: 'Archive' } } }
+    expect(drawn({ mount: 'archive', prefix: 'renders/portrait' }, named).run).toBe('Archive/renders/portrait')
+    expect(drawn({ prefix: 'renders/portrait' }, named).run).toBe('Outputs/renders/portrait')
+    expect(drawn({ mount: 'models-checkpoint', prefix: 'renders/portrait' }, named).parts).toEqual([
+      { text: 'models-checkpoint/renders/portrait', look: 'warning' }])
     // A missing mount still names the unavailable destination instead of suggesting a root path.
     const noDefault = { SAVE_TARGET: { ready: ['output', 'archive'] } }
     expect(drawn({ prefix: 'renders/portrait' }, noDefault).parts).toEqual([{ text: t('saveTargetWidget.noOutputMount'), look: 'resolved' }, { text: '/renders/portrait' }])
-    expect(drawn({ mount: 'usb1', prefix: 'renders/portrait' }, noDefault).parts).toEqual([{ text: 'usb1', look: 'gone' }, { text: t('saveTargetWidget.noOutputMount'), look: 'resolved' }, { text: '/renders/portrait' }])
+    expect(drawn({ mount: 'usb1', prefix: 'renders/portrait' }, noDefault).parts).toEqual([{ text: 'usb1/renders/portrait', look: 'warning' }])
   })
 
   it('validates list elements and keeps display and submission defaults aligned', () => {
@@ -215,46 +221,42 @@ describe('compact display through the real registered views', () => {
     ['core.list', 'LIST', [1, 'two', { three: 3 }], {}, '1, two, {"three":3}'],
     ['core.list', 'LIST', [], {}, 'Empty'],
     ['core.asset', 'ASSET', asset, {}, 'cat.png'],
-    // An empty asset asks for what its accepted media are; mixed or undeclared media ask for a file.
-    ['core.asset', 'ASSET', null, {}, 'Choose file'],
-    ['core.asset', 'ASSET', null, { accept: ['image/png', 'image/jpeg'] }, 'Choose image'],
-    ['core.asset', 'ASSET', null, { accept: ['audio/wav'] }, 'Choose audio'],
-    ['core.asset', 'ASSET', null, { accept: ['image/png', 'video/mp4'] }, 'Choose file'],
+    ['core.asset', 'ASSET', null, {}, ''],
     // Multi-select values keep every name; the painter fits them in the row.
     ['core.asset', 'ASSET', [asset], {}, 'cat.png'],
     ['core.asset', 'ASSET', [asset, { ...asset, name: 'dog.png' }], {}, 'cat.png, dog.png'],
-    ['core.asset', 'ASSET', [], { accept: ['video/mp4'] }, 'Choose video'],
+    ['core.asset', 'ASSET', [], { accept: ['video/mp4'] }, ''],
   ] as const)('%s (%s) displays %j as %j', (viewId, widgetType, value, options, expected) => {
     const rec = draw(viewId, widgetType, value as Json, options as Record<string, unknown>)
     expect(displayed(rec.texts)).toEqual(Array.isArray(expected) ? expected : [expected])
     expect(rec.actions).toEqual(viewId === 'core.compositor' ? [] : ['widget.edit'])
   })
 
-  it('shows list numbers with the element step as minimum precision without changing stored values', () => {
+  it('shows all stored list digits independently of the element step', () => {
     const view = registry.viewsFor('LIST').find((candidate) => candidate.id === 'core.list')!
     const rec = recordingBuilder()
     const values = [0.5019607843137255, 1, -0.0000102, 0.1 + 0.2]
     view.drawCompact(rec.builder, values, {
       widgetType: 'LIST', options: {}, element: { widgetType: 'FLOAT', options: { step: 0.1 } },
     }, editable)
-    expect(displayed(rec.texts)).toEqual(['0.502, 1.0, -0.0000102, 0.3'])
+    expect(displayed(rec.texts)).toEqual(['0.5019607843137255, 1.0, -0.0000102, 0.30000000000000004'])
     expect(values).toEqual([0.5019607843137255, 1, -0.0000102, 0.30000000000000004])
   })
 
   it('marks only the empty ASSET compact value as a placeholder', () => {
     const empty = draw('core.asset', 'ASSET', null)
-    expect(empty.texts.find((text) => text.run === 'Choose file')?.style['placeholder']).toBe(true)
+    expect(empty.texts.find((text) => text.run === '')?.style['placeholder']).toBe(true)
     const populated = draw('core.asset', 'ASSET', asset)
     expect(populated.texts.find((text) => text.run === 'cat.png')?.style['placeholder']).toBeUndefined()
     const sameName = draw('core.asset', 'ASSET', { ...asset, name: 'Choose file' })
     expect(sameName.texts.find((text) => text.run === 'Choose file')?.style['placeholder']).toBeUndefined()
   })
 
-  it('an empty model asset asks for a model, whatever it accepts', () => {
+  it('leaves an empty model asset blank, whatever it accepts', () => {
     const view = registry.viewsFor('ASSET').find((candidate) => candidate.id === 'core.asset')!
     const rec = recordingBuilder()
     view.drawCompact(rec.builder, null, { widgetType: 'ASSET', kind: 'model/checkpoint', options: { accept: ['image/png'] } }, editable)
-    expect(displayed(rec.texts)).toEqual(['Choose model'])
+    expect(displayed(rec.texts)).toEqual([''])
   })
 
   it('leaves an empty multiline STRING blank without changing populated lines', () => {

@@ -11,6 +11,7 @@ import { validateDocumentShape } from '../src/format/validate.js'
 import { checkDocument } from '../src/invariants.js'
 import { asConnectionId } from '../src/ids.js'
 import { deriveBoundarySchema } from '../src/schema/derive-boundary.js'
+import { parseDinksterSchema } from '../src/schema/dinkster-wire.js'
 import { inputsOf, outputsOf, type BodyRow, type NodeSchema } from '../src/schema/model.js'
 import { boundaryOf, boundaryItems, mapBoundaryItems } from '../src/format/document.js'
 
@@ -519,6 +520,145 @@ describe('region occurrence boundary projection', () => {
 })
 
 describe('region compile lowering', () => {
+  it('resolves generic Join outputs from their input and still rejects scalar results', () => {
+    const variable = { kind: 'variable', templateId: 'T' } as const
+    const list = { kind: 'list', element: TYPE } as const
+    for (const sourceType of [list, { kind: 'list', element: list } as const, TYPE]) {
+      const passthrough: NodeSchema = {
+        ...bodySchema, type: 'Pass', body: [
+          { kind: 'input', id: 'value', type: variable, optional: false },
+          { kind: 'output', id: 'result', type: variable },
+        ],
+      }
+      const source: NodeSchema = { ...producerSchema, body: [{ kind: 'output', id: 'value', type: sourceType }] }
+      const sink: NodeSchema = { ...sinkSchema, body: [{ kind: 'input', id: 'in', type: sourceType.kind === 'list' ? sourceType : list, optional: false }] }
+      const document: WorkflowDocument = {
+        ...documentWith({ kind: 'repeat', countPort: '$times', outputRoles: { result: { kind: 'flatten' } } }),
+        graphs: {
+          root: {
+            id: 'root' as never, name: 'Root', nextOrdinal: 3, nets: {}, reroutes: {},
+            nodes: {
+              source: { id: 'source' as never, type: 'Producer', values: {} },
+              loop: { id: 'loop' as never, type: '#body', values: { $times: 2 }, region: { kind: 'repeat', countPort: '$times', outputRoles: { result: { kind: 'flatten' } } } },
+              sink: { id: 'sink' as never, type: 'Sink', values: {} },
+            },
+            links: {
+              input: { id: 'input' as never, from: { node: 'source' as never, port: 'value' as never }, to: { node: 'loop' as never, port: 'value' as never } },
+              output: { id: 'output' as never, from: { node: 'loop' as never, port: 'result' as never }, to: { node: 'sink' as never, port: 'in' as never } },
+            },
+          },
+          body: {
+            id: 'body' as never, name: 'Generic body', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
+            nodes: { pass: { id: 'pass' as never, type: 'Pass', values: {} } },
+            boundary: boundaryOf(
+              [{ id: 'value' as never, binds: { kind: 'port', node: 'pass' as never, port: 'value' as never } }],
+              [{ id: 'result' as never, binds: { kind: 'port', node: 'pass' as never, port: 'result' as never } }],
+            ),
+          },
+        },
+      }
+      const result = compile({ document, revision: 1, resolve: (type) => type === 'Pass' ? passthrough : type === 'Producer' ? source : type === 'Sink' ? sink : undefined,
+        scope: { kind: 'full' }, connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions'] })
+      if (sourceType.kind === 'list') {
+        expect(result.ok).toBe(true)
+        if (!result.ok) throw new Error(JSON.stringify(result.diagnostics))
+        expect(result.artifact.dinksterGraph?.nodes.loop).toMatchObject({ region: {
+          inputs: { $times: 2 }, outputs: { result: { mode: 'flatten', source: { node: 'pass', output: 'result' } } },
+        } })
+      } else {
+        expect(result.ok).toBe(false)
+        if (result.ok) throw new Error('Scalar Join unexpectedly compiled')
+        expect(result.diagnostics.map((problem) => problem.code)).toContain('dinksterGraph.flattenNonList')
+      }
+    }
+  })
+  it('keeps an inlined wired seed fixed without exempting a typed seed beside it', () => {
+    const decoded = parseDinksterSchema('Marked', { outputNode: true, body: [
+      { kind: 'input', id: 'value', type: { kind: 'concrete', types: ['INT'] }, seed: true,
+        default: 7, widget: { type: 'NUMBER', min: 0, max: 65535, step: 1 } },
+      { kind: 'output', id: 'out', type: { kind: 'concrete', types: ['INT'] } },
+    ] } as never)
+    expect(decoded.diagnostics).toEqual([])
+    const marked = decoded.schema!
+    const literal: NodeSchema = { ...marked, type: 'Literal', body: marked.body.map((row) => {
+      if (row.kind !== 'input') return row
+      const { seed: _seed, ...input } = row
+      return input
+    }) }
+    const base = documentWith({ kind: 'repeat', countPort: '$times' })
+    const document: WorkflowDocument = { ...base, graphs: { ...base.graphs,
+      root: { ...base.graphs.root!, nodes: { n0: { ...base.graphs.root!.nodes.n0!, values: { $times: 2 } } } },
+      body: { ...body(), nodes: {
+        source: { id: 'source' as never, type: 'Literal', values: { value: 7 } },
+        wired: { id: 'wired' as never, type: 'Marked', values: { value: 19 } },
+        typed: { id: 'typed' as never, type: 'Marked', values: { value: 7 } },
+      }, links: { l0: { id: 'l0' as never, from: { node: 'source' as never, tap: 'value' as never },
+        to: { node: 'wired' as never, port: 'value' as never } } }, boundary: boundaryOf([], []) },
+    } }
+    const result = compile({ document, revision: 1, resolve: (type) => type === 'Marked' ? marked : type === 'Literal' ? literal : undefined,
+      scope: { kind: 'full' }, connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions'] })
+    expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+    if (!result.ok) return
+    const entry = result.artifact.dinksterGraph!.nodes.n0!
+    if (!('region' in entry)) throw new Error('Expected repeating frame')
+    expect(entry.region.body.nodes.wired).toEqual({ nodeType: 'Marked', inputs: { value: 7 }, fixedSeedInputs: ['value'] })
+    expect(entry.region.body.nodes.typed).toEqual({ nodeType: 'Marked', inputs: { value: 7 } })
+  })
+
+  it('lowers Repeat counts, feedback and post-round until without changing ordinary input or output names', () => {
+    for (const [count, until, valid] of [
+      [undefined, false, true], [3, true, true], [0, false, true], [0, true, false],
+      [-1, false, false], [1.5, false, false], ['9007199254740993', false, true],
+    ] as const) {
+      const document = structuredClone(documentWith({ kind: 'repeat', countPort: '$times',
+        statePorts: ['state'], outputRoles: { result: { kind: 'state', statePort: 'state' } },
+        ...(until ? { untilOutput: 'continue' } : {}),
+      }))
+      ;(document.graphs.root!.nodes.n0 as { values: Record<string, Json> }).values = {
+        item: 5, state: 7, other: 11, ...(count === undefined ? {} : { $times: count }),
+      }
+      expect(codes(document)).toEqual([])
+      const schema = documentNodeResolver(document, resolve)('root', document.graphs.root!.nodes.n0!)!
+      expect(schema.body[0]).toMatchObject({ id: '$times', displayName: until ? 'at most' : 'times',
+        type: INTEGER, widget: { widgetType: 'INT', default: 2, options: { min: 0, step: 1 } } })
+      expect(schema.body.find((row) => rowId(row) === 'item')).not.toHaveProperty('displayName', 'Capture')
+      const result = compile({ document, revision: 1, resolve, scope: { kind: 'full' },
+        connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions', 'decimalInt'] })
+      expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(valid)
+      if (!result.ok) continue
+      const entry = result.artifact.dinksterGraph!.nodes.n0!
+      expect(entry).toMatchObject({ region: { kind: 'repeat', countPort: '$times',
+        inputs: { $times: typeof count === 'string' ? { $int: count } : count ?? 2, item: 5, state: 7, other: 11 },
+        outputs: { state: { mode: 'state', source: { node: 'n0', output: 'out_state' } } },
+      } })
+      if ('region' in entry) {
+        expect(entry.region.untilSource).toEqual(until ? { node: 'n0', output: 'out_continue' } : undefined)
+        expect(entry.region.outputs.continue === undefined).toBe(until)
+      }
+    }
+    const wired = structuredClone(documentWith({ kind: 'repeat', countPort: '$times', untilOutput: 'continue' }))
+    ;(wired.graphs.root!.nodes.n0 as { values: Record<string, Json> }).values = { item: 5, state: 7, other: 11 }
+    ;(wired.graphs.root!.nodes as Record<string, unknown>).count = { id: 'count', type: 'Producer', values: {} }
+    ;(wired.graphs.root!.links as Record<string, unknown>).count = {
+      id: 'count', from: { node: 'count', port: 'value' }, to: { node: 'n0', port: '$times' },
+    }
+    const result = compile({ document: wired, revision: 1,
+      resolve: (type) => type === 'Producer' ? { ...producerSchema, body: [{ kind: 'output', id: 'value', type: INTEGER }] } : resolve(type),
+      scope: { kind: 'full' }, connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions'] })
+    expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+    if (result.ok) expect(result.artifact.dinksterGraph!.nodes.n0).toMatchObject({ region: {
+      countPort: '$times', inputs: { $times: { $link: { node: 'count', output: 'value' } } },
+      untilSource: { node: 'n0', output: 'out_continue' },
+    } })
+
+    const each = compile({ document: documentWith({ kind: 'repeat', elementPorts: ['item'], untilOutput: 'continue' }),
+      revision: 1, resolve, scope: { kind: 'full' }, connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions'] })
+    expect(each.ok, JSON.stringify(!each.ok && each.diagnostics)).toBe(true)
+    if (each.ok) expect(each.artifact.dinksterGraph!.nodes.n0).toMatchObject({ region: {
+      kind: 'repeat', elementPorts: ['item'], untilSource: { node: 'n0', output: 'out_continue' },
+    } })
+  })
+
   it.each(['active', 'muted', 'bypassed'] as const)('requires executable sinks when the only sink is %s', (mode) => {
     for (const placement of ['direct', 'nested', 'disabled-ancestor'] as const) {
       const nested = placement !== 'direct'
@@ -572,6 +712,104 @@ describe('region compile lowering', () => {
     const nodes = (result.artifact.dinksterGraph!.nodes.n0 as { region: { body: { nodes: Record<string, { inputs: Record<string, unknown> }> } } }).region.body.nodes
     expect(nodes.p!.inputs.value).toEqual({ $link: { node: '$region', output: 'item' } })
     expect(nodes.save!.inputs.in).toEqual({ $link: { node: 'p', output: 'FLOAT' } })
+  })
+
+  it.each([false, true])('wires Until on one Repeat use without changing a shared body (each item: %s)', (each) => {
+    const document = structuredClone(documentWith(each
+      ? { kind: 'repeat', elementPorts: ['item'] } : { kind: 'repeat', countPort: '$times' }))
+    ;(document.graphs as Record<string, GraphDef>).body = { ...document.graphs.body!, boundary: boundaryOf(
+      boundaryItems(document.graphs.body!.boundary, 'inputs'),
+      boundaryItems(document.graphs.body!.boundary, 'outputs').filter((item) => item.id !== 'continue'),
+    ) }
+    ;(document.graphs.root!.nodes.n0 as { values: Record<string, Json> }).values = {
+      item: each ? [5, 13] : 5, state: 7, other: 11, $times: 3,
+    }
+    ;(document.graphs.root!.nodes as Record<string, unknown>).other = {
+      ...document.graphs.root!.nodes.n0, id: 'other',
+    }
+    ;(document.graphs.body!.nodes as Record<string, unknown>).next = {
+      id: 'next', type: 'Body', values: { in_item: 17, in_state: 19, in_other: 23 },
+    }
+    const owner = { instancePath: [], node: 'n0' as never }
+    const session = createLocalSession(document, coreCommandRegistry(), { schemaResolverFor: () => resolve })
+    const connect = planOccurrenceLinkCommand(session.doc, resolve, {
+      command: 'occurrence.link.connect', owner, bodyGraph: 'body',
+      from: { kind: 'body', endpoint: { node: 'n0' as never, port: 'out_continue' as never } },
+      to: { kind: 'body', endpoint: { node: '$region' as never, port: 'until' as never } },
+    })
+    expect(connect).toBeDefined()
+    if (!connect) return
+    const outcome = session.dispatch(connect.invocation)
+    expect(outcome.ok, JSON.stringify(outcome.diagnostics)).toBe(true)
+    expect(session.doc.graphs.body).toEqual(document.graphs.body)
+    expect(session.doc.graphs.root!.nodes.other).toEqual(document.graphs.root!.nodes.other)
+    const reopened = loadDocument(JSON.parse(JSON.stringify(session.doc)))
+    expect(reopened.diagnostics.filter((diagnostic) => diagnostic.severity === 'error')).toEqual([])
+    const run = (doc: WorkflowDocument) => compile({ document: doc, revision: 1, resolve, scope: { kind: 'full' },
+      connection: asConnectionId('until'), schemaHash: 'until', graphFeatures: ['regions'] })
+    const result = run(reopened.document!)
+    expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+    if (!result.ok) return
+    expect(result.artifact.dinksterGraph!.nodes.n0).toMatchObject({ region: {
+      untilSource: { node: 'n0', output: 'out_continue' },
+    } })
+    expect(result.artifact.dinksterGraph!.nodes.other).toHaveProperty('region')
+    expect(result.artifact.dinksterGraph!.nodes.other).not.toHaveProperty('region.untilSource')
+    const rewire = planOccurrenceLinkCommand(session.doc, resolve, {
+      command: 'occurrence.link.rewireSource', owner, bodyGraph: 'body',
+      links: [{ kind: 'occurrence', owner, linkId: 'l0' as never }],
+      from: { kind: 'body', endpoint: { node: 'next' as never, port: 'out_continue' as never } },
+    })
+    expect(rewire).toBeDefined()
+    if (!rewire) return
+    expect(session.dispatch(rewire.invocation).ok).toBe(true)
+    const rewired = run(session.doc)
+    expect(rewired.ok, JSON.stringify(!rewired.ok && rewired.diagnostics)).toBe(true)
+    if (rewired.ok) expect(rewired.artifact.dinksterGraph!.nodes.n0).toMatchObject({ region: {
+      untilSource: { node: 'next', output: 'out_continue' },
+    } })
+    expect(session.undo()).toBe(true)
+    const outside = { kind: 'boundary' as const, occurrence: owner, address: { port: 'result' as never },
+      route: [{ graph: 'body' as never, boundaryId: 'result' as never,
+        binding: { kind: 'port' as const, node: 'n0' as never, port: 'out_state' as never } }] }
+    expect(planOccurrenceLinkCommand(session.doc, resolve, {
+      command: 'occurrence.link.rewireSource', owner, bodyGraph: 'body',
+      links: [{ kind: 'occurrence', owner, linkId: 'l0' as never }], from: outside,
+    })).toBeUndefined()
+    const invalidOutside = structuredClone(session.doc)
+    ;(invalidOutside.occurrenceTopologies!.n0!.links.l0 as { from: unknown }).from = outside
+    const invalid = run(invalidOutside)
+    expect(invalid.ok).toBe(false)
+    if (!invalid.ok) expect(invalid.diagnostics).toContainEqual(expect.objectContaining({ code: 'occurrence.topology.regionUntil' }))
+    const dualStop = structuredClone(session.doc)
+    ;(dualStop.graphs.root!.nodes.n0!.region as { untilOutput?: string }).untilOutput = 'result'
+    const duplicate = run(dualStop)
+    expect(duplicate.ok).toBe(false)
+    if (!duplicate.ok) expect(duplicate.diagnostics).toContainEqual(expect.objectContaining({ code: 'occurrence.topology.regionUntil' }))
+    if (!each) {
+      expect(documentNodeResolver(session.doc, resolve)('root', session.doc.graphs.root!.nodes.n0!)!.body[0])
+        .toMatchObject({ displayName: 'at most' })
+      const zero = structuredClone(session.doc)
+      ;(zero.graphs.root!.nodes.n0!.values as Record<string, Json>).$times = 0
+      expect(run(zero).ok).toBe(false)
+    }
+    const wrong = structuredClone(session.doc)
+    ;(wrong.occurrenceTopologies!.n0!.links.l0!.from as { endpoint: unknown }).endpoint = { node: 'n0', port: 'out_item' }
+    expect(run(wrong).ok).toBe(false)
+    const disconnect = planOccurrenceLinkCommand(session.doc, resolve, {
+      command: 'occurrence.link.disconnect', owner, bodyGraph: 'body',
+      link: { kind: 'occurrence', owner, linkId: 'l0' as never },
+    })
+    expect(disconnect).toBeDefined()
+    if (!disconnect) return
+    expect(session.dispatch(disconnect.invocation).ok).toBe(true)
+    const disconnected = run(session.doc)
+    expect(disconnected.ok, JSON.stringify(!disconnected.ok && disconnected.diagnostics)).toBe(true)
+    if (disconnected.ok) expect(disconnected.artifact.dinksterGraph!.nodes.n0).not.toHaveProperty('region.untilSource')
+    expect(session.undo()).toBe(true)
+    expect(session.dispatch({ command: 'region.setRepeat', params: { graphId: 'root', nodeId: 'n0', enabled: false } }).ok).toBe(true)
+    expect(session.doc.occurrenceTopologies!.n0!.links).toEqual({})
+    expect(session.doc.graphs.body).toEqual(document.graphs.body)
   })
 
   it('keeps bypassed boundary inputs body-local through ordinary outputs and downstream taps', () => {
@@ -1168,6 +1406,145 @@ describe('region commands and atomic composition', () => {
     expect(session.doc.graphs.body).toBeUndefined()
     expect(session.doc.graphs.root!.nodes).toEqual({})
     expect(session.doc.graphs.root!.nextOrdinal).toBe(1)
+  })
+
+  it.each([false, true])('enables Repeat on an ordinary subgraph without changing its body (list=%s)', (list) => {
+    const doc = structuredClone(documentWith({ kind: 'repeat' }))
+    delete (doc.graphs.root!.nodes.n0! as { region?: RegionContract }).region
+    const store = new DocumentStore(doc, coreCommandRegistry())
+    expect(store.dispatch({ command: 'region.setRepeat', params: {
+      graphId: 'root', nodeId: 'n0', enabled: true, elementPorts: list ? ['item'] : [],
+    } }).ok).toBe(true)
+    expect(store.doc.graphs.root!.nodes.n0!.region).toEqual(list
+      ? { kind: 'repeat', elementPorts: ['item'] } : { kind: 'repeat', countPort: '$times' })
+    expect(store.doc.graphs.root!.nodes.n0!.values.$times).toBe(2)
+    expect(store.doc.graphs.body).toEqual(doc.graphs.body)
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(doc)
+  })
+
+  it('turns Repeat off with its count wiring and round links without editing a shared body or another occurrence', () => {
+    const doc = structuredClone(documentWith({ kind: 'repeat', countPort: '$times', statePorts: ['state'],
+      outputRoles: { result: { kind: 'state', statePort: 'state' } } }))
+    const root = doc.graphs.root!
+    ;(root as { nextOrdinal: number }).nextOrdinal = 2
+    ;(root.nodes as Record<string, unknown>).n1 = { ...root.nodes.n0, id: 'n1', values: { ...root.nodes.n0!.values, $times: 9 } }
+    ;(root.nodes.n0!.values as Record<string, Json>).$times = 7
+    ;(root.nodes as Record<string, unknown>).source = { id: 'source', type: 'Producer', values: {} }
+    ;(root.links as Record<string, unknown>).count = { id: 'count', from: { node: 'source', port: 'value' }, to: { node: 'n0', port: '$times' } }
+    ;(root as { boundary: unknown }).boundary = boundaryOf([
+      { id: 'limit' as never, binds: { kind: 'port', node: 'n0' as never, port: '$times' as never },
+        alsoBinds: [{ kind: 'port', node: 'n1' as never, port: '$times' as never }] },
+    ], [])
+    ;(doc as { occurrenceTopologies?: unknown }).occurrenceTopologies = Object.fromEntries(['n0', 'n1'].map((id) => [id, {
+      owner: { instancePath: [], node: id }, bodyGraph: 'body', nextOrdinal: 1,
+      links: { l0: { id: 'l0', from: { kind: 'body', endpoint: { node: '$region', port: 'index' } },
+        to: { kind: 'body', endpoint: { node: 'n0', port: 'in_other' } } } },
+    }]))
+    const store = new DocumentStore(doc, coreCommandRegistry())
+    const outcome = store.dispatch({ command: 'region.setRepeat', params: { graphId: 'root', nodeId: 'n0', enabled: false } })
+    expect(outcome, JSON.stringify(outcome.diagnostics)).toMatchObject({ ok: true })
+    expect(store.doc.graphs.root!.nodes.n0!.region).toBeUndefined()
+    expect(store.doc.graphs.root!.nodes.n0!.values).toEqual({ item: [], state: 0, other: 0 })
+    expect(store.doc.graphs.root!.links).toEqual({})
+    expect(boundaryItems(store.doc.graphs.root!.boundary, 'inputs')[0]!.binds).toEqual({ kind: 'port', node: 'n1', port: '$times' })
+    expect(store.doc.occurrenceTopologies!.n0!.links).toEqual({})
+    expect(store.doc.occurrenceTopologies!.n1).toEqual(doc.occurrenceTopologies!.n1)
+    expect(store.doc.graphs.root!.nodes.n1).toEqual(doc.graphs.root!.nodes.n1)
+    expect(store.doc.graphs.body).toEqual(doc.graphs.body)
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(doc)
+    expect(store.redo()).toBe(true)
+    expect(store.doc.graphs.root!.nodes.n0!.region).toBeUndefined()
+  })
+
+  it('pairs and unpairs Repeat pins in one undo step without changing other pairs or wires', () => {
+    const original = documentWith({ kind: 'repeat', countPort: '$times', statePorts: ['state'],
+      outputRoles: { result: { kind: 'state', statePort: 'state' } } })
+    const store = new DocumentStore(original, coreCommandRegistry())
+    const params = { graphId: 'root', nodeId: 'n0', inputId: 'other', outputId: 'others' }
+    expect(store.dispatch({ command: 'region.setCarriedPair', params: { ...params, carried: true } }).ok).toBe(true)
+    const paired = store.doc
+    expect(paired.graphs.root!.nodes.n0!.region).toEqual({ kind: 'repeat', countPort: '$times',
+      statePorts: ['state', 'other'], outputRoles: { result: { kind: 'state', statePort: 'state' }, others: { kind: 'state', statePort: 'other' } } })
+    expect(paired.graphs.body).toEqual(original.graphs.body)
+    expect(paired.graphs.root!.links).toEqual(original.graphs.root!.links)
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(original)
+    expect(store.redo()).toBe(true)
+    expect(store.dispatch({ command: 'region.setCarriedPair', params: { ...params, carried: false } }).ok).toBe(true)
+    expect(store.doc.graphs.root!.nodes.n0!.region).toEqual({ kind: 'repeat', countPort: '$times',
+      statePorts: ['state'], outputRoles: { result: { kind: 'state', statePort: 'state' }, others: { kind: 'last' } } })
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(paired)
+    const each = new DocumentStore(documentWith({ kind: 'repeat', elementPorts: ['item'] }), coreCommandRegistry())
+    expect(each.dispatch({ command: 'region.setCarriedPair', params: { ...params, inputId: 'item', carried: true } }).ok).toBe(false)
+  })
+
+  it('carries a dragged body result with deterministic output reuse, replacement and atomic undo', () => {
+    for (const choices of [[], ['gather'], ['gather', 'last'], ['gather', 'compact'], ['last', 'last']] as const) {
+      const original = structuredClone(documentWith({ kind: 'repeat', countPort: '$times', outputRoles:
+        Object.fromEntries(choices.map((kind, index) => [`leaving${index}`, { kind }])) }))
+      const child = original.graphs.body!
+      ;(child as { boundary: unknown }).boundary = boundaryOf(boundaryItems(child.boundary, 'inputs'),
+        choices.map((_, index) => ({ id: `leaving${index}` as never,
+          binds: { kind: 'port' as const, node: 'n0' as never, port: 'out_other' as never } })))
+      const store = new DocumentStore(original, coreCommandRegistry())
+      const carry = (port: string) => store.dispatch({ command: 'region.setCarriedPair', params: {
+        graphId: 'root', nodeId: 'n0', inputId: 'other', carried: true, from: { node: 'n0', port },
+      } })
+      const outcome = carry('out_other')
+      expect(outcome.ok, JSON.stringify(outcome.diagnostics)).toBe(true)
+      const expected = choices.length === 1 ? 'leaving0' : choices[1] === 'last' && choices[0] !== 'last' ? 'leaving1' : 'out_other'
+      expect(store.doc.graphs.root!.nodes.n0!.region!.outputRoles![expected]).toEqual({ kind: 'state', statePort: 'other' })
+      for (let index = 0; index < choices.length; index++) if (`leaving${index}` !== expected) {
+        expect(store.doc.graphs.root!.nodes.n0!.region!.outputRoles![`leaving${index}`]).toEqual({ kind: choices[index] })
+      }
+      const paired = store.doc
+      if (expected === 'out_other') expect(boundaryItems(paired.graphs.body!.boundary, 'outputs').at(-1)!.displayName).toBe('other')
+      expect(carry('out_state').ok).toBe(true)
+      expect(boundaryItems(store.doc.graphs.body!.boundary, 'outputs').find((item) => item.id === expected)!.binds)
+        .toEqual({ kind: 'port', node: 'n0', port: 'out_state' })
+      expect(store.undo()).toBe(true)
+      expect(store.doc).toEqual(paired)
+      expect(store.undo()).toBe(true)
+      expect(store.doc).toEqual(original)
+      expect(store.redo()).toBe(true)
+      expect(store.doc).toEqual(paired)
+    }
+  })
+
+  it('switches Repeat to lists and back without losing the count, and undoes its wire and promotion together', () => {
+    const doc = structuredClone(documentWith({ kind: 'repeat', countPort: '$times' }))
+    const root = doc.graphs.root!
+    ;(root.nodes.n0!.values as Record<string, Json>).$times = 7
+    ;(root.nodes as Record<string, unknown>).source = { id: 'source', type: 'Producer', values: {} }
+    ;(root.links as Record<string, unknown>).count = { id: 'count', from: { node: 'source', port: 'value' }, to: { node: 'n0', port: '$times' } }
+    ;(root as { boundary: unknown }).boundary = boundaryOf([
+      { id: 'limit' as never, binds: { kind: 'port', node: 'n0' as never, port: '$times' as never },
+        alsoBinds: [{ kind: 'port', node: 'n0' as never, port: 'other' as never }] },
+    ], [])
+    const store = new DocumentStore(doc, coreCommandRegistry())
+    const choose = (portId: string, role: string) => store.dispatch({ command: 'region.setPortRole',
+      params: { graphId: 'root', nodeId: 'n0', side: 'input', portId, role } })
+    expect(choose('item', 'element').ok).toBe(true)
+    expect(store.doc.graphs.root!.nodes.n0!.region).toEqual({ kind: 'repeat', elementPorts: ['item'] })
+    expect(store.doc.graphs.root!.nodes.n0!.values.$times).toBe(7)
+    expect(store.doc.graphs.root!.links).toEqual({})
+    expect(boundaryItems(store.doc.graphs.root!.boundary, 'inputs')[0]!.binds).toEqual({ kind: 'port', node: 'n0', port: 'other' })
+    const listRun = compile({ document: store.doc, revision: 1, resolve, scope: { kind: 'full' },
+      connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions'] })
+    expect(listRun.ok, JSON.stringify(!listRun.ok && listRun.diagnostics)).toBe(true)
+    if (listRun.ok) expect(listRun.artifact.diagnostics.map((diagnostic) => diagnostic.code)).not.toContain('compile.value.unknownInput')
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(doc)
+    expect(store.redo()).toBe(true)
+    expect(choose('other', 'element').ok).toBe(true)
+    expect(choose('item', 'broadcast').ok).toBe(true)
+    expect(store.doc.graphs.root!.nodes.n0!.region).toEqual({ kind: 'repeat', elementPorts: ['other'] })
+    expect(choose('other', 'broadcast').ok).toBe(true)
+    expect(store.doc.graphs.root!.nodes.n0!.region).toEqual({ kind: 'repeat', countPort: '$times' })
+    expect(store.doc.graphs.root!.nodes.n0!.values.$times).toBe(7)
   })
 
   it('edits binding, max iterations, and paired roles with atomic undo', () => {

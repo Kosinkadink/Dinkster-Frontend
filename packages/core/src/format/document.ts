@@ -146,7 +146,11 @@ export function resolveDynamicAddress(
 
 /** Occurrence-local repetition contract for a subgraph instance. */
 export interface RegionContract {
-  readonly kind: 'map' | 'fold' | 'while'
+  readonly kind: 'map' | 'fold' | 'while' | 'repeat'
+  /** Occurrence-owned whole-number input used instead of element lists. */
+  readonly countPort?: string
+  /** Boundary output checked after the round; true stops repetition. */
+  readonly untilOutput?: string
   /** Boundary input ids receiving one list element per iteration. */
   readonly elementPorts?: readonly string[]
   /** Boundary input ids carrying loop state. */
@@ -181,12 +185,17 @@ export function regionContractShapeProblems(value: unknown): readonly RegionShap
   }
   const region = value as Record<string, unknown>
   const problems: RegionShapeProblem[] = []
-  const known = new Set(['kind', 'elementPorts', 'statePorts', 'outputRoles', 'continueOutput', 'binding', 'maxIterations', 'cachePolicy'])
+  const known = new Set(['kind', 'countPort', 'untilOutput', 'elementPorts', 'statePorts', 'outputRoles', 'continueOutput', 'binding', 'maxIterations', 'cachePolicy'])
   for (const key of Object.keys(region)) {
     if (!known.has(key)) problems.push({ field: `.${key}`, message: 'unknown region property' })
   }
-  if (region.kind !== 'map' && region.kind !== 'fold' && region.kind !== 'while') {
-    problems.push({ field: '.kind', message: "expected one of 'map'|'fold'|'while'" })
+  if (region.kind !== 'map' && region.kind !== 'fold' && region.kind !== 'while' && region.kind !== 'repeat') {
+    problems.push({ field: '.kind', message: "expected one of 'map'|'fold'|'while'|'repeat'" })
+  }
+  for (const field of ['countPort', 'untilOutput'] as const) {
+    if (region[field] !== undefined && (typeof region[field] !== 'string' || region[field].length === 0)) {
+      problems.push({ field: `.${field}`, message: 'expected a non-empty string' })
+    }
   }
   for (const field of ['elementPorts', 'statePorts'] as const) {
     const ports = region[field]
@@ -373,14 +382,14 @@ export interface WidgetTapBoundaryBinding {
   readonly viaReroute?: RerouteId
 }
 
-/** An authored interface slot with no endpoint inside the definition. */
+/** An interface slot whose type is declared independently of a node endpoint. */
 export interface UnboundBoundaryBinding {
   readonly kind: 'unbound'
   readonly type: TypeExpr
   readonly node?: never
   readonly port?: never
   readonly tap?: never
-  readonly viaReroute?: never
+  readonly viaReroute?: RerouteId
 }
 
 export type BoundaryBinding = PortBoundaryBinding | ConstructBoundaryBinding | WidgetTapBoundaryBinding | UnboundBoundaryBinding
@@ -461,8 +470,6 @@ export interface BoundaryInputEntry extends BoundaryItem {
 /** An output of the subgraph node, at its place in the boundary body. */
 export interface BoundaryOutputEntry extends BoundaryItem {
   readonly kind: 'output'
-  /** Layout only: on the node, never share the line of the input pin above. */
-  readonly ownRow?: true
 }
 
 /** A declared button forwarded from one inner node, with no value or wire. */
@@ -566,7 +573,7 @@ export function mapBoundaryItems(
     const mapped = map(item, side, next[side]++)
     if (mapped === undefined) return []
     const { kind: _drop, ...plain } = mapped as BoundaryItem & { kind?: unknown }
-    return [{ ...plain, kind: entry.kind, ...(entry.kind === 'output' && entry.ownRow ? { ownRow: true as const } : {}) } as BoundaryEntry]
+    return [{ ...plain, kind: entry.kind } as BoundaryEntry]
   })
   return { body: visit(boundary.body) }
 }
@@ -672,7 +679,7 @@ export interface OccurrenceListCounts {
 
 const boundaryBindingIdentity = (binding: BoundaryBinding): readonly Json[] =>
   binding.kind === 'unbound'
-    ? [binding.kind, binding.type as unknown as Json]
+    ? [binding.kind, binding.type as unknown as Json, ...(binding.viaReroute !== undefined ? [binding.viaReroute] : [])]
     : binding.kind === 'widgetTap'
     ? [binding.kind, binding.node, binding.tap, ...(binding.viaReroute !== undefined ? [binding.viaReroute] : [])]
     : [
@@ -756,13 +763,15 @@ export interface NodeViewState {
   readonly position?: Vec2
   /** Manual size override; absent = auto-sized from the row stack. */
   readonly size?: { readonly width: number; readonly height: number }
+  /** The placed subgraph opens on its parent canvas; its closed node size stays separate. */
+  readonly frame?: { readonly open: boolean; readonly width?: number; readonly height?: number; readonly origin?: { readonly x: number; readonly y: number } }
   readonly collapsed?: boolean
   /** Playback presentation only; absent preferences default to true. */
   readonly video?: { readonly loop: boolean; readonly muted: boolean; readonly autoplay: boolean }
   /** Chosen schema widget representation id per input/value key. */
   readonly views?: Readonly<Record<string, string>>
   /**
-   * Height in whole lines of each multiline text box the user resized, by
+   * Height in lines of each multiline text box the user resized, by
    * input/value key. Absent = the height the widget declares.
    */
   readonly textLines?: Readonly<Record<string, number>>
@@ -868,6 +877,8 @@ export interface GraphViewState {
   readonly guideNets?: readonly string[]
   /** Boundary pseudo-node positions (subgraph definitions only). */
   readonly boundary?: Readonly<Partial<Record<BoundarySide, BoundaryNodeViewState>>>
+  /** Body-local wall pin heights retained when their last binding is disconnected. */
+  readonly boundaryPinHeights?: Readonly<Partial<Record<BoundarySide, Readonly<Record<string, number>>>>>
   /**
    * The Inputs panel's editors shown in the panel (subgraph definitions
    * only), by field value key: which are folded out and the picture heights

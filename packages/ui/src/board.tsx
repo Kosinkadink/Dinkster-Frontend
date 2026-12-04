@@ -53,15 +53,16 @@ import {
   ProductIcon,
   ProductIconButton,
   ProductTextArea,
-  ProductTextButton,
   ProductTextInput,
 } from './controls.js'
 import { ProductAudioWaveform } from './audio-waveform.js'
 import { useFieldFocus } from './field-focus.js'
 import { ProductMenu, type ProductMenuItem } from './menu.js'
-import { ProductPanelMessage, ProductProgress } from './messages.js'
+import { ProductCanvasHint, ProductProgress } from './messages.js'
 import { BlueprintIcon } from './search.js'
 import { ProductImage } from './image.js'
+import { ProductScrollbar } from './scroll.js'
+import Users from 'lucide-solid/icons/users'
 
 const boardKindIcons = { media: Images, workflow: Workflow, note: Type }
 
@@ -79,9 +80,9 @@ export function ProductBoardPresence(props: {
       <span class="dinkster-board-presence-summary" data-tooltip-label={props.summary} data-tooltip-visible-label>{props.summary}</span>
       <Show when={props.onFollow}>
         <Show when={props.people.length > 1} fallback={
-          <ProductTextButton label={props.followLabel} onClick={() => props.onFollow?.(first().id)} />
+          <ProductButton density="panel" icon={Users} onClick={() => props.onFollow?.(first().id)}>{props.followLabel}</ProductButton>
         }>
-          <ProductMenu label={props.followLabel} textAction items={props.people.map((person) => ({
+          <ProductMenu label={props.followLabel} density="panel" icon={Users} items={props.people.map((person) => ({
             label: person.name,
             labelContent: <span class="dinkster-board-presence-person">{avatar(person)}{person.name}</span>,
             onSelect: () => props.onFollow?.(person.id),
@@ -113,6 +114,7 @@ export function ProductBoardCard(props: {
 }) {
   let card!: HTMLDivElement
   let fields!: HTMLDivElement
+  let inputs!: HTMLDivElement
   onMount(() => {
     if (!props.onContentHeight && !props.onInputPosition) return
     let frame = 0
@@ -233,11 +235,12 @@ export function ProductBoardCard(props: {
           ]}
         />
       </header>
-      <div class="dinkster-board-card-inputs">
+      <div ref={inputs} class="dinkster-board-card-inputs">
         <div ref={fields} class="dinkster-board-card-fields">
           {props.children}
         </div>
       </div>
+      <ProductScrollbar target={() => inputs} />
       <Show when={props.error}>
         {(error) => (
           <p class="dinkster-board-card-error" role="alert">
@@ -318,10 +321,9 @@ export interface ProductBoardProps {
   }
   readonly fill?: boolean
   readonly start?: {
-    readonly message: string
-    readonly media: string
+    readonly hint: string
+    readonly or: string
     readonly workflow: string
-    readonly note: string
   }
   readonly wheelNavigationMode?: WheelNavigationMode
   readonly pendingRuns?: readonly {
@@ -911,7 +913,7 @@ export function ProductBoard(props: ProductBoardProps) {
     if (event.button !== 0 && event.button !== 1) return
     if (
       (event.target as Element).closest(
-        '[data-board-item], .dinkster-board-start, .dinkster-board-toolbar, .canvas-corner-controls',
+        '[data-board-item], .dinkster-canvas-hint button, .dinkster-board-toolbar, .canvas-corner-controls',
       )
     )
       return
@@ -1622,29 +1624,12 @@ export function ProductBoard(props: ProductBoardProps) {
         </g>
       </svg>
       <Show when={Object.keys(document().items).length === 0}>
-        <div class="dinkster-board-start">
-          <ProductPanelMessage message={<>
-            <span>{props.start?.message ?? 'Drag pictures, video or sound onto the board, from Assets or from your computer. A workflow added here runs on the board and its results land beside it.'}</span>
-            <span class="dinkster-board-start-actions">
-              <Show when={props.onAddMedia}>
-                <ProductButton intent="add" onClick={() => props.onAddMedia?.(center())}>
-                  <ProductIcon icon={boardKindIcons.media} />
-                  {props.start?.media ?? 'Add media'}
-                </ProductButton>
-              </Show>
-              <Show when={props.onAddCard?.workflow}>
-                <ProductButton intent="add" onClick={() => void addCard('workflow')}>
-                  <ProductIcon icon={boardKindIcons.workflow} />
-                  {props.start?.workflow ?? 'Add workflow'}
-                </ProductButton>
-              </Show>
-              <ProductButton intent="add" onClick={addNote}>
-                <ProductIcon icon={boardKindIcons.note} />
-                {props.start?.note ?? 'Add note'}
-              </ProductButton>
-            </span>
-          </>} />
-        </div>
+        <ProductCanvasHint testId="board-empty-hint"
+          hint={props.start?.hint ?? 'Drop pictures, video or sound here'}
+          or={props.start?.or ?? 'or'}
+          action={props.onAddCard?.workflow
+            ? { icon: boardKindIcons.workflow, label: props.start?.workflow ?? 'add a workflow', onClick: () => void addCard('workflow') }
+            : undefined} />
       </Show>
       <div
         ref={toolbar}

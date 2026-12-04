@@ -129,9 +129,9 @@ describe('GlslEditor', () => {
   it.each([false, true])('waits for final apply result %s and does not submit twice', async (accepted) => {
     const mounted = await mount()
     const request = mounted.app.glslEditorTarget.get()
-    const dispatch = mounted.app.dispatchTo.bind(mounted.app)
+    const dispatch = mounted.app.dispatchEditTo.bind(mounted.app)
     let settle!: () => void
-    const pending = vi.spyOn(mounted.app, 'dispatchTo').mockImplementation((tab, invocation) =>
+    const pending = vi.spyOn(mounted.app, 'dispatchEditTo').mockImplementation((tab, invocation) =>
       new Promise((resolve) => { settle = () => resolve(accepted ? dispatch(tab, invocation) : { ok: false, diagnostics: [] }) }) as never)
     const apply = mounted.root.querySelector<HTMLButtonElement>('button[data-variant="primary"]')!
     apply.click()
@@ -155,7 +155,7 @@ describe('GlslEditor', () => {
   it('does not close a replacement editor when an old apply completes', async () => {
     const mounted = await mount()
     let settle!: () => void
-    vi.spyOn(mounted.app, 'dispatchTo').mockImplementation(() => new Promise((resolve) => {
+    vi.spyOn(mounted.app, 'dispatchEditTo').mockImplementation(() => new Promise((resolve) => {
       settle = () => resolve({ ok: true })
     }) as never)
     mounted.root.querySelector<HTMLButtonElement>('button[data-variant="primary"]')!.click()

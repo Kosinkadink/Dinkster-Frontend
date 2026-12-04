@@ -17,7 +17,7 @@
  */
 
 import {
-  defaultValuesOf,
+  initialValuesOf,
   diag,
   documentResolver,
   loadDocument,
@@ -134,6 +134,8 @@ export const insertBlueprintIntoTab = async (p: {
   readonly loadBody: () => Promise<WorkflowDocument | undefined>
   /** Graph the gesture happened in, captured BEFORE the fetch. */
   readonly graphId: string
+  /** Visible graph owning navigation when the destination is an inline body. */
+  readonly navigationGraphId?: string
   /** Insertion position in that graph's world coordinates (pre-rounded). */
   readonly position: { readonly x: number; readonly y: number }
   /** Whether the EXACT invoking Tab object is still open. */
@@ -172,7 +174,7 @@ export const insertBlueprintIntoTab = async (p: {
   const body = await p.loadBody()
   // Ownership BEFORE payload checks (the AP6 discipline).
   if (!p.tabStillOpen()) return 'stale-tab'
-  if (!p.graphStillOwned() || p.currentGraphId() !== p.graphId) return 'stale-graph'
+  if (!p.graphStillOwned() || p.currentGraphId() !== (p.navigationGraphId ?? p.graphId)) return 'stale-graph'
   if (!p.ownerStillCurrent()) return 'stale-owner'
   if (!body) return 'no-body'
   const doc = p.doc()
@@ -184,12 +186,11 @@ export const insertBlueprintIntoTab = async (p: {
   // the fetch); fresh definition ids allocate against this exact revision.
   const m = materializeBlueprint(doc, body)
   if (!m.ok) return 'materialize-failed'
-  // Defaults derive from the blueprint's own namespace: boundary item ids
-  // survive the re-key, so the derived defaults transfer as-is.
+  // Resolve in the blueprint's namespace before importing its fresh definitions.
   const resolveType = p.resolveType()
   const resolve = resolveType ? documentResolver(body, resolveType) : () => undefined
   const schema = resolve(`#${body.root}`)
-  const values = schema ? (defaultValuesOf(schema) as Record<string, Json>) : {}
+  const values = schema ? (initialValuesOf(schema) as Record<string, Json>) : {}
   const connect = p.connect(expectedId, schema)
   if (connect === undefined) return 'rejected'
   const ok = await p.dispatch({

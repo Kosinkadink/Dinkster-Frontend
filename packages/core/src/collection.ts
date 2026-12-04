@@ -18,6 +18,7 @@
  */
 
 import { rankSearch, type SearchField } from './search.js'
+import type { ReadonlySignal } from './reactive/signal.js'
 
 /** One entry in a browsable collection, in the common display vocabulary. */
 export interface CollectionEntry {
@@ -47,6 +48,8 @@ export interface CollectionEntry {
    * entry is replaced or unmounted; already shared renders may finish.
    */
   readonly thumbRender?: (signal?: AbortSignal) => Promise<string>
+  /** Equal keys name the same rendition even when a page recreates its renderer. */
+  readonly thumbKey?: string
   /** Label/text pairs for the details rail; order is display order. */
   readonly details?: readonly { readonly label: string; readonly text: string; readonly title?: string }[]
   /**
@@ -75,7 +78,8 @@ export interface CollectionEntry {
    * receives it as CollectionPageRequest.folder) instead of selecting or
    * picking. Folder rows are never pickable and carry no ref.
    */
-  readonly folder?: { readonly path: string }
+  /** `count` is how many files the folder holds, when its source says. */
+  readonly folder?: { readonly path: string; readonly count?: number }
   /**
    * Adapter-owned value a HOST needs to act on this entry (commit an
    * AssetRef, ...). Opaque to the collection vocabulary: the source that
@@ -140,6 +144,9 @@ export interface CollectionPageRequest {
 export interface CollectionSource {
   /** Stable source id ('packs', 'history', 'kj.templates'). */
   readonly id: string
+  /** Session reads never cross a connection, project or principal boundary. */
+  readonly readIdentity?: () => { readonly owner: object; readonly key: string }
+  readonly readRevision?: ReadonlySignal<number> | undefined
   /** Tab label in collection UIs. */
   readonly label: string
   /**

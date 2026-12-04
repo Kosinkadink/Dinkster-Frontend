@@ -23,7 +23,7 @@ test('schema adjacency keeps separate prefix and mount controls through selectio
       body: [
         { kind: 'row', rows: [
           { kind: 'input', id: 'prefix', type: { kind: 'concrete', types: ['STRING'] }, default: 'frames/session' },
-          { kind: 'input', id: 'destination', label: 'Mount', type: { kind: 'concrete', types: ['STRING'] }, required: false, default: null, widget: { type: 'MOUNT' } },
+          { kind: 'input', id: 'destination', label: 'Mount', type: { kind: 'concrete', types: ['MOUNT'] }, required: false, default: null, widget: { type: 'MOUNT' } },
         ] },
         { kind: 'input', id: 'quality', type: { kind: 'concrete', types: ['INT'] }, default: 73 },
       ],
@@ -100,7 +100,7 @@ test('schema adjacency keeps separate prefix and mount controls through selectio
       graphs: { g0: { ...graph,
         nextOrdinal: 2,
         nodes: { ...graph.nodes, source: { ...graph.nodes.save!, id: 'source' } },
-        links: { l1: { id: 'l1', from: { node: 'source', tap: 'prefix' }, to: { node: 'save', port: 'destination' } } },
+        links: { l1: { id: 'l1', from: { node: 'source', tap: 'destination' }, to: { node: 'save', port: 'destination' } } },
       } },
       view: { graphs: { g0: { nodes: {
         save: { position: { x: 60, y: 60 } }, source: { position: { x: 540, y: 260 } },
@@ -112,7 +112,7 @@ test('schema adjacency keeps separate prefix and mount controls through selectio
     const scene = window.__dinksterTest!.renderer!.getScene()
     const source = scene.nodes.find((node) => node.id === 'source')
     const sink = scene.nodes.find((node) => node.id === 'save')
-    const from = source?.layout.pins.find((pin) => pin.widgetTap && pin.portId === 'prefix')
+    const from = source?.layout.pins.find((pin) => pin.widgetTap && pin.portId === 'destination')
     const to = sink?.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === 'destination')
     const link = scene.links[0]
     return !!source && !!sink && !!from && !!to && !!link &&

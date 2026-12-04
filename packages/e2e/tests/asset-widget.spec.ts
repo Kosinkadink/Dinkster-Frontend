@@ -40,7 +40,7 @@ async function openAsset(page: Page): Promise<void> {
   const point = await widgetRowPoint(page)
   await page.mouse.click(point.x, point.y)
   const editor = page.getByTestId('asset-editor')
-  const browse = page.getByRole('button', { name: 'Browse folders', exact: true })
+  const browse = page.getByRole('button', { name: 'Browse', exact: true })
   await expect(editor.or(browse)).toBeVisible()
   if (await browse.isVisible()) await browse.click()
   await expect(editor).toBeVisible()
@@ -140,14 +140,10 @@ test('asset editing uses the product modal with focus, close, touchscreen, and n
   expect(bounds!.y).toBeGreaterThanOrEqual(0)
   expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(360)
   expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(300)
-  const scroll = editor.locator('.asset-editor-scroll')
+  const scroll = editor.getByTestId('asset-selection-summary')
   await scroll.hover({ position: { x: 5, y: 5 } })
   await page.mouse.wheel(0, 2400)
   await expect.poll(() => scroll.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
-  await editor.getByRole('button', { name: 'Change', exact: true }).click()
-  const subfolder = editor.getByRole('textbox', { name: 'Folder', exact: true })
-  await subfolder.scrollIntoViewIfNeeded()
-  await expect(subfolder).toBeInViewport({ ratio: 1 })
   await editor.getByRole('button', { name: 'Cancel', exact: true }).scrollIntoViewIfNeeded()
   await expect(editor.getByRole('button', { name: 'Cancel', exact: true })).toBeInViewport({ ratio: 1 })
   await expect(editor.getByTestId('asset-apply')).toBeInViewport({ ratio: 1 })
@@ -172,7 +168,7 @@ test('asset editing uses the product modal with focus, close, touchscreen, and n
   await expect(page.getByTestId('graph-canvas')).toBeFocused()
 })
 
-test('choosing the stored row again stages an empty selection and Apply commits null', async ({ page }) => {
+test('choosing the stored row again stages an empty selection and Clear commits null', async ({ page }) => {
   const stored = { ...(await value(page))!, virtualPath: 'mounts/plates/old.png' }
   await page.evaluate(async (ref) => {
     const app = window.__dinksterTest!.app
@@ -188,7 +184,7 @@ test('choosing the stored row again stages an empty selection and Apply commits 
   await page.getByTestId('asset-editor').getByRole('option').filter({ hasText: name }).click()
   // Deselecting only stages: the editor stays open until Apply commits.
   await expect(page.getByTestId('asset-editor')).toBeVisible()
-  await page.getByTestId('asset-apply').click()
+  await page.getByTestId('asset-clear').click()
   await expect(page.getByTestId('asset-editor')).not.toBeVisible()
   expect(await value(page)).toBeNull()
 })
@@ -206,8 +202,6 @@ test.describe('native asset uploads', () => {
   test('upload commits the stored asset and its bytes are retrievable', async ({ page, request }) => {
     await targetNativeBackend(page)
     await openAsset(page)
-    await page.getByTestId('asset-editor').getByRole('button', { name: 'Change', exact: true }).click()
-    await selectProductOption(page, page.getByTestId('upload-destination-mount'), 'output')
     const png = validPng()
     const name = `tiny-${crypto.randomUUID()}.png`
     const choosing = page.waitForEvent('filechooser')
@@ -258,7 +252,7 @@ test.describe('native asset uploads', () => {
     await expect(editor.getByRole('option', { name: /kind-scope\.txt/ })).toHaveCount(0)
     await expect(editor.getByTestId('collection-filter-kind')).toHaveCount(0)
     // Narrowing to a mount must not broaden the declared kind.
-    await selectProductOption(page, editor.getByTestId('asset-source-select'), 'mount:output')
+    await editor.getByTestId('asset-chooser-place').filter({ hasText: /^Outputs$/ }).click()
     await expect(editor.getByRole('option', { name: /kind-scope\.png/ })).toBeVisible()
     await expect(editor.getByRole('option', { name: /kind-scope\.txt/ })).toHaveCount(0)
     await expect(editor.getByTestId('collection-filter-kind')).toHaveCount(0)
@@ -271,13 +265,8 @@ test.describe('native asset uploads', () => {
     await page.setViewportSize({ width: 390, height: 500 })
     const editor = page.getByTestId('asset-editor')
     await expect(editor.locator('[data-search-state="loading"], [data-collection-state="loading"], [aria-busy="true"]')).toHaveCount(0)
-    const scroll = editor.locator('.asset-editor-scroll')
-    expect(await scroll.locator('*').evaluateAll((elements) => elements.filter((element) => {
-      const overflow = getComputedStyle(element).overflowY
-      return /^(auto|scroll)$/.test(overflow) && element.scrollHeight > element.clientHeight
-    }).map((element) => element.className))).toEqual([])
+    const scroll = editor.getByTestId('asset-selection-summary')
     await scroll.evaluate((element) => { element.scrollTop = element.scrollHeight })
-    await expect.poll(() => scroll.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
     await page.route('**/api/assets/media*', async (route) => {
       if (route.request().method() === 'POST') {
         await route.fulfill({ status: 500, body: 'injected asset failure' })
@@ -295,7 +284,7 @@ test.describe('native asset uploads', () => {
     await expect(refusal).toHaveText('The engine reported an error.')
     await expect(refusal).toBeInViewport({ ratio: 1 })
     const refusalBounds = await refusal.boundingBox()
-    const scrollBounds = await scroll.boundingBox()
+    const scrollBounds = await editor.boundingBox()
     expect(refusalBounds!.y).toBeGreaterThanOrEqual(scrollBounds!.y)
     expect(refusalBounds!.y + refusalBounds!.height).toBeLessThanOrEqual(scrollBounds!.y + scrollBounds!.height)
     expect(await value(page)).toEqual(before)
@@ -322,8 +311,7 @@ test.describe('native asset uploads', () => {
     expect(seeded).toBe(true)
     await openAsset(page)
     const editor = page.getByTestId('asset-editor')
-    // The stored list restores as one staged chip.
-    await expect(editor.getByTestId('asset-chip')).toHaveCount(1)
+    await expect(editor.getByTestId('asset-picked-file')).toContainText('old.png')
     let posts = 0
     await page.route('**/api/assets/media*', async (route) => {
       if (route.request().method() === 'POST') {
@@ -346,7 +334,7 @@ test.describe('native asset uploads', () => {
     // The batch stopped at the first failure: the second file was never
     // POSTed and nothing joined the staged selection.
     expect(posts).toBe(1)
-    await expect(editor.getByTestId('asset-chip')).toHaveCount(1)
+    await expect(editor.getByTestId('asset-picked-file')).toContainText('old.png')
     // The batch settled, so Cancel (and Escape) work again.
     await editor.getByRole('button', { name: 'cancel' }).click()
     await expect(editor).not.toBeVisible()
@@ -444,11 +432,14 @@ test.describe('native asset uploads', () => {
       // Never fulfilled: the abort on the page side settles the fetch.
       await new Promise(() => undefined)
     })
+    const started = page.waitForRequest((request) =>
+      new URL(request.url()).pathname === '/api/assets/media' && request.method() === 'POST')
     await editor.locator('input[type=file]').setInputFiles({
       name: 'stalled.png',
       mimeType: 'image/png',
       buffer: validPng(),
     })
+    await started
     await expect(editor).toContainText('Uploading')
     // Cancel is the lock's escape hatch: enabled mid-batch, aborts, closes.
     // Prove the fetch is genuinely ABORTED (not merely ignored): the held
@@ -486,11 +477,13 @@ test.describe('native asset uploads', () => {
       data: validPng(), headers: { 'Content-Type': 'image/png' },
     })
     expect(uploaded.ok(), await uploaded.text()).toBe(true)
+    const { asset } = await uploaded.json() as { asset: AssetValue }
     await targetNativeBackend(page)
     const before = await value(page)
     await openAsset(page)
     const editor = page.getByTestId('asset-editor')
-    await expect(editor.getByRole('option', { name: /sunset\.png/ })).toBeVisible()
+    const row = editor.getByRole('option', { name: asset.name })
+    await expect(row).toBeVisible()
     let releaseHeld: (() => void) | undefined
     const held = new Promise<void>((resolve) => { releaseHeld = resolve })
     await page.route('**/api/assets/media*', async (route) => {
@@ -509,20 +502,20 @@ test.describe('native asset uploads', () => {
     await expect(editor).toContainText('Uploading')
     // Clicking a pickable row mid-batch must NOT stage, and Apply is
     // disabled, so nothing can commit while the POST is held.
-    await editor.getByRole('option', { name: /sunset\.png/ }).click()
+    await row.click()
     await expect(editor).toBeVisible()
     await expect(editor).toContainText('Uploading')
-    await expect(editor.getByTestId('asset-selection-summary')).not.toContainText('sunset.png')
+    await expect(editor.getByTestId('asset-selection-summary')).not.toContainText(asset.name)
     await expect(editor.getByTestId('asset-apply')).toBeDisabled()
     expect(await value(page)).toEqual(before)
     // Settle the batch; picking works again and commits normally.
     releaseHeld!()
     await expect(editor.getByTestId('asset-error')).toHaveText('The engine reported an error.')
     await expect(editor.getByTestId('asset-upload-trigger')).toBeEnabled()
-    await editor.getByRole('option', { name: /sunset\.png/ }).click()
+    await row.click()
     await editor.getByTestId('asset-apply').click()
     await expect(editor).not.toBeVisible()
-    expect((await value(page)) as { name?: string } | null).toMatchObject({ name: 'sunset.png' })
+    expect(await value(page)).toEqual(asset)
   })
 })
 
@@ -532,10 +525,13 @@ test.describe('native asset uploads', () => {
 // scalar-merge arm stays deferred until the wire exposes merge providers).
 test.describe('multi-select on list-of-asset declarations', () => {
   const ref = (n: number) => ({
-    digest: `blake3:${String(n).repeat(64)}`, name: `img${n}.png`, size: 3, mediaType: 'image/png', virtualPath: '',
+    digest: `blake3:${String(n).repeat(64)}`, name: `img${n}.png`, size: 3, mediaType: 'image/png', virtualPath: `mounts/plates/img${n}.png`,
   })
 
   test.beforeEach(async ({ page }) => {
+    const folder = { id: 'plates', path: '/studio/plates', mode: 'readwrite', state: 'ready' }
+    await page.route('**/api/mounts', (route) => route.fulfill({ json: { mounts: [folder] } }))
+    await page.route(/\/api\/mounts(?:\/plates)?\/entries/, (route) => route.fulfill({ json: { entries: [ref(1), ref(2)] } }))
     await page.evaluate(() => {
       window.__dinksterTest!.app.registerSchemas([{
         type: 'AssetWidgetTest', displayName: 'Asset Widget', category: 'test', source: 'v3', isOutputNode: false,
@@ -559,21 +555,14 @@ test.describe('multi-select on list-of-asset declarations', () => {
     await page.route('**/api/mounts/locations', (route) => route.fulfill({ json: { mounts: [folder], activeMounts: [folder], importMount: null } }))
     await openAsset(page)
     const editor = page.getByTestId('asset-editor')
-    await expect(editor.getByTestId('upload-destination-summary')).toContainText('The imports folder cannot be used. Choose another folder.')
-    await expect(editor.getByTestId('asset-upload-trigger')).toHaveCount(0)
-    await expect(editor).not.toContainText('up to 256 MB')
-    await expect(editor.locator('input[type="file"]')).toBeDisabled()
-    await editor.getByRole('button', { name: 'Change', exact: true }).click()
-    await selectProductOption(page, editor.getByTestId('upload-destination-mount'), 'plates')
-    await expect(editor.getByTestId('upload-destination-summary')).toContainText('copied to plates/')
+    await editor.getByTestId('asset-chooser-place').filter({ hasText: /^plates$/ }).click()
     await expect(editor.getByTestId('asset-upload-trigger')).toBeEnabled()
-    await expect(editor).toContainText('up to 256 MB')
     await expect(editor.locator('input[type="file"]')).toBeEnabled()
     await expect(editor.getByTestId('asset-chip')).toHaveCount(2)
     await expect(editor.getByTestId('asset-chip').nth(0)).toContainText('img1.png')
     // Deselect the first via its labeled remove control.
     await editor.getByRole('button', { name: 'Remove img1.png' }).click()
-    await expect(editor.getByTestId('asset-chip')).toHaveCount(1)
+    await expect(editor.getByTestId('asset-picked-file')).toContainText('img2.png')
     // Staging is not a commit: the stored value is untouched until Apply.
     expect(await value(page)).toEqual([ref(1), ref(2)])
     await editor.getByTestId('asset-apply').click()
@@ -581,37 +570,37 @@ test.describe('multi-select on list-of-asset declarations', () => {
     expect(await value(page)).toEqual([ref(2)])
   })
 
-  test('clear stages an empty selection: Cancel restores, Apply commits []', async ({ page }) => {
+  test('empty selection preserves Cancel and Clear commits []', async ({ page }) => {
     await openAsset(page)
     const editor = page.getByTestId('asset-editor')
     await expect(editor.getByTestId('asset-chip')).toHaveCount(2)
     // Removing chips leaves the stored array untouched until Apply.
     await editor.getByRole('button', { name: 'Remove img1.png' }).click()
-    await editor.getByRole('button', { name: 'Remove img2.png' }).click()
+    await editor.getByTestId('collection-entry').filter({ hasText: 'img2.png' }).click()
     await expect(editor.getByTestId('asset-chip')).toHaveCount(0)
     await expect(editor).toBeVisible()
     expect(await value(page)).toEqual([ref(1), ref(2)])
     await editor.getByRole('button', { name: 'cancel' }).click()
     await expect(editor).not.toBeVisible()
     expect(await value(page)).toEqual([ref(1), ref(2)])
-    // Clear then Apply commits the empty array.
+    // Clear commits the empty array after every pick is removed.
     await openAsset(page)
     await editor.getByRole('button', { name: 'Remove img1.png' }).click()
-    await editor.getByRole('button', { name: 'Remove img2.png' }).click()
-    await editor.getByTestId('asset-apply').click()
+    await editor.getByTestId('collection-entry').filter({ hasText: 'img2.png' }).click()
+    await editor.getByTestId('asset-clear').click()
     await expect(editor).not.toBeVisible()
     expect(await value(page)).toEqual([])
   })
 
-  test('reopening restores the committed selection as chips', async ({ page }) => {
+  test('reopening restores the committed file selection', async ({ page }) => {
     await openAsset(page)
     const editor = page.getByTestId('asset-editor')
     await editor.getByRole('button', { name: 'Remove img1.png' }).click()
     await editor.getByTestId('asset-apply').click()
     await expect(editor).not.toBeVisible()
     await openAsset(page)
-    await expect(editor.getByTestId('asset-chip')).toHaveCount(1)
-    await expect(editor.getByTestId('asset-chip')).toContainText('img2.png')
+    await expect(editor.getByTestId('asset-picked-file')).toHaveCount(1)
+    await expect(editor.getByTestId('asset-picked-file')).toContainText('img2.png')
   })
 
   // The SCALAR MERGE arm (typed-assets pin (5) + mergeableTypes adoption): a
@@ -656,14 +645,14 @@ test.describe('multi-select on list-of-asset declarations', () => {
       expect(await value(page)).toEqual([ref(2)])
     })
 
-    test('clear then Apply commits null (unset), not []', async ({ page }) => {
+    test('Clear commits null (unset), not []', async ({ page }) => {
       await openAsset(page)
       const editor = page.getByTestId('asset-editor')
       await expect(editor.getByTestId('asset-chip')).toHaveCount(2)
       await editor.getByRole('button', { name: 'Remove img1.png' }).click()
-      await editor.getByRole('button', { name: 'Remove img2.png' }).click()
+      await editor.getByTestId('collection-entry').filter({ hasText: 'img2.png' }).click()
       await expect(editor.getByTestId('asset-chip')).toHaveCount(0)
-      await editor.getByTestId('asset-apply').click()
+      await editor.getByTestId('asset-clear').click()
       await expect(editor).not.toBeVisible()
       expect(await value(page)).toBeNull()
     })

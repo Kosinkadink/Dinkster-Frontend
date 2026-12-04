@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
 import { render } from 'solid-js/web'
-import { createSignal } from 'solid-js'
+import { createSignal, Show } from 'solid-js'
 import { DinksterConnection, RequestFailure, type LibraryStorage, type ModelSettingsState, type PackSettings } from '@dinkster/client'
 import { asConnectionId, createSignal as coreSignal, registerCatalog, setLocale, t } from '@dinkster/core'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -16,12 +16,13 @@ const isolatedSettings = (): SettingsRegistry => new SettingsRegistry({ getItem:
 
 it.each(['runtime', 'principals'])('waits for %s before publishing either engine settings region', async (late) => {
   let release!: () => void
-  const held = new Promise<void>((resolve) => { release = resolve })
+  let held = new Promise<void>((resolve) => { release = resolve })
+  let maximum = 3
   const fetchFn = vi.fn(async (input: string | URL | Request) => {
     const url = String(input)
     if ((late === 'runtime' && url.endsWith('/api/settings')) || (late === 'principals' && url.endsWith('/api/principals'))) await held
     return new Response(JSON.stringify(url.endsWith('/api/settings')
-      ? { categories: { granted: ['jobs'], available: ['jobs'] }, settings: { jobs: { value: { maxRunningJobs: 3 }, source: 'default', writable: true, mutability: 'live', persistence: { available: true, persisted: true } } } }
+      ? { categories: { granted: ['jobs'], available: ['jobs'] }, settings: { jobs: { value: { maxRunningJobs: maximum }, source: 'default', writable: true, mutability: 'live', persistence: { available: true, persisted: true } } } }
       : [{ principalId: 'self', kind: 'human', self: true, local: true, categories: { edit: true } }]))
   })
   const connection = new DinksterConnection({ id: asConnectionId('local'), baseUrl: '', clientId: 'human', fetchFn })
@@ -40,6 +41,19 @@ it.each(['runtime', 'principals'])('waits for %s before publishing either engine
     expect(root.querySelector('[data-testid="agent-permissions"]')?.textContent).toContain('Agent permissions')
     expect(root.querySelector<HTMLInputElement>('[aria-label="Maximum running jobs"]')?.value).toBe('3')
     expect(fetchFn.mock.calls.map(([url]) => String(url)).sort()).toEqual(['/api/principals', '/api/settings'])
+    root.querySelector<HTMLAnchorElement>('a[href="#general"]')!.click()
+    held = new Promise<void>((resolve) => { release = resolve })
+    maximum = 7
+    root.querySelector<HTMLAnchorElement>('a[href="#engine"]')!.click()
+    const input = root.querySelector<HTMLInputElement>('[aria-label="Maximum running jobs"]')
+    const permissions = root.querySelector('[data-testid="agent-permissions"]')
+    expect(input?.value).toBe('3')
+    expect(permissions?.textContent).toContain('Agent permissions')
+    expect(root.textContent).not.toContain('Loading engine settings')
+    release()
+    await vi.waitFor(() => expect(input?.value).toBe('7'))
+    expect(root.querySelector('[aria-label="Maximum running jobs"]')).toBe(input)
+    expect(root.querySelector('[data-testid="agent-permissions"]')).toBe(permissions)
   } finally { unmount(); connection.disconnect() }
 })
 
@@ -340,7 +354,8 @@ describe('SettingsDialog search', () => {
       fetchLibraryStorage: () => storageRead, updateLibraryStorageLimit: async () => {},
       clearLibraryStorage: async () => { throw new Error('Clear must remain blocked') } }
     const root = document.createElement('div'); document.body.append(root)
-    const unmount = render(() => <LibraryStorageSettings connection={connection} />, root)
+    const [visible, setVisible] = createSignal(true)
+    const unmount = render(() => <Show when={visible()}><LibraryStorageSettings connection={connection} /></Show>, root)
     const button = (name: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === name)!
     const reading = () => root.querySelector<HTMLButtonElement>('#library-storage-reading')
     try {
@@ -350,6 +365,18 @@ describe('SettingsDialog search', () => {
       finishSettings(enabled)
       await vi.waitFor(() => expect(reading()?.getAttribute('aria-checked')).toBe('true'))
       expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('37 bytes')
+      let finishReopen!: (value: LibraryStorage) => void
+      settingsRead = Promise.resolve(enabled)
+      storageRead = new Promise((resolve) => { finishReopen = resolve })
+      setVisible(false)
+      setVisible(true)
+      expect(reading()?.getAttribute('aria-checked')).toBe('true')
+      expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('37 bytes')
+      expect(root.textContent).not.toContain('Loading storage sizes')
+      const restored = reading()
+      finishReopen(status)
+      await vi.waitFor(() => expect(root.querySelector('[aria-busy="true"]')).toBeNull())
+      expect(reading()).toBe(restored)
       const mounted = reading()
       storageRead = Promise.reject(new RequestFailure('GET', '/api/library/storage', 503, 'Accounting unavailable'))
       button('Refresh').click()
@@ -830,18 +857,18 @@ describe('SettingsDialog search', () => {
   it('shows reset only for an override and commits the default through the settings registry', () => {
     const { root, settings, unmount } = mountDialog()
     const row = root.querySelector<HTMLElement>('[data-setting-id="canvas.grid.visible"]')!
-    expect(row.querySelector('.dinkster-text-button')).toBeNull()
+    expect(row.querySelector('[data-setting-reset] .dinkster-button')).toBeNull()
 
     const checkbox = row.querySelector<HTMLButtonElement>('[role="switch"]')!
     expect(checkbox.getAttribute('aria-label')).toBe('Show grid')
     checkbox.click()
-    const reset = row.querySelector<HTMLButtonElement>('.dinkster-text-button')!
+    const reset = row.querySelector<HTMLButtonElement>('[data-setting-reset] .dinkster-button')!
     expect(reset.textContent).toBe('Reset')
     reset.click()
 
     expect(settings.get('canvas.grid.visible')).toBe(true)
     expect(row.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true')
-    expect(row.querySelector('.dinkster-text-button')).toBeNull()
+    expect(row.querySelector('[data-setting-reset] .dinkster-button')).toBeNull()
     unmount()
   })
 
@@ -939,10 +966,20 @@ describe('SettingsDialog search', () => {
     const settings = isolatedSettings()
     const root = document.createElement('div')
     document.body.append(root)
-    const unmount = render(() => <SettingsDialog settings={settings} commands={new CommandRegistry()} keybindings={new KeybindingRegistry(settings)} packSettings={{ client: { principalGeneration: coreSignal(0), fetchPackSettings, updatePackSettings }, packs: () => [{ id: 'render.pack', displayName: 'Render Pack' }] }} />, root)
+    const client = { principalGeneration: coreSignal(0), fetchPackSettings, updatePackSettings }
+    const unmount = render(() => <SettingsDialog settings={settings} commands={new CommandRegistry()} keybindings={new KeybindingRegistry(settings)} packSettings={{ client, packs: () => [{ id: 'render.pack', displayName: 'Render Pack' }] }} />, root)
 
     root.querySelector<HTMLAnchorElement>('a[href="#packs"]')!.click()
     await vi.waitFor(() => expect(root.querySelector('[data-pack-id="render.pack"]')).not.toBeNull())
+    let finishReread!: (answer: PackSettings) => void
+    fetchPackSettings.mockImplementationOnce(() => new Promise((resolve) => { finishReread = resolve }))
+    root.querySelector<HTMLAnchorElement>('a[href="#general"]')!.click()
+    root.querySelector<HTMLAnchorElement>('a[href="#packs"]')!.click()
+    expect(root.querySelector('[data-pack-setting-id="quality"]')).not.toBeNull()
+    expect(root.textContent).not.toContain('Loading pack settings')
+    const keptInput = root.querySelector('[data-pack-setting-id="quality"] input')
+    finishReread(packSettings)
+    await vi.waitFor(() => expect(root.querySelector('[data-pack-setting-id="quality"] input')).toBe(keptInput))
     const enabled = root.querySelector<HTMLButtonElement>('[data-pack-setting-id="enabled"] [role="switch"]')!
     expect(enabled.getAttribute('aria-describedby')).toBe('pack-setting-render.pack-enabled-description')
     enabled.click()
@@ -1048,6 +1085,19 @@ describe('SettingsDialog search', () => {
       await vi.waitFor(() => expect(root.querySelectorAll('[data-pack-id]')).toHaveLength(3))
       expect(root.querySelector('[data-pack-id="middle"]')?.textContent).toContain('No settings')
       expect(root.querySelectorAll('[role="switch"]')).toHaveLength(2)
+      let finishLast!: (value: PackSettings) => void
+      together.fetchPackSettings.mockImplementation((id: string) => id === 'last'
+        ? new Promise<PackSettings>((resolve) => { finishLast = resolve })
+        : Promise.resolve(id === 'middle'
+          ? { ...answer, packId: id, schema: { ...answer.schema, properties: {}, required: [] }, values: {} }
+          : { ...answer, packId: id }))
+      root.querySelector<HTMLAnchorElement>('a[href="#general"]')!.click()
+      root.querySelector<HTMLAnchorElement>('a[href="#packs"]')!.click()
+      const firstControl = root.querySelector('[data-pack-id="first"] [role="switch"]')
+      expect(firstControl).not.toBeNull()
+      finishLast({ ...answer, packId: 'last', values: { enabled: false } })
+      await vi.waitFor(() => expect(root.querySelector('[data-pack-id="last"] [role="switch"]')?.getAttribute('aria-checked')).toBe('false'))
+      expect(root.querySelector('[data-pack-id="first"] [role="switch"]')).toBe(firstControl)
       together.fetchPackSettings.mockImplementation(async () => { throw new RequestFailure('GET', '/api/packs/test/settings', 403) })
       together.principalGeneration.set(1)
       await vi.waitFor(() => expect(root.textContent).toContain('You do not have access to pack settings'))

@@ -110,6 +110,89 @@ describe('boundary commands in a batch', () => {
 // ---------------------------------------------------------------------------
 
 describe('boundary item lifecycle commands', () => {
+  it('gives repeated output exposures distinct labels without changing an explicit name', () => {
+    const schema: NodeSchema = { type: 'Batch', displayName: 'Batch', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'output', id: 'result', displayName: 'int', type: { kind: 'concrete', name: 'INT' } }] }
+    const store = new DocumentStore(subDoc([]), coreCommandRegistry(), 200, undefined,
+      () => ({ kind: 'initial', schemaResolverFor: () => () => schema }))
+    const expose = (displayName?: string) => store.dispatch({ command: 'boundary.addItem', params: {
+      graphId: 'sub', side: 'outputs', node: 'n1', port: 'result', ...(displayName === undefined ? {} : { displayName }),
+    } })
+    const names = () => deriveBoundarySchema(store.doc.graphs.sub!, () => schema).schema!.body
+      .filter((row) => row.kind === 'output').map((row) => row.displayName)
+    expect(expose().ok).toBe(true)
+    expect(expose('int 2').ok).toBe(true)
+    expect(expose().ok).toBe(true)
+    expect(names()).toEqual(['int', 'int 2', 'int 3'])
+    expect(store.undo()).toBe(true)
+    expect(names()).toEqual(['int', 'int 2'])
+    expect(expose('int').ok).toBe(true)
+    expect(names().at(-1)).toBe('int')
+  })
+
+  it('retargets a whole construct without changing its exposed identity, deterministically and undoably', () => {
+    const exposure: BoundaryItem = {
+      id: 'publicImages',
+      displayName: 'Images',
+      binds: { kind: 'construct', node: asNodeId('n1'), port: asPortId('items') },
+    }
+    const initial = subDoc([exposure, {
+      id: 'other',
+      binds: { kind: 'port', node: asNodeId('n1'), port: asPortId('other.image') },
+    }])
+    const original = {
+      ...initial,
+      graphs: { ...initial.graphs, sub: { ...initial.graphs.sub!, nodes: {
+        ...initial.graphs.sub!.nodes, replacement: node('replacement'),
+      } } },
+    }
+    const invocation = { command: 'boundary.setBinding', params: {
+      graphId: 'sub', side: 'inputs', itemId: 'publicImages', node: 'replacement', port: 'pictures', construct: true,
+    } }
+    const store = makeStore(original)
+    const beforeReplacement = store.doc
+    expect(store.dispatch(invocation).ok).toBe(true)
+    const expected = { ...exposure, kind: 'input', binds: { kind: 'construct', node: 'replacement', port: 'pictures' } }
+    expect(boundaryItems(store.doc.graphs.sub!.boundary, 'inputs')[0]).toEqual(expected)
+    const replay = new DocumentStore(original, coreCommandRegistry(), 200, undefined, () => ({ kind: 'shared-replay' }))
+    expect(replay.dispatch(invocation).ok).toBe(true)
+    expect(replay.doc).toEqual(store.doc)
+    const revision = store.revision
+    expect(store.dispatch(invocation).ok).toBe(true)
+    expect(store.revision).toBe(revision)
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(beforeReplacement)
+    expect(store.redo()).toBe(true)
+    expect(boundaryItems(store.doc.graphs.sub!.boundary, 'inputs')[0]).toEqual(expected)
+    const before = store.doc
+    const conflict = store.dispatch({ ...invocation, params: { ...invocation.params, node: 'n1', port: 'other' } })
+    expect(conflict.ok).toBe(false)
+    if (!conflict.ok) expect(conflict.diagnostics[0]!.code).toBe('boundary.constructOwned')
+    expect(store.doc).toBe(before)
+    for (const invalid of [{ tap: 'value' }, { viaReroute: 'junction' }, { construct: 'construct' }]) {
+      expect(store.dispatch({ ...invocation, params: { ...invocation.params, ...invalid } }).ok).toBe(false)
+      expect(store.doc).toBe(before)
+    }
+    const fanout = { command: 'boundary.addBinding', params: {
+      graphId: 'sub', itemId: 'publicImages', node: 'n1', port: 'items', construct: true,
+    } }
+    expect(store.dispatch(fanout).ok).toBe(true)
+    expect(boundaryItems(store.doc.graphs.sub!.boundary, 'inputs')[0]).toEqual({
+      ...expected, alsoBinds: [{ kind: 'construct', node: 'n1', port: 'items' }],
+    })
+    expect(replay.dispatch(fanout).ok).toBe(true)
+    expect(replay.doc).toEqual(store.doc)
+    const withFanout = store.doc
+    for (const invalid of [{ port: 'other' }, { viaReroute: 'junction' }]) {
+      expect(store.dispatch({ ...fanout, params: { ...fanout.params, ...invalid } }).ok).toBe(false)
+      expect(store.doc).toBe(withFanout)
+    }
+    expect(store.dispatch(fanout).ok).toBe(false)
+    expect(store.doc).toBe(withFanout)
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(before)
+  })
+
   it('preserves explicit junction attachments through add, rebind, undo, and redo', () => {
     const initial = subDoc([])
     const sub = initial.graphs.sub!
@@ -283,7 +366,7 @@ describe('boundary item lifecycle commands', () => {
     // The choice is shown whole: it owns every row inside it.
     const store = makeStore(subDoc([]))
     expect(store.dispatch({ command: 'boundary.showOnSubgraphNode', params: { graphId: 'sub', node: 'n1', port: 'mode' } }).ok).toBe(true)
-    expect(boundaryItems(store.doc.graphs.sub!.boundary, 'inputs')).toEqual([{ kind: 'input', id: 'mode', binds: { kind: 'construct', node: 'n1', port: 'mode' } }])
+    expect(boundaryItems(store.doc.graphs.sub!.boundary, 'inputs')).toEqual([{ kind: 'input', id: 'mode', displayName: 'Soft', binds: { kind: 'construct', node: 'n1', port: 'mode' } }])
     const shown = structuredClone(store.doc)
     const child = store.dispatch({ command: 'boundary.addItem', params: { graphId: 'sub', side: 'inputs', node: 'n1', port: 'mode.strength' } })
     expect(!child.ok && child.diagnostics[0]!.code).toBe('boundary.constructOwned')
@@ -366,6 +449,55 @@ describe('boundary item lifecycle commands', () => {
     const missing = unbind('inputs', 'fan', 'missing')
     expect(missing.ok).toBe(false)
     expect(!missing.ok && missing.diagnostics[0]!.code).toBe('boundary.bindMissing')
+
+    const items: BoundaryItem[] = [
+      { id: 'text', binds: { kind: 'unbound', type: { kind: 'concrete', name: 'STRING' } } },
+      { id: 'fan', binds: binding('a'), alsoBinds: [binding('b')] },
+      { id: 'group', binds: { ...binding('items'), kind: 'construct' } },
+    ]
+    const whole = makeStore(subDoc(items, [{ id: 'tap', binds: { kind: 'widgetTap', node: asNodeId('n1'), tap: asPortId('value') } }]))
+    for (const [side, id] of [['inputs', 'text'], ['inputs', 'fan'], ['inputs', 'group'], ['outputs', 'tap']] as const) {
+      const before = whole.doc
+      expect(whole.dispatch({ command: 'boundary.unbind', params: { graphId: 'sub', side, itemId: id, removeItem: true } }).ok).toBe(true)
+      expect(boundaryItems(whole.doc.graphs.sub!.boundary, side).some((item) => item.id === id)).toBe(false)
+      expect(whole.doc.graphs.sub!.nodes).toEqual(before.graphs.sub!.nodes)
+      expect(whole.undo()).toBe(true)
+      expect(whole.doc).toEqual(before)
+    }
+
+    const scalar = { kind: 'concrete', name: 'FLOAT' } as const
+    const list = { kind: 'list', element: scalar } as const
+    const schema: NodeSchema = { type: 'PassList', displayName: 'Pass list', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'input', id: 'value', type: list, optional: false },
+        { kind: 'output', id: 'result', displayName: 'Updated values', type: scalar, isList: true }] }
+    const resolve = (type: string) => type === schema.type ? schema : undefined
+    const carried = doc({
+      g0: graph({ id: 'g0', nodes: {
+        repeat: node('repeat', { type: '#body', values: { start: [2, 3] }, region: { kind: 'repeat', countPort: '$times',
+          statePorts: ['start'], outputRoles: { next: { kind: 'state', statePort: 'start' } } } }),
+        plain: node('plain', { type: '#body', values: { start: [7, 9] } }),
+      } }),
+      body: graph({ id: 'body', nodes: { work: node('work', { type: schema.type }) }, boundary: boundaryOf([
+        { id: 'start', binds: { kind: 'port', node: asNodeId('work'), port: asPortId('value') } },
+      ], [{ id: 'next', binds: { kind: 'port', node: asNodeId('work'), port: asPortId('result') } }]) }),
+    })
+    const params = { graphId: 'body', side: 'outputs', itemId: 'next', node: 'work', port: 'result' }
+    const context = { kind: 'initial' as const, schemaResolverFor: () => resolve }
+    const prepared = coreCommandRegistry().get('boundary.unbind')!.prepareForSharedReplay!(carried, params, context, undefined)!
+    expect(prepared.ok).toBe(true)
+    const initial = new DocumentStore(carried, coreCommandRegistry(), 200, undefined, () => context)
+    const replay = new DocumentStore(carried, coreCommandRegistry(), 200, undefined, () => ({ kind: 'shared-replay' }))
+    expect(initial.dispatch({ command: 'boundary.unbind', params }).ok).toBe(true)
+    expect(replay.dispatch({ command: 'boundary.unbind', params: prepared.ok ? prepared.params : null }).ok).toBe(true)
+    expect(replay.doc.graphs).toEqual(initial.doc.graphs)
+    expect(boundaryItems(initial.doc.graphs.body!.boundary, 'outputs')).toEqual([
+      { kind: 'output', id: 'next', displayName: 'Updated values', binds: { kind: 'unbound', type: list } },
+    ])
+    expect(initial.doc.graphs.g0).toEqual(carried.graphs.g0)
+    const output = deriveBoundarySchema(initial.doc.graphs.body!, resolve).schema!.body.find((item) => item.kind === 'output')!
+    expect(output.kind === 'output' && (output.isList === true ? { kind: 'list', element: output.type } : output.type)).toEqual(list)
+    expect(initial.undo()).toBe(true)
+    expect(initial.doc).toEqual(carried)
   })
 })
 
@@ -519,7 +651,7 @@ describe('showing a field on the subgraph node', () => {
     expect(show(store, { node: 'weigh', port: 'weights' }).ok).toBe(true)
     expect(show(store, { node: 'modal', port: 'mode' }).ok).toBe(true)
     expect(boundaryItems(store.doc.graphs.sub!.boundary, 'inputs')).toEqual([
-      { kind: 'input', id: 'weights', binds: { kind: 'construct', node: 'weigh', port: 'weights' } },
+      { kind: 'input', id: 'weights', displayName: 'Weights', binds: { kind: 'construct', node: 'weigh', port: 'weights' } },
       { kind: 'input', id: 'mode', binds: { kind: 'construct', node: 'modal', port: 'mode' } },
     ])
     const hide = store.dispatch({ command: 'boundary.setWireHidden', params: { graphId: 'sub', itemId: 'mode', hidden: true } })

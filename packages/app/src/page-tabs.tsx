@@ -84,14 +84,19 @@ export function createPageTabHost<T extends WorkflowTabItem>(state: {
     })
     return true
   }
-  const open = (pageId: string, parameters?: unknown): PageTab | undefined => {
+  /** A page opened without `activate` joins the tab row behind the shown tab. */
+  const open = (
+    pageId: string,
+    parameters?: unknown,
+    activate = true,
+  ): PageTab | undefined => {
     const page = pages.get(pageId)
     if (!page || page.enabled?.() === false) return undefined
     const existing = state
       .tabs()
       .find((tab): tab is PageTab => isPageTab(tab) && tab.pageId === pageId)
     if (existing) {
-      state.setActiveId(existing.id)
+      if (activate) state.setActiveId(existing.id)
       return existing
     }
     const id = `page:${pageId}`
@@ -107,7 +112,7 @@ export function createPageTabHost<T extends WorkflowTabItem>(state: {
     }
     batch(() => {
       state.setTabs([...state.tabs(), tab])
-      state.setActiveId(id)
+      if (activate) state.setActiveId(id)
     })
     return tab
   }

@@ -44,6 +44,7 @@ const memberName = (node) =>
       ? node.argumentExpression.text
       : undefined
 const geometry = new Set([
+  'zIndex',
   'left',
   'top',
   'right',
@@ -420,7 +421,16 @@ export async function checkDesignSystem(args = []) {
         memberName(node.expression) === 'style'
       ) {
         const name = memberName(node)
-        if (!geometry.has(name))
+        // Anchor names tie a drawn scrollbar to its element; they are not typed DOM properties.
+        const anchorLink =
+          ['setProperty', 'removeProperty'].includes(name) &&
+          ts.isCallExpression(node.parent) &&
+          node.parent.expression === node &&
+          ts.isStringLiteralLike(node.parent.arguments[0]) &&
+          ['anchor-name', 'position-anchor'].includes(
+            node.parent.arguments[0].text,
+          )
+        if (!geometry.has(name) && !anchorLink)
           report(
             path,
             line(node),

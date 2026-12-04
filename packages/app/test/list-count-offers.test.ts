@@ -12,7 +12,7 @@ import { buildScene, defaultTokens } from '@dinkster/canvas'
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
-it('applies only enrolled known-list endpoint fixes with the initiating edit and one undo', async () => {
+it.each(['dispatchEditTo', 'dispatchEditInBackground'] as const)('applies only enrolled known-list endpoint fixes with the initiating edit and one undo through %s', async (dispatch) => {
   vi.stubGlobal('location', { protocol: 'http:', host: 'test' })
   for (const policy of ['ask', 'apply']) for (const numeric of ['ask', 'apply']) {
     for (const count of [4, 0, undefined]) for (const index of [7, -5, 3, -4, -1]) {
@@ -54,7 +54,7 @@ it('applies only enrolled known-list endpoint fixes with the initiating edit and
         expect(await app.openDocument(loaded.document, 'Item correction policy')).toEqual([])
         const tab = app.activeTab()!
         const before = tab.store.doc
-        const outcome = await app.dispatchEditTo(tab, { command: 'batch', params: { invocations: ['select', 'manual'].map(nodeId => ({
+        const outcome = await app[dispatch](tab, { command: 'batch', params: { invocations: ['select', 'manual'].map(nodeId => ({
           command: 'node.setValue', params: { graphId: 'g', nodeId, inputId: 'index', value: index },
         })) } })
         expect(outcome.ok, JSON.stringify({ policy, numeric, count, index, outcome })).toBe(true)
@@ -73,13 +73,13 @@ it('applies only enrolled known-list endpoint fixes with the initiating edit and
             graphId: 'g', nodeId: 'select', inputId: 'index', value: 7,
           } }).ok).toBe(true)
           const invalid = tab.store.doc
-          expect((await app.dispatchEditTo(tab, { command: 'node.setValue', params: {
+          expect((await app[dispatch](tab, { command: 'node.setValue', params: {
             graphId: 'g', nodeId: 'manual', inputId: 'index', value: 8,
           } })).ok).toBe(true)
           expect(tab.store.doc.graphs.g!.nodes.select!.values.index).toBe(7)
           expect(tab.store.undo()).toBe(true)
           expect(tab.store.doc).toEqual(invalid)
-          expect((await app.dispatchEditTo(tab, { command: 'node.setValue', params: {
+          expect((await app[dispatch](tab, { command: 'node.setValue', params: {
             graphId: 'g', nodeId: 'select', inputId: 'index', value: 8,
           } })).ok).toBe(true)
           expect(tab.store.doc.graphs.g!.nodes.select!.values.index).toBe(3)
@@ -91,7 +91,7 @@ it('applies only enrolled known-list endpoint fixes with the initiating edit and
             graphId: 'g', nodeId: 'select', inputId: 'index', value: index,
           } }).ok).toBe(true)
           const invalid = tab.store.doc
-          expect((await app.dispatchEditTo(tab, { command: 'node.setValue', params: {
+          expect((await app[dispatch](tab, { command: 'node.setValue', params: {
             graphId: 'g', nodeId: 'source', inputId: 'count', value: 3,
           } })).ok).toBe(true)
           const shrunk = tab.store.doc
@@ -171,7 +171,7 @@ it('keeps a pruned last-run count dimmed without reusing it after execution-rele
   } finally { app.dispose() }
 })
 
-it('uses or answers estimates independently per occurrence, survives reload and undoes the whole choice', async () => {
+it.each(['dispatchEditTo', 'dispatchEditInBackground'] as const)('uses or answers estimates independently per occurrence, survives reload and undoes the whole choice through %s', async (dispatch) => {
   vi.stubGlobal('location', { protocol: 'http:', host: 'test' })
   const wire = JSON.parse(readFileSync(new URL('../../core/test/fixtures/flow_schemas.json', import.meta.url), 'utf8'))
   const parsed = parseDinksterSchema('dinkster.utilities.unpack', wire['dinkster.utilities.unpack']).schema!
@@ -319,14 +319,14 @@ it('uses or answers estimates independently per occurrence, survives reload and 
           expect(tab.store.dispatch({ command: 'occurrence.setListCount', params: {
             graphId: 'body', nodeId: 'unpack', instancePath: path, inputId: 'count', value: 0,
           } }).ok).toBe(true)
-          expect((await app.dispatchEditTo(tab, { command: 'node.setValue', params: {
+          expect((await app[dispatch](tab, { command: 'node.setValue', params: {
             graphId: 'root', nodeId: 'left', inputId: 'chosen', value: 7,
           } })).ok).toBe(true)
           expect(read(tab.store.doc)).toHaveLength(1)
           expect(tab.store.undo()).toBe(true)
           expect(tab.store.undo()).toBe(true)
         }
-        expect((await app.dispatchEditTo(tab, { command: nested ? 'occurrence.setListCount' : 'node.setValue', params: {
+        expect((await app[dispatch](tab, { command: nested ? 'occurrence.setListCount' : 'node.setValue', params: {
           graphId: 'body', nodeId: 'unpack', inputId: 'count', value: 2, ...(nested ? { instancePath: path } : {}),
         } })).ok).toBe(true)
         const reloaded = loadDocument(JSON.parse(JSON.stringify(tab.store.doc))).document!
@@ -338,7 +338,7 @@ it('uses or answers estimates independently per occurrence, survives reload and 
         const graphId = nested ? 'root' : 'body'
         const nodeId = nested ? 'left' : 'unpack'
         const inputId = nested ? 'chosen' : 'count'
-        expect((await app.dispatchEditTo(tab, policy === 'ask'
+        expect((await app[dispatch](tab, policy === 'ask'
           ? { command: 'node.setValues', params: { graphId, nodeId, values: { [inputId]: 2 } } }
           : { command: 'batch', params: { invocations: [
             { command: 'node.setValue', params: { graphId, nodeId, inputId, value: 2 } },
@@ -349,7 +349,7 @@ it('uses or answers estimates independently per occurrence, survives reload and 
         if (nested) expect(read(tab.store.doc, ['right'])).toHaveLength(1)
         expect(tab.store.undo()).toBe(true)
         expect(tab.store.doc).toEqual(initial)
-        expect((await app.dispatchEditTo(tab, { command: 'batch', params: { invocations: [
+        expect((await app[dispatch](tab, { command: 'batch', params: { invocations: [
           { command: nested ? 'occurrence.setListCount' : 'node.setValue', params: {
             graphId: 'body', nodeId: 'unpack', inputId: 'count', value: 2, ...(nested ? { instancePath: path } : {}),
           } },

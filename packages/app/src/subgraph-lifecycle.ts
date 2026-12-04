@@ -1,5 +1,7 @@
 import {
   documentResolver,
+  documentNodeResolver,
+  elabOutputsOf,
   expandLifecycleSelectionFromGroups,
   hasSemanticLifecycleSelection,
   lifecycleCanonicalHash,
@@ -21,11 +23,116 @@ import {
   type WorkflowDocument,
   type GroupMembership,
   scopeRowsOf,
+  coreCommandRegistry,
+  createTransactionBuilder,
+  executeCommand,
+  asPortId,
+  type JsonObject,
+  type PortRef,
+  type SchemaResolver,
 } from '@dinkster/core'
+import { defaultTokens, REROUTE_RADIUS, type Scene, type SceneNode } from '@dinkster/canvas'
 
 export interface LifecycleSelectionSnapshot extends LifecycleSelectionInput {
   readonly geometry: readonly ResolvedGeometryItem[]
   readonly groupMembership?: GroupMembership
+}
+
+/** Selection Repeat and diagnostic repairs preserve the same frame origin and room. */
+export function repeatExtractInvocation(document: WorkflowDocument, graphId: string, invocation: CommandInvocation,
+  inputs: readonly PortRef[], resolve: SchemaResolver, sceneOf: (document: WorkflowDocument) => Scene, actor?: string): {
+  readonly invocation?: CommandInvocation
+  readonly diagnostics: readonly import('@dinkster/core').Diagnostic[]
+} {
+  const params = invocation.params as JsonObject
+  const nodeResolver = documentNodeResolver(document, resolve)
+  const selected = (params.selection as JsonObject).nodeIds as string[]
+  const terminalOutputs = (graphId: string, id: string): (PortRef & { readonly innerPath?: readonly string[] })[] => {
+    const graph = document.graphs[graphId]!
+    const node = graph.nodes[id]!
+    if (node.mode === 'muted' || node.mode === 'bypassed') return []
+    const schema = nodeResolver(graphId, node)
+    if (schema === undefined) return []
+    const connectivity = buildGraphConnectivity(graph)
+    const rows = elabOutputsOf(elaborateInterface(schema, node, connectivity(node.id)))
+    const outputs = rows
+      .filter((output) => !connectivity(node.id).isOutputConnected(output.address.port))
+      .map((output) => ({ node: node.id, port: asPortId(output.address.port) }))
+    const childId = subgraphDefIdOf(node.type)
+    if (rows.length > 0 || childId === undefined || schema.isOutputNode) return outputs
+    return Object.keys(document.graphs[childId]!.nodes).flatMap((inner) => terminalOutputs(childId, inner)
+      .map((output) => ({ node: node.id, port: output.port, innerPath: [output.node, ...(output.innerPath ?? [])] })))
+  }
+  const repeatOutputs = selected.flatMap((id) => terminalOutputs(graphId, id))
+  let planned: CommandInvocation = { ...invocation, params: { ...params, repeat: true,
+    repeatListInputs: inputs as unknown as Json, repeatOutputs: repeatOutputs as unknown as Json } }
+  const tx = createTransactionBuilder(document, actor)
+  const diagnostics = executeCommand(coreCommandRegistry().get('subgraph.extract')!, document, planned.params!, tx,
+    { kind: 'initial', schemaResolverFor: () => resolve })
+  if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return { diagnostics }
+  const nodeId = Object.keys(tx.current.graphs[graphId]!.nodes).find((id) => document.graphs[graphId]!.nodes[id] === undefined)!
+  const projected = sceneOf(tx.current)
+  const frame = projected.nodes.find((node) => node.id === nodeId)!
+  const position = tx.current.view.graphs[graphId]!.nodes[nodeId]!.position!
+  const origin = { x: frame.frame!.offsetX - position.x, y: frame.frame!.offsetY - position.y }
+  planned = { ...planned, params: { ...planned.params as JsonObject, repeatFrameOrigin: origin } }
+  const room = repeatRoomInvocation(tx.current, projected, { ...frame, x: frame.x - origin.x, y: frame.y - origin.y },
+    (planned.params as JsonObject).resolvedGeometry as unknown as readonly ResolvedGeometryItem[], defaultTokens.padX * 2)
+  return { diagnostics, invocation: room === undefined ? planned : { command: 'batch', params: { invocations: [planned, room] as unknown as Json[] } } }
+}
+
+/** Clear a newly created Repeat frame without moving its body or breaking a side's arrangement. */
+export function repeatRoomInvocation(
+  document: WorkflowDocument,
+  scene: Scene,
+  frame: SceneNode,
+  selected: readonly ResolvedGeometryItem[],
+  gap: number,
+): CommandInvocation | undefined {
+  const box = { left: Math.min(...selected.map((item) => item.x)), top: Math.min(...selected.map((item) => item.y)),
+    right: Math.max(...selected.map((item) => item.x + item.width)), bottom: Math.max(...selected.map((item) => item.y + item.height)) }
+  const nodes = scene.nodes.filter((node) => node.id !== frame.id && node.source === undefined)
+  const reroutes = scene.reroutes.filter((item) => item.source === undefined)
+  const groups = scene.groups.filter((item) => Object.hasOwn(document.view.graphs[scene.graphId]?.groups ?? {}, item.id))
+  const netViews = scene.netStubs.filter((item) => item.nodeId !== frame.id && Object.hasOwn(document.graphs[scene.graphId]!.nets, item.netId))
+  const items = [
+    ...nodes.map((node) => ({ kind: 'nodes' as const, id: node.id, x: node.x, y: node.y, width: node.layout.width, height: node.layout.height })),
+    ...reroutes.map((item) => ({ ...item, kind: 'reroutes' as const, x: item.x - REROUTE_RADIUS, y: item.y - REROUTE_RADIUS,
+      width: REROUTE_RADIUS * 2, height: REROUTE_RADIUS * 2 })),
+    ...groups.map((item) => ({ ...item, kind: 'groups' as const })),
+    ...scene.boundaryNodes.map((item) => ({ kind: 'boundary' as const, id: item.side, x: item.x, y: item.y,
+      width: item.layout.width, height: item.layout.height })),
+    ...netViews.map((item) => ({ ...item, kind: 'netViews' as const })),
+  ]
+  const distances = { left: 0, right: 0, top: 0, bottom: 0 }
+  const sides = items.map((item) => {
+    const choices: { side: keyof typeof distances; distance: number }[] = []
+    if (item.x + item.width <= box.left) choices.push({ side: 'left', distance: Math.max(0, item.x + item.width - frame.x + gap) })
+    if (item.x >= box.right) choices.push({ side: 'right', distance: Math.max(0, frame.x + frame.layout.width + gap - item.x) })
+    if (item.y + item.height <= box.top) choices.push({ side: 'top', distance: Math.max(0, item.y + item.height - frame.y + gap) })
+    if (item.y >= box.bottom) choices.push({ side: 'bottom', distance: Math.max(0, frame.y + frame.layout.height + gap - item.y) })
+    for (const choice of choices) distances[choice.side] = Math.max(distances[choice.side], choice.distance)
+    return choices.map((choice) => choice.side)
+  })
+  const params: Record<string, Json> = { graphId: scene.graphId }
+  items.forEach((item, index) => {
+    const side = sides[index]!
+    const dx = side.includes('left') ? -distances.left : side.includes('right') ? distances.right : 0
+    const dy = side.includes('top') ? -distances.top : side.includes('bottom') ? distances.bottom : 0
+    if (dx === 0 && dy === 0) return
+    if (item.kind === 'netViews') {
+      const stub = netViews.find((stub) => stub.id === item.id)!
+      const entries = (params.netViews ??= []) as Json[]
+      entries.push({ netId: stub.netId, role: stub.role, ...(stub.role === 'sink' ? { to: { node: stub.nodeId, port: stub.portId } } : {}),
+        position: { x: stub.x + dx, y: stub.y + dy } })
+    } else {
+      const source = item.kind === 'nodes' ? nodes.find((node) => node.id === item.id) : undefined
+      const positions = (params[item.kind] ??= {}) as Record<string, Json>
+      positions[item.id] = { x: item.x + dx + (item.kind === 'reroutes' ? REROUTE_RADIUS : 0),
+        y: item.y + dy + (item.kind === 'reroutes' ? REROUTE_RADIUS : (source?.frame?.stripHeight ?? 0) + (source?.frame?.headerExtra ?? 0)) }
+    }
+  })
+  return Object.keys(params).length === 1 ? undefined : { command: 'selection.move', params }
 }
 
 export type ExtractCommit =
@@ -56,7 +163,8 @@ export function extractInvocation(
   name: string | undefined,
   resolveSchema: (type: string) => NodeSchema | undefined,
 ): CommandInvocation | undefined {
-  const expanded = expandLifecycleSelectionFromGroups(snapshot, snapshot.geometry, doc.view.graphs[graphId]?.groupMembership)
+  const groupMembership = doc.view.graphs[graphId]?.groupMembership ?? snapshot.groupMembership
+  const expanded = expandLifecycleSelectionFromGroups(snapshot, snapshot.geometry, groupMembership)
   if (expanded === undefined) return undefined
   const selected = new Set([
     ...expanded.selection.nodeIds.map((id) => `node:${id}`),
@@ -104,6 +212,7 @@ export function extractInvocation(
       specializedSlotRoots,
       widgetTapSources,
       groupMemberships: expanded.groups,
+      ...(groupMembership !== undefined ? { groupMembership } : {}),
       placementCenter,
       resolvedGeometry,
       ...(name !== undefined && name.trim() !== '' ? { name: name.trim() } : {}),
@@ -119,6 +228,7 @@ export function flattenInvocation(
   occurrence: ResolvedGeometryItem,
   bodyGeometry: readonly ResolvedGeometryItem[],
   resolveSchema: (type: string) => NodeSchema | undefined,
+  bodyOrigin?: { readonly x: number; readonly y: number },
 ): CommandInvocation | undefined {
   const parent = doc.graphs[graphId]
   const node = parent?.nodes[nodeId]
@@ -149,7 +259,7 @@ export function flattenInvocation(
       instancePath: [...instancePath],
       nodeId,
       placementCenter: { x: occurrence.x + occurrence.width / 2, y: occurrence.y + occurrence.height / 2 },
-      resolvedGeometry: { occurrence, body: bodyGeometry },
+      resolvedGeometry: { occurrence, body: bodyGeometry, ...(bodyOrigin === undefined ? {} : { bodyOrigin }) },
       boundaryPlan: plan.boundaryPlan,
       statePlan: plan.statePlan,
       schemaSnapshot: plan.schemaSnapshot,

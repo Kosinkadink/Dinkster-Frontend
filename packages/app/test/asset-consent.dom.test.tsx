@@ -1,7 +1,7 @@
 import { render } from 'solid-js/web'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { asConnectionId, createSignal } from '@dinkster/core'
-import { DinksterConnection, RequestFailure, parseAssetsMissingRejection, type ModelDownloadJob, type ModelDownloadSpace, type WebSocketLike } from '@dinkster/client'
+import { DinksterConnection, RequestFailure, parseAssetsMissingRejection, type ModelDownloadJob, type ModelDownloadSpace, type ModelSettingsState, type WebSocketLike } from '@dinkster/client'
 import type { AppState } from '../src/app-state.js'
 import { AssetConsentDialog } from '../src/AssetConsentDialog.js'
 import { installAssetConsent, type AssetConsentRequest } from '../src/dialog-requests.js'
@@ -40,17 +40,26 @@ it('renders plan answers, selected filesystem capacity, and independent download
   const location = { id: 'opaque-folder', path: '/models/disabled', mode: 'read', visibility: 'opt-in' }
   const shared = { id: 'shared', path: '/models', mode: 'readwrite', visibility: 'opt-in' }
   const portable = { id: 'portable', path: '/portable', mode: 'readwrite', visibility: 'opt-in' }
+  let settingsGate: Promise<void> | undefined
+  let releaseSettings!: () => void
+  let settingsAnswer = new Promise<void>((resolve) => { releaseSettings = resolve })
+  let settingsFailed = true
   const connection = new DinksterConnection({ id: asConnectionId('downloads'), baseUrl: '/engine', clientId: 'test', project: 'studio',
     webSocketFactory: () => ({}) as WebSocketLike,
     fetchFn: async (url, init) => {
       const path = new URL(url, 'http://localhost').pathname
-      if (path.endsWith('/settings')) return Response.json({
-        settings: { version: 1, downloadLocation: 'shared', locations: [location, shared, portable] },
-        locations: [{ ...location, mounts: [], enabled: false, active: false },
-          { ...shared, mounts: ['root-1', 'root-2'], enabled: true, active: true, space: { status: 'available', filesystem: 'shared-volume', freeBytes: 1000 } },
-          { ...portable, mounts: ['portable-vae'], enabled: true, active: true, space: { status: 'available', filesystem: 'portable', freeBytes: 100 } }], revision: 'one', project: 'studio',
-        changesAllowed: true, restartRequired: false, pendingRemovals: [],
-      })
+      if (path.endsWith('/settings')) {
+        await settingsGate
+        await settingsAnswer
+        if (settingsFailed) return Response.json({ detail: 'Settings unavailable' }, { status: 503 })
+        return Response.json({
+          settings: { version: 1, downloadLocation: 'shared', locations: [location, shared, portable] },
+          locations: [{ ...location, mounts: [], enabled: false, active: false },
+            { ...shared, mounts: ['root-1', 'root-2'], enabled: true, active: true, space: { status: 'available', filesystem: 'shared-volume', freeBytes: 1000 } },
+            { ...portable, mounts: ['portable-vae'], enabled: true, active: true, space: { status: 'available', filesystem: 'portable', freeBytes: 100 } }], revision: 'one', project: 'studio',
+          changesAllowed: true, restartRequired: false, pendingRemovals: [],
+        })
+      }
       if (path.endsWith('/plan')) {
         const requirement = JSON.parse(String(init?.body)) as { name: string; kind: string; location?: string }
         const index = requirements.findIndex((row) => row.name === requirement.name)
@@ -90,9 +99,34 @@ it('renders plan answers, selected filesystem capacity, and independent download
   const rows = () => [...root.querySelectorAll<HTMLElement>('.dinkster-model-download-row')]
   try {
     open()
+    await vi.waitFor(() => expect(rows()[1]?.dataset['state']).toBe('available'))
+    const destination = () => root.querySelector('.dinkster-model-download-destination')!
+    expect(destination().textContent).toContain('Reading')
+    expect(destination().textContent).not.toContain('Choose a folder')
+    expect(destination().querySelector('button')).toBeNull()
+    releaseSettings()
+    await vi.waitFor(() => expect(destination().textContent).toContain('Could not read destination'))
+    expect(destination().textContent).not.toContain('Choose a folder')
+    expect(rows()[1]!.dataset['state']).toBe('available')
+    settingsFailed = false
+    settingsAnswer = new Promise<void>((resolve) => { releaseSettings = resolve })
+    button('Try again').click()
+    await vi.waitFor(() => expect(destination().textContent).toContain('Reading'))
+    expect(destination().querySelector('button')).toBeNull()
+    releaseSettings()
     await vi.waitFor(() => expect(root.textContent).toContain('Already in /models/disabled'))
     await vi.waitFor(() => expect(button('Download 2 models')).toBeDefined())
     expect(rows().map((row) => row.dataset['state'])).toEqual(['ready', 'available', 'available', ...Array(9).fill('needs')])
+    let releaseReopen!: () => void
+    settingsGate = new Promise((resolve) => { releaseReopen = resolve })
+    button('Close').click()
+    open()
+    expect(root.querySelector('.dinkster-model-download-destination')?.textContent).toContain('shared')
+    root.querySelector<HTMLButtonElement>('button[aria-label="Save to"]')!.click()
+    expect(root.querySelector('[role="menu"]')?.textContent).toContain('portable100 B free')
+    releaseReopen()
+    settingsGate = undefined
+    root.querySelector<HTMLButtonElement>('button[aria-label="Save to"]')!.click()
     expect(root.textContent).toContain('needs 11 models that are not ready on this computer.')
     expect(rows()[0]!.textContent).toContain('2 KB - Hugging Face')
     expect(rows()[0]!.textContent).toContain('an identical file was already here')
@@ -168,6 +202,16 @@ it('renders plan answers, selected filesystem capacity, and independent download
     controller.invalidate(requirements[0]!)
     await vi.waitFor(() => expect(rows()[0]!.dataset['state']).toBe('available'))
     expect(rows()[0]!.textContent).not.toContain('an identical file was already here')
+    let answerReplacement!: (value: ModelSettingsState) => void
+    const replacement = new Promise<ModelSettingsState>((resolve) => { answerReplacement = resolve })
+    slot.set({ ...slot.get()!, modelSettingsConnection: { fetchModelSettings: () => replacement } })
+    expect(destination().textContent).toContain('Reading')
+    expect(destination().textContent).not.toContain('/models')
+    expect(destination().querySelector('button')).toBeNull()
+    answerReplacement({ settings: { version: 1, downloadLocation: null, locations: [] }, locations: [], revision: 'empty', project: 'another',
+      changesAllowed: true, restartRequired: false, pendingRemovals: [] })
+    await vi.waitFor(() => expect(destination().textContent).toContain('Choose a folder'))
+    expect(destination().textContent).not.toContain('Could not read destination')
   } finally {
     slot.set(undefined)
     controller.dispose()

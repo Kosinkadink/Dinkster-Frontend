@@ -139,7 +139,7 @@ test('saved retries reuse a backend synchronized from another window without cla
   await page.screenshot({ path: evidencePath('issue-1753', 'genuine-add-duplicate-1440.png'), animations: 'disabled' })
 })
 
-test('retry feedback replaces the warning and resolved attempts leave Problems', async ({ page }) => {
+test('retry feedback replaces the warning and failed attempts stay out of Problems', async ({ page }) => {
   await installRoutes(page)
   await mockProjectPacks(page)
   await page.route('**/api/history**', (route) => route.fulfill({ json: { records: [] } }))
@@ -192,15 +192,13 @@ test('retry feedback replaces the warning and resolved attempts leave Problems',
   await expect(studio.getByRole('alert')).toContainText('Nothing answered at Studio.')
   await expect(studio).not.toContainText('Engine not connected')
   await expect(studio.getByRole('button', { name: 'Dismiss error' })).toHaveCount(0)
-  await expect(studio.getByRole('button', { name: 'Show in Problems' })).toHaveCount(0)
   await capture('unanswered')
   answer = 'server'
   await studio.getByTestId('profile-connect').click()
   await expect(studio.getByRole('alert')).toContainText('The server at Studio reported an error.')
   await expect(studio.getByRole('alert').getByTestId('profile-connect')).toBeVisible()
   await capture('server')
-  await studio.getByRole('button', { name: 'Show in Problems' }).click()
-  await expect(page.locator('.problem-box-line:focus')).toContainText('studio.test:9000')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.problems.get().filter((entry) => entry.code.startsWith('backend.')).map((entry) => entry.code))).toEqual([])
   await setShellRegion(page, 'right', false)
   await page.evaluate(() => {
     window.__dinksterTest!.app.addBackend('http://studio.test:9000', 'Studio', false, 'dinkster', false)
@@ -216,7 +214,7 @@ test('retry feedback replaces the warning and resolved attempts leave Problems',
   await expect(panel.locator('#backend-add-error')).toContainText('The server at this address reported an error.')
   await capture('before-cancel')
   await panel.getByRole('button', { name: 'Cancel', exact: true }).click()
-  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.problems.get().filter((entry) => entry.code.startsWith('backend.')).map((entry) => entry.code))).toEqual(['backend.unrecognized'])
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.problems.get().filter((entry) => entry.code.startsWith('backend.')).map((entry) => entry.code))).toEqual([])
   await capture('after-cancel')
   await panel.getByRole('button', { name: 'Add backend', exact: true }).click()
   await panel.getByTestId('backend-url-input').fill('http://added.test:9000')
@@ -226,7 +224,7 @@ test('retry feedback replaces the warning and resolved attempts leave Problems',
   await panel.getByTestId('backend-url-input').fill('http://corrected.test:9000')
   await panel.getByTestId('backend-add').click()
   await expect(panel.getByTestId('backend-url-input')).toHaveCount(0)
-  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.problems.get().filter((entry) => entry.code.startsWith('backend.')).map((entry) => entry.code))).toEqual(['backend.unrecognized'])
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.problems.get().filter((entry) => entry.code.startsWith('backend.')).map((entry) => entry.code))).toEqual([])
   await capture('after-corrected-add')
   await page.route('**/api/history*', (route) => route.fulfill({ json: { records: [] } }))
   await page.route('**/api/sessions*', (route) => route.fulfill({ json: { sessions: [] } }))
@@ -248,7 +246,7 @@ test('retry feedback replaces the warning and resolved attempts leave Problems',
   await garage.locator('button[aria-controls]').click()
   await garage.getByTestId('profile-connect').click()
   await expect(garage.getByRole('alert')).toContainText('Nothing answered at Garage.')
-  await expect(page.getByTestId('status-problems')).toContainText('2')
+  await expect(page.getByTestId('status-problems')).toContainText('1')
   await garage.getByRole('button', { name: 'Actions for Garage' }).click()
   await page.getByRole('menuitem', { name: 'Remove backend', exact: true }).click()
   await garage.getByRole('button', { name: 'Remove backend', exact: true }).click()

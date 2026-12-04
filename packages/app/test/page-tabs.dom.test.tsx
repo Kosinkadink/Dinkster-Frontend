@@ -273,7 +273,7 @@ describe('app page tabs', () => {
       app.settings.set('features.board.enabled', true)
       dispose = render(() => <App app={app} />, root)
       setPanelOpen(app.panels, app.dock, 'library', 'left', true)
-      root.querySelector<HTMLButtonElement>('[data-source="boards"]')!.click()
+      root.querySelector<HTMLInputElement>('[data-testid="library-source-tabs"] input[value="boards"]')!.click()
       await vi.waitFor(() => expect(root.querySelector('[data-entry="a"]')).not.toBeNull())
       root.querySelector<HTMLElement>('[data-entry="a"]')!.click()
       await started
@@ -322,9 +322,9 @@ describe('app page tabs', () => {
       app.settings.set('features.board.enabled', false)
       dispose = render(() => <App app={app} />, root)
       setPanelOpen(app.panels, app.dock, 'library', 'left', true)
-      expect(root.querySelector('[data-source="boards"]')).toBeNull()
+      expect(root.querySelector('[data-testid="library-source-tabs"] input[value="boards"]')).toBeNull()
       app.settings.set('features.board.enabled', true)
-      root.querySelector<HTMLButtonElement>('[data-source="boards"]')!.click()
+      root.querySelector<HTMLInputElement>('[data-testid="library-source-tabs"] input[value="boards"]')!.click()
       await vi.waitFor(() => expect(root.querySelector('[data-entry="reference-board"]'), root.textContent ?? '').not.toBeNull())
       root.querySelector<HTMLElement>('[data-entry="reference-board"]')!.click()
       await vi.waitFor(() => expect(app.pages.activeId()).toBe(`page:board:${board.lineage}`))
@@ -337,7 +337,7 @@ describe('app page tabs', () => {
       app.pages.close(`page:board:${board.lineage}`)
       expect(app.boards.entries.get()).toEqual([])
       setPanelOpen(app.panels, app.dock, 'library', 'left', true)
-      root.querySelector<HTMLButtonElement>('[data-source="boards"]')!.click()
+      root.querySelector<HTMLInputElement>('[data-testid="library-source-tabs"] input[value="boards"]')!.click()
       await vi.waitFor(() => expect(root.querySelector('[data-entry="reference-board"]')).not.toBeNull())
       root.querySelector<HTMLElement>('[data-entry="reference-board"]')!.click()
       await vi.waitFor(() => expect(app.pages.activeId()).toBe(`page:board:${board.lineage}`))
@@ -798,6 +798,7 @@ describe('app page tabs', () => {
     vi.spyOn(HTMLDialogElement.prototype, 'close').mockImplementation(function (this: HTMLDialogElement) { this.removeAttribute('open') })
     vi.spyOn(boardMedia, 'inspectBoardMedia').mockImplementation(async (file) => ({ file, width: 300, height: 600 }))
     vi.spyOn(app.connection, 'fetchMountSettings').mockResolvedValue({ mounts: [], mountChangesAllowed: false })
+    vi.spyOn(app.connection, 'fetchMountLocations').mockResolvedValue({ mounts: [], activeMounts: [] })
     let release!: () => void
     const gate = new Promise<void>((resolve) => { release = resolve })
     let uploadSignal: AbortSignal | undefined
@@ -827,6 +828,7 @@ describe('app page tabs', () => {
       cancel()
       expect(entry.session.doc.order).toEqual([])
       drop()
+      await vi.waitFor(() => expect(root.querySelector('[data-testid="board-import-confirm"]')).not.toBeNull())
       root.querySelector<HTMLButtonElement>('[data-testid="board-import-confirm"]')!.click()
       await vi.waitFor(() => expect(uploadSignal).toBeDefined())
       cancel()
@@ -835,6 +837,7 @@ describe('app page tabs', () => {
       await vi.waitFor(() => expect(root.querySelector('[data-testid="board-import-dialog"]')).toBeNull())
       expect(entry.session.doc.order).toEqual([])
       drop()
+      await vi.waitFor(() => expect(root.querySelector('[data-testid="board-import-confirm"]')).not.toBeNull())
       root.querySelector<HTMLButtonElement>('[data-testid="board-import-confirm"]')!.click()
       await vi.waitFor(() => expect(entry.session.doc.order).toHaveLength(1))
       expect(entry.session.doc.items[entry.session.doc.order[0]!]!).toMatchObject({

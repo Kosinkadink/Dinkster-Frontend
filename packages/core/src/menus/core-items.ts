@@ -203,7 +203,15 @@ const nodeOpenSubgraph: MenuContribution = {
     if (!node) return []
     const defId = subgraphDefIdOf(node.type)
     if (!defId || !ctx.doc.graphs[defId]) return []
+    const open = ctx.doc.view.graphs[ctx.graphId]?.nodes[ctx.target.nodeId]?.frame?.open === true
     return [
+      {
+        id: 'core.node.toggleSubgraphFrame',
+        label: open ? 'Close' : 'Open in place',
+        icon: open ? 'panel-top-close' : 'group',
+        action: { kind: 'command', invocation: { command: 'view.setSubgraphFrame',
+          params: { graphId: ctx.graphId, nodeId: ctx.target.nodeId, open: !open } } },
+      },
       {
         id: 'core.node.openSubgraph',
         label: 'Open subgraph',
@@ -304,7 +312,7 @@ const nodeResetName: MenuContribution = {
   resolve(ctx) {
     if (ctx.target.kind !== 'node') return []
     const node = ctx.doc.graphs[ctx.graphId]?.nodes[ctx.target.nodeId]
-    if (!node || node.title === undefined || node.title === (ctx.nodeDisplayName ?? node.type)) return []
+    if (!node || subgraphDefIdOf(node.type) !== undefined || node.title === undefined || node.title === (ctx.nodeDisplayName ?? node.type)) return []
     return [{
       id: 'core.node.resetName',
       label: 'Reset name',

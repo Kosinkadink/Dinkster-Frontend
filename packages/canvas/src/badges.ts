@@ -7,8 +7,8 @@
  * shows. Badges are pure view state; they never touch the document.
  */
 
-import { t, type NodeProgress, type NodeRunState } from '@dinkster/core'
-import type { Scene, SceneNode } from './scene.js'
+import { subgraphDefIdOf, t, type NodeProgress, type NodeRunState, type WorkflowDocument } from '@dinkster/core'
+import { frameOccludedAt, type Scene, type SceneNode } from './scene.js'
 import { CANVAS_DETAIL_MIN_SCALE, canvasPaintTokens, defaultTokens, type DesignTokens } from './tokens.js'
 import type { CanvasIconName } from './toolbox.js'
 
@@ -25,12 +25,21 @@ export interface NodeBadge {
   readonly placement?: 'above' | 'below' | 'title'
   /** False for presentation-only tabs that must not intercept node gestures. */
   readonly interactive?: false
+  /** A pressed title control marks its icon without changing its chrome. */
+  readonly pressed?: boolean
   /** The tab's color: its line, icon and words, and a tint of it as its fill. */
   readonly color: string
+  /** A filled tab without a line: its fill is the theme's neutral gray, its icon and words keep `color`. */
+  readonly neutralGround?: true
   /** Vector icon before the words. */
   readonly icon?: CanvasIconName
-  /** A number a title mark paints after its icon. */
+  /** A number a title mark paints after its icon; a bare mark paints it before, as "x24". */
   readonly count?: number
+  /**
+   * A title mark drawn as its icon alone in `color`, without a tab. Its
+   * words (`glyph`) follow the title only when they fit after the whole title.
+   */
+  readonly bare?: true
 }
 
 /** node id -> badges; each lane lays out in list order from its start. */
@@ -81,7 +90,36 @@ export const SUBGRAPH_BADGE: NodeBadge = { id: 'core.subgraph', glyph: 'Subgraph
 export const subgraphBadge = (occurrences: number): NodeBadge => occurrences >= 2
   ? { ...SUBGRAPH_BADGE, count: occurrences }
   : SUBGRAPH_BADGE
-export const ERROR_BADGE: NodeBadge = { id: 'core.error', glyph: 'Error', icon: 'circle-x', placement: 'below', color: canvasPaintTokens.badge.colors.executionError }
+
+/** Count definition instances once per reachable graph, as the title mark shows them. */
+export function subgraphOccurrenceCounts(doc: WorkflowDocument): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>()
+  const visited = new Set<string>()
+  const pending: string[] = [doc.root]
+  while (pending.length > 0) {
+    const graphId = pending.pop()!
+    if (visited.has(graphId)) continue
+    visited.add(graphId)
+    const graph = doc.graphs[graphId]
+    if (graph === undefined) continue
+    for (const node of Object.values(graph.nodes)) {
+      const defId = subgraphDefIdOf(node.type)
+      if (defId === undefined) continue
+      counts.set(defId, (counts.get(defId) ?? 0) + 1)
+      pending.push(defId)
+    }
+  }
+  return counts
+}
+
+/** The title mark's full width, shared by automatic sizing and painting. */
+export function titleBadgeWidth(count: number | undefined, measureLabel: (text: string) => number): number {
+  const mark = canvasPaintTokens.badge.mark
+  return count === undefined ? mark.size
+    : mark.padding * 2 + mark.iconSize + mark.gap + Math.ceil(measureLabel(String(count)))
+}
+
+export const ERROR_BADGE: NodeBadge = { id: 'core.error', glyph: 'Error', icon: 'circle-x', placement: 'below', color: canvasPaintTokens.badge.colors.executionError, neutralGround: true }
 /**
  * Runtime error tab on the node's bottom edge - the ONE visual for the job
  * error report (never a log level). Count > 1 surfaces multiple diagnostics
@@ -108,8 +146,8 @@ export const executionBlockedBadge = (message: string): NodeBadge => ({
   glyph: `Blocked: ${message}`,
   icon: 'lock',
   placement: 'below',
-  interactive: false,
   color: canvasPaintTokens.badge.colors.warning,
+  neutralGround: true,
 })
 /** Runtime work created under a parent node during this execution. */
 export const executionExpandedBadge = (childCount: number): NodeBadge => ({
@@ -127,6 +165,7 @@ export const logWarningBadge = (count: number): NodeBadge => ({
   icon: 'triangle-alert',
   placement: 'below',
   color: canvasPaintTokens.badge.colors.warning,
+  neutralGround: true,
 })
 /** Bottom tab marking that the node produced runtime messages this run. */
 export const LOG_INFO_BADGE: NodeBadge = {
@@ -141,7 +180,7 @@ export const MUTED_BADGE: NodeBadge = {
   glyph: 'Muted',
   icon: 'volume-x',
   interactive: false,
-  color: defaultTokens.colors.mutedBadge,
+  color: defaultTokens.colors.label,
 }
 export const BYPASSED_BADGE: NodeBadge = {
   id: 'core.mode.bypassed',
@@ -157,6 +196,7 @@ export const PROBLEM_ERROR_BADGE: NodeBadge = {
   icon: 'circle-x',
   placement: 'below',
   color: canvasPaintTokens.badge.colors.documentError,
+  neutralGround: true,
 }
 /** A document error whose node cannot run here. */
 export const UNAVAILABLE_BADGE: NodeBadge = { ...PROBLEM_ERROR_BADGE, glyph: 'Unavailable', icon: 'unplug' }
@@ -166,6 +206,7 @@ export const PROBLEM_WARNING_BADGE: NodeBadge = {
   icon: 'triangle-alert',
   placement: 'below',
   color: canvasPaintTokens.badge.colors.warning,
+  neutralGround: true,
 }
 /** A problem tab that counts the separate causes behind it. */
 export const problemBadge = (base: NodeBadge, count: number): NodeBadge => ({
@@ -181,6 +222,7 @@ export const mediaDiagnosticBadge = (id: string, glyph: string): NodeBadge => ({
   placement: 'below',
   interactive: false,
   color: canvasPaintTokens.badge.colors.warning,
+  neutralGround: true,
 })
 /** Which pass of a repeating region the node's shown result came from. */
 export const regionIterationBadge = (label: string): NodeBadge => ({
@@ -192,7 +234,7 @@ export const regionIterationBadge = (label: string): NodeBadge => ({
   color: canvasPaintTokens.badge.colors.expanded,
 })
 /** Deprecated node type; popover shows the successor + apply-replacement. */
-export const DEPRECATED_BADGE: NodeBadge = { id: 'core.deprecated', glyph: 'Deprecated', icon: 'archive', color: canvasPaintTokens.badge.colors.warning }
+export const DEPRECATED_BADGE: NodeBadge = { id: 'core.deprecated', glyph: 'Deprecated', icon: 'archive', color: canvasPaintTokens.badge.colors.warning, neutralGround: true }
 
 export interface BadgeRect {
   readonly x: number
@@ -238,9 +280,7 @@ export function layoutNodeBadges(
   let markRight = node.x + node.layout.width - (node.layout.headerHeight - mark.size) / 2
   for (const badge of badges) {
     if (badge.placement !== 'title') continue
-    const width = badge.count === undefined
-      ? mark.size
-      : mark.padding * 2 + mark.iconSize + mark.gap + labelWidth(String(badge.count))
+    const width = titleBadgeWidth(badge.count, (text) => labelWidth(badge.bare === true ? `x${text}` : text))
     markRight -= width
     result.push({
       x: markRight, y: node.y + node.layout.headerHeight / 2 - mark.size / 2,
@@ -346,6 +386,7 @@ export function hitTestBadge(scene: Scene, badges: BadgeMap, wx: number, wy: num
 ): BadgeHit | undefined {
   for (let i = scene.nodes.length - 1; i >= 0; i--) {
     const node = scene.nodes[i]!
+    if (frameOccludedAt(scene, node, wx, wy)) continue
     const list = badges[node.id]
     if (list) {
       const entries = layout(node, list)

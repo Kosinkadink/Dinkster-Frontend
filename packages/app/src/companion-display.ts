@@ -5,7 +5,8 @@
  * BOUND execution's inline output summaries.
  *
  * Provenance rules (architecture: resolved-value display):
- * - literal sources are document-static and ALWAYS exact;
+ * - literal sources from a current evaluation are exact; values retained
+ *   while a newer source evaluation is pending are stale;
  * - producer values on a FROZEN tab are exact - the frozen document IS the
  *   execution's snapshot, so the run's values are the document's values;
  * - producer values on a LIVE tab are exact only when upstream-recipe
@@ -32,6 +33,7 @@
  */
 
 import type { CompanionDisplay, CompanionMap } from '@dinkster/canvas'
+import type { DisplayCompanionSnapshot } from './display-companion-sources.js'
 import {
   companionSourcesOf,
   upstreamRecipesEqual,
@@ -40,6 +42,7 @@ import {
   type CompanionSourceMap,
   type CompileArtifact,
   type GraphDef,
+  type Json,
   type MirrorEstimateMap,
   type NodeSchema,
   type NodeProgress,
@@ -133,17 +136,17 @@ export function recordedProducerDisplay(
 ): CompanionDisplay | undefined {
   if (args.runtimeIdsOf === undefined) return undefined
   const runtimeIds = args.runtimeIdsOf(nodeId, instancePath)
-  const recorded = new Set<string | number | boolean>()
+  const recorded = new Map<string, Json>()
   const contributors: string[] = []
   for (const runtimeId of runtimeIds) {
     const aliasedOutput = args.outputAliases?.[runtimeId]?.[outputId] ?? outputId
     const inline = args.execNodes?.[runtimeId]?.outputs?.[aliasedOutput]?.value
     if (inline === undefined) continue
-    recorded.add(inline)
+    recorded.set(JSON.stringify(inline), inline)
     contributors.push(runtimeId)
   }
   if (recorded.size !== 1 || (requireComplete && contributors.length !== runtimeIds.length)) return undefined
-  const value = [...recorded][0]!
+  const value = [...recorded.values()][0]!
   const retained = contributors.some((runtimeId) => args.retainedRuntimeIds?.has(runtimeId) === true)
   const current = contributors.every((runtimeId) =>
     args.frozen ||
@@ -157,6 +160,7 @@ export function recordedProducerDisplay(
 
 export function deriveCompanions(args: RecordedProducerDisplayArgs & {
   readonly def: GraphDef | undefined
+  readonly sourceSnapshot?: DisplayCompanionSnapshot | undefined
   readonly occurrence?: CompanionOccurrence | undefined
   /** Effective schema default for an unstored widget-tap source. */
   readonly tapValueOf?: CompanionTapValueResolver | undefined
@@ -171,9 +175,9 @@ export function deriveCompanions(args: RecordedProducerDisplayArgs & {
    */
   readonly estimates?: MirrorEstimateMap | undefined
 }): CompanionDerivation {
-  const sources = args.def
+  const sources = args.sourceSnapshot?.sources ?? (args.def
     ? companionSourcesOf(args.def, undefined, args.tapValueOf, args.resolveSchema, args.occurrence)
-    : new Map()
+    : new Map())
   const companions: Record<string, Record<string, CompanionDisplay>> = {}
   for (const [nodeId, ports] of sources) {
     for (const [portId, source] of ports) {
@@ -194,7 +198,9 @@ export function deriveCompanions(args: RecordedProducerDisplayArgs & {
           display = { value: estimate, state: 'estimate' }
         }
       }
-      if (display) (companions[nodeId] ??= {})[portId] = display
+      if (display) (companions[nodeId] ??= {})[portId] = args.sourceSnapshot?.pending
+        ? { value: display.value, stale: true }
+        : display
     }
   }
   return { sources, companions }

@@ -42,11 +42,13 @@ test('runs mounted host surfaces through the complete pseudo catalog', async ({ 
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
   await page.waitForFunction(() => window.__dinksterTest?.app !== undefined)
-  await page.getByRole('button', { name: 'New workflow', exact: true }).click()
+  await page.getByRole('button', { name: 'New tab', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Blank workflow', exact: true }).click()
   await page.getByTestId('views-switcher').click()
   await page.getByRole('menuitemradio', { name: 'App', exact: true }).click()
   await page.getByTestId('rail-toggle').click()
   await page.getByTestId('settings-button').click()
+  await page.getByRole('button', { name: 'Open as tab', exact: true }).click()
 
   const dialog = page.locator('.dinkster-settings')
   const search = dialog.getByRole('combobox', { name: 'Search settings', exact: true })
@@ -63,7 +65,7 @@ test('runs mounted host surfaces through the complete pseudo catalog', async ({ 
       title: tab.title,
     }
   })
-  const backendStatusBeforeLocale = await page.getByTestId('status-connection').getAttribute('aria-label')
+  const backendStatusBeforeLocale = await page.getByTestId('status-connection').getAttribute('data-state')
   expect(backendStatusBeforeLocale).not.toBeNull()
   const requestsBeforeLocale = { schemas: schemaRequests, diagnostics: diagnosticRequests }
 
@@ -97,8 +99,9 @@ test('runs mounted host surfaces through the complete pseudo catalog', async ({ 
   await expect(retainedSearch).toHaveAttribute('placeholder', pseudo['settingsDialog.search.placeholder']!)
   await expect(dialog.getByRole('heading', { level: 1 })).toHaveText(pseudo['settingsDialog.search.regionAria']!)
   await expect(dialog.locator('.dinkster-search-row-title')).toContainText(pseudo['settings.canvas.grid.visible']!)
-  await expect(dialog.locator('.dinkster-search-row-detail')).toContainText('canvas.grid.visible')
-  await expect(page.getByTestId('status-connection')).toHaveAttribute('aria-label', backendStatusBeforeLocale!)
+  await expect(dialog.getByRole('switch', { name: pseudo['settings.canvas.grid.visible']!, exact: true })).toBeVisible()
+  await expect(page.getByTestId('status-connection')).toHaveAttribute('data-state', backendStatusBeforeLocale!)
+  await expect(page.getByTestId('status-connection')).toHaveAccessibleName(`${pseudo['shell.status.local']!}: ${pseudo[`shell.status.connection.${backendStatusBeforeLocale}`]!}`)
   expect({ schemas: schemaRequests, diagnostics: diagnosticRequests }).toEqual(requestsBeforeLocale)
   expect(await page.evaluate(() => {
     const tab = window.__dinksterTest!.app.tabs.get()[0]!
@@ -112,7 +115,7 @@ test('runs mounted host surfaces through the complete pseudo catalog', async ({ 
   expect(await auditLayout(page, '.dinkster-settings-main')).toEqual([])
   await page.screenshot({ path: evidencePath('issue-457', 'full-pseudo-locale-wide.png'), fullPage: true })
 
-  await page.getByRole('button', { name: pseudo['shell.workflowTabs.close']!.replace('{title}', english['shell.panel.settings.title']!), exact: true }).click()
+  await page.getByRole('button', { name: pseudo['shell.workflowTabs.close']!.replace('{title}', pseudo['shell.panel.settings.title']!), exact: true }).click()
   await page.getByRole('tab', { name: /^Untitled/ }).last().click()
   await expect(page.getByTestId('app-view-arrange-toggle')).toContainText(pseudo['appView.arrange']!)
   await expect(page.getByTestId('app-view-empty')).toContainText(pseudo['appView.empty']!)
@@ -121,10 +124,12 @@ test('runs mounted host surfaces through the complete pseudo catalog', async ({ 
   await expect(page.getByTestId('left-panel-toggle')).toHaveAttribute('aria-label', pseudo['shell.toggle.leftPanel']!)
 
   await page.getByTestId('dinkster-menu-button').click()
+  await expect(page.locator('[data-item-id="appMenu.file"]')).toContainText(pseudo['appMenu.file']!)
+  await page.locator('[data-item-id="appMenu.file"]').hover()
   await expect(page.locator('[data-item-id="workflow.open"]')).toContainText(pseudo['command.workflow.open']!)
   await page.getByTestId('dinkster-menu-button').click()
   await page.getByTestId('views-switcher').click()
-  await page.getByRole('menuitemradio', { name: 'Graph' }).click()
+  await page.getByRole('menuitemradio', { name: pseudo['canvas.viewControls.active.graph']!, exact: true }).click()
   const canvas = page.getByTestId('graph-canvas')
   const box = (await canvas.boundingBox())!
   await canvas.dispatchEvent('dblclick', {
@@ -141,7 +146,63 @@ test('runs mounted host surfaces through the complete pseudo catalog', async ({ 
 
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(page.getByTestId('palette-search')).toBeFocused()
-  await expect.poll(() => auditLayout(page, '[data-testid="node-palette"]')).toEqual([])
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  const tabs = palette.getByRole('tablist')
+  await expect(tabs).toHaveCSS('overflow-x', 'auto')
+  expect(await tabs.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true)
+  await expect.poll(() => palette.evaluate((root) => {
+    const elements = [root, ...Array.from(root.querySelectorAll<HTMLElement>('button, input, select, textarea'))]
+    return elements.filter((element) => {
+      if (element.closest('[role="tablist"]') !== null) return false
+      const style = getComputedStyle(element)
+      const box = element.getBoundingClientRect()
+      return style.visibility !== 'hidden' && box.width > 0 && box.height > 0
+        && (box.left < 0 || box.right > window.innerWidth || box.top < 0 || box.bottom > window.innerHeight)
+    }).map((element) => element.outerHTML)
+  })).toEqual([])
+  const preview = page.getByTestId('search-preview')
+  await expect(preview).toBeHidden()
+  expect(await preview.evaluate((element) => {
+    const active = document.activeElement
+    return active !== null && element.contains(active)
+  })).toBe(false)
+  expect(await palette.evaluate((root) => [root, ...Array.from(root.querySelectorAll<HTMLElement>('*'))]
+    .filter((element) => {
+      if (element.matches('[role="tablist"]')) return false
+      const style = getComputedStyle(element)
+      if (style.display === 'none' || style.visibility === 'hidden') return false
+      if (style.clipPath !== 'none' && element.clientWidth <= 1 && element.clientHeight <= 1) return false
+      const before = element.scrollLeft
+      element.scrollLeft = element.scrollWidth
+      const moved = element.scrollLeft !== before
+      element.scrollLeft = before
+      return moved
+    }).map((element) => element.className))).toEqual([])
+  expect(await page.evaluate(() => document.scrollingElement!.scrollWidth <= window.innerWidth)).toBe(true)
+  for (const tab of await tabs.getByRole('tab').all()) {
+    await tab.scrollIntoViewIfNeeded()
+    expect(await tab.evaluate((element) => {
+      const box = element.getBoundingClientRect()
+      const row = element.parentElement!.getBoundingClientRect()
+      return Math.round(box.left) >= Math.round(row.left) && Math.round(box.right) <= Math.round(row.right)
+    })).toBe(true)
+  }
+  await page.getByTestId('palette-search').press('Tab')
+  await expect(tabs.getByRole('tab').first()).toBeFocused()
+  for (let index = 1; index < await tabs.getByRole('tab').count(); index += 1) {
+    await page.keyboard.press('ArrowRight')
+    await expect(tabs.getByRole('tab').nth(index)).toBeFocused()
+    await expect(tabs.getByRole('tab').nth(index)).toBeInViewport()
+  }
+  await page.screenshot({ path: evidencePath('issue-457', 'full-pseudo-locale-keyboard.png'), fullPage: true })
+  await page.keyboard.press('ArrowRight')
+  await expect(tabs.getByRole('tab').first()).toBeFocused()
+  await page.keyboard.press('ArrowLeft')
+  await expect(tabs.getByRole('tab').last()).toBeFocused()
+  await page.keyboard.press('Home')
+  await expect(tabs.getByRole('tab').first()).toBeFocused()
+  await page.keyboard.press('End')
+  await expect(tabs.getByRole('tab').last()).toBeFocused()
+  await page.getByTestId('palette-search').focus()
+  await expect(page.getByTestId('palette-search')).toBeFocused()
   await page.screenshot({ path: evidencePath('issue-457', 'full-pseudo-locale-constrained.png'), fullPage: true })
 })

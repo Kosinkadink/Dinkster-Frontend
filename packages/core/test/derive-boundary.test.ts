@@ -15,6 +15,7 @@ import { coreCommandRegistry } from '../src/commands/core-commands.js'
 import { DocumentStore } from '../src/commands/store.js'
 import { compile, documentResolver } from '../src/compile/compile.js'
 import { deriveBoundarySchema, type SchemaResolver } from '../src/schema/derive-boundary.js'
+import { solveGraphTypes } from '../src/schema/solve.js'
 import { elaborateInterface, elabInputsOf, type LookupAnswerState } from '../src/schema/elaborate.js'
 import { parseDinksterSchema } from '../src/schema/dinkster-wire.js'
 import { inputsOf, outputsOf, type GroupSpec, type NodeSchema } from '../src/schema/model.js'
@@ -583,7 +584,7 @@ describe('boundary structural identity and presentation', () => {
     expect(outputsOf(result.schema!)).toEqual([expect.objectContaining({ id: 'out', kind: 'output' })])
   })
 
-  it('preserves exact binding ids and explicit names on both sides without collision numbering', () => {
+  it('names unlabelled rows on both sides as the inner node draws them and keeps explicit names as written', () => {
     const labels = [
       { id: 'positive_prompt' },
       { id: 'masks_m4' },
@@ -618,7 +619,7 @@ describe('boundary structural identity and presentation', () => {
     expect(result.diagnostics).toEqual([])
     for (const ports of [inputsOf(result.schema!), outputsOf(result.schema!)]) {
       expect(ports.map((port) => port.displayName)).toEqual([
-        'positive_prompt', 'masks_m4', 'nested.cfgScale', 'IMAGE', 'IMAGE', 'named_value_m4', 'Custom_name_m7',
+        'positive prompt', 'masks m4', 'nested.cfgScale', 'IMAGE', 'IMAGE 2', 'named_value_m4', 'Custom_name_m7',
       ])
     }
     expect(inputsOf(result.schema!).map((port) => port.id)).toEqual(labels.map((_, index) => `inputs_${index}`))
@@ -645,7 +646,81 @@ describe('boundary structural identity and presentation', () => {
   })
 })
 
+describe('unlabelled boundary input names', () => {
+  const expression = {
+    ...innerSchemas.KSampler!,
+    type: 'Expression',
+    body: [{
+      kind: 'group', id: 'values', keys: { kind: 'named', names: ['a', 'b'] }, grows: 'hand', minMembers: 0,
+      value: { kind: 'input', id: 'value', type: { kind: 'concrete', name: 'FLOAT' }, optional: false },
+    }],
+  } as unknown as NodeSchema
+  const derive = (labels: readonly (string | undefined)[]) => deriveBoundarySchema(asDef({
+    id: 'gNames', name: 'names', nextOrdinal: 1, links: {}, nets: {},
+    nodes: Object.fromEntries(['m1', 'm2', 'm3'].map((id) => [id, { id, type: 'Expression', values: {}, dynamic: { values: { members: ['a'] } } }])),
+    boundary: { body: labels.map((label, index) => ({
+      kind: 'input', id: `in${index}`, ...(label !== undefined ? { displayName: label } : {}),
+      binds: { kind: 'port', node: `m${index + 1}`, port: 'values.a' },
+    })) },
+  }), (type) => type === 'Expression' ? expression : undefined)
+
+  it('names a group member row after its pin and numbers rows that would read the same', () => {
+    const single = derive([undefined])
+    expect(single.diagnostics).toEqual([])
+    expect(inputsOf(single.schema!).map((port) => port.displayName)).toEqual(['a'])
+    expect(inputsOf(derive([undefined, undefined, 'b']).schema!).map((port) => port.displayName)).toEqual(['a', 'a 2', 'b'])
+    expect(inputsOf(derive(['a', undefined, 'a']).schema!).map((port) => port.displayName)).toEqual(['a', 'a 2', 'a'])
+  })
+})
+
 describe('type choice boundary bindings', () => {
+  it('keeps port-bound matched inputs and results independent for each use', () => {
+    const matched = innerSchemas.MatchedSlotNode!
+    const choice = matched.body[0]!
+    if (choice.kind !== 'typeChoice') throw new Error('Expected a type choice')
+    const pass: NodeSchema = { ...matched, body: [
+      { ...choice, variants: [...choice.variants!, { key: 'video', type: { kind: 'concrete', name: 'VIDEO' }, rows: [] }] },
+      ...matched.body.slice(1),
+    ] }
+    const definition = asDef({
+      id: 'body', name: 'Matched pass', nodes: { pass: { id: 'pass', type: pass.type, values: {} } },
+      links: {}, nets: {}, reroutes: {}, nextOrdinal: 1,
+      boundary: { body: [
+        { kind: 'input', id: 'feed', binds: { kind: 'port', node: 'pass', port: 'source' } },
+        { kind: 'output', id: 'result', binds: { kind: 'port', node: 'pass', port: 'out' } },
+      ] },
+    })
+    const derived = deriveBoundarySchema(definition, () => pass)
+    const source = (type: string): NodeSchema => ({ ...matched, type, body: [
+      { kind: 'output', id: 'out', type: { kind: 'concrete', name: type } },
+    ] })
+    const catalog: SchemaResolver = (type) => type === '#body' ? derived.schema : source(type)
+    const graph = asDef({
+      id: 'parent', name: 'Parent', nodes: {
+        image: { id: 'image', type: 'IMAGE', values: {} }, mask: { id: 'mask', type: 'MASK', values: {} },
+        a: { id: 'a', type: '#body', values: {} }, b: { id: 'b', type: '#body', values: {} },
+      },
+      links: {
+        image: { id: 'image', from: { node: 'image', port: 'out' }, to: { node: 'a', port: 'feed' } },
+        mask: { id: 'mask', from: { node: 'mask', port: 'out' }, to: { node: 'b', port: 'feed' } },
+      }, nets: {}, reroutes: {}, nextOrdinal: 1,
+    })
+    const before = structuredClone(definition)
+    for (const connected of [false, true]) {
+      const solved = solveGraphTypes({ ...graph, links: connected ? graph.links : {} }, catalog)
+      expect(solved.diagnostics).toEqual([])
+      for (const [id, name] of [['a', 'IMAGE'], ['b', 'MASK']] as const) {
+        const expected = connected ? { kind: 'concrete', name } : {
+          kind: 'variable', templateId: 'pass:T',
+          allowedTypes: ['IMAGE', 'MASK', 'VIDEO'].map((name) => ({ kind: 'concrete', name })),
+        }
+        expect(solved.portTypeOf(asNodeId(id), 'input', 'feed')).toEqual(expected)
+        expect(solved.portTypeOf(asNodeId(id), 'output', 'result')).toEqual(expected)
+      }
+    }
+    expect(definition).toEqual(before)
+  })
+
   const specializedDef = (options: { selected?: boolean; connected?: boolean; two?: boolean } = {}): GraphDef => {
     const ids = options.two ? ['a', 'b'] : ['a']
     return asDef({
@@ -706,6 +781,28 @@ describe('whole constructs on the subgraph node', () => {
   const defWith = (nodes: Record<string, unknown>, inputs: readonly unknown[], outputs: readonly unknown[] = []): GraphDef =>
     asDef({ id: 'gW', name: 'whole', nodes, links: {}, nets: {}, boundary: boundaryOf(inputs as BoundaryItem[], outputs as BoundaryItem[]), nextOrdinal: 1 })
   const errors = (def: GraphDef) => deriveBoundarySchema(def, resolve).diagnostics.filter((d) => d.severity === 'error').map((d) => d.code)
+
+  it('keeps the forwarded match output tied to its use and respects a surviving consumer', () => {
+    const def = defWith({ n: { id: 'n', type: 'MatchedSlotNode', values: {}, dynamic: { source: { selected: 'image' } } } },
+      [{ id: 'feed', binds: { kind: 'construct', node: 'n', port: 'source' } }],
+      [{ id: 'result', binds: { kind: 'port', node: 'n', port: 'out' } }])
+    const { schema } = deriveBoundarySchema(def, resolve)
+    const preview: NodeSchema = { ...innerSchemas.VAEDecode!, type: 'Preview', body: [
+      { kind: 'input', id: 'image', type: { kind: 'concrete', name: 'IMAGE' }, optional: false },
+    ] }
+    const catalog = Object.assign((type: string) => type === '#gW' ? schema : type === 'Preview' ? preview : innerSchemas[type], {
+      typeAcceptance: () => ({ atoms: {}, assetDecoders: [], batchMerges: [] }),
+    })
+    const graph = asDef({ id: 'parent', name: 'parent', nets: {}, links: {}, nodes: {
+      use: { id: 'use', type: '#gW', values: {}, dynamic: { feed: { selected: 'mask' } } },
+      sink: { id: 'sink', type: 'Preview', values: {} },
+    } })
+    const use = asNodeId('use')
+    expect(solveGraphTypes(graph, catalog).portTypeOf(use, 'output', 'result')).toEqual({ kind: 'concrete', name: 'MASK' })
+    const linked = asDef({ ...graph, links: { consumer: { id: 'consumer', from: { node: use, port: 'result' }, to: { node: 'sink', port: 'image' } } } })
+    const replacement = solveGraphTypes(linked, catalog, { unboundSlot: (node, port) => node === use && port === 'feed' })
+    expect(replacement.portTypeOf(use, 'input', 'feed')).toEqual({ kind: 'concrete', name: 'IMAGE' })
+  })
 
   it('a whole group keeps its template, growth and the definition members inside, and nested members stay per member', () => {
     const def = defWith(
@@ -2421,7 +2518,7 @@ describe('Boundary sample acceptance compilation', () => {
       const nativeField = nativeText.options.find((option) => option.key === 'text')!.rows[0]!
       const { outer: _scope, ...field } = fields.find((row) => row.spec.id === caption)!.spec
       expect(field).toEqual({
-        ...nativeField, id: caption, displayName: 'mode.text', optional: true,
+        ...nativeField, id: caption, displayName: 'text', optional: true,
         widget: { widgetType: 'STRING', options: {}, default: fallback },
       })
       expect(fields.some((row) => row.spec.id === picture)).toBe(false)

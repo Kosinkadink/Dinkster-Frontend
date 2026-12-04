@@ -229,6 +229,8 @@ export function routeMatchesOwnerChain(
     if (bindingMatches.length !== 1)
       return false
     const binding = bindingMatches[0]!
+    if (binding.kind === 'unbound') return side === 'from' && offset + 1 === route.length &&
+      binding.viaReroute !== undefined && graph.reroutes[binding.viaReroute] !== undefined
     if (!isNodeBoundaryBinding(binding)) return false
     if (binding.viaReroute !== undefined &&
         (offset + 1 !== route.length || graph.reroutes[binding.viaReroute] === undefined))
@@ -387,6 +389,9 @@ function checkOccurrenceTopologies(doc: WorkflowDocument, diags: Diagnostic[]): 
           if (side === 'from' && isPortEndpoint(endpoint.endpoint) &&
               endpoint.endpoint.node === '$region' && endpoint.endpoint.port === 'index' &&
               chain[chain.length - 1]!.node.region !== undefined) continue
+          if (side === 'to' && isPortEndpoint(endpoint.endpoint) &&
+              endpoint.endpoint.node === '$region' && endpoint.endpoint.port === 'until' &&
+              chain[chain.length - 1]!.node.region?.kind === 'repeat') continue
           checkOccurrenceBodyEndpoint(body, endpoint.endpoint, side, `${where} link '${link.id}' ${side}`, diags)
           continue
         }
@@ -669,6 +674,10 @@ function checkGraphDef(doc: WorkflowDocument, defId: string, def: GraphDef, diag
         for (const b of [item.binds, ...(item.alsoBinds ?? [])]) {
           if (b.kind === 'unbound') {
             if (item.alsoBinds !== undefined || item.promoted !== undefined) diags.push(diag('error', 'invariant', 'doc.boundary.unbound', where(`unattached boundary '${item.id}' cannot fan out or promote a widget`)))
+            if (b.viaReroute !== undefined && (def.reroutes[b.viaReroute] === undefined ||
+                side === 'inputs' && (drivenReroutes.has(b.viaReroute) || boundaryReroutes.has(b.viaReroute))))
+              diags.push(diag('error', 'invariant', 'doc.boundary.rerouteInvalid', where(`boundary '${item.id}' has an invalid junction attachment`)))
+            if (side === 'inputs' && b.viaReroute !== undefined) boundaryReroutes.add(b.viaReroute)
             continue
           }
           if (b.viaReroute !== undefined) {
@@ -734,7 +743,10 @@ function checkRegion(
     Object.values(doc.graphs[graphId]!.links).some((link) =>
       !isRerouteRef(link.to) && !isWidgetTapRef(link.to) &&
       link.to.node === node.id && link.to.port === id) ||
-    Object.values(doc.graphs[graphId]!.nets).some((net) => net.sinks.some((sink) => sink.node === node.id && sink.port === id))
+    Object.values(doc.graphs[graphId]!.nets).some((net) => net.sinks.some((sink) => sink.node === node.id && sink.port === id)) ||
+    boundaryItems(doc.graphs[graphId]!.boundary, 'inputs').some((item) =>
+      [item.binds, ...(item.alsoBinds ?? [])].some((binding) =>
+        binding.kind === 'port' && binding.node === node.id && binding.port === id))
 
   for (const id of elements) {
     if (!inputIds.has(id)) report('error', 'doc.region.elementPortUndeclared', `element port '${id}' is not a boundary input`, id, 'input')
@@ -743,7 +755,8 @@ function checkRegion(
     if (boundary?.promoted === true) {
       report('error', 'doc.region.elementPromoted', `element port '${id}' cannot promote a scalar widget`, id, 'input')
     }
-    if (inputIds.has(id) && !hasInput(id)) report('error', 'doc.region.inputMissing', `element port '${id}' has no outer input`, id, 'input')
+    // Repeat inputs can be unplugged while editing; compilation still requires an outer input.
+    if (region.kind !== 'repeat' && inputIds.has(id) && !hasInput(id)) report('error', 'doc.region.inputMissing', `element port '${id}' has no outer input`, id, 'input')
   }
   for (const id of states) {
     if (!inputIds.has(id)) report('error', 'doc.region.statePortUndeclared', `state port '${id}' is not a boundary input`, id, 'input')
@@ -753,7 +766,7 @@ function checkRegion(
   for (const [id, role] of Object.entries(outputRoles)) {
     const declaredOutput = outputIds.has(id)
     if (!declaredOutput) report('error', 'doc.region.outputUndeclared', `${role.kind} output '${id}' is not a boundary output`, id, 'output')
-    if (id === region.continueOutput) {
+    if (id === region.continueOutput || id === region.untilOutput) {
       report('error', 'doc.region.outputContinueOverlap', `output '${id}' cannot have a role and be the continuation output`, id, 'output')
     }
     if (role.kind === 'state') {
@@ -778,14 +791,27 @@ function checkRegion(
   if (region.continueOutput !== undefined && !outputIds.has(region.continueOutput)) {
     report('error', 'doc.region.continueUndeclared', `continue output '${region.continueOutput}' is not a boundary output`, region.continueOutput, 'output')
   }
+  if (region.untilOutput !== undefined && !outputIds.has(region.untilOutput)) {
+    report('error', 'doc.region.untilUndeclared', `until output '${region.untilOutput}' is not a boundary output`, region.untilOutput, 'output')
+  }
   if (![...outputIds].some((id) => id !== region.continueOutput) && Object.keys(body.nodes).length === 0) {
     report('error', 'doc.region.outputRequired', 'region requires an exported boundary output or a declared output node')
   }
   if (region.maxIterations !== undefined && region.maxIterations < 1) {
     report('error', 'doc.region.maxIterations', 'maxIterations must be at least 1')
   }
+  if (region.kind !== 'repeat' && (region.countPort !== undefined || region.untilOutput !== undefined)) {
+    report('error', 'doc.region.repeatSettings', 'count and until are available only on repeat')
+  }
 
-  if (region.kind === 'map') {
+  if (region.kind === 'repeat') {
+    if (region.countPort === undefined && elements.size === 0) report('error', 'doc.region.roundsRequired', 'repeat requires a count or an each-item input')
+    if (region.countPort !== undefined && elements.size > 0) report('error', 'doc.region.countElementOverlap', 'repeat cannot combine a count and each-item inputs')
+    if (region.countPort !== undefined && (inputIds.has(region.countPort) || states.has(region.countPort))) {
+      report('error', 'doc.region.countPortOverlap', 'the repeat count cannot also be a body input', region.countPort, 'input')
+    }
+    if (region.continueOutput !== undefined || region.maxIterations !== undefined) report('error', 'doc.region.repeatLegacySettings', 'repeat uses until and its count instead of continuation and maxIterations')
+  } else if (region.kind === 'map') {
     if (elements.size === 0) report('error', 'doc.region.mapElementRequired', 'map requires at least one element port')
     if (states.size > 0) report('error', 'doc.region.mapStateForbidden', 'map cannot declare state ports')
     if (region.continueOutput !== undefined) report('error', 'doc.region.continueForbidden', 'map cannot declare continueOutput')

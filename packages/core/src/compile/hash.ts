@@ -236,13 +236,17 @@ function semanticGraph(g: GraphDef, isVirtualType: (type: string) => boolean, by
     ...(g.boundary ? { boundary: {
       inputs: boundaryItems(g.boundary, 'inputs').map(({ kind: _kind, wireHidden: _wireHidden, ...item }: BoundaryItem & { kind?: unknown }) => semanticBoundaryItem(item))
         .sort((a, b) => bypassed ? 0 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
-      outputs: boundaryItems(g.boundary, 'outputs').map(({ kind: _kind, ownRow: _ownRow, ...item }: BoundaryItem & { kind?: unknown; ownRow?: unknown }) => semanticBoundaryItem(item))
+      outputs: boundaryItems(g.boundary, 'outputs').map(({ kind: _kind, ...item }: BoundaryItem & { kind?: unknown }) => semanticBoundaryItem(item))
         .sort((a, b) => bypassed ? 0 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
     } } : {}),
   } as unknown as Json
 }
 
-const semanticBoundaryBinding = (binding: BoundaryBinding): Json => binding.kind === 'widgetTap'
+const semanticBoundaryBinding = (binding: BoundaryBinding): Json => binding.kind === 'unbound'
+  ? { kind: binding.kind, type: binding.type as unknown as Json,
+      ...(binding.viaReroute !== undefined ? { viaReroute: binding.viaReroute } : {}),
+    }
+  : binding.kind === 'widgetTap'
   ? { kind: binding.kind, node: binding.node, tap: binding.tap,
       ...(binding.viaReroute !== undefined ? { viaReroute: binding.viaReroute } : {}),
     } as unknown as Json

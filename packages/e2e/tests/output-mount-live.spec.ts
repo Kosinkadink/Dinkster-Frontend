@@ -181,9 +181,9 @@ test("Save Image publishes its mounted path and follows the persisted output mou
   );
   await page.getByRole("tab", { name: "Runs", exact: true }).click();
   await page.getByTestId("rail-resize").press("End");
-  await expect(page.getByTestId("execution-row").first().locator(".output-thumbnail").first()).toHaveAccessibleName(
-    /output-mount-proof_00001_\.png/,
-  );
+  await expect(page.getByTestId("execution-row").first().getByRole("button", {
+    name: /output-mount-proof_00001_\.png/,
+  })).toBeVisible();
   expect(await readdir(defaultOutput)).toContain("output-mount-proof_00001_.png");
   await page.screenshot({
     path: evidencePath("issue-145", "default-output.png"),
@@ -191,15 +191,10 @@ test("Save Image publishes its mounted path and follows the persisted output mou
   });
 
   await page.getByTestId("storage-sidebar-toggle").click();
-  await page.getByRole("button", { name: "Default save folder", exact: true }).click();
-  const settings = page.getByTestId("output-mount-settings");
-  await expect(settings).toBeVisible();
-  await settings
-    .getByRole("combobox", { name: "Default output mount" })
-    .click();
-  await page.getByRole("option", { name: "renders" }).click();
-  await settings.getByRole("button", { name: "Apply" }).click();
-  await expect(settings.getByText("Saved", { exact: true })).toBeVisible();
+  const storage = page.getByTestId("storage-panel");
+  await storage.getByRole("button", { name: "Actions for renders", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Save new files here", exact: true }).click();
+  await expect(storage.locator('[data-mount-id="renders"]')).toContainText("New saves go here");
   const persisted = execFileSync(
     resolve(process.env["DINKSTER_E2E_GENERATION"]!, "python/bin/python"),
     [
@@ -227,9 +222,9 @@ test("Save Image publishes its mounted path and follows the persisted output mou
   await page.getByTestId("storage-sidebar-toggle").click();
   await queueAndWait(page, 1);
   await page.getByRole("tab", { name: "Runs", exact: true }).click();
-  await expect(page.getByTestId("execution-row").first().locator(".output-thumbnail").first()).toHaveAccessibleName(
-    /output-mount-proof_00001_\.png/,
-  );
+  await expect(page.getByTestId("execution-row").first().getByRole("button", {
+    name: /output-mount-proof_00001_\.png/,
+  })).toBeVisible();
   expect(await readdir(alternateOutput)).toContain("output-mount-proof_00001_.png");
 
   await request.put(`${backend}/api/mounts/output`, { data: { id: "output" } });

@@ -69,10 +69,11 @@ import type {
   SectionSpec,
   TypeChoiceSpec,
   TypeExpr,
+  UpstreamSetting,
   UseSpec,
   WidgetSpec,
 } from './model.js'
-import { assetMultiSelect, canonicalTypeIdOf, isAssetWidgetInput, isFormulaSpec, isLookupSpec, scopeRowsOf } from './model.js'
+import { assetMultiSelect, canonicalTypeIdOf, isAssetWidgetInput, isFormulaSpec, isLookupSpec, isUpstreamSpec, scopeRowsOf } from './model.js'
 import { typeExprFromDinksterWire } from './dinkster-wire.js'
 import { recordFieldTypeFits } from './type-relations.js'
 import { recordTypeLabel } from './type-presentation.js'
@@ -203,6 +204,7 @@ export type ElaboratedOrigin =
       readonly variants?: readonly { readonly key: string; readonly type: TypeExpr }[]
       readonly selected?: string
       readonly typeTemplateId?: string
+      readonly defaulted?: true
     }
   /** A row a type choice reveals: its shared rows and the chosen variant's. */
   | { readonly kind: 'dependent'; readonly construct: string; readonly variant?: string }
@@ -439,6 +441,18 @@ export interface ElaboratedBox {
 export const groupBoxKey = (path: string): string => `group:${path}`
 
 /**
+ * A required choice whose two options are exactly off and on is drawn as the
+ * on/off switch instead of a dropdown. Its row's value is true for "on"; the
+ * choice still stores the option's key.
+ */
+const isSwitchChoice = (row: ChoiceSpec): boolean =>
+  row.required && row.options.length === 2 && row.options.some((option) => option.key === 'on') &&
+  row.options.some((option) => option.key === 'off')
+
+/** The option key a switch choice's row stores for the switch's value. */
+export const switchChoiceKey = (on: boolean): string => on ? 'on' : 'off'
+
+/**
  * A group's add control: a member the node offers when a spare member would
  * show no pin or field (a button-grown group, or a member of only boxes).
  * Not a port: it has no address and never compiles. Activating it dispatches
@@ -631,11 +645,13 @@ export interface ElaboratedInterface {
   readonly chunkSafe?: Pick<NonNullable<NodeSchema['chunkSafe']>, 'inputs' | 'outputs'>
   /** Non-port values the run carries. */
   readonly submissionValues: readonly { readonly path: string; readonly apiPath: string; readonly value: Json }[]
+  /** Declared persisted state, including values that do not take part in the run. */
+  readonly statePaths?: readonly string[]
   /** Member keys in run order: stored groups and count-grown groups that hold outputs. */
   readonly outputMembers?: Readonly<Record<string, readonly string[]>>
   /** Display-only member order; unresolved or over-cap counts have no entry. */
   readonly mirrorMembers?: Readonly<Record<string, readonly string[]>>
-  /** Membership dependencies for choices and groups, including empty groups. */
+  /** Membership dependencies, including choices and empty groups. */
   readonly countPathConditions?: Readonly<Record<string, readonly ScopedFormula[]>>
   /** The key of every choice and type choice that takes part in the run, by flattened id. */
   readonly choices?: Readonly<Record<string, string>>
@@ -753,6 +769,14 @@ export const DEFAULT_ELAB_BUDGET: ElabBudget = {
   maxMembers: 512,
 }
 
+/**
+ * The facts the engine reads from a chosen file. A video also gives its
+ * stream's ticks per second, the time its first frame starts at, and how many
+ * frames sit off even spacing, which a picture before a run needs to keep the
+ * frames a run keeps.
+ */
+export type FileFactName = 'width' | 'height' | 'frames' | 'fps' | 'duration' | 'tickRate' | 'startTime' | 'unevenFrames'
+
 export interface ElaborateOptions {
   readonly budget?: Partial<ElabBudget>
   /**
@@ -784,9 +808,14 @@ export interface ElaborateOptions {
    * JSON numbers for dimensions and frame counts become formula integers;
    * rates and durations stay decimals, including integral rates and durations.
    */
-  readonly fileFacts?: (digest: string) => Readonly<Partial<Record<'width' | 'height' | 'frames' | 'fps' | 'duration', number>>> | undefined
+  readonly fileFacts?: (digest: string) => Readonly<Partial<Record<FileFactName, number>>> | undefined
   /** Occurrence-local lower estimates used by count formulas, not the stored count widget. */
   readonly listCountValues?: Readonly<Record<string, number>>
+  /** Held media facts. Sizes are width x height text for each ordered list item. */
+  readonly inputFacts?: (path: string) => (Readonly<Partial<Record<FileFactName, number>>> & {
+    readonly sizes?: readonly string[]
+    readonly kind?: string
+  }) | undefined
   /**
    * Flattened ids of rows that have a problem (an error or a warning) found
    * outside elaboration. Such a row, and every box that holds it, shows even
@@ -806,8 +835,16 @@ export interface ElaborateOptions {
   readonly incomingType?: (path: string) => string | undefined
   /** Workflow-known list counts only; estimates and opaque values stay unknown. */
   readonly listCountOf?: (path: string) => number | undefined
+  /** Outer shape of the connected producer, even when its element type is unresolved. */
+  readonly incomingCardinality?: (path: string, source?: OuterSource) => 'list' | 'scalar' | 'unknown'
   /** Read-only branch selection for structural boundary type checks, not stored state. */
   readonly hypotheticalChoices?: Readonly<Record<string, string>>
+  /**
+   * The generation setting found in the workflow feeding one of the node's
+   * inputs, or undefined when none is found. Absent where the node's
+   * workflow is not known: such a field then shows nothing.
+   */
+  readonly upstream?: (input: string, setting: UpstreamSetting) => Json | undefined
 }
 
 /** What a formula sees in one scope of a node, and where each name it reads is stored. */
@@ -922,6 +959,9 @@ function slotTypeOf(choice: TypeChoiceSpec): TypeExpr {
   if (choice.type !== undefined) return choice.type
   const variants = choice.variants ?? []
   if (variants.length === 1) return variants[0]!.type
+  const single = variants.find((variant) => variant.type.kind === 'concrete')?.type
+  if (variants.length === 2 && single !== undefined && variants.some((variant) =>
+    variant.type.kind === 'list' && canonicalTypeIdOf(variant.type.element) === canonicalTypeIdOf(single))) return single
   if (variants.length > 1 && variants.every((variant) => variant.type.kind === 'concrete')) {
     const names = [...new Set(variants.map((variant) => (variant.type as Extract<TypeExpr, { kind: 'concrete' }>).name))]
     return names.length === 1 ? { kind: 'concrete', name: names[0]! } : { kind: 'union', names }
@@ -960,6 +1000,14 @@ function formulaValueOf(raw: unknown, kind: FormulaNameKind): FormulaValue | Unk
 type AutomaticKind = 'int' | 'float' | 'number' | 'text' | 'choice' | 'bool'
 
 const PLAIN_NAME = /^\s*[A-Za-z_][A-Za-z0-9_]*\s*$/
+
+/**
+ * A setting looked for upstream and not found: its row is an optional field
+ * with nothing stored, empty and not marked as worked out.
+ */
+function notFoundUpstream(spec: InputSpec, outcome: AutomaticState): boolean {
+  return isUpstreamSpec(spec.automatic) && outcome.state !== 'worked-out'
+}
 
 /** A lookup-backed field whose value is still to come: what reads it reads unknown, not its default. */
 function waiting(outcome: AutomaticState): boolean {
@@ -1259,6 +1307,7 @@ function elaboratePass(
     if (outcome === undefined) return UNKNOWN
     if (!waiting(outcome)) return outcome.value
     readWaiting = true
+    if (outcome.reason === 'argument-empty') readEmpty = outcome.waitingFor
     return UNKNOWN
   }
 
@@ -1291,6 +1340,11 @@ function elaboratePass(
 
   const workOutAutomatic = ({ row, scope }: { readonly row: InputSpec; readonly scope: Scope }): AutomaticState => {
     const automatic = row.automatic!
+    if (isUpstreamSpec(automatic)) {
+      // Nothing found leaves the row with no automatic state and no warning; the run is sent nothing for it.
+      const found = options.upstream?.(automatic.input, automatic.upstream)
+      return found === undefined ? { value: null, state: 'not-known' } : { value: found, state: 'worked-out' }
+    }
     const fallback = (readWhenUnset(row) ?? null) as Json
     const kind = automaticKindOf(row.type)
     const standIn = (reason: AutomaticReason, call?: LookupCallSpec): AutomaticState =>
@@ -1350,7 +1404,11 @@ function elaboratePass(
         return standIn(held.reason === 'timeout' ? 'lookup-timeout' : 'lookup-failed', call)
       } else return { value: fallback, state: 'loading', call }
     } else {
+      readWaiting = false
+      readEmpty = undefined
       const outcome = evaluate(automatic.formula, scope)
+      if (outcome.kind === 'unknown' && readEmpty !== undefined)
+        return { value: fallback, state: 'not-known', reason: 'argument-empty', waitingFor: readEmpty }
       if (outcome.kind === 'unknown') return standIn('unknown')
       if (outcome.kind === 'failed') return standIn('failed')
       found = outcome.value
@@ -1557,6 +1615,24 @@ function elaboratePass(
     const sizes = new LazyValues<number>()
     const keys = new LazyValues<readonly string[]>()
     const fixedValues = new LazyValues<{ readonly value: unknown; readonly linked?: true }>()
+    for (const name of names.inputs) facts.setLazy(`linked_list(${name})`, () => {
+      const path = where.get(name)
+      if (unknown.has(name)) return false
+      const reference = fixed.get(name)
+      if (reference !== undefined) {
+        if (fixedValue(reference)?.linked !== true) return false
+        const cardinality = 'source' in reference ? options.incomingCardinality?.(reference.path, reference.source) : undefined
+        return cardinality === undefined || cardinality === 'unknown' ? undefined : cardinality === 'list'
+      }
+      if (path === undefined) return undefined
+      if (!linked(path)) return false
+      const cardinality = options.incomingCardinality?.(path)
+      return cardinality === undefined || cardinality === 'unknown' ? undefined : cardinality === 'list'
+    })
+    for (const name of names.typeChoices) facts.setLazy(`selected_variant(${name})`, () => {
+      const path = where.get(name)
+      return path === undefined || fixed.has(name) ? undefined : selectedVariant(path, scope)
+    })
     for (const [name, reference] of fixed) fixedValues.setLazy(name, () => {
       const constant = readFixedValue(reference)
       return constant === undefined ? undefined : { value: constant.value, ...(constant.linked === true ? { linked: true as const } : {}) }
@@ -1567,7 +1643,7 @@ function elaboratePass(
       const count = options.listCountOf?.(path)
       return count === undefined ? undefined : BigInt(count)
     })
-    const assetOf = (name: string) => {
+    const valueOf = (name: string) => {
       if (unknown.has(name)) return undefined
       const reference = fixed.get(name)
       const constant = reference === undefined ? undefined : readFixedValue(reference)
@@ -1575,20 +1651,29 @@ function elaboratePass(
       const value = constant !== undefined ? (constant.linked === true ? undefined : constant.value)
         : path === undefined ? undefined : linked(path) ? options.incomingValue?.(path)
           : Object.hasOwn(node.values, path) ? node.values[path] : defaults.get(path)
+      return value
+    }
+    const assetOf = (name: string) => {
+      const value = valueOf(name)
       return isAssetRefValue(value) ? value : undefined
     }
-    for (const name of names.assets) for (const fact of ['filename', 'kind', 'width', 'height', 'frames', 'fps', 'duration'] as const) facts.setLazy(`${fact}(${name})`, () => {
-      const value = assetOf(name)
-      if (value === undefined) return undefined
-      if (fact === 'filename') return value.name.split(/[\\/]/).at(-1)
-      if (fact !== 'kind') {
-        const numeric = options.fileFacts?.(value.digest)?.[fact]
+    for (const name of new Set([...names.assets, ...names.inputs])) for (const fact of ['filename', 'kind', 'width', 'height', 'frames', 'fps', 'duration', 'sizes'] as const) facts.setLazy(`${fact}(${name})`, () => {
+      const value = valueOf(name)
+      const path = where.get(name)
+      const reference = fixed.get(name)
+      if (unknown.has(name)) return undefined
+      const held = path === undefined || reference !== undefined ? undefined : options.inputFacts?.(path)
+      if (path !== undefined && reference === undefined && !linked(path) && value == null && held === undefined) readEmpty = path
+      if (fact === 'sizes') return held?.sizes
+      if (fact === 'kind' && held?.kind !== undefined) return held.kind
+      if (fact !== 'filename' && fact !== 'kind') {
+        const numeric = (held ?? (isAssetRefValue(value) ? options.fileFacts?.(value.digest) : undefined))?.[fact]
         if (numeric === undefined || !Number.isFinite(numeric)) return undefined
-        if (fact === 'width' || fact === 'height' || fact === 'frames') {
-          return Number.isSafeInteger(numeric) ? BigInt(numeric) : undefined
-        }
-        return numeric
+        return fact === 'width' || fact === 'height' || fact === 'frames'
+          ? Number.isSafeInteger(numeric) ? BigInt(numeric) : undefined : numeric
       }
+      if (!isAssetRefValue(value)) return undefined
+      if (fact === 'filename') return value.name.split(/[\\/]/).at(-1)
       if (value.mediaType === '') return undefined
       const kind = /^(image|video|audio|model|text)\//.exec(value.mediaType)?.[1]
       return kind === 'model' ? '3d' : kind ?? 'file'
@@ -1646,6 +1731,7 @@ function elaboratePass(
         names: names.names,
         inputs: names.inputs,
         assets: names.assets,
+        typeChoices: names.typeChoices,
         tables,
         derived,
         inMember: member !== undefined,
@@ -1746,6 +1832,7 @@ function elaboratePass(
         names: names.names,
         inputs: names.inputs,
         assets: names.assets,
+        typeChoices: names.typeChoices,
         tables,
         derived,
         inMember: scope.formulaFrames.some((frame) => frame.index !== undefined),
@@ -1968,7 +2055,9 @@ function elaboratePass(
     const outerLookups = readingLookups
     const dependencies = new Set<LookupSite>(readingLookups)
     readingLookups = dependencies
-    const own = labelOf(row.labelFormula ?? row.displayName, row.id, scope)
+    // A save target the node did not name reads as what it is, not as its stored input id.
+    const own = row.labelFormula === undefined && row.displayName === undefined && canonicalTypeIdOf(row.type) === 'SAVE_TARGET'
+      ? t('saveTargetWidget.fieldName') : labelOf(row.labelFormula ?? row.displayName, row.id, scope)
     const boxedLabel = label === undefined && scope.inMemberBox && scope.labelPrefix !== undefined
     let spec: InputSpec = {
       ...row,
@@ -2327,6 +2416,18 @@ function elaboratePass(
     }
   }
 
+  const countedMembers = (row: GroupSpec, scope: Scope, onRead?: (path: string) => void): { keys: string[]; available: boolean } => {
+    const limit = memberLimitOf(row)
+    const grows = row.grows
+    if (typeof grows !== 'object' || !('count' in grows)) return { keys: [], available: false }
+    const outcome = evaluate(grows.count, scope, onRead)
+    const value = outcome.kind === 'value' ? outcome.value : undefined
+    const available = typeof value === 'bigint' && value >= 0n && value <= BigInt(limit)
+    const count = Math.min(typeof value === 'bigint' && value >= 0n
+      ? Number(value > BigInt(limit) ? BigInt(limit) : value) : row.minMembers, limit)
+    return { keys: Array.from({ length: count }, (_, index) => memberKeyAt(row.keys, index)!), available }
+  }
+
   /** Emit a group's members; returns how many it shows, not counting the spare one. */
   const groupBody = (row: GroupSpec, path: string, scope: Scope): number | undefined => {
     const limit = memberLimitOf(row)
@@ -2344,15 +2445,11 @@ function elaboratePass(
       return undefined
     }
     if (typeof grows === 'object' && 'count' in grows) {
-      const outcome = evaluate(grows.count, scope, path => {
+      const counted = countedMembers(row, scope, path => {
         if (options.listCountValues?.[path] !== undefined) estimatedCount = true
       })
-      const value = outcome.kind === 'value' ? outcome.value : undefined
-      mirrorAvailable &&= typeof value === 'bigint' && value >= 0n && value <= BigInt(limit)
-      let count = typeof value === 'bigint' && value >= 0n ? Number(value > BigInt(limit) ? BigInt(limit) : value) : row.minMembers
-      count = Math.min(count, limit)
-      keys = []
-      for (let index = 0; index < count; index++) keys.push(memberKeyAt(row.keys, index)!)
+      mirrorAvailable &&= counted.available
+      keys = counted.keys
       storedCount = keys.length
     } else {
       const state = stateOf(path)
@@ -2587,57 +2684,68 @@ function elaboratePass(
     }
   }
 
+  const readingChoices = new Set<string>()
+  const choiceKey = (row: ChoiceSpec, path: string, scope: Scope): string | undefined => {
+    const keys = row.options.map((option) => option.key)
+    const hypothetical = options.hypotheticalChoices?.[path]
+    if (hypothetical !== undefined && keys.includes(hypothetical)) return hypothetical
+    if (row.leader === undefined) {
+      const storedKey = stateOf(path)?.selected
+      if (storedKey !== undefined) return keys.includes(storedKey) ? storedKey
+        : row.required ? row.default !== undefined && keys.includes(row.default) ? row.default : keys[0] : undefined
+      return row.required ? row.default ?? keys[0] : shownWhole(scope) ? row.default : undefined
+    }
+    readingChoices.add(path)
+    try {
+      const outcome = evaluate(row.leader, scope)
+      if (outcome.kind === 'value' && typeof outcome.value === 'string' && keys.includes(outcome.value)) return outcome.value
+      if (outcome.kind === 'value' && outcome.value === null && !row.required) return undefined
+      return keys[0]
+    } finally {
+      readingChoices.delete(path)
+    }
+  }
+
   const choiceBody = (row: ChoiceSpec, path: string, scope: Scope): void => {
     const keys = row.options.map((option) => option.key)
     const storedKey = row.leader === undefined ? stateOf(path)?.selected : undefined
-    let key: string | undefined
+    const key = choiceKey(row, path, scope)
     // Set when an option that is not chosen reads a stored key it does not
     // offer: that place reads as its start key and stores nothing.
     let startOfPlace = false
     const hypothetical = options.hypotheticalChoices?.[path]
-    if (hypothetical !== undefined && keys.includes(hypothetical)) {
-      key = hypothetical
-    } else if (row.leader !== undefined) {
-      const outcome = evaluate(row.leader, scope)
-      if (outcome.kind === 'value' && typeof outcome.value === 'string' && keys.includes(outcome.value)) key = outcome.value
-      else if (outcome.kind === 'value' && outcome.value === null && !row.required) key = undefined
-      else key = keys[0]
-      const stale = stateOf(path)?.selected
-      if (stale !== undefined && stale !== key) {
-        report('prompt.bad_dynamic_choice', `choice '${path}' is led by a formula; '${stale}' was stored`, path)
+    if (!(hypothetical !== undefined && keys.includes(hypothetical))) {
+      if (row.leader !== undefined) {
+        const stale = stateOf(path)?.selected
+        if (stale !== undefined && stale !== key) {
+          report('prompt.bad_dynamic_choice', `choice '${path}' is led by a formula; '${stale}' was stored`, path)
+          return
+        }
+      } else if (storedKey !== undefined) {
+        if (!keys.includes(storedKey) && scope.dormant && declaredKeys.get(row)?.includes(storedKey)) {
+          startOfPlace = true
+        } else if (!keys.includes(storedKey)) {
+          // A stored key the pack no longer has is no pick: a required choice
+          // goes to its start key and an optional one to none. Opening stores
+          // that change (`selected`); the old option's values stay stored.
+          startOfPlace = scope.dormant === true
+          // A shared choice is reported once; the chosen place's start key
+          // replaces one an unchosen place reported first.
+          const earlier = unknownChoices.get(path)
+          if (earlier === undefined || (earlier.dormant && !scope.dormant)) {
+            report('elab.combo.removedOption',
+              `option '${storedKey}' of '${literalText(row.displayName) ?? row.id}' is no longer in the pack. It is now ${key === undefined ? 'none' : `'${key}'`}. The old values are kept.`,
+              path, 'warning', { construct: path, selected: key ?? null, removed: storedKey, row: literalText(row.displayName) ?? row.id })
+            if (earlier !== undefined) diagnostics.splice(earlier.index, 1, diagnostics.pop()!)
+            unknownChoices.set(path, { index: earlier?.index ?? diagnostics.length - 1, dormant: scope.dormant === true })
+          }
+        }
+      } else if (row.required && !(shownWhole(scope) && row.default !== undefined) && !view && !scope.ghost && !scope.dormant) {
+        // The editor stores a required choice's start key on every command
+        // (storeStartState); a run never makes one up.
+        report('prompt.missing_dynamic_choice', `required choice '${path}' has no stored option`, path, 'error', { choice: 'option' })
         return
       }
-    } else if (storedKey !== undefined) {
-      if (keys.includes(storedKey)) {
-        key = storedKey
-      } else if (scope.dormant && declaredKeys.get(row)?.includes(storedKey)) {
-        startOfPlace = true
-        key = row.required ? (row.default !== undefined && keys.includes(row.default) ? row.default : keys[0]) : undefined
-      } else {
-        // A stored key the pack no longer has is no pick: a required choice
-        // goes to its start key and an optional one to none. Opening stores
-        // that change (`selected`); the old option's values stay stored.
-        key = row.required ? (row.default !== undefined && keys.includes(row.default) ? row.default : keys[0]) : undefined
-        startOfPlace = scope.dormant === true
-        // A shared choice is reported once; the chosen place's start key
-        // replaces one an unchosen place reported first.
-        const earlier = unknownChoices.get(path)
-        if (earlier === undefined || (earlier.dormant && !scope.dormant)) {
-          report('elab.combo.removedOption',
-            `option '${storedKey}' of '${literalText(row.displayName) ?? row.id}' is no longer in the pack. It is now ${key === undefined ? 'none' : `'${key}'`}. The old values are kept.`,
-            path, 'warning', { construct: path, selected: key ?? null, removed: storedKey, row: literalText(row.displayName) ?? row.id })
-          if (earlier !== undefined) diagnostics.splice(earlier.index, 1, diagnostics.pop()!)
-          unknownChoices.set(path, { index: earlier?.index ?? diagnostics.length - 1, dormant: scope.dormant === true })
-        }
-      }
-    } else if (row.required && !(shownWhole(scope) && row.default !== undefined) && !view && !scope.ghost && !scope.dormant) {
-      // The editor stores a required choice's start key on every command
-      // (storeStartState); a run never makes one up.
-      report('prompt.missing_dynamic_choice', `required choice '${path}' has no stored option`, path)
-      return
-    } else {
-      // On a subgraph node that shows the choice whole, the default is the definition's pick.
-      key = row.required ? row.default ?? keys[0] : shownWhole(scope) ? row.default : undefined
     }
     if (row.leader !== undefined) scope = { ...scope,
       countConditions: [...scope.countConditions ?? [], { formula: row.leader, context: contextOf(scope), value: key ?? null }] }
@@ -2652,17 +2760,21 @@ function elaboratePass(
       const label = labelOf(row.displayName, row.id, scope)
       const tooltip = answer(row.tooltip, scope, 'string')
       const startKey = row.required ? row.default ?? keys[0] : undefined
-      const widget: WidgetSpec = {
-        widgetType: 'COMBO',
-        options: {
-          options: row.options.map((option) => option.label !== undefined ? { value: option.key, label: option.label } : option.key),
-        },
-        ...(startKey !== undefined ? { default: startKey } : {}),
-      }
+      const switched = isSwitchChoice(row)
+      const optionLabel = (key: string): string => row.options.find((option) => option.key === key)?.label ?? key
+      const widget: WidgetSpec = switched
+        ? { widgetType: 'BOOLEAN', options: { labelOn: optionLabel('on'), labelOff: optionLabel('off') }, default: startKey === 'on' }
+        : {
+            widgetType: 'COMBO',
+            options: {
+              options: row.options.map((option) => option.label !== undefined ? { value: option.key, label: option.label } : option.key),
+            },
+            ...(startKey !== undefined ? { default: startKey } : {}),
+          }
       const selector: InputSpec = {
         kind: 'input',
         id: row.id,
-        type: { kind: 'concrete', name: 'COMBO' },
+        type: { kind: 'concrete', name: switched ? 'BOOLEAN' : 'COMBO' },
         optional: !row.required,
         displayName: label,
         socketless: true,
@@ -2686,7 +2798,7 @@ function elaboratePass(
         },
         ...(scope.inMemberBox && scope.labelPrefix !== undefined ? { ownLabel: label } : {}),
         origin: { kind: 'selector', construct: path, ...(key !== undefined ? { selected: key } : {}) },
-        ...(key !== undefined ? { derivedValue: key } : {}),
+        ...(key !== undefined ? { derivedValue: switched ? key === 'on' : key } : {}),
         ...(scope.kept !== undefined ? { kept: scope.kept } : {}),
         ...(readingLookups?.size ? { lookupDependencies: [...readingLookups] } : {}),
         ...(scope.ancestry.length > 0 ? { ancestry: scope.ancestry } : {}),
@@ -2763,6 +2875,63 @@ function elaboratePass(
     }
   }
 
+  const variantKey = (row: TypeChoiceSpec, path: string, scope: Scope): string | undefined =>
+    row.default !== undefined && !stored(path) && !shownWhole(scope)
+      ? row.default : stateOf(path)?.selected ?? row.default
+
+  const readingVariants = new Set<string>()
+  /** Follow effective declarations, including Use overrides, without depending on emitted row order. */
+  const selectedVariant = (path: string, caller: Scope): string | undefined => {
+    const placed = (list: readonly OptionRow[], shared: ReadonlyMap<string, BodyRow>): BodyRow[] => list.flatMap((row): BodyRow[] => {
+      if (row.kind === 'use') {
+        const target = shared.get(row.id)
+        return target === undefined ? [] : [applyUse(target, row)]
+      }
+      return row.kind === 'section' || row.kind === 'row' ? placed(row.rows, shared) : [row]
+    })
+    const walk = (list: readonly OptionRow[], scope: Scope, parts: readonly string[]): string | undefined => {
+      for (const row of scopeRowsOf(list)) {
+        if (!('id' in row) || row.id !== parts[0]) continue
+        const here = scope.prefix + row.id
+        if (row.kind === 'typeChoice') {
+          const key = variantKey(row, here, scope)
+          const variant = row.variants?.find((item) => item.key === key)
+          if (variant === undefined) return undefined
+          if (parts.length === 1) return key
+          const inner = [...row.rows, ...variant.rows]
+          return walk(inner, { ...scope, prefix: `${here}.`, formulaFrames: [...scope.formulaFrames, { prefix: `${here}.`, rows: inner }] }, parts.slice(1))
+        }
+        if (row.kind === 'choice' && parts.length > 1) {
+          if (readingChoices.has(here)) return undefined
+          const key = choiceKey(row, here, scope)
+          const option = row.options.find((item) => item.key === key)
+          if (option === undefined) return undefined
+          const inner = placed(option.rows, new Map(row.shared.filter((item): item is BodyRow & { id: string } => 'id' in item).map((item) => [item.id, item])))
+          return walk(inner, { ...scope, prefix: `${here}.`, formulaFrames: [...scope.formulaFrames, { prefix: `${here}.`, rows: inner }] }, parts.slice(1))
+        }
+        if (row.kind === 'group' && row.member !== undefined && parts.length > 2) {
+          const keys = typeof row.grows === 'object' && 'count' in row.grows ? countedMembers(row, scope).keys : membersFor(here)
+          const key = parts[1]!
+          if (!keys.includes(key)) return undefined
+          const index = keyPosition(row.keys, key)
+          if (index === undefined) return undefined
+          const prefix = `${here}.${key}.`
+          return walk(row.member, { ...scope, prefix, formulaFrames: [...scope.formulaFrames, { prefix, rows: row.member, index, key }] }, parts.slice(2))
+        }
+        return undefined
+      }
+      return undefined
+    }
+    const first = caller.formulaFrames[0]!
+    if (readingVariants.has(path)) return undefined
+    readingVariants.add(path)
+    try {
+      return walk(first.rows, { ...caller, prefix: first.prefix, formulaFrames: [first] }, path.slice(first.prefix.length).split('.'))
+    } finally {
+      readingVariants.delete(path)
+    }
+  }
+
   const typeChoiceBody = (row: TypeChoiceSpec, path: string, scope: Scope): void => {
     const label = labelOf(row.displayName, row.id, scope)
     const tooltip = answer(row.tooltip, scope, 'string') || undefined
@@ -2794,8 +2963,8 @@ function elaboratePass(
       return
     }
     const variants = row.variants.map(({ key, type }) => ({ key, type }))
-    // On a subgraph node that shows the type choice whole, the default is the definition's pick.
-    const key = stateOf(path)?.selected ?? (shownWhole(scope) ? row.default : undefined)
+    const defaulted = row.default !== undefined && !stored(path) && !shownWhole(scope)
+    const key = variantKey(row, path, scope)
     const variant = row.variants.find((item) => item.key === key)
     if (key !== undefined && variant === undefined) {
       // A stored variant the pack no longer has is no pick; opening clears it.
@@ -2804,14 +2973,16 @@ function elaboratePass(
         path, 'warning', { construct: path, selected: null, removed: key, row: literalText(row.displayName) ?? row.id })
     }
     if (variant === undefined && row.required && !view && !scope.ghost && !scope.dormant) {
-      report('prompt.missing_dynamic_choice', `required type choice '${path}' has no stored variant`, path)
+      report('prompt.missing_dynamic_choice', `required type choice '${path}' has no stored variant`, path, 'error', { choice: 'type' })
     }
     const active = stored(path)
     const inRun = !scope.ghost && !scope.dormant
     if (variant !== undefined && active && inRun) choices[path] = variant.key
     if ((variant !== undefined && active) || row.required || view || census || linked(path)) {
       emitInput(
-        { ...base, type: variant?.type ?? base.type, optional: variant === undefined || !active ? !row.required : false },
+        { ...base, type: defaulted ? base.type : variant?.type ?? base.type,
+          ...((defaulted || variant === undefined) && base.type.kind === 'concrete' && row.variants.some((item) => item.type.kind === 'list') ? { acceptsList: true } : {}),
+          optional: variant === undefined || !active ? !row.required : false },
         path,
         (variant === undefined && !census && !linked(path)) || (!active && !row.required) ? { ...scope, dormant: true } : scope,
         undefined,
@@ -2822,6 +2993,7 @@ function elaboratePass(
             variants,
             ...(variant !== undefined ? { selected: variant.key } : {}),
             ...(row.typeVariable !== undefined ? { typeTemplateId: row.typeVariable } : {}),
+            ...(defaulted ? { defaulted: true } : {}),
           },
         },
       )
@@ -2920,7 +3092,7 @@ function elaboratePass(
     const names = framesNamesOf([schema.body])
     let read: ReadonlySet<string>
     try {
-      read = Formula.parse(text, { names: names.names, inputs: names.inputs, assets: names.assets, tables, derived }).uses().names
+      read = Formula.parse(text, { names: names.names, inputs: names.inputs, assets: names.assets, typeChoices: names.typeChoices, tables, derived }).uses().names
     } catch (error) {
       if (error instanceof FormulaRefused) return []
       throw error
@@ -2952,7 +3124,8 @@ function elaboratePass(
       if (outcome.kind !== 'value' || outcome.value !== false) continue
       const fields = fieldsRead(rule.check.formula)
       if (fields.length === 1 && rule.severity !== 'warning') problems.add(fields[0]!)
-      diagnostics.push(diag(rule.severity ?? (rule.fix.length > 0 ? 'warning' : 'error'), 'schema', 'node.rule.failed', rule.message, {
+      const message = answer(rule.message, topScope, 'string') || 'The input does not satisfy this rule.'
+      diagnostics.push(diag(rule.severity ?? (rule.fix.length > 0 ? 'warning' : 'error'), 'schema', 'node.rule.failed', message, {
         data: { rule: index, hasFix: rule.fix.length > 0, fields },
         ...(fields.length === 1 && options.nodeId !== undefined
           ? { anchor: { port: { node: options.nodeId, port: asPortId(fields[0]!) } } }
@@ -3197,14 +3370,16 @@ function elaboratePass(
       readingLookups = new Set()
       const automaticIfEmptied = labelled(workOutAutomatic(fixed))
       const dependencies = [...readingLookups].filter((site) => site.call !== automaticIfEmptied.call)
-      items[index] = { ...item, automaticIfEmptied,
-        ...(dependencies.length ? { automaticIfEmptiedLookups: dependencies } : {}),
+      if (!notFoundUpstream(item.spec, automaticIfEmptied)) {
+        items[index] = { ...item, automaticIfEmptied,
+          ...(dependencies.length ? { automaticIfEmptiedLookups: dependencies } : {}),
+        }
       }
       readingLookups = undefined
       continue
     }
     const found = item.kind === 'input' ? outcomes.get(item.address.port) : undefined
-    if (found === undefined || item.kind !== 'input') continue
+    if (found === undefined || item.kind !== 'input' || notFoundUpstream(item.spec, found)) continue
     const outcome = labelled(found)
     const dependencies = [...(formulaLookups.get(item.address.port) ?? [])].filter((site) => site.call !== outcome.call)
     items[index] = { ...item, automatic: outcome, automaticContext: contextOf(sites.get(item.address.port)!.scope),
@@ -3241,6 +3416,7 @@ function elaboratePass(
     ...(Object.keys(rowLookupDependencies).length ? { rowLookupDependencies } : {}),
     ...(schema.menu === undefined ? {} : { menu: schema.menu.map((button) => ({ id: button.id, label: labelOf(button.label, button.id, topScope) })) }),
     submissionValues: [],
+    ...(statePaths.size > 0 ? { statePaths: [...statePaths] } : {}),
     ...(chunkSafe && covered ? { chunkSafe: {
       inputs: chunkSafe.inputs.filter((id) => items.some((item) => item.kind === 'input' && item.apiName === id)),
       outputs: chunkSafe.outputs,

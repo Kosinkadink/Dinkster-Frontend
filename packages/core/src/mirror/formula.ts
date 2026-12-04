@@ -27,6 +27,7 @@ import {
   roundHalfEvenToInt,
   roundIntToDigits,
 } from './expression.js'
+import { t } from '../i18n/index.js'
 
 export const FORMULA_LANGUAGE_VERSION = 1
 export const MAX_FORMULA_LENGTH = 4096
@@ -41,7 +42,7 @@ export const MAX_FORMULA_TEXT_VALUE = 65536
 const MAX_ROUND_DIGITS = 32n
 const MAX_FIXED_DIGITS = 12n
 
-export const FORMULA_ASSET_FACTS = ['width', 'height', 'frames', 'fps', 'duration', 'kind', 'filename'] as const
+export const FORMULA_ASSET_FACTS = ['width', 'height', 'frames', 'fps', 'duration', 'kind', 'filename', 'sizes'] as const
 
 const VALUE_KINDS = ['int', 'float', 'bool', 'text', 'choice'] as const
 type ValueKind = (typeof VALUE_KINDS)[number]
@@ -75,6 +76,7 @@ export interface FormulaScope {
   readonly names: ReadonlyMap<string, FormulaNameKind>
   readonly inputs?: ReadonlySet<string>
   readonly assets?: ReadonlySet<string>
+  readonly typeChoices?: ReadonlySet<string>
   readonly tables?: ReadonlyMap<string, FormulaTableValue>
   readonly derived?: ReadonlyMap<string, string>
   /** Mirror-only aliases preserve actual primitive kinds, outside ordinary row scopes. */
@@ -625,6 +627,8 @@ const ARITY: Readonly<Record<string, readonly [number, number | null]>> = {
   get: [3, 3],
   linked: [1, 1],
   linked_type: [1, 1],
+  linked_list: [1, 1],
+  selected_variant: [1, 1],
   list_count: [1, 1],
   index: [0, 0],
   key: [0, 0],
@@ -632,7 +636,7 @@ const ARITY: Readonly<Record<string, readonly [number, number | null]>> = {
   previous: [1, 1],
   ...Object.fromEntries(FORMULA_ASSET_FACTS.map((fact) => [fact, [1, 1] as const])),
 }
-const NAME_FACTS = new Set<string>(['linked', 'linked_type', 'list_count', ...FORMULA_ASSET_FACTS])
+const NAME_FACTS = new Set<string>(['linked', 'linked_type', 'linked_list', 'selected_variant', 'list_count', ...FORMULA_ASSET_FACTS])
 
 // ---------------------------------------------------------------------------
 // Reading the text: a Python expression subset with Python's tree shape
@@ -1093,6 +1097,14 @@ class Parser {
   }
 }
 
+const COMPARISON_WORDS: Readonly<Record<string, string>> = {
+  '==': 'formula.words.is', '!=': 'formula.words.isNot',
+  '<': 'formula.words.less', '<=': 'formula.words.atMost', '>': 'formula.words.more', '>=': 'formula.words.atLeast',
+}
+const NEGATED_COMPARISONS: Readonly<Record<string, string>> = {
+  '==': '!=', '!=': '==', '<': '>=', '<=': '>', '>': '<=', '>=': '<',
+}
+
 function dotted(node: Node): string | undefined {
   if (node.type === 'name') return node.name
   if (node.type === 'attribute') {
@@ -1242,8 +1254,13 @@ class Checker {
     }
     if (NAME_FACTS.has(name)) {
       const target = dotted(node.args[0]!)
+      if (name === 'selected_variant') {
+        if (target === undefined || !this.scope.typeChoices?.has(target)) refuse('selected_variant() takes the name of a closed TypeChoice input')
+        this.count()
+        return
+      }
       const allowed =
-        name === 'linked' || name === 'linked_type' || name === 'list_count'
+        name === 'linked' || name === 'linked_type' || name === 'linked_list' || name === 'list_count'
           ? (this.scope.inputs ?? new Set<string>())
           : new Set([...(this.scope.assets ?? []), ...(this.scope.inputs ?? [])])
       if (target === undefined || !allowed.has(target)) refuse(`${name}() takes the name of an input`)
@@ -1275,7 +1292,7 @@ class Checker {
         !(
           argument.type === 'call' &&
           argument.func.type === 'name' &&
-          (argument.func.name === 'list_count' || (FORMULA_ASSET_FACTS as readonly string[]).includes(argument.func.name))
+          (argument.func.name === 'linked_list' || argument.func.name === 'selected_variant' || argument.func.name === 'list_count' || (FORMULA_ASSET_FACTS as readonly string[]).includes(argument.func.name))
         )
       ) {
         refuse('known() takes a name or a fact')
@@ -1339,6 +1356,41 @@ export class Formula {
 
   evaluate(values: FormulaValues): FormulaOutcome {
     return new Evaluator(this.scope, values, new Map()).outcome(this)
+  }
+
+  /**
+   * The formula as a sentence, built from `nameOf` (a name as people see
+   * it) and `valueOf` (a value compared with that name). Undefined when it
+   * holds more than plugged-in checks, yes-or-no names, one name compared
+   * with one value, and `and`, `or` and `not` over those.
+   */
+  words(nameOf: (name: string) => string, valueOf: (name: string, value: FormulaScalar) => string): string | undefined {
+    const say = (node: Node, negated: boolean, within?: 'and' | 'or'): string | undefined => {
+      if (node.type === 'unary' && node.op === 'not') return say(node.operand, !negated, within)
+      if (node.type === 'call' && node.func.type === 'name' && node.func.name === 'linked' && node.args.length === 1) {
+        const name = dotted(node.args[0]!)
+        return name === undefined ? undefined : t(negated ? 'formula.words.notLinked' : 'formula.words.linked', { name: nameOf(name) })
+      }
+      const path = dotted(node)
+      if (path !== undefined) return t(negated ? 'formula.words.off' : 'formula.words.on', { name: nameOf(path) })
+      if (node.type === 'compare' && node.ops.length === 1) {
+        const name = dotted(node.left)
+        const right = node.comparators[0]!
+        const op = negated ? NEGATED_COMPARISONS[node.ops[0]!] : node.ops[0]!
+        const key = op === undefined ? undefined : COMPARISON_WORDS[op]
+        if (name === undefined || right.type !== 'constant' || key === undefined) return undefined
+        return t(key, { name: nameOf(name), value: valueOf(name, right.value) })
+      }
+      if (node.type === 'bool') {
+        const op = negated ? (node.op === 'and' ? 'or' : 'and') : node.op
+        const parts = node.values.map((value) => say(value, negated, op))
+        if (parts.some((part) => part === undefined)) return undefined
+        const joined = (parts as string[]).reduce((left, right) => t(`formula.words.${op}`, { left, right }))
+        return within !== undefined && within !== op ? t('formula.words.group', { words: joined }) : joined
+      }
+      return undefined
+    }
+    return say(this.tree, false)
   }
 
   /** Inspect all required operands, even when an earlier strict operand is unavailable. Lazy branches stay lazy. */
@@ -1602,6 +1654,7 @@ class Evaluator {
       this.values.onRead?.(target, name, this.checkingAvailability)
       if (name === 'linked') return this.values.linked?.get(target) ?? false
       if (name === 'linked_type') return this.values.linkedTypes?.get(target) ?? null
+      if (name === 'linked_list' && !this.values.linked?.get(target)) return false
       const fact = this.values.facts?.get(`${name}(${target})`)
       if (fact === undefined) throw STOP_UNKNOWN
       return check(fact)

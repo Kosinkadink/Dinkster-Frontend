@@ -70,6 +70,13 @@ type PreparedCommand =
   | Extract<CommandOutcome, { readonly ok: false }>
   | (Extract<CommandOutcome, { readonly ok: true }> & { readonly invocation: CommandInvocation })
 
+/** Trusted command evaluation, including geometry and invariants, without publication. */
+export type DocumentCommandEvaluator = (
+  document: WorkflowDocument,
+  invocation: CommandInvocation,
+) => Promise<Extract<CommandOutcome, { readonly ok: false }> |
+  Omit<Extract<CommandOutcome, { readonly ok: true }>, 'doc'>>
+
 export type PreparedDocumentDispatch =
   | Extract<CommandOutcome, { readonly ok: false }>
   | {
@@ -234,12 +241,14 @@ const preserverAt: Record<Exclude<DynShapePos, 'outside'>, Preserve> = {
  * skeleton without its graph would be a dangling view entry
  * (I8 doc.view.danglingGraph), so un-import removes both sides verbatim.
  */
-type ViewShapePos = 'graphsMap' | 'graphView' | 'outside'
+type ViewShapePos = 'graphsMap' | 'graphView' | 'nodesMap' | 'nodeView' | 'outside'
 
 function viewGraphShapePosition(path: readonly (string | number)[]): ViewShapePos {
   if (path[0] !== 'view' || path[1] !== 'graphs') return 'outside'
   if (path.length === 2) return 'graphsMap'
   if (path.length === 3) return 'graphView'
+  if (path[3] === 'nodes' && path.length === 4) return 'nodesMap'
+  if (path[3] === 'nodes' && path.length === 5) return 'nodeView'
   return 'outside'
 }
 
@@ -260,13 +269,13 @@ const preserveGraphViewCursor: Preserve = (current, next) => {
   return Object.freeze(base)
 }
 
-/**
- * Whole `view.graphs` map preserver, key-aware: entries whose semantic
- * graph is absent from the batch's FINAL graph membership get no skeleton
- * (their recorded op stands), everyone else's cursor is preserved.
- */
-const makePreserveViewGraphsMap = (survivingGraphs: ReadonlySet<string>): Preserve =>
-  preserveRecord(preserveGraphViewCursor, (key) => !survivingGraphs.has(key))
+const preserveNodeFrameOpen: Preserve = (current, next) => {
+  if (!isJsonObject(current) || !isJsonObject(current['frame']) || typeof current['frame']['open'] !== 'boolean') return next
+  const base = isJsonObject(next) ? next : {}
+  const frame = isJsonObject(base['frame']) ? base['frame'] : {}
+  if (frame['open'] === current['frame']['open']) return next
+  return { ...base, frame: { ...frame, open: current['frame']['open'] } }
+}
 
 /**
  * Whole graphs.<g>.actorCursors map ops: the FIRST actor allocation on a
@@ -473,7 +482,7 @@ export class DocumentStore implements DocumentStoreContract {
     }
   }
 
-  private evaluateDispatch(invocation: CommandInvocation): PreparedCommand {
+  private ownDispatch(invocation: CommandInvocation): Extract<CommandOutcome, { ok: false }> | { readonly ok: true; readonly invocation: CommandInvocation } {
     const def = this.commands.get(invocation.command)
     if (!def) {
       return {
@@ -515,8 +524,16 @@ export class DocumentStore implements DocumentStoreContract {
       command: invocation.command,
       params: ownedParams.value,
       ...(invocation.actor !== undefined ? { actor: invocation.actor } : {}),
+      ...(invocation.historyGroup === undefined ? {} : { historyGroup: Object.freeze({ ...invocation.historyGroup }) }),
     })
+    return { ok: true, invocation: ownedInvocation }
+  }
 
+  private evaluateDispatch(invocation: CommandInvocation): PreparedCommand {
+    const owned = this.ownDispatch(invocation)
+    if (!owned.ok) return owned
+    const ownedInvocation = owned.invocation
+    const def = this.commands.get(ownedInvocation.command)!
     const tx = createTransactionBuilder(this.doc, ownedInvocation.actor)
     let commandDiags: readonly Diagnostic[]
     try {
@@ -604,6 +621,44 @@ export class DocumentStore implements DocumentStoreContract {
   prepareDispatch(invocation: CommandInvocation): PreparedDocumentDispatch {
     const prepared = this.evaluateDispatch(invocation)
     if (!prepared.ok) return prepared
+    return this.stageDispatch(prepared)
+  }
+
+  /** Stage a trusted background evaluation only while its original authority is current. */
+  async prepareDispatchAsync(invocation: CommandInvocation, evaluate: DocumentCommandEvaluator): Promise<PreparedDocumentDispatch> {
+    const currentDocument = this.doc
+    const revision = this.revision
+    const undo = this.undoStack.slice()
+    const redo = this.redoStack.slice()
+    const owned = this.ownDispatch(invocation)
+    if (!owned.ok) return owned
+    const ownedInvocation = owned.invocation
+    let outcome: Awaited<ReturnType<DocumentCommandEvaluator>>
+    try {
+      outcome = await evaluate(currentDocument, ownedInvocation)
+    } catch (error) {
+      return { ok: false, diagnostics: [diag('error', 'command', 'command.threw', `${invocation.command}: ${error instanceof Error ? error.message : String(error)}`)] }
+    }
+    if (this.doc !== currentDocument || this.revision !== revision ||
+      this.undoStack.length !== undo.length || this.undoStack.some((record, index) => record !== undo[index]) ||
+      this.redoStack.length !== redo.length || this.redoStack.some((record, index) => record !== redo[index])) {
+      return { ok: false, diagnostics: [diag('error', 'command', 'command.candidate.stale', 'Prepared command is stale or already consumed')] }
+    }
+    if (!outcome.ok) return outcome
+    // Own only the returned patches, not a cloned whole document. Unchanged
+    // branches retain their identity for subscriptions and subsequent inputs.
+    const patches = ownJson({ forward: outcome.forward, inverse: outcome.inverse } as unknown as Json, { undefinedProps: 'reject' })
+    if (!patches.ok) return { ok: false, diagnostics: [diag('error', 'command', 'command.params.notJson', `Command evaluation is not JSON: ${patches.reason}`)] }
+    const { forward, inverse } = patches.value as unknown as Pick<Extract<CommandOutcome, { ok: true }>, 'forward' | 'inverse'>
+    try {
+      const doc = applyOwnedOps(currentDocument as unknown as Json, forward) as unknown as WorkflowDocument
+      return this.stageDispatch({ ...outcome, doc, forward, inverse, invocation: ownedInvocation })
+    } catch (error) {
+      return { ok: false, diagnostics: [diag('error', 'command', 'command.threw', `${invocation.command}: ${error instanceof Error ? error.message : String(error)}`)] }
+    }
+  }
+
+  private stageDispatch(prepared: Extract<PreparedCommand, { ok: true }>): PreparedDocumentDispatch {
     const { invocation: ownedInvocation, ...outcome } = prepared
     const revision = this.revision
     const currentDocument = this.doc
@@ -614,14 +669,23 @@ export class DocumentStore implements DocumentStoreContract {
     })
     const currentHistory = freezeHistory(this.historySnapshot())
     const undo = [...currentHistory.undo]
-    if (outcome.forward.length > 0) {
-      undo.push({ forward: outcome.forward, inverse: outcome.inverse })
+    const recordHistory = this.commands.get(ownedInvocation.command)?.history !== 'omit'
+    const group = ownedInvocation.historyGroup
+    const owner = group?.continuation === true ? undo.findIndex((record) => record.historyGroup === group.id) : -1
+    if (group?.continuation === true && owner < 0) return {
+      ok: false, diagnostics: [diag('error', 'command', 'history.owner.missing', 'The edit being completed is no longer in Undo')],
+    }
+    if (recordHistory && outcome.forward.length > 0) {
+      const record = { forward: outcome.forward, inverse: outcome.inverse,
+        ...(group === undefined ? {} : { historyGroup: group.id }) }
+      if (owner >= 0) undo[owner] = { ...undo[owner]!, forward: [...undo[owner]!.forward, ...record.forward], inverse: [...record.inverse, ...undo[owner]!.inverse] }
+      else undo.push(record)
       if (undo.length > this.maxUndo) undo.shift()
     }
     const history = freezeHistory({
       revision: revision + (outcome.forward.length > 0 ? 1 : 0),
       undo,
-      redo: outcome.forward.length > 0 ? [] : currentHistory.redo,
+      redo: recordHistory && outcome.forward.length > 0 ? [] : currentHistory.redo,
     })
     let consumed = false
     return Object.freeze({
@@ -663,10 +727,18 @@ export class DocumentStore implements DocumentStoreContract {
       forward,
       inverse,
       timestamp: Date.now(),
+      ...(ownedInvocation.historyGroup === undefined ? {} : { historyGroup: ownedInvocation.historyGroup.id }),
     })
-    this.undoStack.push(record)
-    if (this.undoStack.length > this.maxUndo) this.undoStack.shift()
-    this.redoStack.length = 0
+    if (this.commands.get(ownedInvocation.command)?.history !== 'omit') {
+      const owner = ownedInvocation.historyGroup?.continuation === true
+        ? this.undoStack.findIndex((item) => item.historyGroup === record.historyGroup) : -1
+      if (owner >= 0) {
+        const previous = this.undoStack[owner]!
+        this.undoStack[owner] = Object.freeze({ ...previous, forward: [...previous.forward, ...forward], inverse: [...inverse, ...previous.inverse] })
+      } else this.undoStack.push(record)
+      if (this.undoStack.length > this.maxUndo) this.undoStack.shift()
+      this.redoStack.length = 0
+    }
     this.commit(doc, Object.freeze({ kind: 'dispatch' as const, record, revision, patch: forward }))
     return outcome
   }
@@ -754,7 +826,8 @@ export class DocumentStore implements DocumentStoreContract {
    */
   historySnapshot(): HistorySnapshot {
     const detach = (records: readonly TransactionRecord[]): HistorySnapshotRecord[] =>
-      records.map((record) => ({ forward: record.forward, inverse: record.inverse }))
+      records.map((record) => ({ forward: record.forward, inverse: record.inverse,
+        ...(record.historyGroup === undefined ? {} : { historyGroup: record.historyGroup }) }))
     return { revision: this.revision, undo: detach(this.undoStack), redo: detach(this.redoStack) }
   }
 }
@@ -763,6 +836,7 @@ export class DocumentStore implements DocumentStoreContract {
 export interface HistorySnapshotRecord {
   readonly forward: readonly PatchOp[]
   readonly inverse: readonly PatchOp[]
+  readonly historyGroup?: string
 }
 
 /** Undo/redo history detached from a store or session, oldest record first. */
@@ -839,6 +913,31 @@ export function replayHistoryOps(
       op.path[2] === 'nodes' && (op.path.length <= 4 || op.path[4] === 'type')
     ),
   )) as unknown as WorkflowDocument
+  const frameSurvives = (graphId: string, nodeId: string): boolean => {
+    const before = doc.graphs[graphId]?.nodes[nodeId]
+    const after = semanticFinal.graphs[graphId]?.nodes[nodeId]
+    return after !== undefined && after.type === before?.type && subgraphDefIdOf(after.type) !== undefined
+  }
+  const preserveViewNodes = (graphId: string): Preserve =>
+    preserveRecord(preserveNodeFrameOpen, (nodeId) => !frameSurvives(graphId, nodeId))
+  const preserveViewGraph = (graphId: string): Preserve => (current, next) => {
+    const clamped = preserveGraphViewCursor(current, next)
+    if (!isJsonObject(current)) return clamped
+    const nodes = preserveViewNodes(graphId)(current['nodes'], isJsonObject(clamped) ? clamped['nodes'] : undefined)
+    if (nodes === undefined || nodes === (isJsonObject(clamped) ? clamped['nodes'] : undefined)) return clamped
+    return { ...(isJsonObject(clamped) ? clamped : {}), nodes }
+  }
+  const preserveViewGraphs: Preserve = (current, next) => {
+    if (!isJsonObject(current)) return next
+    const base: Record<string, Json> = isJsonObject(next) ? { ...next } : {}
+    let changed = false
+    for (const [graphId, graphView] of Object.entries(current)) {
+      if (!survivingGraphs.has(graphId)) continue
+      const kept = preserveViewGraph(graphId)(graphView, base[graphId])
+      if (kept !== undefined && kept !== base[graphId]) { base[graphId] = kept; changed = true }
+    }
+    return changed ? base : next
+  }
   const ownerSurvives = (key: string): boolean => {
     const owner = parseOccurrenceKey(key)
     let graph = semanticFinal.graphs[semanticFinal.root]
@@ -857,25 +956,28 @@ export function replayHistoryOps(
   const survivingOccurrences = new Set([...occurrenceKeys].filter(ownerSurvives))
   for (const op of ops) {
     let effective: PatchOp = op
+    // A graph removed by this transaction has no surviving allocation scope.
+    const graphLeaves = op.path[0] === 'graphs' && op.path.length >= 2 && !survivingGraphs.has(op.path[1] as string)
     // Cursor-shaped path AND number-typed op: a construct literally named
     // 'seq' also matches the path shape, but its value is an object -
     // that case must NOT be skipped here (its remove is a real removal)
     // and falls through to the structural dynamic-subtree handling.
     const isNumericCursorOp =
-      isAllocationCursor(op.path) &&
+      !graphLeaves && isAllocationCursor(op.path) &&
       (op.op === 'remove' ? typeof op.oldValue === 'number' : typeof op.value === 'number')
-    const dynPos = isNumericCursorOp ? 'outside' : dynamicShapePosition(op.path)
+    const dynPos = isNumericCursorOp || graphLeaves ? 'outside' : dynamicShapePosition(op.path)
     let viewPos = isNumericCursorOp || dynPos !== 'outside' ? 'outside' : viewGraphShapePosition(op.path)
     // No preservation for a view graph whose semantic graph is absent
     // from this batch's final membership - the recorded op stands.
-    if (viewPos === 'graphView' && !survivingGraphs.has(op.path[2] as string)) viewPos = 'outside'
+    if (viewPos !== 'graphsMap' && !survivingGraphs.has(op.path[2] as string)) viewPos = 'outside'
+    if (viewPos === 'nodeView' && !frameSurvives(op.path[2] as string, op.path[4] as string)) viewPos = 'outside'
     let occurrencePos =
       isNumericCursorOp || dynPos !== 'outside' || viewPos !== 'outside'
         ? 'outside'
         : occurrenceTopologyShapePosition(op.path)
     if (occurrencePos === 'topology' && !survivingOccurrences.has(op.path[1] as string)) occurrencePos = 'outside'
     const actorMapPos =
-      !isNumericCursorOp &&
+      !graphLeaves && !isNumericCursorOp &&
       dynPos === 'outside' &&
       viewPos === 'outside' &&
       occurrencePos === 'outside' &&
@@ -907,15 +1009,17 @@ export function replayHistoryOps(
           : actorMapPos
             ? preserveActorCursorsMap
             : viewPos === 'graphView'
-              ? preserveGraphViewCursor
-              : makePreserveViewGraphsMap(survivingGraphs)
+              ? preserveViewGraph(op.path[2] as string)
+              : viewPos === 'nodesMap'
+                ? preserveViewNodes(op.path[2] as string)
+                : viewPos === 'nodeView'
+                  ? preserveNodeFrameOpen
+                  : preserveViewGraphs
       const current = getAtPath(cur, op.path)
       if (options?.requireRecordedValues) {
-        // Semantic precondition, cursor-aware: cursor-bearing subtrees
-        // legitimately drift from the record ONLY by cursor advancement
-        // (other actors allocate). Normalize the recorded expectation's
-        // cursors up to the current document; any remaining difference is
-        // foreign semantic data this replay would overwrite.
+        // Normalize allocation cursors and history-free frame navigation
+        // before comparing. Other differences still refuse the replay so
+        // undo cannot overwrite another actor's edits.
         const recorded = op.op === 'add' ? undefined : (op.oldValue as Json | undefined)
         const allowed = preserveSeqCursors(current, recorded)
         const holds =

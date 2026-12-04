@@ -4,7 +4,7 @@ import { expect, nativeTest as test, selectProductOption, waitForWorkspaceReady,
 async function openPainter(page: Page, nodeId = 'paint'): Promise<void> {
   const point = await page.evaluate((nodeId) => {
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find((entry) => entry.id === nodeId)!
-    const row = node.layout.rows.find((entry) => entry.kind === 'widget' && entry.inputId === 'mask')!
+    const row = node.layout.rows.find((entry) => entry.kind === 'widget' && entry.viewId === 'core.painter')!
     const bounds = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
     return { x: bounds.left + node.x + node.layout.width / 2, y: bounds.top + node.y + row.y + row.height / 2 }
   }, nodeId)
@@ -35,7 +35,7 @@ for (const connected of [false, true]) test(`Painter ${connected ? 'connected fi
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   }, connected)
   await page.waitForFunction(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) =>
-    node.id === 'paint' && node.layout.rows.some((row) => row.kind === 'widget' && row.inputId === 'mask')))
+    node.id === 'paint' && node.layout.rows.some((row) => row.kind === 'widget' && row.viewId === 'core.painter')))
   if (connected) {
     await page.evaluate(async () => {
       const app = window.__dinksterTest!.app
@@ -49,7 +49,9 @@ for (const connected of [false, true]) test(`Painter ${connected ? 'connected fi
     return { width: base.width, height: base.height, pixel: [...base.getContext('2d')!.getImageData(0, 0, 1, 1).data] }
   })).toEqual(connected ? { width: 64, height: 128, pixel: [40, 100, 156, 255] } : { width: 128, height: 64, pixel: [18, 52, 86, 255] })
   const canvas = page.locator('.painter-canvas')
-  await page.locator('#painter-color').fill('#e12668')
+  await page.locator('#painter-color').click()
+  await page.getByRole('textbox', { name: 'Color value', exact: true }).fill('#e12668')
+  await page.getByRole('textbox', { name: 'Color value', exact: true }).press('Escape')
   const bounds = (await canvas.boundingBox())!
   await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)
   const pixels = () => canvas.evaluate((element) => {
@@ -86,12 +88,12 @@ for (const connected of [false, true]) test(`Painter ${connected ? 'connected fi
     const top = testInfo.outputPath(`${name}-canvas.png`)
     await page.getByTestId('widget-modal-surface').screenshot({ path: top })
     await testInfo.attach(`${name}-canvas`, { path: top, contentType: 'image/png' })
-    const destination = page.getByTestId('upload-destination').locator('.product-notice').first()
+    const destination = page.getByTestId('upload-destination-remember')
     await destination.scrollIntoViewIfNeeded()
     await expect(destination).toBeInViewport({ ratio: 1 })
-    const noticeBounds = (await destination.boundingBox())!
+    const destinationBounds = (await destination.boundingBox())!
     const footerBounds = (await page.getByTestId('painter-editor').locator('.product-action-footer').boundingBox())!
-    expect(noticeBounds.y + noticeBounds.height).toBeLessThanOrEqual(footerBounds.y)
+    expect(destinationBounds.y + destinationBounds.height).toBeLessThanOrEqual(footerBounds.y)
     const screenshot = testInfo.outputPath(`${name}.png`)
     await page.getByTestId('widget-modal-surface').screenshot({ path: screenshot })
     await testInfo.attach(name, { path: screenshot, contentType: 'image/png' })
@@ -133,9 +135,9 @@ for (const connected of [false, true]) test(`Painter ${connected ? 'connected fi
     })
     await expect(page.getByTestId('execution-row').first().locator('.execution-status')).toHaveText('Completed', { timeout: 30_000 })
   } else {
-    await page.evaluate(() => {
+    await page.evaluate(async () => {
       const app = window.__dinksterTest!.app
-      app.dispatchTo(app.activeTab()!, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'source', inputId: 'color', value: 0x12ab34 } })
+      await app.dispatchTo(app.activeTab()!, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'source', inputId: 'color', value: 0x12ab34 } })
     })
     await openPainter(page)
     await expect(page.getByTestId('painter-editor').getByRole('alert').filter({ hasText: 'Run the connected image source' })).toBeVisible()

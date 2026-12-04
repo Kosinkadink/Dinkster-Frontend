@@ -41,10 +41,8 @@
 .execution-log-list:focus-visible,
 .activity-log-list:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: -2px; }
 .execution-log-truncated { margin: 0; padding: var(--dinkster-space-4) var(--dinkster-space-12); color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); line-height: var(--dinkster-type-metadata-line); }
-.execution-log-node.product-button[data-size='compact'] { display: inline-block; width: 100%; min-width: 0; min-height: 0; padding: 0; border: none; color: var(--dinkster-text-primary); background: transparent; font: inherit; text-align: left; text-decoration: underline; text-decoration-color: var(--dinkster-border-subtle); text-underline-offset: calc(var(--dinkster-space-4) / 2); cursor: pointer; }
-.execution-log-node .dinkster-action-label { display: block; min-width: 0; }
+.execution-log [data-testid='execution-log-node'] { max-width: 100%; }
 .execution-log-node-empty { color: var(--dinkster-text-muted); }
-.execution-log-node:hover { text-decoration-color: currentColor; }
 .execution-log-console { font-family: var(--dinkster-font-mono); white-space: pre-wrap; }
 .execution-log-pace { margin-inline-start: var(--dinkster-space-12); color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); font-variant-numeric: tabular-nums; }
 .dinkster-log-message .dinkster-product-progress { height: calc(var(--dinkster-space-4) / 2); max-width: 320px; margin-block: var(--dinkster-space-4); background: var(--dinkster-interaction-hover); }

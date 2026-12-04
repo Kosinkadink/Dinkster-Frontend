@@ -21,6 +21,7 @@ const mountEntries = {
 } as const
 
 async function installRoutes(page: Page): Promise<void> {
+  await page.routeWebSocket('**/api/events?*', () => {})
   await page.route('**/api/assets/catalog?*', (route) => route.fulfill({ status: 503, body: 'Catalog offline' }))
   await page.route('**/api/nodes*', (route) => void route.fulfill({ json: {
     schemaVersion: 1,
@@ -28,12 +29,19 @@ async function installRoutes(page: Page): Promise<void> {
     dinkster: { version: 'test', schemaWire: 2 },
     nodes: {},
   } }))
+  const imports = { id: 'imports', path: '/imports', mode: 'readwrite', state: 'ready', kind: 'media/image' }
+  await page.route('**/api/models/settings?*', (route) => route.fulfill({ json: {
+    locations: ['left', 'right'].map((id) => ({ id, path: `/${id}`, mode: 'read', visibility: 'always-on', enabled: true, active: true, mounts: [id] })),
+    settings: { version: 1, downloadLocation: null, locations: ['left', 'right'].map((id) => ({ id, path: `/${id}`, mode: 'read', visibility: 'always-on' })) }, revision: '1', project: 'default',
+    changesAllowed: false, restartRequired: false, pendingRemovals: [],
+  } }))
   await page.route('**/api/mounts**', async (route) => {
     const url = new URL(route.request().url())
     if (url.pathname === '/api/mounts') {
       await route.fulfill({ json: { mounts: [
         { id: 'left', mode: 'read', state: 'ready' },
         { id: 'right', mode: 'read', state: 'ready' },
+        imports,
       ] } })
       return
     }
@@ -41,7 +49,12 @@ async function installRoutes(page: Page): Promise<void> {
       await route.fulfill({ json: { mounts: [
         { id: 'left', path: '/left', mode: 'read', state: 'ready' },
         { id: 'right', path: '/right', mode: 'read', state: 'ready' },
-      ] } })
+        imports,
+      ], activeMounts: [imports], importMount: 'imports' } })
+      return
+    }
+    if (url.pathname === '/api/mounts/imports/entries') {
+      await route.fulfill({ json: { entries: [] } })
       return
     }
     const match = url.pathname.match(/^\/api\/mounts\/(left|right)\/entries$/)
@@ -108,9 +121,9 @@ test('groups model versions and stages exact assets before applying', async ({ p
   })
 
   await openWidget(page, 'model', 'model')
+  await page.getByRole('button', { name: 'Browse', exact: true }).click()
   const modelEditor = page.getByTestId('asset-editor')
   await expect(modelEditor).toBeVisible()
-  await expect(modelEditor.getByRole('alert')).toContainText('Could not load models from Local assets')
   const models = modelEditor.getByRole('list', { name: 'Models', exact: true })
   await expect(models).toBeVisible()
   const alpha = models.getByRole('button', { name: /^alpha\.safetensors\b/ })
@@ -118,9 +131,9 @@ test('groups model versions and stages exact assets before applying', async ({ p
   await expect(alpha).toBeVisible()
   await expect(shared).toContainText('2 versions')
   await expect(shared).toHaveAttribute('aria-expanded', 'false')
-  const search = modelEditor.getByRole('combobox', { name: 'Search models', exact: true })
+  const search = modelEditor.getByTestId('asset-models-search')
   await expect(search).toBeVisible()
-  await expect(search).toHaveAttribute('placeholder', 'Search models')
+  await expect(search).toHaveAttribute('placeholder', 'Search checkpoints')
   await search.fill('zeta')
   await expect(models.getByRole('button')).toHaveCount(1)
   await expect(alpha).toBeVisible()
@@ -145,15 +158,16 @@ test('groups model versions and stages exact assets before applying', async ({ p
   await expect(alpha).toHaveAttribute('aria-pressed', 'true')
   const selection = modelEditor.getByTestId('asset-selection-summary')
   await expect(selection).toContainText('alpha.safetensors')
-  await selection.getByTestId('logical-model-variant-details').locator('summary').click()
-  const providers = selection.getByText('Model folder', { exact: true }).locator('..')
+  await selection.getByTestId('asset-picked-model').getByText('Details', { exact: true }).click()
+  const providers = selection.getByText('model folder', { exact: true }).locator('..')
   await expect(providers).toContainText('left')
   await expect(providers).toContainText('right')
-  await page.screenshot({ path: test.info().outputPath('model-source-offline.png') })
+  await page.screenshot({ path: test.info().outputPath('model-selection-details.png') })
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revision)
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.model!.values.model)).toBeNull()
 
-  await page.getByTestId('logical-model-refresh').click()
+  await modelEditor.getByRole('button', { name: 'Options', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Refresh', exact: true }).click()
   await expect(alpha).toBeVisible()
   await expect(shared).toContainText('2 versions')
   await expect(versions.getByRole('button')).toHaveCount(2)
@@ -170,13 +184,12 @@ test('groups model versions and stages exact assets before applying', async ({ p
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revision + 1)
 
   await openWidget(page, 'media', 'image')
-  await page.getByRole('button', { name: 'Browse folders', exact: true }).click()
+  await page.getByRole('button', { name: 'Browse', exact: true }).click()
   const mediaEditor = page.getByTestId('asset-editor')
   await expect(mediaEditor).toBeVisible()
   await expect(mediaEditor.getByTestId('collection-panel')).toBeVisible()
-  await selectProductOption(page, mediaEditor.getByTestId('asset-source-select'), 'mount:left')
+  await mediaEditor.getByTestId('asset-chooser-place').filter({ hasText: /^left$/ }).click()
   await expect(mediaEditor.getByTestId('collection-items')).toHaveAttribute('data-mode', 'grid')
   await expect(mediaEditor.getByTestId('asset-upload-trigger')).toBeEnabled()
-  await expect(mediaEditor.getByText('up to 256 MB', { exact: true })).toBeVisible()
   await expect(mediaEditor.getByRole('option', { name: /photo\.png/ })).toBeVisible()
 })

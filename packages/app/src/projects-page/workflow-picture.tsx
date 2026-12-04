@@ -45,6 +45,7 @@ export function WorkflowPicture(props: {
         const view = props.widgets.viewsFor(spec.widgetType).find((candidate) => candidate.id === viewId)
         return view ? { viewId, rows: view.measure(spec).rows } : undefined
       }
+      widgetMeasure.unavailable = (spec) => props.widgets.kind(spec.widgetType) === undefined
       const scene = buildScene({
         document: props.document,
         graphId: props.document.root,

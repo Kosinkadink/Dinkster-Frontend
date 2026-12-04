@@ -39,6 +39,8 @@ export const canvasPaintTokens = {
     },
   },
   grid: { spacing: 32, minScreenSpacing: 12, dotRadius: 1.5 },
+  frameGrid: { spacing: 10, minScreenSpacing: 5, dotRadius: 0.94 },
+  frameResizeGrip: { inset: 4, length: 8, shortLength: 3 },
   hit: {
     pinRadius: 9,
     resizeSize: 10,
@@ -160,6 +162,8 @@ export const canvasPaintTokens = {
     textOutputMinRows: 2,
     /** Waveform, two transport rows and padding, without the caption. */
     audioPreview: { minWidth: 240, minHeight: 126 },
+    /** Matches an open frame editor's width, including its option box and node padding. */
+    videoPreview: { minWidth: 296 },
     /**
      * The bar of a node whose preview is open: the text box's bar
      * (`widget.textBoxEdge`), its top `barRise` above the node's bottom edge
@@ -283,6 +287,8 @@ export const canvasPaintTokens = {
       dropLine: 2,
       /** A remove cross; a field it ends stops `fieldGap` before it. */
       cross: { size: 7, reserve: 18, stroke: 1, fieldGap: 4 },
+      /** The bar at the left of the branch a Switch's pick names, against the group outline's inner side; as tall as the row less `inset`. */
+      pickMark: { width: 3, inset: 4, radius: 1.5 },
       /** Name, arrow, dot and count room beside a header's text. */
       widthPadding: 40,
       /** Center distance of the pins a closed box gathers at one end, by how many there are. */
@@ -307,7 +313,13 @@ export const canvasPaintTokens = {
   },
   region: {
     inset: 3,
+    wallWidth: 40,
+    footHeight: canvasSemanticTokens.space[8],
+    markHeight: 18,
+    markInset: 4,
+    markLineGap: 4.5,
     stroke: 1,
+    wallLabelCasingStroke: 4,
     glyphInset: 6,
     glyphRadius: 5,
     glyphStartAngle: 0.25,
@@ -318,6 +330,16 @@ export const canvasPaintTokens = {
     fontReduction: 2,
     labelInset: canvasSemanticTokens.space[16],
     titleGap: canvasSemanticTokens.space[8],
+    returnLine: {
+      trackGap: canvasSemanticTokens.space[8],
+      inset: canvasSemanticTokens.space[8],
+      radius: canvasSemanticTokens.space[8],
+      stroke: 1.5,
+      dot: 1,
+      gap: 5,
+      speed: 0.025,
+      arrowSize: 4,
+    },
   },
   pin: {
     dividerScreen: 1,
@@ -465,15 +487,6 @@ export const canvasPaintTokens = {
     capHeight: 0.714,
     smallMinSize: 9,
     smallReduction: 1,
-    adornmentMinSize: 8,
-    adornmentReduction: 2,
-  },
-  adornment: {
-    antialiasPadding: 2,
-    boundsFontFactor: 2,
-    linkOffsetY: -7,
-    outputPinGap: canvasSemanticTokens.space[4],
-    outputOffsetY: 10,
   },
   /** The filled circle icon's radius is a share of the icon's drawn size. */
   icon: { circleRadiusRatio: 11 / 30, viewBoxSize: 24, stroke: 2 },
@@ -515,6 +528,13 @@ export const canvasPaintTokens = {
       thumbHeight: canvasSemanticTokens.space[16],
       thumbMaxWidth: 28,
       radius: canvasSemanticTokens.space[4],
+      /** Icon buttons, count and size the host draws at the right of a picture's caption row. */
+      controls: {
+        buttonInset: 2,
+        gap: canvasSemanticTokens.space[4],
+        countPadding: 2,
+        detailMargin: canvasSemanticTokens.space[4],
+      },
     },
   },
   lensAffordance: {
@@ -523,23 +543,19 @@ export const canvasPaintTokens = {
     rowPadding: canvasSemanticTokens.space[8],
     previewSize: canvasSemanticTokens.space[16],
     previewInset: canvasSemanticTokens.space[8],
-    disabledOpacity: 0.45,
     stroke: 1.5,
     radius: 3,
+    /** Width of the accent bar at a chosen field's left edge. */
+    bar: 3,
     check: { startX: 0.25, startY: 0.52, middleX: 0.43, middleY: 0.7, endX: 0.76, endY: 0.32 },
-    plus: { start: 0.3, end: 0.7 },
   },
   dataPanel: {
     borderInset: 1,
     minHeight: 10,
     minWidth: 20,
-    scrimOpacity: 0.92,
-    rowHeight: 17,
-    verticalPadding: 3,
-    horizontalPaddingReduction: 2,
-    labelRatio: 0.45,
-    staleOpacity: 0.55,
     valueGap: canvasSemanticTokens.space[8],
+    clockSize: 10,
+    clockGap: canvasSemanticTokens.space[4],
   },
   opacity: {
     hidden: 0,
@@ -613,7 +629,8 @@ export const canvasPaintTokens = {
       thumbRadius: canvasSemanticTokens.space[4],
     },
     chevron: { stroke: 1.5, topOffset: -2, bottomOffset: 1 },
-    scrollbarMinThumbRatio: 2,
+    // The shortest thumb of a text box's scrollbar, as the shared bar keeps it.
+    scrollbarMinThumb: 24,
     /**
      * The short bar on a text box's bottom edge, measured from the row's
      * bottom. The bar widens under the pointer and while dragged;
@@ -765,6 +782,12 @@ export const IN_NODE_EDITORS: Readonly<Record<string, {
   },
   // Wipe divider, Image A frame, Image B frame.
   'core.imageCompare': { picture: 180, controlRows: 3 },
+  'core.crop': { picture: 144, controlRows: 1 },
+  'core.trim': { picture: 144, controlRows: 3 },
+  // A picked point's x and y, or the frame ruler while the mask has more than one frame.
+  'core.shape': { picture: 200, controlRows: 0 },
+  'core.regions': { picture: 200, controlRows: 0 },
+  'core.videoFrames': { picture: 180, controlRows: 1 },
   // The camera position under the orbit and elevation pictures.
   'core.cameraAngle': { picture: 150, controlRows: 1 },
   // Interpolation; Position; Value; Delete point; and, for a curve that declares a histogram,
@@ -909,16 +932,22 @@ export interface DesignTokens {
     readonly groupDefault: string
     readonly title: string
     readonly label: string
+    /** The accent mark on a pressed canvas icon toggle. */
+    readonly pressedIcon: string
     readonly valueMark: string
     /** The two squares of the pattern under a color square with opacity. */
     readonly swatchChecker: string
     readonly swatchCheckerAlt: string
+    readonly previewChecker: string
+    readonly previewCheckerAlt: string
     /** The one-pixel edge inside a color square, so white, black and colors near the node still show. */
     readonly swatchEdge: string
     readonly value: string
     readonly widgetBackground: string
     /** Muted compact-control tracks and glyphs. */
     readonly widgetAffordance: string
+    /** The resting thumb of Dinkster's drawn scrollbar, as the shared DOM bar paints it. */
+    readonly scrollbarThumb: string
     /** Active compact-control state. */
     readonly widgetAffordanceActive: string
     /** Low-contrast bounded-numeric value-zone fill. */
@@ -939,6 +968,8 @@ export interface DesignTokens {
     readonly rowLink: string
     /** The cyan subgraph icon on a field shown on the subgraph node without a wire. */
     readonly subgraphMark: string
+    /** The mark at the left of the branch a Switch's pick names. */
+    readonly pickedBranch: string
     /** A box's outline, and the outline of a box inside a box. */
     readonly boxOutline: string
     readonly boxInnerOutline: string
@@ -975,8 +1006,6 @@ export interface DesignTokens {
      * text and wired values use companionValue instead.
      */
     readonly companionEstimate: string
-    /** Header chip naming a muted node's execution mode. */
-    readonly mutedBadge: string
     /** Header chip naming a bypassed node's execution mode. */
     readonly bypassedBadge: string
     /**
@@ -1011,6 +1040,8 @@ export const previousCanvasTypePaint: Pick<DesignTokens, 'typeColors' | 'typeFal
     IMAGE: '#64B5F6',
     LATENT: '#FF9CF9',
     MASK: '#81C784',
+    REGION: '#9494F5',
+    json: '#F05FA6',
     MODEL: '#B39DDB',
     STYLE_MODEL: '#C2FFAE',
     VAE: '#FF6E6E',
@@ -1120,7 +1151,7 @@ export function canvasTypePaintForTheme(theme: 'dark' | 'light'): Pick<DesignTok
         INT: '#9D59BA', BOOLEAN: '#CC4077', COMBO: '#86716A',
       } : {
         CLIP: '#A18600', CLIP_VISION: '#6E8E90', CONDITIONING: '#BA7B24', CONTROL_NET: '#489778',
-        IMAGE: '#4F8EC1', LATENT: '#B770B2', MASK: '#609563', MODEL: '#9280B3',
+        IMAGE: '#4F8EC1', LATENT: '#B770B2', MASK: '#609563', REGION: '#5B5BC0', json: '#B83275', MODEL: '#9280B3',
         STYLE_MODEL: '#6F9264', VAE: '#DE6060', NOISE: '#888888', GUIDER: '#3C9595',
         SAMPLER: '#A67F7F', SIGMAS: '#739073', TAESD: '#9A8751',
       }),
@@ -1160,20 +1191,23 @@ export function canvasColorsForTheme(theme: 'dark' | 'light'): DesignTokens['col
     groupDefault: tokens.border.strong,
     title: tokens.text.primary,
     label: tokens.text.secondary,
+    pressedIcon: tokens.meaning.accent.foreground,
     // A word or icon before a value that describes it, such as a seed's mode.
     valueMark: tokens.text.muted,
     swatchChecker: tokens.checker.dark,
     swatchCheckerAlt: tokens.checker.light,
+    previewChecker: tokens.transparency.base,
+    previewCheckerAlt: tokens.transparency.square,
     swatchEdge: tokens.border.strong,
     value: tokens.text.primary,
     widgetBackground: tokens.surface.field,
     widgetAffordance: tokens.text.disabled,
+    scrollbarThumb: tokens.border.subtle,
     widgetAffordanceActive: tokens.border.focus,
     widgetRangeFill: tokens.interaction.selectedOverlay,
     widgetRangeFillAccent: accentTint(tokens.border.focus, canvasPaintTokens.widget.rangeFillAccentOpacity),
     // Link and execution-mode semantics do not change with shell themes.
     linkDefault: '#8d9aa5',
-    mutedBadge: '#4a4a5e',
     bypassedBadge: '#69449a',
     bypassWash: 'rgba(147, 88, 220, 0.28)',
     selection: tokens.border.focus,
@@ -1183,6 +1217,7 @@ export function canvasColorsForTheme(theme: 'dark' | 'light'): DesignTokens['col
     modifiedIndicator: tokens.meaning.accent.foreground,
     rowLink: tokens.meaning.accent.foreground,
     subgraphMark: tokens.meaning.accent.foreground,
+    pickedBranch: tokens.meaning.accent.foreground,
     companionValue: tokens.text.secondary,
     companionUnproven: tokens.meaning.info.foreground,
     companionEstimate: tokens.meaning.success.foreground,
@@ -1225,6 +1260,7 @@ export function typeColor(tokens: DesignTokens, typeName: string): string {
   // base element (single canonical parser, core-owned).
   let base = typeName
   for (let inner = parseListTypeId(base) ?? parseAssetTypeId(base); inner !== undefined; inner = parseListTypeId(base) ?? parseAssetTypeId(base)) base = inner
+  const canonical = base
   base = typeDisplayAliases[base] ?? base
   const namespaced = base.startsWith('comfy.') || base.startsWith('core.')
     ? base.slice(base.indexOf('.') + 1)
@@ -1233,7 +1269,7 @@ export function typeColor(tokens: DesignTokens, typeName: string): string {
   // like an inherited member (e.g. 'constructor') must miss, not resolve.
   const colorOf = (key: string): string | undefined =>
     Object.hasOwn(tokens.typeColors, key) ? tokens.typeColors[key] : undefined
-  const known = colorOf(base) ?? colorOf(namespaced.toUpperCase())
+  const known = colorOf(canonical) ?? colorOf(base) ?? colorOf(namespaced.toUpperCase())
   if (known) return known
   let h = 0
   for (let i = 0; i < base.length; i++) h = (h * 31 + base.charCodeAt(i)) >>> 0

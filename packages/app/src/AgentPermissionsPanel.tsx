@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show } from 'solid-js'
 import type { Delegation, DinksterConnection, PrincipalSummary } from '@dinkster/client'
 import { ProductCheckbox } from './ProductControls.js'
-import { createPageLoad, ProductPageLoad, ProductSelect } from '@dinkster/ui'
+import { copyText, createPageLoad, invalidatePageReads, ProductPageLoad, ProductSelect } from '@dinkster/ui'
 import { ProductField, ProductNotice } from './ProductForm.js'
 import { useAppMessage } from './locale.js'
 import { failureMessage, pageLoadFailure } from './request-failure.js'
@@ -30,7 +30,7 @@ export async function readAgentPermissions(connection: PermissionsConnection) {
   return { principals, delegations }
 }
 
-export function AgentPermissionsPanel(props: { readonly connection: PermissionsConnection; readonly backendLabel: string; readonly initialRead?: () => ReturnType<typeof readAgentPermissions> }) {
+export function AgentPermissionsPanel(props: { readonly connection: PermissionsConnection; readonly backendLabel: string; readonly initialValue?: Awaited<ReturnType<typeof readAgentPermissions>> | undefined; readonly initialRead?: () => ReturnType<typeof readAgentPermissions> }) {
   const message = useAppMessage()
   const [principals, setPrincipals] = createSignal<readonly PrincipalSummary[]>()
   const writes = new Map<string, { pending: Promise<void>; revision: number; stored: Readonly<Record<string, boolean>>; errors: Map<string, string> }>()
@@ -49,7 +49,7 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
   const load = createMemo(() => {
     principal()()
     const connection = props.connection
-    const page = createPageLoad<{ principals: readonly PrincipalSummary[]; delegations: readonly Delegation[]; permissionRevision: number }>()
+    const page = createPageLoad<{ principals: readonly PrincipalSummary[]; delegations: readonly Delegation[]; permissionRevision: number }>(props.initialValue ? { ...props.initialValue, permissionRevision } : undefined)
     let initialRead = props.initialRead
     const read = async () => {
       const revision = permissionRevision
@@ -103,6 +103,7 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
   const connectAgent = async (): Promise<void> => {
     const owner = load()
     const current = generation
+    invalidatePageReads(owner.connection)
     setBusy(true)
     setNotice('')
     setToken('')
@@ -115,12 +116,13 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
       setToken(result.token)
       await owner.page.load(owner.read)
     } catch (error) { if (current === generation) setNotice(failureMessage(error, message('request.agentConnectFailed'))) }
-    finally { if (current === generation) setBusy(false) }
+    finally { invalidatePageReads(owner.connection); if (current === generation) setBusy(false) }
   }
 
   const revoke = async (id: string): Promise<void> => {
     const owner = load()
     const current = generation
+    invalidatePageReads(owner.connection)
     setBusy(true)
     setToken('')
     try {
@@ -128,12 +130,13 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
       if (current === generation) await owner.page.load(owner.read)
     }
     catch (error) { if (current === generation) setNotice(failureMessage(error, message('request.revokeFailed'))) }
-    finally { if (current === generation) setBusy(false) }
+    finally { invalidatePageReads(owner.connection); if (current === generation) setBusy(false) }
   }
 
   const toggle = async (principal: PrincipalSummary, category: string, value: boolean): Promise<void> => {
     const current = generation
     const connection = props.connection
+    invalidatePageReads(connection)
     permissionRevision++
     activeWrites++
     const id = principal.principalId
@@ -153,6 +156,7 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
         if (current !== generation) return
         state.errors.set(category, failureMessage(cause, message('request.permissionsSaveFailed')))
       } finally {
+        invalidatePageReads(connection)
         if (current === generation) {
           permissionRevision++
           activeWrites--
@@ -192,7 +196,7 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
               <button type="button" onClick={() => {
                 const current = generation
                 const copied = token()
-                void navigator.clipboard.writeText(copied).then(() => {
+                void copyText(copied).then(() => {
                   if (current === generation && copied === token()) setToken('')
                 }).catch(() => {
                   if (current === generation && copied === token()) setNotice(message('agentPermissions.clipboardUnavailable'))
@@ -212,11 +216,14 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
           </div>
         </Show>
         <div class="agent-permissions-list dinkster-list-rows">
-          <Index each={principals()}>{(principal) => (
+          <Index each={principals()}>{(principal) => {
+            const person = () => principal().kind === 'human'
+            const label = () => person() ? message('agentPermissions.you') : principal().principalId
+            return (
             <div class="agent-permissions-row dinkster-list-row" data-testid="agent-permissions-row">
               <div class="agent-permissions-identity">
-                <strong>{principal().principalId}</strong>
-                <span class="backend-badge">{principal().kind}</span>
+                <strong>{label()}</strong>
+                <Show when={!person()}><span class="backend-badge">{principal().kind}</span></Show>
               </div>
               <div class="agent-permissions-controls">
                 <For each={orderedCategories(principal().categories)}>{(category) => (
@@ -225,7 +232,7 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
                       checked={principal().categories[category] === true}
                       testId="agent-permission-toggle"
                       dataAttributes={{ 'data-category': category }}
-                      ariaLabel={message('agentPermissions.aria.category', { category: categoryLabel(category), principal: principal().principalId })}
+                      ariaLabel={message('agentPermissions.aria.category', { category: categoryLabel(category), principal: label() })}
                       onChange={(checked) => void toggle(principal(), category, checked)}
                     />
                     <span>{categoryLabel(category)}</span>
@@ -236,7 +243,8 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
                 <ProductNotice tone="error" testId="agent-permissions-error">{message()}</ProductNotice>
               )}</Show>
             </div>
-          )}</Index>
+            )
+          }}</Index>
         </div>
       </section>
     </Show>

@@ -22,6 +22,7 @@ import { ProductIcon } from './controls.js'
 import { useProductStrings } from './strings.js'
 import { useFieldFocus } from './field-focus.js'
 import { ProductTooltip } from './tooltip.js'
+import { ProductScrollbar } from './scroll.js'
 import { attachDomTooltips, TooltipController, type DomTooltipTarget } from './tooltip-controller.js'
 
 export function ProductBrandMark() {
@@ -204,6 +205,8 @@ export function ProductWindowToolbar(props: {
   platform: 'darwin' | 'win32' | 'linux'
   brand: JSX.Element
   search: JSX.Element
+  /** Controls drawn just left of the search action, which stays centred. */
+  navigation?: JSX.Element
   actions: JSX.Element | ((narrow: Accessor<boolean>) => JSX.Element)
   service?: string | undefined
   serviceKind?: 'qa' | 'custom' | undefined
@@ -213,21 +216,31 @@ export function ProductWindowToolbar(props: {
 }) {
   let host!: HTMLElement
   let search!: HTMLDivElement
+  let navigation: HTMLDivElement | undefined
   const [narrow, setNarrow] = createSignal(false)
   onMount(() => {
     const observer = new ResizeObserver(() => {
       const frame = host.getBoundingClientRect()
       const slot = search.getBoundingClientRect()
-      const action = search.firstElementChild as HTMLElement | null
+      const action = search.querySelector<HTMLElement>(
+        ':scope > .dinkster-window-action',
+      )
       const width = action?.getBoundingClientRect().width ?? 0
+      // Navigation precedes the action in the row and moves with it, so the action never centres
+      // closer to the slot's start than the navigation's width.
+      const reserved = navigation?.isConnected
+        ? navigation.getBoundingClientRect().width +
+          parseFloat(getComputedStyle(navigation).marginRight)
+        : 0
       const left = Math.max(
-        0,
+        reserved,
         Math.min(
           slot.width - width,
           frame.left + (frame.width - width) / 2 - slot.left,
         ),
       )
-      if (action) action.style.left = `${left}px`
+      if (action) action.style.left = `${left - reserved}px`
+      if (navigation) navigation.style.left = `${left - reserved}px`
       setNarrow(
         frame.width -
           parseFloat(getComputedStyle(host).paddingLeft) -
@@ -237,6 +250,7 @@ export function ProductWindowToolbar(props: {
     })
     observer.observe(host)
     observer.observe(search)
+    if (navigation) observer.observe(navigation)
     onCleanup(() => observer.disconnect())
   })
   return (
@@ -250,6 +264,14 @@ export function ProductWindowToolbar(props: {
       <div class="dinkster-window-toolbar">
         <div class="dinkster-window-toolbar-brand">{props.brand}</div>
         <div ref={search} class="dinkster-window-toolbar-search">
+          <Show when={props.navigation}>
+            <div
+              ref={navigation}
+              class="dinkster-window-toolbar-navigation"
+            >
+              {props.navigation}
+            </div>
+          </Show>
           {props.search}
         </div>
         <div class="dinkster-window-toolbar-actions">
@@ -352,6 +374,8 @@ function ProductNavigationGroups(props: {
   )
 }
 
+const mountedShells = new WeakMap<Document, number>()
+
 export function ProductShell(props: {
   title: string
   navigation: readonly ProductNavigationItem[]
@@ -380,9 +404,21 @@ export function ProductShell(props: {
     },
   })
   onMount(() => {
+    const document = shell.ownerDocument
+    mountedShells.set(document, (mountedShells.get(document) ?? 0) + 1)
+    document.documentElement.setAttribute('data-shell-topbar', '')
     const detach = attachDomTooltips(shell, tooltips)
     const unsubscribe = tooltips.subscribe(() => setTooltip(tooltips.visible))
-    onCleanup(() => { detach(); unsubscribe(); tooltips.hide() })
+    onCleanup(() => {
+      detach()
+      unsubscribe()
+      tooltips.hide()
+      const remaining = mountedShells.get(document)! - 1
+      if (remaining === 0) {
+        mountedShells.delete(document)
+        document.documentElement.removeAttribute('data-shell-topbar')
+      } else mountedShells.set(document, remaining)
+    })
   })
   const [open, setOpen] = createSignal(false)
   const [paintReady, setPaintReady] = createSignal(false)
@@ -403,6 +439,7 @@ export function ProductShell(props: {
   const navigationId = createUniqueId()
   let navigationToggle!: HTMLButtonElement
   let sidebar!: HTMLElement
+  let nav!: HTMLElement
   let main!: HTMLElement
   const select = (event: MouseEvent, href: string) => {
     if (
@@ -484,6 +521,7 @@ export function ProductShell(props: {
         <Show when={props.navigation.length > 0}>
           <aside class="dinkster-sidebar" data-open={open()} ref={sidebar}>
             <nav
+              ref={nav}
               id={navigationId}
               class="dinkster-nav"
               aria-label={strings.mainNavigation}
@@ -530,7 +568,9 @@ export function ProductShell(props: {
                 }}
               </For>
             </nav>
+            <ProductScrollbar target={() => nav} />
           </aside>
+          <ProductScrollbar target={() => sidebar} />
         </Show>
         <main
           class="dinkster-page"
@@ -542,6 +582,7 @@ export function ProductShell(props: {
         </main>
       </div>
       <Show when={tooltip()}>{(tip) => <ProductTooltip tip={tip()} label={strings.contextHelp} />}</Show>
+      <ProductScrollbar page />
     </div>
   )
 }
@@ -608,6 +649,8 @@ export function ProductListRow(props: {
   action?: JSX.Element
   status?: JSX.Element
   expanded?: boolean
+  /** Keeps the fold arrow's space but does not draw it, also on a row that does not fold, so this row's text lines up with rows that fold. */
+  quietFold?: boolean
   onToggle?: (expanded: boolean) => void
   onActivate?: () => void
   ref?: (element: HTMLButtonElement) => void
@@ -621,7 +664,7 @@ export function ProductListRow(props: {
   const detailsId = createUniqueId()
   const expandable = () => props.expanded !== undefined
   const copy = () => <>
-    <Show when={expandable()}><ProductIcon icon={ChevronRight} /></Show>
+    <Show when={expandable() || props.quietFold === true}><ProductIcon icon={ChevronRight} /></Show>
     {props.leading}
     <span class="dinkster-row-copy">
       <span>{props.title}</span>
@@ -632,7 +675,7 @@ export function ProductListRow(props: {
     <Show when={props.trailing}>{(trailing) => <span class="dinkster-row-trailing">{trailing()}</span>}</Show>
   </>
   return (
-    <li {...props.dataAttributes} class="dinkster-row" data-testid={props.testId} data-expanded={props.expanded}>
+    <li {...props.dataAttributes} class="dinkster-row" data-testid={props.testId} data-expanded={props.expanded} data-quiet-fold={props.quietFold ? '' : undefined}>
       <div class="dinkster-row-heading">
         <Show when={props.onToggle || props.onActivate} fallback={<div class="dinkster-row-main">{copy()}</div>}>
           <button
@@ -666,8 +709,11 @@ export function ProductTable<T>(props: {
   columns: readonly { label: string; cell: (row: T) => JSX.Element }[]
   rows: readonly T[]
 }) {
+  let scroll!: HTMLDivElement
   return (
+    <>
     <div
+      ref={scroll}
       class="dinkster-table-scroll"
       data-variant={props.variant}
       role="region"
@@ -696,7 +742,14 @@ export function ProductTable<T>(props: {
         </tbody>
       </table>
     </div>
+    <ProductScrollbar target={() => scroll} />
+    </>
   )
+}
+
+/** A short line under a table cell's value, such as why that value changes. */
+export function ProductTableNote(props: { tone?: 'warning'; children: JSX.Element }) {
+  return <span class="dinkster-table-note" data-tone={props.tone}>{props.children}</span>
 }
 
 export function ProductDialogEmptyState(props: {

@@ -523,6 +523,75 @@ const growthRowsOf = (scene: Scene, id: string) =>
 const portRowsOf = (scene: Scene, id: string) =>
   nodeOf(scene, id).layout.rows.filter((r) => r.kind === 'ports')
 
+it('hides rows only for a known wired outer list and works out automatic values from that same fact', () => {
+  const receiver = schemaOf('Receiver', [
+    input('values', { type: { kind: 'wildcard' }, optional: true }),
+    input('frames', { type: { kind: 'concrete', name: 'FLOAT' }, ...floatWidget(7), visible: { formula: 'not known(linked_list(values)) or not linked_list(values)' } }),
+    input('answer', { type: { kind: 'concrete', name: 'FLOAT' }, ...floatWidget(99), automatic: { formula: '13 if linked_list(values) else 5' } }),
+  ])
+  const sink = schemaOf('Sink', [input('amount', { type: { kind: 'concrete', name: 'FLOAT' }, ...floatWidget(0) })])
+  const element: TypeExpr = { kind: 'variable', templateId: 'T' }
+  for (const [type, linked, shown, answer] of [
+    [IMAGE, false, true, 5],
+    [IMAGE, true, true, 5],
+    [{ kind: 'list', element }, true, false, 13],
+    [{ kind: 'asset', element: { kind: 'list', element } }, true, true, 5],
+    [{ kind: 'wildcard' }, true, true, 99],
+  ] as const) {
+    const source = schemaOf('Source', [{ kind: 'output', id: 'out', type }])
+    const native = (type: string) => type === 'Receiver' ? receiver : type === 'Sink' ? sink : source
+    const flatDocument = docOf({ g0: { nodes: { source: { type: 'Source' }, receiver: { type: 'Receiver' }, sink: { type: 'Sink' } },
+      links: [[{ node: 'receiver', tap: 'answer' }, ['sink', 'amount']],
+        ...(linked ? [[['source', 'out'], ['receiver', 'values']]] as [End, End][] : [])],
+    } }, { g0: { nodes: { source: { position: { x: 0, y: 0 } }, receiver: { position: { x: 300, y: 0 } } } } })
+    const nestedDocument = docOf({
+      g0: { nodes: { source: { type: 'Source' }, box: { type: '#detail' } },
+        links: linked ? [[['source', 'out'], ['box', 'values']]] : [] },
+      detail: { nodes: { receiver: { type: 'Receiver' }, sink: { type: 'Sink' } },
+        links: [[{ node: 'receiver', tap: 'answer' }, ['sink', 'amount']]],
+        boundary: { inputs: [{ id: 'values', binds: { kind: 'port', node: 'receiver', port: 'values' } }] } },
+    })
+    for (const [document, graphId, path] of [[flatDocument, 'g0', []], [nestedDocument, 'detail', [asNodeId('box')]]] as const) {
+      const resolve = documentResolver(document, native)
+      const scene = buildScene({ document, graphId, resolve,
+        ...(path.length > 0 ? { occurrence: { owner: { instancePath: [], node: path[0]! }, plannerAvailable: true },
+          occurrenceView: occurrenceDynamicView(document, resolve, path) } : {}),
+        tokens: defaultTokens, measure, widgetMeasure })
+      expect(widgetRowsOf(scene, 'receiver').some((row) => row.inputId === 'frames')).toBe(shown)
+      expect(nodeOf(scene, 'receiver').elaborated?.items.find((item) => item.kind === 'input' && item.spec.id === 'answer'))
+        .toMatchObject({ automatic: { value: answer, state: answer === 99 ? 'default' : 'worked-out' } })
+      const result = compile({ document, revision: 0, resolve,
+        scope: { kind: 'full' }, connection: asConnectionId('wire-shape'), schemaHash: 'wire-shape' })
+      expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+      if (result.ok) expect(result.artifact.prompt[path.length > 0 ? 'box.sink' : 'sink']!.inputs.amount).toBe(answer)
+    }
+    const exposedFrames = docOf({
+      g0: { nodes: { box: { type: '#detail' }, sink: { type: 'Sink' } },
+        links: [[{ node: 'box', tap: 'answer' }, ['sink', 'amount']]] },
+      detail: { nodes: { source: { type: 'Source' }, receiver: { type: 'Receiver' } },
+        links: linked ? [[['source', 'out'], ['receiver', 'values']]] : [],
+        boundary: { inputs: ['frames', 'answer'].map((id) => ({ id, promoted: true, binds: { kind: 'port', node: 'receiver', port: id } })) } },
+    })
+    const twiceExposed = docOf({
+      g0: { nodes: { box: { type: '#middle' }, sink: { type: 'Sink' } },
+        links: [[{ node: 'box', tap: 'answer' }, ['sink', 'amount']]] },
+      middle: { nodes: { inside: { type: '#detail' } },
+        boundary: { inputs: ['frames', 'answer'].map((id) => ({ id, promoted: true, binds: { kind: 'port', node: 'inside', port: id } })) } },
+    })
+    for (const document of [exposedFrames, { ...twiceExposed, graphs: { ...twiceExposed.graphs, detail: exposedFrames.graphs.detail! } }]) {
+      const resolve = documentResolver(document, native)
+      const scene = buildScene({ document, graphId: 'g0', resolve, tokens: defaultTokens, measure, widgetMeasure })
+      expect(widgetRowsOf(scene, 'box').some((row) => row.inputId === 'frames')).toBe(shown)
+      expect(nodeOf(scene, 'box').elaborated?.items.find((item) => item.kind === 'input' && item.spec.id === 'answer'))
+        .toMatchObject({ automatic: { value: answer, state: answer === 99 ? 'default' : 'worked-out' } })
+      const result = compile({ document, revision: 0, resolve,
+        scope: { kind: 'full' }, connection: asConnectionId('wire-shape'), schemaHash: 'wire-shape' })
+      expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+      if (result.ok) expect(result.artifact.prompt.sink!.inputs.amount).toBe(answer)
+    }
+  }
+})
+
 /** Plain frames for command params (structural copies of pin annotations). */
 const framesParam = (frames: readonly MaterializeFrame[]) =>
   frames.map((f) => ({ construct: f.construct, members: [...f.members], ...(f.seq !== undefined ? { seq: f.seq } : {}) }))

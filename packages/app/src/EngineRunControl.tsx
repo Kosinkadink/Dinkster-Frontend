@@ -1,12 +1,13 @@
 import { Match, Show, Switch, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, onMount, type JSX } from 'solid-js'
 import { fetchSupervisorEngineLog, type SupervisorStatus } from '@dinkster/client'
-import { ProductButton, ProductCodeBlock, ProductDialog, ProductIcon, ProductLoading, ProductSpinner, ProductTextButton } from '@dinkster/ui'
+import { ProductButton, ProductCodeBlock, ProductDialog, ProductIcon, ProductLoading, ProductSpinner, ProductScrollbar } from '@dinkster/ui'
 import CircleAlert from 'lucide-solid/icons/circle-alert'
 import Power from 'lucide-solid/icons/power'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 import Server from 'lucide-solid/icons/server'
 import { useAppMessage } from './locale.js'
 import { SandboxRemediation, sandboxRemediationCommands } from './SandboxRemediation.js'
+import ScrollText from 'lucide-solid/icons/scroll-text'
 
 export function EngineRunControl(props: {
   readonly status: SupervisorStatus
@@ -91,7 +92,7 @@ export function EngineRunControl(props: {
           </span>
         </Match>
         <Match when={props.status.state === 'stopped'}>
-          <ProductButton icon={Power} data-testid="engine-start" pending={restarting()} onClick={() => void restart()}>
+          <ProductButton intent="add" icon={Power} data-testid="engine-start" pending={restarting()} onClick={() => void restart()}>
             {message('shell.engine.start')}
           </ProductButton>
         </Match>
@@ -126,7 +127,7 @@ export function EngineRunControl(props: {
             <ProductButton icon={RotateCw} pending={restarting()} onClick={() => void restart()}>
               {message('shell.engine.restart')}
             </ProductButton>
-            <ProductTextButton label={message('shell.engine.showLog')} onClick={() => void showLog()} />
+            <ProductButton density="panel" icon={ScrollText} onClick={() => void showLog()}>{message('shell.engine.showLog')}</ProductButton>
           </div>
         </section>
       </Show>
@@ -182,6 +183,7 @@ export function EngineLogDialog(props: { readonly baseUrl: string; readonly onDi
                       >
                         <ProductCodeBlock value={tail.text || message('shell.engine.emptyLog')} />
                       </div>
+                      <ProductScrollbar />
                     </Show>
                   </>
                 )

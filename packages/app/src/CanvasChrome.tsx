@@ -21,7 +21,7 @@ import { APP_EDITOR_KIND, GRAPH_EDITOR_KIND } from './editors.js'
 import { Icon } from './Icon.js'
 import { useAppMessage } from './locale.js'
 import { ProductButton, ProductTextInput } from './ProductControls.js'
-import { CanvasClosedRow, ProductMenu, ProductShortcut } from '@dinkster/ui'
+import { CanvasClosedRow, ProductMenu, ProductShortcut, ProductScrollbar } from '@dinkster/ui'
 import { ProductNotice } from './ProductForm.js'
 import { RequestFailure } from '@dinkster/client'
 import { failureMessage } from './request-failure.js'
@@ -155,7 +155,7 @@ export function CanvasGraphPath(props: {
 /**
  * The view and lens bar at the top left of the canvas: the view button
  * shows the active view's icon and opens the view menu; the lens button
- * names the lens only while it is not Standard.
+ * names the lens that is on, followed by its count when it has one.
  */
 export function CanvasViewControls(props: {
   readonly drilled: boolean
@@ -163,7 +163,9 @@ export function CanvasViewControls(props: {
   readonly activeView: string
   readonly appViewEnabled: boolean
   readonly activeLens: { readonly id: string; readonly label: string }
-  readonly lenses: readonly { readonly id: string; readonly label: string; readonly description: string }[]
+  /** A number the lens button shows after the lens's name, such as how many App inputs are chosen. */
+  readonly activeLensCount?: number | undefined
+  readonly lenses: readonly { readonly id: string; readonly label: string; readonly icon: LucideIcon; readonly shortcut?: string | undefined }[]
   readonly viewMenuOpen: boolean
   readonly lensMenuOpen: boolean
   readonly onToggleViewMenu: () => void
@@ -217,7 +219,6 @@ export function CanvasViewControls(props: {
   }
   const appActive = () => props.activeView === APP_EDITOR_KIND
   const viewLabel = () => message(`canvas.viewControls.active.${appActive() ? 'app' : 'graph'}`)
-  const lensNamed = () => props.activeLens.id !== 'standard'
   return (
     <div class="canvas-view-controls" classList={{ drilled: props.drilled }}>
       <Show when={!props.disabled}><div class="canvas-view-control">
@@ -268,17 +269,17 @@ export function CanvasViewControls(props: {
           type="button"
           class="canvas-chrome-button canvas-lens-button"
           data-testid="lens-switcher"
-          data-lens-named={lensNamed() ? 'true' : undefined}
+          data-lens-on={props.activeLens.id === 'standard' ? undefined : 'true'}
           data-tooltip-label={props.lensMenuOpen ? undefined : message('canvas.viewControls.lens.tooltip')}
           aria-label={message('canvas.viewControls.lens.label', { lens: props.activeLens.label })}
           aria-haspopup="menu"
           aria-expanded={props.lensMenuOpen}
           onClick={props.onToggleLensMenu}
-        ><Icon icon={Layers} /><Show when={lensNamed()}><span>{props.activeLens.label}</span></Show><Icon icon={ChevronDown} /></ProductButton>
+        ><Icon icon={Layers} /><span>{props.activeLens.label}</span><Show when={props.activeLensCount !== undefined}><span class="canvas-lens-count">{props.activeLensCount}</span></Show><Icon icon={ChevronDown} /></ProductButton>
         <Show when={props.lensMenuOpen}>
-          <div class="lens-menu" role="menu">
+          <div class="lens-menu lens-choice-menu" role="menu">
             <div class="lens-menu-heading">{message('canvas.viewControls.heading.lenses')}</div>
-            <For each={props.lenses}>{(lens) => <ProductButton variant="ghost" role="menuitemradio" aria-checked={props.activeLens.id === lens.id} onClick={() => props.onSelectLens(lens.id)}><strong>{lens.label}</strong><small>{lens.description}</small></ProductButton>}</For>
+            <For each={props.lenses}>{(lens) => <ProductButton icon={lens.icon} variant="ghost" role="menuitemradio" aria-checked={props.activeLens.id === lens.id} onClick={() => props.onSelectLens(lens.id)}><span>{lens.label}</span><Show when={lens.shortcut}>{(keys) => <span class="menu-shortcut"><ProductShortcut keys={keys()} /></span>}</Show></ProductButton>}</For>
           </div>
         </Show>
       </div>
@@ -454,6 +455,7 @@ export function CanvasCornerControls(props: {
               aria-label={message('canvas.corner.minimap.bookmarks.label')}
               onClick={() => props.onToggleSetting('bookmarks')}
             ><Icon icon={Bookmark} /><span>{message('canvas.corner.minimap.bookmarks')}</span><span class="minimap-switch" aria-hidden="true"><span /></span></ProductButton>
+            <ProductScrollbar inside />
           </div>
         </Show>
         <Show when={props.menu === 'zoom'}>
@@ -499,6 +501,7 @@ export function CanvasCornerControls(props: {
             <ProductButton icon={ZoomIn} variant="ghost" type="button" role="menuitem" data-testid="canvas-zoom-in" onClick={() => props.onZoomBy(1.2)}><span>{message('canvas.corner.zoomIn')}</span><Show when={props.shortcuts?.zoomIn}>{(keys) => <span class="menu-shortcut"><ProductShortcut keys={keys()} /></span>}</Show></ProductButton>
             <ProductButton icon={ZoomOut} variant="ghost" type="button" role="menuitem" data-testid="canvas-zoom-out" onClick={() => props.onZoomBy(1 / 1.2)}><span>{message('canvas.corner.zoomOut')}</span><Show when={props.shortcuts?.zoomOut}>{(keys) => <span class="menu-shortcut"><ProductShortcut keys={keys()} /></span>}</Show></ProductButton>
             <ProductButton icon={RotateCcw} variant="ghost" type="button" role="menuitem" data-testid="canvas-zoom-reset" onClick={() => { props.onZoomTo(1); props.onCloseMenu() }}><span>{message('canvas.corner.zoomReset')}</span></ProductButton>
+            <ProductScrollbar inside />
           </div>
         </Show>
       </div>

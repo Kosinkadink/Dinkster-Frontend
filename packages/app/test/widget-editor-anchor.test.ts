@@ -91,6 +91,21 @@ describe('widgetEditorAnchorAlive', () => {
     expect(widgetEditorAnchorAlive(ed, [rebuilt], 't0', 'g0', undefined)).toBe(true)
   })
 
+  it('keeps an editor anchored to its own row rather than the input it writes', () => {
+    const spec: WidgetSpec = { widgetType: 'PAINTER', options: {} }
+    const parts = { writes: { mask: 'files' }, reads: { image: 'source' } }
+    const type = { kind: 'wildcard' } as TypeExpr
+    const ed = editorState({ spec, declaredType: type, viewId: 'core.painter',
+      target: { kind: 'input', nodeId: 'n0', valueKey: 'files', parts } })
+    const row = widgetRow({ inputId: 'painter', valueKey: 'painter', editor: true,
+      viewId: 'core.painter', spec, type, parts })
+    expect(widgetEditorAnchorAlive(ed, [node([widgetRow(), row])], 't0', 'g0', undefined, true)).toBe(true)
+    expect(widgetEditorAnchorAlive(ed, [node([widgetRow()])], 't0', 'g0', undefined, true)).toBe(false)
+    const changed = { ...row, parts: { ...parts, reads: { image: 'other' } } }
+    expect(widgetEditorAnchorAlive(ed, [node([widgetRow(), changed])], 't0', 'g0', undefined, true)).toBe(false)
+    expect(widgetEditorAnchorAlive(ed, [node([widgetRow(), row])], 't0', 'g0', undefined, false)).toBe(false)
+  })
+
   it('closes when the rebuilt row carries a different widget spec', () => {
     const rebuilt = node([widgetRow({ spec: { widgetType: 'ASSET', options: { accept: ['video/*'], kind: 'media/video' } } })])
     expect(widgetEditorAnchorAlive(editorState(), [rebuilt], 't0', 'g0', undefined)).toBe(false)

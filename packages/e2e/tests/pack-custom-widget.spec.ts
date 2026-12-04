@@ -19,7 +19,7 @@ async function widgetPoint(page: Page): Promise<{ x: number; y: number }> {
   })
 }
 
-test('a pack-declared custom widget uses its extension kind and reports the raw fallback', async ({ page }) => {
+test('a pack-declared custom widget is left out until its extension kind registers, then uses it', async ({ page }) => {
   if (proofDir !== undefined) mkdirSync(proofDir, { recursive: true })
   await page.routeWebSocket('**/ws*', () => {})
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
@@ -61,27 +61,21 @@ test('a pack-declared custom widget uses its extension kind and reports the raw 
     }, 'Pack custom widget'))
     if (diagnostics.length > 0) throw new Error(JSON.stringify(diagnostics))
   })
+  // Until its pack registers the kind, the node leaves the field out, keeps
+  // its pin and stored value, and names the field in one line that offers nothing to edit.
   await openRailPanel(page, 'Problems')
-  await expect(page.getByTestId('problems-panel')).toContainText('Blob Out: size: This kind of field is not available; its saved value is shown as text.')
+  await expect(page.getByTestId('problems-panel')).toContainText('Blob Out')
+  const line = page.getByTestId('problems-panel').getByTestId('problem-box-line')
+  await expect(line).toHaveText([/^size Not available in this version of Dinkster\.$/])
+  await expect(page.getByTestId('problems-panel').getByRole('button', { name: 'Edit field' })).toHaveCount(0)
   await page.evaluate(() => {
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   })
   await page.waitForFunction(() => window.__dinksterTest?.renderer?.getScene().nodes.some((node) => node.id === 'blob'))
-  await page.getByTestId('graph-canvas').click({ position: await widgetPoint(page) })
-  await expect(page.getByTestId('widget-editor')).toHaveAttribute('data-editor-mode', 'raw')
-  await expect(page.getByTestId('widget-editor').locator('textarea')).toHaveValue('8')
-  await page.getByTestId('widget-editor').locator('textarea').fill('11')
-  await page.evaluate(() => {
-    // Republish unchanged navigation to rebuild the scene without a document edit.
-    const tab = window.__dinksterTest!.app.activeTab()!
-    tab.graphStack.set([...tab.graphStack.get()])
-  })
-  await expect(page.getByTestId('widget-editor')).toHaveAttribute('data-editor-mode', 'raw')
-  await expect(page.getByTestId('widget-editor').locator('textarea')).toHaveValue('11')
-  const rawScreenshot = test.info().outputPath('raw-widget-after-refresh.png')
-  await page.screenshot({ path: rawScreenshot, animations: 'disabled', fullPage: true })
-  await test.info().attach('raw-widget-after-refresh', { path: rawScreenshot, contentType: 'image/png' })
-  await page.keyboard.press('Escape')
+  expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes[0]!.layout.rows
+    .map((row) => row.kind === 'ports' ? `pin ${row.input?.portId}` : row.kind))).toEqual(['pin size'])
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs['g0']!.nodes['blob']!.values))
+    .toEqual({ size: 8 })
 
   expect(await page.evaluate(() => window.__dinksterTest!.app.extensions.register(
     {
@@ -123,6 +117,7 @@ test('a pack-declared custom widget uses its extension kind and reports the raw 
     window.__dinksterTest!.renderer!.getScene().nodes[0]?.layout.rows
       .find((row) => row.kind === 'widget' && row.inputId === 'size')?.viewId,
   )).toBe('isopack.size.view')
+  await expect(line).toHaveCount(0)
   await page.getByTestId('graph-canvas').click({ position: await widgetPoint(page) })
   await expect(page.getByTestId('widget-editor')).toBeVisible()
   await expect(page.getByTestId('widget-editor-host-ui')).toContainText('Pack size: 8 bytes')
