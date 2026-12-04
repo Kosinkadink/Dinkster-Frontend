@@ -34,6 +34,7 @@ export function resolveRepeatRecipe(
   document: WorkflowDocument,
   graphId: string,
   pair: RepeatPair,
+  keepClosingResults = false,
 ): { readonly recipe?: ResolvedRepeatRecipe; readonly diagnostics: readonly Diagnostic[] } {
   const diagnostics: Diagnostic[] = []
   const fail = (code: string, message: string): void => {
@@ -229,6 +230,7 @@ export function resolveRepeatRecipe(
   for (const item of boundaryItems(graph.boundary, 'outputs')) if (item.binds.kind === 'port')
     needValue({ kind: 'endpoint', endpoint: item.binds })
   for (const link of branch.links ?? []) if (link.to.node === '$repeat') pending.push(link.from)
+  if (keepClosingResults) for (const row of branch.repeat.closeOutputs ?? []) pending.push(row.source)
   const visited = new Set<string>()
   while (pending.length > 0) {
     const source = pending.pop()!

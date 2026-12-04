@@ -76,6 +76,20 @@ export function layoutImportedRepeat(before: WorkflowDocument, after: WorkflowDo
   const room = geometry.length === 0 ? undefined : repeatRoomInvocation(tx.current, scene, frame, geometry, gap)
   if (room !== undefined)
     executeCommand(coreCommandRegistry().get(room.command)!, tx.current, room.params!, tx, { kind: 'initial' })
+  const parentScene = sceneOf(tx.current, graphId)
+  const outsideHelpers = parentScene.nodes.filter((node) => node.source === undefined && node.id !== pair.close &&
+    before.graphs[graphId]!.nodes[node.id] === undefined)
+  const neighbors = parentScene.nodes.filter((node) => node.source === undefined && !outsideHelpers.includes(node))
+  const x = frame.x + frame.layout.width + gap
+  let helperY = frame.y
+  for (const node of outsideHelpers) {
+    for (const neighbor of [...neighbors].sort((a, b) => a.y - b.y))
+      if (x < neighbor.x + neighbor.layout.width + gap && x + node.layout.width + gap > neighbor.x &&
+          helperY < neighbor.y + neighbor.layout.height + gap && helperY + node.layout.height + gap > neighbor.y)
+        helperY = neighbor.y + neighbor.layout.height + gap
+    tx.set(['view', 'graphs', graphId, 'nodes', node.id, 'position'], { x, y: helperY })
+    helperY += node.layout.height + gap
+  }
   return tx.current
 }
 

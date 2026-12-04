@@ -87,7 +87,18 @@ export function planRepeatReplacement(
   schemas: Iterable<NodeSchema>,
   resolve: SchemaResolver,
 ): { readonly document?: WorkflowDocument; readonly diagnostics: readonly Diagnostic[] } {
-  const resolved = resolveRepeatRecipe(document, graphId, pair)
+  return planRepeatReplacementWithResults(document, graphId, pair, schemas, resolve, false)
+}
+
+function planRepeatReplacementWithResults(
+  document: WorkflowDocument,
+  graphId: string,
+  pair: RepeatPair,
+  schemas: Iterable<NodeSchema>,
+  resolve: SchemaResolver,
+  keepClosingResults: boolean,
+): { readonly document?: WorkflowDocument; readonly diagnostics: readonly Diagnostic[] } {
+  const resolved = resolveRepeatRecipe(document, graphId, pair, keepClosingResults)
   if (resolved.recipe === undefined) return { diagnostics: resolved.diagnostics }
   const recipe = resolved.recipe, branch = recipe.branch, repeat = branch.repeat
   const diagnostics = [...resolved.diagnostics]
@@ -531,8 +542,12 @@ export function planRepeatReplacement(
   const nextResolve = documentResolver(tx.current, resolve)
   const resolveNode = documentNodeResolver(tx.current, resolve)
   if (deriveBoundarySchema(tx.current.graphs[bodyId]!, nextResolve, parentNodes[pair.close]!.region).diagnostics
-    .some((entry) => entry.code === 'doc.region.outputRequired'))
+    .some((entry) => entry.code === 'doc.region.outputRequired')) {
+    // An unfinished result must remain available to wire when pruning would invalidate the frame.
+    if (!keepClosingResults && repeat.closeOutputs?.length)
+      return planRepeatReplacementWithResults(document, graphId, pair, available, resolve, true)
     fail('unsupported', 'These loop settings cannot be imported as Repeat. The nodes were kept.')
+  }
   for (const definition of [tx.current.graphs[graphId]!, tx.current.graphs[bodyId]!]) {
     if (!Object.keys(definition.nodes).some((id) => helperPorts.has(id))) continue
     const key = (endpoint: LinkEndpoint): string => isRerouteRef(endpoint) ? `r:${endpoint.reroute}` : `n:${endpoint.node}`
