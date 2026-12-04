@@ -375,10 +375,10 @@ describe('dynamic.specializeSlot', () => {
     expect(dynOf(store, 'n1')).toEqual({ model: { selected: 'lora' } })
   })
 
-  it('clears selected specialization with null', () => {
+  it('refuses clearing the current input kind', () => {
     const store = makeStore(doc({ g0: graph({ id: 'g0', nodes: { n1: node('n1', { dynamic: { model: { selected: 'lora' } } }) } }) }))
-    expect(store.dispatch({ command: 'dynamic.specializeSlot', params: { graphId: 'g0', nodeId: 'n1', construct: 'model', variant: null } }).ok).toBe(true)
-    expect(dynOf(store, 'n1')).toEqual({ model: {} })
+    expect(store.dispatch({ command: 'dynamic.specializeSlot', params: { graphId: 'g0', nodeId: 'n1', construct: 'model', variant: null } }).ok).toBe(false)
+    expect(dynOf(store, 'n1')).toEqual({ model: { selected: 'lora' } })
   })
 
   it('is idempotent when re-setting the current specialization', () => {

@@ -127,6 +127,14 @@ describe('Models in the Assets panel', () => {
       if (path === '/api/models/settings') return Response.json({ settings: { version: 1, downloadLocation: null, locations }, locations, revision: 'one', project: 'studio', changesAllowed: true, restartRequired: false, pendingRemovals: [] })
       if (path === '/api/mounts') return Response.json({ mounts: locations.map((location) => ({ id: location.id, mode: 'read', state: 'ready', kind: 'model/checkpoint' })) })
       if (path.includes('/archive/') && archiveUnavailable) return new Response('Private folder diagnostic', { status: 503 })
+      if (path === '/api/mounts/entries') {
+        if (archiveUnavailable) return new Response('Private folder diagnostic', { status: 503 })
+        return Response.json({ entries: [
+          { name: 'alpha.safetensors', virtualPath: 'mounts/studio/alpha.safetensors', digest, size: 1024, mediaType: 'application/x-safetensors', kind: 'model/checkpoint' },
+          { name: 'zeta-alias.safetensors', virtualPath: 'mounts/studio/zeta-alias.safetensors', digest, size: 1024, mediaType: 'application/x-safetensors', kind: 'model/checkpoint' },
+          ...(published ? [{ name: 'alpha.safetensors', virtualPath: 'mounts/archive/alpha.safetensors', digest: `blake3:${'b'.repeat(64)}`, size: 1024, mediaType: 'application/x-safetensors', kind: 'model/checkpoint' }] : []),
+        ] })
+      }
       if (path.endsWith('/entries')) return Response.json({ entries: path.includes('/studio/') || published ? [
         { name: 'alpha.safetensors', virtualPath: 'alpha.safetensors', digest: path.includes('/studio/') ? digest : `blake3:${'b'.repeat(64)}`, size: 1024, mediaType: 'application/x-safetensors', kind: 'model/checkpoint' },
         ...(path.includes('/studio/') ? [{ name: 'zeta-alias.safetensors', virtualPath: 'mounts/studio/zeta-alias.safetensors', digest, size: 1024, mediaType: 'application/x-safetensors', kind: 'model/checkpoint' }] : []),
@@ -403,6 +411,15 @@ describe('Models in the Assets panel', () => {
       }
       if (url.pathname === '/api/models/settings') return Response.json(state())
       if (url.pathname === '/api/mounts') return Response.json({ mounts: locations.map((location) => ({ id: location.id, mode: 'read', state: location.id === 'archive' ? 'scanning' : 'ready', kind: 'model/checkpoint' })) })
+      if (url.pathname === '/api/mounts/entries') {
+        const entries = hidden ? [] : [
+          { name: 'alpha.safetensors', virtualPath: 'mounts/studio/alpha.safetensors', digest, size: 1024, mediaType: 'application/x-safetensors', kind: 'model/checkpoint' },
+          { name: 'unique.safetensors', virtualPath: 'mounts/studio/unique.safetensors', digest: otherDigest, size: 2048, mediaType: 'application/x-safetensors', kind: 'model/checkpoint' },
+          { name: 'zeta.safetensors', virtualPath: 'mounts/archive/renamed/zeta.safetensors', digest, size: 1024, mediaType: 'application/x-safetensors', kind: 'model/checkpoint' },
+        ]
+        const filterKind = url.searchParams.get('kind')
+        return Response.json({ entries: entries.filter((entry) => !filterKind || (filterKind.endsWith('/*') ? entry.kind.startsWith(filterKind.slice(0, -1)) : entry.kind === filterKind)) })
+      }
       if (url.pathname.endsWith('/entries')) {
         const archive = url.pathname.includes('/archive/')
         const entries = hidden ? [] : [
@@ -447,7 +464,7 @@ describe('Models in the Assets panel', () => {
       rejectHide = false
       chooseRowAction(root, 'alpha.safetensors', 'Hide in this project')
       await vi.waitFor(() => expect(root.querySelector('.dinkster-models')).toBeNull())
-      expect(writes).toEqual(Array.from({ length: 2 }, () => ({ asset: { digest, name: 'zeta.safetensors', size: 1024, mediaType: 'application/x-safetensors', virtualPath: 'renamed/zeta.safetensors' }, kind: 'model/checkpoint' })))
+      expect(writes).toEqual(Array.from({ length: 2 }, () => ({ asset: { digest, name: 'zeta.safetensors', size: 1024, mediaType: 'application/x-safetensors', virtualPath: 'mounts/archive/renamed/zeta.safetensors' }, kind: 'model/checkpoint' })))
       await vi.waitFor(() => expect(root.querySelector('.dinkster-toast')?.textContent).toContain('Hidden in this project: alpha.safetensors'))
       chooseOption(root, 'Show hidden')
       expect(names(root)).toEqual(['zeta.safetensors'])

@@ -21,6 +21,7 @@ import {
   LOG_INFO_BADGE,
   logWarningBadge,
   mediaDiagnosticBadge,
+  outputRowKey,
   PROBLEM_ERROR_BADGE,
   PROBLEM_WARNING_BADGE,
   problemBadge,
@@ -917,6 +918,21 @@ export function deriveSceneOverlays(args: {
       else delete rows[id]
     }
     rowProblems = rows
+  }
+  for (const node of scene.nodes) {
+    if (args.nodeProblems !== undefined &&
+      !(args.nodeProblems[node.id]?.some((line) => line.diagnostic.code === 'boundary.danglingNode') ?? false)) continue
+    for (const item of node.elaborated?.items ?? []) {
+      if ((item.kind !== 'input' && item.kind !== 'output') || item.spec.unavailable?.code !== 'boundary.danglingNode') continue
+      const port = item.address.port
+      const wired = (scene.links ?? []).some((link) => item.kind === 'input'
+        ? link.to.kind === 'port' && link.to.node === node.id && link.to.port === port
+        : link.from.kind === 'port' && link.from.node === node.id && link.from.port === port)
+      if (!wired) continue
+      const key = item.kind === 'output' ? outputRowKey(port) : port
+      const rows = rowProblems[node.id] ?? {}
+      rowProblems[node.id] = { ...rows, [key]: rows[key] ?? 'warning' }
+    }
   }
 
   const sourceSnapshot = (

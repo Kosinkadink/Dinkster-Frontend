@@ -15,7 +15,7 @@ export function autoSpecialization(
   currentSelected: string | undefined,
 ): string | undefined {
   const typeId = canonicalTypeIdOf(producerType)
-  if (currentSelected !== undefined || typeId === undefined || typeId.includes('*')) return undefined
+  if (typeId === undefined || typeId.includes('*')) return undefined
   const matches = variants.filter((variant) => typesCompatible(producerType, variant.type))
-  return matches.length === 1 ? matches[0]!.key : undefined
+  return matches.length === 1 && matches[0]!.key !== currentSelected ? matches[0]!.key : undefined
 }

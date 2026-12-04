@@ -68,6 +68,7 @@ async function installCurrentSession(page: Page, initialStatus: 'live' | 'catchi
     })))
     const presence = {
       remotes,
+      selfIdentity: signal(undefined),
       setLocal: () => {},
       blur: () => {},
       dispose: () => {},
@@ -268,7 +269,7 @@ test('management list distinguishes loading, empty, unavailable, and failure', a
 
   fail = true
   await page.getByTestId('collab-refresh').click()
-  await expect(page.getByTestId('collab-list-error')).toContainText('fixture unavailable')
+  await expect(page.getByTestId('collab-list-error')).toHaveText('Shared sessions could not be loaded')
   await expect(page.getByTestId('collab-empty')).toHaveCount(0)
   await page.screenshot({ path: `${evidenceDir}/after-wide-list-error.png`, fullPage: true })
 
@@ -324,7 +325,7 @@ test('production watcher keeps remote close truthful when an in-flight end fails
     }).__collabAuthorityFixture
     fixture.rejectEnd(new Error('network lost after remote close'))
   })
-  await expect(page.getByTestId('collab-end-error')).toContainText('network lost after remote close')
+  await expect(page.getByTestId('collab-end-error')).toHaveText('End failed: The shared session could not be ended.')
   await expect(page.getByTestId('collab-unshared')).toBeFocused()
   await expect(page.getByTestId('collab-panel').getByRole('status').first()).toHaveText(
     'The end request failed after the collaboration session closed. The workflow is available locally.',

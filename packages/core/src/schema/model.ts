@@ -585,7 +585,7 @@ interface PortSpecBase {
   readonly outer?: OuterScope
   readonly visibleWhen?: readonly ScopedVisibility[]
   /** Derived boundary row with no executable route; its pin is presentation only. */
-  readonly unavailable?: { readonly code: string; readonly message: string; readonly inactive?: true; readonly source?: { readonly graphId: string; readonly nodeId: string } }
+  readonly unavailable?: { readonly code: string; readonly message: string; readonly inactive?: true; readonly construct?: true; readonly source?: { readonly graphId: string; readonly nodeId: string } }
   /** Alpha handling at this port; undefined is the default 'preserve'. */
   readonly alphaPolicy?: AlphaPolicy
   readonly maskPolarity?: MaskPolarity
@@ -684,6 +684,8 @@ export interface InputSpec extends PortSpecBase {
    * is found.
    */
   readonly automatic?: FormulaSpec | LookupSpec | UpstreamSpec
+  /** The runtime default safely handles facts deferred until execution. */
+  readonly automaticFallbackSafe?: boolean
   /**
    * Set by elaboration, never declared: the flattened id of the field drawn
    * before this one on a line of several fields.
@@ -761,6 +763,8 @@ export interface OutputSpec extends PortSpecBase {
   readonly knownValue?: OutputKnownValue
   /** Display-only estimate over held inputs, never an exact known value. */
   readonly mirror?: FormulaSpec
+  /** Pre-run media facts over held inputs, never values sent for execution. */
+  readonly mediaFacts?: Readonly<Partial<Record<'width' | 'height' | 'frames' | 'fps' | 'duration', FormulaSpec>>>
   /** Declared list count or count formula; file-derived answers remain estimates. */
   readonly listCount?: number | OutputListCount | FormulaSpec
 }
