@@ -76,7 +76,7 @@ test('Problems removes retained input findings when their node is deleted', asyn
       view: { graphs: { g0: { nodes: { blur: { position: { x: 100, y: 100 } } } } } },
     }, 'Deleted problem')
     const tab = app.activeTab()!
-    const result = app.compileTab(tab)!
+    const result = app.compileTab(tab) as import('@dinkster/core').CompileResult
     const missing = (result.ok ? result.artifact.diagnostics : result.diagnostics).find(diagnostic => diagnostic.code === 'compile.input.missing')!
     if (!missing) throw new Error('Expected a real missing input compiler finding')
     app.reportProblems(tab.id, [missing, {
