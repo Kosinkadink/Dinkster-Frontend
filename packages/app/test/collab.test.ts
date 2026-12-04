@@ -942,6 +942,39 @@ describe('stableActorId', () => {
   })
 })
 
+describe('background edit authority', () => {
+  it('publishes a checked edit once and refuses candidates after schemas or navigation change', async () => {
+    const app = makeApp(new FakeCollabServer())
+    const tab = activeTab(app)
+    expect(addNode(app, tab).ok).toBe(true)
+    const graphId = tab.store.doc.root
+    const nodeId = Object.keys(tab.store.doc.graphs[graphId]!.nodes)[0]!
+    const invocation = { command: 'node.move', params: { graphId, positions: { [nodeId]: { x: 43, y: -27 } } } }
+    const before = tab.store.doc
+    const candidate = await app.prepareEditInBackground(tab, invocation)
+    expect(candidate.ok).toBe(true)
+    if (!candidate.ok) return
+    expect(tab.store.doc).toBe(before)
+    expect(candidate.commit().ok).toBe(true)
+    expect(tab.store.doc.view.graphs[graphId]!.nodes[nodeId]!.position).toEqual({ x: 43, y: -27 })
+    expect(candidate.commit().ok).toBe(false)
+    expect(tab.store.undo()).toBe(true)
+    expect(tab.store.doc).toEqual(before)
+
+    const oldSchema = await app.prepareEditInBackground(tab, invocation)
+    expect(oldSchema.ok).toBe(true)
+    const backend = app.backendForTab(tab)
+    backend.registry.set({ ...backend.registry.get()! })
+    if (oldSchema.ok) expect(oldSchema.commit().ok).toBe(false)
+    expect(tab.store.doc).toEqual(before)
+
+    const pending = app.prepareEditInBackground(tab, invocation)
+    tab.instancePath.set([...tab.instancePath.get()])
+    expect((await pending).ok).toBe(false)
+    expect(tab.store.doc).toEqual(before)
+  })
+})
+
 describe('the notice of the editor\'s own fixes in a shared workflow', () => {
   it('reports a confirmed automatic numeric correction before peer limits arrive and keeps peer Undo', async () => {
     const server = new FakeCollabServer()

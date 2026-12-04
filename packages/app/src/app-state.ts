@@ -245,13 +245,15 @@ import {
   webcamKind,
   type TextWidgetEditorExtension,
 } from '@dinkster/widgets'
-import { BYPASSED_BADGE, boundaryPositions, buildScene, groupItemGeometry, canvasGridLayer, defaultTokens, MAX_SCALE, MIN_SCALE, MUTED_BADGE, type Model3dCameraState, type Model3dTransform, type Viewport } from '@dinkster/canvas'
+import { BYPASSED_BADGE, buildScene, canvasGridLayer, defaultTokens, MAX_SCALE, MIN_SCALE, MUTED_BADGE, type Model3dCameraState, type Model3dTransform, type Viewport } from '@dinkster/canvas'
 import { canvasMeasures } from './canvas-measures.js'
 import { batch, createComponent } from 'solid-js'
 import { layoutGroups, moveTabToGroup, repairEditorLayout } from './editor-layout.js'
 import pkg from '../package.json'
 import { WorkflowPersistenceCodec } from './workflow-persistence-codec.js'
 import { WorkflowProblemWorker } from './workflow-problem-worker.js'
+import { commandGeometry } from './command-geometry.js'
+import { WorkflowCommandWorker } from './workflow-command-worker.js'
 import { WorkflowViewWorker } from './workflow-view-worker.js'
 import type { WorkflowProblems } from './workflow-problem-scan.js'
 import { parsePersistenceJson, persistenceJson, persistenceValuePrepared, persistedWorkflowDigest, persistedWorkflowDocument, withPersistenceSources } from './workflow-persistence-value.js'
@@ -4010,6 +4012,7 @@ export class AppState {
     this.flushPersistTabs(true)
     this.workflowPersistenceCodec.dispose()
     this.workflowProblemWorker.dispose()
+    this.workflowCommandWorker.dispose()
     this.workflowDependenciesWorker.dispose()
     this.disableWorkspaceAuthority(false)
     if (this.persistTimer !== undefined) clearTimeout(this.persistTimer)
@@ -7213,21 +7216,7 @@ export class AppState {
         } } : {}),
       }
     }
-    return {
-      boundaryPositionsFor: (document, graphId) => boundaryPositions(input(document, graphId)),
-      groupGeometryFor: (document, graphId) => groupItemGeometry(buildScene(input(document, graphId))),
-      nodeHeightFor: (document, graphId, nodeId) => {
-        const graph = document.view.graphs[graphId]
-        const view = graph?.nodes[nodeId]
-        // Measure the expanded body even when the whole node is minimized.
-        const expanded = view?.collapsed ? {
-          ...document, view: { ...document.view, graphs: { ...document.view.graphs,
-            [graphId]: { ...graph!, nodes: { ...graph!.nodes, [nodeId]: { ...view, collapsed: false } } },
-          } },
-        } : document
-        return buildScene(input(expanded, graphId)).nodes.find((node) => node.id === nodeId)?.layout.minHeight
-      },
-    }
+    return commandGeometry(input)
   }
 
   /** Editors read a card's private snapshot; their host commits overrides to the Board. */
@@ -7388,7 +7377,7 @@ export class AppState {
     this.problems.update((p) => p.filter((d) => d.owner !== owner))
   }
 
-  refuseFrozenEdit(tab: Tab): CommandOutcome {
+  refuseFrozenEdit(tab: Tab): Extract<CommandOutcome, { ok: false }> {
     this.frozenEditRefusal.set({ tabId: tab.id })
     return { ok: false, diagnostics: [] }
   }
@@ -7511,6 +7500,58 @@ export class AppState {
    * the edit alone would make.
    */
   readonly editCompanions = new Set<(tab: Tab, invocation: CommandInvocation, after: WorkflowDocument) => CommandInvocation | undefined>()
+
+  private readonly workflowCommandWorker = new WorkflowCommandWorker()
+
+  /** Capture command authority now; evaluate and publish only against that same schema and view context. */
+  async prepareEditInBackground(tab: Tab, invocation: CommandInvocation): Promise<PreparedDocumentDispatch> {
+    if (isReadOnlyTab(tab)) return this.refuseFrozenEdit(tab)
+    const store = tab.store
+    const registry = this.registryForTab(tab)
+    const extensionRevision = this.extensionRevision.get()
+    const locale = activeLocale.get().tag
+    const seedControllerEnabled = this.settings.get<boolean>('features.seedController.enabled')
+    const backend = this.backendForTab(tab)
+    const stack = tab.graphStack.get()
+    const path = tab.instancePath.get()
+    const current = (): boolean => !this.disposed && this.tabs.get().includes(tab) && tab.store === store &&
+      this.registryForTab(tab) === registry && this.extensionRevision.get() === extensionRevision &&
+      activeLocale.get().tag === locale && this.settings.get<boolean>('features.seedController.enabled') === seedControllerEnabled &&
+      this.backendForTab(tab) === backend && tab.graphStack.get() === stack && tab.instancePath.get() === path
+    const stale = (): Extract<CommandOutcome, { ok: false }> => ({ ok: false,
+      diagnostics: [diag('error', 'command', 'command.candidate.stale', 'Prepared command is stale or already consumed')] })
+    const measures = canvasMeasures(() => this.widgetRegistryForTab(tab), () => backend.protocol !== 'dinkster')
+    const prepared = await store.prepareDispatchAsync?.(invocation, (document, command) => this.workflowCommandWorker.evaluate(() => {
+      if (!current()) throw new Error('Command context changed')
+      const resolve = this.resolverWithVirtualNodes(registry?.resolve ?? (() => undefined))
+      const types = new Set([...this.virtualNodeKinds.keys(), ...(registry?.schemas.keys() ?? []),
+        ...Object.values(document.graphs).flatMap((graph) => Object.values(graph.nodes)
+          .map((node) => node.type).filter((type) => subgraphDefIdOf(type) === undefined))])
+      const schemas = new Map([...types].flatMap((type) => {
+        const schema = resolve(type)
+        return schema === undefined ? [] : [[type, schema] as const]
+      }))
+      return { document, schemas, invocation: command,
+        typeDisplayNames: resolve.typeDisplayNames, typeAcceptance: resolve.typeAcceptance?.(),
+        locale, seedControllerEnabled, graphId: stack.at(-1) ?? document.root, path }
+    }, (query) => {
+      if (!current()) return undefined
+      switch (query.method) {
+        case 'measure': return measures.measure(...query.args as Parameters<typeof measures.measure>)
+        case 'widgetMeasure': return measures.widgetMeasure(...query.args as Parameters<typeof measures.widgetMeasure>)
+        case 'representations': return measures.widgetMeasure.representations?.(...query.args as Parameters<NonNullable<typeof measures.widgetMeasure.representations>>)
+        case 'unavailable': return measures.widgetMeasure.unavailable?.(...query.args as Parameters<NonNullable<typeof measures.widgetMeasure.unavailable>>)
+        case 'virtual': {
+          const node = query.args[0] as Parameters<NonNullable<Parameters<typeof buildScene>[0]['renderVirtualNode']>>[0]
+          return this.virtualNodeKinds.get(node.type)?.render(node)
+        }
+        default: return undefined
+      }
+    }))
+    if (!current()) return stale()
+    if (prepared === undefined) return store.prepareDispatch?.(invocation) ?? stale()
+    return prepared.ok ? Object.freeze({ ...prepared, commit: () => current() ? prepared.commit() : stale() }) : prepared
+  }
 
   /** A direct edit, its declared steps and numeric corrections share one undo step. */
   dispatchEditTo(tab: Tab, invocation: CommandInvocation, reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics)): CommandOutcome | Promise<CommandOutcome> {
