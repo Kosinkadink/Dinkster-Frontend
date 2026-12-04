@@ -124,6 +124,55 @@ const delayDispatch = (app: AppState) => {
 }
 
 describe('BoundaryPanel rows and settings', () => {
+  it.each(['direct', 'background'] as const)('uses existing frame clearance for %s wall-label edits', async (mode) => {
+    const source = blendDocument()
+    const workflow = { ...source, graphs: { ...source.graphs, g0: { ...source.graphs.g0!, nodes: {
+      ...source.graphs.g0!.nodes,
+      exact: { id: asNodeId('exact'), type: '#sub', values: {} },
+      right: { id: asNodeId('right'), type: '#sub', values: {} },
+    } } }, view: { graphs: { ...source.view.graphs,
+      g0: { nodes: {
+        occ: { position: { x: 200, y: 100 }, frame: { open: true, width: 900, height: 800, origin: { x: 250, y: 100 } } },
+        occ2: { position: { x: 1200, y: 100 }, frame: { open: true, width: 900, height: 800 } },
+        exact: { position: { x: 2200, y: 100 }, frame: { open: true, width: 900, height: 800, origin: { x: 160, y: 100 } } },
+        right: { position: { x: 3200, y: 100 }, frame: { open: true, height: 800, origin: { x: 250, y: 100 } } },
+      } },
+    } } }
+    const { app, tab, unmount } = await mountPanel({ document: workflow })
+    const dispatch = mode === 'direct' ? app.dispatchTo.bind(app) : app.dispatchEditInBackground.bind(app)
+    const scene = () => buildScene({ document: tab.store.doc, graphId: 'g0',
+      resolve: app.registryForTab(tab)!.resolve, tokens: defaultTokens,
+      ...canvasMeasures(() => app.widgetRegistryForTab(tab)) })
+    const before = tab.store.doc
+    const original = scene()
+    const positions = (value: ReturnType<typeof scene>) => value.nodes.filter((node) => node.source !== undefined)
+      .map((node) => ({ id: node.id, x: node.x, y: node.y }))
+    expect((await dispatch(tab, { command: 'boundary.renameItem', params: {
+      graphId: 'sub', side: 'outputs', itemId: 'out', displayName: 'a much longer wall label',
+    } })).ok).toBe(true)
+    const after = scene()
+    expect(positions(after)).toEqual(positions(original))
+    const roomy = after.nodes.find((node) => node.id === 'occ')!
+    expect({ x: roomy.x, width: roomy.layout.width }).toEqual({ x: 200, width: 900 })
+    // The 24-character label reaches the 140-unit cap plus 20 units of padding.
+    const exact = after.nodes.find((node) => node.id === 'exact')!
+    expect({ x: exact.x, width: exact.layout.width }).toEqual({ x: 2200, width: 900 })
+    for (const id of ['occ2', 'right']) {
+      const tightBefore = original.nodes.find((node) => node.id === id)!
+      const tightAfter = after.nodes.find((node) => node.id === id)!
+      expect(tightAfter.x).toBeLessThan(tightBefore.x)
+      expect(tightAfter.x + tightAfter.layout.width).toBe(tightBefore.x + tightBefore.layout.width + tightBefore.x - tightAfter.x)
+    }
+    const renamed = tab.store.doc
+    expect(tab.store.undo()).toBe(true)
+    expect(tab.store.doc.view).toEqual(before.view)
+    expect(tab.store.doc.graphs.sub!.boundary).toEqual(before.graphs.sub!.boundary)
+    expect(tab.store.redo()).toBe(true)
+    expect(tab.store.doc.view).toEqual(renamed.view)
+    expect(positions(scene())).toEqual(positions(original))
+    unmount()
+  })
+
   it.each(['direct', 'background'] as const)('keeps open shared frame contents fixed through %s wall-label edits and Undo', async (mode) => {
     const source = blendDocument()
     const workflow = { ...source, graphs: { ...source.graphs, sub: { ...source.graphs.sub!,
