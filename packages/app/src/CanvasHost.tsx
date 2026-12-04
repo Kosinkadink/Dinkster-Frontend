@@ -9182,8 +9182,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const copySelection = async (): Promise<void> => {
       const tab = activeTab()
       if (!tab) return
-      const instancePath = viewInstancePath(tab)
       const selection = lifecycleSelection()
+      const instancePath = selection.frameId === undefined ? viewInstancePath(tab) : selection.instancePath
       const graphId = selection.graphId
       const scopeToken = `clipboard-${++clipboardScopeSeq}`
       const membership = selection.groupMembership ?? initialGroupMembership(groupItemGeometry(selection.scene))
@@ -9193,11 +9193,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const envelope = surfaces.length > 1 ? serializeSurfaceSelections(tab.store.doc, surfaces.map((surface) => {
         const source = surface.nodes[0]?.source ?? surface.reroutes[0]?.source ?? surface.groups[0]?.source
         const surfaceGraphId = source?.graphId ?? scene.graphId
+        const surfaceInstancePath = scene.nodes.find((node) => node.id === source?.frameId)?.frame?.instancePath ?? viewInstancePath(tab)
         const nodes = scene.nodes.filter((node) => node.source?.frameId === source?.frameId)
         const reroutes = scene.reroutes.filter((point) => point.source?.frameId === source?.frameId)
         const groups = scene.groups.filter((group) => group.source?.frameId === source?.frameId)
         return {
           graphId: surfaceGraphId,
+          ...(surfaceInstancePath === undefined ? {} : { instancePath: surfaceInstancePath }),
           nodes: surface.nodes.map((node) => node.source?.nodeId ?? node.id),
           reroutes: surface.reroutes.map((point) => point.source?.id ?? point.id),
           groups: surface.groups.map((group) => group.source?.id ?? group.id),
@@ -9245,11 +9247,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // updates when the invoking tab is still the active one.
       const tab = activeTab()
       if (!tab || refuseFrozenEdit()) return
-      const instancePath = viewInstancePath(tab)
+      const navigationInstancePath = viewInstancePath(tab)
       const navigationGraphId = currentGraphId(tab)
       const destination = anchor === undefined ? { graphId: navigationGraphId } : placementDestination(renderer.getScene(), anchor)
       const graphId = destination.graphId
       const frame = destination.frameId === undefined ? undefined : renderer.getScene().nodes.find((node) => node.id === destination.frameId)
+      const instancePath = frame?.frame?.instancePath ?? navigationInstancePath
       const localAnchor = anchor === undefined ? undefined : { x: anchor.x - (frame?.frame?.offsetX ?? 0), y: anchor.y - (frame?.frame?.offsetY ?? 0) }
       const target = captureLifecycleTarget(tab, navigationGraphId)
       const frameOwned = frameOwnerGuard(frame, renderer.getScene())
@@ -9261,7 +9264,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       let graphRetired = false
       const unsubscribe = tab.store.document.subscribe((document) => {
         if (document.graphs[graphId] === undefined || !frameOwned(document) ||
-            (instancePath !== undefined && graphAtInstancePath(document, instancePath)?.id !== navigationGraphId)) graphRetired = true
+            (navigationInstancePath !== undefined && graphAtInstancePath(document, navigationInstancePath)?.id !== navigationGraphId)) graphRetired = true
       })
       try {
         if (internalText === undefined) {
@@ -9281,8 +9284,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             try { return await navigator.clipboard.readText() } catch { return clipboardFallback }
           },
           graphId,
-          ...(instancePath !== undefined ? { instancePath, currentInstancePath: () => viewInstancePath(tab) } : {}),
+          ...(instancePath !== undefined ? { instancePath } : {}),
           navigationGraphId,
+          ...(navigationInstancePath !== undefined ? { navigationInstancePath } : {}),
+          currentNavigationInstancePath: () => viewInstancePath(tab),
           anchor: localAnchor,
           connectInputs,
           // The session's own allocation scope, not the collab UI map: a
