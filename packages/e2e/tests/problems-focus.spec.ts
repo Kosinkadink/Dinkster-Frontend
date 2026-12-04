@@ -78,14 +78,21 @@ test('Open subgraph problems use each occurrence outer input before entering', a
     const renderer = window.__dinksterTest!.renderer!
     return Object.fromEntries(renderer.getScene().nodes.filter((node) => node.source?.nodeId === 'target')
       .map((node) => [node.source!.instancePath[0], renderer.getNodeBadgeLayout(node).map((entry) => entry.badge.id)]))
-  })).toMatchObject({ bad: expect.arrayContaining(['core.problem.warning']), good: expect.not.arrayContaining(['core.problem.warning']) })
+  })).toMatchObject({ bad: expect.arrayContaining(['core.problem.error']), good: [] })
   const bad = panel.getByRole('group', { name: 'Problem Target', exact: true }).filter({ hasText: 'in Image detail' })
   await expect(bad).toContainText('but the outer input sends an image')
   await expect(panel.getByRole('group', { name: 'Problem Target', exact: true }).filter({ hasText: 'in Number detail' })).toHaveCount(0)
+  await page.screenshot({ path: evidencePath('open-subgraph-problems', 'open.png') })
   await bad.click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Show on canvas' }).click()
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.instancePath.get())).toEqual(['bad'])
   await expect(cause).toHaveCount(1)
+  await expect.poll(() => page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((entry) => entry.id === 'target')!
+    return renderer.getNodeBadgeLayout(node).map((entry) => entry.badge.id)
+  })).toContain('core.problem.error')
+  await page.screenshot({ path: evidencePath('open-subgraph-problems', 'entered.png') })
 })
 
 test('Show on canvas from a block menu centers and selects a warned node', async ({ page }) => {
@@ -206,10 +213,6 @@ test('Problems shows each declared rule once per occurrence and edits its intend
       },
       view: { graphs: {} },
     }, 'Repeated rule causes')
-    for (const nodeId of ['first', 'second']) {
-      await app.dispatchTo(app.activeTab()!, { command: 'view.setSubgraphFrame',
-        params: { graphId: 'root', nodeId, open: true } })
-    }
     await app.queue(app.activeTab()!)
     app.reportProblems(app.activeTab()!.id, [
       { severity: 'warning', origin: 'runtime', code: 'runtime.root',
