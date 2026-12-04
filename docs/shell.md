@@ -131,7 +131,7 @@ retains its form-header Queue action instead of inheriting graph chrome. See
 `docs/workflow-queue.md`. App view and Results lens have no duplicate tab-strip
 buttons. Both remain discoverable in the center-stage top-left Views/Lenses
 cluster. Views switches Graph/App through the existing editor-kind command
-path, while the registry-driven Lenses menu includes Data. Alt+V and D remain
+path, while the registry-driven Lenses menu includes Results. Alt+V and D remain
 available. The menus reuse the same tab editor-kind and per-tab lens state
 rather than maintaining parallel mode state. An outside Canvas press dismisses
 either menu without consuming that press, so the same gesture can pan, select,
