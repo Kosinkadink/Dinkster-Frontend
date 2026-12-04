@@ -42,6 +42,7 @@ import {
   asPortId,
   boundaryItems,
   buildGraphConnectivity,
+  companionSourceOf,
   diag,
   deriveGlslMirrorBindings,
   deriveMirrorEstimates,
@@ -55,6 +56,7 @@ import {
   outputsOf,
   parseDinksterRuntimePath,
   parseOccurrenceKey,
+  parseTypedLiteralWire,
   primitiveOf,
   supportsFormulaMirror,
   supportsOutputRepresentation,
@@ -66,6 +68,7 @@ import {
   subgraphDefIdOf,
   valueKeyOf,
   type CompanionSourceMap,
+  type CompanionTapValueResolver,
   type Diagnostic,
   type GraphDef,
   type Json,
@@ -662,6 +665,33 @@ export function representedPreviewAssetForNode(
   return undefined
 }
 
+/**
+ * The file chosen on the node wired into `inputId`, when the output it is
+ * wired from stands for that file (Load Image, Load Video), so a node that
+ * draws what arrives can show it before a run.
+ */
+export function chosenUpstreamAsset(
+  def: GraphDef,
+  nodeId: string,
+  inputId: string,
+  resolveSchema: (nodeType: string) => NodeSchema | undefined,
+  previewRendererFor: WidgetRegistry['previewRendererFor'],
+  tapValueOf?: CompanionTapValueResolver,
+): SelectedPreviewAsset | undefined {
+  const arriving = companionSourceOf(def, { node: asNodeId(nodeId), tap: asPortId(inputId) }, undefined, tapValueOf, resolveSchema)
+  if (arriving?.kind !== 'producer') return undefined
+  const producer = def.nodes[arriving.node]
+  const schema = producer === undefined ? undefined : resolveSchema(producer.type)
+  const represents = schema === undefined ? undefined : outputsOf(schema).find((output) => output.id === arriving.output)?.represents
+  if (producer === undefined || represents === undefined) return undefined
+  if (represents.applies !== undefined && !Object.entries(represents.applies).every(([comboId, values]) =>
+    values.includes(producer.dynamic?.[comboId]?.selected ?? ''))) return undefined
+  const chosen = companionSourceOf(def, { node: producer.id, tap: asPortId(represents.input) }, undefined, tapValueOf, resolveSchema)
+  if (chosen?.kind !== 'literal') return undefined
+  const value = parseTypedLiteralWire(chosen.value)?.value ?? chosen.value
+  return selectedPreviewAssetForRows({ asset: value }, [{ widgetType: 'ASSET', valueKey: 'asset' }], previewRendererFor)
+}
+
 /** Mirrored nodes in dependency order; cyclic mirror components are omitted. */
 function orderedMirrorNodeIds(bindings: ReturnType<typeof deriveGlslMirrorBindings>): readonly string[] {
   const indegree = new Map<string, number>()
@@ -1212,8 +1242,11 @@ export function deriveSceneOverlays(args: {
       return display?.stale === true ? undefined : display?.value
     }
     const schema = n.isSubgraph ? undefined : args.resolveSchema?.(n.node.type)
+    const anyKindInput = schema === undefined || anyKindPreviewOutput(schema) === undefined ? undefined : anyKindPreviewInput(schema)
     const representedAsset = schema !== undefined && !args.frozen && mirrorsOn
-      ? representedPreviewAssetForNode(n, schema, args.previewRendererFor)
+      ? representedPreviewAssetForNode(n, schema, args.previewRendererFor) ?? (anyKindInput === undefined || n.isSubgraph || args.def === undefined || args.resolveSchema === undefined
+        ? undefined
+        : chosenUpstreamAsset(args.def, n.id, anyKindInput, args.resolveSchema, args.previewRendererFor, tapValueOf))
       : undefined
     const surface = deriveNodePreviewSurface({
       nodeId: n.id,
@@ -1234,7 +1267,6 @@ export function deriveSceneOverlays(args: {
       outputKey: `${args.outputPreviewKeyPrefix ?? ''}\u0000${exec?.key ?? 'none'}\u0000${gid}\u0000${JSON.stringify(instancePath ?? [])}\u0000${n.id}`,
       ...(args.outputPreviewIndex === undefined ? {} : { outputIndex: args.outputPreviewIndex }),
     })
-    const anyKindInput = schema === undefined || anyKindPreviewOutput(schema) === undefined ? undefined : anyKindPreviewInput(schema)
     if (anyKindInput !== undefined && surface.preview === undefined) {
       // Before a value arrives the node says what is missing, or shows what
       // is already known from the workflow itself.

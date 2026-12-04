@@ -3,7 +3,7 @@ import { buildScene, defaultTokens, DEPRECATED_BADGE, executionErrorBadge, LAST_
 import { asConnectionId, asGraphDefId, asLinkId, asNodeId, asPortId, compile, diag, coreCommandRegistry, documentNodeResolver, documentPrimitiveResolver, documentResolver, DocumentStore, inputsOf, loadDocument, occurrenceKey, parseDinksterNodes, type CompileArtifact, type GraphDef, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import type { ExecutionState } from '@dinkster/client'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
-import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics, representedPreviewAssetForNode, withRecordedAutomaticValues, retainProvenExecution, selectedPreviewAssetForNode } from '../src/scene-overlays.js'
+import { applyNodeDecorations, chosenUpstreamAsset, deriveSceneOverlays, lastRunAutomaticDiagnostics, representedPreviewAssetForNode, withRecordedAutomaticValues, retainProvenExecution, selectedPreviewAssetForNode } from '../src/scene-overlays.js'
 import { deriveProblemProjection, executionProblemDiagnostics } from '../src/problem-display.js'
 import type { PreviewLoader, PreviewSource } from '../src/node-previews.js'
 import { boundarySample, resolveBoundarySample } from '../../core/test/fixtures/boundary-sample.js'
@@ -255,6 +255,28 @@ describe('represented output previews', () => {
       inputAssetSource: () => source,
       resolve: (candidate: PreviewSource) => candidate.key === source.key ? decoded : undefined,
     },
+  })
+
+  it('finds the file chosen on the node wired into an input only through an output standing for it', () => {
+    const def = {
+      id: 'g0',
+      name: 'root',
+      nodes: {
+        loader: { id: 'loader', type: 'test.loader', values: { image: stored } },
+        shown: { id: 'shown', type: 'test.preview', values: {} },
+        other: { id: 'other', type: 'test.preview', values: {} },
+      },
+      links: {
+        a: { id: 'a', from: { node: 'loader', port: 'image' }, to: { node: 'shown', port: 'input' } },
+        b: { id: 'b', from: { node: 'shown', port: 'output' }, to: { node: 'other', port: 'input' } },
+      },
+      nets: {},
+      reroutes: {},
+      nextOrdinal: 4,
+    } as unknown as GraphDef
+    const resolve = (type: string) => type === 'test.loader' ? representedSchema() : undefined
+    expect(chosenUpstreamAsset(def, 'shown', 'input', resolve, previewRegistry.previewRendererFor)?.digest).toBe(digest)
+    expect(chosenUpstreamAsset(def, 'other', 'input', resolve, previewRegistry.previewRendererFor)).toBeUndefined()
   })
 
   it('requires a supported rendition and every stored applies selection', () => {
