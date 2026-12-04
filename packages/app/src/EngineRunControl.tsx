@@ -74,6 +74,12 @@ export function EngineRunControl(props: {
       : undefined
   }
 
+  const startingLabel = (): string => {
+    if (props.status.libraryPause === 'moving') return message('shell.library.movingShort')
+    if (props.status.libraryPause === 'updating' || props.status.detail === 'Updating library...') return message('shell.library.updatingShort')
+    return message('shell.engine.startingControl')
+  }
+
   return (
     <div ref={root} class="engine-run-control" data-testid="engine-run-control" data-state={props.status.state}
       onKeyDown={(event) => {
@@ -84,10 +90,10 @@ export function EngineRunControl(props: {
       }}
     >
       <Switch fallback={props.children}>
-        <Match when={props.status.state === 'starting'}>
+        <Match when={props.status.state === 'starting' || props.status.libraryPause === 'moving'}>
           <span class="engine-run-starting" role="status" aria-live="polite">
-            <ProductSpinner label={message('shell.engine.startingControl')} />
-            <span>{message('shell.engine.startingControl')}</span>
+            <ProductSpinner label={startingLabel()} />
+            <span>{startingLabel()}</span>
             <Show when={percent() !== undefined}><span class="engine-run-percent">{percent()}%</span></Show>
           </span>
         </Match>

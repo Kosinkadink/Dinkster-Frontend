@@ -1990,7 +1990,7 @@ function elaboratePass(
 
   /**
    * Walk rows that are no longer part of the node for the ones a wire on
-   * their output keeps. The walk settles nothing and reports
+   * their input or output keeps. The walk settles nothing and reports
    * nothing: what it reads is not the node's.
    */
   const keep = (walk: () => void, duringCompile = false): void => {
@@ -2067,7 +2067,7 @@ function elaboratePass(
 
   const emitInput = (row: InputSpec, path: string, scope: Scope, label?: string, extra: Partial<ElaboratedInput> = {}): void => {
     if (scope.kept !== undefined &&
-      (!view || emittedInputs.has(path) || !connectivity.isOutputConnected(path))) return
+      (!view || emittedInputs.has(path) || !connectivity.isInputConnected(path) && !connectivity.isOutputConnected(path))) return
     if (!claim(emittedInputs, activeInputs, path, scope)) {
       exhaust('elab.projectedNamespaceCollision', `projected input namespace collision at '${path}'`)
       return
@@ -2164,6 +2164,7 @@ function elaboratePass(
       ...(row.mirror !== undefined && !scope.mirrorUnavailable ? { mirrorContext: contextOf(scope) } : {}),
       ...(isFormulaSpec(row.listCount) && !scope.mirrorUnavailable ? { countContext: contextOf(scope) } : {}),
       ...(scope.kept !== undefined ? { kept: scope.kept } : {}),
+      ...(row.unavailable !== undefined ? { kept: row.unavailable.message } : {}),
       ...(boxedLabel ? { ownLabel: own } : {}),
     })
   }
@@ -2230,7 +2231,7 @@ function elaboratePass(
       const { code, message, inactive } = row.unavailable
       if (inactive && !census && !connectivity.isInputConnected(path) && !connectivity.isOutputConnected(path)) return
       problems.add(path)
-      diagnostics.push(diag(inactive ? 'info' : 'warning', 'schema', code, message, {
+      diagnostics.push(diag('warning', 'schema', code, message, {
         refs: [{ portId: path, direction: row.kind }],
         ...(row.unavailable.source === undefined ? {} : { data: { boundarySource: row.unavailable.source } }),
       }))
@@ -2787,7 +2788,9 @@ function elaboratePass(
         : {
             widgetType: 'COMBO',
             options: {
-              options: row.options.map((option) => option.label !== undefined ? { value: option.key, label: option.label } : option.key),
+              options: row.options.map((option) => option.label !== undefined || option.info !== undefined
+                ? { value: option.key, ...(option.label !== undefined ? { label: option.label } : {}), ...(option.info !== undefined ? { info: option.info } : {}) }
+                : option.key),
             },
             ...(startKey !== undefined ? { default: startKey } : {}),
           }
@@ -2896,8 +2899,8 @@ function elaboratePass(
   }
 
   const variantKey = (row: TypeChoiceSpec, path: string, scope: Scope): string | undefined =>
-    row.default !== undefined && !stored(path) && !shownWhole(scope)
-      ? row.default : stateOf(path)?.selected ?? row.default
+    !view && row.default !== undefined && !stored(path) && !shownWhole(scope)
+      ? row.default : stateOf(path)?.selected ?? row.default ?? (view ? row.variants?.[0]?.key : undefined)
 
   const readingVariants = new Set<string>()
   /** Follow effective declarations, including Use overrides, without depending on emitted row order. */
@@ -2968,6 +2971,7 @@ function elaboratePass(
         ...scope,
         prefix: `${path}.`,
         dormant: scope.dormant || dormant,
+        ...(dormant ? { inactiveOption: true as const } : {}),
         ...(kept !== undefined ? { kept } : {}),
         origin: { kind: 'dependent', construct: path, ...(variant !== undefined ? { variant } : {}) },
         formulaFrames: [...scope.formulaFrames, {
@@ -2983,7 +2987,6 @@ function elaboratePass(
       return
     }
     const variants = row.variants.map(({ key, type }) => ({ key, type }))
-    const defaulted = row.default !== undefined && !stored(path) && !shownWhole(scope)
     const key = variantKey(row, path, scope)
     const variant = row.variants.find((item) => item.key === key)
     if (key !== undefined && variant === undefined) {
@@ -2997,30 +3000,32 @@ function elaboratePass(
     }
     const active = stored(path)
     const inRun = !scope.ghost && !scope.dormant
+    if (variant !== undefined && inRun && stateOf(path)?.selected === undefined) unstoredChoices[path] = variant.key
     if (variant !== undefined && active && inRun) choices[path] = variant.key
     if ((variant !== undefined && active) || row.required || view || census || linked(path)) {
       emitInput(
-        { ...base, type: defaulted ? base.type : variant?.type ?? base.type,
-          ...((defaulted || variant === undefined) && base.type.kind === 'concrete' && row.variants.some((item) => item.type.kind === 'list') ? { acceptsList: true } : {}),
+        { ...base, type: variant?.type ?? base.type,
+          ...(variant === undefined && base.type.kind === 'concrete' && row.variants.some((item) => item.type.kind === 'list') ? { acceptsList: true } : {}),
           optional: variant === undefined || !active ? !row.required : false },
         path,
-        (variant === undefined && !census && !linked(path)) || (!active && !row.required) ? { ...scope, dormant: true } : scope,
+        (variant === undefined && !census && !linked(path)) || (!active && !row.required && !view) ? { ...scope, dormant: true } : scope,
         undefined,
         {
           origin: {
             kind: 'slot',
             construct: path,
             variants,
-            ...(variant !== undefined ? { selected: variant.key } : {}),
+            ...(variant !== undefined && (stateOf(path)?.selected !== undefined || row.default !== undefined)
+              ? { selected: variant.key } : {}),
             ...(row.typeVariable !== undefined ? { typeTemplateId: row.typeVariable } : {}),
-            ...(defaulted ? { defaulted: true } : {}),
+            ...(!view && row.default !== undefined && !stored(path) && !shownWhole(scope) ? { defaulted: true } : {}),
           },
         },
       )
     }
     const disconnectedReason = t('canvas.hover.kept.unwired', { label })
     if (variant !== undefined) {
-      if (active || census) dependents([...row.rows, ...variant.rows], variant.key, !active)
+      if (active || census || view) dependents([...row.rows, ...variant.rows], variant.key, !active && !view)
       else keep(() => dependents([...row.rows, ...variant.rows], variant.key, true, disconnectedReason))
     }
     // After the current type's rows: rows of other types that keep a wire.

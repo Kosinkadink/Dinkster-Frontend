@@ -40,6 +40,7 @@ export interface HomeStatus {
   readonly homeId?: string
   readonly state: string
   readonly detail?: string
+  readonly libraryPause?: 'updating' | 'moving'
   readonly installationFrontend?: string
   readonly open?: ProjectInstallation
 }

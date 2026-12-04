@@ -884,10 +884,7 @@ describe('dynamic layout on plain nodes', () => {
     expect(store.doc).toEqual(doc)
   })
 
-  it('solver diagnostics surface on the scene: a stale specialization is user-visible', () => {
-    // Src produces IMAGE; a stored 'latent' variant is stale the moment the
-    // build runs. The scene must carry the advisory (replaced per build, so
-    // fixing the document clears it) rather than dropping solver output.
+  it('draws a retained wire inactive when the input uses another declared kind', () => {
     const docWith = (selected: string) => docOf({
       g0: {
         nodes: { s: { type: 'Slot', dynamic: { slot: { selected } } }, p: { type: 'Src' } },
@@ -895,11 +892,12 @@ describe('dynamic layout on plain nodes', () => {
       },
     })
     const stale = sceneOf(docWith('latent'))
-    expect(stale.diagnostics.map((d) => d.code)).toContain('solve.slot.staleSpecialization')
-    expect(stale.diagnostics.find((d) => d.code === 'solve.slot.staleSpecialization')?.anchor?.port?.port).toBe('slot')
-    // Compatible choice: the same graph shape produces a clean scene.
+    expect(stale.diagnostics).toEqual([])
+    expect(stale.links).toHaveLength(1)
+    expect(stale.links[0]?.drivesValue).toBe(false)
     const fixed = sceneOf(docWith('image'))
     expect(fixed.diagnostics).toEqual([])
+    expect(fixed.links[0]?.drivesValue).not.toBe(false)
   })
 })
 

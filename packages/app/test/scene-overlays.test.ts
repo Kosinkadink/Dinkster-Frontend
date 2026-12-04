@@ -1580,9 +1580,11 @@ describe('deriveSceneOverlays', () => {
   })
 
   it('projects blocked and expanded runtime facts onto their canvas nodes', () => {
+    const previewScene = scene([{ id: 'consumer' }, { id: 'waiting' }, { id: 'parent' }])
     const m = deriveSceneOverlays({
       ...base,
-      scene: scene([{ id: 'consumer' }, { id: 'parent' }]),
+      scene: { ...previewScene, nodes: previewScene.nodes.map((node) => ({ ...node, previewCapable: true })) },
+      loader: { ...noLoader, sourceFor: () => ({ key: 'pending', load: async () => ({ status: 'loading' }) }) },
       exec: exec({
         blockedNodes: { consumer: { origin: 'source/value', message: 'source produced no value' } },
         expandedNodes: { parent: { children: ['parent/left', 'parent/right'], childCount: 2 } },
@@ -1590,8 +1592,10 @@ describe('deriveSceneOverlays', () => {
     })
     expect(m.blockedByNode.get('consumer')).toBe('source produced no value')
     expect(m.expandedByNode.get('parent')).toBe(2)
-    expect(m.badges['consumer']?.map((badge) => badge.glyph)).toEqual(['Blocked: source produced no value'])
+    expect(m.badges['consumer']?.map((badge) => badge.glyph)).toEqual(['Blocked'])
     expect(m.badges['parent']?.map((badge) => badge.glyph)).toEqual(['2 children'])
+    expect(m.previews.consumer).toEqual({ status: 'unavailable', statusMessage: 'blocked' })
+    expect(m.previews.waiting).toEqual({ status: 'loading' })
   })
 
   it('projects dynamic child facts through display identity before lifecycle arrives', () => {
