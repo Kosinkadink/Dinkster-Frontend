@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import {
-  coreCommandRegistry, createTransactionBuilder, documentResolver, DocumentStore, executeCommand, loadDocument,
+  asNodeId, asPortId, coreCommandRegistry, createTransactionBuilder, documentResolver, DocumentStore, executeCommand, loadDocument,
+  planOccurrenceLinkCommand,
   type NodeSchema, type WorkflowDocument,
 } from '@dinkster/core'
 import { buildScene } from '../src/scene.js'
@@ -208,4 +209,62 @@ it.each([false, true])('moves a wired selection with its reroute and group, pres
     expect(store.doc.graphs.root!.links).toEqual(initial.graphs.root!.links)
     expect(store.doc.view.graphs.root!.groups).toEqual(initial.view.graphs.root!.groups)
   }
+})
+
+it('moves an occurrence-wired node out without losing its receiver, restoring the local wire on Undo', () => {
+  const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: true,
+    body: [{ kind: 'input', id: 'in', type: { kind: 'concrete', name: 'INT' }, optional: true },
+      { kind: 'output', id: 'out', type: { kind: 'concrete', name: 'INT' } }] }
+  const resolve = (type: string) => type === 'Pass' ? schema : undefined
+  const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'local-drop', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 10, nodes: {
+      source: { id: 'source', type: 'Pass', values: {} }, box: { id: 'box', type: '#body', values: {} },
+    }, links: { before: { id: 'before', from: { node: 'source', port: 'out' }, to: { node: 'box', port: 'used' } } }, nets: {}, reroutes: {} },
+    body: { id: 'body', name: 'Body', nextOrdinal: 10, nodes: {
+      moving: { id: 'moving', type: 'Pass', values: {} }, retained: { id: 'retained', type: 'Pass', values: {} },
+    }, links: {}, nets: {}, reroutes: {}, boundary: { body: [
+      { id: 'used', kind: 'input', binds: { kind: 'port', node: 'moving', port: 'in' } },
+      { id: 'feed', kind: 'output', binds: { kind: 'port', node: 'moving', port: 'out' } },
+    ] } },
+  }, view: { graphs: {
+    root: { nodes: { source: { position: { x: 0, y: 0 } }, box: { position: { x: 600, y: 100 }, frame: { open: true, width: 500, height: 400 } } } },
+    body: { nodes: { moving: { position: { x: 40, y: 70 } }, retained: { position: { x: 250, y: 200 } } } },
+  } } })
+  expect(loaded.diagnostics).toEqual([])
+  const registry = coreCommandRegistry(), store = new DocumentStore(loaded.document!, registry)
+  const owner = { instancePath: [], node: asNodeId('box') }
+  const local = planOccurrenceLinkCommand(store.doc, resolve, { command: 'occurrence.link.connect', owner, bodyGraph: 'body',
+    from: { kind: 'boundary', occurrence: owner, address: { port: asPortId('feed') },
+      route: [{ graph: store.doc.graphs.body!.id, boundaryId: 'feed', binding: { kind: 'port', node: asNodeId('moving'), port: asPortId('out') } }] },
+    to: { kind: 'body', endpoint: { node: asNodeId('retained'), port: asPortId('in') } },
+  })
+  expect(local).toBeDefined()
+  expect(store.dispatch(local!.invocation).ok).toBe(true)
+  const before = store.doc
+  const sceneOf = (document: WorkflowDocument) => buildScene({ document, graphId: 'root', resolve: documentResolver(document, resolve),
+    tokens: defaultTokens, measure: (text) => text.length * 7, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+  const scene = sceneOf(before), moving = scene.nodes.find((node) => node.source?.nodeId === 'moving')!
+  const planned = planNodeDrop(scene, before, { [moving.id]: { x: 250, y: 300 } }, { x: 270, y: 310 }, (invocation) => {
+    const tx = createTransactionBuilder(before)
+    const diagnostics = executeCommand(registry.get(invocation.command)!, before, invocation.params, tx, { kind: 'initial' })
+    expect(diagnostics.filter((item) => item.severity === 'error')).toEqual([])
+    return { document: tx.current, scene: sceneOf(tx.current) }
+  }, undefined, {}, resolve)
+  expect(planned).toBeDefined()
+  expect(store.dispatch(planned!.invocation).ok).toBe(true)
+  const outside = planned!.nodeIds[0]!
+  expect(Object.keys(store.doc.graphs.body!.nodes)).toEqual(['retained'])
+  expect(Object.values(store.doc.graphs.root!.links).map((link) => ({ from: link.from, to: link.to }))).toEqual(expect.arrayContaining([
+    { from: { node: 'source', port: 'out' }, to: { node: outside, port: 'in' } },
+    { from: { node: outside, port: 'out' }, to: { node: 'box', port: 'used' } },
+  ]))
+  expect(Object.keys(store.doc.graphs.root!.links)).toHaveLength(2)
+  expect(store.doc.graphs.body!.boundary!.body).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: 'used', binds: { kind: 'port', node: 'retained', port: 'in' } }),
+  ]))
+  expect(Object.values(store.doc.occurrenceTopologies!)[0]!.links).toEqual({})
+  expect(store.undo()).toBe(true)
+  expect(store.doc.occurrenceTopologies).toEqual(before.occurrenceTopologies)
+  expect(store.doc.graphs.body).toEqual(before.graphs.body)
+  expect(store.doc.graphs.root!.links).toEqual(before.graphs.root!.links)
 })

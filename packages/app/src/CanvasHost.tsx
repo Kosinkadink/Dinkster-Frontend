@@ -3843,7 +3843,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             return { document: tx.current, scene: buildScene({ ...sceneBuildInput!, document: tx.current, resolve,
               occurrenceView: occurrenceDynamicView(tx.current, resolve, viewInstancePath(tab) ?? []),
             }) }
-          }, tab.store.allocationActor, params)
+          }, tab.store.allocationActor, params, (type) => props.app.virtualNodeSchema(type) ?? reg?.resolve(type))
           if (planned === undefined) return { ok: false, diagnostics: [] }
           const outcome = await props.app.dispatchEditInBackground(tab, planned.invocation, logGestureRefusal)
           if (outcome.ok) target.selectNodes(planned.nodeIds, planned.rerouteIds, planned.groupIds)

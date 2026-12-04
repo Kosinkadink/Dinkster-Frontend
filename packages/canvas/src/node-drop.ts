@@ -1,10 +1,13 @@
 import {
   boundaryItems,
+  occurrenceEndpointReferencesDefinition,
   planClipboardPaste,
+  planOccurrenceLinkCommand,
   serializeSelection,
   type CommandInvocation,
   type Json,
   type JsonObject,
+  type SchemaResolver,
   type WorkflowDocument,
 } from '@dinkster/core'
 import { commandForScene, frameInsertionGrowthCommands, nodeDropDestination } from './interaction.js'
@@ -22,6 +25,7 @@ export function planNodeDrop(
     readonly reroutes?: Readonly<Record<string, { readonly x: number; readonly y: number }>>
     readonly groups?: Readonly<Record<string, { readonly x: number; readonly y: number }>>
   } = {},
+  resolve?: SchemaResolver,
 ): { readonly invocation: CommandInvocation; readonly nodeIds: readonly string[];
   readonly rerouteIds: readonly string[]; readonly groupIds: readonly string[] } | undefined {
   const destination = nodeDropDestination(scene, point, Object.keys(positions))
@@ -79,17 +83,23 @@ export function planNodeDrop(
     const nextVisited = new Set([...visited, id])
     const continuations = scene.links.filter((link) => key(direction === 'from' ? link.to : link.from) === id)
     // A deliberately unbound wall remains an endpoint, not a lost connection.
-    return continuations.length === 0 ? [end] : continuations.flatMap((link) => {
+    if (continuations.length === 0) {
+      const pin = end.kind === 'port' ? scene.nodes.find((node) => node.id === end.node)?.layout.pins
+        .find((pin) => pin.portId === end.port) : undefined
+      return pin?.direction === (direction === 'from' ? 'out' : 'in') ? [end] : []
+    }
+    return continuations.flatMap((link) => {
       traversed.set(link.id, link)
       return terminals(link[direction], direction, nextVisited)
     })
   }
-  const connections = new Map<string, { from: SceneLinkEnd; to: SceneLinkEnd }>()
+  const connections = new Map<string, { from: SceneLinkEnd; to: SceneLinkEnd; copied: boolean }>()
   for (const link of scene.links) {
     if (![link.from, link.to].some((end) => end.kind === 'reroute' ? movedReroutes.has(end.reroute)
       : (end.kind === 'port' || end.kind === 'widgetTap') && movedIds.has(end.node))) continue
     for (const from of terminals(link.from, 'from')) for (const to of terminals(link.to, 'to')) {
-      connections.set(JSON.stringify([from, to]), { from, to })
+      connections.set(JSON.stringify([from, to]), { from, to, copied: link.effectiveIdentity?.kind !== 'occurrence' &&
+        key(link.from) === key(from) && key(link.to) === key(to) })
     }
   }
 
@@ -101,6 +111,22 @@ export function planNodeDrop(
   }
   const replacements = new Map<string, string>()
   const emptiedPins: JsonObject[] = []
+  for (const topology of Object.values(document.occurrenceTopologies ?? {})) {
+    const affected = Object.values(topology.links).filter((link) => [link.from, link.to].some((end) => {
+      if (end.kind === 'boundary') return movingItems.some((item) => item.kind === 'nodes' &&
+        occurrenceEndpointReferencesDefinition(end, item.graphId, item.localId))
+      return movingItems.some((item) => item.graphId === topology.bodyGraph &&
+        ('reroute' in end.endpoint ? item.kind === 'reroutes' && end.endpoint.reroute === item.localId
+          : item.kind === 'nodes' && 'node' in end.endpoint && end.endpoint.node === item.localId))
+    }))
+    if (affected.length === 0) continue
+    if (resolve === undefined) return
+    const planned = planOccurrenceLinkCommand(current.document, resolve, { command: 'occurrence.link.disconnect',
+      owner: topology.owner, bodyGraph: topology.bodyGraph,
+      links: affected.map((link) => ({ kind: 'occurrence', owner: topology.owner, linkId: link.id })),
+    })
+    if (planned === undefined || !append(planned.invocation)) return
+  }
   for (const [graphId, entries] of byGraph) {
     const ids = entries.filter((item) => item.kind === 'nodes').map((item) => item.localId)
     const rerouteIds = entries.filter((item) => item.kind === 'reroutes').map((item) => item.localId)
@@ -231,7 +257,7 @@ export function planNodeDrop(
     const movedItem = (end: SceneLinkEnd) => movingItems.find((item) => item.id ===
       (end.kind === 'reroute' ? end.reroute : 'node' in end ? end.node : undefined))
     const originalFrom = movedItem(connection.from), originalTo = movedItem(connection.to)
-    if (originalFrom !== undefined && originalTo !== undefined && originalFrom.graphId === originalTo.graphId) continue
+    if (connection.copied && originalFrom !== undefined && originalTo !== undefined && originalFrom.graphId === originalTo.graphId) continue
     const connect = commandForScene(current.scene, { command: 'link.connect', params: {
       graphId: current.scene.graphId, from, to, reuseEmptyPins: true, emptiedPins,
     } }, current.document)
