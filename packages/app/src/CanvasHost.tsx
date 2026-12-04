@@ -28,6 +28,7 @@ import {
   hitTest,
   InteractionController,
   commandForScene,
+  planNodeDrop,
   linkDropDestination,
   placementDestination,
   frameInsertionGrowthCommands,
@@ -3825,6 +3826,27 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const dispatchGesture = async (tab: Tab, invocation: CommandInvocation): Promise<CommandOutcome> => {
       const target = captureLifecycleTarget(tab, currentGraphId(tab))
       try {
+        if (invocation.command === 'node.drop' && sceneBuildInput !== undefined) {
+          const before = tab.store.doc
+          const reg = props.app.registryForTab(tab)
+          const params = invocation.params as { positions: Record<string, { x: number; y: number }>; point: { x: number; y: number } }
+          const planned = planNodeDrop(renderer.getScene(), before, params.positions, params.point, (candidate) => {
+            const tx = createTransactionBuilder(before, tab.store.allocationActor)
+            const diagnostics = executeCommand(coreCommandRegistry().get(candidate.command)!, before, candidate.params, tx, {
+              kind: 'initial', schemaResolverFor: () => (type) => props.app.virtualNodeSchema(type) ?? reg?.resolve(type),
+            })
+            if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return
+            const resolve = documentResolver(tx.current, (type) => props.app.virtualNodeSchema(type) ?? reg?.resolve(type))
+            return { document: tx.current, scene: buildScene({ ...sceneBuildInput!, document: tx.current, resolve,
+              occurrenceView: occurrenceDynamicView(tx.current, resolve, viewInstancePath(tab) ?? []),
+            }) }
+          }, tab.store.allocationActor)
+          if (planned === undefined) return { ok: false, diagnostics: [] }
+          const outcome = await props.app.dispatchEditInBackground(tab, planned.invocation, logGestureRefusal)
+          if (outcome.ok) target.selectNodes(planned.nodeIds)
+          else if (target.isCurrent()) showGestureRefusal(outcome.diagnostics)
+          return outcome
+        }
         const outcome = await props.app.dispatchEditInBackground(tab, commandForScene(renderer.getScene(), invocation, tab.store.doc), logGestureRefusal)
         if (!outcome.ok && target.isCurrent()) showGestureRefusal(outcome.diagnostics)
         return outcome

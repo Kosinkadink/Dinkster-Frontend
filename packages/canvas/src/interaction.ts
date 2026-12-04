@@ -227,6 +227,25 @@ function routeCommandForScene(
   const object = (value: Json | undefined): value is JsonObject => value !== null && typeof value === 'object' && !Array.isArray(value)
   const { command, params } = invocation
   if (!object(params)) return invocation
+  if (command === 'node.drop' && object(params.positions) && object(params.point) &&
+      typeof params.point.x === 'number' && typeof params.point.y === 'number') {
+    const destination = nodeDropDestination(scene, { x: params.point.x, y: params.point.y }, Object.keys(params.positions))
+    if (destination === undefined) return { command: 'batch', params: { invocations: [] } }
+    const ids = Object.keys(params.positions)
+    const changesOwner = ids.some((id) => {
+      const node = scene.nodes.find((node) => node.id === id)
+      let parent = node?.source?.frameId
+      while (parent !== undefined) {
+        if (ids.includes(parent)) return false
+        parent = scene.nodes.find((node) => node.id === parent)?.source?.frameId
+      }
+      return (node?.source?.graphId ?? scene.graphId) !== destination.graphId || node?.source?.frameId !== destination.frameId
+    })
+    if (!changesOwner) return commandForScene(scene, { command: 'node.move', params: {
+      graphId: scene.graphId, positions: params.positions,
+    } }, document, addedSources)
+    return invocation
+  }
   if (command === 'batch' && Array.isArray(params.invocations)) {
     const invocations = params.invocations.flatMap((item) => {
       if (!object(item) || typeof item.command !== 'string') return [item]
@@ -588,6 +607,27 @@ function routeCommandForScene(
               pending.set(`${graphId}:${side}`, [...(pending.get(`${graphId}:${side}`) ?? []).filter((entry) => entry.id !== item!.id), item])
             }
           }
+          if (item === undefined && params.reuseEmptyPins === true) {
+            const emptied = Array.isArray(params.emptiedPins) ? params.emptiedPins : []
+            const emptiedHere = (entry: BoundaryItem): boolean => emptied.some((raw) => object(raw) &&
+              raw.graphId === graphId && raw.side === side && raw.itemId === entry.id)
+            const available = items.filter((entry) => entry.binds.kind === 'unbound' && entry.binds.viaReroute === undefined &&
+              entry.wireHidden !== true && (emptiedHere(entry) || !Object.values(document.graphs).some((parent) =>
+                Object.values(parent.nodes).some((use) => use.type === `#${graphId}` &&
+                  (Object.values(parent.links).some((link) => [link.from, link.to].some((end) =>
+                    'node' in end && end.node === use.id && 'port' in end && end.port === entry.id)) ||
+                  Object.values(parent.nets).some((net) => [net.source, ...net.sinks].some((end) => end.node === use.id && end.port === entry.id)))))))
+            const reusable = available.find(emptiedHere) ?? available[0]
+            if (reusable !== undefined) {
+              if (side === 'inputs') disconnectInput(graphId, end)
+              invocations.push({ command: 'boundary.setBinding', params: { graphId, side, itemId: reusable.id, ...end } })
+              const junction = typeof end.viaReroute === 'string' ? { viaReroute: asRerouteId(end.viaReroute) } : {}
+              item = { ...reusable, binds: typeof end.tap === 'string'
+                ? { kind: 'widgetTap', node: asNodeId(end.node), tap: asPortId(end.tap), ...junction }
+                : { kind: 'port', node: asNodeId(end.node), port: asPortId(String(end.port)), ...junction } }
+              pending.set(`${graphId}:${side}`, [...(pending.get(`${graphId}:${side}`) ?? []).filter((entry) => entry.id !== item!.id), item])
+            }
+          }
           if (item === undefined || item.wireHidden === true) {
             let id = item?.id
             if (id === undefined) {
@@ -825,8 +865,10 @@ export function frameInsertionGrowthCommands(scene: Scene, next: Scene): Command
   const bounds = frameBoundsForMoves(projected, new Map(), new Map([...frames].map(([id, node]) => [id, node.frame!.padding!])))
   const changed = new Map([...bounds].filter(([id, box]) => {
     const before = frames.get(id)
+    const after = next.nodes.find((node) => node.id === id)
     return before !== undefined && (box.x !== before.x || box.y !== before.y ||
-      box.width !== before.layout.width || box.height !== before.layout.height)
+      box.width !== before.layout.width || box.height !== before.layout.height ||
+      after !== undefined && (after.layout.width < box.width || after.layout.height < box.height))
   }))
   return commandsForFrameBounds(scene, changed)
 }
@@ -1099,7 +1141,15 @@ export function nodeDropDestination(
   point: { readonly x: number; readonly y: number },
   nodeIds: readonly string[],
 ): ReturnType<typeof placementDestination> | undefined {
-  const destination = placementDestination(scene, point)
+  const destination = placementDestination({ ...scene, nodes: scene.nodes.filter((node) => {
+    if (nodeIds.includes(node.id)) return false
+    let parent = node.source?.frameId
+    while (parent !== undefined) {
+      if (nodeIds.includes(parent)) return false
+      parent = scene.nodes.find((node) => node.id === parent)?.source?.frameId
+    }
+    return true
+  }) }, point)
   let frame = scene.nodes.find((node) => node.id === destination.frameId)
   while (frame !== undefined) {
     if (nodeIds.some((id) => {
@@ -4985,7 +5035,9 @@ export class InteractionController {
                     ...(netViews.length ? { netViews } : {}),
                   },
                 }
-              : { command: 'node.move', params: { graphId: scene.graphId, positions } },
+              : scene.nodes.some((node) => node.frame !== undefined)
+                ? { command: 'node.drop', params: { graphId: scene.graphId, positions, point: w } }
+                : { command: 'node.move', params: { graphId: scene.graphId, positions } },
           )
         }
         this.pushOverlay() // drop transient offsets; scene rebuild follows commit
