@@ -180,6 +180,10 @@ test.describe('asset and mount editors (mock dinkster backend)', () => {
     await page.route(`${MOCK}/api/nodes*`, (route) => void route.fulfill({ json: {
       schemaVersion: 1, epoch: 1, dinkster: { version: 'test', schemaWire: 2 }, nodes: {},
     } }))
+    await page.route(`${MOCK}/api/models/settings*`, (route) => route.fulfill({ json: {
+      settings: { version: 1, locations: [], downloadLocation: null }, locations: [],
+      revision: 'ui-audit-models', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [],
+    } }))
     await page.route('**/api/mounts**', async (route) => {
       const url = new URL(route.request().url())
       if (url.pathname === '/api/mounts') {
@@ -304,6 +308,7 @@ test.describe('asset and mount editors (mock dinkster backend)', () => {
   test('MOUNT list passes the layout audit', async ({ page }) => {
     await openEditor(page, 'mount')
     await expect(page.locator('[data-editor-surface="in-row-list"] input')).toBeVisible()
+    await expect(page.getByRole('option', { name: 'Outputs', exact: true })).toBeVisible()
     await auditSurface(page, 'editor-mount', '[data-editor-surface="in-row-list"]')
   })
 })
