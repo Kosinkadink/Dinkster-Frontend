@@ -15,7 +15,7 @@ import type { CompatSkip, PackInferenceUnavailable, PackInstallPlan, PackPrepara
 import { currentGraphId, diagnosticFocusTarget, isReadOnlyTab, viewInstancePath, type AppState, type DiagnosticFocusRequest } from './app-state.js'
 import { compilerProblemMessage, groupNodeProblems, type NodeProblemGroup } from './problem-display.js'
 import { useAppMessage, useAppNames, useModelKindLabel } from './locale.js'
-import { failureMessage } from './request-failure.js'
+import { failureMessage, ProjectNeedsCheckError } from './request-failure.js'
 import { ProductButton } from './ProductControls.js'
 import type { useSelectionContext } from './selection-context.js'
 import { contextProblems } from './problem-context.js'
@@ -73,6 +73,7 @@ interface PackInstallReview {
   readonly phase: 'planning' | 'review' | 'applying' | 'error'
   readonly plan?: PackInstallPlan
   readonly error?: string
+  readonly checkFailed?: boolean
   readonly apply?: () => Promise<void>
 }
 
@@ -176,7 +177,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
       } }
       setInstall(review)
     } catch (error) {
-      if (install() === request && current()) setInstall({ current, phase: 'error', error: failureMessage(error) })
+      if (install() === request && current()) setInstall({ current, phase: 'error', error: failureMessage(error), checkFailed: error instanceof ProjectNeedsCheckError })
     }
   }
   let panel!: HTMLElement
@@ -413,7 +414,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
             </div>
           )}</Show>
           <Show when={install()?.error}>{(error) => (
-            <ProductNotice tone="error">{error()}</ProductNotice>
+            <ProductNotice tone={install()?.checkFailed ? 'warning' : 'error'}>{error()}</ProductNotice>
           )}</Show>
           <Show when={install()?.phase === 'planning' || install()?.phase === 'applying'}>
             <ProductNotice tone="status">{install()?.phase === 'applying'
