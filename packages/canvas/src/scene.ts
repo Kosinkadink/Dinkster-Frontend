@@ -1626,6 +1626,7 @@ export function buildScene(input: BuildSceneInput): Scene {
   const connectivityOf = (nodeId: import('@dinkster/core').NodeId) => {
     const base = baseConnectivityOf(nodeId)
     return {
+      isInputBound: (port: string) => base.isInputBound?.(port) ?? false,
       isInputConnected: (port: string) =>
         projectedInputs.get(nodeId)?.has(port) || base.isInputConnected(port),
       isOutputConnected: (port: string) =>

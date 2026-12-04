@@ -409,12 +409,18 @@ export function familyStateAt(
  * shows whole, and the first position past them. Those members stay inside
  * the definition; each subgraph node's own members come after them.
  */
-export function interiorMembersOf(group: GroupSpec, state: DynamicPortState | undefined): { readonly members: readonly string[]; readonly next: number } {
+export function interiorMembersOf(group: GroupSpec, node: NodeData, path: string, graph: GraphDef): { readonly members: readonly string[]; readonly next: number } {
   if (typeof group.grows !== 'string') return { members: [], next: 0 }
-  const members = state?.members ?? []
+  const state = node.dynamic?.[path]
+  const connected = buildGraphConnectivity(graph)(node.id)
+  const referenced = [...Object.keys(node.values), ...(connected.inputPorts?.() ?? []), ...(connected.outputPorts?.() ?? [])]
+  // An unused minimum is the bare node's empty affordance, not a member
+  // contributed by the definition ahead of this use's incoming members.
+  const members = (state?.members ?? []).filter((key, index) => group.grows !== 'link' || index >= group.minMembers ||
+    referenced.some((port) => port === `${path}.${key}` || port.startsWith(`${path}.${key}.`)))
   if (group.keys.kind === 'named') return { members, next: 0 }
   const keys = group.keys
-  return { members, next: Math.max(state?.seq ?? 0, 0, ...members.map((key) => (keyPosition(keys, key) ?? -1) + 1)) }
+  return { members, next: Math.max(group.grows === 'link' ? 0 : state?.seq ?? 0, 0, ...members.map((key) => (keyPosition(keys, key) ?? -1) + 1)) }
 }
 
 /**
@@ -1019,7 +1025,7 @@ export function deriveBoundarySchema(
     if (derived.kind === 'group' && row.kind === 'group') {
       const occupied = groupTargets.map((target) => ({
         row: target.row,
-        members: interiorMembersOf(target.row, target.node.dynamic?.[target.path]).members,
+        members: interiorMembersOf(target.row, target.node, target.path, graph).members,
       }))
       const usedNames = new Set(occupied.flatMap((target) => target.members))
       const keys = derived.keys.kind === 'named'

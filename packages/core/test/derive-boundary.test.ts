@@ -25,6 +25,8 @@ import { boundarySample, boundarySampleSchema, resolveBoundarySample } from './f
 import { loadDocument } from '../src/format/migrate.js'
 import { lifecycleCanonicalHash, lifecycleFlattenFingerprint, lifecycleSelectionFingerprint, planFlattenBoundaryRoutes } from '../src/lifecycle/planner.js'
 import { planFlattenOccurrenceTopology } from '../src/compile/effective-topology.js'
+import { occurrenceDynamicView } from '../src/compile/occurrence-view.js'
+import { buildGraphConnectivity } from '../src/schema/elaborate.js'
 
 /** Build a GraphDef from a plain literal (branded ids make literals noisy). */
 const asDef = (d: unknown): GraphDef => d as GraphDef
@@ -781,6 +783,65 @@ describe('whole constructs on the subgraph node', () => {
   const defWith = (nodes: Record<string, unknown>, inputs: readonly unknown[], outputs: readonly unknown[] = []): GraphDef =>
     asDef({ id: 'gW', name: 'whole', nodes, links: {}, nets: {}, boundary: boundaryOf(inputs as BoundaryItem[], outputs as BoundaryItem[]), nextOrdinal: 1 })
   const errors = (def: GraphDef) => deriveBoundarySchema(def, resolve).diagnostics.filter((d) => d.severity === 'error').map((d) => d.code)
+
+  it('grows bound members and delivers whole groups from the first unused inner position through nested uses', () => {
+    const integer = { kind: 'concrete', name: 'INT' } as const
+    const grow: NodeSchema = { type: 'Grow', displayName: 'Grow', category: 'test', source: 'v3', isOutputNode: true, body: [
+      { kind: 'group', id: 'items', keys: { kind: 'numbered', prefix: 'input', start: 1, pad: 0 }, grows: 'link', minMembers: 1,
+        value: { kind: 'input', id: 'value', type: integer, optional: false } },
+      { kind: 'output', id: 'list', type: { kind: 'list', element: integer } },
+    ] }
+    const source: NodeSchema = { ...grow, type: 'Source', body: [{ kind: 'output', id: 'value', type: integer }] }
+    const catalog: SchemaResolver = (type) => type === 'Grow' ? grow : type === 'Source' ? source : undefined
+    const graph = (id: string, nodes: Record<string, unknown>, inputs: unknown[] = []) => asDef({
+      id, name: id, nodes, links: {}, nets: {}, reroutes: {}, nextOrdinal: 100, boundary: boundaryOf(inputs as BoundaryItem[], []),
+    })
+    for (const nested of [false, true]) for (const insideValue of [undefined, 17]) {
+      const child = graph('grow', { list: { id: 'list', type: 'Grow',
+        values: insideValue === undefined ? {} : { 'items.input1': insideValue },
+        dynamic: { items: { members: ['input1'], seq: 1 } } } })
+      const root = graph('root', {
+        use: { id: 'use', type: nested ? '#outer' : '#grow', values: {} },
+        peer: { id: 'peer', type: nested ? '#outer' : '#grow', values: {} },
+        a: { id: 'a', type: 'Source', values: {} }, b: { id: 'b', type: 'Source', values: {} },
+      })
+      const document = { format: 'dinkster-workflow', formatVersion: 1, lineage: 'growing-boundary', root: 'root',
+        graphs: { root, grow: child, ...(nested ? { outer: graph('outer', { inner: { id: 'inner', type: '#grow', values: {} } },
+          [{ id: 'items', binds: { kind: 'construct', node: 'inner', port: 'items' } }]) } : {}) }, view: { graphs: {} } } as unknown as WorkflowDocument
+      const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
+        () => ({ kind: 'initial', schemaResolverFor: (current) => documentResolver(current, catalog) }))
+      const edit = (command: string, params: Record<string, Json>) => {
+        const result = store.dispatch({ command, params })
+        expect(result.ok, JSON.stringify(result.diagnostics)).toBe(true)
+      }
+      edit('boundary.addItem', { graphId: 'grow', side: 'inputs', itemId: 'single', node: 'list', port: 'items.input1' })
+      const bound = store.doc.graphs.grow!
+      expect(elabInputsOf(elaborateInterface(grow, bound.nodes.list!, buildGraphConnectivity(bound)(asNodeId('list'))))
+        .map((row) => row.address.port)).toEqual(['items.input1', 'items.input2'])
+      store.undo()
+      edit('boundary.showOnSubgraphNode', { graphId: 'grow', node: 'list', port: 'items' })
+      for (const [use, count] of [['use', 3], ['peer', 2]] as const) {
+        edit('dynamic.materialize', { graphId: 'root', nodeId: use, frames: [{ construct: 'items', members: Array.from({ length: count }, (_, i) => `input${i + 1}`) }] })
+        for (let i = 1; i <= count; i++) edit('link.connect', { graphId: 'root', from: { node: i % 2 ? 'a' : 'b', port: 'value' }, to: { node: use, port: `items.input${i}` } })
+      }
+      const compiled = compile({ document: store.doc, revision: 1, resolve: catalog, scope: { kind: 'full' }, connection: asConnectionId('grow'), schemaHash: 'grow' })
+      expect(compiled.ok, JSON.stringify(!compiled.ok && compiled.diagnostics)).toBe(true)
+      if (!compiled.ok) throw new Error('Growing group did not compile')
+      for (const [use, count] of [['use', 3], ['peer', 2]] as const) {
+        const path = [use, ...(nested ? ['inner'] : [])]
+        const view = occurrenceDynamicView(store.doc, catalog, path)
+        const inner = { ...store.doc.graphs.grow!.nodes.list!, dynamic: view.dynamic.get('list')! }
+        const ports = view.inputPorts.get('list') ?? []
+        const rows = elabInputsOf(elaborateInterface(grow, inner, { isInputConnected: (port) => ports.includes(port), isOutputConnected: () => false }))
+        const actual = count + (insideValue === undefined ? 0 : 1)
+        expect(rows.map((row) => row.address.port)).toEqual(Array.from({ length: actual + 1 }, (_, i) => `items.input${i + 1}`))
+        expect(rows.at(-1)!.origin).toMatchObject({ ghost: true })
+        const inputs = compiled.artifact.prompt[[...path, 'list'].join('.')]!.inputs
+        expect(Object.keys(inputs)).toEqual(Array.from({ length: actual }, (_, i) => `items.input${i + 1}`))
+        expect(Object.values(inputs)).toEqual([...(insideValue === undefined ? [] : [insideValue]), ...Array.from({ length: count }, (_, i) => [i % 2 ? 'b' : 'a', 0])])
+      }
+    }
+  })
 
   it('keeps the forwarded match output tied to its use and respects a surviving consumer', () => {
     const def = defWith({ n: { id: 'n', type: 'MatchedSlotNode', values: {}, dynamic: { source: { selected: 'image' } } } },

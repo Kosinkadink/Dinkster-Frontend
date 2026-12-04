@@ -95,6 +95,8 @@ import { isCanonicalUnsafeInteger, numericStepConstraints, OFFSET_UNKNOWN } from
 export interface Connectivity {
   isInputConnected(port: string): boolean
   isOutputConnected(port: string): boolean
+  /** A definition input binding occupies a growing member even before a use is wired. */
+  isInputBound?(port: string): boolean
   /** Enumerable document input ports with a link or net endpoint. */
   inputPorts?(): readonly string[]
   /** Enumerable producer ports (outputs and widget taps) with a link or net endpoint. */
@@ -112,6 +114,7 @@ export const EMPTY_CONNECTIVITY: Connectivity = {
  */
 export function buildGraphConnectivity(def: GraphDef): (node: NodeId) => Connectivity {
   const inputs = new Map<NodeId, Set<string>>()
+  const boundInputs = new Map<NodeId, Set<string>>()
   const outputs = new Map<NodeId, Set<string>>()
   const inputPorts = new Map<NodeId, Set<string>>()
   const producerKey = (kind: 'port' | 'tap', port: string): string => JSON.stringify([kind, port])
@@ -140,6 +143,13 @@ export function buildGraphConnectivity(def: GraphDef): (node: NodeId) => Connect
       add(inputPorts, sink.node, sink.port)
     }
   }
+  for (const item of boundaryItems(def.boundary, 'inputs')) {
+    if (item.promoted === true) continue
+    for (const binding of [item.binds, ...(item.alsoBinds ?? [])]) {
+      if (binding.kind !== 'port') continue
+      add(boundInputs, binding.node, binding.port)
+    }
+  }
   for (const item of boundaryItems(def.boundary, 'outputs')) {
     if (item.binds.kind === 'port') add(outputs, item.binds.node, producerKey('port', item.binds.port))
     else if (item.binds.kind === 'widgetTap') add(outputs, item.binds.node, producerKey('tap', item.binds.tap))
@@ -150,9 +160,11 @@ export function buildGraphConnectivity(def: GraphDef): (node: NodeId) => Connect
     if (c) return c
     const ins = inputs.get(node)
     const outs = outputs.get(node)
-    if (!ins && !outs) return EMPTY_CONNECTIVITY
+    const bound = boundInputs.get(node)
+    if (!ins && !outs && !bound) return EMPTY_CONNECTIVITY
     c = {
       isInputConnected: (port) => ins?.has(portAddressKey(port)) ?? false,
+      isInputBound: (port) => bound?.has(port) ?? false,
       isOutputConnected: (port) =>
         outs?.has(producerKey('port', port)) === true || outs?.has(producerKey('tap', port)) === true,
       inputPorts: () => [...(inputPorts.get(node) ?? [])],
@@ -2555,7 +2567,7 @@ function elaboratePass(
       }
       namedItems?.set(key, items.slice(before))
       return emitted.some((item) =>
-        (item.kind === 'input' && (Object.hasOwn(node.values, item.address.port) || linked(item.address.port))) ||
+        (item.kind === 'input' && (Object.hasOwn(node.values, item.address.port) || linked(item.address.port) || connectivity.isInputBound?.(item.address.port))) ||
         (item.kind === 'output' && connectivity.isOutputConnected(item.address.port)))
     }
 
