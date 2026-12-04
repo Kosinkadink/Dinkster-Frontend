@@ -353,7 +353,7 @@ describe('buildParamRows', () => {
       ...detail.boundary!.body.filter((row) => !('id' in row && row.id === 'mode')),
       { kind: 'input', id: 'caption', promoted: true, binds: { kind: 'port', node: 'sample', port: 'mode.text' } },
     ] } })
-    Object.assign(detail.nodes.sample!, { dynamic: { ...detail.nodes.sample!.dynamic, mode: { selected: 'text' } } })
+    Object.assign(detail.nodes.sample!, { dynamic: { ...detail.nodes.sample!.dynamic, mode: { selected: 'text' }, source: { selected: 'image' } } })
     if (depth === 2) {
       const portrait = document.graphs.portrait!
       Object.assign(portrait, { boundary: { body: [
@@ -475,10 +475,7 @@ describe('buildParamRows', () => {
       ]) dispatch('params.expose', { graphId: 'root', nodeId, inputId })
       const rows = (document = store.doc) => buildParamRows(document, resolveBoundarySample)
       const values = () => rows().map((row) => live(row).value)
-      expect(rows().filter((row) => row.kind === 'stale').map((row) => row.entry)).toEqual([
-        { graphId: 'root', nodeId: 'first', inputId: 'source.gain' },
-        { graphId: 'root', nodeId: 'second', inputId: 'source.gain' },
-      ])
+      expect(values()).toEqual([0.2, 0.4, 'first caption', 0.6, 0.8, 0.9, 'second caption', 0.3])
       for (const nodeId of ['first', 'second']) dispatch('link.connect', {
         graphId: 'root', from: port('maskB', 'mask'), to: port(nodeId, 'source'),
       })

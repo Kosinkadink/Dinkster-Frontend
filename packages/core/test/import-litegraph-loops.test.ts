@@ -14,6 +14,61 @@ import type {
 import { historicalSchemas } from './fixtures/historical-schemas.js'
 import { boundaryItems } from '../src/format/document.js'
 
+it('selects a Repeat import recipe only for a proven concrete source kind', () => {
+  const input = (id: string, type: unknown = { kind: 'wildcard' }) => ({ kind: 'input', id, type, required: true })
+  const output = (id: string, type: unknown = { kind: 'wildcard' }) => ({ kind: 'output', id, type })
+  const concrete = (name: string) => ({ kind: 'concrete', types: [name] })
+  const provider = parseDinksterSchema('recipe', {
+    body: [], replacements: [{
+      kind: 'repeat', from: 'Close', open: 'Open', pairing: { kind: 'link', input: 'flow', output: 'flow' },
+      openBody: [output('flow', concrete('FLOW_CONTROL')), output('value', concrete('INT'))],
+      sourceBody: [input('flow', concrete('FLOW_CONTROL')), input('processed', concrete('INT')), output('result')],
+      cases: [{
+        when: { kind: 'inputTypeIs', node: 'close', input: 'processed', type: 'INT' },
+        repeat: { count: { kind: 'constant', value: 3 },
+          index: [{ node: 'open', output: 'value' }],
+          outputs: [{ id: 'result', source: { node: 'close', input: 'processed' }, mode: 'last', target: { node: 'close', output: 'result' } }] },
+      }, { unsupported: 'The source kind is not proved.' }],
+    }],
+  })
+  expect(provider.diagnostics).toEqual([])
+  const schema = provider.schema!
+  for (const [type, converted] of [
+    [concrete('INT'), true],
+    [concrete('LATENT'), false],
+    [{ kind: 'wildcard' }, false],
+    [{ kind: 'union', types: ['INT', 'MASK'] }, false],
+    [{ kind: 'list', element: concrete('INT') }, false],
+  ] as const) {
+    const parsedBody = parseDinksterSchema('Body', { body: [input('value'), output('out', type)] })
+    expect(parsedBody.diagnostics).toEqual([])
+    const body = parsedBody.schema!
+    const parsedSink = parseDinksterSchema('Sink', { body: [input('value')], outputNode: true })
+    expect(parsedSink.diagnostics).toEqual([])
+    const sink = parsedSink.schema!
+    const installed = [schema, body, sink]
+    const imported = importLitegraph({ nodes: [
+      { id: 1, type: 'Open', outputs: [{ name: 'flow' }, { name: 'value' }] },
+      { id: 2, type: 'Body', inputs: [{ name: 'value', link: 2 }], outputs: [{ name: 'out' }] },
+      { id: 3, type: 'Close', inputs: [{ name: 'flow', link: 1 }, { name: 'processed', link: 3 }], outputs: [{ name: 'result' }] },
+      { id: 4, type: 'Sink', inputs: [{ name: 'value', link: 4 }] },
+    ], links: [[1, 1, 0, 3, 0, 'FLOW_CONTROL'], [2, 1, 1, 2, 0, '*'], [3, 2, 0, 3, 1, '*'], [4, 3, 0, 4, 0, '*']] },
+    type => installed.find(s => s.type === type), undefined,
+    schema.importRules!.map(rule => ({ rule, schema, interfaces: installed })), installed)
+    const graph = imported.document!.graphs.g0!
+    if (converted) {
+      expect(imported.diagnostics.filter(d => d.code.startsWith('import.repeat.'))).toEqual([])
+      expect(graph.nodes.n3!.region).toMatchObject({ kind: 'repeat' })
+    } else {
+      expect(graph.nodes.n1!.type).toBe('Open')
+      expect(graph.nodes.n2!.type).toBe('Body')
+      expect(graph.nodes.n3!.type).toBe('Close')
+      expect(Object.keys(graph.links)).toHaveLength(4)
+      expect(imported.diagnostics.some(d => d.message === 'The source kind is not proved.')).toBe(true)
+    }
+  }
+})
+
 const nativeListSchemas = new Map<string, NodeSchema>([
   [
     'CreateList',
@@ -348,12 +403,14 @@ const fixtureSchema = (node: JsonObject): NodeSchema => {
 }
 
 describe('explicit imported list utilities', () => {
-  const listWorkflow = (second: 'PrimitiveInt' | 'PrimitiveString', index: number): JsonObject => ({
+  const listWorkflow = (second: 'PrimitiveInt' | 'PrimitiveString' | 'LoadImage', index: number): JsonObject => ({
     nodes: [
       { id: 1, type: 'PrimitiveInt', outputs: [{ name: 'INT' }], widgets_values: [7] },
       second === 'PrimitiveInt'
         ? { id: 2, type: 'PrimitiveInt', outputs: [{ name: 'INT' }], widgets_values: [9] }
-        : { id: 2, type: 'PrimitiveString', outputs: [{ name: 'STRING' }], widgets_values: ['label'] },
+        : second === 'PrimitiveString'
+          ? { id: 2, type: 'PrimitiveString', outputs: [{ name: 'STRING' }], widgets_values: ['label'] }
+          : { id: 2, type: 'LoadImage', outputs: [{ name: 'IMAGE' }], widgets_values: ['example.png'] },
       {
         id: 3,
         type: 'CreateList',
@@ -371,7 +428,7 @@ describe('explicit imported list utilities', () => {
     ],
     links: [
       [1, 1, 0, 3, 0, 'INT'],
-      [2, 2, 0, 3, 1, second === 'PrimitiveInt' ? 'INT' : 'STRING'],
+      [2, 2, 0, 3, 1, second === 'PrimitiveInt' ? 'INT' : second === 'PrimitiveString' ? 'STRING' : 'IMAGE'],
       [3, 3, 0, 4, 0, '*'],
       [4, 4, 0, 5, 0, '*'],
     ],
@@ -414,10 +471,9 @@ describe('explicit imported list utilities', () => {
     }
   })
 
-  it('marks a ComfyUI CreateList of mixed types as mismatched and types no joined list', () => {
-    // ComfyUI joins an INT and a STRING; Create List matches one type, so
-    // both wires into it mismatch and its list output gets no element type.
-    const imported = importLitegraph(listWorkflow('PrimitiveString', 0), listResolve)
+  it.each(['PrimitiveString', 'LoadImage'] as const)('refuses an imported CreateList joining INT and %s', (second) => {
+    const imported = importLitegraph(listWorkflow(second, 0), listResolve)
+    expect(imported.diagnostics.filter((item) => item.severity === 'error')).toEqual([])
     const graph = imported.document!.graphs.g0!
     expect(graph.nodes.n3!.type).toBe('CreateList')
     const solved = solveGraphTypes(graph, listResolve)
@@ -430,6 +486,22 @@ describe('explicit imported list utilities', () => {
       kind: 'list',
       element: { kind: 'variable', templateId: 'T' },
     })
+    const compiled = compile({
+      document: imported.document!,
+      revision: 1,
+      resolve: listResolve,
+      scope: { kind: 'full' },
+      connection: asConnectionId('list-import'),
+      schemaHash: 'list',
+      graphFeatures: ['regions', 'typedLiteral'],
+    })
+    expect(compiled.ok).toBe(false)
+    if (!compiled.ok) {
+      expect(compiled.diagnostics).toContainEqual(expect.objectContaining({
+        code: 'compile.typeVariableConflict',
+        anchor: expect.objectContaining({ occurrence: expect.objectContaining({ node: 'n3' }) }),
+      }))
+    }
   })
 
   it.each([

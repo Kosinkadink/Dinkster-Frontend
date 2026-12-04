@@ -314,6 +314,25 @@ it('decodes and revalidates static registry import metadata without backend cred
   const alias = importLitegraph({ nodes: [{ id: 1, type: 'DiscoveredAlias', widgets_values: ['alias value'] }], links: [] },
     () => undefined, undefined, await connection.fetchComfyTranslations())
   expect(alias.document!.graphs.g0!.nodes.n1).toMatchObject({ type: row.schema.nodeType, values: { string: 'alias value' } })
+
+  for (const apply of ['automatic', 'fix'] as const) {
+    const rule = { kind: 'join', from: 'OldDebug', apply, joins: [], sourceBody: [
+      { kind: 'input', id: 'tag', type: { kind: 'concrete', types: ['STRING'] }, required: true,
+        default: '', widget: { type: 'STRING', multiline: false } },
+    ] }
+    payload = { schemaVersion: 1, items: [{ from: 'SavedDebugAlias', candidates: [
+      { pack: row.pack, version: row.version, target: row.schema.nodeType, rule },
+    ] }] }
+    const imported = importLitegraph({ nodes: [{ id: 1, type: 'SavedDebugAlias', widgets_values: ['keep this tag'] }], links: [] },
+      () => undefined, undefined, await connection.fetchComfyTranslations())
+    if (apply === 'automatic') {
+      expect(imported.document!.graphs.g0!.nodes.n1).toBeUndefined()
+      expect(imported.diagnostics).toContainEqual(expect.objectContaining({ code: 'import.join.removed' }))
+    } else {
+      expect(imported.document!.graphs.g0!.nodes.n1).toMatchObject({ type: 'SavedDebugAlias', values: { tag: 'keep this tag' },
+        ext: { 'importer.joinRule': { ...rule, from: 'SavedDebugAlias' } } })
+    }
+  }
 })
 
 it('retains the newer import catalog when an older refresh completes last', async () => {

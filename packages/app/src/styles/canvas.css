@@ -130,20 +130,23 @@
 .node-output-pager {
   position: fixed;
   z-index: 4;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
   overflow: hidden;
-  padding: 8px;
-  box-sizing: border-box;
   pointer-events: none;
 }
 
-.node-output-pager[data-media-kind="video"],
-.node-output-pager[data-media-kind="audio"] { align-items: flex-start; }
+.node-output-pager > .node-media-world {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 8px;
+  box-sizing: border-box;
+}
+
+.node-output-pager[data-media-kind="video"] > .node-media-world,
+.node-output-pager[data-media-kind="audio"] > .node-media-world { align-items: flex-start; }
 
 /* A picture's controls sit in its "Preview" heading row; nothing covers the picture. */
-.node-output-pager[data-heading] { display: block; padding: 0; }
+.node-output-pager[data-heading] > .node-media-world { display: block; padding: 0; }
 .node-output-heading {
   position: absolute;
   top: 0;

@@ -393,7 +393,7 @@ test('a delete failure lands in Problems and keeps the record', async ({ page })
   await expect(page.getByTestId('runs-panel').getByTestId('execution-row')).toHaveCount(1)
 })
 
-test('runs lingering through a backend switch can never clear the incoming backend', async ({ page }) => {
+test('switching backends hides stale runs and cannot clear the incoming backend', async ({ page }) => {
   // A second identity for the SAME native server (different host string =>
   // different backend id). Requires a host we know how to alias.
   test.skip(!/127\.0\.0\.1|localhost/.test(NATIVE_BACKEND), 'needs an aliasable backend host')
@@ -405,12 +405,14 @@ test('runs lingering through a backend switch can never clear the incoming backe
   await openRuns(page)
   await expect(entryFor(page, jobId)).toHaveCount(1)
 
-  // HOLD the alt identity's history listing: its first page never commits
-  // while we probe, so the old backend's runs linger on screen while the
-  // current library owner differs from the owner of the displayed entries.
+  // Hold the first read for an unknown identity: no previous owner's rows
+  // or page-scoped actions may appear while its answer is unavailable.
   let releaseHistory!: () => void
   const historyReleased = new Promise<void>((resolve) => { releaseHistory = resolve })
+  let historyRequested!: () => void
+  const pendingHistory = new Promise<void>((resolve) => { historyRequested = resolve })
   await page.route(`${altBackend}/api/history*`, async (route) => {
+    historyRequested()
     await historyReleased
     await route.continue()
   })
@@ -419,11 +421,7 @@ test('runs lingering through a backend switch can never clear the incoming backe
     if (r.method() === 'DELETE' && r.url().includes('/api/history')) clearCalls.push(r.url())
   })
 
-  // Register the alt identity through the bridge (opening the Backends
-  // dock panel would REPLACE the library overlay and unmount the very
-  // panel whose lingering items we are probing), then retarget the active
-  // tab at it: the library owner flips, the runs panel re-pages, and the
-  // replacement page stalls.
+  // Register without navigating away from Runs, then retarget the tab.
   await page.evaluate((url) => {
     window.__dinksterTest!.app.addBackend(url, undefined, true, 'dinkster')
   }, altBackend)
@@ -433,19 +431,16 @@ test('runs lingering through a backend switch can never clear the incoming backe
   await target.press('Escape')
   await selectProductOption(page, target, altBackend)
 
-  // While the replacement page is in flight: the old entries still linger,
-  // but the page-scoped clear is DISABLED (no committed page owner) - two
-  // impatient clicks cannot route a wipe to the incoming backend.
+  await pendingHistory
   const clear = page.getByTestId('collection-source-action')
-  await expect(clear).toBeDisabled()
-  await expect(clear).toHaveText('Clear finished') // never armed
-  await expect(entryFor(page, jobId)).toHaveCount(1)
+  await expect(clear).toHaveCount(0)
+  await expect(entryFor(page, jobId)).toHaveCount(0)
   expect(clearCalls).toEqual([])
 
-  // Releasing the stall recovers: the alt page commits, its owner is
-  // installed, and the clear affordance re-enables against the corpus the
-  // user actually sees.
+  // Only the committed replacement page may offer Clear finished.
   releaseHistory()
+  await expect(entryFor(page, jobId)).toHaveCount(1)
+  await expect(clear).toHaveText('Clear finished')
   await expect(clear).toBeEnabled({ timeout: 10_000 })
   await page.unrouteAll({ behavior: 'wait' })
   expect(clearCalls).toEqual([])

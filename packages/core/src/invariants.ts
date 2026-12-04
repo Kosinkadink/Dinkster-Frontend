@@ -396,10 +396,6 @@ function checkOccurrenceTopologies(doc: WorkflowDocument, diags: Diagnostic[]): 
             'invariant',
             'doc.occurrenceTopology.suppressionDangling',
             `${where} net-sink suppression does not name a current body delivery`,
-            {
-              anchor: { occurrence: topology.owner },
-              refs: [{ graphId: chain[chain.length - 1]!.parentGraphId, nodeId: topology.owner.node }],
-            },
           ))
         }
         continue
@@ -419,10 +415,6 @@ function checkOccurrenceTopologies(doc: WorkflowDocument, diags: Diagnostic[]): 
             ? 'doc.occurrenceTopology.suppressionDangling'
             : 'doc.occurrenceTopology.routeInvalid',
           `${where} projected-leg suppression does not identify one current parent delivery route`,
-          {
-            anchor: { occurrence: topology.owner },
-            refs: [{ graphId: chain[chain.length - 1]!.parentGraphId, nodeId: topology.owner.node }],
-          },
         ))
       }
     }
@@ -770,7 +762,7 @@ function checkRegion(
   if (region.untilOutput !== undefined && !outputIds.has(region.untilOutput)) {
     report('error', 'doc.region.untilUndeclared', `until output '${region.untilOutput}' is not a boundary output`, region.untilOutput, 'output')
   }
-  if (![...outputIds].some((id) => id !== region.continueOutput) && Object.keys(body.nodes).length === 0) {
+  if (region.kind !== 'repeat' && ![...outputIds].some((id) => id !== region.continueOutput) && Object.keys(body.nodes).length === 0) {
     report('error', 'doc.region.outputRequired', 'region requires an exported boundary output or a declared output node')
   }
   if (region.maxIterations !== undefined && region.maxIterations < 1) {
@@ -842,12 +834,12 @@ function checkViewState(doc: WorkflowDocument, diags: Diagnostic[]) {
     }
     for (const nodeId of Object.keys(graphView.nodes)) {
       if (!def.nodes[nodeId]) {
-        diags.push(diag('warning', 'invariant', 'doc.view.danglingNode', `[${defId}] view state for missing node '${nodeId}'`))
+        diags.push(diag('warning', 'invariant', 'doc.view.danglingNode', `[${defId}] view state for missing node '${nodeId}'`, { refs: [{ graphId: defId }] }))
       }
     }
     for (const rerouteId of Object.keys(graphView.reroutes ?? {})) {
       if (!def.reroutes[rerouteId]) {
-        diags.push(diag('warning', 'invariant', 'doc.view.danglingReroute', `[${defId}] view state for missing reroute '${rerouteId}'`))
+        diags.push(diag('warning', 'invariant', 'doc.view.danglingReroute', `[${defId}] view state for missing reroute '${rerouteId}'`, { refs: [{ graphId: defId }] }))
       }
     }
     const membership = graphView.groupMembership
@@ -856,7 +848,10 @@ function checkViewState(doc: WorkflowDocument, diags: Diagnostic[]) {
       for (const kind of ['nodes', 'reroutes', 'groups', 'boundary'] as const) {
         for (const [id, parent] of Object.entries(membership[kind])) {
           if (!Object.hasOwn(live[kind], id) || !Object.hasOwn(live.groups, parent))
-            diags.push(diag('warning', 'invariant', 'doc.view.danglingGroupMember', `[${defId}] group membership '${kind}.${id}' references a missing item or group`))
+            diags.push(diag('warning', 'invariant', 'doc.view.danglingGroupMember', `[${defId}] group membership '${kind}.${id}' references a missing item or group`, {
+              refs: [{ graphId: defId, ...(kind === 'nodes' && def.nodes[id] !== undefined ? { nodeId: id } : {}) }],
+              data: { groupName: live.groups[parent]?.title },
+            }))
         }
       }
       for (const id of Object.keys(membership.groups)) {
@@ -864,7 +859,9 @@ function checkViewState(doc: WorkflowDocument, diags: Diagnostic[]) {
         let parent = membership.groups[id]
         while (parent !== undefined) {
           if (seen.has(parent)) {
-            diags.push(diag('warning', 'invariant', 'doc.view.groupCycle', `[${defId}] cyclic group membership at '${id}'`))
+            diags.push(diag('warning', 'invariant', 'doc.view.groupCycle', `[${defId}] cyclic group membership at '${id}'`, {
+              refs: [{ graphId: defId }], data: { groupName: live.groups[id]?.title },
+            }))
             break
           }
           seen.add(parent)
@@ -874,15 +871,17 @@ function checkViewState(doc: WorkflowDocument, diags: Diagnostic[]) {
     }
     for (const netId of graphView.collapsedNets ?? []) {
       if (!def.nets[netId]) {
-        diags.push(diag('warning', 'invariant', 'doc.view.danglingNet', `[${defId}] collapsedNets references missing net '${netId}'`))
+        diags.push(diag('warning', 'invariant', 'doc.view.danglingNet', `[${defId}] collapsedNets references missing net '${netId}'`, { refs: [{ graphId: defId }] }))
       }
     }
     const collapsedSet = new Set(graphView.collapsedNets ?? [])
     for (const netId of graphView.guideNets ?? []) {
       if (!def.nets[netId]) {
-        diags.push(diag('warning', 'invariant', 'doc.view.danglingNet', `[${defId}] guideNets references missing net '${netId}'`))
+        diags.push(diag('warning', 'invariant', 'doc.view.danglingNet', `[${defId}] guideNets references missing net '${netId}'`, { refs: [{ graphId: defId }] }))
       } else if (!collapsedSet.has(netId)) {
-        diags.push(diag('warning', 'invariant', 'doc.view.guideNotCollapsed', `[${defId}] guideNets entry '${netId}' is not collapsed`))
+        diags.push(diag('warning', 'invariant', 'doc.view.guideNotCollapsed', `[${defId}] guideNets entry '${netId}' is not collapsed`, {
+          refs: [{ graphId: defId }], data: { netName: def.nets[netId]?.name },
+        }))
       }
     }
   }

@@ -27,6 +27,7 @@ import {
   elabOutputsOf,
   elaborateInterface,
   inputsOf,
+  isDisconnectedBoundaryItem,
   isComboWidgetInput,
   memberRowsOf,
   normalizedComboOptions,
@@ -100,6 +101,7 @@ import {
 } from './app-state.js'
 import { useSignal } from './solid-adapter.js'
 import { ProductNumberInput } from './ProductNumberInput.js'
+import { showUnusedPinNotices } from './unused-pin-notices.js'
 
 type Side = 'inputs' | 'outputs'
 
@@ -735,9 +737,8 @@ export function BoundaryPanel(props: { app: AppState }) {
     setNotice((current) => current?.key.startsWith('show:') ? undefined : current)
   })
 
-  /** Dispatches against the shown tab; refusals stay beside the edit unless the canvas handles them. */
-  const run = async (invocation: { command: string; params: JsonObject }, key: string,
-    onRefusal?: (diagnostics: readonly Diagnostic[]) => void): Promise<boolean> => {
+  /** Dispatches one invocation against the shown tab; a refusal becomes the notice under `key`. */
+  const run = async (invocation: { command: string; params: JsonObject }, key: string): Promise<boolean> => {
     const ctx = context()
     if (!ctx || editingDisabled()) return false
     const owner = lifetime
@@ -745,10 +746,14 @@ export function BoundaryPanel(props: { app: AppState }) {
     const request = {}
     setPending(request)
     try {
-      const outcome = await props.app.dispatchTo(ctx.tab, invocation, onRefusal)
+      const before = store.doc
+      const path = [...ctx.tab.instancePath.get(), ...ctx.outsideNode ? [ctx.outsideNode] : []]
+      const outcome = await props.app.dispatchTo(ctx.tab, invocation)
       if (lifetime !== owner || activeTab() !== ctx.tab || ctx.tab.store !== store) return false
+      if (outcome.ok && invocation.command === 'boundary.setKeepUnusedPins')
+        showUnusedPinNotices(props.app, ctx.tab, before, outcome.doc, path)
       if (outcome.ok) setNotice((current) => current?.key.startsWith('show:') && current.key !== key ? current : undefined)
-      else if (onRefusal === undefined && outcome.diagnostics[0]) setNotice({ key, text: outcome.diagnostics[0].message })
+      else if (outcome.diagnostics[0]) setNotice({ key, text: outcome.diagnostics[0].message })
       return outcome.ok
     } finally {
       if (pending() === request) setPending(undefined)
@@ -829,17 +834,35 @@ export function BoundaryPanel(props: { app: AppState }) {
     const accepted = await run({
       command: 'boundary.unbind',
       params: { graphId: ctx.def.id, side: row.side, itemId: row.item.id, removeItem: true },
-    }, rowKey(row), (diagnostics) => {
-      for (const diagnostic of diagnostics) props.app.recordHostLog(diagnostic.severity === 'warning' ? 'warn' : diagnostic.severity,
-        'canvas', `${diagnostic.code}: ${diagnostic.message}`)
-      if (diagnostics[0]) props.app.editRefusal.set({ tabId: ctx.tab.id, diagnostic: diagnostics[0] })
-      finishRemove()
-    })
+    }, rowKey(row))
     if (accepted) finishRemove()
+  }
+
+  const bulkRemoval = (): boolean => {
+    const request = removal()
+    const ctx = context()
+    return ctx?.def.keepUnusedPins === true && request !== undefined && request.item === undefined && request.tabId === ctx.tab.id && request.graphId === ctx.def.id
+  }
+  const disconnectedCount = (): number => {
+    const def = context()?.def
+    return def?.keepUnusedPins ? rows().filter((row) => isDisconnectedBoundaryItem(def, row.item)).length : 0
+  }
+  const removeDisconnected = async (): Promise<void> => {
+    const ctx = context()
+    if (!ctx || !bulkRemoval()) return
+    if (await run({ command: 'batch', params: { invocations: [
+      ...props.app.boundaryFrameCommands(ctx.tab, ctx.def.id),
+      { command: 'boundary.removeDisconnected', params: { graphId: ctx.def.id } },
+    ] as unknown as Json[] } }, 'removeDisconnected')) finishRemove()
   }
 
   createEffect(on(removal, (request) => {
     if (!request || request.tabId !== activeTab()?.id || editingDisabled()) return
+    if (request.item === undefined) {
+      if (disconnectedCount() === 0) finishRemove()
+      else if (usedIn() <= 1) void removeDisconnected()
+      return
+    }
     const row = rowById(request.item)
     if (!row) return
     if (usedIn() > 1) setConfirmingRemove(row.item.id)
@@ -1531,6 +1554,10 @@ export function BoundaryPanel(props: { app: AppState }) {
               <span class="boundary-state-badge" data-tone="frozen">{message('boundaryPanel.readOnly')}</span>
             </Show>
           </header>
+          <UiCheckbox label={message('boundaryPanel.keepUnusedPins')}
+            checked={ctx().def.keepUnusedPins === true} disabled={editingDisabled()}
+            onChange={(event) => void dispatch('boundary.setKeepUnusedPins', { keep: event.currentTarget.checked }, 'keepUnusedPins')}
+          />
           <Show when={frozen()}>
             <p class="boundary-frozen" data-testid="boundary-frozen" role="status">{message('boundaryPanel.frozen')}</p>
           </Show>
@@ -1630,6 +1657,17 @@ export function BoundaryPanel(props: { app: AppState }) {
             <AddSection />
           </Show>
           <div class="boundary-settings-area" data-testid="boundary-settings-area">
+            <Show when={bulkRemoval()}>
+              <div class="boundary-tree-settings boundary-remove-confirm" role="group" data-testid="boundary-remove-disconnected-confirm">
+                <ProductConfirmation title={message('boundaryPanel.removeDisconnected.question', { pins: disconnectedCount(), subgraph: ctx().def.name })}
+                  consequence={message('boundaryPanel.removeDisconnected.consequence', { pins: disconnectedCount(), count: usedIn() })}
+                  actionIcon={Trash2} actionLabel={message('boundaryPanel.removeDisconnected.action')} intent="remove"
+                  disabled={frozen() || disconnectedCount() === 0} pending={pending() !== undefined}
+                  error={notice()?.key === 'removeDisconnected' ? notice()!.text : undefined}
+                  onCancel={() => { setNotice(undefined); finishRemove() }} onConfirm={() => void removeDisconnected()} />
+              </div>
+            </Show>
+            <Show when={!bulkRemoval()}>
             <Show when={selected()} fallback={
               <Show when={selectedButton()} fallback={<Show when={selectedSection()} fallback={
                 <div class="boundary-tree-settings">
@@ -1662,6 +1700,7 @@ export function BoundaryPanel(props: { app: AppState }) {
               </Show>
             }>
               {(row) => <Settings row={row()} />}
+            </Show>
             </Show>
           </div>
         </section>

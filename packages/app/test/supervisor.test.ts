@@ -196,6 +196,29 @@ describe('pollSupervisor', () => {
     expect(h.readyCalls).toBe(2)
   })
 
+  it('ready libraryPause polls quickly and fires onReady once when the pause clears', async () => {
+    const h = harness([
+      status('ready'),
+      status('ready', { libraryPause: 'moving' }),
+      status('ready', { libraryPause: 'moving' }),
+      status('ready'),
+    ])
+    await flush()
+    expect(h.readyCalls).toBe(1)
+    expect(h.scheduled[0]?.ms).toBe(POLL_MS.ready)
+    await h.tick()
+    expect(h.set?.libraryPause).toBe('moving')
+    expect(h.readyCalls).toBe(1)
+    expect(h.scheduled[0]?.ms).toBe(POLL_MS.composing)
+    await h.tick()
+    expect(h.readyCalls).toBe(1)
+    expect(h.scheduled[0]?.ms).toBe(POLL_MS.composing)
+    await h.tick()
+    expect(h.set?.libraryPause).toBeUndefined()
+    expect(h.readyCalls).toBe(2)
+    expect(h.scheduled[0]?.ms).toBe(POLL_MS.ready)
+  })
+
   it('cancel stops future steps, including one already scheduled', async () => {
     const h = harness([status('starting'), status('ready')])
     await flush()
