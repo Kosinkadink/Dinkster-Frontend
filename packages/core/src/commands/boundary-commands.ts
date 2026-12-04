@@ -362,8 +362,19 @@ function idTaken(def: GraphDef, binding: BoundaryBinding, id: string): boolean {
     (item.binds.kind === 'construct' && id.startsWith(`${item.id}.`)))
 }
 
+function validateOutputTap(doc: WorkflowDocument, params: Json, context: CommandExecutionContext): readonly Diagnostic[] {
+  if (!isObj(params) || params.side !== 'outputs' || typeof params.tap !== 'string') return []
+  const def = graphOf(doc, params.graphId)
+  const node = typeof params.node === 'string' ? def?.nodes[params.node] : undefined
+  const resolve = schemaResolverForCommand(doc, context)
+  const schema = node && def && resolve && documentNodeResolver(doc, resolve)(def.id, node)
+  const enclosing = schema && constructsAround(schema, params.tap).find((entry) => entry.kind === 'group' || entry.kind === 'choice')
+  return enclosing === undefined ? [] : [err('boundary.tapUnsupported', `A field inside "${enclosing.label}" cannot be shown as a subgraph output. Use a normal output or a field outside the group or choice.`)]
+}
+
 const boundaryAddItem: CommandDefinition = {
   id: 'boundary.addItem',
+  validateDispatch: validateOutputTap,
   prepareForSharedReplay(doc, params, context) {
     return isObj(params) ? { ok: true, params: newBindingParams(doc, params, context) } : undefined
   },
@@ -766,6 +777,7 @@ const boundaryRenameItem: CommandDefinition = {
 
 const boundarySetBinding: CommandDefinition = {
   id: 'boundary.setBinding',
+  validateDispatch: validateOutputTap,
   run(doc, params, tx) {
     if (!isObj(params) || typeof params.graphId !== 'string' || !isSide(params.side) || typeof params.itemId !== 'string' || bindingFromParams(params, params.side) === undefined ||
         (params.construct !== undefined && typeof params.construct !== 'boolean') ||

@@ -245,7 +245,24 @@ describe('boundary item lifecycle commands', () => {
   })
 
   it('adds, re-points, unbinds, and restores an output-side widget tap atomically', () => {
-    const store = makeStore(subDoc([], [portItem('out')]))
+    const field = (id: string) => ({ kind: 'input', id, type: { kind: 'concrete', name: 'INT' }, optional: false,
+      widget: { widgetType: 'INT', options: {}, default: 0 } })
+    const schema = { type: 'Batch', displayName: 'Batch', category: 'test', source: 'v3', isOutputNode: false,
+      body: [field('value'), field('other'),
+        { kind: 'group', id: 'items', value: field('tag'), keys: { kind: 'numbered', prefix: 'm', start: 0, pad: 0 }, grows: 'button', minMembers: 0 },
+        { kind: 'choice', id: 'mode', required: true, shared: [], options: [{ key: 'size', rows: [field('width')] }] },
+      ] } as NodeSchema
+    const store = new DocumentStore(subDoc([], [portItem('out')]), coreCommandRegistry(), 200, undefined,
+      () => ({ kind: 'initial', schemaResolverFor: (current) => documentResolver(current, (type) => type === 'Batch' ? schema : undefined) }))
+    for (const tap of ['items.m0.tag', 'mode.width']) {
+      const before = store.doc
+      for (const command of ['boundary.addItem', 'boundary.setBinding']) {
+        const refused = store.dispatch({ command, params: { graphId: 'sub', side: 'outputs', node: 'n1', tap, itemId: 'out' } })
+        expect(refused.ok).toBe(false)
+        expect(refused.diagnostics.some((diagnostic) => diagnostic.code === 'boundary.tapUnsupported')).toBe(true)
+        expect(store.doc).toBe(before)
+      }
+    }
     const add = store.dispatch({
       command: 'boundary.addItem',
       params: { graphId: 'sub', side: 'outputs', node: 'n1', tap: 'value', itemId: 'widget' },

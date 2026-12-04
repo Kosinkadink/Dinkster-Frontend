@@ -33,6 +33,12 @@ const widgetRows = (page: Page, nodeId: string) =>
   }, nodeId)
 
 async function widgetPoint(page: Page, nodeId: string, valueKey: string): Promise<{ x: number; y: number }> {
+  await expect.poll(() => page.evaluate(({ nodeId, valueKey }) => {
+    const scene = window.__dinksterTest!.renderer!.getScene()
+    const node = nodeId === 'inputs' ? scene.boundaryNodes.find((item) => item.side === 'inputs')
+      : scene.nodes.find((item) => item.id === nodeId)
+    return node?.layout.rows.some((row) => row.kind === 'widget' && row.inputId === valueKey) ?? false
+  }, { nodeId, valueKey })).toBe(true)
   return page.evaluate(({ nodeId, valueKey }) => {
     const r = window.__dinksterTest!.renderer!
     const node = nodeId === 'inputs' ? r.getScene().boundaryNodes.find((n) => n.side === 'inputs')!
@@ -204,24 +210,15 @@ test('the subgraph node shows the whole group and choice; entering shows definit
   const text = page.locator('.widget-in-row-field input')
   await expect(text).toHaveValue('Title')
   await text.press('Tab')
-  // Forwarded rows remain keyboard stops for inspecting their read-only state.
-  await expect(text).toHaveCount(0)
-  await expect(page.getByTestId('row-focus')).toContainText('Read-only')
-  await page.keyboard.press('Tab')
-  await expect(text).toHaveCount(0)
-  await expect(page.getByTestId('row-focus')).toContainText('Read-only')
-  await page.keyboard.press('Tab')
-  await expect(text).toHaveValue('Tail')
-  await text.press('Escape')
+  await expect(page.getByRole('option', { name: 'image', exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
 
-  // The effective inner choice is read-only. Its Inputs face owns edits.
+  // The inner selector edits only the use it was entered through.
   const innerLeader = await widgetPoint(page, 'm', 'mode')
   await page.mouse.click(innerLeader.x, innerLeader.y)
-  await expect(page.getByRole('option', { name: 'image', exact: true })).toHaveCount(0)
-  const leader = await widgetPoint(page, 'inputs', 'look')
-  await page.mouse.click(leader.x, leader.y)
   const option = page.getByRole('option', { name: 'image', exact: true })
   await expect(option).toBeVisible()
+  await shot(page, 'inner-choice-menu')
   await option.click()
   await expect.poll(async () => (await activeDoc(page)).graphs['g0']!.nodes['i0']!.dynamic?.['look']?.selected).toBe('image')
   expect((await activeDoc(page)).graphs['sub']!.nodes['m']!.dynamic?.['mode']?.selected).toBe('image')
@@ -263,10 +260,14 @@ test('the subgraph node shows the whole group and choice; entering shows definit
     { kind: 'construct', node: 'spare', port: 'mode' },
   ])
 
-  // A row of a choice that is already shown offers nothing more.
+  // A child cannot overlap the whole choice, and the menu explains why.
   const shownPoint = await widgetPoint(page, 'spare', 'mode.strength')
   await page.mouse.click(shownPoint.x, shownPoint.y, { button: 'right' })
   await expect(page.locator('[data-item-id="core.boundary.showWhole.mode"]')).toHaveCount(0)
+  const blockedChild = page.locator('[data-item-id="core.widget.subgraphNode.show"]')
+  await expect(blockedChild).toHaveAttribute('aria-disabled', 'true')
+  await expect(blockedChild).toHaveAttribute('data-tooltip-label', /already shown as part of the whole/)
+  await shot(page, 'overlapping-child-menu')
   await page.keyboard.press('Escape')
 
   await expect(page.getByTestId('graph-canvas')).toBeFocused()
@@ -301,6 +302,7 @@ test('a subgraph node does not offer to clear a variant its definition picks ins
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.lineage)).toBe('lineage-definition-pick')
   await identityViewport(page)
   const clearOn = async (nodeId: string) => {
+    await expect.poll(() => page.evaluate((id) => window.__dinksterTest!.renderer!.getScene().nodes.some((item) => item.id === id), nodeId)).toBe(true)
     const point = await page.evaluate((nodeId) => {
       const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === nodeId)!
       const pin = node.layout.pins.find((item) => item.portId === 'feather')!
