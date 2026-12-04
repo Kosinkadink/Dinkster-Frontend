@@ -2107,6 +2107,7 @@ function elaboratePass(
       ...(row.mirror !== undefined && !scope.mirrorUnavailable ? { mirrorContext: contextOf(scope) } : {}),
       ...(isFormulaSpec(row.listCount) && !scope.mirrorUnavailable ? { countContext: contextOf(scope) } : {}),
       ...(scope.kept !== undefined ? { kept: scope.kept } : {}),
+      ...(row.unavailable !== undefined ? { kept: row.unavailable.message } : {}),
       ...(boxedLabel ? { ownLabel: own } : {}),
     })
   }
@@ -2173,7 +2174,7 @@ function elaboratePass(
       const { code, message, inactive } = row.unavailable
       if (inactive && !census && !connectivity.isInputConnected(path) && !connectivity.isOutputConnected(path)) return
       problems.add(path)
-      diagnostics.push(diag(inactive ? 'info' : 'warning', 'schema', code, message, {
+      diagnostics.push(diag('warning', 'schema', code, message, {
         refs: [{ portId: path, direction: row.kind }],
         ...(row.unavailable.source === undefined ? {} : { data: { boundarySource: row.unavailable.source } }),
       }))

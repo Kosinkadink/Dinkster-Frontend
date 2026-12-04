@@ -3055,7 +3055,7 @@ export class CanvasRenderer {
       // that only says a value might not exist.
       const nothing = this.nothingLinks.has(link.id)
       if (nothing) ctx.setLineDash(screenAwareDash(canvasPaintTokens.stateDash.skipped.world, canvasPaintTokens.stateDash.skipped.screen, scale))
-      else if (link.maybeAbsent === true) ctx.setLineDash(screenAwareDash(canvasPaintTokens.dash.maybeAbsentLink.world, canvasPaintTokens.dash.maybeAbsentLink.screen, scale))
+      else if (link.maybeAbsent === true || link.dimmed === true) ctx.setLineDash(screenAwareDash(canvasPaintTokens.dash.maybeAbsentLink.world, canvasPaintTokens.dash.maybeAbsentLink.screen, scale))
       // A proven conflict takes its strongest problem's color at the
       // wider mismatch stroke, without changing absence or mute hints.
       if (link.mismatch === true) {
@@ -3067,7 +3067,7 @@ export class CanvasRenderer {
       } else {
         this.drawLink(ctx, x1, y1, x2, y2, link.typeName, undefined, wireProgress)
       }
-      if (nothing || link.maybeAbsent === true) ctx.setLineDash([])
+      if (nothing || link.maybeAbsent === true || link.dimmed === true) ctx.setLineDash([])
       // Midpoint grab dot: a visible handle for clicking the noodle (and
       // double-click reroute insertion). Boundary noodles carry it too -
       // they select and delete like any noodle (delete lowers to

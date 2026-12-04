@@ -61,6 +61,47 @@ const measure: TextMeasurer = (text) => text.length * 6
 const widgetMeasure: WidgetMeasure = (spec) =>
   spec.options['multiline'] === true ? { viewId: 'core.text', rows: 2 } : { viewId: 'core.line', rows: 1 }
 
+it('keeps inactive wall connections dimmed and warns only the wired use until Undo restores them', () => {
+  const image: TypeExpr = { kind: 'concrete', name: 'IMAGE' }
+  const schema = (type: string, body: NodeSchema['body']): NodeSchema => ({
+    type, displayName: type, category: 'test', source: 'v3', isOutputNode: false, body,
+  })
+  const schemas = [
+    schema('Source', [{ kind: 'output', id: 'image', type: image }]),
+    schema('Choice', [{ kind: 'choice', id: 'mode', default: 'picture', required: true, shared: [], options: [
+      { key: 'picture', rows: [{ kind: 'input', id: 'image', type: image, optional: true }] },
+      { key: 'empty', rows: [] },
+    ] }]),
+  ]
+  const base = (type: string) => schemas.find((schema) => schema.type === type)
+  const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'retained-wall-wire', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 1, nets: {}, reroutes: {}, nodes: {
+      source: { id: 'source', type: 'Source', values: {} },
+      wired: { id: 'wired', type: '#body', values: {} }, peer: { id: 'peer', type: '#body', values: {} },
+    }, links: { outside: { id: 'outside', from: { node: 'source', port: 'image' }, to: { node: 'wired', port: 'picture' } } } },
+    body: { id: 'body', name: 'Picture tools', nextOrdinal: 1, nets: {}, reroutes: {}, links: {},
+      nodes: { choice: { id: 'choice', type: 'Choice', values: {} } },
+      boundary: { body: [{ kind: 'input', id: 'picture', displayName: 'Picture', binds: { kind: 'port', node: 'choice', port: 'mode.image' } }] },
+    },
+  }, view: { graphs: {} } }).document!
+  const store = new DocumentStore(document, coreCommandRegistry())
+  const build = () => buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, base), tokens: defaultTokens, measure, widgetMeasure })
+  const before = build()
+  expect(store.dispatch({ command: 'dynamic.selectOption', params: { graphId: 'body', nodeId: 'choice', construct: 'mode', option: 'empty' } }).ok).toBe(true)
+  const after = build()
+  expect(after.links.find((link) => link.id === 'outside')).toMatchObject({ dimmed: true })
+  expect(after.nodes.find((node) => node.id === 'wired')!.layout.pins.find((pin) => pin.portId === 'picture')!.kept).toBeDefined()
+  expect(after.nodes.find((node) => node.id === 'peer')!.layout.pins).toHaveLength(0)
+  const result = compile({ document: store.doc, revision: 1, resolve: base, scope: { kind: 'full' },
+    connection: asConnectionId('retained-wall-wire'), schemaHash: 'retained-wall-wire' })
+  const diagnostics = result.ok ? result.artifact.diagnostics : result.diagnostics
+  expect(diagnostics.filter((diagnostic) => diagnostic.code === 'boundary.branchInactive').map((diagnostic) =>
+    [diagnostic.severity, diagnostic.refs?.[0]?.nodeId, diagnostic.refs?.[0]?.portId])).toEqual([['warning', 'wired', 'picture']])
+  expect(store.undo()).toBe(true)
+  expect(build().links).toEqual(before.links)
+  expect(store.doc.graphs).toEqual(document.graphs)
+})
+
 it('colours projected wall wires from their solved producer without specializing Any', () => {
   const image: TypeExpr = { kind: 'concrete', name: 'IMAGE' }
   const variable: TypeExpr = { kind: 'variable', templateId: 'T' }

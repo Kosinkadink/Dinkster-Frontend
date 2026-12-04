@@ -502,7 +502,7 @@ export interface SceneLink {
    * DISTINCT from error/conflict styling - maybe-absent is normal.
    */
   readonly maybeAbsent?: true
-  /** The wire leaves a kept row (a field no longer part of its node): drawn dimmed, it gives nothing. */
+  /** A retained endpoint cannot deliver: its wire stays dimmed and dashed. */
   readonly dimmed?: true
   /** The traced producer is a muted node: the wire is drawn faded like that node. */
   readonly sourceMuted?: true
@@ -2280,7 +2280,7 @@ export function buildScene(input: BuildSceneInput): Scene {
       ...(typeName !== undefined ? { typeName } : {}),
       ...(types.every((type) => tracedMaybeAbsent(c.from, type)) ? { maybeAbsent: true as const } : {}),
       ...(types.every((type) => tracedSourceMuted(c.from, type)) ? { sourceMuted: true as const } : {}),
-      ...(from.kept === true ? { dimmed: true as const } : {}),
+      ...(from.kept === true || to.kept === true ? { dimmed: true as const } : {}),
       ...(c.mismatch === true ? {
         mismatch: true as const,
         mismatchKind: c.diagnostics?.some(diagnosticBlocksExecution) ? 'error' as const : 'warning' as const,
