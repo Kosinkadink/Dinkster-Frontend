@@ -3,7 +3,7 @@ import { buildScene, defaultTokens, DEPRECATED_BADGE, executionErrorBadge, LAST_
 import { asConnectionId, asGraphDefId, asLinkId, asNodeId, asPortId, compile, diag, coreCommandRegistry, documentNodeResolver, documentPrimitiveResolver, documentResolver, DocumentStore, inputsOf, loadDocument, occurrenceKey, parseDinksterNodes, type CompileArtifact, type GraphDef, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import type { ExecutionState } from '@dinkster/client'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
-import { applyNodeDecorations, chosenUpstreamAsset, deriveSceneOverlays, lastRunAutomaticDiagnostics, representedPreviewAssetForNode, withRecordedAutomaticValues, retainProvenExecution, selectedPreviewAssetForNode } from '../src/scene-overlays.js'
+import { applyNodeDecorations, chosenUpstreamAsset, deriveSceneOverlays, drawnUpstreamRegions, lastRunAutomaticDiagnostics, representedPreviewAssetForNode, withRecordedAutomaticValues, retainProvenExecution, selectedPreviewAssetForNode } from '../src/scene-overlays.js'
 import { deriveProblemProjection, executionProblemDiagnostics } from '../src/problem-display.js'
 import type { PreviewLoader, PreviewSource } from '../src/node-previews.js'
 import { boundarySample, resolveBoundarySample } from '../../core/test/fixtures/boundary-sample.js'
@@ -277,6 +277,37 @@ describe('represented output previews', () => {
     const resolve = (type: string) => type === 'test.loader' ? representedSchema() : undefined
     expect(chosenUpstreamAsset(def, 'shown', 'input', resolve, previewRegistry.previewRendererFor)?.digest).toBe(digest)
     expect(chosenUpstreamAsset(def, 'other', 'input', resolve, previewRegistry.previewRendererFor)).toBeUndefined()
+  })
+
+  it('finds the regions drawn upstream at the node\'s typed size, only while nothing replaces them', () => {
+    const number = (id: string) => ({ kind: 'input', id, type: { kind: 'concrete', name: 'INT' }, optional: false,
+      widget: { widgetType: 'INT', options: {}, default: 1024 } })
+    const boxes = { type: 'test.boxes', displayName: 'Boxes', category: 'test', source: 'v3', isOutputNode: false, body: [
+      { kind: 'input', id: 'incoming', type: { kind: 'concrete', name: 'REGION' }, optional: true },
+      number('width'), number('height'),
+      { kind: 'editor', id: 'picture', widget: { widgetType: 'REGIONS', options: {},
+        reads: { frame_width: 'width', frame_height: 'height' }, writes: { regions: 'drawn' } } },
+      { kind: 'output', id: 'regions', type: { kind: 'concrete', name: 'REGION' },
+        represents: { input: 'drawn', rendition: 'regions', when: { formula: 'not linked(incoming)' } } },
+    ] } as unknown as NodeSchema
+    const drawn = { frames: [[{ box: { x: 1, y: 2, width: 3, height: 4 } }]], image_size: [64, 64] }
+    const def = (wired: boolean) => ({
+      id: 'g0', name: 'root', nets: {}, reroutes: {}, nextOrdinal: 5,
+      nodes: {
+        boxes: { id: 'boxes', type: 'test.boxes', values: { width: 640, drawn } },
+        other: { id: 'other', type: 'test.boxes', values: {} },
+        shown: { id: 'shown', type: 'test.preview', values: {} },
+      },
+      links: {
+        a: { id: 'a', from: { node: 'boxes', port: 'regions' }, to: { node: 'shown', port: 'input' } },
+        ...(wired ? { b: { id: 'b', from: { node: 'other', port: 'regions' }, to: { node: 'boxes', port: 'incoming' } } } : {}),
+      },
+    }) as unknown as GraphDef
+    const resolve = (type: string) => type === 'test.boxes' ? boxes : undefined
+    // The frame is the node's current size: 640 typed, 1024 by default.
+    expect(drawnUpstreamRegions(def(false), 'shown', 'input', resolve, previewRegistry.previewRendererFor))
+      .toEqual({ ...drawn, image_size: [1024, 640] })
+    expect(drawnUpstreamRegions(def(true), 'shown', 'input', resolve, previewRegistry.previewRendererFor)).toBeUndefined()
   })
 
   it('requires a supported rendition and every stored applies selection', () => {

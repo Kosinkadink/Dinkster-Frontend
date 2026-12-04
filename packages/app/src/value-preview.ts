@@ -223,6 +223,13 @@ export function regionsViewOf(
   return { content, caption }
 }
 
+/** Regions drawn in the node they come from, known before a run. */
+export function heldRegionsPreview(record: Json, background?: Parameters<typeof regionsViewOf>[1]): NodePreview | undefined {
+  const view = regionsViewOf(record, background)
+  return view === undefined ? undefined
+    : { kind: 'value', value: view.content, state: 'estimate', ...(view.caption === undefined ? {} : { caption: view.caption }) }
+}
+
 /** A region mask as a grayscale PNG data URL, white where it covers the picture. */
 export function regionMaskPicture(mask: RegionMaskRecord): string | undefined {
   const [height, width] = mask.shape

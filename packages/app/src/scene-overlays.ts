@@ -47,6 +47,7 @@ import {
   diag,
   deriveGlslMirrorBindings,
   deriveMirrorEstimates,
+  elabInputsOf,
   elabOutputsOf,
   elaborateInterface,
   formatReadOnlyValue,
@@ -66,6 +67,7 @@ import {
   type CompanionTapValueResolver,
   type Diagnostic,
   type GraphDef,
+  type ElaboratedEditor,
   type Json,
   type RegionOutputMetadata,
   type NodeProgress,
@@ -97,7 +99,7 @@ import {
   type SelectedPreviewAsset,
 } from './node-previews.js'
 import type { NodeProblemLine, NodeProblemMap } from './problem-display.js'
-import { anyKindPreviewInput, anyKindPreviewOutput, estimatedValuePreview, waitingValuePreview } from './value-preview.js'
+import { anyKindPreviewInput, anyKindPreviewOutput, estimatedValuePreview, heldRegionsPreview, waitingValuePreview } from './value-preview.js'
 import { problemBoxRows, runtimeProblemBoxLines } from './problem-box.js'
 import type { ExecutedImage, ExecutedImageBatch } from './executed-image-inventory.js'
 
@@ -689,6 +691,68 @@ export function chosenUpstreamAsset(
   return selectedPreviewAssetForRows({ asset: value }, [{ widgetType: 'ASSET', valueKey: 'asset' }], previewRendererFor)
 }
 
+/**
+ * The regions drawn in the node wired into `inputId`, when the output it is
+ * wired from represents them (Create Bounding Boxes' boxes while nothing
+ * replaces them), with the frame the node's own regions editor draws them
+ * in: its typed size, or the size of its picture when that picture is a
+ * chosen file. Undefined when they are not known before a run.
+ */
+export function drawnUpstreamRegions(
+  def: GraphDef,
+  nodeId: string,
+  inputId: string,
+  resolveSchema: (nodeType: string) => NodeSchema | undefined,
+  previewRendererFor: WidgetRegistry['previewRendererFor'],
+): Json | undefined {
+  const arriving = companionSourceOf(def, { node: asNodeId(nodeId), tap: asPortId(inputId) }, undefined, undefined, resolveSchema)
+  if (arriving?.kind !== 'producer') return undefined
+  const producer = def.nodes[arriving.node]
+  const schema = producer === undefined ? undefined : resolveSchema(producer.type)
+  if (producer === undefined || schema === undefined) return undefined
+  const elaborated = elaborateInterface(schema, producer, buildGraphConnectivity(def)(producer.id), { promoteGhosts: false, nodeId: producer.id })
+  const represents = elabOutputsOf(elaborated).find((output) => output.spec.id === arriving.output)?.spec.represents
+  const record = represents?.rendition === 'regions' ? producer.values[represents.input] : undefined
+  if (represents === undefined || record === null || typeof record !== 'object' || Array.isArray(record)) return undefined
+  const editor = elaborated.items.find((item): item is ElaboratedEditor => item.kind === 'editor' &&
+    Object.values(item.widget.writes ?? {}).includes(represents.input))
+  const reads = editor?.widget.reads
+  const inputs = elabInputsOf(elaborated).filter((input) => input.inactiveOption !== true)
+  const valueOf = (path: string | undefined): unknown => {
+    const input = path === undefined ? undefined : inputs.find((item) => item.spec.id === path)
+    return input === undefined ? undefined : producer.values[path!] ?? input.spec.widget?.default
+  }
+  const picture = reads?.['image']
+  if (picture !== undefined && inputs.some((input) => input.spec.id === picture)) {
+    // The editor writes the size of its picture with the boxes.
+    return chosenUpstreamAsset(def, producer.id, picture, resolveSchema, previewRendererFor) === undefined ? undefined : record
+  }
+  const width = valueOf(reads?.['frame_width']), height = valueOf(reads?.['frame_height'])
+  return typeof width === 'number' && typeof height === 'number' ? { ...record, image_size: [height, width] } : undefined
+}
+
+/**
+ * Preview's "background" picture before a run, when it is a chosen file
+ * that has loaded: its size, and a copy of it for regions to be drawn on.
+ */
+function regionsBackground(
+  def: GraphDef,
+  nodeId: string,
+  resolveSchema: (nodeType: string) => NodeSchema | undefined,
+  previewRendererFor: WidgetRegistry['previewRendererFor'],
+  loader: PreviewLoader,
+) {
+  const chosen = chosenUpstreamAsset(def, nodeId, 'background', resolveSchema, previewRendererFor)
+  const source = chosen?.mediaKind === 'image' ? loader.inputAssetSource?.(chosen.digest, chosen.mediaType, 'image') : undefined
+  const decoded = source === undefined ? undefined : loader.resolve(source)
+  const src = decoded?.src
+  if (src === undefined || decoded?.width === undefined || decoded.height === undefined) return undefined
+  return {
+    width: decoded.width, height: decoded.height,
+    picture: async (_index: number, signal: AbortSignal) => URL.createObjectURL(await (await fetch(src, { signal })).blob()),
+  }
+}
+
 /** Mirrored nodes in dependency order; cyclic mirror components are omitted. */
 function orderedMirrorNodeIds(bindings: ReturnType<typeof deriveGlslMirrorBindings>): readonly string[] {
   const indegree = new Map<string, number>()
@@ -1242,7 +1306,11 @@ export function deriveSceneOverlays(args: {
     if (anyKindInput !== undefined && surface.preview === undefined) {
       // Before a value arrives the node says what is missing, or shows what
       // is already known from the workflow itself.
-      const known = estimatedValuePreview(estimates?.get(n.id)?.outputs[anyKindPreviewOutput(schema!)!])
+      const regions = args.def === undefined || args.resolveSchema === undefined || !mirrorsOn || args.frozen ? undefined
+        : drawnUpstreamRegions(args.def, n.id, anyKindInput, args.resolveSchema, args.previewRendererFor)
+      const known = regions !== undefined
+        ? heldRegionsPreview(regions, regionsBackground(args.def!, n.id, args.resolveSchema!, args.previewRendererFor, args.loader))
+        : estimatedValuePreview(estimates?.get(n.id)?.outputs[anyKindPreviewOutput(schema!)!])
       const wired = scene.links.some((link) => link.to.kind === 'port' && link.to.node === n.id && link.to.port === anyKindInput)
       previews[n.id] = known ?? waitingValuePreview(wired)
       continue
