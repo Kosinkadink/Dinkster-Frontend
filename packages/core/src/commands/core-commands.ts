@@ -552,6 +552,14 @@ function deleteCascade(
   }
   // Boundary rows keep their identities and bindings so containing rows do
   // not disappear or retarget. Derivation presents a removed target as inert.
+  for (const [key, topology] of Object.entries(tx.current.occurrenceTopologies ?? {})) {
+    const suppressions = topology.suppressedDeliveries ?? []
+    const kept = suppressions.filter((suppression) => suppression.kind !== 'projectedLeg' ||
+      !suppression.route.some((leg) => leg.graph === graphId && leg.binding.node !== undefined && removed.has(leg.binding.node)))
+    if (kept.length === suppressions.length) continue
+    if (kept.length === 0) tx.remove(['occurrenceTopologies', key, 'suppressedDeliveries'])
+    else tx.set(['occurrenceTopologies', key, 'suppressedDeliveries'], kept as unknown as Json)
+  }
   // The nodes themselves + their view state.
   for (const id of nodeIds) {
     tx.remove(['graphs', graphId, 'nodes', id])

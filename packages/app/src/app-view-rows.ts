@@ -39,6 +39,7 @@ import {
   type DocumentNodeResolver,
   type ElaborateOptions,
   type ElaboratedInput,
+  type ElaboratedInterface,
   type ExecutionScope,
   type ExposedParameter,
   type ExposedPreview,
@@ -84,6 +85,7 @@ export type PreviewRow =
       readonly entry: ExposedPreview
       readonly node: NodeData
       readonly schema: NodeSchema | undefined
+      readonly elaborated: ElaboratedInterface | undefined
       readonly label: string
       readonly context: string | undefined
       readonly isSubgraph: boolean
@@ -223,13 +225,15 @@ export function buildPreviewRows(
     if (node === undefined) return { kind: 'stale', entry, reason: 'node no longer exists' }
     const schema = resolveSchema?.(node.type)
     let selectedAsset: SelectedPreviewAsset | undefined
+    let elaborated: ElaboratedInterface | undefined
     if (schema !== undefined) {
       let forGraph = connectivity.get(entry.graphId)
       if (forGraph === undefined) {
         forGraph = buildGraphConnectivity(graph)
         connectivity.set(entry.graphId, forGraph)
       }
-      const inputs = elabInputsOf(elaborateInterface(schema, node, forGraph(node.id)))
+      elaborated = elaborateInterface(schema, node, forGraph(node.id))
+      const inputs = elabInputsOf(elaborated)
       selectedAsset = selectedPreviewAssetForRows(
         node.values,
         inputs.flatMap((input) => input.spec.widget === undefined
@@ -244,6 +248,7 @@ export function buildPreviewRows(
       entry,
       node,
       schema,
+      elaborated,
       label,
       // The node's kind beside a renamed preview; never its stored type name.
       context: schema?.displayName === undefined || schema.displayName === label ? undefined : schema.displayName,

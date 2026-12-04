@@ -186,6 +186,18 @@ it.each([false, true])('joins both boundary wire legs without changing the defin
   expect(leaving.x2).toBe(frame.x + frame.layout.width - wallWidth)
   expect(JSON.stringify(doc)).toBe(stored)
   const store = new DocumentStore(doc, coreCommandRegistry())
+  const disconnect = planOccurrenceLinkMutation(store.doc, resolve, { kind: 'disconnect',
+    owner: { instancePath: [], node: asNodeId('first') }, bodyGraph: 'body', link: inner.effectiveIdentity! })!
+  expect(disconnect.ok).toBe(true)
+  if (!disconnect.ok) return
+  expect(store.dispatch(disconnect.invocation).ok).toBe(true)
+  const detached = buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, resolve),
+    tokens: defaultTokens, measure, widgetMeasure })
+  expect(detached.links.some((link) => link.boundary && link.to.kind === 'port' && link.to.node === child.id)).toBe(false)
+  expect(detached.links.find((link) => link.id === 'wire')!.y2).toBe(outer.y2)
+  expect(detached.nodes.find((node) => node.id === frame.id)!.layout.pins.find((pin) => pin.portId === 'image')!.y)
+    .toBe(frame.layout.pins.find((pin) => pin.portId === 'image')!.y)
+  expect(store.undo()).toBe(true)
   if (repeat) {
     expect(store.dispatch({ command: 'region.setOutputRole', params: {
       graphId: 'root', nodeId: 'first', outputId: 'result', role: 'gather',

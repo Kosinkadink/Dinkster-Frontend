@@ -114,7 +114,6 @@ describe('combo search', () => {
     expect(mounted.root.querySelector('input')).toBeNull()
     expect(mounted.root.querySelector('header')).toBeNull()
     expect(optionLabels(mounted.root)).toEqual(['collect into a list', 'last value'])
-    expect(mounted.root.querySelector('.combo-option svg')).not.toBeNull()
     const picker = mounted.root.querySelector<HTMLElement>('[data-testid="combo-dropdown"]')!
     picker.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
     picker.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))

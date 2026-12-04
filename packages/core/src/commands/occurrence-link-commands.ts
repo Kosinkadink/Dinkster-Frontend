@@ -125,7 +125,7 @@ export interface PlannedOccurrenceLinkInvocation {
   readonly planDigest: string
 }
 
-type OccurrenceCommand = 'occurrence.link.connect' | 'occurrence.link.disconnect' | 'occurrence.link.rewire' | 'occurrence.link.rewireSource'
+type OccurrenceCommand = 'occurrence.link.connect' | 'occurrence.link.disconnect' | 'occurrence.link.restore' | 'occurrence.link.rewire' | 'occurrence.link.rewireSource'
 
 export interface OccurrenceLinkIntent {
   readonly command: OccurrenceCommand
@@ -336,7 +336,20 @@ function buildPlan(
 ): OccurrenceLinkPlan | undefined {
   const staged = materializedDocument(doc, resolver, intent)
   if (!staged) return undefined
-  const effective = effectiveOccurrenceTopology(staged.document, resolver, intent.owner)
+  let projectedDocument = staged.document
+  if (intent.command === 'occurrence.link.restore') {
+    const identity = intent.link
+    if (identity?.kind !== 'parentLeg') return undefined
+    const topology = topologyFor(projectedDocument, intent.owner)
+    const wanted = suppressedDeliveryKey({ kind: 'projectedLeg', delivery: identity.delivery, route: identity.route })
+    if (!topology?.suppressedDeliveries?.some((entry) => suppressedDeliveryKey(entry) === wanted)) return undefined
+    const { suppressedDeliveries, ...rest } = topology
+    const kept = suppressedDeliveries.filter((entry) => suppressedDeliveryKey(entry) !== wanted)
+    projectedDocument = { ...projectedDocument, occurrenceTopologies: { ...projectedDocument.occurrenceTopologies,
+      [occurrenceKey(intent.owner)]: { ...rest, ...(kept.length > 0 ? { suppressedDeliveries: kept } : {}) },
+    } }
+  }
+  const effective = effectiveOccurrenceTopology(projectedDocument, resolver, intent.owner)
   const disconnect = intent.command === 'occurrence.link.disconnect'
   if (effective.bodyGraph.id !== intent.bodyGraph || (!disconnect && effective.diagnostics.some((diagnostic) => diagnostic.severity === 'error'))) return undefined
   const allLinks = [...effective.links, ...effective.projectedParentLinks]
@@ -369,14 +382,15 @@ function buildPlan(
       const current = byIdentity.get(identityKey(identity))
       if (!current) return undefined
       if (identity.kind === 'parent' || identity.kind === 'parentNetSink') return undefined
-      if (identity.kind === 'parentLeg' && intent.command !== 'occurrence.link.disconnect') return undefined
+      if (identity.kind === 'parentLeg' && intent.command !== 'occurrence.link.disconnect' && intent.command !== 'occurrence.link.restore') return undefined
       if ((identity.kind === 'definition' || identity.kind === 'definitionNetSink') &&
           ((intent.command === 'occurrence.link.rewire' && intent.to?.kind === 'body') ||
            (intent.command === 'occurrence.link.rewireSource' && intent.from?.kind === 'body'))) return undefined
       const from = intent.command === 'occurrence.link.rewireSource' ? requestedFrom : planEndpoint(current.from)
       const to = intent.command === 'occurrence.link.rewire' ? requestedTo : planEndpoint(current.to)
       if (!from || !to) return undefined
-      const displacedDriver = intent.command === 'occurrence.link.disconnect'
+      if (intent.command === 'occurrence.link.restore' && driverOf(allLinks, to, identity) !== undefined) return undefined
+      const displacedDriver = intent.command === 'occurrence.link.disconnect' || intent.command === 'occurrence.link.restore'
         ? { kind: 'none' as const }
         : driverOf(allLinks, to, identity)?.identity ?? { kind: 'none' as const }
       if (displacedDriver.kind !== 'none' && !identityOwnedBy(displacedDriver, intent.owner)) return undefined
@@ -472,6 +486,7 @@ function validateTrustedPlan(command: OccurrenceCommand, doc: WorkflowDocument, 
   const commandKeys: Record<OccurrenceCommand, readonly string[]> = {
     'occurrence.link.connect': ['owner', 'bodyGraph', 'from', 'to'],
     'occurrence.link.disconnect': ['owner', 'bodyGraph', params.links === undefined ? 'link' : 'links'],
+    'occurrence.link.restore': ['owner', 'bodyGraph', 'link'],
     'occurrence.link.rewire': ['owner', 'bodyGraph', 'link', 'to'],
     'occurrence.link.rewireSource': ['owner', 'bodyGraph', 'links', 'from'],
   }
@@ -649,6 +664,13 @@ function executeMutation(
     }
     return []
   }
+  if (command === 'occurrence.link.restore') {
+    const identity = raw.link as EffectiveLinkIdentity
+    if (identity.kind !== 'parentLeg' || !removeSuppression(tx, owner, {
+      kind: 'projectedLeg', delivery: identity.delivery, route: identity.route,
+    })) return [err('occurrence.link.stalePlan', 'The disconnected boundary wire is no longer available.')]
+    return []
+  }
   const from = raw.from as OccurrenceLinkEndpoint | undefined
   const to = raw.to as OccurrenceLinkEndpoint | undefined
   if (command === 'occurrence.link.connect') {
@@ -721,6 +743,7 @@ function commandOf(command: OccurrenceCommand): CommandDefinition {
 export const OCCURRENCE_LINK_COMMANDS: readonly CommandDefinition[] = [
   commandOf('occurrence.link.connect'),
   commandOf('occurrence.link.disconnect'),
+  commandOf('occurrence.link.restore'),
   commandOf('occurrence.link.rewire'),
   commandOf('occurrence.link.rewireSource'),
 ]

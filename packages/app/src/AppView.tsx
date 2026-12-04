@@ -684,6 +684,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         nodeId: row.entry.nodeId,
         isSubgraph: row.isSubgraph,
         schema: row.schema,
+        ...(row.elaborated === undefined ? {} : { elaborated: row.elaborated }),
         exec,
         runtimeIds,
         runtimeIdsOf: mapping?.own,
