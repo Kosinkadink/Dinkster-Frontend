@@ -541,6 +541,17 @@ it.each(['plain', 'repeat', 'carried', 'fan-out'])('keeps walls fixed during nod
       const released = resize === undefined ? frame
         : buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, () => schema),
           tokens: defaultTokens, measure, widgetMeasure }).nodes.find((node) => node.id === frame.id)!
+      if (resize !== undefined) {
+        renderer.setPendingEdits([commandForScene(scene, {
+          command: 'view.setNodeSize', params: { graphId: 'root', nodeId: frame.id,
+            size: { width: resize.width, height: resize.height }, position: { x: resize.x, y: resize.y } },
+        }, document)])
+        const pending = renderer.getScene().nodes.find((node) => node.id === frame.id)!
+        expect({ x: pending.x, y: pending.y, width: pending.layout.width, height: pending.layout.height }).toEqual({
+          x: released.x, y: released.y, width: released.layout.width, height: released.layout.height,
+        })
+        renderer.setPendingEdits([])
+      }
       expect(held.layout.pins).toEqual(released.layout.pins)
       expect(held.layout.rows).toEqual(released.layout.rows)
       expect({ x: held.x, y: held.y, width: held.layout.width, height: held.layout.height }).toEqual({

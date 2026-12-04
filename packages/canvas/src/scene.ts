@@ -1119,7 +1119,7 @@ export function withPendingSceneEdits(scene: Scene, edits: readonly CommandInvoc
         layout = projectNodeLayoutWidth(projectNodeLayoutHeight(layout, size.height, defaultTokens), width)
       } else {
         const width = Math.max(layout.minWidth, size.width)
-        const height = Math.max(layout.minHeight, size.height)
+        const height = Math.max(layout.minHeight, size.height + node.frame.stripHeight + (node.frame.headerExtra ?? 0))
         const widthDelta = width - layout.width
         if (width !== layout.width || height !== layout.height) {
           layout = {
