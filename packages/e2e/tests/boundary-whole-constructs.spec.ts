@@ -118,6 +118,12 @@ test.beforeEach(async ({ page }) => {
           { kind: 'output', id: 'out', type: IMAGE },
         ],
       },
+      {
+        type: 'OtherMode', displayName: 'Other mode', category: 'test', source: 'v3', isOutputNode: true,
+        body: [{ kind: 'choice', id: 'mode', displayName: 'Mode', required: true, shared: [], options: [
+          { key: 'first', rows: [] }, { key: 'second', rows: [] },
+        ] }],
+      },
     ] as never)
     await app.openDocument(
       {
@@ -134,6 +140,7 @@ test.beforeEach(async ({ page }) => {
                 dynamic: { mix: { members: ['w0', 'w1'] }, look: { selected: 'text' } },
                 values: { 'mix.w0': 0.2, 'mix.w1': 0.8, 'look.words': 'portrait' },
               },
+              peer: { id: 'peer', type: '#sub', dynamic: { look: { selected: 'image' } }, values: { 'look.strength': 0.9 } },
             },
             links: {}, nets: {}, reroutes: {}, nextOrdinal: 100,
           },
@@ -143,6 +150,7 @@ test.beforeEach(async ({ page }) => {
               n: { id: 'n', type: 'Weigh', dynamic: { weights: { members: ['w0'] } }, values: { 'weights.w0': 0.1 } },
               m: { id: 'm', type: 'Mode', dynamic: { mode: { selected: 'image' } }, values: {} },
               spare: { id: 'spare', type: 'Mode', dynamic: { mode: { selected: 'image' } }, values: {} },
+              other: { id: 'other', type: 'OtherMode', values: {} },
             },
             links: {}, nets: {}, reroutes: {},
             boundary: {
@@ -157,7 +165,7 @@ test.beforeEach(async ({ page }) => {
         view: {
           graphs: {
             g0: { nodes: { i0: { position: { x: 200, y: 160 } } } },
-            sub: { nodes: { n: { position: { x: 400, y: 120 } }, m: { position: { x: 400, y: 340 } }, spare: { position: { x: 700, y: 340 } } } },
+            sub: { nodes: { n: { position: { x: 400, y: 120 } }, m: { position: { x: 400, y: 340 } }, spare: { position: { x: 700, y: 340 } }, other: { position: { x: 700, y: 120 } } } },
           },
         },
       },
@@ -244,8 +252,18 @@ test('the subgraph node shows the whole group and choice; entering shows definit
   await page.keyboard.press('Control+z')
   await expect.poll(async () => (await activeDoc(page)).graphs['g0']!.nodes['i0']!.dynamic?.['look']?.selected).toBe('text')
 
+  await page.getByRole('button', { name: 'Toggle right rail', exact: true }).click()
   const beforeFanout = await activeDoc(page)
   const sourceChoice = await widgetPoint(page, 'inputs', 'look')
+  const mismatchedChoice = await widgetPoint(page, 'other', 'mode')
+  await page.mouse.move(sourceChoice.x, sourceChoice.y)
+  await page.mouse.down()
+  await page.mouse.move(mismatchedChoice.x, mismatchedChoice.y, { steps: 12 })
+  await page.mouse.up()
+  await expect(page.getByText('These choices have different options, so one choice cannot set both.', { exact: true })).toBeVisible()
+  expect(await activeDoc(page)).toEqual(beforeFanout)
+  await shot(page, 'choice-fanout-refused')
+  await page.locator('.dinkster-toast-message').filter({ hasText: 'These choices have different options' }).getByRole('button', { name: 'Dismiss notification' }).click()
   const targetChoice = await widgetPoint(page, 'spare', 'mode')
   await page.mouse.move(sourceChoice.x, sourceChoice.y)
   await page.mouse.down()
@@ -260,6 +278,15 @@ test('the subgraph node shows the whole group and choice; entering shows definit
   await expect.poll(() => activeDoc(page)).toEqual(beforeFanout)
   await page.keyboard.press('Control+Shift+z')
   await expect.poll(() => widgetRows(page, 'spare')).toContainEqual({ key: 'mode', label: expect.any(String), value: 'text' })
+  const sharedChoice = await widgetPoint(page, 'spare', 'mode')
+  await page.mouse.click(sharedChoice.x, sharedChoice.y)
+  await page.getByRole('option', { name: 'image', exact: true }).click()
+  await expect.poll(() => widgetRows(page, 'm')).toContainEqual({ key: 'mode', label: expect.any(String), value: 'image' })
+  await expect.poll(async () => (await activeDoc(page)).graphs['g0']!.nodes['i0']!.dynamic?.['look']?.selected).toBe('image')
+  expect((await activeDoc(page)).graphs['g0']!.nodes['peer']).toEqual(beforeFanout.graphs['g0']!.nodes['peer'])
+  expect((await activeDoc(page)).graphs['sub']!.nodes).toEqual(beforeFanout.graphs['sub']!.nodes)
+  await page.keyboard.press('Control+z')
+  await expect.poll(() => widgetRows(page, 'm')).toContainEqual({ key: 'mode', label: expect.any(String), value: 'text' })
   await page.keyboard.press('Control+z')
   await expect.poll(() => activeDoc(page)).toEqual(beforeFanout)
 
@@ -292,6 +319,40 @@ test('the subgraph node shows the whole group and choice; entering shows definit
   await expect(page.getByTestId('graph-canvas')).toBeFocused()
   await page.keyboard.press('Control+z')
   await expect.poll(async () => (await activeDoc(page)).graphs['sub']!.boundary).toEqual(before)
+})
+
+test('group and choice child taps refuse Outputs drops at the pin without changing the document', async ({ page }) => {
+  const mark = await subgraphMarkPoint(page, 'i0')
+  await page.mouse.dblclick(mark.x, mark.y)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().graphId)).toBe('sub')
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.85 }))
+  for (const [nodeId, tap, reason] of [
+    ['n', 'weights.w0', /is inside Weights, so it cannot be a subgraph output on its own\./],
+    ['m', 'mode.words', /words is part of the "Mode" choice, so it cannot be a subgraph output on its own\./],
+  ] as const) {
+    await widgetPoint(page, nodeId, tap)
+    const before = await activeDoc(page)
+    const points = await page.evaluate(({ nodeId, tap }) => {
+      const renderer = window.__dinksterTest!.renderer!
+      const scene = renderer.getScene()
+      const node = scene.nodes.find((node) => node.id === nodeId)!
+      const pin = node.layout.pins.find((pin) => pin.widgetTap && pin.portId === tap)!
+      const output = scene.boundaryNodes.find((node) => node.side === 'outputs')!
+      const add = output.layout.pins.find((pin) => pin.portId === '__add__')!
+      const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+      const viewport = renderer.getViewport()
+      const point = (x: number, y: number) => ({ x: rect.left + viewport.x + x * viewport.scale, y: rect.top + viewport.y + y * viewport.scale })
+      return { from: point(node.x + node.layout.width, node.y + pin.y), to: point(output.x, output.y + add.y) }
+    }, { nodeId, tap })
+    await page.mouse.move(points.from.x - 20, points.from.y)
+    await page.mouse.move(points.from.x, points.from.y)
+    await page.mouse.down()
+    await page.mouse.move(points.to.x, points.to.y, { steps: 12 })
+    await page.mouse.up()
+    await expect(page.getByText(reason)).toBeVisible()
+    expect(await activeDoc(page)).toEqual(before)
+    await shot(page, `${nodeId}-output-refused`)
+  }
 })
 
 test('a subgraph node does not offer to clear a variant its definition picks inside', async ({ page }) => {
@@ -410,7 +471,7 @@ test('entered whole-group file imports reserve space only for their own alias', 
   refuse()
   await expect(status).toHaveAttribute('data-phase', 'refused')
   await expect.poll(async () => (await statusRows()).map((row) => row.key)).toEqual(['outer.f0'])
-  expect((await statusRows())[0]!.height).toBeLessThan(pendingHeight)
+  await expect.poll(async () => (await statusRows())[0]!.height).toBeLessThan(pendingHeight)
   expect(await activeDoc(page)).toEqual(before)
   if (proofDir) await page.screenshot({ path: join(proofDir, 'file-import-refused.png') })
   await status.getByRole('button', { name: 'Details', exact: true }).click()
