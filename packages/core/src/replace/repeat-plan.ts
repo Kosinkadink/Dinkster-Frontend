@@ -1,13 +1,18 @@
 import { createTransactionBuilder } from '../commands/contract.js'
 import { graphAllocator } from '../commands/alloc.js'
+import { DYNAMIC_COMMANDS } from '../commands/dynamic-commands.js'
 import { documentResolver } from '../compile/compile.js'
 import { diag, type Diagnostic } from '../diagnostics.js'
 import { boundaryOf, mapBoundaryItems, type BoundaryBinding, type BoundaryItem, type GraphDef, type Json, type LinkData, type NamedNetData, type NodeData, type OccurrenceLinkData, type OccurrenceTopology, type RegionContract, type WorkflowDocument } from '../format/document.js'
 import { asGraphDefId, asLinkId, asNodeId, asPortId, isPortEndpoint, isRerouteRef, occurrenceKey, type LinkEndpoint, type NodeId, type OccurrenceRef, type PortRef } from '../ids.js'
 import { checkDocument } from '../invariants.js'
 import { primitiveForField, primitiveOf } from '../primitive.js'
+import { rerouteInputTargets } from '../reroute.js'
+import { defaultValuesOf, initialDynamicStateOf } from '../schema/body.js'
+import { buildGraphConnectivity, DEFAULT_ELAB_BUDGET, elaborateInterface, elabInputsOf, elabOutputsOf, valueKeyOf } from '../schema/elaborate.js'
 import { parseDinksterSchema } from '../schema/dinkster-wire.js'
 import { inputsOf, outputsOf, type NodeSchema } from '../schema/model.js'
+import { netSinkKey, solveGraphTypes } from '../schema/solve.js'
 import type { SchemaResolver } from '../schema/derive-boundary.js'
 import type { LoopInput, LoopOutput, RepeatReplacementRule } from './import-model.js'
 import { resolveRepeatRecipe, type RepeatValue } from './repeat-recipe.js'
@@ -59,6 +64,11 @@ export function convertRepeatPairs(
         if (planned.document === undefined) { refused = true; break }
         candidate = layout?.(candidate, planned.document, graphId, pair) ?? planned.document
       }
+      if (!refused) {
+        const errors = checkDocument(candidate).filter((entry) => entry.severity === 'error')
+        pending.push(...errors)
+        refused = errors.length > 0
+      }
       diagnostics.push(...pending.map((entry) => ({ ...entry,
         severity: entry.severity === 'error' ? 'warning' as const : entry.severity,
       })))
@@ -81,6 +91,7 @@ export function planRepeatReplacement(
   const recipe = resolved.recipe, branch = recipe.branch, repeat = branch.repeat
   const diagnostics = [...resolved.diagnostics]
   const fail = (code: string, message: string): void => {
+    if (diagnostics.some((entry) => entry.code === `import.repeat.${code}` && entry.message === message)) return
     diagnostics.push(diag('error', 'import', `import.repeat.${code}`, message, {
       refs: [{ graphId, nodeId: pair.open }, { graphId, nodeId: pair.close }],
     }))
@@ -200,10 +211,12 @@ export function planRepeatReplacement(
     if (source !== undefined) deliverSource(source, target, body)
   }
   for (const [name, helper] of Object.entries(branch.nodes ?? {})) {
-    if (resolve(helper.type) === undefined) { fail('helper', 'The loop needs a value node that is not installed. Its nodes were kept.'); continue }
+    const schema = resolve(helper.type)
+    if (schema === undefined) { fail('helper', 'The loop needs a value node that is not installed. Its nodes were kept.'); continue }
     const id = allocator.mint('n')
     helpers.set(name, id)
-    const node: NodeData = { id: asNodeId(id), type: helper.type, values: helper.values ?? {} }
+    const node: NodeData = { id: asNodeId(id), type: helper.type,
+      values: { ...defaultValuesOf(schema), ...helper.values } as Record<string, Json>, dynamic: initialDynamicStateOf(schema) }
     if (helper.scope === 'body') { bodyNodes[id] = node; inside.add(id) }
     else parentNodes[id] = node
   }
@@ -428,8 +441,99 @@ export function planRepeatReplacement(
     }
   }
   if (Object.keys(topologies).length > 0) tx.set(['occurrenceTopologies'], topologies as unknown as Json)
+  for (const [name, id] of helpers) {
+    const helperGraph = inside.has(id) ? bodyId : graphId
+    const requested = new Set(Object.keys(branch.nodes![name]!.inputs ?? {}))
+    for (const item of inputs) for (const binding of [item.binds, ...(item.alsoBinds ?? [])])
+      if (binding.kind === 'port' && binding.node === id) requested.add(binding.port)
+    for (const link of Object.values(indexLinks))
+      if (link.to.kind === 'body' && isPortEndpoint(link.to.endpoint) && link.to.endpoint.node === id)
+        requested.add(link.to.endpoint.port)
+    for (let pass = 0; pass < DEFAULT_ELAB_BUDGET.maxItems; pass++) {
+      const definition = tx.current.graphs[helperGraph]!
+      const node = definition.nodes[id]!
+      const connectivity = buildGraphConnectivity(definition)(node.id)
+      const elaborated = elaborateInterface(resolve(node.type)!, node, {
+        ...connectivity,
+        isInputConnected: (port) => requested.has(port) || connectivity.isInputConnected(port),
+        inputPorts: () => [...new Set([...requested, ...(connectivity.inputPorts?.() ?? [])])],
+      })
+      const targets = [...elabInputsOf(elaborated).filter((row) => requested.has(row.address.port) ||
+        Object.hasOwn(node.values, valueKeyOf(row)) || connectivity.isInputConnected(row.address.port)),
+      ...elabOutputsOf(elaborated).filter((row) => connectivity.isOutputConnected(row.address.port))]
+      const before = tx.current
+      for (const target of targets) {
+        const frames = target.materialize
+        if (frames === undefined) continue
+        diagnostics.push(...DYNAMIC_COMMANDS.find((command) => command.id === 'dynamic.materialize')!.run(tx.current,
+          { graphId: helperGraph, nodeId: id, frames } as unknown as Json, tx, { kind: 'initial' }))
+      }
+      if (tx.current === before || diagnostics.some((entry) => entry.severity === 'error')) break
+    }
+  }
   const invariant = checkDocument(tx.current)
   if (invariant.some((entry) => entry.severity === 'error')) return { diagnostics: [...diagnostics, ...invariant] }
+  const helperPorts = new Map<string, { inputs: Set<string>; outputs: Set<string> }>()
+  for (const [name, id] of helpers) {
+    const definition = tx.current.graphs[inside.has(id) ? bodyId : graphId]!
+    const node = definition.nodes[id]!
+    const schema = resolve(node.type)!
+    const connectivity = buildGraphConnectivity(definition)(node.id)
+    const elaborated = elaborateInterface(schema, node, connectivity, { promoteGhosts: false })
+    if (elaborated.diagnostics.some((entry) => entry.severity === 'error' ||
+      entry.code === 'elab.combo.unknownOption' || entry.code === 'elab.slot.unknownVariant'))
+      fail('helperDefinition', 'A value node needed by the loop has settings that cannot be read. Its nodes were kept.')
+    const inputs = elabInputsOf(elaborated)
+    helperPorts.set(id, { inputs: new Set(inputs.map((row) => row.address.port)),
+      outputs: new Set(elabOutputsOf(elaborated).map((row) => row.address.port)) })
+    if (Object.keys(node.values).some((key) => !inputs.some((row) => valueKeyOf(row) === key)) ||
+      Object.keys(branch.nodes![name]!.inputs ?? {}).some((key) => !helperPorts.get(id)!.inputs.has(key)))
+      fail('helperInput', 'A value node needed by the loop no longer has one of its inputs. Its nodes were kept.')
+  }
+  const checkHelperPort = (endpoint: LinkEndpoint, side: 'inputs' | 'outputs'): void => {
+    if (isRerouteRef(endpoint)) return
+    const ports = helperPorts.get(endpoint.node)
+    if (ports !== undefined && (!isPortEndpoint(endpoint) || !ports[side].has(endpoint.port)))
+      fail('helperPort', 'A value node needed by the loop no longer has one of its pins. Its nodes were kept.')
+  }
+  const helperEndpoint = (endpoint: LinkEndpoint): boolean => !isRerouteRef(endpoint) && helperPorts.has(endpoint.node)
+  const nextResolve = documentResolver(tx.current, resolve)
+  for (const definition of [tx.current.graphs[graphId]!, tx.current.graphs[bodyId]!]) {
+    if (!Object.keys(definition.nodes).some((id) => helperPorts.has(id))) continue
+    const counterTargets = definition.id !== bodyId ? [] : Object.values(indexLinks).flatMap((link) => {
+      if (link.to.kind !== 'body') return []
+      const endpoint = link.to.endpoint
+      return isPortEndpoint(endpoint) ? [endpoint]
+        : isRerouteRef(endpoint) ? [...(rerouteInputTargets(definition, endpoint.reroute) ?? [])] : []
+    })
+    const solved = solveGraphTypes(definition, nextResolve, {
+      projectedInputs: counterTargets.map((to) => ({ to, type: { kind: 'concrete', name: 'INT' } })),
+    })
+    if (solved.diagnostics.some((entry) => (entry.severity === 'error' ||
+      ['solve.linkMismatch', 'solve.listIntoScalar', 'solve.scalarIntoList', 'solve.varConflict'].includes(entry.code)) &&
+      entry.refs?.some((ref) => ref.nodeId !== undefined && helperPorts.has(ref.nodeId))))
+      fail('helperType', 'A value node needed by the loop cannot take one of its wired values. Its nodes were kept.')
+    for (const link of Object.values(definition.links)) {
+      checkHelperPort(link.from, 'outputs')
+      checkHelperPort(link.to, 'inputs')
+      if ((helperEndpoint(link.from) || helperEndpoint(link.to)) && solved.linkVerdicts.get(link.id) === 'mismatch')
+        fail('helperType', 'A value node needed by the loop cannot take one of its wired values. Its nodes were kept.')
+    }
+    for (const net of Object.values(definition.nets)) {
+      checkHelperPort(net.source, 'outputs')
+      for (const [index, sink] of net.sinks.entries()) {
+        checkHelperPort(sink, 'inputs')
+        if ((helperEndpoint(net.source) || helperEndpoint(sink)) && solved.netSinkVerdicts.get(netSinkKey(net.id, index)) === 'mismatch')
+          fail('helperType', 'A value node needed by the loop cannot take one of its wired values. Its nodes were kept.')
+      }
+    }
+  }
+  for (const [items, side] of [[inputs, 'inputs'], [outputs, 'outputs']] as const)
+    for (const item of items) for (const binding of [item.binds, ...(item.alsoBinds ?? [])])
+      if (binding.kind === 'port') checkHelperPort(binding, side)
+  for (const link of Object.values(indexLinks))
+    if (link.to.kind === 'body') checkHelperPort(link.to.endpoint, 'inputs')
+  if (diagnostics.some((entry) => entry.severity === 'error')) return { diagnostics }
   if (branch.warning !== undefined) diagnostics.push(diag('warning', 'import', 'import.repeat.loss', branch.warning))
   return { document: tx.current, diagnostics }
 }

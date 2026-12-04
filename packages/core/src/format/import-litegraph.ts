@@ -921,6 +921,12 @@ export function importLitegraph(
     ext: { ...document.ext, 'importer.comfyWorkflow': ingress.value },
   })
   if (!retained.ok) return { diagnostics: [...diagnostics, imp('error', 'import.notJson', `workflow provenance rejected: ${retained.reason}`)] }
+  const shape = validateDocumentShape(retained.value)
+  diagnostics.push(...shape)
+  if (shape.some((entry) => entry.severity === 'error')) return { diagnostics }
+  const invariants = checkDocument(retained.value as unknown as WorkflowDocument)
+  diagnostics.push(...invariants)
+  if (invariants.some((entry) => entry.severity === 'error')) return { diagnostics }
   return { diagnostics, document: retained.value as unknown as WorkflowDocument }
 }
 
