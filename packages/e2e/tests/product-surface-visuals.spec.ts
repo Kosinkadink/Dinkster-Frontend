@@ -814,6 +814,10 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
     await page.setViewportSize({ width: 1440, height: 900 })
     await chooseLibrarySource(page, 'packs')
     mode = state
+    // These pictures exercise first reads, not a quiet reread of the known empty list.
+    await page.evaluate(() => {
+      window.__dinksterTest!.app.libraryBackend()!.connection.principalGeneration.update((value) => value + 1)
+    })
     await chooseLibrarySource(page, 'workflows')
     const presentation = library.locator('[data-collection-state]')
     await expect(presentation).toHaveAttribute('data-collection-state', state)
@@ -1393,7 +1397,7 @@ test('Collaboration discovery distinguishes unavailable loading empty and failed
   await capture('empty')
   mode = 'error'
   await page.getByTestId('collab-refresh').click()
-  await expect(page.getByTestId('collab-list-error')).toContainText('Sessions could not be loaded')
+  await expect(page.getByTestId('collab-list-error')).toHaveText('Shared sessions could not be loaded')
   await expect(page.getByTestId('collab-refresh')).toHaveAttribute('aria-busy', 'false')
   await capture('error')
   mode = 'empty'
@@ -1981,6 +1985,7 @@ test('Project rows preserve names, rename drafts and host actions', async ({ pag
       ['p-audio', { id: 'p-audio', name: 'Audio experiments', revision: 1 }],
     ])
     const connection = {
+      principalGeneration: window.__dinksterTest!.app.backends.get()[0]!.connection.principalGeneration,
       accountStatus: async () => ({ available: false }),
       listProjects: async () => ({ items: [...records.values()], cursor: null }),
       registerProject: async (id: string, name: string) => {
