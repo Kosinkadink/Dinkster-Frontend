@@ -1985,6 +1985,11 @@ describe('rows kept for a wire on their output', () => {
       ['model.width', undefined, true],
       ['model.scale', 'Not used while Model is image. Its wire gives nothing.', false],
     ])
+    expect(shown(schema, node, { ...taps(), isInputConnected: (port) => port === 'model' || port === 'model.scale' })).toEqual([
+      ['model', undefined, true],
+      ['model.width', undefined, true],
+      ['model.scale', 'Not used while Model is image. Its wire gives nothing.', false],
+    ])
     expect(shown(schema, node, taps('model.width', 'model.scale'))).toEqual([
       ['model', undefined, true],
       ['model.width', undefined, true],

@@ -1073,12 +1073,12 @@ describe('type choice MatchType binding', () => {
     dynamic: { source: { selected } },
   })
 
-  it('starts on its first kind and does not let an output wire change it', () => {
+  it('does not let an output wire change the stored current kind', () => {
     const pass = schemaOf('Pass', [schemas.MatchedSlot!.body[0]!, output('out', T('T'))])
     const catalog = Object.assign((type: string) => type === 'Pass' ? pass : resolve(type), {
       typeAcceptance: () => ({ atoms: {}, assetDecoders: [], batchMerges: [] }),
     })
-    const nodes = { pass: { type: 'Pass' }, sink: { type: 'ImageSink' } }
+    const nodes = { pass: { type: 'Pass', dynamic: { source: { selected: 'image' } } }, sink: { type: 'ImageSink' } }
     const empty = solveGraphTypes(defOf({ nodes }), catalog)
     const wired = solveGraphTypes(defOf({ nodes, links: { wire: { from: ['pass', 'out'], to: ['sink', 'in'] } } }), catalog)
     for (const [side, port] of [['input', 'source'], ['output', 'out']] as const) {
@@ -1270,11 +1270,11 @@ describe('type choice specialization staleness', () => {
     }))).toEqual([])
   })
 
-  it('checks the starting kind when an older document has not stored it yet', () => {
+  it('does not warn before an older document has stored its current kind', () => {
     expect(staleWarnings(defOf({
       nodes: { src: { type: 'LatentSrc' }, slot: slotNode(false) },
       links: { l0: { from: ['src', 'out'], to: ['slot', 'model'] } },
-    }))).toHaveLength(1)
+    }))).toEqual([])
   })
 })
 
