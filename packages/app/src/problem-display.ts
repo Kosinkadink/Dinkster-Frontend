@@ -277,18 +277,20 @@ function missingBoundarySource(diagnostic: Diagnostic): string | undefined {
 
 function missingBoundaryUsed(document: WorkflowDocument, diagnostic: Diagnostic, graphId: string, nodeId: string,
   path: readonly string[] | undefined): boolean {
-  const ref = diagnostic.refs?.find((ref) => ref.nodeId === nodeId && ref.direction === 'output' && ref.portId !== undefined)
+  const ref = diagnostic.refs?.find((ref) => ref.nodeId === nodeId && ref.direction !== undefined && ref.portId !== undefined)
   if (ref?.portId === undefined || path === undefined) return true
+  const direction = ref.direction
   const used = (graphId: string, nodeId: string, port: string, path: readonly string[]): boolean => {
     const graph = document.graphs[graphId]
     if (graph === undefined) return false
-    if (buildGraphConnectivity({ ...graph, boundary: { body: [] } })(asNodeId(nodeId)).isOutputConnected(port)) return true
+    const connectivity = buildGraphConnectivity({ ...graph, boundary: { body: [] } })(asNodeId(nodeId))
+    if (direction === 'input' ? connectivity.isInputConnected(port) : connectivity.isOutputConnected(port)) return true
     const ownerId = path.at(-1)
     const owner = ownerId === undefined ? undefined : resolveNodeOccurrence(document,
       { node: asNodeId(ownerId), instancePath: path.slice(0, -1).map(asNodeId) })
     if (owner === undefined) return false
-    return boundaryItems(graph.boundary, 'outputs').some((item) =>
-      item.binds.kind === 'port' && item.binds.node === nodeId && item.binds.port === port &&
+    return boundaryItems(graph.boundary, direction === 'input' ? 'inputs' : 'outputs').some((item) =>
+      [item.binds, ...(item.alsoBinds ?? [])].some((binds) => binds.kind === 'port' && binds.node === nodeId && binds.port === port) &&
       used(owner.graphId, owner.nodeId, item.id, owner.instancePath))
   }
   return used(graphId, nodeId, ref.portId, path)

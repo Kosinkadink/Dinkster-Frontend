@@ -249,17 +249,15 @@ describe('problemDisplay', () => {
       expect(Object.fromEntries(Object.entries(projection.nodes).map(([id, lines]) => [id, lines.length])), direction)
         .toEqual({ instance: 1, second: 1, unrelated: 1 })
       expect(projection.rows['instance']?.[direction === 'output' ? outputRowKey('exposed') : 'exposed'], direction).toBe('warning')
-      if (direction === 'output') {
-        Object.assign(nested.graphs.g0!, { links: Object.fromEntries(Object.entries(nested.graphs.g0!.links).filter(([id]) => id !== 'second')) })
-        const child = causes.find((entry) => entry.refs?.some((ref) => ref.graphId === 'middle' && ref.nodeId === 'child'))!
-        const live = { ...child, anchor: { ...child.anchor,
-          occurrence: { node: asNodeId('child'), instancePath: [asNodeId('second')] } } }
-        const diagnostics = [...causes, live]
-        expect(groupNodeProblems(diagnostics, nested, 'g0', []).map((group) => ({ node: group.nodeId, places: group.places })))
-          .toEqual([{ node: 'instance', places: undefined }, { node: 'unrelated', places: undefined }])
-        expect(deriveProblemProjection({ document: nested, graphId: 'middle', instancePath: ['second'], diagnostics }).nodes)
-          .toEqual({})
-      }
+      Object.assign(nested.graphs.g0!, { links: Object.fromEntries(Object.entries(nested.graphs.g0!.links).filter(([id]) => id !== 'second')) })
+      const child = causes.find((entry) => entry.refs?.some((ref) => ref.graphId === 'middle' && ref.nodeId === 'child'))!
+      const live = { ...child, anchor: { ...child.anchor,
+        occurrence: { node: asNodeId('child'), instancePath: [asNodeId('second')] } } }
+      const diagnostics = [...causes, live]
+      expect(groupNodeProblems(diagnostics, nested, 'g0', []).map((group) => ({ node: group.nodeId, places: group.places })))
+        .toEqual([{ node: 'instance', places: undefined }, { node: 'unrelated', places: undefined }])
+      expect(deriveProblemProjection({ document: nested, graphId: 'middle', instancePath: ['second'], diagnostics }).nodes)
+        .toEqual({})
     }
   })
 
