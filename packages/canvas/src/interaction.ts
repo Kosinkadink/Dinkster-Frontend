@@ -130,6 +130,7 @@ import {
   type OccurrenceLinkIntention,
   type SceneReroute,
 } from './scene.js'
+import { autoSpecialization } from './dynamic-slot.js'
 
 /** Screen-space distance before a press becomes a drag. */
 const DRAG_THRESHOLD = 4
@@ -3079,7 +3080,7 @@ export class InteractionController {
     // From an output: seek inputs (or reroutes to drive, or the Outputs
     // boundary panel to expose the value).
     const targets = this.compatibleTargets(scene, hit.type, 'in', hit.node.id, undefined, false,
-      hit.pin.repeatControl === 'round' ? hit.node.id : undefined, true, pinEndpoint(hit.node.id, hit.pin))
+      hit.pin.repeatControl === 'round' ? hit.node.id : undefined, true, pinEndpoint(hit.node.id, hit.pin), true)
     return {
       kind: 'link',
       presenceOrigin: { kind: 'port', node: hit.node.id, port: hit.portId, side: 'out' },
@@ -3116,7 +3117,7 @@ export class InteractionController {
         : this.withBoundaryTargets(
         scene,
         this.compatibleTargets(scene, hit.type, 'out', hit.node.id, undefined, hit.pin.acceptsList === true,
-          undefined, false, pinEndpoint(hit.node.id, hit.pin)),
+          undefined, false, pinEndpoint(hit.node.id, hit.pin), true),
         hit.type,
         'out',
         hit.pin.acceptsList === true,
@@ -3552,7 +3553,7 @@ export class InteractionController {
     const until = link.to.kind === 'port' ? this.repeatFrame(scene, { node: link.to.node, port: link.to.port }, 'until') : undefined
     const targets = this.compatibleTargets(scene, anchorType, 'in', excludeNode, excludeReroute, false, round?.id ?? until?.id,
       false, from.kind === 'port' ? { node: from.node, port: from.port }
-        : from.kind === 'widgetTap' ? { node: from.node, tap: from.input } : undefined)
+        : from.kind === 'widgetTap' ? { node: from.node, tap: from.input } : undefined, fanOut)
     if (until !== undefined && link.to.kind === 'port') targets.add(dropTargetKey(until.id, link.to.port, 'in'))
     const to = link.to
     if (to.kind === 'boundary' && scene.boundaryNodes.some((node) =>
@@ -3642,6 +3643,7 @@ export class InteractionController {
     insideFrame?: string,
     allowCarry = false,
     originEndpoint?: BoundaryEndpointJson,
+    freshConnect = false,
   ): Set<string> {
     const keys = new Set<string>()
     const origin = scene.nodes.find((node) => node.id === excludeNode)
@@ -3671,7 +3673,11 @@ export class InteractionController {
       if (crossed === undefined) return false
       const list = direction === 'in' ? targetAcceptsList : acceptsList
       if (linkTypesCompatible(scene, crossed, direction === 'in' ? targetType : type, list)) return true
-      const replacement = target && pin?.matchVariable !== undefined ? replacementInputType(target, pin.portId) : undefined
+      if (!target || !pin) return false
+      if (pin.dynamicSlot !== undefined) {
+        if (!freshConnect || !from || !('port' in from) || autoSpecialization(crossed, pin.dynamicSlot.variants, undefined) === undefined) return false
+      } else if (pin.matchVariable === undefined) return false
+      const replacement = replacementInputType(target, pin.portId)
       return replacement !== undefined && linkTypesCompatible(scene, crossed, replacement, list)
     }
     for (const node of scene.nodes) {

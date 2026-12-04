@@ -284,6 +284,8 @@ export interface SolveOptions extends ElaborateOptions {
   readonly resolveNode?: (node: NodeData) => NodeSchema | undefined
   /** Optional occurrence-aware connectivity used by scene projections. */
   readonly connectivityOf?: (nodeId: NodeId) => Connectivity
+  /** A replacement driver may select a different variant of this occupied match slot. */
+  readonly replacingSlot?: PortRef
   /** A solved wall pin constrains its inner match variables without supplying a value. */
   readonly boundaryTypes?: readonly { readonly node: NodeId; readonly port: string; readonly side: 'input' | 'output'; readonly type: TypeExpr }[]
   /** Producer types projected through a parent occurrence input. */
@@ -390,7 +392,10 @@ export function solveGraphTypes(
         if (!set) wholeListInputs.set(node.id, (set = new Set()))
         set.add(key)
       }
-      if (item.origin.kind === 'slot' && item.origin.selected !== undefined) {
+      if (item.origin.kind === 'slot' && options.replacingSlot?.node === node.id && options.replacingSlot.port === key &&
+          item.origin.typeTemplateId !== undefined && item.origin.variants !== undefined) {
+        inputs.set(key, { kind: 'variable', templateId: item.origin.typeTemplateId, allowedTypes: item.origin.variants.map(({ type }) => type) })
+      } else if (item.origin.kind === 'slot' && item.origin.selected !== undefined) {
         const selected = item.origin.selected
         const variant = item.origin.variants?.find(
           (candidate) => candidate.key === selected,

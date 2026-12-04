@@ -1145,7 +1145,8 @@ export function buildScene(input: BuildSceneInput): Scene {
   const solvedTypes = solveGraphTypes(effectiveGraph, input.resolve, solveOptions)
   const replacementTypes = new Map<string, TypeExpr | undefined>()
   const replacementInputType = (node: NodeId, port: string): TypeExpr | undefined => {
-    if (!connectivityOf(node).isInputConnected(port)) return undefined
+    // A definition connect does not displace a driver projected from a parent.
+    if (!baseConnectivityOf(node).isInputConnected(port) || projectedInputs.get(node)?.has(port)) return undefined
     const key = JSON.stringify([node, port])
     if (!replacementTypes.has(key)) {
       const displaced = (to: LinkEndpoint) => isPortEndpoint(to) && to.node === node && to.port === port
@@ -1154,7 +1155,7 @@ export function buildScene(input: BuildSceneInput): Scene {
       const next = solveGraphTypes({ ...effectiveGraph,
         links: Object.fromEntries(Object.entries(effectiveGraph.links).filter(([, link]) => !displaced(link.to))),
         nets: Object.fromEntries(Object.entries(effectiveGraph.nets).map(([id, net]) => [id, { ...net, sinks: net.sinks.filter((sink) => !displaced(sink)) }])),
-      }, input.resolve, { ...solveOptions, projectedInputs: parentConstraints.filter(({ to }) => !displaced(to)) })
+      }, input.resolve, { ...solveOptions, replacingSlot: { node, port: asPortId(port) } })
       replacementTypes.set(key, next.portTypeOf(node, 'input', port))
     }
     return replacementTypes.get(key)
@@ -1408,7 +1409,7 @@ export function buildScene(input: BuildSceneInput): Scene {
           ...(elaborated !== undefined ? { elaborated } : {}),
         }).rows.filter((row) => row.kind === 'widget')
       : undefined
-    if (elaborated && layout.pins.some((pin) => pin.direction === 'in' && pin.matchVariable !== undefined)) {
+    if (elaborated && layout.pins.some((pin) => pin.direction === 'in' && (pin.matchVariable !== undefined || pin.dynamicSlot !== undefined))) {
       replacementTypesByInterface.set(elaborated, (port) => replacementInputType(node.id, port))
     }
     const sceneNode: SceneNode = {
