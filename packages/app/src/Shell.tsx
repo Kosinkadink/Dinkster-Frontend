@@ -34,7 +34,7 @@ import {
 } from './shell-route.js'
 import { useAppMessage } from './locale.js'
 import { ProjectsPage } from './projects-page/ProjectsPage.js'
-import { createHomeRecovery, type HomeRecovery } from './home-recovery.js'
+import { createHomeRecovery, isLibraryPauseErrorText, type HomeLibraryPause, type HomeRecovery } from './home-recovery.js'
 
 export const SHELL_FADE_MS = 260
 const ENGINE_POLL_MS = 250
@@ -250,6 +250,10 @@ export function Shell(props: {
 
   const failedOpening = (opening: ProjectOpening, installation: ShellInstallation, error: unknown): ProjectOpening => {
     const detail = detailOf(error)
+    if (isLibraryPauseErrorText(detail)) {
+      recovery.reportLibraryError(detail)
+      return { ...opening, reason: detail, showLog: false, failed: message('shell.library.couldNotOpen') }
+    }
     const unanswered = error instanceof RequestFailure && error.status === undefined
     return {
       ...opening, ...(detail ? { reason: detail } : {}), showLog: !unanswered,
@@ -257,10 +261,34 @@ export function Shell(props: {
     }
   }
 
+  const waitLibraryPause = async (run: number): Promise<HomeLibraryPause | undefined> => {
+    let waited: HomeLibraryPause | undefined = recovery.libraryPause()
+    while (run === attempt) {
+      const status = await recovery.read(async () => {
+        const answer = await readHomeStatus()
+        if (answer === undefined) throw new RequestFailure('GET', '/supervisor/status')
+        return answer
+      })
+      recovery.observeStatus(status)
+      if (status.libraryPause === 'updating' || status.libraryPause === 'moving') {
+        waited = status.libraryPause
+        await wait(ENGINE_POLL_MS)
+        continue
+      }
+      if (status.state === 'failed' && isLibraryPauseErrorText(status.detail)) {
+        throw new RequestFailure('GET', '/supervisor/status', 503, status.detail)
+      }
+      home = status
+      return waited
+    }
+    return waited
+  }
+
   const openInstallationEngine = async (installation: ProjectInstallation, run: number): Promise<void> => {
     if (sameInstallation(openInstallation, installation)) return
     const answer = await recovery.read(async () => run === attempt ? postJson('/supervisor/engine', installation) : undefined)
     if (run !== attempt || answer === undefined) return
+    recovery.observeStatus(answer)
     if (answer.error !== undefined) throw new RequestFailure('POST', '/supervisor/engine', 200, answer.message ?? answer.error)
     openInstallation = installation
     home = answer
@@ -307,11 +335,20 @@ export function Shell(props: {
 
   const openHere = async (projectId: string, installation: ShellInstallation | undefined, run: number, projectName?: string): Promise<void> => {
     const replacing = editorProject() !== undefined && editorProject() !== projectId
-    const starting = installation !== undefined && !sameInstallation(openInstallation, installation)
-    const line = starting ? message('shell.opening.starting', { installation: nameOf(installation) }) : message('shell.opening.here')
+    const initialInstallation = installation
+    const starting = initialInstallation !== undefined && !sameInstallation(openInstallation, initialInstallation)
+    const line = starting ? message('shell.opening.starting', { installation: nameOf(initialInstallation) }) : message('shell.opening.here')
     setOpening({ projectId, line })
     let initialProjectName = projectName
     try {
+      const waitedBefore = await waitLibraryPause(run)
+      if (run !== attempt) return
+      if (waitedBefore === 'moving') {
+        facts = undefined
+        const moved = await recovery.read(() => readProjectInstallation(projectId))
+        if (run !== attempt) return
+        if (moved !== undefined) installation = moved
+      }
       if (starting && initialProjectName === undefined) {
         // Home serves the library now; during engine startup it may refuse project reads.
         const connection = new DinksterConnection({ id: asConnectionId('project-opening'), baseUrl: '', clientId: 'project-opening' })
@@ -319,6 +356,18 @@ export function Shell(props: {
         if (run !== attempt) return
       }
       if (installation !== undefined) await openInstallationEngine(installation, run)
+      const waitedAfter = await waitLibraryPause(run)
+      if (run !== attempt) return
+      if (waitedAfter === 'moving') {
+        facts = undefined
+        const moved = await recovery.read(() => readProjectInstallation(projectId))
+        if (run !== attempt) return
+        if (moved !== undefined && !sameInstallation(openInstallation, moved)) {
+          installation = moved
+          await openInstallationEngine(moved, run)
+          await waitLibraryPause(run)
+        }
+      }
     } catch (error) {
       if (run === attempt && installation !== undefined) setOpening(failedOpening({ projectId, line }, installation, error))
       return
@@ -339,8 +388,10 @@ export function Shell(props: {
       if (run === attempt) editorInstallation = openInstallation
     } catch (error) {
       if (run !== attempt) return
+      const detail = detailOf(error)
+      if (isLibraryPauseErrorText(detail)) recovery.reportLibraryError(detail)
       push({ kind: 'projects', newProject: false })
-      setOpening({ projectId, line, reason: detailOf(error), failed: message('shell.opening.editorFailed') })
+      setOpening({ projectId, line, reason: detail, failed: isLibraryPauseErrorText(detail) ? message('shell.library.couldNotOpen') : message('shell.opening.editorFailed') })
       if (!pageShown() || !pageOpaque()) await fadePage(true)
       await cover(false)
       return
@@ -385,11 +436,24 @@ export function Shell(props: {
     initialProject = undefined
     if (installation === undefined) {
       try {
-        installation = initial?.projectId === projectId ? initial.installation : await recovery.read(() => readProjectInstallation(projectId))
+        const waited = await waitLibraryPause(run)
+        if (run !== attempt) return
+        if (waited === 'moving') facts = undefined
+        installation = initial?.projectId === projectId && waited === undefined
+          ? initial.installation
+          : await recovery.read(() => readProjectInstallation(projectId))
       } catch (error) {
         if (run !== attempt) return
+        const detail = detailOf(error)
+        if (isLibraryPauseErrorText(detail)) recovery.reportLibraryError(detail)
         push({ kind: 'projects', newProject: false })
-        setOpening({ projectId, line: message('shell.opening.here'), reason: detailOf(error), failed: message('shell.opening.unavailable') })
+        setOpening({
+          projectId,
+          line: message('shell.opening.here'),
+          reason: detail,
+          failed: isLibraryPauseErrorText(detail) ? message('shell.library.couldNotOpen') : message('shell.opening.unavailable'),
+          ...(isLibraryPauseErrorText(detail) ? { showLog: false } : {}),
+        })
         if (!pageShown() || !pageOpaque()) await fadePage(true)
         return
       }

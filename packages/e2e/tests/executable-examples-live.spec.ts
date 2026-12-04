@@ -35,7 +35,7 @@ async function importExample(page: Page, file: string): Promise<void> {
   const chooser = await chooserPromise
   await chooser.setFiles(`${EXAMPLES_ROOT}${file}`)
 
-  await expect(page.getByTestId('status-bar')).toContainText(`Imported ${file}`)
+  await expect(page.locator('.workflow-tablist').getByRole('tab', { selected: true }).locator('.tab-title')).toHaveText(file.replace(/\.json$/i, ''))
   await expect.poll(() => page.evaluate((lineage) => {
     const app = window.__dinksterTest!.app
     const tab = app.activeTab()

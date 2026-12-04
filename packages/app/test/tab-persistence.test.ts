@@ -63,7 +63,7 @@ afterEach(() => {
 const flush = (): void => void vi.advanceTimersByTime(500)
 
 describe('open-tab persistence', () => {
-  it('restores unsaved Boards and workflows without a reload warning and keeps closed Boards closed', async () => {
+  it.each(['unsaved', 'saved'] as const)('restores Boards and %s workflows without a reload warning and keeps closed Boards closed', async (state) => {
     vi.stubGlobal('window', new EventTarget())
     const first = createEditableApp()
     first.settings.set('features.board.enabled', true)
@@ -78,6 +78,18 @@ describe('open-tab persistence', () => {
     } })).ok).toBe(true)
     const expectedBoard = structuredClone(board.session.doc)
     const expectedWorkflow = structuredClone(workflow.store.doc)
+    if (state === 'saved') {
+      const connection = first.backends.get()[0]!.connection
+      vi.spyOn(connection, 'uploadAsset').mockResolvedValue(`blake3:${'d'.repeat(64)}`)
+      vi.spyOn(connection, 'createLibraryRecord').mockImplementation(async (input) => ({
+        ...input, labels: input.labels ?? [], id: input.name, created: 1, modified: 2, revision: 1,
+      }))
+      for (const tab of first.tabs.get()) {
+        expect(await first.saveWorkflow(tab.id)).toBe(true)
+        expect(first.isTabDirty(tab.id)).toBe(false)
+      }
+    }
+    first.boards.setViewport(board.id, { x: -135, y: 247, scale: 1.24 })
     const order = first.pages.tabs().map((tab) => tab.id)
     const leaving = new Event('beforeunload', { cancelable: true })
     window.dispatchEvent(leaving)
@@ -85,8 +97,10 @@ describe('open-tab persistence', () => {
     // No debounce advance: pagehide must capture the final edit too.
     window.dispatchEvent(new Event('pagehide'))
     const restored = createEditableApp()
+    await restored.openLastProjectWorkflow()
     expect(restored.boards.entries.get().map((entry) => entry.session.doc)).toEqual([expectedBoard])
     expect(restored.boards.isDirty(board.id)).toBe(true)
+    expect(restored.boards.viewport(board.id)).toEqual({ x: -135, y: 247, scale: 1.24 })
     expect(restored.pages.tabs().map((tab) => tab.id)).toEqual(order)
     expect(restored.activeTabId.get()).toBe(`page:board:${board.id}`)
     expect(restored.tabs.get().find((tab) => tab.id === workflow.id)?.store.doc).toEqual(expectedWorkflow)
