@@ -4153,7 +4153,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           selectionGroupInvocation(menuScene, currentGraphId(tab), {
             nodes: controller.getSelection(), reroutes: controller.getRerouteSelection(), groups: controller.getGroupSelection(),
           }) !== undefined,
-        ).map((group): ResolvedMenuGroup => ({ ...group, items: group.items.map((item) => item.id.startsWith('core.reroute.') && item.children === undefined && item.action.kind === 'command'
+        ).map((group): ResolvedMenuGroup => ({ ...group, items: group.items.map((item) => target.kind === 'reroute' &&
+          menuScene.reroutes.find((dot) => dot.id === target.rerouteId)?.occurrenceOwner !== undefined &&
+          item.id.startsWith('core.reroute.') && item.children === undefined && item.action.kind === 'command'
           ? { ...item, action: { kind: 'command' as const, invocation: commandForScene(menuScene, {
             ...item.action.invocation, params: { ...(item.action.invocation.params as JsonObject), graphId: menuScene.graphId,
               rerouteIds: ((item.action.invocation.params as JsonObject).rerouteIds as string[]).map((id) =>
