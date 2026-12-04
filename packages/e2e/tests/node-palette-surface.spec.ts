@@ -176,6 +176,10 @@ test('paste, palette placement and double click use the innermost frame body', a
           inner: { id: 'inner', type: '#leaf', values: {} },
         }, links: {}, nets: {}, reroutes: {}, boundary: { body: [] } },
         leaf: { id: 'leaf', name: 'Leaf', nextOrdinal: 30, nodes: {}, links: {}, nets: {}, reroutes: {}, boundary: { body: [] } },
+        container: { id: 'container', name: 'Other ancestor', nextOrdinal: 1, nodes: {
+          use: { id: 'use', type: '#body', values: {} },
+        }, links: {}, nets: {}, reroutes: {}, boundary: { body: [] } },
+        unrelated: { id: 'unrelated', name: 'Unrelated', nextOrdinal: 0, nodes: {}, links: {}, nets: {}, reroutes: {}, boundary: { body: [] } },
       },
       view: { graphs: {
         root: { nodes: {
@@ -233,8 +237,19 @@ test('paste, palette placement and double click use the innermost frame body', a
         if (action === 'double-click') {
           await page.mouse.dblclick(box.x + target.point.x * 0.8, box.y + target.point.y * 0.8)
           await expect(page.getByTestId('node-palette')).toBeVisible()
+          const palette = page.getByTestId('node-palette')
+          await expect(palette.getByRole('option', { name: 'Body subgraph', exact: true })).toHaveCount(0)
+          await expect(palette.getByRole('option', { name: 'Other ancestor subgraph', exact: true })).toHaveCount(0)
+          await expect(palette.getByRole('option', { name: 'Leaf subgraph', exact: true })).toHaveCount(target.nested ? 0 : 1)
+          await expect(palette.getByRole('option', { name: 'Unrelated subgraph', exact: true })).toHaveCount(1)
           await page.screenshot({ path: testInfo.outputPath(`${action}-${surface}-search.png`), animations: 'disabled' })
-        } else await openPalette(page, true)
+        } else {
+          await openPalette(page, true)
+          const palette = page.getByTestId('node-palette')
+          await expect(palette.getByRole('option', { name: 'Body subgraph', exact: true })).toHaveCount(1)
+          await expect(palette.getByRole('option', { name: 'Other ancestor subgraph', exact: true })).toHaveCount(1)
+          await expect(palette.getByRole('option', { name: 'Leaf subgraph', exact: true })).toHaveCount(1)
+        }
         await page.getByTestId('palette-search').fill('Amount')
         await page.getByTestId('palette-search').press('Enter')
         await expect(page.getByTestId('node-palette')).not.toBeVisible()
@@ -260,7 +275,8 @@ test('paste, palette placement and double click use the innermost frame body', a
           counts: Object.fromEntries(Object.entries(tab.store.doc.graphs).map(([id, graph]) => [id, Object.keys(graph.nodes).length])),
         }
       }, target)
-      expect(placed.counts).toEqual({ root: target.graphId === 'root' ? 4 : 3, body: target.graphId === 'body' ? 2 : 1, leaf: target.graphId === 'leaf' ? 1 : 0 })
+      expect(placed.counts).toEqual({ root: target.graphId === 'root' ? 4 : 3, body: target.graphId === 'body' ? 2 : 1, leaf: target.graphId === 'leaf' ? 1 : 0,
+        container: 1, unrelated: 0 })
       expect(placed.drawings).toHaveLength(target.graphId === 'root' ? 1 : 2)
       expect(placed.selected).toHaveLength(1)
       const selected = placed.drawings.find((node) => placed.selected.includes(node.id))!
