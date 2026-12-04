@@ -2911,9 +2911,9 @@ function fallbackValueText(value: Json | undefined): string {
 
 /**
  * Best-effort layout for unknown node types: the schema is gone, but the
- * DOCUMENT still knows the node's title, size, stored values, and every
- * connected port - so render all of that instead of an empty shell. Rows:
- * inferred ports (labels = stored port ids) then read-only fallback value
+ * DOCUMENT still knows the node's title, size, stored values, and saved
+ * inputs - so render all of that instead of an empty shell. Rows:
+ * saved ports (labels = stored names or ids) then read-only fallback value
  * rows. The error itself is the renderer's red outline, not lost content.
  */
 function missingLayout(
@@ -2938,21 +2938,32 @@ function missingLayout(
   const pins: PinLayout[] = []
   let y = tokens.headerHeight
   let contentWidth = measure(title, titleRenamed ? 'renamedTitle' : 'title') + TITLE_START + tokens.padX + canvasPaintTokens.node.titleWidthPadding
-  const inputKeys = [...new Set([...Object.keys(node.values ?? {}), ...connections.inputs.map((ref) => ref.port)])]
+  const imported = node.ext?.['importer.inputs']
+  const importedLabels = imported !== null && typeof imported === 'object' && !Array.isArray(imported) && imported['type'] === node.type
+    ? imported['labels'] : undefined
+  const savedLabels = {
+    ...(importedLabels !== null && typeof importedLabels === 'object' && !Array.isArray(importedLabels)
+      ? Object.fromEntries(Object.entries(importedLabels).filter((entry): entry is [string, string] => typeof entry[1] === 'string')) : {}),
+    ...inputLabels,
+  }
+  const inputKeys = [...new Set([...Object.keys(node.values ?? {}), ...connections.inputs.map((ref) => ref.port),
+    ...Object.keys(savedLabels), ...(node.additionalInputs ?? [])])]
   const labels = Object.fromEntries(inputKeys.map((key, index) => [key,
-    inputLabels[key] ?? (/^field_[0-9a-f]+$/.test(key) ? `Field ${index + 1}` : key),
+    savedLabels[key] ?? (/^field_[0-9a-f]+$/.test(key) ? `Field ${index + 1}` : key),
   ]))
-
-  const pairs = Math.max(connections.inputs.length, connections.outputs.length)
+  // Append unwired inputs without moving existing pins or their noodles.
+  const inputPorts = [...new Set([...connections.inputs.map((ref) => ref.port),
+    ...inputKeys.filter((key) => !Object.hasOwn(node.values ?? {}, key))])]
+  const pairs = Math.max(inputPorts.length, connections.outputs.length)
   for (let i = 0; i < pairs; i++) {
-    const inRef = connections.inputs[i]
+    const inPort = inputPorts[i]
     const outRef = connections.outputs[i]
     const height = tokens.rowHeight
-    const input = inRef === undefined ? undefined : {
-      portId: inRef.port,
-      label: labels[inRef.port]!,
+    const input = inPort === undefined ? undefined : {
+      portId: asPortId(inPort),
+      label: labels[inPort]!,
       type: unknownType,
-      address: { port: inRef.port },
+      address: { port: inPort },
     }
     const output = outRef === undefined ? undefined : {
       portId: outRef.port,
@@ -2992,6 +3003,8 @@ function missingLayout(
     const lines = text.split('\n')
     const height = tokens.rowHeight * lines.length
     rows.push({ kind: 'fallback', y, height, valueKey: key, label, text })
+    if (!inputPorts.includes(key)) pins.push({ portId: asPortId(key), label, direction: 'in',
+      y: y + tokens.rowHeight / 2, type: unknownType, address: { port: key } })
     contentWidth = Math.max(
       contentWidth,
       tokens.padX * 2 + canvasPaintTokens.widget.fallback.textInset * 2 +
