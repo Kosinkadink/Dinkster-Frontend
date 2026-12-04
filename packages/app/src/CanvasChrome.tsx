@@ -155,7 +155,7 @@ export function CanvasGraphPath(props: {
 /**
  * The view and lens bar at the top left of the canvas: the view button
  * shows the active view's icon and opens the view menu; the lens button
- * names the lens only while it is not Standard.
+ * names the lens that is on, followed by its count when it has one.
  */
 export function CanvasViewControls(props: {
   readonly drilled: boolean
@@ -163,7 +163,9 @@ export function CanvasViewControls(props: {
   readonly activeView: string
   readonly appViewEnabled: boolean
   readonly activeLens: { readonly id: string; readonly label: string }
-  readonly lenses: readonly { readonly id: string; readonly label: string; readonly description: string }[]
+  /** A number the lens button shows after the lens's name, such as how many App inputs are chosen. */
+  readonly activeLensCount?: number | undefined
+  readonly lenses: readonly { readonly id: string; readonly label: string; readonly icon: LucideIcon; readonly shortcut?: string | undefined }[]
   readonly viewMenuOpen: boolean
   readonly lensMenuOpen: boolean
   readonly onToggleViewMenu: () => void
@@ -217,7 +219,6 @@ export function CanvasViewControls(props: {
   }
   const appActive = () => props.activeView === APP_EDITOR_KIND
   const viewLabel = () => message(`canvas.viewControls.active.${appActive() ? 'app' : 'graph'}`)
-  const lensNamed = () => props.activeLens.id !== 'standard'
   return (
     <div class="canvas-view-controls" classList={{ drilled: props.drilled }}>
       <Show when={!props.disabled}><div class="canvas-view-control">
@@ -268,17 +269,17 @@ export function CanvasViewControls(props: {
           type="button"
           class="canvas-chrome-button canvas-lens-button"
           data-testid="lens-switcher"
-          data-lens-named={lensNamed() ? 'true' : undefined}
+          data-lens-on={props.activeLens.id === 'standard' ? undefined : 'true'}
           data-tooltip-label={props.lensMenuOpen ? undefined : message('canvas.viewControls.lens.tooltip')}
           aria-label={message('canvas.viewControls.lens.label', { lens: props.activeLens.label })}
           aria-haspopup="menu"
           aria-expanded={props.lensMenuOpen}
           onClick={props.onToggleLensMenu}
-        ><Icon icon={Layers} /><Show when={lensNamed()}><span>{props.activeLens.label}</span></Show><Icon icon={ChevronDown} /></ProductButton>
+        ><Icon icon={Layers} /><span>{props.activeLens.label}</span><Show when={props.activeLensCount !== undefined}><span class="canvas-lens-count">{props.activeLensCount}</span></Show><Icon icon={ChevronDown} /></ProductButton>
         <Show when={props.lensMenuOpen}>
-          <div class="lens-menu" role="menu">
+          <div class="lens-menu lens-choice-menu" role="menu">
             <div class="lens-menu-heading">{message('canvas.viewControls.heading.lenses')}</div>
-            <For each={props.lenses}>{(lens) => <ProductButton variant="ghost" role="menuitemradio" aria-checked={props.activeLens.id === lens.id} onClick={() => props.onSelectLens(lens.id)}><strong>{lens.label}</strong><small>{lens.description}</small></ProductButton>}</For>
+            <For each={props.lenses}>{(lens) => <ProductButton icon={lens.icon} variant="ghost" role="menuitemradio" aria-checked={props.activeLens.id === lens.id} onClick={() => props.onSelectLens(lens.id)}><span>{lens.label}</span><Show when={lens.shortcut}>{(keys) => <span class="menu-shortcut"><ProductShortcut keys={keys()} /></span>}</Show></ProductButton>}</For>
           </div>
         </Show>
       </div>

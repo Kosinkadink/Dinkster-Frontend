@@ -105,7 +105,6 @@ import {
   type OverlayState,
   type PlacementGhost,
   previewSurfaceAffordanceRect,
-  widgetRowAffordanceRect,
 } from './renderer.js'
 import {
   boundaryFieldNode,
@@ -4106,15 +4105,10 @@ export class InteractionController {
     return undefined
   }
 
+  /** A row with a lens tick box is its target as a whole: its field is not edited in that lens. */
   private widgetRowAffordanceContains(hit: Extract<Hit, { kind: 'widget' }>): boolean {
-    const capabilities = this.renderer.getLensCapabilities?.()
-    const affordance = capabilities?.widgetRowAffordance?.(hit.node, hit.row)
-    if (affordance === undefined || affordance.disabled === true) return false
-    const tokens = this.renderer.getDesignTokens()
-    const width = hit.row.width ?? hit.node.layout.width - hit.row.inset * 2
-    const rect = widgetRowAffordanceRect(width, tokens.rowHeight)
-    return hit.localX >= rect.x && hit.localX <= rect.x + rect.width &&
-      hit.localY >= rect.y && hit.localY <= rect.y + rect.height
+    const affordance = this.renderer.getLensCapabilities?.()?.widgetRowAffordance?.(hit.node, hit.row)
+    return affordance !== undefined && affordance.disabled !== true
   }
 
   private previewSurfaceAffordanceContains(node: SceneNode, worldX: number, worldY: number): boolean {
@@ -5635,6 +5629,27 @@ export class InteractionController {
     if (g.rewireLinkId !== undefined) {
       const oldLink = scene.links.find((link) => link.id === g.rewireLinkId)
       if (regionUntilLegal && oldLink?.to.kind === 'boundary' && oldLink.to.item === hit.item) return
+      // A binding end edits the shared interface, even when a parent wire feeds it.
+      if (oldLink?.boundary && oldLink.boundaryBinding !== undefined && oldLink.to.kind === 'port' &&
+          pinLegal && hit.direction === 'in') {
+        const frame = scene.nodes.find((node) => node.id === oldLink.source?.frameId && node.frame !== undefined)
+        const item = oldLink.from.kind === 'boundary' && oldLink.from.side === 'inputs' ? oldLink.from.item
+          : oldLink.from.kind === 'port' && oldLink.from.node === frame?.id ? oldLink.from.port : undefined
+        if (item !== undefined && (frame === undefined ? hit.node.source === undefined : hit.node.source?.frameId === frame.id)) {
+          const end = pinEndpoint(hit.node.id, hit.pin)
+          if (sameEnd(end, oldLink.to)) return
+          const target = { ...endParams(end), node: hit.node.source?.nodeId ?? hit.node.id }
+          const bindingGraph = oldLink.source?.graphId ?? graphId
+          const params = { graphId: bindingGraph, side: 'inputs', itemId: item, ...target }
+          const primary = (oldLink.source?.id ?? oldLink.id) === `boundary:inputs:${item}`
+          const ops: CommandInvocation[] = primary
+            ? [{ command: 'boundary.setBinding', params }]
+            : [{ command: 'boundary.removeBinding', params: { graphId: bindingGraph, itemId: item, ...oldLink.boundaryBinding } },
+              { command: 'boundary.addBinding', params }]
+          this.host.dispatch(composeBatch(scene.graphId, [dropMaterialize], ops))
+          return
+        }
+      }
       const round = (oldLink?.from.kind === 'port'
         ? this.repeatFrame(scene, { node: oldLink.from.node, port: oldLink.from.port }) : undefined)
         ?? (oldLink?.to.kind === 'port' ? this.repeatFrame(scene, { node: oldLink.to.node, port: oldLink.to.port }, 'until') : undefined)

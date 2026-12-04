@@ -1,4 +1,6 @@
-import { For, Match, Show, Switch, mergeProps, type JSX } from 'solid-js'
+import { For, Match, Show, Switch, createEffect, mergeProps, type JSX } from 'solid-js'
+import { defaultTokens, paintTypedPin } from '@dinkster/canvas'
+import type { TypeExpr } from '@dinkster/core'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import MousePointer2 from 'lucide-solid/icons/mouse-pointer-2'
@@ -13,8 +15,8 @@ export interface BoundaryTreeRow {
   readonly id: string
   readonly side: 'input' | 'output' | 'button'
   readonly label: string
-  /** The type's color, as pins of that type are drawn on the canvas. */
-  readonly color: string
+  readonly color?: string
+  readonly pin?: { readonly type: TypeExpr; readonly optional?: boolean; readonly acceptsList?: boolean }
   /** The inner node the row goes to or comes from, in quiet text. */
   readonly target?: string
   /** The row has a "Show" condition. */
@@ -45,7 +47,8 @@ export interface BoundaryTreeSection {
 export interface BoundaryTreeTemplateRow {
   readonly label: string
   readonly side: 'input' | 'output'
-  readonly color: string
+  readonly color?: string
+  readonly pin?: { readonly type: TypeExpr; readonly optional?: boolean; readonly acceptsList?: boolean }
 }
 
 /** A whole group, choice, type choice or described row shown on the node. */
@@ -128,11 +131,28 @@ const findEntry = (
 /** Pixels a press moves before it becomes a drag. */
 const DRAG_THRESHOLD = 4
 
-function Dot(props: { color: string | undefined }) {
+function Dot(props: { color?: string; pin?: BoundaryTreeRow['pin']; side?: BoundaryTreeRow['side'] }) {
+  let canvas!: HTMLCanvasElement
+  createEffect(() => {
+    const pin = props.pin
+    if (pin === undefined) return
+    const ratio = window.devicePixelRatio || 1
+    canvas.width = Math.round(20 * ratio)
+    canvas.height = Math.round(20 * ratio)
+    const ctx = canvas.getContext('2d')
+    if (ctx === null) return
+    ctx.scale(ratio, ratio)
+    paintTypedPin(ctx, defaultTokens, pin.type, 10, 10, 1, pin.optional,
+      props.side === 'input' ? 'in' : 'out', defaultTokens.pinRadius, pin.acceptsList)
+  })
   return (
-    <svg class="boundary-tree-dot" viewBox="0 0 8 8" aria-hidden="true">
-      <circle cx={4} cy={4} r={4} fill={props.color ?? 'currentColor'} />
-    </svg>
+    <Show when={props.pin} fallback={
+      <svg class="boundary-tree-dot" viewBox="0 0 8 8" aria-hidden="true">
+        <circle cx={4} cy={4} r={4} fill={props.color ?? 'currentColor'} />
+      </svg>
+    }>
+      <canvas ref={canvas} class="boundary-tree-pin" aria-hidden="true" />
+    </Show>
   )
 }
 
@@ -261,7 +281,7 @@ export function BoundaryTree(props: {
         fallback={
           <>
             <Grip />
-            <Show when={rowProps.row.side === 'button'} fallback={<Dot color={rowProps.row.color} />}>
+            <Show when={rowProps.row.side === 'button'} fallback={<Dot {...rowProps.row} />}>
               <ProductIcon icon={MousePointer2} />
             </Show>
             <span class="boundary-tree-label">{rowProps.row.label}</span>
@@ -287,7 +307,7 @@ export function BoundaryTree(props: {
           problem={rowProps.row.problem}
         />
         <span class="boundary-tree-label">{rowProps.row.label}</span>
-        <Dot color={rowProps.row.color} />
+        <Dot {...rowProps.row} />
       </Show>
     </div>
   )
@@ -300,7 +320,7 @@ export function BoundaryTree(props: {
       props.drag?.drop?.kind === 'pocket' ? props.drag.drop.before : undefined
     const Pocket = () => (
       <span class="boundary-tree-pocket">
-        <Dot color={(dragged() as BoundaryTreeRow).color} />
+        <Dot {...dragged() as BoundaryTreeRow} />
         <span class="boundary-tree-label">
           {(dragged() as BoundaryTreeRow).label}
         </span>
@@ -344,7 +364,7 @@ export function BoundaryTree(props: {
                   select(row.id)()
                 }}
               >
-                <Dot color={row.color} />
+                <Dot {...row} />
                 <span class="boundary-tree-label" data-tooltip-label={row.label} data-tooltip-visible-label>
                   {row.label}
                 </span>
@@ -409,7 +429,7 @@ export function BoundaryTree(props: {
         <For each={constructProps.construct.template}>
           {(row) => (
             <span class="boundary-tree-template-row" data-side={row.side}>
-              <Dot color={row.color} />
+              <Dot {...row} />
               <span class="boundary-tree-label">{row.label}</span>
             </span>
           )}
