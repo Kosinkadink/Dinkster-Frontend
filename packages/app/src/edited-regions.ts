@@ -9,6 +9,44 @@ export interface EditableRegion {
   readonly record: JsonObject
 }
 
+/** The legacy boxes/elements inputs and a lossless regions value share this editor. */
+export function regionsInput(value: Json | undefined, frame: { readonly width: number; readonly height: number }): JsonObject | undefined {
+  if (typeof value === 'string') {
+    if (!value.trim()) value = []
+    else { try { value = JSON.parse(value) as Json } catch { return undefined } }
+  }
+  if (editableRegions(value) !== undefined) {
+    const record = object(value)!, frames = record['frames'] as readonly Json[]
+    return { ...record, frames: [frames[0] ?? []], image_size: [frame.height, frame.width] }
+  }
+  if (Array.isArray(value) && Array.isArray(value[0])) value = value[0]
+  const entries = Array.isArray(value) ? value : value === undefined || value === null ? [] : [value]
+  const records: JsonObject[] = []
+  for (const entry of entries) {
+    const box = object(entry)
+    if (!box) return undefined
+    const bounds = box['bbox'], element = Array.isArray(bounds) && bounds.length === 4 && bounds.every((item) => number(item) !== undefined)
+    const metadata = object(box['metadata']) ?? {}, properties = object(metadata['properties']) ?? {}
+    let x = number(box['x']), y = number(box['y']), width = number(box['width']), height = number(box['height'])
+    if (element) {
+      const [y1, x1, y2, x2] = bounds as readonly number[]
+      x = Math.round(Math.min(x1!, x2!) * frame.width / 1000); y = Math.round(Math.min(y1!, y2!) * frame.height / 1000)
+      width = Math.round(Math.abs(x2! - x1!) * frame.width / 1000); height = Math.round(Math.abs(y2! - y1!) * frame.height / 1000)
+    }
+    if (x === undefined || y === undefined || width === undefined || height === undefined) return undefined
+    if (width < 0) { x += width; width = -width }
+    if (height < 0) { y += height; height = -height }
+    const label = element ? box['desc'] : metadata['desc'], text = element ? box['text'] : metadata['text']
+    const colors = element ? box['color_palette'] : metadata['palette']
+    records.push({ box: { x, y, width, height }, label: typeof label === 'string' && label ? label : null,
+      score: null, id: null, mask: null, properties: { ...properties,
+        ...(typeof text === 'string' && text ? { text } : {}),
+        ...(Array.isArray(colors) && colors.length ? { colors: colors.slice(0, 5) } : {}),
+      } })
+  }
+  return writeRegions(records, frame)
+}
+
 /** Frame zero in wire order. Masks remain opaque, including their encoded bytes. */
 export function editableRegions(value: Json | undefined): readonly EditableRegion[] | undefined {
   const frames = object(value)?.['frames']

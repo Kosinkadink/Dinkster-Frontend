@@ -9969,6 +9969,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 <Match when={item()?.row.viewId === 'core.regions'}>
                   <RegionsSpace source={pictureSource()} field={at().field} choice={at().choice} fixed={at().fixed} commit={at().commit}
                     incoming={incomingRegions()} wired={item()?.wiredParts.has('incoming') === true}
+                    runKey={(() => { executions(); const target = valueTarget(); return target && props.app.executionForTab(target.tab)?.key })()}
                     color={presentedType(defaultTokens, { kind: 'concrete', name: 'REGION' }).color}
                     openSections={['text', 'position'].filter((section) => {
                       const target = valueTarget()

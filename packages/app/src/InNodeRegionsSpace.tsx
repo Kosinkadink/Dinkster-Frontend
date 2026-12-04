@@ -2,7 +2,7 @@ import { jsonSameValue, type Json, type JsonObject } from '@dinkster/core'
 import { CanvasEditorControls, CanvasEditorPicture, CanvasMediaPicture, CanvasMediaSummary, CanvasRegionControls,
   CanvasRegions, CanvasShapeFrame, type CanvasRegionFields } from '@dinkster/ui'
 import { Show, createMemo, createSignal } from 'solid-js'
-import { changeRegion, editableRegions, writeRegions } from './edited-regions.js'
+import { changeRegion, editableRegions, regionsInput, writeRegions } from './edited-regions.js'
 import type { MediaSpaceProps } from './InNodeMediaSpaces.js'
 import { useAppMessage } from './locale.js'
 
@@ -10,6 +10,7 @@ export interface RegionsSpaceProps extends Omit<MediaSpaceProps, 'commit'> {
   readonly color: string
   readonly incoming: Json | undefined
   readonly wired: boolean
+  readonly runKey?: string | undefined
   readonly openSections: readonly string[]
   readonly setSection: (section: string, open: boolean) => void
   readonly commit: (values: Readonly<Record<string, Json>>) => void
@@ -28,12 +29,15 @@ export function RegionsSpace(props: RegionsSpaceProps) {
     return typeof width === 'number' && typeof height === 'number' && width > 0 && height > 0 ? { width, height } : undefined
   }, undefined, { equals: (a, b) => a?.width === b?.width && a?.height === b?.height })
   const same = jsonSameValue
+  const incoming = createMemo(() => props.incoming === undefined || frame() === undefined ? undefined : regionsInput(props.incoming, frame()!))
+  const stored = createMemo(() => frame() === undefined ? undefined : regionsInput(props.field('regions'), frame()!))
+  const deferred = () => props.field('last_incoming') === null && props.field('follow_run') === (props.runKey ?? '')
   const replaced = () => props.wired && props.field('keep') !== true
-    && props.incoming !== undefined && !same(props.incoming, props.field('last_incoming'))
-  const changed = () => props.wired && !replaced() && props.field('last_incoming') !== undefined
+    && !deferred() && incoming() !== undefined && !same(incoming(), props.field('last_incoming'))
+  const changed = () => props.wired && !replaced() && props.field('last_incoming') != null
     && !same(props.field('regions'), props.field('last_incoming'))
   const value = createMemo(() => replaced()
-    ? props.incoming : props.field('regions') ?? props.incoming, undefined, { equals: same })
+    ? incoming() : stored() ?? incoming(), undefined, { equals: same })
   const boxes = createMemo(() => editableRegions(value()) ?? [])
   const fixed = () => props.fixed('regions') || frame() === undefined
   const store = (records: readonly JsonObject[]) => {
@@ -41,7 +45,7 @@ export function RegionsSpace(props: RegionsSpaceProps) {
     if (!size || fixed()) return
     const regions = writeRegions(records, size)
     if (same(regions, value())) return
-    props.commit({ regions, ...(props.wired && props.incoming !== undefined ? { last_incoming: props.incoming } : {}) })
+    props.commit({ regions, ...(props.wired && incoming() !== undefined ? { last_incoming: incoming()!, follow_run: '' } : {}) })
   }
   const select = (index: number | undefined) => { setFocusLabel(false); setPicked(index) }
   const change = (index: number, fields: Partial<CanvasRegionFields>) => {
@@ -71,8 +75,8 @@ export function RegionsSpace(props: RegionsSpaceProps) {
       select(front ? others.length : 0)
     }}
     onReset={() => {
-      if (fixed() || props.incoming === undefined) return
-      props.commit({ regions: props.incoming, last_incoming: props.incoming }); select(undefined)
+      if (fixed() || incoming() === undefined) return
+      props.commit({ regions: incoming()!, last_incoming: incoming()!, follow_run: '' }); select(undefined)
     }} />
   return <>
     <CanvasEditorPicture resizeLabel={message('inNodeEditor.pictureHeight')}

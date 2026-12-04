@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { changeRegion, editableRegions, writeRegions } from '../src/edited-regions.js'
+import { changeRegion, editableRegions, regionsInput, writeRegions } from '../src/edited-regions.js'
 
 describe('editing regions', () => {
   it('retains masks and unrelated metadata except on the box whose geometry changes', () => {
@@ -18,5 +18,18 @@ describe('editing regions', () => {
     expect(masked.mask.data).toBe('rA==')
     expect(editableRegions({ frames: [[]], image_size: [480, 640] })).toEqual([])
     expect(editableRegions({ frames: [], image_size: null })).toEqual([])
+  })
+
+  it('reads only frame zero of legacy boxes and normalizes element coordinates against the chosen frame', () => {
+    const frame = { width: 640, height: 480 }
+    const first = { x: 17, y: 29, width: -11, height: 31, metadata: { desc: 'sign', text: 'open', palette: ['#123456'] } }
+    expect(regionsInput([[first], [{ x: 101, y: 103, width: 107, height: 109 }]], frame)).toEqual({
+      frames: [[{ box: { x: 6, y: 29, width: 11, height: 31 }, label: 'sign', score: null, id: null, mask: null,
+        properties: { text: 'open', colors: ['#123456'] } }]], image_size: [480, 640],
+    })
+    expect(regionsInput(JSON.stringify([{ bbox: [750, 625, 125, 250], desc: 'door' }]), frame)).toEqual({
+      frames: [[{ box: { x: 160, y: 60, width: 240, height: 300 }, label: 'door', score: null, id: null, mask: null, properties: {} }]],
+      image_size: [480, 640],
+    })
   })
 })

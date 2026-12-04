@@ -20,6 +20,8 @@
   "inNodeRegions.position": "位置",
   "inNodeRegions.width": "宽度",
   "inNodeRegions.height": "高度",
+  "inNodeRegions.editChanged": "读取框时工作流已更改。请重试开关。",
+  "inNodeRegions.readFailed": "无法读取框。请重试开关。",
   "inNodeShape.removePoint": "删除点",
   "inNodeShape.points": "点位图",
   "inNodeShape.frame": "{frame} / {count}",

@@ -80,13 +80,15 @@ export async function readEditorRegions(app: AppState, tab: Tab, at: EditorInput
   const { values, query, current } = source
   const peek = await values.peek(query, { signal })
   if (!current() || !peek.available || !['REGION', 'ARRAY', 'STRING'].includes(peek.descriptor.typeId)) return undefined
-  const info = peek.renditions.find((entry) => entry.kind === 'json' && entry.mime === 'application/json')
+  const text = peek.descriptor.typeId === 'STRING'
+  const info = peek.renditions.find((entry) => entry.kind === (text ? 'text' : 'json') && entry.mime === (text ? 'text/plain' : 'application/json'))
   if (!info) return undefined
   return values.read(query, peek.descriptor, async () => {
     const result = await values.rendition(query, info.kind, { signal, descriptor: peek.descriptor,
       ...(info.version === undefined ? {} : { rendererVersion: info.version }) })
     if (!current() || !result.available || result.mime !== info.mime || result.fingerprint !== peek.descriptor.fingerprint) return undefined
-    const value = JSON.parse(new TextDecoder().decode(result.bytes)) as Json
+    const decoded = new TextDecoder().decode(result.bytes)
+    const value = text ? decoded : JSON.parse(decoded) as Json
     return peek.descriptor.typeId !== 'REGION' || editableRegions(value) !== undefined ? value : undefined
   })
 }

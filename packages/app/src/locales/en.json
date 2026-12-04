@@ -20,6 +20,8 @@
   "inNodeRegions.position": "Position",
   "inNodeRegions.width": "Width",
   "inNodeRegions.height": "Height",
+  "inNodeRegions.editChanged": "The workflow changed while reading the boxes. Try the switch again.",
+  "inNodeRegions.readFailed": "The boxes could not be read. Try the switch again.",
   "inNodeShape.removePoint": "Remove point",
   "inNodeShape.points": "Points picture",
   "inNodeShape.frame": "{frame} / {count}",
