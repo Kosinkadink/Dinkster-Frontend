@@ -496,8 +496,9 @@ describe('occurrence-local link commands', () => {
           owner: owner('a'), bodyGraph: 'body', nextOrdinal: 1,
           links: {
             l0: {
-              id: 'l0', from: body(testCase.endpoint),
-              to: body({ node: 'sink', port: 'other' }),
+              id: 'l0',
+              from: body(testCase.command === 'reroute.remove' ? { node: 'producerTwo', port: 'out' } : testCase.endpoint),
+              to: body(testCase.command === 'reroute.remove' ? testCase.endpoint : { node: 'sink', port: 'other' }),
             },
           },
         },

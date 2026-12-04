@@ -776,6 +776,42 @@ describe('region compile lowering', () => {
     const bent = run(loadDocument(JSON.parse(JSON.stringify(session.doc))).document!)
     expect(bent.ok, JSON.stringify(!bent.ok && bent.diagnostics)).toBe(true)
     if (bent.ok) expect(bent.artifact.dinksterGraph).toEqual(result.artifact.dinksterGraph)
+    const exposed = createLocalSession(session.doc, coreCommandRegistry(), { schemaResolverFor: () => resolve })
+    const exposure = exposed.dispatch({ command: 'boundary.addItem', params: {
+      graphId: 'body', side: 'outputs', node: 'n0', port: 'out_continue', viaReroute: bend,
+      occurrenceOwner: owner, itemId: 'stop',
+    } })
+    expect(exposure.ok, JSON.stringify(exposure.diagnostics)).toBe(true)
+    const sharedBend = boundaryItems(exposed.doc.graphs.body!.boundary, 'outputs').find((item) => item.id === 'stop')!.binds.viaReroute!
+    expect(exposed.doc.view.graphs.body!.reroutes![sharedBend]!.position).toEqual({ x: 321, y: 87 })
+    expect(exposed.doc.occurrenceTopologies!.n0!.reroutes![bend]).toBeUndefined()
+    const exposedRun = run(exposed.doc)
+    expect(exposedRun.ok, JSON.stringify(!exposedRun.ok && exposedRun.diagnostics)).toBe(true)
+    if (exposedRun.ok) expect(exposedRun.artifact.dinksterGraph!.nodes.n0).toMatchObject({ region: {
+      untilSource: { node: 'n0', output: 'out_continue' },
+    } })
+    expect(exposed.dispatch({ command: 'boundary.unbind', params: {
+      graphId: 'body', side: 'outputs', itemId: 'stop', removeItem: true,
+    } }).ok).toBe(true)
+    expect(exposed.doc.graphs.body!.reroutes[sharedBend]).toBeDefined()
+    expect(exposed.dispatch({ command: 'reroute.remove', params: { graphId: 'body', rerouteIds: [sharedBend] } }).ok).toBe(true)
+    const dissolvedExport = run(exposed.doc)
+    expect(dissolvedExport.ok, JSON.stringify(!dissolvedExport.ok && dissolvedExport.diagnostics)).toBe(true)
+    if (dissolvedExport.ok) expect(dissolvedExport.artifact.dinksterGraph).toEqual(result.artifact.dinksterGraph)
+    expect(exposed.undo()).toBe(true)
+    expect(exposed.undo()).toBe(true)
+    const beforeSourceDelete = exposed.doc
+    expect(exposed.dispatch({ command: 'node.remove', params: { graphId: 'body', nodeIds: ['n0'] } }).ok).toBe(true)
+    expect(exposed.doc.graphs.body!.reroutes[sharedBend]).toBeUndefined()
+    expect(exposed.doc.occurrenceTopologies!.n0!.links).toEqual({})
+    expect(exposed.undo()).toBe(true)
+    expect(exposed.doc).toEqual(beforeSourceDelete)
+    expect(exposed.undo()).toBe(true)
+    expect(exposed.doc.occurrenceTopologies).toEqual(session.doc.occurrenceTopologies)
+    expect(exposed.doc.view).toEqual(session.doc.view)
+    const { nextOrdinal: _allocated, ...restoredBody } = exposed.doc.graphs.body!
+    const { nextOrdinal: _original, ...originalBody } = session.doc.graphs.body!
+    expect(restoredBody).toEqual(originalBody)
     const localized = createLocalSession(session.doc, coreCommandRegistry(), { schemaResolverFor: () => resolve })
     expect(localized.dispatch({ command: 'occurrence.localize', params: {
       graphId: 'body', instancePath: ['n0'], materializeBodyLinks: true,

@@ -5721,9 +5721,12 @@ export class InteractionController {
         }
         const source = g.fromPort ?? g.fromTap ?? (g.fromReroute === undefined ? undefined : this.rerouteOutputEndpoint(scene, g.fromReroute))
         if (source === undefined) return
+        const junctionOwner = scene.reroutes.find((dot) => dot.id === g.fromReroute)?.occurrenceOwner
         const op: CommandInvocation =
           hit.item === BOUNDARY_ADD_SLOT
-            ? ({ command: 'boundary.addItem', params: { graphId, side: 'outputs', ...endParams(source) } } as CommandInvocation)
+            ? ({ command: 'boundary.addItem', params: { graphId, side: 'outputs', ...endParams(source),
+                ...(junctionOwner === undefined ? {} : { occurrenceOwner: junctionOwner as unknown as Json }),
+              } } as CommandInvocation)
             : ({
                 command: 'boundary.setBinding',
                 params: { graphId, side: 'outputs', itemId: hit.item, ...endParams(source) },
@@ -5931,6 +5934,7 @@ export class InteractionController {
           this.host.dispatch({ command: 'boundary.addItem', params: {
             graphId: junction.source.graphId, side: 'outputs', ...endParams(endpoint),
             node: source.nodeId, viaReroute: junction.source.id,
+            ...(junction.occurrenceOwner === undefined ? {} : { occurrenceOwner: junction.occurrenceOwner as unknown as Json }),
           } })
           return
         }

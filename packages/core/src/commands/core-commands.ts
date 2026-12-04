@@ -595,31 +595,6 @@ function deleteCascade(
   }
 }
 
-function occurrenceDeletionConflict(
-  doc: WorkflowDocument,
-  graphId: string,
-  nodeIds: ReadonlySet<string>,
-  rerouteIds: ReadonlySet<string> = new Set(),
-): boolean {
-  return Object.values(doc.occurrenceTopologies ?? {}).some((topology) => {
-    let parent = doc.graphs[doc.root]
-    for (const hop of topology.owner.instancePath) {
-      if (parent?.id === graphId && nodeIds.has(hop)) return true
-      const node = parent?.nodes[hop]
-      const childId = node && subgraphDefIdOf(node.type)
-      parent = childId === undefined ? undefined : doc.graphs[childId]
-    }
-    if (parent?.id === graphId && nodeIds.has(topology.owner.node)) return true
-    return Object.values(topology.links).some((link) => [link.from, link.to].some((endpoint) => {
-      if (endpoint.kind === 'boundary')
-        return [...nodeIds].some((nodeId) => occurrenceEndpointReferencesDefinition(endpoint, graphId, nodeId))
-      if (topology.bodyGraph !== graphId) return false
-      if (isRerouteRef(endpoint.endpoint)) return rerouteIds.has(endpoint.endpoint.reroute)
-      return nodeIds.has(endpoint.endpoint.node)
-    }))
-  })
-}
-
 const nodeRemove: CommandDefinition = {
   id: 'node.remove',
   run(doc, params, tx) {
@@ -2945,7 +2920,8 @@ const rerouteRemove: CommandDefinition = {
     const missing = ids.filter((id) => !def.reroutes[id])
     if (missing.length > 0)
       return [err('reroute.missing', `reroute.remove: unknown reroute(s) ${missing.join(', ')}`)]
-    if (occurrenceDeletionConflict(doc, graphId, new Set(), new Set(ids)))
+    if (Object.values(doc.occurrenceTopologies ?? {}).some((topology) => topology.bodyGraph === graphId &&
+        Object.values(topology.links).some((link) => link.to.kind === 'body' && isRerouteRef(link.to.endpoint) && ids.includes(link.to.endpoint.reroute))))
       return [err('occurrence.topology.definitionReferenced', 'reroute.remove: an occurrence-local link references a selected reroute')]
     const reconnect = params.reconnect !== false
     const removed = new Set(ids)
@@ -2963,6 +2939,16 @@ const rerouteRemove: CommandDefinition = {
         if (!driver) return undefined // undriven chain
         if (!inRemoved(driver.from)) return driver.from
         current = (driver.from as { reroute: string }).reroute
+      }
+    }
+
+    for (const [key, topology] of Object.entries(doc.occurrenceTopologies ?? {})) {
+      if (topology.bodyGraph !== graphId) continue
+      for (const link of Object.values(topology.links)) {
+        if (link.from.kind !== 'body' || !isRerouteRef(link.from.endpoint) || !removed.has(link.from.endpoint.reroute)) continue
+        const source = reconnect ? survivingSource(link.from.endpoint.reroute) : undefined
+        if (source === undefined) tx.remove(['occurrenceTopologies', key, 'links', link.id])
+        else tx.set(['occurrenceTopologies', key, 'links', link.id, 'from'], { kind: 'body', endpoint: source } as unknown as Json)
       }
     }
 
