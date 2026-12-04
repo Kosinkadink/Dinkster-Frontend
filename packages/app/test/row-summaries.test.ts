@@ -82,7 +82,6 @@ const samplers = [
 ]
 const floatList = specOf('LIST', {}, { element: { widgetType: 'FLOAT', options: { step: 0.1 } } })
 const stringList = specOf('LIST', {}, { element: { widgetType: 'STRING', options: {} } })
-const videoEdit = specOf('VIDEO_EDIT', { features: ['trim', 'crop'] })
 
 describe('multiline text rows', () => {
   it('keeps an empty field blank unless it declares a hint, without changing its label or typed text', () => {
@@ -223,8 +222,8 @@ describe('a closed row shows its stored value for each retained kind', () => {
     // Labels in stored order; a value no longer offered keeps its own text in place.
     ['MULTI_COMBO', specOf('MULTI_COMBO', { options: samplers }), ['dpmpp_2m', 'lms_old', 'euler'], 'DPM++ 2M, lms_old, Euler'],
     ['LIST empty', floatList, [], 'Empty'],
-    // Extra decimal places remain visible without binary floating-point noise.
-    ['LIST', floatList, [0.25, 0.30000000000000004], '0.25, 0.3'],
+    // The summary shows every stored digit, including an imported noisy value.
+    ['LIST', floatList, [0.25, 0.30000000000000004], '0.25, 0.30000000000000004'],
     ['LIST of one empty string', stringList, [''], '""'],
     ['MARKDOWN blank', specOf('MARKDOWN'), ' \n\t', 'Empty'],
     ['MARKDOWN one line', specOf('MARKDOWN'), '# Heading', '# Heading'],
@@ -247,14 +246,6 @@ describe('a closed row shows its stored value for each retained kind', () => {
     ['CAMERA_ANGLE_VIEW', specOf('CAMERA_ANGLE_VIEW'), 'front', 'Open camera angle'],
     ['SAVE_TARGET default', specOf('SAVE_TARGET'), null, 'Default output'],
     ['SAVE_TARGET', specOf('SAVE_TARGET'), { mount: 'renders', prefix: 'session/frame' }, 'renders/session/frame'],
-    ['VIDEO_EDIT empty', videoEdit, {}, 'No edits'],
-    // Unknown fields are kept and never shown.
-    ['VIDEO_EDIT', videoEdit, { trim: { start_time: 1.5, duration: 2 }, crop: { x: 8, y: 12, width: 512, height: 768 }, vendor: { note: 'x' } },
-      'Trim 1.5s + 2s; crop 512 x 768 at 8,12'],
-    ['VIDEO_EDIT crop only', videoEdit, { crop: { x: 8, y: 12, width: 512, height: 768 } }, 'Crop 512 x 768 at 8,12'],
-    // No end time is worked out for a trim without its duration.
-    ['VIDEO_EDIT without duration', videoEdit, { trim: { start_time: 1.5 } }, 'Trim'],
-    ['VIDEO_EDIT with a fractional crop', videoEdit, { crop: { x: 8, y: 12, width: 512.5, height: 768 } }, 'Invalid value'],
     ['COLOR', specOf('COLOR'), '#32e6c5', '#32e6c5'],
   ] as const)('%s', (_name, spec, value, expected) => {
     expect(paintRow(spec, value as Json, 600).text).toBe(expected)
@@ -306,14 +297,6 @@ describe('a value that does not fit gives way in order', () => {
     }
   })
 
-  it('falls back from the trim and crop numbers to their names as one unit', () => {
-    const forms = formsOf(videoEdit, { trim: { start_time: 1.5, duration: 2 }, crop: { x: 8, y: 12, width: 512, height: 768 } })
-    expect(forms).toContain('Trim 1.5s + 2s; crop 512 x 768 at 8,12')
-    expect(forms).toContain('Trim + crop')
-    // The detailed form is never cut; only the short one is.
-    for (const form of forms.filter((text) => text.endsWith('...')))
-      expect('Trim + crop'.startsWith(form.slice(0, -3))).toBe(true)
-  })
 })
 
 describe('a value arriving down a wire uses the same summary', () => {

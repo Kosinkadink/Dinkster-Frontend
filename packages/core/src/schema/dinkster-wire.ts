@@ -9,7 +9,7 @@
 import { diag, type Diagnostic } from '../diagnostics.js'
 import type { Json } from '../format/document.js'
 import { isReplacementRule, type ReplacementRule } from '../replace/model.js'
-import { allRowsOf, canonicalTypeIdOf, inputsOf, KNOWN_VALUE_LIMITS, outputsOf, scopeRowsOf } from './model.js'
+import { allRowsOf, canonicalTypeIdOf, inputsOf, isUpstreamSpec, KNOWN_VALUE_LIMITS, outputsOf, scopeRowsOf, UPSTREAM_SETTINGS } from './model.js'
 import { checkBody, formulaTablesOf, isLayoutId, isMemberKey, isOptionKey, isRowId, isVariantKey, MAX_GROUP_MEMBERS } from './body.js'
 import { isCanonicalUnsafeInteger } from './numeric-step.js'
 import { isComboValue } from './combo-options.js'
@@ -54,6 +54,8 @@ import type {
   StepSpec,
   TextCompletionsSpec,
   TypeExpr,
+  UpstreamSetting,
+  UpstreamSpec,
   UseSpec,
   WidgetDescriptorSpec,
   WidgetRepresentationSpec,
@@ -109,6 +111,8 @@ interface WireEntry {
   /** Typed primitive identity output declaration. */
   readonly knownValue?: unknown
   readonly mirror?: unknown
+  /** Exact list count or its declared input/group source. */
+  readonly listCount?: unknown
   /** Compatibility-only presentation marker. */
   readonly hidden?: unknown
   /** Execution-affecting media policies. */
@@ -597,7 +601,7 @@ function validateStrictWidgetDescriptor(descriptor: Record<string, unknown>, whe
       }
       return
     case 'NUMBER':
-      checkWidgetFields(descriptor, ['type', 'min', 'max', 'step', 'display', 'round', 'offset', 'special', 'reason'], where, diags)
+      checkWidgetFields(descriptor, ['type', 'min', 'max', 'step', 'display', 'precision', 'multiple', 'offset', 'special', 'reason'], where, diags)
       for (const key of ['min', 'max', 'step', 'offset']) {
         const value = descriptor[key]
         const finiteNumber = typeof value === 'number' && Number.isFinite(value)
@@ -625,10 +629,16 @@ function validateStrictWidgetDescriptor(descriptor: Record<string, unknown>, whe
         throw new Error(`${where}.step must be positive`)
       }
       if (
-        descriptor['round'] !== undefined && descriptor['round'] !== false &&
-        (typeof descriptor['round'] !== 'number' || !Number.isFinite(descriptor['round']) || descriptor['round'] <= 0)
+        descriptor['precision'] !== undefined &&
+        (typeof descriptor['precision'] !== 'number' || !Number.isInteger(descriptor['precision']) || descriptor['precision'] < 0 || descriptor['precision'] > 100)
       ) {
-        throw new Error(`${where}.round must be false or a finite positive number`)
+        throw new Error(`${where}.precision must be a whole number from 0 to 100`)
+      }
+      if (
+        descriptor['multiple'] !== undefined &&
+        (typeof descriptor['multiple'] !== 'number' || !Number.isFinite(descriptor['multiple']) || descriptor['multiple'] <= 0)
+      ) {
+        throw new Error(`${where}.multiple must be a finite positive number`)
       }
       if (descriptor['special'] !== undefined) {
         const special = descriptor['special']
@@ -647,7 +657,7 @@ function validateStrictWidgetDescriptor(descriptor: Record<string, unknown>, whe
       if (descriptor['reason'] !== undefined && (typeof descriptor['reason'] !== 'string' || descriptor['reason'] === '')) {
         throw new Error(`${where}.reason must be non-empty text`)
       }
-      if (['min', 'max', 'step', 'display', 'round', 'offset', 'special', 'reason'].every((key) => descriptor[key] === undefined)) {
+      if (['min', 'max', 'step', 'display', 'precision', 'multiple', 'offset', 'special', 'reason'].every((key) => descriptor[key] === undefined)) {
         throw new Error(`${where} requires a constraint`)
       }
       return
@@ -790,8 +800,8 @@ function validateStrictWidgetBinding(descriptor: Record<string, unknown>, type: 
       if (numericKind === undefined) {
         throw new Error(`${where} requires INT, FLOAT, or their numeric-only union`)
       }
-      if (descriptor['round'] !== undefined && numericKind !== 'FLOAT') {
-        throw new Error(`${where}.round requires FLOAT`)
+      if ((descriptor['precision'] !== undefined || descriptor['multiple'] !== undefined) && numericKind !== 'FLOAT') {
+        throw new Error(`${where}.precision and multiple require FLOAT`)
       }
       if (numericKind === 'INT') {
         for (const key of ['min', 'max', 'step']) {
@@ -880,7 +890,8 @@ function widgetFor(
       max?: unknown
       step?: unknown
       display?: unknown
-      round?: unknown
+      precision?: unknown
+      multiple?: unknown
       multiline?: unknown
       placeholder?: unknown
       dynamicPrompts?: unknown
@@ -1181,9 +1192,8 @@ function widgetFor(
             )
           }
         }
-        if (descriptor.round !== undefined) {
-          options['round'] = descriptor.round
-        }
+        if (descriptor.precision !== undefined) options['precision'] = descriptor.precision
+        if (descriptor.multiple !== undefined) options['multiple'] = descriptor.multiple
         // Values allowed outside the limits and off the step, each with its label.
         const special = numberSpecialValues(descriptor.special, isInt)
         if (special.length > 0) options['special'] = special
@@ -1412,6 +1422,8 @@ function decodeOutput(nodeType: string, entry: WireEntry, diags: Diagnostic[], n
   if (mirror !== undefined && (represents !== undefined || knownValue !== undefined)) {
     throw new Error(`output '${id}' mirror cannot overlap another estimate`)
   }
+  const listCount = decodeOutputListCount(entry.listCount)
+  if (listCount !== undefined && type.kind !== 'list') throw new Error('output.listCount needs a list output')
   return {
     kind: 'output',
     id,
@@ -1421,6 +1433,7 @@ function decodeOutput(nodeType: string, entry: WireEntry, diags: Diagnostic[], n
     ...(represents !== undefined ? { represents } : {}),
     ...(knownValue !== undefined ? { knownValue } : {}),
     ...(mirror !== undefined ? { mirror } : {}),
+    ...(listCount !== undefined ? { listCount } : {}),
   }
 }
 
@@ -1651,6 +1664,33 @@ function wireLooked(value: unknown, where: string, text = false): Looked<string>
   return wireFormula(data, where, text)
 }
 
+/** The field types that hold each upstream setting's value, as the engine checks them. */
+const UPSTREAM_FIELD_TYPES: Readonly<Record<UpstreamSetting, readonly (readonly string[])[]>> = {
+  prompt: [['STRING']], negative_prompt: [['STRING']], sampler: [['STRING']], scheduler: [['STRING']],
+  seed: [['INT']], steps: [['INT']], cfg: [['FLOAT'], ['FLOAT', 'INT']], model: [['ASSET']],
+}
+
+/** An input entry's upstream automatic: on an optional field with no default, of its setting's type. */
+function wireUpstream(entry: Record<string, unknown>, where: string): UpstreamSpec {
+  const data = wireObject(entry['automatic'], where)
+  rejectUnknownFields(data, ['upstream', 'input'], where)
+  const setting = data['upstream']
+  if (typeof setting !== 'string' || !(UPSTREAM_SETTINGS as readonly string[]).includes(setting)) {
+    throw new Error(`${where}.upstream must be one of ${UPSTREAM_SETTINGS.join(', ')}`)
+  }
+  const input = wireRowId(data['input'], `${where}.input`)
+  if (entry['required'] !== false || (entry['default'] !== undefined && entry['default'] !== null)) {
+    throw new Error(`${where}: an upstream setting needs an optional field with no default`)
+  }
+  const type = wireType(entry['type'], where)
+  const names = type.kind === 'concrete' ? [type.name] : type.kind === 'union' ? [...type.names] : []
+  if (!UPSTREAM_FIELD_TYPES[setting as UpstreamSetting].some((wanted) =>
+    wanted.length === names.length && wanted.every((name) => names.includes(name)))) {
+    throw new Error(`${where}: the ${setting} setting does not fit a field of this type`)
+  }
+  return { upstream: setting as UpstreamSetting, input }
+}
+
 function wireSteps(value: unknown, where: string): readonly StepSpec[] {
   return wireList(value, where).map((raw, index) => {
     const step = wireObject(raw, `${where}[${index}]`)
@@ -1658,6 +1698,16 @@ function wireSteps(value: unknown, where: string): readonly StepSpec[] {
     wireJson(step, `${where}[${index}]`)
     return step as StepSpec
   })
+}
+
+function wireOnEdit(value: unknown, where: string): readonly StepSpec[] {
+  const steps = wireSteps(value, where)
+  for (const step of steps) {
+    if (!['set', 'reset', 'swap', 'setEach'].includes(step.step)) throw new Error(`${where} only allows Set, Reset, Swap and SetEach`)
+    const value = step['value']
+    if (typeof value === 'object' && value !== null && 'lookup' in value) throw new Error(`${where} cannot call a lookup`)
+  }
+  return steps
 }
 
 function wireRule(value: unknown, where: string): RuleSpec {
@@ -1668,7 +1718,7 @@ function wireRule(value: unknown, where: string): RuleSpec {
   if (fixLabel !== undefined && fixLabel.trim() === '') throw new Error(`${where}.fixLabel must label the fix`)
   return {
     check: wireFormula(data['check'], `${where}.check`),
-    message: wireString(data['message'], `${where}.message`),
+    message: wireFormulated<string>(data['message'], `${where}.message`, 'string'),
     fix,
     ...(fixLabel === undefined ? {} : { fixLabel }),
   }
@@ -1723,10 +1773,13 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
   if (afterRun !== undefined && (typeof afterRun !== 'string' || !AFTER_RUN_MODES.has(afterRun))) {
     throw new Error(`${where}.afterRun must be one of ${[...AFTER_RUN_MODES].join(', ')}`)
   }
-  const onEdit = entry['onEdit'] === undefined ? [] : wireSteps(entry['onEdit'], `${where}.onEdit`)
-  const automatic = entry['automatic'] === undefined ? undefined : wireLooked(entry['automatic'], `${where}.automatic`)
+  const onEdit = entry['onEdit'] === undefined ? [] : wireOnEdit(entry['onEdit'], `${where}.onEdit`)
+  const automatic = entry['automatic'] === undefined ? undefined
+    : typeof entry['automatic'] === 'object' && entry['automatic'] !== null && 'upstream' in entry['automatic']
+      ? wireUpstream(entry, `${where}.automatic`)
+      : wireLooked(entry['automatic'], `${where}.automatic`)
   if (typeof automatic === 'string') throw new Error(`${where}.automatic must be a formula or a lookup`)
-  if (automatic !== undefined && (entry['default'] === undefined || entry['default'] === null)) {
+  if (automatic !== undefined && !isUpstreamSpec(automatic) && (entry['default'] === undefined || entry['default'] === null)) {
     throw new Error(`${where}.automatic needs a default`)
   }
   const tooltip = wireOptionalString(entry['tooltip'], `${where}.tooltip`)
@@ -1806,7 +1859,7 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
 }
 
 const OUTPUT_FIELDS = [
-  'kind', 'id', 'type', 'optional', 'tooltip', 'label', 'preview', 'represents', 'knownValue', 'mirror',
+  'kind', 'id', 'type', 'optional', 'tooltip', 'label', 'preview', 'represents', 'knownValue', 'mirror', 'listCount',
   'alphaPolicy', 'maskPolarity', 'maskSemantic', 'visible',
 ]
 
@@ -1862,7 +1915,7 @@ function decodeGrows(value: unknown, where: string): GroupGrowsSpec {
  * found among `scope`, the rows the Use may name.
  */
 function decodeUse(nodeType: string, entry: Record<string, unknown>, where: string, diags: Diagnostic[], scope: readonly OptionRow[]): UseSpec {
-  rejectUnknownFields(entry, ['kind', 'id', 'label', 'tooltip', 'widget', 'default', 'required', 'only', 'inside'], where)
+  rejectUnknownFields(entry, ['kind', 'id', 'label', 'tooltip', 'widget', 'default', 'required', 'onEdit', 'only', 'inside'], where)
   const id = wireRowId(entry['id'], `${where}.id`)
   wireJson(entry['default'], `${where}.default`)
   const target = scope.find((row) => row.kind !== 'row' && row.kind !== 'use' && row.id === id)
@@ -1881,6 +1934,7 @@ function decodeUse(nodeType: string, entry: Record<string, unknown>, where: stri
     ...(widget !== undefined ? { widget } : {}),
     ...(entry['default'] !== undefined ? { default: entry['default'] } : {}),
     ...(entry['required'] !== undefined ? { required: wireBoolean(entry['required'], `${where}.required`, false) } : {}),
+    ...(entry['onEdit'] !== undefined ? { onEdit: wireOnEdit(entry['onEdit'], `${where}.onEdit`) } : {}),
     ...(entry['only'] !== undefined
       ? { only: wireList(entry['only'], `${where}.only`).map((key, index) => wireString(key, `${where}.only[${index}]`)) }
       : {}),
@@ -2064,7 +2118,7 @@ function decodeOptionRow(nodeType: string, raw: unknown, where: string, diags: D
       if (options.length === 0) throw new Error(`${where}: choice ${id} needs at least one option`)
       const defaultKey = entry['default'] === undefined ? undefined : wireString(entry['default'], `${where}.default`)
       if (defaultKey !== undefined && !keys.has(defaultKey)) throw new Error(`${where}.default must name an option`)
-      const onEdit = entry['onEdit'] === undefined ? [] : wireSteps(entry['onEdit'], `${where}.onEdit`)
+      const onEdit = entry['onEdit'] === undefined ? [] : wireOnEdit(entry['onEdit'], `${where}.onEdit`)
       return {
         kind: 'choice',
         id,
@@ -2302,9 +2356,27 @@ export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema):
     }
     for (const row of allRowsOf(baseSchema.body)) {
       if (row.kind === 'input' || row.kind === 'output') validateTupleDeclaration(row.type, row.kind === 'output')
+      if (row.kind === 'output' && typeof row.listCount === 'object' && !('formula' in row.listCount) &&
+          !decodedOutputs.includes(row)) {
+        throw new Error('count sources require top-level input/output rows')
+      }
     }
     if (additionalInputs !== undefined) validateTupleDeclaration(additionalInputs, false)
     for (const output of decodedOutputs) {
+      const count = output.listCount
+      if (typeof count === 'object' && !('formula' in count)) {
+        if (count.group === undefined) {
+          if (decodedInputs.get(count.input)?.type.kind !== 'list') {
+            throw new Error(`output '${output.id}' listCount must name a list input`)
+          }
+        } else {
+          const group = [...scopeRowsOf(baseSchema.body)].find((row) => row.kind === 'group' && row.id === count.group)
+          const source = group?.kind !== 'group' ? undefined : group.value !== undefined
+            ? group.value.id === count.input ? group.value : undefined
+            : [...scopeRowsOf(group.member ?? [])].find((row) => row.kind === 'input' && row.id === count.input)
+          if (source?.kind !== 'input') throw new Error(`output '${output.id}' listCount must name an input in its group`)
+        }
+      }
       const knownValue = output.knownValue
       if (knownValue === undefined) continue
       const input = decodedInputs.get(knownValue.input)
@@ -2485,6 +2557,19 @@ function decodeOutputRepresents(raw: unknown): OutputRepresents | undefined {
   }
   const applies = represents['applies'] === undefined ? undefined : decodeApplies(represents['applies'], 'output.represents.applies')
   return { input, rendition, ...(applies === undefined ? {} : { applies }) }
+}
+
+function decodeOutputListCount(raw: unknown): OutputSpec['listCount'] {
+  if (raw === undefined) return undefined
+  if (typeof raw === 'number') {
+    if (!Number.isSafeInteger(raw) || raw < 0) throw new Error('output.listCount must be a safe nonnegative integer')
+    return raw
+  }
+  const count = wireObject(raw, 'output.listCount')
+  if ('formula' in count) return wireFormula(count, 'output.listCount')
+  rejectUnknownFields(count, ['input', 'group'], 'output.listCount')
+  const input = wireRowId(count['input'], 'output.listCount.input')
+  return count['group'] === undefined ? { input } : { input, group: wireRowId(count['group'], 'output.listCount.group') }
 }
 
 function decodeOutputKnownValue(raw: unknown): OutputKnownValue | undefined {

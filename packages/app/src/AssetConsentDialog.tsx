@@ -1,3 +1,4 @@
+import { ProductScrollbar } from '@dinkster/ui'
 import { createEffect, createSignal, For, Show } from 'solid-js'
 import type { MissingAsset } from '@dinkster/client'
 import { Check, Folder, X } from 'lucide-solid'
@@ -106,6 +107,7 @@ export function AssetConsentDialog(props: { app: AppState }) {
             </li>
           }}</For>
         </ul>
+        <ProductScrollbar />
         <Show when={selectable().length === 0 && request()?.assets.some((asset) => !asset.disabledLocations?.length)}><ProductNotice tone="warning">{message('assetConsent.notice.unresolvable')}</ProductNotice></Show>
         <Show when={request()?.busy}><ProductNotice tone="status" testId="asset-consent-progress">{request()?.enablingLocation ? message('assetConsent.enablingFolder', { folder: request()!.enablingLocation! }) : message('assetConsent.notice.busy')}</ProductNotice></Show>
         <ProductActionFooter status={<span role="status" aria-live="polite" data-testid="asset-consent-selection-status">{selectionStatus()}</span>}>

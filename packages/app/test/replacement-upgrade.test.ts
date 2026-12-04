@@ -236,6 +236,103 @@ describe('native open-time replacement', () => {
     expect(tab.store.canUndo).toBe(false)
   })
 
+  it('converts sibling fields with a direct unit edit and replays both values without running steps again', async () => {
+    const backend = app.backends.get()[0]!
+    backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: { Current: { body: [
+      { kind: 'input', id: 'unit', type: { kind: 'concrete', types: ['COMBO'] }, default: 'pixels',
+        widget: { type: 'COMBO', options: ['pixels', 'percent'] }, onEdit: [
+          { step: 'set', field: 'amount', value: { formula: 'amount / 2 if unit == "percent" and previous(unit) == "pixels" else amount * 2' } },
+          { step: 'set', field: 'offset', value: { formula: 'amount + offset' } },
+        ] },
+      { kind: 'input', id: 'amount', type: { kind: 'concrete', types: ['FLOAT'] }, default: 0,
+        widget: { type: 'NUMBER', min: 0 }, onEdit: [{ step: 'set', field: 'offset', value: { value: 999 } }] },
+      { kind: 'input', id: 'offset', type: { kind: 'concrete', types: ['FLOAT'] }, default: 0,
+        widget: { type: 'NUMBER', min: 0 } },
+    ] } } }))
+    const source = document()
+    await app.openDocument({ ...source, graphs: { g0: { ...source.graphs.g0, links: {}, nodes: {
+      first: { id: 'first', type: 'Current', values: { unit: 'pixels', amount: 120, offset: 7 } },
+    } } } }, 'Unit conversion')
+    const tab = app.activeTab()!
+    const values = () => tab.store.doc.graphs.g0!.nodes.first!.values
+    expect(values()).toEqual({ unit: 'pixels', amount: 120, offset: 7 })
+    expect((await app.dispatchEditTo(tab, { command: 'node.setValue', params: {
+      graphId: 'g0', nodeId: 'first', inputId: 'unit', value: 'percent',
+    } })).ok).toBe(true)
+    expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127 })
+    expect(tab.store.undo()).toBe(true)
+    expect(values()).toEqual({ unit: 'pixels', amount: 120, offset: 7 })
+    expect(tab.store.canUndo).toBe(false)
+    expect(tab.store.redo()).toBe(true)
+    expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127 })
+    // The same edit inside a batch, as a picture sends it with the size it knows.
+    expect(tab.store.undo()).toBe(true)
+    expect((await app.dispatchEditTo(tab, { command: 'batch', params: { invocations: [{ command: 'node.setValue', params: {
+      graphId: 'g0', nodeId: 'first', inputId: 'unit', value: 'percent' } }] } })).ok).toBe(true)
+    expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127 })
+  })
+
+  it('uses the active placement edit action, including inherited and explicitly cleared nested actions', async () => {
+    for (const nested of [false, true]) {
+      const prefix = nested ? 'mode.shape' : 'shape'
+      const convert = (fields: readonly string[]) => fields.map((field) => ({ step: 'set', field: `${prefix}.${field}`,
+        value: { formula: `${prefix}.${field} * 100 / 640 if ${prefix}.unit == "percent" else ${prefix}.${field} * 640 / 100` } }))
+      const numeric = (id: string) => ({ kind: 'input', id, type: { kind: 'concrete', types: ['FLOAT'] },
+        default: 0, widget: { type: 'NUMBER', min: 0 } })
+      const shape = { kind: 'choice', id: 'shape', default: 'rectangle', shared: [
+        { kind: 'input', id: 'unit', type: { kind: 'concrete', types: ['COMBO'] }, default: 'pixels',
+          widget: { type: 'COMBO', options: ['pixels', 'percent'] },
+          onEdit: [{ step: 'set', field: 'marker', value: { formula: 'marker + 1' } }] },
+      ], options: [
+        { key: 'rectangle', rows: [{ kind: 'use', id: 'unit', onEdit: convert(['x', 'width']) }, numeric('x'), numeric('width')] },
+        { key: 'edges', rows: [{ kind: 'use', id: 'unit', onEdit: convert(['left', 'right']) }, numeric('left'), numeric('right')] },
+        { key: 'inherit', rows: [{ kind: 'use', id: 'unit' }] },
+        { key: 'clear', rows: [{ kind: 'use', id: 'unit', onEdit: [] }] },
+      ] }
+      const backend = app.backends.get()[0]!
+      backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: { Current: { body: [numeric('marker'),
+        ...(nested ? [{ kind: 'choice', id: 'mode', default: 'keep', shared: [shape], options: [
+          { key: 'keep', rows: [{ kind: 'use', id: 'shape', inside: [{ kind: 'use', id: 'unit' }] }] },
+          { key: 'clear', rows: [{ kind: 'use', id: 'shape', inside: [{ kind: 'use', id: 'unit', onEdit: [] }] }] },
+        ] }] : [shape]),
+      ] } } }))
+      for (const selected of ['rectangle', 'edges', 'inherit', 'clear']) {
+        for (const outer of nested ? ['keep', 'clear'] : ['keep']) {
+          const original = { marker: 7, [`${prefix}.unit`]: 'pixels',
+            ...(selected === 'rectangle' ? { [`${prefix}.x`]: 128, [`${prefix}.width`]: 416 } : {}),
+            ...(selected === 'edges' ? { [`${prefix}.left`]: 32, [`${prefix}.right`]: 96 } : {}) }
+          const source = document()
+          await app.openDocument({ ...source, graphs: { g0: { ...source.graphs.g0, links: {}, nodes: {
+            first: { id: 'first', type: 'Current', values: original,
+              dynamic: { [prefix]: { selected }, ...(nested ? { mode: { selected: outer } } : {}) } },
+          } } }, view: { graphs: { g0: { nodes: { first: source.view.graphs.g0.nodes.first } } } } }, 'Placed unit')
+          const tab = app.activeTab()!
+          const values = () => tab.store.doc.graphs.g0!.nodes.first!.values
+          const converted = { ...original, [`${prefix}.unit`]: 'percent',
+            ...(outer !== 'clear' && selected === 'rectangle' ? { [`${prefix}.x`]: 20, [`${prefix}.width`]: 65 } : {}),
+            ...(outer !== 'clear' && selected === 'edges' ? { [`${prefix}.left`]: 5, [`${prefix}.right`]: 15 } : {}),
+            ...(outer !== 'clear' && selected === 'inherit' ? { marker: 8 } : {}) }
+          const result = await app.dispatchEditTo(tab, { command: 'node.setValue', params: {
+            graphId: 'g0', nodeId: 'first', inputId: `${prefix}.unit`, value: 'percent',
+          } })
+          expect(result.ok).toBe(true)
+          expect(result.diagnostics).toEqual([])
+          expect(values()).toEqual(converted)
+          expect(tab.store.undo()).toBe(true)
+          expect(values()).toEqual(original)
+          expect(tab.store.canUndo).toBe(false)
+          expect(tab.store.redo()).toBe(true)
+          expect(values()).toEqual(converted)
+          expect((await app.dispatchEditTo(tab, { command: 'node.setValue', params: {
+            graphId: 'g0', nodeId: 'first', inputId: `${prefix}.unit`, value: 'pixels',
+          } })).ok).toBe(true)
+          expect(values()).toEqual({ ...original,
+            ...(outer !== 'clear' && selected === 'inherit' ? { marker: 9 } : {}) })
+        }
+      }
+    }
+  })
+
   it('joins numeric corrections to a personal edit without correcting unrelated existing causes', async () => {
     const backend = app.backends.get()[0]!
     backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: { Current: { body: [
@@ -530,6 +627,11 @@ describe('native open-time replacement', () => {
     let mounts: MountSettings = { mounts: [{ id: 'ready', mode: 'readwrite', state: 'ready' }],
       mountChangesAllowed: false }
     const fetchMounts = vi.spyOn(backend.connection, 'fetchMountSettings').mockImplementation(async () => mounts)
+    vi.spyOn(backend.connection, 'fetchModelSettings').mockResolvedValue({
+      settings: { version: 1, downloadLocation: null, locations: [] }, locations: [],
+      revision: 'initial', project: 'default', changesAllowed: false,
+      restartRequired: false, pendingRemovals: [],
+    })
     const source = document()
     await app.openDocument({ ...source, graphs: { g0: { ...source.graphs.g0, links: {}, nodes: {
       first: { id: 'first', type: 'Current', values: { target: { mount: 'absent', prefix: 'renders/portrait' }, amount: 14 } },

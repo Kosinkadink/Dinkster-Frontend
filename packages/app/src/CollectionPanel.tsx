@@ -25,7 +25,7 @@
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import type { CollectionEntry, CollectionPage, CollectionPageRequest, CollectionSource } from '@dinkster/core'
 import { requestWithDeadline } from '@dinkster/client'
-import { createPageLoad, PageLoadError, ProductDisclosure, ProductPanelMessage, ProductButton as SharedButton } from '@dinkster/ui'
+import { createPageLoad, PageLoadError, ProductDisclosure, ProductPanelMessage, ProductButton as SharedButton, ProductScrollbar } from '@dinkster/ui'
 import Grid2X2 from 'lucide-solid/icons/grid-2x2'
 import List from 'lucide-solid/icons/list'
 import X from 'lucide-solid/icons/x'
@@ -38,6 +38,7 @@ import { ProductEmptyState } from './ProductSurfaces.js'
 import { SearchInput } from './SearchSurface.js'
 import { CollectionImage } from './CollectionImage.js'
 import { pageLoadFailure } from './request-failure.js'
+import { useSignal } from './solid-adapter.js'
 import { DinksterPackGroup, isDinksterPack } from './pack-display.js'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 
@@ -102,7 +103,7 @@ export function CollectionPanel(props: {
   /** Source-scoped toolbar operations (bulk clear, ...), host-provided. */
   readonly sourceActions?: readonly { sourceId: string; id: string; label: string }[]
   /** Host actions placed after the view toggle, scoped to the selected source. */
-  readonly toolbarActions?: (sourceId: string) => JSX.Element
+  readonly toolbarActions?: (sourceId: string, state: { readonly items: readonly CollectionEntry[]; readonly query: string }) => JSX.Element
   /**
    * `owner` is the COMMITTED page's owner (CollectionPage owner): the
    * backend whose entries are actually on screen, not whatever backend is
@@ -237,6 +238,11 @@ export function CollectionPanel(props: {
   }
 
   const source = (): CollectionSource | undefined => props.sources.find((s) => s.id === sourceId())
+  const readRevision = createMemo(() => {
+    props.refreshTick?.()
+    const revision = source()?.readRevision
+    return revision === undefined ? () => 0 : useSignal(revision)
+  })
 
   createEffect(() => {
     if (source() === undefined) setSourceId(props.sources[0]?.id ?? '')
@@ -380,7 +386,7 @@ export function CollectionPanel(props: {
     if (visibleItems().length > 0) return undefined
     const common = { query: query().trim(), sourceLabel: source()?.label ?? '' }
     if (error() !== undefined) return { ...common, kind: 'error', message: error()?.message }
-    if (loading()) return pageLoad.loading() ? { ...common, kind: 'loading' } : undefined
+    if (loading() && pageLoad.value() === undefined) return pageLoad.loading() ? { ...common, kind: 'loading' } : undefined
     if (props.pick && items().length > 0) return { ...common, kind: 'no-compatible' }
     if (hostFolderEntries().length > 0) return undefined
     if (common.query !== '' || activeFilters().length > 0) return { ...common, kind: 'no-match' }
@@ -414,30 +420,14 @@ export function CollectionPanel(props: {
   // still cannot overwrite newer results.
   let generation = 0
   let loadedScope = ''
+  let loadedOwner: object | undefined
   let controller: AbortController | undefined
-  let debounceTimer: ReturnType<typeof setTimeout> | undefined
   // One-shot: armed until a fresh page in the navigated folder contains
   // the initial row. A non-recursive root page cannot contain a nested
   // current asset, so folder navigation must not disarm it prematurely.
   let pendingInitialSelection = props.initialSelection
 
-  /**
-   * Supersede whatever is in flight RIGHT NOW, before the replacement
-   * request exists: the debounce window between a query keystroke and its
-   * runPage must not let the old request commit, and must not let "Load
-   * more" send the NEW query with the OLD query's cursor.
-   */
-  const supersede = (): void => {
-    generation++
-    controller?.abort()
-    controller = undefined
-    setLoading(true)
-    setError(undefined)
-    setCursor(undefined)
-    setPageOwner(undefined)
-  }
-
-  const runPage = (append: boolean): void => {
+  const runPage = (append: boolean, delay = 0): void => {
     const src = source()
     if (!src) return
     const gen = ++generation
@@ -454,9 +444,11 @@ export function CollectionPanel(props: {
       ...(src.folders === true && folder() !== '' ? { folder: folder() } : {}),
       ...(cur !== undefined ? { cursor: cur } : {}),
     }
-    const scope = JSON.stringify([src.id, req.query, req.filters, req.folder, req.recursive, req.sort])
-    const refreshCount = !append && scope === loadedScope ? untrack(items).length : 0
-    if (!append && scope !== loadedScope) {
+    const identity = src.readIdentity?.() ?? { owner: src, key: '' }
+    const scope = JSON.stringify(['collection', identity.key, src.id, req.query, Object.entries(req.filters).sort(), req.folder, req.recursive, req.sort, req.limit])
+    const changed = scope !== loadedScope || identity.owner !== loadedOwner
+    const previous = append ? untrack(items) : []
+    if (!append && changed) {
       if (itemsEl) itemsEl.scrollTop = 0
       if (rootEl) rootEl.scrollTop = 0
       setViewportTop(0)
@@ -465,8 +457,11 @@ export function CollectionPanel(props: {
     setLoading(true)
     setError(undefined)
     if (!append) setPageOwner(undefined)
-    void pageLoad.load(() => requestWithDeadline(async (signal) => {
+    const reading = pageLoad.load(() => requestWithDeadline(async (signal) => {
       const request = { ...req, signal: AbortSignal.any([req.signal, signal]) }
+      const refreshCount = append ? 0 : untrack(pageLoad.value)?.items.length ?? 0
+      if (delay > 0) await new Promise<void>((resolve) => setTimeout(resolve, delay))
+      request.signal.throwIfAborted()
       let page = await src.page(request)
       const refreshed = [...page.items]
       // Refresh the loaded range, not just its first page, so readers do not lose later rows.
@@ -475,13 +470,26 @@ export function CollectionPanel(props: {
         page = await src.page({ ...request, cursor: page.cursor })
         refreshed.push(...page.items)
       }
-      return { ...page, items: refreshed }
-    }), { retainValue: scope === loadedScope })
-      .then(() => {
+      return { ...page, items: append ? [...new Map([...previous, ...refreshed].map((entry) => [entry.id, entry])).values()] : refreshed }
+    }), { cache: { owner: identity.owner, key: scope }, cacheable: (page) => page.error === undefined })
+    if (!append && changed) {
+      const kept = untrack(pageLoad.value)
+      batch(() => {
+        setItems(kept?.items ?? [])
+        setCursor(kept?.cursor)
+        setTotal(kept?.total)
+        setDisabledActions(kept?.disabledActions ?? [])
+        setSelectedId(undefined)
+      })
+      loadedScope = scope
+      loadedOwner = identity.owner
+    }
+    void reading.then(() => {
         if (gen !== generation) return // a newer query/source superseded us
         if (pageLoad.error()) throw pageLoad.error()
         const page = pageLoad.value()!
         loadedScope = scope
+        loadedOwner = identity.owner
         // Preserve row focus across refreshed pages. If the row disappears,
         // use the roving stop; never steal focus from a nested control.
         const active = document.activeElement
@@ -489,7 +497,7 @@ export function CollectionPanel(props: {
           && rootEl?.contains(active) === true && active.dataset['entry'] !== undefined
           ? active.dataset['entry']
           : undefined
-        setItems(append ? [...new Map([...items(), ...page.items].map((entry) => [entry.id, entry])).values()] : page.items)
+        setItems(page.items)
         setCursor(page.cursor)
         setTotal(page.total)
         setDisabledActions(page.disabledActions ?? [])
@@ -532,6 +540,7 @@ export function CollectionPanel(props: {
   createEffect(() => {
     const q = query()
     const s = sourceId()
+    readRevision()()
     const f = JSON.stringify([filters(), props.hostFilters])
     folder()
     props.recursive
@@ -542,18 +551,10 @@ export function CollectionPanel(props: {
     if (s !== lastSource) setSelectedId(undefined) // refresh ticks keep selection
     lastQuery = q
     lastSource = s
-    if (debounceTimer !== undefined) clearTimeout(debounceTimer)
-    if (typed) {
-      // Only the FETCH waits for typing to settle; the in-flight request
-      // and the old cursor are superseded immediately (see supersede).
-      supersede()
-      debounceTimer = setTimeout(() => runPage(false), DEBOUNCE_MS)
-    } else {
-      runPage(false)
-    }
+    // Identity and retained rows change now; only the network read is debounced.
+    runPage(false, typed ? DEBOUNCE_MS : 0)
   })
   onCleanup(() => {
-    if (debounceTimer !== undefined) clearTimeout(debounceTimer)
     generation++ // orphan any in-flight page
     controller?.abort()
   })
@@ -638,7 +639,17 @@ export function CollectionPanel(props: {
     props.onActivate?.(sourceId(), entry)
   }
 
+  /**
+   * A dialog opened from a row, such as the viewer, sits inside the row in the
+   * DOM; its presses and keys are its own and never select rows or close the panel.
+   */
+  const fromNestedDialog = (event: Event): boolean => {
+    const dialog = event.target instanceof Element ? event.target.closest('dialog') : null
+    return dialog !== null && rootEl?.contains(dialog) === true
+  }
+
   const keydown = (event: KeyboardEvent): void => {
+    if (fromNestedDialog(event)) return
     if (event.key === 'Escape' && props.onEscape) {
       event.preventDefault()
       props.onEscape()
@@ -753,8 +764,8 @@ export function CollectionPanel(props: {
       // A host that draws its own entry content already shows these facts, and the tooltip would cover the rows under it.
       data-tooltip-label={props.entryContent === undefined ? `${p.entry.title}${p.entry.subtitle ? `\n${p.entry.subtitle}` : ''}` : undefined}
       tabindex={p.entry.id === rovingId() ? '0' : '-1'}
-      onClick={() => activate(p.entry)}
-      onDblClick={() => { if (props.pick?.confirm) activate(p.entry, true) }}
+      onClick={(event) => { if (!fromNestedDialog(event)) activate(p.entry) }}
+      onDblClick={(event) => { if (props.pick?.confirm && !fromNestedDialog(event)) activate(p.entry, true) }}
     >
       <Show when={props.detailPlacement === 'inline' && mode() === 'list' && p.entry.id === selectedId()} fallback={<>
       <Show when={props.entryContent} fallback={<>
@@ -1030,7 +1041,7 @@ export function CollectionPanel(props: {
             <Icon icon={Grid2X2} />
           </Show>
         </ProductButton></Show>
-        {props.toolbarActions?.(sourceId())}
+        {props.toolbarActions?.(sourceId(), { items: visibleItems(), query: query() })}
         </Show>
       </div>
       </Show>
@@ -1062,13 +1073,13 @@ export function CollectionPanel(props: {
         </div>
       </Show>
 
-      <div class="collection-content" classList={{ 'dinkster-page-load-answer': pageLoad.value() !== undefined }} data-arrival="fade">
+      <div class="collection-content" classList={{ 'dinkster-page-load-answer': pageLoad.value() !== undefined }} data-arrival={pageLoad.kept() ? 'none' : 'fade'}>
         <Show
           when={visibleItems().length > 0}
           fallback={
-            <div id={resultsId} class="collection-state-list" role="listbox" aria-label={message('collection.result.ariaLabel', { source: source()?.label ?? message('collection.result.collectionFallback') })}>
+            <><div id={resultsId} class="collection-state-list" role="listbox" aria-label={message('collection.result.ariaLabel', { source: source()?.label ?? message('collection.result.collectionFallback') })}>
               <Show when={panelState()}>{(state) => <StatePresentation state={state()} />}</Show>
-            </div>
+            </div><ProductScrollbar /></>
           }
         >
           <div
@@ -1141,11 +1152,13 @@ export function CollectionPanel(props: {
             </Show>
             </div>}}</For>
           </div>
+          <ProductScrollbar />
         </Show>
         <Show when={(props.detailPlacement !== 'inline' || mode() === 'grid') && (!loading() && !firstLoadFailed() || visibleItems().length > 0)}>
           {props.detailRail?.(selectedEntry())}
         </Show>
       </div>
+      <ProductScrollbar />
 
       <Show when={showCount() || (props.pagination !== 'scroll' && cursor() !== undefined)}>
       <div class="collection-footer" data-count={showCount() ? '' : undefined}>

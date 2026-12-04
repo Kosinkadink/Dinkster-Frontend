@@ -124,6 +124,8 @@ test('runs mounted host surfaces through the complete pseudo catalog', async ({ 
   await expect(page.getByTestId('left-panel-toggle')).toHaveAttribute('aria-label', pseudo['shell.toggle.leftPanel']!)
 
   await page.getByTestId('dinkster-menu-button').click()
+  await expect(page.locator('[data-item-id="appMenu.file"]')).toContainText(pseudo['appMenu.file']!)
+  await page.locator('[data-item-id="appMenu.file"]').hover()
   await expect(page.locator('[data-item-id="workflow.open"]')).toContainText(pseudo['command.workflow.open']!)
   await page.getByTestId('dinkster-menu-button').click()
   await page.getByTestId('views-switcher').click()

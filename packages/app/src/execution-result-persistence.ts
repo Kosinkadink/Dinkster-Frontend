@@ -70,6 +70,7 @@ const outputSummary = (value: NodeOutputSummary): NodeOutputSummary => ({
   typeId: value.typeId,
   ...(value.length === undefined ? {} : { length: value.length }),
   ...(value.value === undefined ? {} : { value: value.value }),
+  ...(value.meta === undefined ? {} : { meta: value.meta }),
 })
 
 const persistedNodes = (nodes: ExecutionState['nodes']): Record<string, NodeProgress> =>

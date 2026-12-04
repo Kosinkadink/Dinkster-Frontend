@@ -197,7 +197,7 @@ export function AssetEntrySelection(props: {
   readonly entry: CollectionEntry | undefined
   readonly adapters: readonly AssetSourceAdapter[]
   readonly backendId: string
-  readonly connection: Pick<DinksterConnection, 'fetchAssetLocationDetails'>
+  readonly connection: Pick<DinksterConnection, 'fetchAssetLocationDetails' | 'principalGeneration' | 'onMountsChanged'>
   readonly visibilityConnection?: Pick<DinksterConnection, 'hideModel' | 'unhideModel'>
   readonly onVisibilityChanged?: () => void
   readonly backendUrl: string

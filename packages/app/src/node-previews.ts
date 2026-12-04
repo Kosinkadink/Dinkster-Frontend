@@ -14,9 +14,11 @@ import {
   parseListTypeId,
   type CompanionSourceMap,
   type Json,
+  type ElaboratedInterface,
   type NodeSchema,
   type WidgetRegistry,
-  outputsOf,
+  elaborateInterface,
+  elabOutputsOf,
 } from '@dinkster/core'
 import { recordedTextOutputForNode, type RecordedTextOutput } from './data-lens.js'
 import { isModel3dMime } from './model3d-mime.js'
@@ -187,16 +189,16 @@ export interface SelectedPreviewAsset {
   readonly name: string
   readonly count: number
   readonly mediaType: string
-  readonly mediaKind: 'image' | 'video' | 'model3d'
+  readonly mediaKind: 'image' | 'video' | 'audio' | 'model3d'
   /** Exact represented output when this asset is a schema-declared estimate. */
   readonly outputId?: string
 }
 
 /** MIME family that must own an asset's mediaType for its preview kind. */
-const mimeFamilyOfKind = (mediaKind: 'image' | 'video' | 'model3d'): string =>
+const mimeFamilyOfKind = (mediaKind: SelectedPreviewAsset['mediaKind']): string =>
   mediaKind === 'model3d' ? 'model' : mediaKind
 
-/** First stored ASSET value claimed by a registered image/video/model3d renderer. */
+/** First stored ASSET value claimed by a registered media renderer. */
 export function selectedPreviewAssetForRows(
   values: Readonly<Record<string, Json>>,
   rows: readonly { readonly widgetType: string; readonly valueKey: string }[],
@@ -212,7 +214,7 @@ export function selectedPreviewAssetForRows(
         typeof asset.name !== 'string' || typeof asset.size !== 'number' || !Number.isSafeInteger(asset.size) || asset.size < 0 ||
         typeof asset.mediaType !== 'string' || typeof asset.virtualPath !== 'string') continue
     const mediaKind = previewRendererFor(asset.mediaType)?.mediaKind
-    if (mediaKind !== 'image' && mediaKind !== 'video' && mediaKind !== 'model3d') continue
+    if (mediaKind !== 'image' && mediaKind !== 'video' && mediaKind !== 'audio' && mediaKind !== 'model3d') continue
     if (!asset.mediaType.startsWith(`${mimeFamilyOfKind(mediaKind)}/`)) continue
     return {
       digest: asset.digest,
@@ -341,6 +343,7 @@ export function deriveNodePreviewSurface(args: {
   readonly nodeId: string
   readonly isSubgraph: boolean
   readonly schema: NodeSchema | undefined
+  readonly elaborated?: ElaboratedInterface
   readonly exec: ExecutionState | undefined
   /** Own and nested runtime occurrences accepted by live/output imagery. */
   readonly runtimeIds: readonly string[]
@@ -358,7 +361,10 @@ export function deriveNodePreviewSurface(args: {
   readonly outputIndex?: (key: string) => number
 }): NodePreviewSurface {
   const { exec } = args
-  const textOutputs = args.schema === undefined ? [] : outputsOf(args.schema).filter((output) =>
+  const elaborated = args.elaborated ?? (args.schema === undefined ? undefined : elaborateInterface(args.schema, { values: {} }))
+  const outputs = elaborated === undefined ? [] : elabOutputsOf(elaborated)
+    .filter((item) => item.kept === undefined && item.wireable !== false).map((item) => item.spec)
+  const textOutputs = outputs.filter((output) =>
     output.preview === true && output.type.kind === 'concrete' && output.type.name === 'STRING')
   if (textOutputs.length > 0) {
     const text = recordedTextOutputForNode(
@@ -409,7 +415,7 @@ export function deriveNodePreviewSurface(args: {
     // Finished native outputs outrank late frames just like recorded assets.
     // Retained frames belong to an older job, not this execution's value API.
     if (args.values !== undefined && (source === undefined || (!args.running && !retainedSource && source.key.startsWith('frame:')))) {
-      const outputOrder = args.schema === undefined ? [] : outputsOf(args.schema).map((item) => item.id)
+      const outputOrder = outputs.map((item) => item.id)
       const aliases = exec.artifact?.provenance.outputAliases
       const recorded = peekCandidatesFor({
         sources: args.companionSources,
@@ -431,7 +437,7 @@ export function deriveNodePreviewSurface(args: {
         return /(?:^|\.)(?:image|mask|audio)$/i.test(base)
       })
       const ownIds = args.runtimeIdsOf?.(args.nodeId) ?? []
-      const declared = declaredPreviewCandidates(args.schema, ownIds).map((candidate) => ({
+      const declared = declaredPreviewCandidates(args.schema, ownIds, elaborated).map((candidate) => ({
         ...candidate,
         output: aliases?.[candidate.node]?.[candidate.output] ?? candidate.output,
         ...(candidate.model3d === undefined ? {} : { model3d: {
@@ -487,7 +493,10 @@ export function deriveNodePreviewSurface(args: {
   const decoded = args.loader.resolve(source)
   const batch = source.imageBatch
   const refusal = source.refusal
-  const batchShape = batch?.imageAt(Math.max(0, Math.min(args.outputIndex?.(args.outputKey) ?? 0, batch.count - 1))).descriptor?.meta?.['shape'] as readonly number[] | undefined
+  const batchDescriptor = batch?.imageAt(Math.max(0, Math.min(args.outputIndex?.(args.outputKey) ?? 0, batch.count - 1))).descriptor
+  const batchShape = batchDescriptor?.typeId === 'POINTS'
+    ? [batch!.count, batchDescriptor.meta!['height'] as number, batchDescriptor.meta!['width'] as number]
+    : batchDescriptor?.meta?.['shape'] as readonly number[] | undefined
   if (refusal !== undefined) executedOutput = { key: args.outputKey, images: [], count: 1, index: 0, mediaKind: 'image', refusal }
   if (batch !== undefined) {
     executedOutput = {

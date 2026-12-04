@@ -129,13 +129,15 @@ describe('selected asset preview qualification', () => {
     })
   })
 
-  it('dispatches exact MIME channels and keeps audio and unregistered assets out of selected-input previews', () => {
+  it('dispatches image, video and audio MIME channels and rejects unregistered assets', () => {
     const previewRendererFor = vi.fn(previewRegistry.previewRendererFor)
     expect(selectedPreviewAssetForNode(node({ ...image('4'), name: 'clip.webm', mediaType: 'video/webm' }), previewRendererFor)).toEqual({
       digest: `blake3:${'4'.repeat(64)}`, name: 'clip.webm', count: 1, mediaType: 'video/webm', mediaKind: 'video',
     })
     expect(previewRendererFor).toHaveBeenCalledWith('video/webm')
-    expect(selectedPreviewAssetForNode(node({ ...image('5'), mediaType: 'audio/wav' }), previewRendererFor)).toBeUndefined()
+    expect(selectedPreviewAssetForNode(node({ ...image('5'), name: 'sound.wav', mediaType: 'audio/wav' }), previewRendererFor)).toEqual({
+      digest: `blake3:${'5'.repeat(64)}`, name: 'sound.wav', count: 1, mediaType: 'audio/wav', mediaKind: 'audio',
+    })
     expect(selectedPreviewAssetForNode(node({ ...image('6'), mediaType: 'text/plain' }), previewRendererFor)).toBeUndefined()
   })
 
@@ -1097,6 +1099,25 @@ describe('retainProvenExecution', () => {
 })
 
 describe('deriveSceneOverlays', () => {
+
+  it('shows regions metadata only for a current, known occurrence and an available output', () => {
+    const meta = { region_count: 3, region_frames: 2, region_fields: ['custom', 'score'] }
+    const nodes = { n1: { state: 'done', outputs: { regions: { typeId: 'REGION', meta } } } }
+    const options = { ...base, scene: scene([{ id: 'n1' }]), exec: exec({ nodes }) }
+    expect(deriveSceneOverlays({ ...options, frozen: true }).regionMetadataFor('n1', 'regions')).toEqual(meta)
+    expect(deriveSceneOverlays(options).regionMetadataFor('n1', 'regions')).toBeUndefined()
+    expect(deriveSceneOverlays({ ...options, exactProducer: () => true }).regionMetadataFor('n1', 'regions')).toEqual(meta)
+    expect(deriveSceneOverlays({ ...options, frozen: true, instancePath: undefined }).regionMetadataFor('n1', 'regions')).toBeUndefined()
+    expect(deriveSceneOverlays({ ...options, frozen: true }).regionMetadataFor('n1', 'missing')).toBeUndefined()
+    const iterations = (second: typeof nodes.n1) => deriveSceneOverlays({
+      ...options, frozen: true, instancePath: ['loop'],
+      exec: exec({ nodes: { 'loop[0]/n1': nodes.n1, 'loop[1]/n1': second },
+        artifact: { provenance: { toSource: { 'loop/n1': 'loop.n1' }, fromSource: {} } } }),
+    }).regionMetadataFor('n1', 'regions')
+    expect(iterations(nodes.n1)).toEqual(meta)
+    expect(iterations({ state: 'done', outputs: { regions: { typeId: 'REGION', meta: { ...meta, region_count: 4 } } } })).toBeUndefined()
+    expect(iterations({ state: 'done', outputs: {} } as typeof nodes.n1)).toBeUndefined()
+  })
 
   it('abstains from occurrence-keyed overlays when the instance path is unknown', () => {
     const m = deriveSceneOverlays({

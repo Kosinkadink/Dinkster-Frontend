@@ -31,6 +31,7 @@ import { normalizedComboOptions } from '../schema/combo-options.js'
 import {
   buildGraphConnectivity,
   elabInputsOf,
+  elabOutputsOf,
   elaborateInterface,
   EMPTY_CONNECTIVITY,
   valueKeyOf,
@@ -38,7 +39,7 @@ import {
   type ElaboratedInput,
   type ElaboratedInterface,
 } from '../schema/elaborate.js'
-import { applyUse, defaultValuesOf, keyPosition, memberKeyAt, memberLimitOf, memberRowsOf } from '../schema/body.js'
+import { applyUse, initialValuesOf, keyPosition, memberKeyAt, memberLimitOf, memberRowsOf } from '../schema/body.js'
 import {
   canonicalTypeIdOf,
   inputsOf,
@@ -851,14 +852,14 @@ function planReplacementForCase(
   }
 
   // -- Values + input connections -------------------------------------------
-  const values: Record<string, Json> = defaultValuesOf(target) as Record<string, Json>
+  const values: Record<string, Json> = initialValuesOf(target) as Record<string, Json>
   const dynamic: Record<string, DynamicPortState> = {}
   const controllers: Record<string, string> = {}
   const helperValues = new Map<string, Record<string, Json>>()
   const helperDynamic = new Map<string, Record<string, DynamicPortState>>()
   const helperControllers = new Map<string, Record<string, string>>()
   for (const [localId, helper] of helperTargets) {
-    helperValues.set(localId, { ...(defaultValuesOf(helper.schema) as Record<string, Json>) })
+    helperValues.set(localId, { ...(initialValuesOf(helper.schema) as Record<string, Json>) })
     helperDynamic.set(localId, {})
     helperControllers.set(localId, {})
   }
@@ -1097,6 +1098,7 @@ function planReplacementForCase(
   if (rule.migration !== undefined && !migrationEvidence) return { diagnostics: errors }
 
   const activeInputs = new Map<string, ReadonlyMap<string, ElaboratedInput>>()
+  const activeOutputs = new Map<string, ReadonlySet<string>>()
   const targetKey = (localId: string | undefined): string => localId ?? ''
   const choicesByTarget = new Map<string, typeof choices>()
   for (const choice of choices) {
@@ -1183,8 +1185,14 @@ function planReplacementForCase(
       }
     }
     activeInputs.set(key, inputs)
+    activeOutputs.set(key, new Set(elabOutputsOf(elaborated)
+      .filter((output) => output.wireable !== false && (output.ancestry?.length ?? 0) === 0)
+      .map((output) => output.address.port)))
   }
 
+  const activeTargetOutput = (address: TargetAddress): boolean =>
+    activeOutputs.get(targetKey(address.localId))?.has(address.port) ??
+    (staticTargetOutput(address.schema, address.port) !== undefined)
   const activeTargetElaboratedInput = (address: TargetAddress): ElaboratedInput | undefined =>
     activeInputs.get(targetKey(address.localId))?.get(address.port)
   const familyOwnsTargetInput = (address: TargetAddress): boolean =>
@@ -1575,11 +1583,11 @@ function planReplacementForCase(
       errors.push(diag('error', 'replace.target.address', `replace: target output address '${targetOutput}' is invalid`))
       continue
     }
-    if (!staticTargetOutput(address.schema, address.port) && (address.port.includes('.') || address.port.includes('#'))) {
+    if (!activeTargetOutput(address) && (address.port.includes('.') || address.port.includes('#'))) {
       errors.push(diag('error', 'replace.target.dynamicPath', `replace: target output '${targetOutput}' is a dynamic member path; rules map static outputs only`))
       continue
     }
-    if (!staticTargetOutput(address.schema, address.port)) {
+    if (!activeTargetOutput(address)) {
       errors.push(diag('error', 'replace.target.outputMissing', `replace: target '${matched.to}' has no static output '${targetOutput}'`))
       continue
     }
@@ -1707,13 +1715,13 @@ function planReplacementForCase(
       continue
     }
     if (
-      (!staticTargetOutput(from.schema, from.port) && (from.port.includes('.') || from.port.includes('#'))) ||
+      (!activeTargetOutput(from) && (from.port.includes('.') || from.port.includes('#'))) ||
       (!activeInputs.has(targetKey(to.localId)) && staticTargetInput(to.schema, to.port) === undefined && (to.port.includes('.') || to.port.includes('#')))
     ) {
       errors.push(diag('error', 'replace.target.dynamicPath', `replace: internal link '${internal.from}' -> '${internal.to}' uses a dynamic member path`))
       continue
     }
-    if (!staticTargetOutput(from.schema, from.port)) {
+    if (!activeTargetOutput(from)) {
       errors.push(diag('error', 'replace.target.outputMissing', `replace: internal link source '${internal.from}' is not a static output`))
       continue
     }

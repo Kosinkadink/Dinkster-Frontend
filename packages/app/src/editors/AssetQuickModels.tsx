@@ -1,7 +1,7 @@
 import { createMemo, createSignal, Show } from 'solid-js'
 import type { DinksterConnection } from '@dinkster/client'
 import type { AssetRef } from '@dinkster/core'
-import { ProductLoading, ProductModelList, ProductPanelMessage, type ProductModel } from '@dinkster/ui'
+import { ProductLoading, ProductModelList, ProductPanelMessage, type ProductModel, ProductScrollbar } from '@dinkster/ui'
 import { ProductEmptyState } from '../ProductSurfaces.js'
 import { useAppMessage } from '../locale.js'
 import { ASSET_FAMILY_ICONS } from '../asset-browser/asset-tiles.js'
@@ -55,7 +55,7 @@ export function AssetQuickModels(props: {
     </div>
     <Show when={failure()} keyed>{(error) => <ProductPanelMessage tone="error" message={error.message} />}</Show>
     <div class="asset-quick-model-rows">
-      <Show when={!models.loading()} fallback={<ProductLoading label={message('library.models.loading')} />}>
+      <Show when={!models.loading()} fallback={<Show when={models.page.loading()}><ProductLoading label={message('library.models.loading')} /></Show>}>
         <Show when={lines().length > 0} fallback={<Show when={!models.loadFailed()}>
           <ProductEmptyState title={message(props.query() === '' ? 'library.models.empty' : 'library.models.noMatch')} />
         </Show>}>
@@ -67,5 +67,6 @@ export function AssetQuickModels(props: {
         </Show>
       </Show>
     </div>
+    <ProductScrollbar />
   </div>
 }

@@ -357,20 +357,22 @@ describe('registry painter label/value split', () => {
     expect(painted.fills.some((candidate) => candidate.fillStyle === defaultTokens.colors.widgetRangeFill)).toBe(false)
   })
 
-  it('reserves a permanent multiline scrollbar gutter and paints a slim thumb only for overflow', () => {
+  it('reserves a permanent multiline scrollbar gutter and paints the shared trackless thumb only for overflow', () => {
     const fits = paintMultilineDetails(74, 160, 'one\ntwo')
     const idle = paintMultilineDetails(74, 160)
-    const scrollbar = idle.roundedFills.find((fill) =>
-      fill.fillStyle === defaultTokens.colors.widgetAffordance && fill.width === defaultTokens.multilineText.scrollbarWidth,
-    )
+    const thumbs = idle.roundedFills.filter((fill) => fill.fillStyle === defaultTokens.colors.scrollbarThumb)
+    const scrollbar = thumbs[0]
 
     // The text starts at the x of the label over it.
     const label = idle.textCalls.find((call) => call.text === 'text' && call.y < 24)!
     expect(label.x).toBe(6)
     expect(idle.textCalls.find((call) => call.text === 'one')).toMatchObject({ x: label.x })
     expect(idle.clips.filter((clip) => clip.x === 0).map((clip) => clip.width)).toContain(152)
-    expect(fits.roundedFills.some((fill) => fill.fillStyle === defaultTokens.colors.widgetAffordance)).toBe(false)
-    expect(scrollbar).toMatchObject({ x: 152, y: 19, width: 6, radius: 3 })
+    expect(fits.roundedFills.some((fill) => fill.fillStyle === defaultTokens.colors.scrollbarThumb)).toBe(false)
+    // One thumb and no track: 6 px wide, 1 px inside each side of the 8 px gutter.
+    expect(thumbs).toHaveLength(1)
+    expect(idle.roundedFills.some((fill) => fill.fillStyle === defaultTokens.colors.widgetAffordance)).toBe(false)
+    expect(scrollbar).toMatchObject({ x: 153, y: 20, width: 6, radius: 3 })
     expect(scrollbar!.y + scrollbar!.height).toBeLessThanOrEqual(72)
   })
 
@@ -646,6 +648,37 @@ describe('registry painter label/value split', () => {
       const clip = painted.clips.at(-1)!
       expect(call.x - drawn.length * 7).toBeGreaterThanOrEqual(clip.x)
     }
+  })
+
+  it('shows one chosen file\'s picture in place of its type icon, and its name while any of it fits', () => {
+    const name = 'ComfyUI_00042_.png'
+    const assetKind: WidgetKind = { ...stubKind, type: 'ASSET', defaultValue: () => null, defaultView: () => 'core.asset' }
+    const assetView: WidgetView = {
+      ...stubView, id: 'core.asset', kind: 'ASSET',
+      drawCompact: (scene) => scene.text(1, 0, name, { role: 'widgetValue', align: 'right', width: 1 }),
+    }
+    const paintWith = (picture: CanvasImageSource | null, width: number) => {
+      const painted = fakeCtx(7)
+      createRegistryPainter({
+        ...registry,
+        kind: (type) => type === 'ASSET' ? assetKind : undefined,
+        viewsFor: (type) => type === 'ASSET' ? [assetView] : [],
+      })({
+        ctx: painted.ctx,
+        row: { ...rowWith(null), label: 'image', viewId: 'core.asset', spec: { widgetType: 'ASSET', options: { accept: ['image/*'] }, default: null } },
+        value: { name }, x: 0, y: 0, width, rowHeight: 24, connected: false, tokens: defaultTokens,
+        editorSummary: { thumbnails: [picture] },
+      })
+      return { images: painted.images, value: painted.textCalls.find((call) => call.align === 'right')?.text ?? '' }
+    }
+    const picture = {} as CanvasImageSource
+    const { iconInset, iconSize } = canvasPaintTokens.widget.opener
+    expect(paintWith(picture, 400)).toEqual({ images: [{ image: picture, x: iconInset, y: (24 - iconSize) / 2, width: iconSize, height: iconSize }], value: name })
+    // A picture still loading keeps the type icon and reserves nothing beside the name.
+    expect(paintWith(null, 400)).toEqual({ images: [], value: name })
+    // Too narrow for both ends of the name, its beginning stays.
+    const narrow = paintWith(picture, 130).value
+    expect(narrow).toMatch(/^C.*\.\.\.$/)
   })
 
   it('paints the host summary of a folded editor row in place of the view text, an empty one whole', () => {

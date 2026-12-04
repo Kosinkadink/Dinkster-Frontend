@@ -458,7 +458,7 @@ test('with no engine open the status bar and Run say so until an engine opens', 
   await expect(connection).toHaveAttribute('data-state', 'no-engine')
   await expect(connection).toHaveAttribute('aria-label', 'Local: No engine is running')
   await expect(connection).toContainText('No engine is running')
-  await expect(page.getByTestId('status-bar')).not.toContainText('Loading schemas')
+  await expect(page.getByTestId('status-bar')).not.toContainText('Loading nodes')
   await expect(page.getByTestId('engine-start')).toHaveText('Start engine')
   expect(await page.getByTestId('engine-start').evaluate((element) => ({
     face: getComputedStyle(element).backgroundColor,
@@ -474,5 +474,5 @@ test('with no engine open the status bar and Run say so until an engine opens', 
   await expect(page.locator('.dinkster-project-name')).toHaveText('Bookshop diorama')
   await expect(page.getByTestId('library-toggle')).toBeVisible()
   await expect(connection).toContainText('Dinkster is starting...')
-  await expect(page.getByTestId('status-bar')).not.toContainText('Loading schemas')
+  await expect(page.getByTestId('status-bar')).not.toContainText('Loading nodes')
 })

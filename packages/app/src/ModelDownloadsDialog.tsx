@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createResource, createRoot, createSignal, For, onCleanup, Show, untrack, type JSX } from 'solid-js'
+import { createEffect, createMemo, createRoot, createSignal, For, onCleanup, Show, untrack, type JSX } from 'solid-js'
 import type { LucideIcon } from 'lucide-solid'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 import Download from 'lucide-solid/icons/download'
@@ -13,11 +13,13 @@ import Locate from 'lucide-solid/icons/locate'
 import ExternalLink from 'lucide-solid/icons/external-link'
 import ListChecks from 'lucide-solid/icons/list-checks'
 import { formatByteProgress, formatByteSize } from '@dinkster/core'
-import { copyText, ProductButton, ProductDialog, ProductErrorBanner, ProductField, ProductModelDownloads, ProductRadio, ProductTextInput, ProductToast, type ProductModelDownloadRow } from '@dinkster/ui'
+import { copyText, createPageLoad, retainedPageRead, invalidatePageReads, ProductButton, ProductDialog, ProductErrorBanner, ProductField, ProductModelDownloads, ProductRadio, ProductTextInput, ProductToast, type ProductModelDownloadRow } from '@dinkster/ui'
+import type { ModelSettingsState } from '@dinkster/client'
 import type { AssetConsentRequest, ModelConsentState } from './dialog-requests.js'
 import { useAppMessage, useModelKindLabel } from './locale.js'
 import { ModelProvider } from './ModelProvider.js'
 import { modelDownloadTotals } from './model-downloads.js'
+import { useSignal } from './solid-adapter.js'
 
 const keyOf = (row: ModelConsentState): string => JSON.stringify([row.requirement.name, row.requirement.kind, row.requirement.asset?.digest])
 const folderLabel = (parent: string | undefined, root: string | undefined) =>
@@ -37,7 +39,27 @@ function ModelSourceChoices(props: { readonly sources: readonly string[]; readon
 
 export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequest; readonly onClose: () => void }) {
   const message = useAppMessage()
-  const [settings] = createResource(() => props.request.fetchModelSettings, (fetch) => fetch().catch(() => undefined))
+  const settingsPage = createPageLoad<ModelSettingsState | undefined>()
+  const settings = createMemo(settingsPage.value)
+  const settingsConnection = createMemo(() => props.request.modelSettingsConnection)
+  const settingsOwner = createMemo(() => {
+    const connection = settingsConnection()
+    const principal = connection?.principalGeneration
+    return { connection, principal: principal ? useSignal(principal) : () => 0 }
+  })
+  createEffect(() => {
+    const owner = settingsOwner()
+    const connection = owner.connection
+    const principal = owner.principal()
+    if (!connection?.fetchModelSettings) {
+      void settingsPage.load(async () => undefined, { retainValue: false })
+      return
+    }
+    const read = retainedPageRead(connection, JSON.stringify(['model-download-settings', principal]),
+      () => connection.fetchModelSettings!())
+    onCleanup(connection.onMountsChanged?.(() => { invalidatePageReads(connection); void settingsPage.load(read, { loading: false }) }) ?? (() => {}))
+    untrack(() => { void settingsPage.load(read, { loading: false }) })
+  })
   const [unchecked, setUnchecked] = createSignal<ReadonlySet<string>>(new Set())
   const [sourceOpen, setSourceOpen] = createSignal<ReadonlySet<string>>(new Set())
   const [signInOpen, setSignInOpen] = createSignal<ReadonlySet<string>>(new Set())
@@ -203,6 +225,14 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
   return <ProductDialog title={message('modelDownloads.title')} onDismiss={props.onClose} size="wide">
     <ProductModelDownloads listLabel={message('modelDownloads.list')}
       destination={{ label: message('modelDownloads.saveTo'), selectedId: locationId(), emptyLabel: message('modelDownloads.chooseFolder'),
+        ...(!settings() && settingsConnection()?.fetchModelSettings ? { status: {
+          label: message(!settingsPage.pending() && settingsPage.error() ? 'modelDownloads.destinationFailed' : 'modelDownloads.destinationReading'),
+          ...(!settingsPage.pending() && settingsPage.error() ? { retry: { label: message('modelDownloads.tryAgain'), icon: RotateCw, onClick: () => {
+            const connection = settingsConnection()!
+            void settingsPage.load(retainedPageRead(connection, JSON.stringify(['model-download-settings', settingsOwner().principal()]),
+              () => connection.fetchModelSettings!()), { loading: false })
+          } } } : {}),
+        } } : {}),
         freeSpace: (() => {
           const observed = location()?.space
           const space = observed?.status === 'available' ? observed.freeBytes : undefined

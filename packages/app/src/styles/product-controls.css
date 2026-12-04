@@ -1,4 +1,4 @@
-.collection-source-action:disabled { color: var(--dinkster-text-disabled); opacity: var(--dinkster-interaction-disabled-opacity); cursor: default; }
+.collection-source-action:disabled { opacity: var(--dinkster-interaction-disabled-opacity); cursor: default; }
 
 .product-empty-state { width: fit-content; max-width: 100%; min-width: 0; align-self: start; justify-self: start; }
 

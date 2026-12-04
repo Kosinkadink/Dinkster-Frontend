@@ -76,6 +76,8 @@ import Box from 'lucide/dist/esm/icons/box.mjs'
 // @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
 import Crop from 'lucide/dist/esm/icons/crop.mjs'
 // @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
+import Shapes from 'lucide/dist/esm/icons/shapes.mjs'
+// @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
 import Columns2 from 'lucide/dist/esm/icons/columns-2.mjs'
 // @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
 import FolderOutput from 'lucide/dist/esm/icons/folder-output.mjs'
@@ -172,6 +174,7 @@ const ICONS: Record<NonNullable<ToolboxButton['icon']>, IconNode> = {
   camera: Camera,
   box: Box,
   crop: Crop,
+  shapes: Shapes,
   'columns-2': Columns2,
   'folder-output': FolderOutput,
   film: Film,

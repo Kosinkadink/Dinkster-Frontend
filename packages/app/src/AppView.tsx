@@ -20,6 +20,7 @@
 
 import { For, Match, Show, Switch, batch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, onCleanup, onMount, untrack, type JSX } from 'solid-js'
 import { Portal } from 'solid-js/web'
+import { createStore, reconcile } from 'solid-js/store'
 import {
   appLayout,
   appLayoutGrid,
@@ -49,15 +50,13 @@ import {
   type ExposedPreview,
   type Json,
 } from '@dinkster/core'
-import type { LookupClient, RefreshableScopedClient } from '@dinkster/client'
+import type { LookupClient } from '@dinkster/client'
 import {
   buildParamRows,
   buildPreviewRows,
   appViewWidgetPresentation,
   appViewQueueScope,
   appViewQueueTargetOptions,
-  comboOptions,
-  fetchRemoteComboOptions,
   moveExposedInvocation,
   moveExposedPreviewInvocation,
   numberAttr,
@@ -74,7 +73,7 @@ import { isTextTarget } from './settings.js'
 import { parseNumericCommit, parsePrimitiveListCommit, widgetCommitError } from './widget-commit.js'
 import { Icon } from './Icon.js'
 import { ProductButton, ProductCheckbox, ProductTextArea, ProductTextInput } from './ProductControls.js'
-import { ProductButton as SharedProductButton, ProductFieldError, ProductIcon, ProductTextArea as SharedProductTextArea } from '@dinkster/ui'
+import { ProductButton as SharedProductButton, ProductFieldError, ProductIcon, ProductTextArea as SharedProductTextArea, ProductScrollbar } from '@dinkster/ui'
 import { CancelExecutionButton } from './CancelExecutionButton.js'
 import { ProductNumberInput } from './ProductNumberInput.js'
 import { ProductSelect, type ProductSelectOption } from './ProductSelect.js'
@@ -83,6 +82,7 @@ import { ProductFieldMessage, ProductNotice } from './ProductForm.js'
 import { AppWidgetPreview } from './AppWidgetPreview.js'
 import { ExposedAssetField } from './ExposedAssetField.js'
 import { ExposedMultiChoiceField } from './ExposedMultiChoiceField.js'
+import { createComboChoices } from './editors/ComboEditorImplementation.js'
 import { ExposedWidgetEditorField, exposedEditorField, exposedInlineEditor } from './ExposedWidgetEditorField.js'
 import { AppPreviewSurface } from './AppPreviewSurface.js'
 import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
@@ -396,7 +396,7 @@ export function ExposedParameterInput(props: {
         ariaLabelledBy={props.labelId} value={numberValue()} min={numberAttr(spec(), 'min')} max={numberAttr(spec(), 'max')}
         step={numberAttr(spec(), 'step') ?? (spec().widgetType === 'INT' ? 1 : 'any')}
         onCommitAsync={async (raw, current) => {
-          const parsed = parseNumericCommit(raw, spec().widgetType as 'INT' | 'FLOAT', spec().options['round'], spec().options['precision'])
+          const parsed = parseNumericCommit(raw, spec().widgetType as 'INT' | 'FLOAT', spec().options['precision'], spec().options['multiple'])
           if (parsed.ok) return props.onCommit(parsed.value, current)
           props.onError(parsed.error)
           return false
@@ -684,6 +684,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         nodeId: row.entry.nodeId,
         isSubgraph: row.isSubgraph,
         schema: row.schema,
+        ...(row.elaborated === undefined ? {} : { elaborated: row.elaborated }),
         exec,
         runtimeIds,
         runtimeIdsOf: mapping?.own,
@@ -911,7 +912,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     const store = tab.store
     const owner = commitOwner
     try {
-      const outcome = await props.app.dispatchTo(tab, parameterValueCommand(row, value))
+      const outcome = await props.app.dispatchEditTo(tab, parameterValueCommand(row, value))
       if (!live || !stillWanted() || owner !== commitOwner || activeTab() !== tab || tab.store !== store) return false
       if (!outcome.ok) setError(row.entry, outcome.diagnostics[0]?.message ?? message('widgetEditor.commitRefused'))
       return outcome.ok
@@ -1249,111 +1250,41 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     </div>
   }
 
-  interface RemoteSource {
-    readonly client: RefreshableScopedClient
-    readonly route: string
-    readonly authority: number
-  }
-  type RemoteState =
-    | { readonly state: 'loading'; readonly source: RemoteSource; readonly options?: readonly { value: string; label: string }[] }
-    | { readonly state: 'ready'; readonly source: RemoteSource; readonly options: readonly { value: string; label: string }[] }
-    | { readonly state: 'stale'; readonly source: RemoteSource; readonly options: readonly { value: string; label: string }[]; readonly message: string }
-    | { readonly state: 'unavailable'; readonly source: RemoteSource; readonly message: string }
-  const [remoteCombos, setRemoteCombos] = createSolidSignal<ReadonlyMap<string, RemoteState>>(new Map())
-  const remoteTokens = new Map<string, number>()
-  const remoteAborts = new Map<string, AbortController>()
   let live = true
-  onCleanup(() => {
-    live = false
-    for (const abort of remoteAborts.values()) abort.abort()
-  })
-
-  const setRemoteCombo = (key: string, state: RemoteState): void => {
-    setRemoteCombos((states) => new Map(states).set(key, state))
-  }
-
-  const sourceFor = (row: Extract<ParamRow, { kind: 'live' }>): RemoteSource | undefined => {
-    backendsTick()
-    const route = row.spec?.remote?.route
-    const tab = activeTab()
-    if (!route || !tab) return undefined
-    const client = props.app.backendForTab(tab).scopedClient
-    return { client, route, authority: client.remoteChoiceAuthority() }
-  }
-
-  const remoteFor = (row: Extract<ParamRow, { kind: 'live' }>): RemoteState | undefined => {
-    const source = sourceFor(row)
-    const state = remoteCombos().get(rowKey(row.entry))
-    if (!source || !state) return undefined
-    return state.source.client === source.client &&
-      state.source.route === source.route &&
-      state.source.authority === source.authority
-      ? state
-      : undefined
-  }
-
-  /** Fetch on select open/focus, through the row's tab-owned scoped client. */
-  const loadRemoteOptions = (row: Extract<ParamRow, { kind: 'live' }>): void => {
-    const remote = row.spec?.remote
-    const tab = activeTab()
-    if (!remote || !tab) return
-    const key = rowKey(row.entry)
-    if (remoteFor(row)?.state === 'loading') return
-    const token = (remoteTokens.get(key) ?? 0) + 1
-    remoteTokens.set(key, token)
-    remoteAborts.get(key)?.abort()
-    const abort = new AbortController()
-    remoteAborts.set(key, abort)
-    const previous = remoteFor(row)
-    const client = props.app.backendForTab(tab).scopedClient
-    const source = { client, route: remote.route, authority: client.remoteChoiceAuthority() }
-    setRemoteCombo(key, {
-      state: 'loading', source,
-      ...(previous?.state === 'ready' || previous?.state === 'stale' ? { options: previous.options } : {}),
-    })
-    fetchRemoteComboOptions(remote.route, (route, options) => client.remoteChoices(route, options), abort.signal, remote)
-      .then((options) => {
-        if (!live || remoteTokens.get(key) !== token) return
-        if (client.remoteChoiceAuthority() !== source.authority) return
-        setRemoteCombo(key, { state: 'ready', source, options })
-      })
-      .catch((error: unknown) => {
-        if (!live || remoteTokens.get(key) !== token) return
-        const message = failureMessage(error, 'Choices could not be loaded.')
-        setRemoteCombo(key, previous?.state === 'ready' || previous?.state === 'stale'
-          ? { state: 'stale', source, options: previous.options, message }
-          : { state: 'unavailable', source, message })
-      })
-  }
-
-  const optionsFor = (row: Extract<ParamRow, { kind: 'live' }>): readonly { value: Json; label: string }[] => {
-    const remote = remoteFor(row)
-    return remote && 'options' in remote && remote.options !== undefined
-      ? remote.options
-      : row.spec ? comboOptions(row.spec) : []
-  }
+  onCleanup(() => { live = false })
 
   const ComboControl = (controlProps: { readonly row: Extract<ParamRow, { kind: 'live' }>; readonly problemId?: string | undefined }) => {
-    const options = () => optionsFor(controlProps.row)
+    const choices = createMemo(() => createComboChoices({
+      spec: controlProps.row.spec!, initial: undefined,
+      tick: props.app.backendsTick, client: () => props.app.backendForTab(activeTab()!).scopedClient,
+      commitPending: () => false, loadOnMount: false,
+    }))
+    const options = () => choices().availableOptions()
     const selected = () => options().findIndex((option) => option.value === controlProps.row.value)
-    const selectOptions = (): readonly ProductSelectOption<Json>[] => [
+    const optionId = (value: Json) => `value:${JSON.stringify(value)}`
+    const [selectOptions, setSelectOptions] = createStore<ProductSelectOption<Json>[]>([])
+    createEffect(() => setSelectOptions(reconcile([
       ...(selected() === -1 ? [{ id: 'oov', label: display(controlProps.row.value), value: controlProps.row.value ?? null, disabled: true }] : []),
-      ...options().map((option, index) => ({ id: String(index), label: option.label, value: option.value })),
-    ]
-    return <ProductSelect
+      ...options().map((option) => ({ id: optionId(option.value), label: option.label, value: option.value })),
+    ], { key: 'id' })))
+    const failure = () => {
+      const state = choices().remote()
+      return state?.state === 'stale' || state?.state === 'unavailable' ? state.message : undefined
+    }
+    return <><ProductSelect
       class="app-view-control"
       testId="app-view-combo"
       ariaLabel={controlProps.row.label}
       ariaDescribedBy={controlProps.problemId}
-      options={selectOptions()}
-      selectedId={selected() === -1 ? 'oov' : String(selected())}
+      options={selectOptions}
+      selectedId={selected() === -1 ? 'oov' : optionId(controlProps.row.value!)}
       dataAttributes={{
-        'data-remote': controlProps.row.spec?.remote ? (remoteFor(controlProps.row)?.state ?? 'idle') : 'static',
+        'data-remote': controlProps.row.spec?.remote ? (choices().remote()?.state ?? 'idle') : 'static',
         'data-param-select': rowKey(controlProps.row.entry),
         'data-tone': controlProps.problemId === undefined ? undefined : 'warning',
       }}
-      onFocus={() => loadRemoteOptions(controlProps.row)}
-      onPointerDown={() => loadRemoteOptions(controlProps.row)}
+      onFocus={() => choices().load()}
+      onPointerDown={() => choices().load()}
       onSelectAsync={async (option, stillWanted) => {
         // Committing rebuilds the row list, remounting this trigger; restore
         // focus onto the replacement element once the rebuild has flushed.
@@ -1372,7 +1303,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         })
         return true
       }}
-    />
+    /><Show when={failure()}>{(text) => <ProductFieldError testId="app-view-remote-error">{text()}</ProductFieldError>}</Show></>
   }
 
   const editableKinds = new Set(['INT', 'FLOAT', 'STRING', 'LIST', 'BOOLEAN', 'COLOR', 'COMBO', 'MULTI_COMBO', 'ASSET'])
@@ -2057,12 +1988,6 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
             <Show when={errors().get(rowKey(row().entry))}>
               {(message) => <ProductFieldError testId="app-view-error">{message()}</ProductFieldError>}
             </Show>
-            <Show when={(() => {
-              const remote = row().kind === 'live' ? remoteFor(row() as Extract<ParamRow, { kind: 'live' }>) : undefined
-              return remote?.state === 'stale' || remote?.state === 'unavailable' ? remote.message : undefined
-            })()}>
-              {(message) => <ProductFieldError testId="app-view-remote-error">{message()}</ProductFieldError>}
-            </Show>
           </>
         </Show>
       </ExposedParameterRow>
@@ -2245,7 +2170,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
           </>}
         </Show>
         <Show when={viewer()}>{(selected) => <ExecutedImageViewer images={selected().output.images} batch={selected().output.batch}
-          initialIndex={selected().output.index} provenance={selected().provenance}
+          initialIndex={selected().output.index} provenance={selected().provenance} tabs={props.app.pages}
           backendUrl={props.app.backends.get().find((backend) => backend.id === selected().provenance.backendId)?.baseUrl}
           onRequestClose={() => setViewer(undefined)} />}</Show>
       </div>
@@ -2440,6 +2365,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
           <ProductButton size="compact" type="button" class="app-layout-grid-resize corner" data-testid="app-layout-grid-resize-corner" data-grid-keyboard-target="corner" aria-label={message('appView.grid.resize', { label: flowLabel(gridProps.item) })} aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Escape" tabindex={0} onPointerDown={(event) => beginGridPointer(event, gridProps.item, 'corner')} onKeyDown={(event) => gridKeyDown(event, gridProps.item, 'corner')} onKeyUp={(event) => gridKeyUp(event, gridProps.item, 'corner')} />
         </Show>
         <FlowPlacement item={gridProps.item} index={gridProps.index} count={gridItems().length} inGrid />
+        <ProductScrollbar />
       </div>
     )
   }
@@ -2587,7 +2513,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
   }
 
   return (
-    <div
+    <><div
       ref={appViewElement}
       classList={{
         'app-view': true,
@@ -2788,6 +2714,6 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
           </Show>
         </div>
       </Show>
-    </div>
+    </div><ProductScrollbar /></>
   )
 }

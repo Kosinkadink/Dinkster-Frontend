@@ -4,8 +4,8 @@
  */
 
 import { createEffect, createMemo, createSignal as createSolidSignal, For, Index, on, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
-import { widgetValueText } from '@dinkster/canvas'
-import { copyText, animateProductNumber, createProductMenuPresence, ProductDisclosure } from '@dinkster/ui'
+import { canvasPaintTokens, widgetValueText } from '@dinkster/canvas'
+import { copyText, ProductCanvasHint, ProductNoDocument, ProductList, ProductListRow, animateProductNumber, createProductMenuPresence, createPageLoad, retainedPageRead, ProductDisclosure, ProductScrollbar } from '@dinkster/ui'
 import { productMotion } from '@dinkster/core'
 import { BrandMark } from './BrandMark.js'
 import { failureMessage } from './request-failure.js'
@@ -13,7 +13,8 @@ import { StatusBar } from './StatusBar.js'
 import { AppToasts } from './AppToasts.js'
 import { activeLocale, asNodeId, asPromptId, diag, documentIdentityOf, documentResolver, executionKey, exposedParameters, exposedPreviews, nodeStatesFromDinksterJob, parseDinksterRuntimePath, resolveImportedNodePacks, t, type CollectionEntry, type Diagnostic, type ExtensionHostUiContributionV1, type Json, type MenuItem, type MessageParams, type ReadonlySignal, type ResolvedMenuGroup, type SharedDocumentSession } from '@dinkster/core'
 import type { DinksterValuesClient, ExecutionState, ExecutionStatus, LibraryProject } from '@dinkster/client'
-import { ProjectImportDialog, listImportProjects, type ProjectImportKind } from './ProjectImportDialog.js'
+import { RequestFailure } from '@dinkster/client'
+import { ProjectImportDialog, readImportProjects, type ProjectImportKind } from './ProjectImportDialog.js'
 import { BlueprintIcon, reportProductEvent } from '@dinkster/ui'
 import Database from 'lucide-solid/icons/database'
 import FolderOpen from 'lucide-solid/icons/folder-open'
@@ -40,7 +41,7 @@ import { tabPicture } from './tab-picture.js'
 import { CanvasViewControls } from './CanvasChrome.js'
 import { ContextMenu } from './ContextMenu.js'
 import { menuFlat } from './menu-target.js'
-import { blueprintsSource, boardsSource, formatCollectionDate, historyRunOfEntry, historySource, packsSource, runIdOfEntry, runsSource, templatesSource, workflowsSource, type TemplateCollectionRef } from './collections.js'
+import { blueprintsSource, boardsSource, formatCollectionDate, historyRunOfEntry, historySource, packsSource, runIdOfEntry, runsSource, workflowsSource, type TemplateCollectionRef } from './collections.js'
 import { ExecutionOpenButton, executionProgress, executionStatusLabel } from './ExecutionActivityCard.js'
 import { runAttributionLabel } from './run-attribution.js'
 import { executionActivity } from './execution-activity.js'
@@ -87,7 +88,7 @@ import { BackendsPanel } from './BackendsPanel.js'
 import { createAreaNavigation, type NavigationDirection } from './navigation-history.js'
 import { StoragePanel } from './StoragePanel.js'
 import { ProjectsDialog } from './ProjectsDialog.js'
-import { activeProjectId, DEFAULT_PROJECT_ID, PROJECT_URL_PARAM } from './projects.js'
+import { activeProjectId, clearProjectBrowserState, DEFAULT_PROJECT_ID, PROJECT_URL_PARAM } from './projects.js'
 import {
   desktopBridge,
   type DesktopPanelPlacement,
@@ -140,7 +141,7 @@ import type { AppTab } from './app-page-tabs.js'
 import { WorkflowQueueControl } from './WorkflowQueueControl.js'
 import { EngineRunControl } from './EngineRunControl.js'
 import { ChosenRun, RunDetails, RunActivityControl, RunRow, tookText, type ChosenRunFact, RunSection, placeInLine, runAge, runIsPending, useNow } from './RunControls.js'
-import { ExecutedImageViewer, ViewerImage, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
+import { ExecutedImageViewer, ViewerImage, executionOutputProvenance, isViewerTab, restoreViewerTabs, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
 import { executedFiles, executedImageInventory, executedImageLabel, executedMediaItems, isPlayableMedia, type ExecutedImage } from './executed-image-inventory.js'
 import { ExecutionSquare, RunSquare, fileIcon, runStatusIcon } from './RunThumbnail.js'
 import {
@@ -213,12 +214,16 @@ const splitDropNextLayout = (layout: EditorLayout, target: SplitDropTarget, tabI
 }
 
 const APP_MENU_COMMAND_GROUPS = [
-  { group: '10-open', ids: ['workflow.open', 'workflow.importFile', 'board.new'] },
-  { group: '20-write', ids: ['workflow.save', 'workflow.export'] },
-  { group: '30-edit', ids: ['edit.undo', 'edit.redo', 'edit.selectAll', 'subgraph.manageDefinitions'] },
-  { group: '40-view', ids: ['view.zoomIn', 'view.zoomOut', 'view.fitSelection', 'layout.customize'] },
-  { group: '50-settings', ids: ['settings.open'] },
+  { group: '10-menus', items: [
+    { submenu: 'appMenu.file', ids: ['workflow.open', 'workflow.importFile', 'workflow.save', 'workflow.saveAs', 'workflow.export'] },
+    { submenu: 'appMenu.edit', ids: ['edit.undo', 'edit.redo', 'edit.selectAll', 'subgraph.manageDefinitions'] },
+    { submenu: 'appMenu.view', ids: ['view.zoomIn', 'view.zoomOut', 'view.fitSelection', 'layout.customize'] },
+  ] },
+  { group: '50-settings', items: ['settings.open'] },
 ] as const
+
+/** Rows that stay in place, dimmed, while there is nothing for them to do yet. */
+const APP_MENU_DIMMED_WHEN_UNAVAILABLE = new Set(['edit.undo', 'edit.redo'])
 
 /** A Dinkster menu row that is not a command, such as the account's while the left bar is hidden. */
 export interface AppMenuAction {
@@ -246,6 +251,7 @@ const flatAppMenuActions = (actions: readonly AppMenuAction[]): readonly AppMenu
 export function DinksterAppMenu(props: {
   commands: CommandRegistry
   keybindings: KeybindingRegistry
+  disabled?: boolean
   /** Signals that invalidate ContextMenu's deliberate per-open snapshot. */
   invalidationSignals?: () => readonly ReadonlySignal<unknown>[]
   /** Rows before the commands, in their own group. */
@@ -264,17 +270,23 @@ export function DinksterAppMenu(props: {
     setOpen(false)
     if (restoreFocus) queueMicrotask(() => button.focus())
   }
-  const groups = (): readonly ResolvedMenuGroup[] => [...accountGroup(), ...APP_MENU_COMMAND_GROUPS.flatMap(({ group, ids }): ResolvedMenuGroup[] => {
-    const items = ids.flatMap((id): MenuItem[] => {
-      const command = props.commands.get(id)
-      const shortcut = props.keybindings.combo(id)
-      return command ? [{
-        id,
-        label: command.label,
-        ...(shortcut ? { shortcut } : {}),
-        action: { kind: 'host', action: id },
-        ...(command.enabled?.() === false ? { disabled: true } : {}),
-      }] : []
+  const commandItem = (id: string): MenuItem[] => {
+    const command = props.commands.get(id)
+    const shortcut = props.keybindings.combo(id)
+    return command ? [{
+      id,
+      label: command.label,
+      ...(shortcut ? { shortcut } : {}),
+      action: { kind: 'host', action: id },
+      ...(command.enabled?.() === false ? { disabled: true } : {}),
+      ...(APP_MENU_DIMMED_WHEN_UNAVAILABLE.has(id) ? { keepWhenDisabled: true } : {}),
+    }] : []
+  }
+  const groups = (): readonly ResolvedMenuGroup[] => [...accountGroup(), ...APP_MENU_COMMAND_GROUPS.flatMap(({ group, items: entries }): ResolvedMenuGroup[] => {
+    const items = entries.flatMap((entry): MenuItem[] => {
+      if (typeof entry === 'string') return commandItem(entry)
+      const children = entry.ids.flatMap(commandItem)
+      return children.length > 0 ? [{ id: entry.submenu, label: message(entry.submenu), children }] : []
     })
     return items.length > 0 ? [{ group, items }] : []
   })]
@@ -329,6 +341,7 @@ export function DinksterAppMenu(props: {
         icon={() => <ProductBrandMark />}
         ref={button}
         data-testid="dinkster-menu-button"
+        disabled={props.disabled}
         aria-haspopup="menu"
         aria-expanded={open()}
         onPointerDown={(event) => { if (open()) event.preventDefault() }}
@@ -392,10 +405,12 @@ export function dispatchAppCommandKey(
 
 export function App(props: {
   app: AppState
+  projectOpening?: boolean
+  awaitNodeTables?: boolean
   initialProjectName?: string | undefined
   desktopWindow?: { readonly context: DesktopWindowContext; readonly layout: DesktopWindowLayout }
   /** Under the always-on process: the projects page and project switches stay in this page. */
-  shell?: Pick<ShellNavigation, 'openProject' | 'showProjects' | 'setEditorProjectName' | 'recovery'>
+  shell?: Pick<ShellNavigation, 'openProject' | 'showProjects' | 'setEditorProjectName' | 'recovery'> & Partial<Pick<ShellNavigation, 'setEditorUnsavedBoards' | 'projectDeleted'>>
 }) {
   useFieldFocus()
   const app = props.app
@@ -526,13 +541,26 @@ export function App(props: {
   })
   const tabs = useSignal(app.tabs)
   const shellTabs = useSignal(app.pages.changed)
+  onMount(() => {
+    void restoreViewerTabs(app.pages, (backendUrl) => async (digest) => {
+      const backend = app.backends.get().find((candidate) => candidate.baseUrl === backendUrl)
+      await backend?.fileFacts.ensure(digest)
+      return backend?.fileFacts.read(digest)
+    })
+  })
   const settingsRequest = useSignal(app.settingsOpenRequest)
   const activeTabId = useSignal(app.activeTabId)
   const dirtyTabs = useSignal(app.dirtyTabs)
   const documentNameProblems = useSignal(app.documentNameProblems)
+  const saveAsRequest = useSignal(app.saveAsRequest)
   const tabResultClears = useSignal(app.clearedTabResults)
   const collabTabs = useSignal(app.collabTabs)
   const boards = useSignal(app.boards.entries)
+  const boardsChanged = useSignal(app.boards.changed)
+  createEffect(() => {
+    boardsChanged()
+    props.shell?.setEditorUnsavedBoards?.(boards().filter((entry) => app.boards.isDirty(entry.id)).length)
+  })
   const boardForTab = (id: string) => boards().find((entry) => `page:board:${entry.id}` === id)
   const executions = useSignal(app.store.executions)
   const problems = useSignal(app.problems)
@@ -580,7 +608,7 @@ export function App(props: {
     entry.kind === 'panel' ? [entry.panelId] : []))
   const windowTabs = (): readonly AppTab[] => {
     const context = managedContext()
-    if (context.kind === 'workflow') return tabs().filter((tab) => tab.id === context.workflowId)
+    if (context.kind === 'workflow') return shellTabs().filter((tab) => tab.id === context.workflowId)
     if (context.kind === 'panel') return shellTabs()
     const detached = detachedWorkflowIds()
     return shellTabs().filter((tab) => !detached.has(tab.id))
@@ -595,18 +623,15 @@ export function App(props: {
   onCleanup(() => areaNavigation.dispose())
   const navigationChanged = useSignal(areaNavigation.changed)
   const navigationFocused = useSignal(areaNavigation.focused)
-  const navigationLabel = (direction: NavigationDirection): string => {
+  const navigationPlace = (direction: NavigationDirection) => {
     navigationChanged(); navigationFocused(); windowTabs(); panelsTick(); dockLayoutState()
-    const place = areaNavigation.place(direction)
+    return areaNavigation.place(direction)
+  }
+  const navigationLabel = (direction: NavigationDirection): string => {
+    const place = navigationPlace(direction)
     if (place === undefined) return message(direction < 0 ? 'shell.history.nothingBack' : 'shell.history.nothingForward')
     if (place.kind === 'closed') return message(place.zone === 'left' ? 'shell.history.closeLeft' : place.zone === 'right' ? 'shell.history.closeRight' : 'shell.history.closeBottom')
     return message(direction < 0 ? 'shell.history.back' : 'shell.history.forward', { place: place.title })
-  }
-  /** With nothing to go to, the arrow only shows its tooltip. */
-  const navigate = (direction: NavigationDirection, button?: HTMLElement): void => {
-    if (areaNavigation.go(direction) || button === undefined) return
-    const rect = button.getBoundingClientRect()
-    tooltips.show({ kind: 'dom', element: button, label: navigationLabel(direction) }, { x: rect.left + rect.width / 2, y: rect.bottom + 8, element: button }, undefined, true)
   }
   /** The area under a press or a focus move; elsewhere (bars, dialogs) leaves the focused area alone. */
   const followNavigationFocus = (event: Event): void => {
@@ -626,11 +651,11 @@ export function App(props: {
   const unregisterNavigation = [
     app.frontendDoors.command('navigation.back', {
       get label() { return message('command.navigation.back') },
-      run: () => navigate(-1),
+      run: () => { areaNavigation.go(-1) },
     }),
     app.frontendDoors.command('navigation.forward', {
       get label() { return message('command.navigation.forward') },
-      run: () => navigate(1),
+      run: () => { areaNavigation.go(1) },
     }),
   ]
   onCleanup(() => unregisterNavigation.forEach((dispose) => dispose()))
@@ -669,22 +694,15 @@ export function App(props: {
   const logsDropped = useSignal(app.logsDropped)
   // Built-in browsable collections; sources are live (corpus re-read per
   // page), so one instance each for the app's lifetime is correct.
-  const builtinLibrarySources = [workflowsSource(app), boardsSource(app), blueprintsSource(app), packsSource(app), templatesSource(app)]
+  const builtinLibrarySources = [workflowsSource(app), boardsSource(app), blueprintsSource(app), packsSource(app)]
   const storedRuns = runsSource(app)
   const browserHistory = historySource(app)
-  const libraryTemplatesEnabled = createMemo(() => {
-    tabs()
-    activeTabId()
-    backendsTick()
-    return app.libraryBackend()?.templatesEnabled.get() === true
-  })
   const libraryBoardsEnabled = createMemo(() => {
     settingsTick()
     return app.settings.get<boolean>('features.board.enabled')
   })
   const librarySources = createMemo(() => builtinLibrarySources.filter((source) =>
-    (source.id !== 'templates' || libraryTemplatesEnabled()) &&
-    (source.id !== 'boards' || libraryBoardsEnabled())))
+    source.id !== 'boards' || libraryBoardsEnabled()))
   // The backend the library browses (the active tab's target). A memo so
   // the panel re-pages exactly when the resolved backend IDENTITY changes
   // (tab switch onto another backend, retarget, backend removal) - not on
@@ -696,9 +714,6 @@ export function App(props: {
     backendsTick()
     return app.libraryBackend()?.id
   })
-  const [importProjects, setImportProjects] = createSolidSignal<readonly LibraryProject[]>([])
-  const hasImportProjects = createMemo(() => importProjects().length > 0)
-  let importProjectsBackend: Backend | undefined
   const [importTarget, setImportTarget] = createSolidSignal<{ backend: Backend; project: string; kind: ProjectImportKind }>()
   const blueprintImportKind = {
     get title() { return message('projectImport.blueprints.title') },
@@ -714,21 +729,19 @@ export function App(props: {
     get searchLabel() { return message('projectImport.workflows.search') },
     emptyLabel: (project: string) => message('projectImport.workflows.empty', { project }),
   }
-  createEffect(() => {
+  const importProjects = createMemo(() => {
     libraryOwner()
     backendsTick()
     const backend = app.libraryBackend()
+    const page = createPageLoad<readonly LibraryProject[]>()
+    if (backend?.protocol !== 'dinkster') return page
+    useSignal(backend.connection.principalGeneration)()
     const controller = new AbortController()
     onCleanup(() => controller.abort())
-    if (backend !== importProjectsBackend) {
-      importProjectsBackend = backend
-      setImportProjects([])
-    }
-    if (backend?.protocol !== 'dinkster') return
-    void listImportProjects(backend.connection, activeProjectId(), controller.signal).then((projects) => {
-      if (!controller.signal.aborted) setImportProjects(projects)
-    }, () => {})
+    untrack(() => { void page.load(readImportProjects(backend.connection, activeProjectId(), controller.signal), { loading: false }) })
+    return page
   })
+  const hasImportProjects = createMemo(() => (importProjects().value()?.length ?? 0) > 0)
   const openProjectImport = (kind: ProjectImportKind): void => {
     const backend = app.libraryBackend()
     if (backend?.protocol !== 'dinkster') return
@@ -813,19 +826,6 @@ export function App(props: {
         workflowId: entry.id,
         ...(backend && backend.baseUrl !== '' ? { backendUrl: backend.baseUrl } : {}),
       }))
-      return
-    }
-    if (sourceId === 'templates' && actionId === 'open') {
-      if (entry.owner === undefined) return
-      const ref = entry.ref as TemplateCollectionRef | undefined
-      const opening = ref?.kind === 'remote'
-        ? app.openRemoteTemplate(ref.template, entry.title, entry.owner)
-        : ref?.kind === 'local'
-          ? app.openTemplate(ref.pack, ref.id, entry.title, entry.owner)
-          : Promise.resolve(false)
-      void opening.then((ok) => {
-        if (ok) setPanelOpen(app.panels, app.dock, 'library', 'left', false)
-      })
       return
     }
     if (sourceId !== 'runs' || entry.owner === undefined) return
@@ -926,7 +926,7 @@ export function App(props: {
     if (pending && !pending.every(pendingCloseStillCurrent)) setPendingCloseOthers(undefined)
   })
 
-  const activeTab = () => windowTabs().find((t): t is Tab => !isPageTab(t) && t.id === activeTabId())
+  const activeTab = () => props.projectOpening ? undefined : windowTabs().find((t): t is Tab => !isPageTab(t) && t.id === activeTabId())
   const [boundaryStateTick, setBoundaryStateTick] = createSolidSignal(0)
   createEffect(() => {
     const tab = activeTab()
@@ -996,7 +996,8 @@ export function App(props: {
     ).toString()
     window.open(url, params['dinksterWindow'], 'popup,width=1200,height=800')
   }
-  const popOutWorkflow = (tab: Tab, screenX?: number, screenY?: number): void => {
+  /** Moves a workflow, or a viewer tab, to a window of its own. */
+  const popOutWorkflow = (tab: AppTab, screenX?: number, screenY?: number): void => {
     app.flushPersistTabs()
     const desktop = desktopBridge()
     if (desktop) {
@@ -1103,6 +1104,7 @@ export function App(props: {
   // editors inside) mounted across layout changes.
   let paneEntriesPrev: readonly { readonly id: string }[] = []
   const paneList = createMemo(() => {
+    if (props.projectOpening) return []
     const ids = layoutGroups(displayLayout().root).map((group) => group.id)
     const next = ids.map((id) => paneEntriesPrev.find((entry) => entry.id === id) ?? { id })
     paneEntriesPrev = next
@@ -1245,8 +1247,8 @@ export function App(props: {
             }
           } else {
             // Outside the region entirely: release pops the tab out, which
-            // only primary windows support.
-            refused = managedContext().kind !== 'primary'
+            // only primary windows support, for workflows and viewer tabs.
+            refused = managedContext().kind !== 'primary' || (isPageTab(tab) && !isViewerTab(tab))
           }
         }
       }
@@ -1284,7 +1286,7 @@ export function App(props: {
           updateSplitLayout((layout) => moveTabToGroup(layout, tab.id, stripDrop.groupId, stripDrop.index))
         } else if (action === 'commit' && pane !== undefined) {
           updateSplitLayout((layout) => splitDropNextLayout(layout, pane, tab.id))
-        } else if (started && outsideRegion && !overSource && managedContext().kind === 'primary' && !isPageTab(tab)) {
+        } else if (started && outsideRegion && !overSource && managedContext().kind === 'primary' && (!isPageTab(tab) || isViewerTab(tab))) {
           popOutWorkflow(tab, event.screenX, event.screenY)
         } else if (action === 'commit' && overSource && preview !== undefined) {
           app.pages.setTabs(applySubsetOrder(shellTabs(), preview.order))
@@ -1543,6 +1545,15 @@ export function App(props: {
       } />
     </Show>
   }
+  const newBoardAvailable = (): boolean => {
+    settingsTick()
+    backendsTick()
+    const command = app.commands.get('board.new')
+    return command !== undefined && command.enabled?.() !== false
+  }
+  const newBoardFromLibrary = (): void => {
+    void Promise.resolve(app.commands.get('board.new')?.run()).then(() => setPanelOpen(app.panels, app.dock, 'library', 'left', false))
+  }
   const LibraryBody = () => (
     <BackendMetadataState inset failureMessage={message('panel.libraryLoadFailed')}>
     <LibraryPanel
@@ -1550,6 +1561,7 @@ export function App(props: {
       blueprintsFocus={blueprintLibraryRequest()}
       onImportBlueprints={hasImportProjects() ? openBlueprintImport : undefined}
       onImportWorkflows={hasImportProjects() ? openWorkflowImport : undefined}
+      onNewBoard={newBoardAvailable() ? newBoardFromLibrary : undefined}
       backend={() => {
         const backend = activeBackend()
         return { label: backend.label, protocol: backend.protocol, status: statusOf(backend) }
@@ -1752,6 +1764,7 @@ export function App(props: {
           previews: {}, activities: [], logs: [], logsDropped: 0,
           errors: run.error?.message === undefined ? [] : [diag('error', 'runtime', 'history.failed', run.error.message)],
           jobRef: runId, ...(run.sourceDocument === undefined ? {} : { sourceDocument: run.sourceDocument }),
+          ...(run.workflowName === undefined ? {} : { workflowName: run.workflowName }),
           queuedAt: run.submittedAt * 1000, endedAt: run.finishedAt * 1000,
         }
         const values = backend.connection.historyValues(run)
@@ -1882,12 +1895,8 @@ export function App(props: {
     executions()
     return executionActivity(app.executionList())
   }
-  /**
-   * A page in front is not a workflow, so the panel shows every workflow's
-   * runs then, and keeps the person's own choice for when a workflow is back.
-   */
-  const pageInFront = () => windowTabs().some((tab) => isPageTab(tab) && tab.id === activeTabId())
-  const shownRunScope = () => pageInFront() ? 'all' : runScope()
+  // Without a workflow, show all runs and retain the person's choice for its return.
+  const shownRunScope = () => props.projectOpening || activeTab() ? runScope() : 'all'
   /** The runs the panel's scope covers: this workflow's, or every workflow's. */
   const scopedRuns = (): readonly ExecutionState[] => {
     executions()
@@ -1901,16 +1910,18 @@ export function App(props: {
   }
   const RunsPanel = () => (
     <div class="rail-panel-body runs-panel" data-testid="runs-panel">
-      <Show when={!pageInFront()}>
+      <Show when={props.projectOpening || activeTab()}>
         <div class="runs-scope" data-testid="runs-scope" data-selected-id={shownRunScope()}>
           <ProductSegmented label={message('runs.scope')} value={shownRunScope()}
             options={(['workflow', 'all'] as const).map((scope) => ({
               value: scope,
               label: message(`runs.scope.${scope}`),
+              disabled: props.projectOpening ? message('collection.state.loading') : undefined,
             }))}
             onChange={(scope) => setRunScope(scope)} />
         </div>
       </Show>
+      <Show when={!props.projectOpening} fallback={<ProductEmptyState tone="loading" title={message('collection.state.loading')} />}>
       <Show when={runningRuns().length > 0}>
         <RunSection title={message('runs.section.running', { count: runningRuns().length })} testId="runs-running">
           <RunList runs={runningRuns()} all={app.executionList()} />
@@ -1959,6 +1970,7 @@ export function App(props: {
           </RunSection>
         </Show>
         <RunIterations />
+      </Show>
       </Show>
       </Show>
     </div>
@@ -2336,6 +2348,14 @@ export function App(props: {
       const root = tab.store.doc.graphs[tab.store.doc.root]
       return root !== undefined && Object.keys(root.nodes).length === 0
     }
+    // Keep raw kinds and stored values off the first frame, without remounting
+    // an established canvas when its engine later reconnects.
+    const nodeTablesReady = createMemo((ready: boolean) => {
+      backendsTick()
+      const tab = activeEditorTab()
+      return ready || !props.awaitNodeTables || (tab !== undefined &&
+        (app.registryForTab(tab) ?? app.keptRegistryForTab(tab)) !== undefined)
+    }, false)
     const templatesEnabled = (): boolean => {
       backendsTick()
       const tab = activeEditorTab()
@@ -2351,9 +2371,11 @@ export function App(props: {
               {message('shell.workflow.recovery.action')}
             </ProductButton>} />
         }>
-          <CanvasHost app={app} tooltips={tooltips} occurrencePlanner={coreOccurrencePlanner}
-            {...(editorProps.host !== undefined ? { host: editorProps.host } : {})}
-            />
+          <Show when={empty() || nodeTablesReady()}>
+            <CanvasHost app={app} tooltips={tooltips} occurrencePlanner={coreOccurrencePlanner}
+              {...(editorProps.host !== undefined ? { host: editorProps.host } : {})}
+              />
+          </Show>
         </Show>
       </div>
       <Show when={empty() && !catalogSetupRequested()}>
@@ -2367,10 +2389,8 @@ export function App(props: {
         }} />
       </Show>
       <Show when={templatesEnabled() && !isReadOnlyTab(activeEditorTab()) && !sessionFailed() && empty()}>
-        <div class="template-empty-canvas" data-testid="template-empty-canvas">
-          <span>{message('templatesEntry.addNode')}</span>
-          <span>{message('templatesEntry.or')}{' '}<SharedProductButton density="panel" icon={LayoutTemplate} onClick={() => openTemplates(app.backendForTab(activeEditorTab()!))}>{message('templateGallery.open')}</SharedProductButton></span>
-        </div>
+        <ProductCanvasHint testId="template-empty-canvas" hint={message('templatesEntry.addNode')} or={message('templatesEntry.or')}
+          action={{ icon: LayoutTemplate, label: message('templateGallery.open'), onClick: () => openTemplates(app.backendForTab(activeEditorTab()!)) }} />
       </Show>
     </div>
   }
@@ -2410,6 +2430,7 @@ export function App(props: {
    * editor consumed from double-firing as a command.
    */
   const onCommandKeyDown = (e: KeyboardEvent): void => {
+    if (props.projectOpening) return
     dispatchAppCommandKey(app, e, shellTabs().some((tab) => tab.id === activeTabId()))
   }
   window.addEventListener('keydown', onCommandKeyDown)
@@ -2995,6 +3016,31 @@ export function App(props: {
   }), { defer: true }))
   const [projectName, setProjectName] = createSolidSignal(props.initialProjectName)
   createEffect(() => props.shell?.setEditorProjectName(projectName()))
+  onMount(() => {
+    const project = activeProjectId()
+    if (project === DEFAULT_PROJECT_ID) return
+    const controller = new AbortController()
+    let read = 0
+    let deleted = false
+    const check = () => {
+      const request = ++read
+      void app.connection.getProject(project, controller.signal).catch((error: unknown) => {
+        if (controller.signal.aborted || request !== read || deleted || !(error instanceof RequestFailure) || error.status !== 404) return
+        deleted = true
+        if (props.shell?.projectDeleted) void props.shell.projectDeleted(project, true)
+        else {
+          app.dispose()
+          clearProjectBrowserState(project)
+          location.assign('/')
+        }
+      })
+    }
+    const unsubscribe = app.connection.onLibraryChanged(check)
+    const resumed = app.connection.status.subscribe((status) => { if (status === 'connected') check() })
+    window.addEventListener('focus', check)
+    check()
+    onCleanup(() => { controller.abort(); unsubscribe(); resumed(); window.removeEventListener('focus', check) })
+  })
   // The name is read again when a modal closes, since the Projects dialog renames projects.
   createEffect(() => {
     const backend = backends()[0]
@@ -3005,29 +3051,31 @@ export function App(props: {
     onCleanup(() => controller.abort())
   })
   const account = createAccountSession(() => app.connection, '')
-  const [projectList, setProjectList] = createSolidSignal<readonly ProductProject[]>()
-  const [projectListFailed, setProjectListFailed] = createSolidSignal(false)
+  const projectPrincipal = createMemo(() => {
+    const connection = backends()[0]?.connection
+    return connection ? useSignal(connection.principalGeneration) : () => 0
+  })
+  const projectList = createMemo(() => {
+    const connection = backends()[0]?.connection
+    const generation = projectPrincipal()()
+    const page = createPageLoad<readonly ProductProject[]>()
+    let controller: AbortController | undefined
+    const read = async (): Promise<readonly ProductProject[]> => {
+      controller?.abort()
+      controller = new AbortController()
+      if (!connection) throw new Error(message('request.projectsLoadFailed'))
+      const answer = await connection.listProjects(undefined, controller.signal)
+      return answer.items.filter((project) => !project.deleted).map(({ id, name }) => ({ id, name }))
+    }
+    onCleanup(() => controller?.abort())
+    return { page, read: connection ? retainedPageRead(connection, JSON.stringify(['project-menu', generation]), read) : read }
+  })
   const [projectsFocusNew, setProjectsFocusNew] = createSolidSignal(false)
-  let projectListRead: AbortController | undefined
   // The menu shows the first page of projects, read again each time it opens.
   const readProjectList = (): void => {
-    projectListRead?.abort()
-    setProjectListFailed(false)
-    const backend = backends()[0]
-    if (backend === undefined) {
-      setProjectListFailed(true)
-      return
-    }
-    const controller = new AbortController()
-    projectListRead = controller
-    backend.connection.listProjects(undefined, controller.signal).then((page) => {
-      setProjectListFailed(false)
-      setProjectList(page.items.filter((project) => !project.deleted).map(({ id, name }) => ({ id, name })))
-    }, () => {
-      if (!controller.signal.aborted) setProjectListFailed(true)
-    })
+    const current = projectList()
+    void current.page.load(current.read)
   }
-  onCleanup(() => projectListRead?.abort())
   const openProjects = (focusNewProject: boolean): void => {
     setProjectsFocusNew(focusNewProject)
     app.modalPanel.set('projects')
@@ -3142,6 +3190,8 @@ export function App(props: {
    */
   const EditorGroupPane = (p: { readonly groupId: string }) => {
     let sectionElement!: HTMLElement
+    const recentDocuments = useSignal(app.recentDocuments.entries)
+    const now = useNow()
     const group = (): EditorGroup =>
       findGroup(displayLayout(), p.groupId) ?? { kind: 'group', id: p.groupId, tabIds: [], activeTabId: '' }
     const paneFocused = (): boolean => displayLayout().focusedGroupId === p.groupId
@@ -3177,17 +3227,11 @@ export function App(props: {
       tabId: () => group().activeTabId,
       focused: () => paneFocused(),
     }
-    /**
-     * This pane's editor descriptor. No tab defaults to the graph editor so
-     * the canvas host stays mounted because it owns the empty state;
-     * same-kind tab switches return the SAME descriptor object, so the
-     * keyed Show below never remounts the editor and per-tab view state
-     * survives.
-     */
+    // Same-kind tab switches retain the editor; no document releases its scene and controls.
     const paneEditorKind = () => paneActiveTab()?.editorKind ?? GRAPH_EDITOR_KIND
     const paneDescriptor = () => {
       editorsTick()
-      return app.editors.get(paneEditorKind())
+      return paneActiveTab() ? app.editors.get(paneEditorKind()) : undefined
     }
     const [paneGraphStack, setPaneGraphStack] = createSolidSignal<readonly string[]>([])
     createEffect(() => {
@@ -3326,6 +3370,14 @@ export function App(props: {
               const board = boardForTab(tab.id)
               return board ? board.name : tab.title
             }}
+            saveAsRequested={(tab) => saveAsRequest() === tab.id}
+            clearSaveAsRequest={() => app.saveAsRequest.set(undefined)}
+            onSaveAs={async (tab, title) => {
+              const problem = await app.saveWorkflowAs(tab.id, title)
+              // A popped-out window shows only its own workflow, and Save as replaces it with a new one.
+              if (problem === undefined && managedContext().kind === 'workflow') redockCurrentWindow()
+              return problem
+            }}
             onDuplicate={(tab) => {
               if (isPageTab(tab)) return
               void app.duplicateTab(tab.id).then((copy) => {
@@ -3347,6 +3399,11 @@ export function App(props: {
                 get visible() { backendsTick(); return activeBackend().templatesEnabled.get() },
                 get keys() { return documentKeys('workflow.openTemplateGallery') },
                 onSelect: () => { app.commands.get('workflow.openTemplateGallery')?.run() } },
+              { label: message('templatesEntry.board'), icon: Images,
+                get visible() { settingsTick(); return app.commands.get('board.new') !== undefined },
+                get disabled() { backendsTick(); return app.commands.get('board.new')?.enabled?.() === false },
+                get keys() { return documentKeys('board.new') },
+                onSelect: () => { void app.commands.get('board.new')?.run() } },
             ]}
             canShare={(tab) => {
               if (isPageTab(tab)) {
@@ -3419,8 +3476,35 @@ export function App(props: {
           aria-label={paneTab() ? undefined : message('shell.workflow.editor')}
           aria-labelledby={paneTab() ? workflowTabDomId(paneTab()!.id) : undefined}
           tabindex="0"
+          onDragOver={(event) => {
+            if (paneTab() || !event.dataTransfer?.types.includes('Files')) return
+            event.preventDefault()
+            event.dataTransfer.dropEffect = 'copy'
+          }}
+          onDrop={(event) => {
+            if (paneTab() || !event.dataTransfer?.types.includes('Files')) return
+            event.preventDefault()
+            if (event.dataTransfer.files.length !== 1) {
+              app.showTransientStatus('Drop exactly one workflow file at a time.', { tone: 'error', persistent: true })
+              return
+            }
+            const file = event.dataTransfer.files[0]
+            if (file) void app.importWorkflowDrop(file, () => !paneTab() && document.querySelector('[aria-modal="true"]') === null)
+          }}
         >
           <Show when={panePage()} fallback={<>
+          <Show when={managedContext().kind === 'primary' && !paneTab() && detachedWorkflowIds().size === 0}>
+            <ProductNoDocument title={message('noDocument.title')} hint={message('noDocument.drop')} recentTitle={message('noDocument.recent')}
+              actions={<>
+                <SharedProductButton icon={Workflow} onClick={() => void app.createWorkflow()}>{message('shell.workflow.new')}</SharedProductButton>
+                <Show when={templatesAvailable()}><SharedProductButton icon={LayoutTemplate} onClick={() => openTemplates()}>{message('noDocument.template')}</SharedProductButton></Show>
+                <SharedProductButton icon={Library} onClick={() => setPanelOpen(app.panels, app.dock, 'library', 'left', true)}>{message('noDocument.library')}</SharedProductButton>
+              </>}
+              recent={recentDocuments().length > 0 ? <ProductList label={message('noDocument.recent')}><For each={recentDocuments()}>{(entry) =>
+                  <ProductListRow title={entry.title} leading={<ProductIcon icon={entry.kind === 'board' ? Images : Workflow} />}
+                    trailing={runAge(entry.openedAt, now())} onActivate={() => void app.openRecentDocument(entry)} />
+                }</For></ProductList> : undefined} />
+          </Show>
           <Show when={managedContext().kind === 'primary' && !paneActiveTab() && detachedWorkflowIds().size > 0}>
             <div class="detached-workspace-state" data-testid="detached-workspace-state">
               <h2>{message('shell.workflow.detached.title')}</h2>
@@ -3428,14 +3512,14 @@ export function App(props: {
               <ProductButton icon={Workflow} variant="primary" type="button" onClick={() => app.createWorkflow()}>{message('shell.workflow.new')}</ProductButton>
             </div>
           </Show>
-          <Show when={managedContext().kind === 'workflow' && !paneActiveTab()}>
+          <Show when={managedContext().kind === 'workflow' && !paneTab()}>
             <div class="detached-workspace-state" data-testid="detached-workflow-missing">
               <h2>{message('shell.workflow.unavailable.title')}</h2>
               <p>{message('shell.workflow.unavailable.description')}</p>
               <ProductButton icon={PanelTop} type="button" onClick={redockCurrentWindow}>{message('shell.window.moveToMain')}</ProductButton>
             </div>
           </Show>
-          <div class="canvas-stage-toolbar" ref={(toolbar) => {
+          <Show when={paneActiveTab()}><div class="canvas-stage-toolbar" ref={(toolbar) => {
             onMount(() => {
               const stage = toolbar.parentElement!
               const measure = (): void => {
@@ -3528,15 +3612,15 @@ export function App(props: {
                 </Show>
               )}
             </Show>
-          </div>
+          </div></Show>
           <Show
             when={paneDescriptor()}
             keyed
             fallback={
-              <div class="editor-unavailable">
+              <Show when={paneActiveTab()}><div class="editor-unavailable">
                 <ProductEmptyState tone="error" testId="editor-missing"
                   title={message('shell.editor.missing', { kind: paneEditorKind() })} />
-              </div>
+              </div><ProductScrollbar /></Show>
             }
           >
             {(editor) => editor.component(host)}
@@ -3553,6 +3637,7 @@ export function App(props: {
     <DinksterAppMenu
       commands={app.commands}
       keybindings={app.keybindings}
+      disabled={props.projectOpening === true}
       invalidationSignals={() => [
         activeLocale,
         app.settings.changed,
@@ -3606,10 +3691,11 @@ export function App(props: {
               requestClose: redockCurrentWindow,
             })}
           </div>
+          <ProductScrollbar />
         </section>
       )}</Show>
       <Show when={managedContext().kind !== 'panel'}>
-      <div class="shell" ref={(el) => { shellEl = el }}>
+      <div class="shell" aria-busy={props.projectOpening === true} ref={(el) => { shellEl = el }}>
       <AssetConsentDialog app={app} />
       <MachineSignInDialog session={account} />
       <ImportAssetResolutionDialog app={app} />
@@ -3648,17 +3734,17 @@ export function App(props: {
           <Show when={managedContext().kind === 'primary'}>
             {/* Until the library names the project, the button is the folder alone. */}
             <Show when={projectName()} keyed fallback={
-              <ProductIconButton label={message('shell.panel.projects.title')} icon={FolderOpen} data-testid="projects-button" data-tooltip-label={message('shell.panel.projects.title')} data-tooltip-detail={message('shell.panel.projects.description')} onClick={() => openProjects(false)} />
+              <ProductIconButton label={message('shell.panel.projects.title')} icon={FolderOpen} data-testid="projects-button" data-tooltip-label={message('shell.panel.projects.title')} data-tooltip-detail={message('shell.panel.projects.description')} onClick={() => props.shell ? props.shell.showProjects() : openProjects(false)} />
             }>{(name) => (
               <ProductProjectMenu
                 name={name}
-                projects={projectList()?.filter((project) => project.id !== activeProjectId())}
-                failed={projectListFailed()}
+                projects={projectList().page.value()?.filter((project) => project.id !== activeProjectId())}
+                failed={projectList().page.error() !== undefined}
                 onOpen={readProjectList}
                 onSwitch={switchProject}
                 onOpenWindow={openProjectWindow}
                 onAllProjects={() => {
-                  app.flushPersistTabs(true)
+                  if (!props.projectOpening) app.flushPersistTabs(true)
                   if (props.shell) props.shell.showProjects()
                   else openProjects(false)
                 }}
@@ -3668,10 +3754,10 @@ export function App(props: {
           </Show>
         </>}
         navigation={<>
-          <ProductIconButton label={navigationLabel(-1)} icon={ArrowLeft} data-testid="navigation-back" onClick={(event) => navigate(-1, event.currentTarget)} />
-          <ProductIconButton label={navigationLabel(1)} icon={ArrowRight} data-testid="navigation-forward" onClick={(event) => navigate(1, event.currentTarget)} />
+          <ProductIconButton label={navigationLabel(-1)} icon={ArrowLeft} data-testid="navigation-back" disabled={navigationPlace(-1) === undefined} onClick={() => areaNavigation.go(-1)} />
+          <ProductIconButton label={navigationLabel(1)} icon={ArrowRight} data-testid="navigation-forward" disabled={navigationPlace(1) === undefined} onClick={() => areaNavigation.go(1)} />
         </>}
-        search={<UniversalSearchTrigger shortcut={searchShortcut()} open={searchOpen()} onOpen={() => app.searchOpen.set(true)} />}
+        search={<UniversalSearchTrigger disabled={props.projectOpening === true} shortcut={searchShortcut()} open={searchOpen()} onOpen={() => app.searchOpen.set(true)} />}
         actions={(narrow) => <>
           <RunActivityControl
             executions={(executions(), app.executionList())}
@@ -3686,7 +3772,7 @@ export function App(props: {
           <Show when={managedContext().kind === 'workflow'}>
             <ProductWindowAction label={message('shell.window.moveToMain')} icon={PanelTop} data-testid="redock-workflow" onClick={redockCurrentWindow} />
           </Show>
-          <ProductIconButton label={message('shell.panel.workspace.title')} icon={Users} data-testid="collab-button" data-tooltip-label={message('shell.panel.workspace.title')} data-tooltip-detail={message('shell.panel.workspace.description')} onClick={() => app.modalPanel.set('collab')} />
+          <ProductIconButton disabled={props.projectOpening} label={message('shell.panel.workspace.title')} icon={Users} data-testid="collab-button" data-tooltip-label={message('shell.panel.workspace.title')} data-tooltip-detail={message('shell.panel.workspace.description')} onClick={() => app.modalPanel.set('collab')} />
           <span class="app-layout-menu" ref={layoutMenu}><ProductMenu
             label={message('command.layout.customize')}
             icon={SlidersHorizontal}
@@ -3773,7 +3859,7 @@ export function App(props: {
           </ProductErrorBanner>
         </div>
       </Show>
-      <div class="body" ref={bodyElement} onPointerDown={beginPanelDrag}>
+      <div class="body" inert={props.projectOpening === true} ref={bodyElement} onPointerDown={beginPanelDrag}>
         <IconBar
           hidden={!activityBarVisible()}
           logo={logoInLeftBar() ? appMenu : undefined}
@@ -3836,8 +3922,14 @@ export function App(props: {
           <div
             class="editor-split-region"
             data-testid="editor-split-region"
+            data-opening={props.projectOpening === true ? '' : undefined}
+            data-grid={(settingsTick(), app.settings.get<boolean>('canvas.grid.visible')) ? '' : undefined}
             ref={setRegionElement}
-            style={{ '--canvas-fixes-width': `calc(${regionSize().width}px - var(--dinkster-space-24))` }}
+            style={{
+              '--canvas-fixes-width': `calc(${regionSize().width}px - var(--dinkster-space-24))`,
+              '--canvas-grid-spacing': `${canvasPaintTokens.grid.spacing}px`,
+              '--canvas-grid-radius': `${canvasPaintTokens.grid.dotRadius}px`,
+            }}
           >
             <For each={paneList()}>
               {(pane) => <EditorGroupPane groupId={pane.id} />}
@@ -4077,7 +4169,6 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
   const message = useAppMessage()
   const backendTick = useSignal(props.app.backendsTick)
   const [viewerIndex, setViewerIndex] = createSolidSignal<number>()
-  const [viewerGrid, setViewerGrid] = createSolidSignal(false)
   const [failed, setFailed] = createSolidSignal<ReadonlySet<string>>(new Set())
   const currentExecutionKey = createMemo(() => props.execution.key)
   const values = () => {
@@ -4087,7 +4178,6 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
   createEffect(() => {
     currentExecutionKey()
     setViewerIndex(undefined)
-    setViewerGrid(false)
     setFailed(new Set<string>())
   })
   const images = createMemo(() => executedImageInventory(props.execution, {
@@ -4148,11 +4238,11 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
                 type="button"
                 class="output-thumbnail"
                 aria-label={`Open ${executedImageLabel(image, index, images().length)}`}
-                onClick={(event) => { event.stopPropagation(); setViewerGrid(false); setViewerIndex(index) }}
+                onClick={(event) => { event.stopPropagation(); setViewerIndex(index) }}
               >
                 <span class="output-thumbnail-preview">
                   <Show when={!failed().has(image.key)} fallback={<ProductImageUnavailable />}>
-                    <ViewerImage image={image} alt="" onError={() => markFailed(image.key)} />
+                    <ViewerImage image={image} alt="" checker onError={() => markFailed(image.key)} />
                   </Show>
                   <span class="output-thumbnail-position">Output {index + 1} of {images().length}</span>
                 </span>
@@ -4165,7 +4255,7 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
         </For>
         <Show when={images().length > 4}>
           <ProductButton size="compact" aria-label={message('runs.outputs.all', { count: images().length })}
-            onClick={(event) => { event.stopPropagation(); setViewerGrid(true); setViewerIndex(0) }}>+{images().length - 4}</ProductButton>
+            onClick={(event) => { event.stopPropagation(); setViewerIndex(4) }}>+{images().length - 4}</ProductButton>
         </Show>
         <For each={files()}>{(file) => (
           <ProductButton type="button" class="output-file-tile" data-kind={file.mediaType.split('/')[0]}
@@ -4173,7 +4263,7 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
             onClick={(event) => {
               event.stopPropagation()
               const index = viewerItems().findIndex((item) => item.kind === 'artifact' && item.digest === file.digest && isPlayableMedia(item.mediaType))
-              if (index >= 0) { setViewerGrid(false); setViewerIndex(index); return }
+              if (index >= 0) { setViewerIndex(index); return }
               void openSavedFile(props.app.assetUrlForExecution(props.execution.ref, file.digest), file.mediaType)
             }}>
             <ProductIcon icon={fileIcon(file.mediaType)} />
@@ -4183,7 +4273,7 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
       </div>
       {props.chosen}
       <Show when={viewerIndex() !== undefined}>
-        <ExecutedImageViewer images={viewerItems()} initialIndex={viewerIndex()!} initialMode={viewerGrid() ? 'grid' : 'single'} provenance={provenance()} backendUrl={props.app.backendFor(props.execution.ref.connection)?.baseUrl}
+        <ExecutedImageViewer images={viewerItems()} initialIndex={viewerIndex()!} provenance={provenance()} tabs={props.app.pages} backendUrl={props.app.backendFor(props.execution.ref.connection)?.baseUrl}
           videoFacts={async (digest) => {
             const backend = props.app.backendFor(props.execution.ref.connection)
             await backend?.fileFacts.ensure(digest)

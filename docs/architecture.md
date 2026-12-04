@@ -661,7 +661,7 @@ Rules that make widgets "just work" everywhere:
 - **Value writes go through registered commands**; declarative actions carry only a command id and JSON payload. A widget cannot mutate the document, other nodes, or graph topology.
 - **Rendering is two-tier**: `drawCompact` paints the cullable in-canvas representation; `editorUi` supplies a strictly decoded declarative tree that the host renders only while focused. One live editor at a time.
 - **Core widgets eat the same dogfood**: INT/FLOAT/STRING/COMBO/color/curve/bbox etc. are implemented as WidgetKinds through the public registry with zero private APIs. If core needs a hook a custom widget can't have, that is a contract bug to fix, not a shortcut to take. This is the single best forcing function against the old frontend's "core cheats, extensions hack" dynamic.
-- **Unknown widget types degrade gracefully**: value preserved and round-tripped, rendered as a read-only JSON/generic editor, diagnostic shown.
+- **Unknown widget types degrade gracefully**: value preserved and round-tripped, the field left out of the node (an input keeps its pin), diagnostic shown.
 - Backend nodes select widgets by `widget_type` string, so a custom node pack can ship a backend node + a WidgetKind and have it work in graph view, subgraphs, and later app mode with no further integration.
 
 ### 11. Extension architecture: capabilities, not access
@@ -683,7 +683,7 @@ The old frontend's extension model failed because extensions and core share one 
 
 - **Manifest-first**: a pack enumerates every contribution (widget kinds/views, menus, panels, commands, keybindings, badges, tools, importers, services) in a manifest with stable namespaced ids (`rgthree.panel.groupMuter`) - the host enumerates contributions BEFORE activating pack code; nothing is contributed implicitly.
 - **Enable state at three granularities**: whole pack frontend, contribution category ("all panels from this pack"), individual contribution. User settings locally; a **deployment policy** (allowlist/denylist over ids and categories) for embedding hosts. Registries support dynamic add/remove (the multi-window story already requires it), so disabling unregisters cleanly. Because there is no raw DOM/canvas escape hatch, a disabled contribution has no path back in - enforcement is module boundaries, not trust.
-- **Nodes and frontend features are independent axes.** Disabling a pack's panels/menus/widgets never blocks its NODES: unknown widget kinds already degrade gracefully (value preserved, generic editor, diagnostic), surfaces just vanish. A host can run a pack's backend nodes with zero of its frontend riding along - exactly the case cloud could not express.
+- **Nodes and frontend features are independent axes.** Disabling a pack's panels/menus/widgets never blocks its NODES: unknown widget kinds already degrade gracefully (value preserved, field left out, diagnostic), surfaces just vanish. A host can run a pack's backend nodes with zero of its frontend riding along - exactly the case cloud could not express.
 
 **Cross-pack widget and type reuse (decided): namespaces + declared dependencies.** Widget selection is by `widget_type` string through the open registry, so reuse across packs is inherent; the value contract (versioned, migratable valueSchema) - not rendering code - is the reusable unit, which is what makes reuse survive serialization, undo, promotion, and app mode. The rules that keep it from re-deadlocking:
 

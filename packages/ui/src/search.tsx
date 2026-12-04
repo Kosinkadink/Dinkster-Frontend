@@ -23,6 +23,7 @@ import { ProductShortcut } from './shortcut.js'
 import { ProductContextMenu, type ProductMenuItem } from './menu.js'
 import { scrollTabRow } from './tab-scroll.js'
 import { visibleAnchor } from './anchor-visibility.js'
+import { ProductScrollbar } from './scroll.js'
 
 /** A kind of result, shown as a named tab; Tab steps through them. */
 export interface ProductSearchKind {
@@ -76,8 +77,8 @@ export interface ProductSearchGroup {
   readonly label?: string
   readonly count?: number
   readonly rows: readonly ProductSearchRow[]
-  /** A quiet line in place of rows, such as "Searching workflows". */
-  readonly note?: string
+  /** Quiet progress or failure feedback, alongside any kept rows. */
+  readonly note?: JSX.Element
 }
 
 /** A requirement before the query, such as the type a dropped wire carries. */
@@ -303,6 +304,9 @@ export function ProductSearch(props: {
   let input!: HTMLInputElement
   let root!: HTMLDivElement
   let list!: HTMLDivElement
+  let tabs!: HTMLDivElement
+  let resultsPanel!: HTMLDivElement
+  let preview!: HTMLElement
   let floating: HTMLElement | undefined
   const windows = new Set<{ update: () => void; reveal: (key: string) => void }>()
   const keys = createMemo(() => props.resultsVisible === false ? [] : productSearchKeys(props.groups))
@@ -640,7 +644,7 @@ export function ProductSearch(props: {
         <Show when={props.resultsVisible !== false}>
         <Show when={(props.kinds?.length ?? 0) > 0 || props.filters !== undefined}>
           <div class="dinkster-search-kinds">
-            <div role="tablist" aria-label={props.label} class="dinkster-search-tabs" on:wheel={scrollTabRow}>
+            <div ref={tabs} role="tablist" aria-label={props.label} class="dinkster-search-tabs" on:wheel={scrollTabRow}>
               <For each={props.kinds ?? []}>
                 {(kind, index) => (
                   <button
@@ -672,13 +676,14 @@ export function ProductSearch(props: {
                 )}
               </For>
             </div>
+            <ProductScrollbar target={() => tabs} />
             <Show when={props.filters}>
               <div class="dinkster-search-filters">{props.filters}</div>
             </Show>
           </div>
         </Show>
         <div class="dinkster-search-body">
-          <div class="dinkster-search-results">
+          <div ref={resultsPanel} class="dinkster-search-results">
           <Show when={props.notice}>{(notice) => <div class="dinkster-search-notice">{notice()}</div>}</Show>
           <div
             ref={list}
@@ -711,8 +716,8 @@ export function ProductSearch(props: {
                         </div>
                       )}
                     </Show>
-                    <Show when={group.rows.length === 0 && group.note}>
-                      {(note) => <p class="dinkster-search-note">{note()}</p>}
+                    <Show when={group.note}>
+                      {(note) => <div class="dinkster-search-note">{note()}</div>}
                     </Show>
                     <GroupRows rows={group.rows} />
                   </div>
@@ -720,6 +725,7 @@ export function ProductSearch(props: {
               }}
             </For>
           </div>
+          <ProductScrollbar target={() => list} />
           <Show when={keys().length === 0 && props.notice === undefined && props.empty}>
             {(empty) => (
               <div class="dinkster-search-empty">
@@ -731,10 +737,12 @@ export function ProductSearch(props: {
             )}
           </Show>
           </div>
+          <ProductScrollbar target={() => resultsPanel} />
           <Show when={props.preview !== undefined && props.previewPlace !== 'floating'}>
-            <aside class="dinkster-search-preview" data-testid="search-preview">
+            <aside ref={preview} class="dinkster-search-preview" data-testid="search-preview">
               {props.preview}
             </aside>
+            <ProductScrollbar target={() => preview} />
           </Show>
         </div>
         </Show>
@@ -755,6 +763,7 @@ export function ProductSearch(props: {
           data-testid="search-preview"
         >
           {props.preview}
+          <ProductScrollbar target={() => floating} />
         </aside>
       </Show>
       <div class="dinkster-search-status" role="status" aria-live="polite" aria-atomic="true">

@@ -69,6 +69,16 @@ describe('defaultTokens', () => {
     expect(comfyMask.label).toBe('MASK')
     expect(comfyMask.tooltip).toBe('MASK')
     expect(comfyMask.canonicalName).toBe('comfy.MASK')
+    for (const theme of ['dark', 'light'] as const) {
+      const tokens = { ...defaultTokens, colors: canvasColorsForTheme(theme), ...canvasTypePaintForTheme(theme) }
+      const regions = presentedType(tokens, { kind: 'concrete', name: 'REGION' })
+      expect(regions.label).toBe('regions')
+      expect(contrast(regions.color, tokens.colors.nodeBody)).toBeGreaterThanOrEqual(3)
+      for (const other of ['MASK', 'IMAGE', 'STRING', 'INT', 'FLOAT', 'VAE', 'CONDITIONING']) {
+        const difference = Math.abs(hue(regions.color) - hue(typeColor(tokens, other)))
+        expect(Math.min(difference, 360 - difference), `${theme} regions vs ${other}`).toBeGreaterThan(30)
+      }
+    }
     // Unaliased types keep their raw label and plain tooltip.
     const plain = presentedType(defaultTokens, { kind: 'concrete', name: 'dinkster.brand_new' })
     expect(plain.label).toBe('dinkster.brand_new')

@@ -24,6 +24,7 @@ import { ProductIcon, ProductTextInput, type ProductRole } from './controls.js'
 import { useProductStrings } from './strings.js'
 import { ProductShortcut } from './shortcut.js'
 import { createProductMenuPresence } from './motion.js'
+import { ProductScrollbar } from './scroll.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import tokens from '@dinkster/branding/components' with { type: 'json' }
 
@@ -45,6 +46,8 @@ export interface ProductMenuItem {
   icon?: LucideIcon
   intent?: ProductRole
   disabled?: boolean
+  /** Keep an unavailable action visible and explain what prevents it. */
+  disabledReason?: string
   checked?: boolean
   attention?: ProductAttention | undefined
   /** Shortcut keys rendered with the shared key chips at the row's end. */
@@ -121,7 +124,7 @@ function Menu(props: {
         separator = entries.length > 0
         continue
       }
-      if (menuItem(entry)?.disabled === true) continue
+      if (menuItem(entry)?.disabled === true && !menuItem(entry)?.disabledReason) continue
       if (separator) entries.push('separator')
       entries.push(entry)
       separator = false
@@ -487,6 +490,7 @@ function Menu(props: {
                 <Match when={menuItem(entry())}>
                   {(item) => {
                     const descriptionId = createUniqueId()
+                    const description = () => item().disabledReason ?? item().description
                     // A function, so the row and the plain item each get their own element.
                     const button = () => (
                       <button
@@ -498,22 +502,22 @@ function Menu(props: {
                             : 'menuitemcheckbox'
                         }
                         aria-checked={item().checked}
-                        aria-describedby={item().description ? descriptionId : undefined}
+                        aria-describedby={description() ? descriptionId : undefined}
                         aria-description={item().accessibleDescription}
                         tabindex="-1"
                         aria-label={(() => {
                           const attention = item().attention
                           return attention
                             ? `${item().label}${strings.statusSeparator}${attention.label}`
-                            : item().description || item().labelContent !== undefined ? item().label : undefined
+                            : description() || item().labelContent !== undefined ? item().label : undefined
                         })()}
                         class="dinkster-menu-item"
-                        data-tooltip-label={props.project ? item().label : undefined}
+                        data-tooltip-label={props.project && !description() ? item().label : undefined}
                         data-active={props.filter && activeItem()?.id === `${descriptionId}-item` ? '' : undefined}
-                        data-description={item().description ? '' : undefined}
+                        data-description={description() ? '' : undefined}
                         data-description-mono={item().descriptionMono ? '' : undefined}
                         data-role={item().intent ?? 'neutral'}
-                        disabled={item().disabled}
+                        disabled={item().disabled || !!item().disabledReason}
                         onClick={() => {
                           close(true)
                           item().onSelect()
@@ -529,7 +533,7 @@ function Menu(props: {
                         >
                           <ProductIcon icon={Check} />
                         </Show>
-                        <Show when={item().description} fallback={<span class="dinkster-menu-item-label" data-tooltip-visible-label data-custom-label={item().labelContent !== undefined ? '' : undefined}>{item().labelContent ?? item().label}</span>}>
+                        <Show when={description()} fallback={<span class="dinkster-menu-item-label" data-tooltip-visible-label data-custom-label={item().labelContent !== undefined ? '' : undefined}>{item().labelContent ?? item().label}</span>}>
                           {(description) => (
                             <span class="dinkster-menu-item-copy" data-custom-label={item().labelContent !== undefined ? '' : undefined}>
                               <span class="dinkster-menu-item-label" data-custom-label={item().labelContent !== undefined ? '' : undefined}>{item().labelContent ?? item().label}</span>
@@ -579,6 +583,7 @@ function Menu(props: {
           <Show when={props.filter && !entries().some((entry) => menuItem(entry))}>
             <div class="dinkster-menu-note" role="status">{strings.noMenuMatches}</div>
           </Show>
+          <ProductScrollbar target={() => menu} />
         </div>
       </Show>
     </div>

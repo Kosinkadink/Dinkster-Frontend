@@ -5,6 +5,8 @@ import { activeProjectId } from './projects.js'
 import { palettePreviewSchema, placementSchemaKey } from './palette-node-preview.js'
 import type { SettingsRegistry } from './settings.js'
 import { buildSettingsSearchIndex, querySettingsIndex, searchableSettingsDefinitions, settingsCategoryLabel } from './settings-search.js'
+import { createRoot } from 'solid-js'
+import { createPageLoad, retainedPageRead, retainedPageValue } from '@dinkster/ui'
 
 export const SEARCH_RECENTS_SETTING = 'search.recentActivations'
 const fields = (title: string, detail = '', keywords: readonly string[] = []) => [
@@ -45,6 +47,21 @@ export function registerCoreSearchProviders(app: AppState): readonly (() => void
   let indexedSchemas: readonly NodeSchema[] = []
   let indexedPacks: ReadonlyMap<string, PackInfo> | undefined
   let nodeSearch = createNodeSearch<NodeSchema>([], nodeSearchFields, (schema) => schema.displayName)
+  const workflowRead = (q: string) => {
+    const backend = app.libraryBackend()
+    if (backend === undefined || q.trim() === '') return undefined
+    const project = activeProjectId()
+    return retainedPageRead(backend.connection, JSON.stringify(['workflow-search', backend.id, project, backend.connection.principalGeneration.get(), q]), async (): Promise<readonly SearchResult[]> => {
+      const page = await backend.connection.listLibrary({ scope: LIBRARY_SCOPE, project, query: q, label: WORKFLOW_LABEL, limit: 20 })
+      // The engine ranks the query; keep its order.
+      return page.records.map((record, index) => ({
+        id: record.id, title: record.name,
+        ...(record.folder === undefined ? {} : { detail: record.folder }),
+        score: page.records.length - index,
+        action: { kind: 'host' as const, action: 'workflow.open' as const, params: { id: record.id, backendId: backend.id } },
+      }))
+    })
+  }
   const providers: SearchProvider[] = [
     { id: 'core.commands', label: 'Commands', prefix: '>', priority: 40, query: (q) => app.commands.list().flatMap((command) => {
       const match = result(q, command.id, command.label, app.keybindings.combo(command.id), { kind: 'host', action: 'command.run', params: { id: command.id } })
@@ -108,19 +125,21 @@ export function registerCoreSearchProviders(app: AppState): readonly (() => void
         } }]
       })
     } },
-    { id: 'core.workflows', label: 'Workflows', priority: 20, async: true, query: async (q) => {
-      const backend = app.libraryBackend()
-      if (backend === undefined || q.trim() === '') return []
-      const page = await backend.connection.listLibrary({ scope: LIBRARY_SCOPE, project: activeProjectId(), query: q, label: WORKFLOW_LABEL, limit: 20 })
-      // The engine ranks the query; keep its order.
-      return page.records.map((record, index) => ({
-        id: record.id,
-        title: record.name,
-        ...(record.folder === undefined ? {} : { detail: record.folder }),
-        score: page.records.length - index,
-        action: { kind: 'host' as const, action: 'workflow.open' as const, params: { id: record.id, backendId: backend.id } },
-      }))
-    } },
+    { id: 'core.workflows', label: 'Workflows', priority: 20, async: true,
+      cached: (q) => { const read = workflowRead(q); return read === undefined ? undefined : retainedPageValue(read) },
+      query: (q, context) => {
+        const read = workflowRead(q)
+        if (read === undefined || context.signal.aborted) return []
+        return createRoot((dispose) => {
+          const page = createPageLoad<readonly SearchResult[]>()
+          context.signal.addEventListener('abort', dispose, { once: true })
+          return page.load(read, { loading: false }).then(() => {
+            if (page.error()) throw page.error()
+            return page.value() ?? []
+          }).finally(() => { context.signal.removeEventListener('abort', dispose); dispose() })
+        })
+      },
+    },
     { id: 'core.tabs', label: 'Tabs', prefix: '~', priority: 10, query: (q) => app.tabs.get().flatMap((tab) => {
       const match = result(q, tab.id, tab.title, app.isTabDirty(tab.id) ? t('search.edited') : undefined, { kind: 'host', action: 'tab.activate', params: { id: tab.id } })
       return match ? [match] : []

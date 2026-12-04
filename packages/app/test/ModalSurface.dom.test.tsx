@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildDinksterRegistry, DinksterConnection, RequestFailure } from '@dinkster/client'
 import { asConnectionId, createSignal as createCoreSignal, DINKSTER_SCHEMA_WIRE_VERSION, setLocale, type NodeSchema, type Signal } from '@dinkster/core'
 import type { AppState, Tab } from '../src/app-state.js'
-import { ModalSurface } from '../src/ModalSurface.js'
+import { focusOnArrival, ModalSurface } from '../src/ModalSurface.js'
 import { WidgetEditor, type WidgetEditorState } from '../src/WidgetEditor.js'
 import { createAssetFieldImports } from '../src/asset-field-imports.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
@@ -16,6 +16,8 @@ import { importLitegraph } from '@dinkster/core'
 const noDownloads = () => ({ get: () => [], subscribe: () => () => {} })
 
 const assetLocationMethods = {
+  principalGeneration: createCoreSignal(0),
+  assetUrl: (digest: string) => `/api/assets/${encodeURIComponent(digest)}`,
   fetchAssetLocations: async () => [],
   fetchAssetLocationDetails: async () => [],
   fetchMountSettings: async () => ({ mounts: [], mountChangesAllowed: false }),
@@ -144,6 +146,7 @@ function mountWidget(ed: WidgetEditorState) {
   const [open, setOpen] = createSignal(true)
   const [viewport, setViewport] = createSignal({ x: 0, y: 0, scale: 1 })
   const app = {
+    backendsTick: createCoreSignal(0),
     commands: { get: (id: string) => id === 'workflow.queue' ? queue : undefined },
     modelDownloadJobsFor: noDownloads, backendForTab: () => ({
       protocol: 'v1',
@@ -312,6 +315,25 @@ describe('ModalSurface', () => {
     expect(backdrop.isTrusted).toBeFalsy()
     expect(handoff).not.toHaveBeenCalled()
     mounted.unmount()
+  })
+
+  it.each([false, true])('focuses an action that arrives after opening unless focus moved first, moved=%s', async (moved) => {
+    const root = document.createElement('div')
+    document.body.append(root)
+    const [ready, setReady] = createSignal(false)
+    const unmount = render(() => (
+      <ModalSurface title="Import image" modalId="canvas-import" focusArrives onRequestClose={() => {}}>
+        <Show when={ready()}><button type="button" data-testid="arrived" ref={focusOnArrival}>Import image</button></Show>
+      </ModalSurface>
+    ), root)
+    const close = root.querySelector<HTMLButtonElement>('[data-testid="modal-close"]')!
+    try {
+      expect(document.activeElement).toBe(root.querySelector('dialog'))
+      if (moved) close.focus()
+      setReady(true)
+      await Promise.resolve()
+      expect(document.activeElement).toBe(moved ? close : root.querySelector('[data-testid="arrived"]'))
+    } finally { unmount(); root.remove() }
   })
 
 })
@@ -2057,8 +2079,8 @@ describe('registered interactive widget expanded-editor integration', () => {
   it.each([
     ['INT', { min: 0, max: 4, step: 3 }, 2, '4', 4],
     ['FLOAT', { min: 0, max: 0.3, step: 0.1 }, 0.2, '0.27', 0.27],
-    ['FLOAT', { min: 0, max: 2, step: 0.1, round: false }, 0.2, '1.2346', 1.2346],
-    ['FLOAT', { min: 0, max: 2, step: 0.1, round: 0.001 }, 0.2, '1.2346', 1.235],
+    ['FLOAT', { min: 0, max: 2, step: 0.1 }, 0.2, '1.2346', 1.2346],
+    ['FLOAT', { min: 0, max: 2, step: 0.1, precision: 3 }, 0.2, '1.2346', 1.235],
   ] as const)('keeps compact stepping out of the optional %s popover and commits exact text explicitly', (type, options, initial, draft, committedValue) => {
     const mounted = mountWidget(widgetState(type, options, initial))
     const field = mounted.root.querySelector<HTMLInputElement>('[data-testid="widget-editor"] input')!
@@ -2076,7 +2098,7 @@ describe('registered interactive widget expanded-editor integration', () => {
   })
 
   it('previews the same rounded FLOAT slider value that Commit stores', () => {
-    const mounted = mountWidget(widgetState('FLOAT', { display: 'slider', min: 0, max: 1, step: 0.1, round: 0.25, precision: 2 }, 0.2))
+    const mounted = mountWidget(widgetState('FLOAT', { display: 'slider', min: 0, max: 1, step: 0.1, multiple: 0.25, precision: 2 }, 0.2))
     const slider = mounted.root.querySelector<HTMLElement>('[role="slider"]')!
     slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
     expect(mounted.root.querySelector<HTMLInputElement>('#widget-editor-value')!.value).toBe('0.25')
@@ -2088,7 +2110,7 @@ describe('registered interactive widget expanded-editor integration', () => {
   })
 
   it('keeps FLOAT slider drafts local until Commit and discards them on Cancel', () => {
-    const state = widgetState('FLOAT', { display: 'slider', min: -0.5, max: 2.5, step: 0.25, round: 0.01, precision: 2 }, 0.5)
+    const state = widgetState('FLOAT', { display: 'slider', min: -0.5, max: 2.5, step: 0.25, precision: 2 }, 0.5)
     const mounted = mountWidget(state)
     const slider = mounted.root.querySelector<HTMLElement>('[role="slider"]')!
     const field = mounted.root.querySelector<HTMLInputElement>('#widget-editor-value')!

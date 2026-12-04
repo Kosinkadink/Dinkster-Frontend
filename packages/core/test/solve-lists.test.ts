@@ -12,8 +12,9 @@
  */
 import { describe, expect, it } from 'vitest'
 import { typesCompatible } from '../src/schema/type-relations.js'
-import { asNodeId, asPortId } from '../src/ids.js'
-import type { GraphDef } from '../src/format/document.js'
+import { asGraphDefId, asLineageId, asNodeId, asPortId } from '../src/ids.js'
+import type { GraphDef, WorkflowDocument } from '../src/format/document.js'
+import { solveOccurrenceTypes } from '../src/compile/occurrence-solve.js'
 import { deriveBoundarySchema, type SchemaResolver } from '../src/schema/derive-boundary.js'
 import { type InputSpec, type NodeSchema, type OutputSpec, type TypeExpr } from '../src/schema/model.js'
 import { solveGraphTypes, typeProblemWords } from '../src/schema/solve.js'
@@ -306,6 +307,92 @@ describe('declared record connections', () => {
 // ---------------------------------------------------------------------------
 // Advisory compatibility
 // ---------------------------------------------------------------------------
+
+describe('exact declared list counts', () => {
+  const strings = list(concrete('STRING'))
+  const local: Record<string, NodeSchema> = {
+    Three: schemaOf('Three', [{ ...output('out', strings), listCount: 3 }]),
+    Empty: schemaOf('Empty', [{ ...output('out', strings), listCount: 0 }]),
+    Unknown: schemaOf('Unknown', [output('out', strings)]),
+    Preserve: schemaOf('Preserve', [{ ...input('in', strings), widget: { widgetType: 'LIST', options: {},
+      element: { widgetType: 'STRING', options: {} }, default: ['default'] } }, { ...output('out', strings), listCount: { input: 'in' } }]),
+    Formula: schemaOf('Formula', [input('items', strings), { ...output('out', strings), listCount: { formula: 'list_count(items) + 2' } }]),
+    Join: { ...schemaOf('Join', []), body: [{ kind: 'group', id: 'parts',
+      keys: { kind: 'numbered', prefix: 'part', start: 0, pad: 0 }, grows: 'link', minMembers: 0, maxMembers: 8,
+      value: { ...input('value', T('T')), acceptsList: true as const },
+    }, { ...output('out', strings), listCount: { input: 'value', group: 'parts' } }] },
+    Scalar: schemaOf('Scalar', [output('out', concrete('STRING'))]),
+  }
+  const resolveCounts: SchemaResolver = type => local[type]
+
+  it('propagates declared, joined and Formula counts without changing types or documents', () => {
+    const base = defOf({ nodes: { three: { type: 'Three' }, scalar: { type: 'Scalar' }, join: { type: 'Join' },
+      copy: { type: 'Preserve' }, formula: { type: 'Formula' }, cycle: { type: 'Preserve' } }, links: {
+      list: { from: ['three', 'out'], to: ['join', 'parts.part0'] },
+      item: { from: ['scalar', 'out'], to: ['join', 'parts.part1'] },
+      copy: { from: ['join', 'out'], to: ['copy', 'in'] },
+      formula: { from: ['copy', 'out'], to: ['formula', 'items'] },
+      cycle: { from: ['cycle', 'out'], to: ['cycle', 'in'] },
+    } })
+    const graph: GraphDef = { ...base, nodes: { ...base.nodes, join: { ...base.nodes.join!, dynamic: { parts: { members: ['part0', 'part1'] } } } } }
+    const before = JSON.stringify(graph)
+    const solved = solveGraphTypes(graph, resolveCounts)
+    expect(solved.listCountOf(n('copy'), 'output', 'out')).toBe(4)
+    expect(solved.listCountOf(n('formula'), 'output', 'out')).toBe(6)
+    expect(solved.listCountOf(n('scalar'), 'output', 'out')).toBeUndefined()
+    expect(solved.listCountOf(n('cycle'), 'output', 'out')).toBeUndefined()
+    expect(solved.portTypeOf(n('formula'), 'output', 'out')).toEqual(strings)
+    expect(solved.linkVerdicts.get('list' as never)).toBe('ok')
+    for (const [type, count] of [['Empty', 1], ['Unknown', undefined]] as const) {
+      const changed = { ...graph, nodes: { ...graph.nodes, three: { ...graph.nodes.three!, type } } }
+      expect(solveGraphTypes(changed, resolveCounts).listCountOf(n('copy'), 'output', 'out')).toBe(count)
+    }
+    expect(JSON.stringify(graph)).toBe(before)
+  })
+
+  it('keeps automatic Lookup membership unknown even with a held answer, while authored and Formula membership are known', () => {
+    for (const automatic of [{ lookup: 'pack.size', args: [] }, { formula: '1' }] as const) {
+      const source: NodeSchema = { ...schemaOf('Source', []), body: [{ ...input('size', concrete('INT')),
+        widget: { widgetType: 'INT', options: {}, default: 1 }, automatic }, {
+        kind: 'group', id: 'parts', grows: { count: 'size' }, minMembers: 0, maxMembers: 8,
+        keys: { kind: 'numbered', prefix: 'part', start: 1, pad: 0 },
+        member: [{ ...output('out', strings), listCount: 3 }],
+      }, { ...output('total', strings), listCount: { formula: 'size * 3' } }] }
+      for (const authored of [false, true]) {
+        const base = defOf({ nodes: { source: { type: 'Source' } } })
+        const graph = { ...base, nodes: { ...base.nodes, source: { ...base.nodes.source!, values: authored ? { size: 1 } : {} } } }
+        for (const held of [false, true]) {
+          const result = solveGraphTypes(graph, () => source, held ? { lookupAnswers: () => ({ state: 'ready', answer: 1 }) } : {})
+          for (const port of ['parts.part1.out', 'total'])
+            expect(result.listCountOf(n('source'), 'output', port)).toBe(authored || 'formula' in automatic ? 3 : undefined)
+        }
+      }
+    }
+  })
+
+  it('uses concrete occurrence producers instead of inner defaults and preserves zero and unknown', () => {
+    const root = defOf({ nodes: { aSource: { type: 'Three' }, bSource: { type: 'Empty' },
+      a: { type: '#body' }, b: { type: '#body' } }, links: {
+      a: { from: ['aSource', 'out'], to: ['a', 'in'] }, b: { from: ['bSource', 'out'], to: ['b', 'in'] },
+    } })
+    const body: GraphDef = { ...defOf({ nodes: { copy: { type: 'Preserve' } } }), id: asGraphDefId('body'), boundary: { body: [
+      { kind: 'input', id: 'in', binds: { kind: 'port', node: n('copy'), port: asPortId('in') } },
+      { kind: 'output', id: 'out', binds: { kind: 'port', node: n('copy'), port: asPortId('out') } },
+    ] } }
+    const document: WorkflowDocument = { format: 'dinkster-workflow', formatVersion: 1, lineage: asLineageId('counts'),
+      root: root.id, graphs: { g0: root, body }, view: { graphs: {} } }
+    const before = JSON.stringify(document)
+    const solved = solveOccurrenceTypes(document, resolveCounts, root.id, [])!
+    for (const [node, count] of [['a', 3], ['b', 0]] as const) {
+      expect(solved.listCountOf(n(node), 'output', 'out')).toBe(count)
+      expect(solveOccurrenceTypes(document, resolveCounts, 'body', [n(node)])!.listCountOf(n('copy'), 'output', 'out')).toBe(count)
+    }
+    const unknown = { ...document, graphs: { ...document.graphs, g0: { ...root,
+      nodes: { ...root.nodes, aSource: { ...root.nodes.aSource!, type: 'Unknown' } } } } }
+    expect(solveOccurrenceTypes(unknown, resolveCounts, root.id, [])!.listCountOf(n('a'), 'output', 'out')).toBeUndefined()
+    expect(JSON.stringify(document)).toBe(before)
+  })
+})
 
 describe('typesCompatible with lists', () => {
   it('same closed lists match; different elements do not; nesting is exact', () => {

@@ -1,3 +1,4 @@
+import { ProductScrollbar } from '@dinkster/ui'
 import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
 import type { DocsDescriptor, DocsLocaleDescriptor } from '@dinkster/client'
 import { t, type MessageParams } from '@dinkster/core'
@@ -111,7 +112,7 @@ export function NodeHelpPanel(props: { readonly app: AppState; readonly locale: 
   }
 
   return (
-    <div class="rail-panel-body node-help-panel" data-testid="node-help-panel">
+    <><div class="rail-panel-body node-help-panel" data-testid="node-help-panel">
       <Show when={state().kind === 'idle'}><ProductEmptyState class="node-help-state" title={message('nodeHelp.state.idle')} /></Show>
       <Show when={state().kind === 'loading'}><ProductEmptyState class="node-help-state" tone="loading" title={message('nodeHelp.state.loading')} /></Show>
       <Show when={state().kind === 'missing' || state().kind === 'error'}>
@@ -128,6 +129,6 @@ export function NodeHelpPanel(props: { readonly app: AppState; readonly locale: 
           <Markdown blocks={loaded().blocks} assets={loaded().assets} />
         </article>
       )}</Show>
-    </div>
+    </div><ProductScrollbar /></>
   )
 }

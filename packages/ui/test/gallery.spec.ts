@@ -483,6 +483,167 @@ test('multiline fields grow, scroll at their height cap, and shrink after deleti
   expect(await height()).toBe(short)
 })
 
+test('the drawn scrollbar replaces the browser bar, follows scrolling, drags and pages', async ({ page }) => {
+  await page.goto('/#scrollbars')
+  const list = page.locator('[data-example="vertical"]')
+  const bar = page.locator('[data-example="vertical"] + .dinkster-scrollbar[data-axis="y"]')
+  const thumb = bar.locator('.dinkster-scrollbar-thumb')
+  const color = () => thumb.evaluate((element) => getComputedStyle(element).backgroundColor)
+  expect(await list.evaluate((element: HTMLElement) => ({ native: getComputedStyle(element).scrollbarWidth, width: element.offsetWidth - element.clientWidth }))).toEqual({ native: 'none', width: 2 })
+  await expect(bar).toBeVisible()
+  await expect(page.locator('[data-example="vertical"] ~ .dinkster-scrollbar[data-axis="x"]').first()).toBeHidden()
+  expect(await color()).toBe(await token(page, '--dinkster-border-subtle'))
+  const track = (await bar.boundingBox())!
+  const listBox = (await list.boundingBox())!
+  expect(track.x + track.width).toBeCloseTo(listBox.x + listBox.width - 1, 0)
+  expect(track.width).toBe(8)
+
+  await list.evaluate((element) => { element.scrollTop = (element.scrollHeight - element.clientHeight) / 2 })
+  await expect.poll(async () => (await thumb.boundingBox())!.y - track.y).toBeCloseTo((track.height - (await thumb.boundingBox())!.height) / 2, 0)
+  await list.evaluate((element) => { element.scrollTop = 0 })
+  await expect.poll(async () => (await thumb.boundingBox())!.y).toBeCloseTo(track.y, 0)
+
+  const start = (await thumb.boundingBox())!
+  await page.mouse.move(start.x + 4, start.y + start.height / 2)
+  await expect.poll(color).toBe(await token(page, '--dinkster-border-hover'))
+  await page.mouse.down()
+  await page.mouse.move(start.x + 4, start.y + start.height / 2 + 40, { steps: 4 })
+  expect(await color()).toBe(await token(page, '--dinkster-border-strong'))
+  const range = await list.evaluate((element) => element.scrollHeight - element.clientHeight)
+  expect(await list.evaluate((element) => element.scrollTop)).toBeCloseTo(40 * range / (track.height - start.height), -1)
+  await page.mouse.up()
+
+  const before = await list.evaluate((element) => element.scrollTop)
+  await page.mouse.click(track.x + 4, track.y + track.height - 2)
+  const pageLength = await list.evaluate((element) => element.clientHeight * 0.875)
+  expect(await list.evaluate((element) => element.scrollTop)).toBeCloseTo(before + pageLength, 0)
+
+  const strip = page.locator('[data-example="horizontal"]')
+  await expect(page.locator('[data-example="horizontal"] ~ .dinkster-scrollbar[data-axis="x"]')).toBeVisible()
+  await expect(page.locator('[data-example="horizontal"] + .dinkster-scrollbar[data-axis="y"]')).toBeHidden()
+  await strip.evaluate((element) => { element.scrollLeft = element.scrollWidth })
+  const stripThumb = (await page.locator('[data-example="horizontal"] ~ .dinkster-scrollbar[data-axis="x"] .dinkster-scrollbar-thumb').boundingBox())!
+  const stripBox = (await strip.boundingBox())!
+  await expect.poll(async () => (await page.locator('[data-example="horizontal"] ~ .dinkster-scrollbar[data-axis="x"] .dinkster-scrollbar-thumb').boundingBox())!.x + stripThumb.width).toBeCloseTo(stripBox.x + stripBox.width - 1, 0)
+})
+
+test('wheel input over drawn bars scrolls their own surface', async ({ page }) => {
+  await page.goto('/#scrollbars')
+  const list = page.locator('[data-example="vertical"]')
+  const bar = page.locator('[data-example="vertical"] + .dinkster-scrollbar[data-axis="y"]')
+  await expect(bar).toBeVisible()
+  const track = (await bar.boundingBox())!
+  await page.mouse.move(track.x + 4, track.y + track.height - 2)
+  await page.mouse.wheel(0, 123)
+  await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBe(123)
+  const thumb = (await bar.locator('.dinkster-scrollbar-thumb').boundingBox())!
+  await page.mouse.move(thumb.x + 4, thumb.y + thumb.height / 2)
+  await page.mouse.wheel(0, -43)
+  await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBe(80)
+
+  const strip = page.locator('[data-example="horizontal"]')
+  const horizontal = page.locator('[data-example="horizontal"] ~ .dinkster-scrollbar[data-axis="x"]')
+  await expect(horizontal).toBeVisible()
+  const horizontalBox = (await horizontal.boundingBox())!
+  await page.mouse.move(horizontalBox.x + horizontalBox.width / 2, horizontalBox.y + 4)
+  await page.mouse.wheel(97, 0)
+  await expect.poll(() => strip.evaluate((element) => element.scrollLeft)).toBe(97)
+  await page.keyboard.down('Shift')
+  await page.mouse.wheel(0, 41)
+  await page.keyboard.up('Shift')
+  await expect.poll(() => strip.evaluate((element) => element.scrollLeft)).toBe(138)
+
+  const outer = page.locator('[data-example="nested"]')
+  const inner = page.locator('[data-example="nested-list"]')
+  const innerBar = page.locator('[data-example="nested-list"] + .dinkster-scrollbar[data-axis="y"]')
+  await innerBar.scrollIntoViewIfNeeded()
+  const outerBefore = await outer.evaluate((element) => element.scrollTop)
+  const innerBox = (await innerBar.boundingBox())!
+  await page.mouse.move(innerBox.x + 4, innerBox.y + innerBox.height / 2)
+  await page.mouse.wheel(0, 113)
+  await expect.poll(() => inner.evaluate((element) => element.scrollTop)).toBe(113)
+  expect(await outer.evaluate((element) => element.scrollTop)).toBe(outerBefore)
+
+  const beforeLine = await list.evaluate((element) => element.scrollTop)
+  const lineHeight = await list.evaluate((element) => Number.parseFloat(getComputedStyle(element).lineHeight))
+  await bar.dispatchEvent('wheel', { deltaY: 2, deltaMode: 1 })
+  expect(await list.evaluate((element) => element.scrollTop)).toBeCloseTo(beforeLine + 2 * lineHeight, 0)
+  const beforePage = await list.evaluate((element) => element.scrollTop)
+  const pageHeight = await list.evaluate((element) => element.clientHeight)
+  await bar.dispatchEvent('wheel', { deltaY: 1, deltaMode: 2 })
+  expect(await list.evaluate((element) => element.scrollTop)).toBe(beforePage + pageHeight)
+  await bar.dispatchEvent('wheel', { deltaY: 37, ctrlKey: true })
+  expect(await list.evaluate((element) => element.scrollTop)).toBe(beforePage + pageHeight)
+
+  await page.goto('/#dropdowns')
+  const choice = page.getByRole('combobox', { name: 'Long list', exact: true })
+  await choice.click()
+  const choices = page.locator(`[id=${JSON.stringify(await choice.getAttribute('aria-controls'))}]`)
+  const candidate = choices.getByRole('option').nth(5)
+  await candidate.hover()
+  await expect(candidate).toHaveAttribute('data-active', 'true')
+  const candidateText = (await candidate.textContent())!.trim()
+  const inside = (await choices.locator('.dinkster-scrollbar[data-axis="y"]').boundingBox())!
+  const pageBefore = await page.evaluate(() => document.scrollingElement!.scrollTop)
+  await page.mouse.move(inside.x + inside.width / 2, inside.y + inside.height / 2)
+  await page.mouse.wheel(0, 151)
+  await expect.poll(() => choices.evaluate((element) => element.scrollTop)).toBe(151)
+  await expect(choices.locator('[data-active="true"]')).toHaveCount(0)
+  expect(await page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(pageBefore)
+  await choice.press('Enter')
+  await expect(choice).toHaveText(candidateText)
+
+  await page.getByRole('button', { name: 'Toggle canvas list', exact: true }).click()
+  const canvasOptions = page.getByRole('listbox', { name: 'Canvas environment options', exact: true })
+  await canvasOptions.scrollIntoViewIfNeeded()
+  const canvasCandidate = canvasOptions.getByRole('option').nth(5)
+  await canvasCandidate.hover()
+  await expect(canvasCandidate).toHaveAttribute('data-active', 'true')
+  const canvasRail = (await canvasOptions.locator('xpath=following-sibling::div[@data-axis="y"]').boundingBox())!
+  const canvasPageBefore = await page.evaluate(() => document.scrollingElement!.scrollTop)
+  await page.mouse.move(canvasRail.x + canvasRail.width / 2, canvasRail.y + canvasRail.height / 2)
+  await page.mouse.wheel(0, 151)
+  await expect.poll(() => canvasOptions.evaluate((element) => element.scrollTop)).toBe(151)
+  await expect(canvasOptions.locator('[data-active="true"]')).toHaveCount(0)
+  expect(await page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(canvasPageBefore)
+})
+
+test('every element that scrolls on any gallery page draws the shared scrollbar', async ({ page }) => {
+  test.setTimeout(240_000)
+  const source = await readFile(new URL('../gallery/main.tsx', import.meta.url), 'utf8')
+  const routes = [...new Set(Array.from(source.matchAll(/route\(\) === '(#[a-z0-9-]+)'/g), (match) => match[1]!))]
+  expect(routes.length).toBeGreaterThan(40)
+  const missing: string[] = []
+  for (const route of routes) {
+    await page.goto(`/${route}`)
+    await page.evaluate(() => document.fonts.ready)
+    await page.waitForTimeout(150)
+    missing.push(...await page.evaluate((route) => {
+      const elements = Array.from(document.querySelectorAll('body *'))
+        .filter((element) => {
+          const style = getComputedStyle(element)
+          const scrolls = (style.overflowY === 'auto' || style.overflowY === 'scroll') && element.scrollHeight > element.clientHeight + 1
+            || (style.overflowX === 'auto' || style.overflowX === 'scroll') && element.scrollWidth > element.clientWidth + 1
+          return scrolls && !element.hasAttribute('data-dinkster-scroll')
+        })
+        .map((element) => `${route} ${element.tagName.toLowerCase()}.${element.className}`)
+      // The document scrolls with overflow visible, so it needs its own visible page bar.
+      const root = document.documentElement
+      const documentAxes = [
+        ['y', root.scrollHeight - root.clientHeight],
+        ['x', root.scrollWidth - root.clientWidth],
+      ] as const
+      for (const [axis, range] of documentAxes) {
+        if (range > 1 && !document.querySelector(`.dinkster-scrollbar[data-page][data-axis="${axis}"]:not([hidden])`)) {
+          elements.push(`${route} document ${axis}`)
+        }
+      }
+      return elements
+    }, route))
+  }
+  expect(missing).toEqual([])
+})
+
 test('run activity distinguishes concurrent running jobs from queued jobs and respects reduced motion', async ({ page }) => {
   await page.goto('/#controls')
   const one = page.getByRole('img', { name: '1 running', exact: true })
@@ -517,34 +678,38 @@ const token = (page: Page, name: string) =>
     return color
   }, name)
 
-test('unavailable ordinary buttons use the plain body without changing their words', async ({ page }) => {
+test('a dimmed button keeps its own body and fades as a whole', async ({ page }) => {
   await page.goto('/#controls')
-  const plain = page.getByRole('button', { name: 'Neutral dim', exact: true })
-  const plainBody = await background(plain)
-  for (const [role, roleWords] of [
-    ['Add', 'rgb(50, 230, 197)'],
-    ['Remove', 'rgb(255, 150, 140)'],
-    ['Neutral', 'rgb(240, 245, 245)'],
-  ]) {
-    for (const fill of ['', ' solid']) {
+  const opacity = String(Number(await page.evaluate(() =>
+    getComputedStyle(document.documentElement).getPropertyValue('--dinkster-interaction-disabled-opacity'),
+  )))
+  const look = (locator: Locator) =>
+    locator.evaluate((element) => {
+      const style = getComputedStyle(element)
+      return [style.color, style.backgroundColor, style.borderTopColor, style.filter]
+    })
+  for (const role of ['Add', 'Remove', 'Neutral']) {
+    for (const [usableName, fill] of [[`${role} dim`, ''], [`${role} solid`, ' solid']] as const) {
+      const usable = await look(page.getByRole('button', { name: usableName, exact: true }))
       const button = page.getByRole('button', { name: `${role}${fill} disabled`, exact: true })
-      const words = fill ? 'rgb(164, 181, 183)' : roleWords!
       await expect(button).toBeDisabled()
-      await expect(button).toHaveCSS('color', words)
-      await expect(button).toHaveCSS('background-color', plainBody)
-      await expect(button).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)')
-      await button.evaluate((element: HTMLButtonElement) => {
-        element.disabled = false
-        element.setAttribute('aria-disabled', 'true')
-      })
-      await expect(button).toHaveCSS('background-color', plainBody)
-      await expect(button).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)')
-      await expect(button).toHaveCSS('color', words)
+      for (const unavailable of ['disabled', 'aria-disabled']) {
+        if (unavailable === 'aria-disabled')
+          await button.evaluate((element: HTMLButtonElement) => {
+            element.disabled = false
+            element.setAttribute('aria-disabled', 'true')
+          })
+        await button.hover()
+        expect(await look(button)).toEqual(usable)
+        await expect(button).toHaveCSS('opacity', opacity)
+        await expect(button).toHaveCSS('cursor', 'default')
+      }
     }
   }
+  const usableSolid = await look(page.getByRole('button', { name: 'Add solid', exact: true }))
   const pending = page.getByRole('button', { name: 'Add solid pending', exact: true })
   await expect(pending).toHaveAttribute('aria-busy', 'true')
-  expect(await background(pending)).not.toBe(plainBody)
+  expect(await look(pending)).toEqual(usableSolid)
 })
 
 test('solid buttons keep readable text from the first enabled frame', async ({ page }) => {
@@ -1664,7 +1829,7 @@ test('pending confirmation dismissal controls dim without a page root and recove
   await cancel.dispatchEvent('click')
   await expect(dialog).toBeVisible()
   await expect(action).toHaveAttribute('aria-busy', 'true')
-  await expect(action).toHaveCSS('opacity', '1')
+  await expect(action).toHaveCSS('opacity', '0.45')
   await expect(action.locator('.dinkster-spinner')).toBeVisible()
   for (let press = 0; press < 4; press += 1) await page.keyboard.press('Escape')
   await page.mouse.click(1, 1)
@@ -1893,7 +2058,7 @@ test('context menus keep 12 px sides, one label column and a check column only w
   ).toHaveScreenshot('context-menus.png')
 })
 
-test('the canvas corner bar keeps one width right-justified under the minimap, its menus open straight above it, and the runs list beside Run takes the outline of the bars', async ({
+test('the canvas corner bar keeps one width right-justified under the minimap, its menus open straight above it, and Run sits on its teal fill beside a neutral runs list', async ({
   page,
 }) => {
   await page.goto('/#canvas-chrome')
@@ -1928,10 +2093,10 @@ test('the canvas corner bar keeps one width right-justified under the minimap, i
   const outlines = await page.evaluate(() => {
     const style = (selector: string) => getComputedStyle(document.querySelector(selector)!)
     const run = (id: string) => ({
-      run: style(`[data-testid="canvas-chrome-run-${id}"] .workflow-queue-submit`).borderTopColor,
-      list: style(`[data-testid="canvas-chrome-run-${id}"] .workflow-queue-toggle`).borderTopColor,
-      runBackground: style(`[data-testid="canvas-chrome-run-${id}"] .workflow-queue-submit`).backgroundColor,
-      listBackground: style(`[data-testid="canvas-chrome-run-${id}"] .workflow-queue-toggle`).backgroundColor,
+      runBackground: style(`[data-testid="canvas-chrome-run-${id}"] [data-testid="queue-button"]`).backgroundColor,
+      listBackground: style(`[data-testid="canvas-chrome-run-${id}"] [data-testid="workflow-queue-toggle"]`).backgroundColor,
+      runColor: style(`[data-testid="canvas-chrome-run-${id}"] [data-testid="queue-button"]`).color,
+      listColor: style(`[data-testid="canvas-chrome-run-${id}"] [data-testid="workflow-queue-toggle"]`).color,
     })
     return {
       bar: style('[data-testid="canvas-chrome-corner-small"] .canvas-corner-bar').borderTopColor,
@@ -1939,8 +2104,6 @@ test('the canvas corner bar keeps one width right-justified under the minimap, i
       minimapBackground: style('[data-testid="canvas-chrome-corner-settings"] [data-testid="minimap-settings"]').backgroundColor,
       minimapGroupBackground: style('[data-testid="canvas-chrome-corner-settings"] .canvas-corner-split').backgroundColor,
       zoomBackground: style('[data-testid="canvas-chrome-corner-zoom"] [data-testid="canvas-zoom-level"]').backgroundColor,
-      fitColor: style('[data-testid="canvas-chrome-corner-small"] [data-testid="canvas-fit-view"]').color,
-      listColor: style('[data-testid="canvas-chrome-run-ready"] .workflow-queue-toggle').color,
       ready: run('ready'),
       off: run('off'),
     }
@@ -1948,14 +2111,14 @@ test('the canvas corner bar keeps one width right-justified under the minimap, i
   expect(outlines.minimapBackground).toBe('rgba(0, 0, 0, 0)')
   expect(outlines.minimapGroupBackground).not.toBe(outlines.minimapBackground)
   expect(outlines.zoomBackground).toBe(outlines.minimapGroupBackground)
-  expect(outlines.ready.list).toBe(outlines.bar)
   expect(outlines.menu).toBe(outlines.bar)
-  expect(outlines.listColor).toBe(outlines.fitColor)
-  expect(outlines.ready.run).not.toBe(outlines.bar)
-  expect(outlines.off.list).toBe(outlines.ready.list)
+  // Run is the add look on the opaque accent fill, which it keeps when dimmed; the list beside it is the neutral button whether Run is on or off.
+  expect(outlines.ready.runBackground).toBe('rgb(25, 60, 56)')
+  expect(outlines.ready.runColor).toBe('rgb(50, 230, 197)')
+  expect(outlines.ready.listBackground).not.toBe(outlines.ready.runBackground)
+  expect(outlines.ready.listColor).not.toBe(outlines.ready.runColor)
+  expect(outlines.off.runBackground).toBe(outlines.ready.runBackground)
   expect(outlines.off.listBackground).toBe(outlines.ready.listBackground)
-  expect(outlines.off.run).toBe(outlines.bar)
-  expect(outlines.off.runBackground).toBe('rgba(0, 0, 0, 0)')
   expect(Math.round((await page.getByTestId('canvas-chrome-run-off').locator('.workflow-queue-buttons').boundingBox())!.height)).toBe(36)
   await expect(
     page.getByRole('heading', { name: 'Canvas corner, view bar and Run' }).locator('xpath=ancestor::section[1]'),

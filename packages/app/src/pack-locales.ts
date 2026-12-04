@@ -303,7 +303,10 @@ const translateSchema = (
     body: translatedRows(schema.body),
     ...(schema.validate === undefined ? {} : { validate: schema.validate.map((rule) => ({
       ...rule,
-      message: messageFor(rule.message),
+      message: typeof rule.message === 'string' ? messageFor(rule.message) : {
+        ...rule.message,
+        ...(rule.message.fallback === undefined ? {} : { fallback: messageFor(rule.message.fallback) }),
+      },
       ...(rule.fixLabel === undefined ? {} : { fixLabel: messageFor(rule.fixLabel) }),
     })) }),
     ...(searchTerms.length > 0 ? { searchTerms } : {}),

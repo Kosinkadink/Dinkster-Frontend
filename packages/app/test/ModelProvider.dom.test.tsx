@@ -1,5 +1,6 @@
 import { render } from 'solid-js/web'
 import { createSignal } from 'solid-js'
+import { createSignal as createCoreSignal } from '@dinkster/core'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ModelProvider, type ModelProviderConnection } from '../src/ModelProvider.js'
 import { ModelSettings } from '../src/ModelSettings.js'
@@ -34,10 +35,11 @@ it('masks and clears private input, confirms forgetting, and never starts a mode
     restartRequired: false, pendingRemovals: [],
   }
   const folders = {
+    principalGeneration: createCoreSignal(0),
     fetchModelSettings: async () => settings, onMountsChanged: () => () => {},
     updateModelSettings: async () => settings, setModelLocationEnabled: async () => settings,
   }
-  const dispose = render(() => <ModelSettings connection={folders} providerConnection={connection} backendLabel="Engine" backendUrl="https://remote.example" />, root)
+  const dispose = render(() => <ModelSettings connection={folders} providerConnection={connection} backendUrl="https://remote.example" />, root)
   try {
     await Promise.resolve(); await Promise.resolve()
     expect(root.querySelector('[data-testid="model-provider"]')).toBeNull()

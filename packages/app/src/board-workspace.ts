@@ -1,8 +1,9 @@
 import {
-  BOARD_MAX_NAME, BOARD_MEDIA_TYPE, DocumentStore, assetMultiSelect, boardMediaKindOf, buildGraphConnectivity, connectSharedBoardSession, coreCommandRegistry, createLocalBoardSession, createSignal, defaultValuesOf, documentResolver, effectiveWidgetDefault, elabInputsOf, elaborateInterface, emptyBoard, exposedKey, exposedToJson, isAssetWidgetInput, isValidCollabTitle, jsonSameValue, loadBoard, loadDocument, planBoardCommand, t, valueKeyOf,
+  BOARD_MAX_NAME, BOARD_MEDIA_TYPE, DocumentStore, assetMultiSelect, boardMediaKindOf, buildGraphConnectivity, connectSharedBoardSession, coreCommandRegistry, createLocalBoardSession, createSignal, initialValuesOf, documentResolver, effectiveWidgetDefault, elabInputsOf, elaborateInterface, emptyBoard, exposedKey, exposedToJson, isAssetWidgetInput, isValidCollabTitle, jsonSameValue, loadBoard, loadDocument, planBoardCommand, t, valueKeyOf,
   type AssetRef, type BoardAsset, type BoardCardItem, type BoardCardSource, type BoardDocument, type BoardItemInput, type BoardRect, type BoardSession, type BoardTake, type CollabSessionDescriptor, type ControllerMode, type Json, type NodeSchema, type SharedBoardSession, type WorkflowDocument,
 } from '@dinkster/core'
 import type { AssetUploadDestination, DinksterConnection, LibraryRecord } from '@dinkster/client'
+import { invalidatePageReads } from '@dinkster/ui'
 import type { CollabTransport } from './collab.js'
 import { PresenceChannel } from './collab-presence.js'
 import { assetUploadPolicy, isCompatible } from './asset-browser/helpers.js'
@@ -60,7 +61,7 @@ function cardFace(document: WorkflowDocument, kind: BoardCardItem['kind'], name:
   while (document.graphs[root]) root += '-copy'
   const schema = documentResolver(document, resolve)(`#${document.root}`)
   if (!schema) throw new Error('Blueprint inputs are unavailable')
-  const values = defaultValuesOf(schema) as Record<string, Json>
+  const values = initialValuesOf(schema) as Record<string, Json>
   const wrapped = loadDocument({
     ...document, root,
     graphs: { ...document.graphs, [root]: {
@@ -258,6 +259,8 @@ export class BoardWorkspace {
           const presence = entry.shared.presence
           stops.push(() => presence.dispose(), session.status.subscribe((status) => {
             if (status === 'closed' || status === 'error') presence.dispose()
+            const connection = this.options.mediaConnection(entry.baseUrl)
+            if (status === 'closed' && connection) invalidatePageReads(connection)
           }))
         }
         subscriptions.set(entry, () => { for (const stop of stops) stop() })
@@ -287,9 +290,11 @@ export class BoardWorkspace {
   isDirty(id: string): boolean {
     const entry = this.entries.get().find((candidate) => candidate.id === id)
     const saved = this.saved.get(id)
-    return entry !== undefined && (saved === undefined || saved.connection !== this.options.mediaConnection(entry.baseUrl) ||
+    if (!entry) return false
+    if (!saved) return Object.keys(entry.session.doc.items).length > 0
+    return saved.connection !== this.options.mediaConnection(entry.baseUrl) ||
       saved.record.name !== entry.title ||
-      !jsonSameValue(entry.session.doc as unknown as Json, saved.snapshot as unknown as Json))
+      !jsonSameValue(entry.session.doc as unknown as Json, saved.snapshot as unknown as Json)
   }
 
   /** Serialize saves for the exact open entry, never a same-identity replacement. */
@@ -896,6 +901,10 @@ export class BoardWorkspace {
       .filter((descriptor) => descriptor.scope === this.scope && descriptor.documentKind === 'board')
   }
 
+  savedRecordId(id: string): string | undefined {
+    return this.saved.get(id)?.record.id
+  }
+
   async share(id: string): Promise<BoardEntry> {
     if (this.disposed) throw new Error('Board workspace is closed')
     const entry = this.entries.get().find((entry) => entry.id === id)
@@ -903,6 +912,8 @@ export class BoardWorkspace {
     if (entry.shared) return entry
     if (this.pending.has(id)) throw new Error('Board publication is already in progress')
     this.pending.add(id)
+    const connection = this.options.mediaConnection(entry.baseUrl)
+    if (connection) invalidatePageReads(connection)
     const revision = entry.session.revision
     const snapshot = entry.session.doc
     const name = entry.name
@@ -916,9 +927,10 @@ export class BoardWorkspace {
           this.entries.get().includes(entry) && entry.session.revision === revision && entry.session.doc === snapshot && entry.name === name)
       } catch (error) {
         void this.options.transport.end(entry.baseUrl, descriptor.sessionId).catch(() => undefined)
+          .finally(() => { if (connection) invalidatePageReads(connection) })
         throw error
       }
-    } finally { this.pending.delete(id) }
+    } finally { if (connection) invalidatePageReads(connection); this.pending.delete(id) }
   }
 
   async join(sessionId: string, stillWanted: () => boolean = () => true): Promise<BoardEntry> {
@@ -1008,7 +1020,10 @@ export class BoardWorkspace {
   async end(id: string): Promise<void> {
     const entry = this.entries.get().find((entry) => entry.id === id)
     if (!entry?.shared) throw new Error('This Board is not shared')
-    await this.options.transport.end(entry.baseUrl, entry.shared.descriptor.sessionId)
+    const connection = this.options.mediaConnection(entry.baseUrl)
+    if (connection) invalidatePageReads(connection)
+    try { await this.options.transport.end(entry.baseUrl, entry.shared.descriptor.sessionId) }
+    finally { if (connection) invalidatePageReads(connection) }
     if (this.entries.get().includes(entry)) this.leave(id)
   }
 

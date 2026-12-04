@@ -8,9 +8,10 @@
  * links) lives in the controller/renderer overlay, never in the document.
  */
 
-import { createEffect, createMemo, createSignal as createSolidSignal, on, onCleanup, onMount, Show, For, Index, untrack, type JSX } from 'solid-js'
+import { createEffect, createMemo, createSignal as createSolidSignal, on, onCleanup, onMount, Show, For, Index, Switch, Match, untrack, type JSX } from 'solid-js'
 import type { ExecutionLogEntry, ExecutionState, LookupClient, PreviewData } from '@dinkster/client'
 import {
+  autoSpecialization,
   buildScene,
   groupItemGeometry,
   GROUP_HEADER_HEIGHT,
@@ -57,6 +58,10 @@ import {
   type PresenceActor,
   type StoredValueRow,
   type LayoutRow,
+  layoutNode,
+  withPreviewRegion,
+  type NodeLayout,
+  projectNodeLayoutWidth,
   type Scene,
   type SceneLinkEnd,
   type SceneNetStub,
@@ -90,13 +95,15 @@ import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputPro
 import type { ExecutedImage } from './executed-image-inventory.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { colorFieldHasOpacity, colorKind, isCurveValue, isProjectDefaultTarget, isSaveTarget, resolveColorText, saveTargetDraft, type CurveValue } from '@dinkster/widgets'
-import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductConfirmationDialog, ProductPath, ProductRefusal, ProductSecretDialog } from '@dinkster/ui'
+import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductConfirmationDialog, ProductPath, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductScrollbar, type CanvasCropBox } from '@dinkster/ui'
+import { secretNamesRead } from './secret-names.js'
 import {
   activeLocale,
   coreCommandRegistry,
   createTransactionBuilder,
   executeCommand,
   defaultValuesOf,
+  initialValuesOf,
   formatByteProgress,
   formatByteSize,
   hasKnownLinkDropAnchorType,
@@ -116,6 +123,7 @@ import {
   elabOutputsOf,
   effectiveOccurrenceTopology,
   effectiveWidgetDefault,
+  parseTypedLiteralWire,
   normalizedComboOptions,
   elabInputsOf,
   lookupSitesOf,
@@ -145,6 +153,10 @@ import {
   samePortRef,
   serializeSelection,
   serializeSurfaceSelections,
+  exposedParameters,
+  exposedKey,
+  exposedPreviews,
+  exposedPreviewKey,
   type AskRequest,
   type AssetRef,
   type CommandInvocation,
@@ -165,6 +177,7 @@ import {
   type MenuTarget,
   type ResolvedMenuGroup,
   type NodeSchema,
+  type NodeData,
   type CompanionSourceMap,
   type ResolvedGeometryItem,
   type ViewBookmark,
@@ -173,10 +186,7 @@ import {
   type WorkflowDocument,
   widgetRepresentationChoices,
 } from '@dinkster/core'
-import CheckCircle2 from 'lucide-solid/icons/circle-check'
-import { ArrowDownToLine, ChevronLeft, ChevronRight, CopyPlus, Download, ExternalLink, Images, Maximize2, Plus, Rotate3d, Workflow } from 'lucide-solid'
-import FileUp from 'lucide-solid/icons/file-up'
-import LoaderCircle from 'lucide-solid/icons/loader-circle'
+import { ArrowDownToLine, ChevronLeft, ChevronRight, CopyPlus, Download, ExternalLink, Film, Image as ImageIcon, Images, Maximize2, Plus, Rotate3d, Workflow } from 'lucide-solid'
 import Snowflake from 'lucide-solid/icons/snowflake'
 import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import X from 'lucide-solid/icons/x'
@@ -198,7 +208,7 @@ import { inRowValueKept, tabDocumentUnchanged, widgetEditorAnchorAlive, widgetEd
 import { createAssetFieldImports } from './asset-field-imports.js'
 import { RowFocusOverlay, type RowFocusState, type RowRepresentation } from './editors/RowFocusOverlay.js'
 import type { RowBox } from './editors/row-placement.js'
-import type { ExecutedImagePreview } from './scene-overlays.js'
+import type { ExecutedImagePreview, SceneOverlayModel } from './scene-overlays.js'
 import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics, retainProvenExecution, withRecordedAutomaticValues, type SelectedInputPreview } from './scene-overlays.js'
 import { compilerProblemMessage, composeCanvasProblemDiagnostics, deriveProblemProjection, executionProblemDiagnostics, problemDisplay, type NodeProblemKind, type NodeProblemMap } from './problem-display.js'
 import { problemBoxLines, problemBoxRows, runtimeProblemBoxLines, type ProblemBoxLine } from './problem-box.js'
@@ -213,7 +223,6 @@ import { catalogNodeKey, runSearchAction } from './universal-search.js'
 import { isNativeTextScopeTarget, shortcutSuppressed } from './settings.js'
 import { bookmarkJumpMode, bookmarkJumpPlan, bookmarkMarkerWorldPoint, bookmarkSaveMode, bookmarkViewFromViewport, bookmarkViewportForView, createCameraAnimator, viewportCenteredOnNode, type BookmarkJumpPlan } from './bookmark-camera.js'
 import { Icon } from './Icon.js'
-import { autoSpecialization } from './dynamic-slot.js'
 import { cornerMenuMaxHeight, setupMinimap, type MinimapMarker } from './minimap.js'
 import { CanvasCornerControls, CanvasGraphPath, MINIMAP_SWITCHES, type CanvasCornerMenu } from './CanvasChrome.js'
 import { NodePalette, type PaletteAnchor, type PaletteEntry } from './NodePalette.js'
@@ -227,20 +236,20 @@ import { NamePrompt } from './NamePrompt.js'
 import { nodeHeaderTooltipImmediate, type TooltipController } from './tooltips.js'
 import { deprecationBadgeInfo, subgraphBadgeInfo } from './badge-info.js'
 import { isInNodeTextEditor, unresolvedAssetBasename, WidgetEditor, withMaterializeFrames, type EditorTarget, type WidgetEditorState } from './WidgetEditor.js'
+import { widgetInputValueCommand } from './widget-editor-command.js'
 import { assetQuickListAllowed } from './editors/AssetQuickList.js'
 import { GLSL_EDITOR_KIND, type EditorHostContext } from './editors.js'
 import { commitExtract, extractInvocation, flattenInvocation, hasExtractSelection, isFlattenSelection, repeatExtractInvocation, type LifecycleSelectionSnapshot } from './subgraph-lifecycle.js'
-import { classifyDroppedFile, insertDroppedMedia, insertDroppedLatent, singleUseFileDropChoice, startCanvasFileDrop, watchFileDropGraphOwner } from './file-drop.js'
-import type { LatentMetadata } from './latent-metadata.js'
-import { ModalSurface } from './ModalSurface.js'
-import { UploadDestination } from './UploadDestination.js'
-import { AssetFileLocation } from './AssetFileLocation.js'
-import { assetUploadPolicy, assetUploadSizeProblem } from './asset-browser/helpers.js'
-import { desktopFileBridge, importNativeAsset, nativeFileImportAvailable, resolveDroppedAsset } from './desktop-bridge.js'
+import { classifyDroppedFile, dropFolderLoader, dropLoader, dropLoaderInvocation, watchFileDropGraphOwner, type DropLoader } from './file-drop.js'
+import { importAssetFile } from './asset-browser/import-file.js'
+import { failureMessage } from './request-failure.js'
+import { assetUploadPolicy, mediaAcceptsFile, mediaKindForAccept } from './asset-browser/helpers.js'
+import { firstAssetFile } from './asset-browser/mountAssetSource.js'
+import { firstModelFile } from './asset-browser/model-inventory.js'
+import { assetSort } from './asset-browser/control-bar.js'
+import { desktopFileBridge, FileImportError, resolveDroppedAsset } from './desktop-bridge.js'
 import { activeProjectId } from './projects.js'
-import { readUploadDestination, saveUploadDestination, type UploadDestinationChoice } from './upload-destination.js'
 import { palettePreviewLayout, placementSchemaKey } from './palette-node-preview.js'
-import { ProductActionFooter, ProductNotice } from './ProductForm.js'
 import { ProductButton } from './ProductControls.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import {
@@ -256,12 +265,15 @@ import { ImageCompareSpace } from './InNodeImageCompareSpace.js'
 import { videoFramesEdit } from './video-frames.js'
 import { openVideoFramesPicture, VideoFramesSpace } from './InNodeVideoFrames.js'
 import { imageCompareFrames, IMAGE_COMPARE_SIDES, readImageCompareInput, type ImageCompareSide } from './image-compare-frames.js'
-import { readEditorCurve } from './in-node-editor-source.js'
+import { CropSpace, TrimSpace, type MediaPictureSource } from './InNodeMediaSpaces.js'
+import { ShapeSpace } from './InNodeShapeSpace.js'
+import { mediaBeforeRun, applyMediaEdits, pointsBeforeRun } from './media-before-run.js'
+import { openEditorPicture, readEditorCurve } from './in-node-editor-source.js'
 import { openLoad3dSource } from './load3d-source.js'
 import { boundedVisibleOverlayKeys, mediaScreenRect, overlayClipStyle, retainActiveOverlayKeys, type EditorWorldRect } from './widget-editor-position.js'
 import { bindFocusedCanvasTestBridge } from './test-bridge.js'
 import { boundaryItems } from '@dinkster/core'
-import { fetchSavePlaces, placeLabel } from './storage-places.js'
+import { fetchSavePlaces, savePlacesRead, placeLabel } from './storage-places.js'
 import Undo2 from 'lucide-solid/icons/undo-2'
 
 type WidgetLayoutRow = Extract<Hit, { kind: 'widget' }>['row']
@@ -489,9 +501,8 @@ export function storedValueProblems(
         ...(row.label === undefined ? {} : { nodeMessageParts: [messageName('input', row.label), ` ${diagnostic.message}`] }) } }
   }
   const kind = registry.kind(row.spec.widgetType)
-  if (!kind) {
-    return [describe(diag('warning', 'schema', 'widget.kindUnavailable', 'This kind of field is not available; its saved value is shown as text.'))]
-  }
+  // unavailableFieldProblems names a field of a kind this version cannot draw.
+  if (!kind) return []
   // JSON cannot store undefined, so undefined means "not stored". An
   // explicit null IS stored (ASSET and MOUNT use it as "no value") and must
   // reach the validator.
@@ -513,6 +524,31 @@ export function storedValueProblems(
     return [describe(diag('warning', 'schema', `widget.${row.spec.widgetType}.badValue`, 'The saved value does not fit this field.'))]
   }
   return kind.validate(value, row.spec).map(describe)
+}
+
+/**
+ * One line per field whose kind this version cannot draw. The node leaves the
+ * field out and keeps its stored value, so the line is the node's and names the
+ * field in its chip, as the node names it.
+ */
+export function unavailableFieldProblems(
+  registry: ReturnType<AppState['widgetRegistryForTab']>,
+  graphId: string,
+  node: Pick<SceneNode, 'id' | 'elaborated'> & { readonly layout: { readonly title: string } },
+): Diagnostic[] {
+  const out: Diagnostic[] = []
+  for (const item of node.elaborated?.items ?? []) {
+    const field = item.kind === 'editor' ? { widget: item.widget, name: item.id.slice(item.id.lastIndexOf('.') + 1).replaceAll('_', ' '), type: undefined, pinless: true }
+      : item.kind === 'input' && item.spec.widget !== undefined && item.spec.hidden !== true && item.spec.forceInput !== true
+        ? { widget: item.spec.widget, name: item.spec.displayName ?? item.spec.id, type: canonicalTypeIdOf(item.spec.type), pinless: item.spec.socketless === true } : undefined
+    if (field === undefined || registry.kind(field.widget.widgetType) !== undefined) continue
+    const sentence = 'Not available in this version of Dinkster.'
+    out.push(diag('warning', 'schema', 'widget.kindUnavailable', `${node.layout.title}: ${field.name}: ${sentence}`, {
+      refs: [{ graphId, nodeId: node.id }],
+      data: { nodeMessage: `${field.name}: ${sentence}`, nodeMessageParts: [field.pinless ? { kind: 'input', text: field.name, pinless: true } : messageName('input', field.name, field.type), ` ${sentence}`] },
+    }))
+  }
+  return out
 }
 
 export function unresolvedAssetImportDiagnostic(args: {
@@ -1075,7 +1111,7 @@ export function NodeMediaOverlay(props: {
   const [actionFocused, setActionFocused] = createSolidSignal(false)
   const download = () => props.media.kind === 'video' ? videoDownload() : props.media.download
   const facts = (): string | undefined => {
-    if (props.media.kind === 'audio') return length() > 0 ? mediaClock(length()) : undefined
+    if (props.media.kind === 'audio') return length() > 0 || props.media.audio?.meta['duration'] === 0 ? mediaClock(length()) : undefined
     return videoFacts()
   }
   const hovered = () => {
@@ -1124,7 +1160,7 @@ export function NodeMediaOverlay(props: {
         }</Show>
         <div class="node-media-body">
           <Show when={props.media.kind === 'video'} fallback={
-            <AudioTransport media={props.media} interactive onDuration={setLength} onActiveChange={(active) => props.onActiveChange?.(active)} />
+            <AudioTransport media={props.media} interactive decodeWaveform={props.media.audio === undefined} onDuration={setLength} onActiveChange={(active) => props.onActiveChange?.(active)} />
           }>
             <VideoPreview media={props.media} preferences={props.videoPreferences} onPreferences={props.onVideoPreferences}
               autoplay={props.autoplay} onFacts={setVideoFacts} onDownload={setVideoDownload}
@@ -1259,6 +1295,34 @@ function forwardOverlayWheel(event: WheelEvent, canvas: HTMLCanvasElement): void
     ctrlKey: event.ctrlKey,
     metaKey: event.metaKey,
   }))
+}
+
+/** An HTML space drawn over a node on the canvas: clipped to the canvas, with its contents in world units. */
+function EditorSpaceOverlay(props: {
+  readonly rect: EditorWorldRect
+  readonly canvas: HTMLCanvasElement
+  readonly covers?: readonly EditorWorldRect[]
+  /** The contents' box in world units, relative to the overlay. */
+  readonly world: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+  readonly scale: number
+  readonly class?: string
+  readonly worldClass?: string
+  readonly testId: string
+  readonly phase?: string
+  /** Drawn under the contents, filling the overlay. */
+  readonly under?: JSX.Element
+  readonly children: JSX.Element
+}) {
+  return <div class={props.class === undefined ? 'node-editor-space-overlay' : `node-editor-space-overlay ${props.class}`}
+    data-testid={props.testId} data-phase={props.phase}
+    style={overlayClipStyle(props.rect, props.canvas, props.covers)}
+    onWheel={(event) => forwardOverlayWheel(event, props.canvas)}>
+    {props.under}
+    <div class={props.worldClass === undefined ? 'node-editor-space-world' : `node-editor-space-world ${props.worldClass}`} style={{
+      left: `${props.world.x * props.scale}px`, top: `${props.world.y * props.scale}px`,
+      width: `${props.world.width}px`, height: `${props.world.height}px`, transform: `scale(${props.scale})`,
+    }}>{props.children}</div>
+  </div>
 }
 
 export function NodeOutputPager(props: {
@@ -1591,13 +1655,21 @@ export async function dispatchOccurrenceIntention(args: {
   }))
 }
 
-interface CanvasFileDropSurface {
-  readonly state: 'drag' | 'disabled' | 'inspecting' | 'uploading' | 'success' | 'error'
-  readonly title: string
-  readonly detail: string
-  readonly facts?: readonly { readonly label: string; readonly value: string }[]
-  readonly cancelable?: boolean
-  readonly location?: { readonly backend: Extract<Backend, { protocol: 'dinkster' }>; readonly digest: string; readonly project: string }
+/** A Load node being added by a file drop, drawn where it will go until its file is added. */
+interface PendingDropNode {
+  readonly tab: Tab
+  readonly graphId: string
+  readonly signal: AbortSignal
+  readonly name: string
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+  /** Where the node's picture will be, relative to the node. */
+  readonly status: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+  readonly progress: () => number | undefined
+  readonly stop: () => void
+  readonly paint: (canvas: HTMLCanvasElement, scale: number) => void
 }
 
 /** The graph with each node's values as the scene's occurrence shows them. */
@@ -1627,10 +1699,26 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly contentMaxHeight: number
     readonly input?: WireDropPin
   }>()
-  const [fileDropSurface, setFileDropSurface] = createSolidSignal<CanvasFileDropSurface>()
+  const [pendingDropNodes, setPendingDropNodes] = createSolidSignal<readonly PendingDropNode[]>([])
+  const [readingFirstFiles, setReadingFirstFiles] = createSolidSignal<readonly {
+    readonly tab: Tab
+    readonly graphId: string
+    readonly nodeId: string
+    readonly keys: readonly string[]
+    readonly previewKind?: NodePreview['kind']
+  }[]>([])
+  const [dropWorkflowChoice, setDropWorkflowChoice] = createSolidSignal<{
+    readonly signal: AbortSignal
+    readonly name: string
+    readonly video: boolean
+    readonly x: number
+    readonly y: number
+    readonly open: () => void
+    readonly use?: () => void
+    readonly dismiss: () => void
+  }>()
   let gestureRefusalId = 0
   let gestureRefusalTimer: ReturnType<typeof setTimeout> | undefined
-  let cancelCanvasFileDrop: (() => void) | undefined
   let lastCanvasPointer: { readonly x: number; readonly y: number } | undefined
   const [previewPointer, setPreviewPointer] = createSolidSignal<{ readonly x: number; readonly y: number }>()
   let canvasEl!: HTMLCanvasElement
@@ -1644,7 +1732,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const executions = useSignal(props.app.store.executions)
   const overlayPins = useSignal(props.app.overlayPins)
   const lenses = useSignal(props.app.lenses)
-  const backends = useSignal(props.app.backends)
   const backendsTick = useSignal(props.app.backendsTick)
   const tabTargets = useSignal(props.app.tabTargets)
   const settingsTick = useSignal(props.app.settings.changed)
@@ -1725,10 +1812,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const reportGestureRefusal = (diagnostics: readonly Diagnostic[]): void => {
     logGestureRefusal(diagnostics)
     showGestureRefusal(diagnostics)
-  }
-
-  const presentFileDropResult = (surface: CanvasFileDropSurface | undefined): void => {
-    setFileDropSurface(surface)
   }
 
   onCleanup(() => {
@@ -1812,7 +1895,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const [editorSpaces, setEditorSpaces] = createSolidSignal<readonly EditorSpaceItem[]>([])
   const [editorSummaries, setEditorSummaries] = createSolidSignal<EditorSummaryMap>({})
   const [editorDrafts, setEditorDrafts] = createSolidSignal<ReadonlyMap<string, {
-    readonly nodeId: string; readonly valueKey: string; readonly value: Json
+    readonly nodeId: string; readonly values: Readonly<Record<string, Json>>
   }>>(new Map())
   const [editorMeasurements, setEditorMeasurements] = createSolidSignal<{
     readonly scope: string
@@ -1932,7 +2015,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       opacity: paint.opacity,
       paintScale: paint.scale,
       ...(node === undefined ? {} : {
-        node: { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height },
+        node: dragged({ x: node.x, y: node.y, width: node.layout.width, height: node.layout.height }, item.id),
       }),
       ...(resized?.id !== item.id || preview === undefined ? {} : {
         preview: splitPreviewRect(preview, defaultTokens.previewCaptionHeight, item.media?.savedCaptionHeight).media,
@@ -1967,7 +2050,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const active = activeCanvasMedia()
     const selected = selectedNodeIds()
     return boundedVisibleOverlayKeys(
-      mediaPreviews(),
+      [...mediaPreviewById().values()],
       (item) => item.id,
       (item) => mediaScreenRect(item.node, item.preview, viewport, canvas) !== undefined,
       (item) => active.has(`media:${item.id}`) || selected.has(item.id),
@@ -1981,7 +2064,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const selected = selectedNodeIds()
     const viewer = outputViewerKey()
     return boundedVisibleOverlayKeys(
-      outputImagePreviews().filter((item) => item.output.count > 1 || item.download !== undefined || item.output.batch !== undefined || item.output.refusal !== undefined || item.output.images[item.output.index]?.virtualPath !== undefined),
+      [...outputImagePreviewByKey().values()].filter((item) => item.output.count > 1 || item.download !== undefined || item.output.batch !== undefined || item.output.refusal !== undefined || item.output.images[item.output.index]?.virtualPath !== undefined),
       (item) => item.output.key,
       (item) => {
         const rect = mediaScreenRect(item.node, item.preview, viewport, canvas)
@@ -2088,8 +2171,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const [editor, setEditor] = createSolidSignal<WidgetEditorState | undefined>(undefined)
   const [widgetDraft, setWidgetDraft] = createSolidSignal<{ readonly editor: WidgetEditorState; readonly value: Json }>()
   const [secretEditor, setSecretEditor] = createSolidSignal<{
-    readonly tab: Tab; readonly backend: Backend; readonly principal: number; readonly name: string; readonly canManageDeployment: boolean
-    readonly names: readonly string[]; readonly chooseName: (name: string) => Promise<void>
+    readonly tab: Tab; readonly backend: Backend; readonly principal: number; readonly name: string
+    readonly chooseName: (name: string) => Promise<void>
   }>()
   const [secretRevision, setSecretRevision] = createSolidSignal(0)
   const [secretFacts, setSecretFacts] = createSolidSignal<Record<string, Json>>({})
@@ -2484,22 +2567,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     if (next) repaintMinimap?.()
     else if (cornerMenu() === 'minimap') setCornerMenu(undefined)
   }
-  const [embeddedDropChoice, setEmbeddedDropChoice] = createSolidSignal<{
-    readonly loadImage: () => void
-    readonly openWorkflow: () => void
-    readonly cancel: () => void
-    readonly valid: () => boolean
-  } | undefined>()
-  const [canvasImportChoice, setCanvasImportChoice] = createSolidSignal<{
-    readonly backend: Extract<Backend, { protocol: 'dinkster' }>
-    readonly name: string
-    readonly video: boolean
-    readonly maxBytes?: number
-    readonly confirm: (destination: UploadDestinationChoice) => void
-    readonly cancel: () => void
-    readonly valid: () => boolean
-  }>()
-  const [canvasDestination, setCanvasDestination] = createSolidSignal<UploadDestinationChoice>({ remember: false })
   const [ancestorPromotion, setAncestorPromotion] = createSolidSignal<{
     readonly definitions: readonly { readonly name: string; readonly uses: number; readonly changed: boolean }[]
     readonly description?: string
@@ -2543,10 +2610,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
   createEffect(() => {
     tabs(); activeTabId(); docTick(); backendsTick(); tabTargets()
-    const choice = embeddedDropChoice()
-    if (choice !== undefined && !choice.valid()) choice.cancel()
-    const importChoice = canvasImportChoice()
-    if (importChoice !== undefined && !importChoice.valid()) importChoice.cancel()
     const promotion = ancestorPromotion()
     if (promotion !== undefined && !promotionPending() && !promotion.valid()) promotion.cancel()
   })
@@ -2584,7 +2647,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly owner: string
     readonly nodeId: string
     readonly nodeTitle: string
-    readonly runLevel?: 'error' | 'warning' | 'info'
+    readonly runLevel?: 'error' | 'warning' | 'info' | 'blocked'
     readonly lines: readonly ProblemBoxLine[]
     readonly highlighted?: string | undefined
   } | undefined>(undefined)
@@ -2592,10 +2655,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const [problemBoxTick, setProblemBoxTick] = createSolidSignal(0)
   let problemBoxElement: HTMLDivElement | undefined
   /** The box a pointer press outside closed, so the same press on its tab does not reopen it. */
-  let problemBoxPointerClose: { readonly nodeId: string; readonly runLevel?: 'error' | 'warning' | 'info'; readonly at: number } | undefined
+  let problemBoxPointerClose: { readonly nodeId: string; readonly runLevel?: 'error' | 'warning' | 'info' | 'blocked'; readonly at: number } | undefined
   let problemBoxHost: {
     readonly place: (nodeId: string) => ReturnType<typeof problemBoxPlacement>
-    readonly lines: (nodeId: string, runLevel?: 'error' | 'warning' | 'info') => readonly ProblemBoxLine[]
+    readonly lines: (nodeId: string, runLevel?: 'error' | 'warning' | 'info' | 'blocked') => readonly ProblemBoxLine[]
     readonly title: (nodeId: string) => string
     readonly owner: () => string | undefined
     readonly highlightRow: (highlight: { readonly nodeId: string; readonly row: string } | undefined) => void
@@ -2618,7 +2681,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   }
 
   /** Opens the node's box, optionally with one line highlighted; false when the node has no line to show. */
-  const openProblemBox = (nodeId: string, pick?: (line: ProblemBoxLine) => boolean, runLevel?: 'error' | 'warning' | 'info'): boolean => {
+  const openProblemBox = (nodeId: string, pick?: (line: ProblemBoxLine) => boolean, runLevel?: 'error' | 'warning' | 'info' | 'blocked'): boolean => {
     const host = problemBoxHost
     const owner = host?.owner()
     if (!host || owner === undefined) return false
@@ -2781,6 +2844,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const [runErrorsByNode, setRunErrorsByNode] = createSolidSignal<
     ReadonlyMap<string, readonly Diagnostic[]>
   >(new Map())
+  const [blockedByNode, setBlockedByNode] = createSolidSignal<ReadonlyMap<string, string>>(new Map())
   /** Node error badges the user dismissed, keyed by execution key (V9). */
   const [dismissedErrorNodes, setDismissedErrorNodes] = createSolidSignal<
     ReadonlyMap<string, ReadonlySet<string>>
@@ -3394,13 +3458,20 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       for (const [key, draft] of editorDrafts()) {
         const item = editorSpaceByKey().get(key)
         if (item === undefined || item.wired || item.field.readOnly || item.field.disabled) continue
-        summaries[draft.nodeId] = { ...summaries[draft.nodeId], [draft.valueKey]: { value: draft.value } }
+        summaries[draft.nodeId] = { ...summaries[draft.nodeId],
+          ...Object.fromEntries(Object.entries(draft.values).map(([valueKey, value]) => [valueKey, { value }])) }
       }
       for (const [, state] of shownAssetImports()) {
         const target = state.editor.target
         if (target.kind !== 'input' || state.phase === 'refused') continue
         // The pending name is presentation only; the stored asset stays authoritative.
         summaries[target.nodeId] = { ...summaries[target.nodeId], [target.valueKey]: { text: state.filename } }
+      }
+      for (const pending of readingFirstFiles()) {
+        if (pending.tab !== tab || pending.graphId !== currentGraphId(tab)) continue
+        for (const key of pending.keys) summaries[pending.nodeId] = {
+          ...summaries[pending.nodeId], [key]: { text: message('assets.sourceReading') },
+        }
       }
       renderer.setEditorSummaries(summaries)
     })
@@ -3422,6 +3493,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     })
     const [mountFacts, setMountFacts] = createSolidSignal<Record<string, Json>>({})
     const [imagePlaceCounts, setImagePlaceCounts] = createSolidSignal<Record<string, Json>>({})
+    const [recursiveImagePlaceCounts, setRecursiveImagePlaceCounts] = createSolidSignal<Record<string, Json>>({})
     const [mountsKnown, setMountsKnown] = createSolidSignal(false)
     const [mountReadFailed, setMountReadFailed] = createSolidSignal(false)
     createEffect(() => renderer.setWidgetFacts({ ...mountFacts(), IMAGE_PLACES: imagePlaceCounts(), SECRET: secretFacts() }))
@@ -3433,24 +3505,36 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         return typeof value === 'string' ? [value] : []
       })))].sort()
     }, undefined, { equals: (before, after) => before.length === after.length && before.every((value, index) => value === after[index]) })
+    const recursiveImagePlaces = createMemo(() => {
+      sceneVersion()
+      return [...new Set(renderer.getScene().nodes.flatMap(({ node }) =>
+        node.type === 'dinkster.image.load_images' && node.values.include_subfolders === true && typeof node.values.place === 'string'
+          ? [node.values.place] : []))].sort()
+    }, undefined, { equals: (before, after) => before.length === after.length && before.every((value, index) => value === after[index]) })
     createEffect(() => {
       const backend = factsBackend()
       const places = imagePlaces()
+      const recursivePlaces = recursiveImagePlaces()
       const abort = new AbortController()
       setImagePlaceCounts({})
+      setRecursiveImagePlaceCounts({})
       if (backend?.protocol !== 'dinkster') return
       let request = 0
       const read = (): void => {
         const current = ++request
         setImagePlaceCounts({})
-        for (const place of places) {
+        setRecursiveImagePlaceCounts({})
+        for (const [place, recursive] of [...places.map((place) => [place, false] as const), ...recursivePlaces.map((place) => [place, true] as const)]) {
           const match = /^mounts\/([^/]+)(?:\/(.*))?$/.exec(place)
           if (match === null) continue
           void backend.connection.listMountEntries(match[1]!, {
-            path: match[2] ?? '', kind: 'media/image', recursive: false, limit: 1, signal: abort.signal,
+            path: match[2] ?? '', kind: 'media/image', recursive, limit: 1, signal: abort.signal,
           }).then((page) => {
             const count = page.total
-            if (!abort.signal.aborted && current === request && count !== undefined) setImagePlaceCounts((counts) => ({ ...counts, [place]: count }))
+            if (!abort.signal.aborted && current === request && count !== undefined) {
+              const setCounts = recursive ? setRecursiveImagePlaceCounts : setImagePlaceCounts
+              setCounts((counts) => ({ ...counts, [place]: count }))
+            }
           }).catch(() => {})
         }
       }
@@ -3544,9 +3628,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (typeof end !== 'object' || end === null || Array.isArray(end)) return undefined
       const e = end as JsonObject
       if (typeof e['node'] !== 'string' || typeof e['port'] !== 'string') return undefined
-      return renderer.getScene().nodes.find((node) => node.id === e['node'])?.layout.pins.find((pin) =>
+      const node = renderer.getScene().nodes.find((node) => node.id === e['node'])
+      const pin = node?.layout.pins.find((pin) =>
         pin.direction === direction && pin.address.port === e['port'] && pin.widgetTap !== true,
       )
+      return pin === undefined ? undefined : { pin, frame: node?.source?.frameId }
     }
     const specializeFreshConnect = (invocation: CommandInvocation): CommandInvocation => {
       const params = invocation.params as JsonObject
@@ -3557,13 +3643,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (connectIndex < 0) return invocation
       const connect = invocations[connectIndex]!
       const connectParams = connect['params'] as JsonObject
-      const producer = endpointPin(connectParams['from'], 'out')
-      const target = endpointPin(connectParams['to'], 'in')
-      const slot = target?.dynamicSlot
-      if (!producer || !slot) return invocation
-      const variant = autoSpecialization(producer.type, slot.variants, slot.selected)
-      if (variant === undefined) return invocation
       const to = connectParams['to'] as JsonObject
+      const producer = endpointPin(connectParams['from'], 'out')
+      const target = endpointPin(to, 'in')
+      const slot = target?.pin.dynamicSlot
+      if (!producer || !slot) return invocation
+      // A wire across a frame belongs to the use. Its solved type must not
+      // become a stored selection on the shared body node.
+      if (target.frame !== undefined && target.frame !== producer.frame) return invocation
+      const occupied = renderer.getScene().links.some(({ to: sink, drivesValue }) => drivesValue !== false && sink.kind === 'port' && sink.node === to['node'] && sink.port === to['port'])
+      const variant = autoSpecialization(producer.pin.type, slot.variants, occupied ? undefined : slot.selected)
+      if (variant === undefined || variant === slot.selected) return invocation
       const specialization = {
         command: 'dynamic.specializeSlot',
         params: {
@@ -3749,7 +3839,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const append = (commands: readonly CommandInvocation[]) => {
           const insertions = invocation.command === 'batch'
             ? (invocation.params as { invocations: Json[] }).invocations : [invocation as unknown as Json]
-          invocation = { command: 'batch', params: { invocations: [...insertions, ...commands] as unknown as Json[] } }
+          invocation = { ...invocation, command: 'batch', params: { invocations: [...insertions, ...commands] as unknown as Json[] } }
         }
         let next = stage()
         if (next !== undefined) {
@@ -3890,44 +3980,40 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       tab: Tab,
       node: SceneNode,
       row: Extract<LayoutRow, { kind: 'widget' }>,
+      exposed = new Set(exposedParameters(tab.store.doc).map(exposedKey)),
     ): MenuActionItem | undefined => {
       const target = widgetMenuTarget(node.id, row)
-      const ctx = canvasMenuContext({
-        doc: tab.store.doc,
-        namedNets: props.app.settings.get<boolean>('features.namedNets.enabled'),
-        graphId: currentGraphId(tab),
-        target,
-        selection: {
-          nodes: [...controller.getSelection()],
-          links: [...controller.getLinkSelection()],
-          reroutes: [...controller.getRerouteSelection()],
-        },
-        worldX: node.x + row.inset,
-        worldY: node.y + row.y,
-      })
-      const item = props.app.menuRegistry.resolve(ctx)
-        .flatMap((group) => group.items)
-        .find((candidate) => candidate.id === 'core.widget.expose.toggle')
-      return item?.action !== undefined ? item as MenuActionItem : undefined
+      if (!props.app.exposureEnabled || target.kind !== 'widget' || target.synthetic === true) return undefined
+      const home = target.owner ?? { graphId: currentGraphId(tab), nodeId: target.nodeId, inputId: target.inputId }
+      if (!tab.store.doc.graphs[home.graphId]?.nodes[home.nodeId]) return undefined
+      const active = exposed.has(exposedKey(home))
+      return {
+        id: 'core.widget.expose.toggle',
+        label: active ? 'Remove from app view' : 'Expose in app view',
+        checked: active,
+        action: { kind: 'command', invocation: {
+          command: active ? 'params.unexpose' : 'params.expose',
+          params: home,
+        } },
+      }
     }
-    const previewExposureItem = (tab: Tab, node: SceneNode): MenuActionItem | undefined => {
-      const ctx = canvasMenuContext({
-        doc: tab.store.doc,
-        namedNets: props.app.settings.get<boolean>('features.namedNets.enabled'),
-        graphId: currentGraphId(tab),
-        target: { kind: 'node', nodeId: node.id, previewSurface: true },
-        selection: {
-          nodes: [...controller.getSelection()],
-          links: [...controller.getLinkSelection()],
-          reroutes: [...controller.getRerouteSelection()],
-        },
-        worldX: node.x + node.layout.width / 2,
-        worldY: node.y + node.layout.height / 2,
-      })
-      const item = props.app.menuRegistry.resolve(ctx)
-        .flatMap((group) => group.items)
-        .find((candidate) => candidate.id === 'core.node.preview.expose.toggle')
-      return item?.action !== undefined ? item as MenuActionItem : undefined
+    const previewExposureItem = (
+      tab: Tab,
+      node: SceneNode,
+      exposed = new Set(exposedPreviews(tab.store.doc).map(exposedPreviewKey)),
+    ): MenuActionItem | undefined => {
+      const home = { graphId: currentGraphId(tab), nodeId: node.id }
+      if (!props.app.exposureEnabled || !tab.store.doc.graphs[home.graphId]?.nodes[home.nodeId]) return undefined
+      const active = exposed.has(exposedPreviewKey(home))
+      return {
+        id: 'core.node.preview.expose.toggle',
+        label: active ? 'Remove from app view' : 'Promote to app view',
+        checked: active,
+        action: { kind: 'command', invocation: {
+          command: active ? 'previews.unexpose' : 'previews.expose',
+          params: home,
+        } },
+      }
     }
     lifecycleSelectNodes = (ids) => controller.setSelection(ids)
     /** A node's own menu buttons share the body button availability rules. */
@@ -4030,6 +4116,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         ? menuScene.nodes.filter((node) => controller.getSelection().has(node.id))
         : targetSceneNode === undefined ? [] : [targetSceneNode]
       const flattenRefusal = canFlattenSubgraph() ? flattenRefusalOfSelection(tab) : undefined
+      const deletedLink = target.kind === 'link' ? menuScene.links.find((link) => link.id === target.linkId) : undefined
+      const deletedOccurrence = deletedLink?.source === undefined ? menuScene.occurrence
+        : menuScene.nodes.find((node) => node.id === deletedLink.source?.frameId)?.frame?.occurrence
+      const deletePlan = deletedLink?.effectiveIdentity === undefined || deletedOccurrence === undefined || menuResolve === undefined
+        ? undefined : occurrencePlanner()?.planOccurrenceLinkMutation(tab.store.doc, menuResolve, {
+          kind: 'disconnect', owner: deletedOccurrence.owner, bodyGraph: deletedOccurrence.bodyGraph, link: deletedLink.effectiveIdentity,
+        })
       const resolvedGroups = [
         ...additionalGroups.filter((group) => group.group === '40-repeat-choice'),
         // Keep the node's own buttons above its standard actions.
@@ -4043,7 +4136,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           selectionGroupInvocation(menuScene, currentGraphId(tab), {
             nodes: controller.getSelection(), reroutes: controller.getRerouteSelection(), groups: controller.getGroupSelection(),
           }) !== undefined,
-        ).map((group): ResolvedMenuGroup => ({ ...group, items: group.items.map((item) => item.id !== 'core.node.mode' || item.children === undefined ? item : {
+        ).map((group): ResolvedMenuGroup => ({ ...group, items: group.items.map((item) => item.id === 'core.link.delete' && item.children === undefined && item.action.kind === 'command'
+          ? { ...item, ...(deletedLink?.effectiveIdentities !== undefined && deletePlan?.ok !== true ? { disabled: true } : {}),
+            action: { kind: 'command' as const, invocation: deletePlan?.ok === true ? deletePlan.invocation
+              : commandForScene(menuScene, item.action.invocation, tab.store.doc) } }
+          : item.id !== 'core.node.mode' || item.children === undefined ? item : {
           ...item,
           children: item.children.map((child) => {
             if (child.children !== undefined || child.action.kind !== 'command') return child
@@ -4445,7 +4542,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         setEditor(undefined)
         setMenu(undefined)
         const runLevel = badge.id === 'core.error' || badge.id === 'core.error.lastRun' ? 'error'
-          : badge.id === 'core.log.warning' ? 'warning' : badge.id === 'core.log.info' ? 'info' : undefined
+          : badge.id === 'core.log.warning' ? 'warning' : badge.id === 'core.log.info' ? 'info'
+          : badge.id === 'core.execution.blocked' ? 'blocked' : undefined
         if (badge.id.startsWith('core.problem.') || runLevel !== undefined) {
           // Either problem tab opens the node's one box; a second click on
           // it, which the press outside the box already closed, leaves it closed.
@@ -4554,6 +4652,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (target.kind !== 'badge') {
           let tooltipTarget: unknown = target
           if (target.kind === 'header') tooltipTarget = { ...target, titleCut: renderer.isNodeTitleCut(target.hit.node) }
+          if (target.kind === 'link') {
+            const link = target.hit.link
+            const source = link.to.kind === 'port' ? companionInputs.get(link.to.node)?.get(link.to.port) : undefined
+            const meta = source?.kind === 'producer'
+              ? regionMetadataFor(source.node, source.output, source.instancePath)
+              : link.from.kind === 'port' && link.source === undefined
+                ? regionMetadataFor(link.from.node, link.from.port)
+                : undefined
+            tooltipTarget = { ...target, regionMetadata: meta }
+          }
           if (target.kind === 'widget' || target.kind === 'controller') {
             const companion = target.kind === 'widget'
               ? renderer.fieldCompanion(target.hit.node.id, target.hit.row.valueKey)
@@ -5573,8 +5681,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // Registry state can change after the palette opens. Preserve the old
       // unresolved-node fallback rather than turning that narrow race into a
       // silent no-op; only known schemas can contribute defaults or state.
-      const values = { ...(virtualKind?.defaultValues ?? (schema ? (defaultValuesOf(schema) as Record<string, Json>) : {})), ...startValues }
+      const values = { ...(virtualKind?.defaultValues ?? (schema ? (initialValuesOf(schema) as Record<string, Json>) : {})), ...startValues }
       const dynamic = schema ? initialDynamicStateOf(schema) : {}
+      const fileFields = schema === undefined || schema.source === 'subgraph' || virtualKind !== undefined ? []
+        : elabInputsOf(elaborateInterface(schema, { values, dynamic }))
+          .filter((field) => assetQuickListAllowed(field.spec.widget, field.spec.type) &&
+            !Object.hasOwn(startValues ?? {}, valueKeyOf(field)) &&
+            (values[valueKeyOf(field)] === undefined || values[valueKeyOf(field)] === null))
+      const historyGroup = fileFields.length === 0 ? undefined : { id: `first-files:${graphId}:${expectedId}` }
       const addInvocation = {
         command: 'node.add',
         params: {
@@ -5598,11 +5712,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (p.splice !== undefined && connect.length > 0) renderer.setPlacementWire(placedId, { linkId: p.splice.linkId })
       else if (wire !== undefined) renderer.setPlacementWire(placedId, wire, ghost)
       try {
+        const insertion: CommandInvocation = connect.length === 0
+          ? addInvocation : { command: 'batch', params: { invocations: [addInvocation, ...connect] } as unknown as Json }
         const outcome = await dispatchInsertion(
           tab,
-          connect.length === 0
-            ? addInvocation
-            : { command: 'batch', params: { invocations: [addInvocation, ...connect] } as unknown as Json },
+          { ...insertion, ...(historyGroup === undefined ? {} : { historyGroup }) },
           destination,
           logGestureRefusal,
         )
@@ -5613,6 +5727,56 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           showGestureRefusal(outcome.diagnostics)
         }
         if (!outcome.ok) renderer.setPlacementWire(placedId, undefined)
+        if (!outcome.ok || historyGroup === undefined || !target.isCurrent()) return
+        const store = tab.store
+        const backend = props.app.backendForTab(tab)
+        const principal = backend.connection.principalGeneration.get()
+        const project = activeProjectId()
+        const mediaKind = fileFields.map((field) => field.spec.widget?.kind).find((kind) => kind?.startsWith('media/'))
+        const previewKind: NodePreview['kind'] = mediaKind === 'media/image' ? 'image'
+          : mediaKind === 'media/audio' ? 'audio' : mediaKind === 'media/video' ? 'video' : undefined
+        const pending = { tab, graphId, nodeId: expectedId, keys: fileFields.map(valueKeyOf), previewKind }
+        const touched = new Set<string>()
+        let retired = false
+        const stop = store.document.subscribe((document) => {
+          const node = document.graphs[graphId]?.nodes[expectedId]
+          if (node === undefined) retired = true
+          for (const key of pending.keys) if (node?.values[key] !== values[key]) touched.add(key)
+          setReadingFirstFiles((items) => items.map((item) => item.nodeId === expectedId && item.tab === tab
+            ? { ...item, keys: item.keys.filter((key) => !touched.has(key)) } : item))
+        })
+        setReadingFirstFiles((items) => [...items, pending])
+        try {
+          const refs = await Promise.all(fileFields.map((field) => {
+            const spec = field.spec.widget!
+            const accept = Array.isArray(spec.options['accept'])
+              ? spec.options['accept'].filter((item): item is string => typeof item === 'string') : []
+            const kind = spec.kind ?? mediaKindForAccept(accept)
+            return (kind?.startsWith('model/') === true ? firstModelFile(backend.connection, kind)
+              : firstAssetFile(backend.connection, accept, kind, assetSort())).catch(() => undefined)
+          }))
+          if (retired || tab.store !== store || !target.isCurrent() || activeProjectId() !== project ||
+            props.app.backendForTab(tab) !== backend || backend.connection.principalGeneration.get() !== principal || isReadOnlyTab(tab)) return
+          const filled = Object.fromEntries(fileFields.flatMap((field, index) => {
+            const key = valueKeyOf(field), ref = refs[index]
+            return touched.has(key) || ref === undefined ? [] : [[key, ref]]
+          }))
+          if (Object.keys(filled).length > 0) {
+            await props.app.dispatchEditTo(tab, {
+              command: 'node.setValues', params: { graphId, nodeId: expectedId, values: filled } as unknown as Json,
+              historyGroup: { ...historyGroup, continuation: true },
+            }, () => {})
+          }
+        } finally {
+          stop()
+          const hasFile = pending.keys.some((key) => {
+            const value = store.doc.graphs[graphId]?.nodes[expectedId]?.values[key]
+            return value !== undefined && value !== null
+          })
+          setReadingFirstFiles((items) => !retired && target.isCurrent() && hasFile
+            ? items.map((item) => item.tab === tab && item.nodeId === expectedId ? { ...item, keys: [] } : item)
+            : items.filter((item) => item.tab !== tab || item.nodeId !== expectedId))
+        }
       } catch (error) {
         renderer.setPlacementWire(placedId, undefined)
         throw error
@@ -5798,6 +5962,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const node = renderer.getScene().nodes.find((candidate) => candidate.id === nodeId)
         const tab = activeTab()
         if (node === undefined || tab === undefined) return []
+        if (runLevel === 'blocked') {
+          const reason = blockedByNode().get(nodeId)
+          return reason === undefined ? [] : [{ key: 'blocked', kind: 'warning', message: reason, actions: [] }]
+        }
         if (runLevel !== undefined) {
           const exec = props.app.executionForTab(tab)
           if (exec === undefined || (runLevel === 'error'
@@ -6349,6 +6517,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     // and the dormant stored value must survive untouched underneath.
     let companionInputs: CompanionSourceMap = new Map()
     let companionDisplays: CompanionMap = {}
+    let regionMetadataFor: SceneOverlayModel['regionMetadataFor'] = () => undefined
     // The last run's automatic fields that used their default, derived with
     // the overlays from the tab's latest run against the installed scene.
     let lastRunAutomatic: readonly Diagnostic[] = []
@@ -6375,6 +6544,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         problem.code === 'automatic.numberOutsideLimits' && problem.refs?.[0]?.graphId === scene.graphId &&
         JSON.stringify(problem.anchor?.occurrence?.instancePath ?? []) === JSON.stringify(path))
       for (const node of scene.nodes) {
+        out.push(...unavailableFieldProblems(widgetRegistry(), scene.graphId, node))
         for (const row of node.fieldRows ?? node.layout.rows) {
           if (row.kind !== 'widget' || row.selector !== undefined) continue
           if (companionInputs.get(node.id)?.has(row.valueKey) || numberIsKept(node.id, row.valueKey, scene.graphId, path)) continue
@@ -6453,7 +6623,39 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             data: { input: row.valueKey },
           })]
         }))
-      return [...scene.diagnostics, ...widgetDiags, ...ruleDiags, ...mountDiags, ...secretDiags].map((diagnostic) => {
+      const emptyFolderDiags = isReadOnlyTab(tab) ? [] : scene.nodes.flatMap(({ node, layout }): Diagnostic[] => {
+        if (node.type !== 'dinkster.image.load_images' || node.dynamic?.load_as?.selected !== 'batch') return []
+        if (companionInputs.get(node.id)?.has('place') || companionInputs.get(node.id)?.has('start') || companionInputs.get(node.id)?.has('include_subfolders')) return []
+        const place = node.values.place
+        if (typeof place !== 'string') return []
+        const count = (node.values.include_subfolders === true ? recursiveImagePlaceCounts() : imagePlaceCounts())[place]
+        const start = node.values.start ?? 0
+        if (typeof count !== 'number' || typeof start !== 'number' || count > start) return []
+        const text = message('assets.place.emptyBatch')
+        return [diag('error', 'validation', 'image.folder.empty', `${layout.title}: ${text}`, {
+          refs: [{ graphId: scene.graphId, nodeId: node.id, portId: 'place', valueKey: 'place', direction: 'input' }],
+          data: { input: 'place', nodeMessage: text },
+        })]
+      })
+      const batchCountDiags = isReadOnlyTab(tab) ? [] : scene.nodes.flatMap(({ node, layout }): Diagnostic[] => {
+        if (node.type !== 'dinkster.image.pick_from_batch' || node.dynamic?.pick?.selected !== 'random') return []
+        const incoming = companionInputs.get(node.id)
+        const held = (key: string): unknown => {
+          const source = incoming?.get(key)
+          return source === undefined ? node.values[key] : source.kind === 'literal'
+            ? parseTypedLiteralWire(source.value)?.value ?? source.value : undefined
+        }
+        if (held('skip_missing') === true || (incoming?.has('skip_missing') && held('skip_missing') === undefined)) return []
+        const count = held('pick.count') ?? (incoming?.has('pick.count') ? undefined : 1)
+        const size = props.app.inputFactsForTab(tab, scene.graphId, node.id, 'batch')?.frames
+        if (typeof count !== 'number' || size === undefined || count <= size) return []
+        const text = message('assets.batch.tooManyItems', { count, size })
+        return [diag('error', 'validation', 'image.batch.count', `${layout.title}: ${text}`, {
+          refs: [{ graphId: scene.graphId, nodeId: node.id, portId: 'pick.count', valueKey: 'pick.count', direction: 'input' }],
+          data: { input: 'pick.count', nodeMessage: text },
+        })]
+      })
+      return [...scene.diagnostics, ...widgetDiags, ...ruleDiags, ...mountDiags, ...secretDiags, ...emptyFolderDiags, ...batchCountDiags].map((diagnostic) => {
         const node = diagnostic.anchor?.port?.node ?? diagnostic.refs?.[0]?.nodeId
         return node !== undefined && diagnostic.anchor?.occurrence === undefined
           ? { ...diagnostic, anchor: { ...diagnostic.anchor, occurrence: { instancePath: instancePath.map(asNodeId), node: asNodeId(node) } } }
@@ -6470,7 +6672,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (tab) untrack(() => refreshSceneDiagnostics(tab))
     }, { defer: true }))
 
-    createEffect(on(() => [mountFacts(), mountsKnown(), mountReadFailed()], () => {
+    createEffect(on(() => [mountFacts(), mountsKnown(), mountReadFailed(), imagePlaceCounts(), recursiveImagePlaceCounts()], () => {
       const tab = activeTab()
       if (tab) untrack(() => refreshSceneDiagnostics(tab))
     }, { defer: true }))
@@ -6494,6 +6696,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         renderer.setInactiveNodes(undefined)
         companionInputs = new Map()
         companionDisplays = {}
+        regionMetadataFor = () => undefined
         arrivingCompanions = {}
         setWidgetA11yTargets([])
         setPreviewA11yTargets([])
@@ -6653,9 +6856,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       renderer.setNodeStates(model.states)
       setRunLogsByNode(model.runLogsByNode)
       setRunErrorsByNode(model.runErrorsByNode)
+      setBlockedByNode(model.blockedByNode)
       lastRunNodes = model.lastRunNodes
       minimap.setStates(model.states)
       companionInputs = model.companionSources
+      regionMetadataFor = model.regionMetadataFor
       arrivingCompanions = model.companions
       companionDisplays = companionsAsUsed(scene, model.companions)
       renderer.setCompanions(companionDisplays)
@@ -6690,11 +6895,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         frozen,
         exactProducer,
       }
+      const exposed = lens.widgetRowAffordance
+        ? new Set(exposedParameters(tab.store.doc).map(exposedKey))
+        : undefined
+      const previewExposed = lens.previewSurfaceAffordance
+        ? new Set(exposedPreviews(tab.store.doc).map(exposedPreviewKey))
+        : undefined
       const exposureAffordances = lens.widgetRowAffordance
         ? new Map(scene.nodes.flatMap((node) => {
             const rows = new Map(node.layout.rows.flatMap((row) => {
               if (row.kind !== 'widget') return []
-              const item = widgetExposureItem(tab, node, row)
+              const item = widgetExposureItem(tab, node, row, exposed)
               return item === undefined
                 ? []
                 : [[row.inputId, { active: item.checked === true, label: item.label, disabled: item.disabled === true }] as const]
@@ -6705,7 +6916,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const exposureA11yTargets = lens.widgetRowAffordance
         ? scene.nodes.flatMap((node) => node.layout.rows.flatMap((row) => {
             if (row.kind !== 'widget') return []
-            const item = widgetExposureItem(tab, node, row)
+            const item = widgetExposureItem(tab, node, row, exposed)
             return item === undefined
               ? []
               : [{
@@ -6725,7 +6936,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const previewExposureAffordances = lens.previewSurfaceAffordance
         ? new Map(scene.nodes.flatMap((node) => {
             if (node.previewCapable !== true && model.previews[node.id] === undefined && model.outputTexts[node.id] === undefined) return []
-            const item = previewExposureItem(tab, node)
+            const item = previewExposureItem(tab, node, previewExposed)
             return item === undefined
               ? []
               : [[node.id, { active: item.checked === true, label: item.label, disabled: item.disabled === true }] as const]
@@ -6734,7 +6945,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const previewExposureA11yTargets = lens.previewSurfaceAffordance
         ? scene.nodes.flatMap((node) => {
             if (node.previewCapable !== true && model.previews[node.id] === undefined && model.outputTexts[node.id] === undefined) return []
-            const item = previewExposureItem(tab, node)
+            const item = previewExposureItem(tab, node, previewExposed)
             return item === undefined
               ? []
               : [{
@@ -6814,7 +7025,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       regions.set(JSON.stringify([tab.store.doc.lineage, gid, viewedPath]),
         (scene) => renderer.sceneWithBodyRegions(scene, model.previews, nodeOutputTexts))
       renderer.setNodeOutputTexts(nodeOutputTexts)
-      const previews = Object.fromEntries(Object.entries(model.previews).map(([id, preview]) => {
+      const previews: Record<string, NodePreview> = Object.fromEntries(Object.entries(model.previews).map(([id, preview]) => {
         const output = model.executedImages[id]
         return [id, {
           ...preview,
@@ -6824,6 +7035,24 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             : {}),
         }]
       }))
+      const finishedFirstFiles = new Set<string>()
+      for (const pending of readingFirstFiles()) {
+        if (pending.tab !== tab || pending.graphId !== gid) continue
+        const node = scene.nodes.find((node) => node.id === pending.nodeId)
+        const preview = previews[pending.nodeId]
+        if (node === undefined || pending.keys.length === 0 && preview?.status === undefined &&
+          (preview?.image !== undefined || preview?.src !== undefined)) {
+          finishedFirstFiles.add(pending.nodeId)
+          continue
+        }
+        if (node.previewCapable !== true && pending.previewKind === undefined) continue
+        previews[pending.nodeId] = {
+          ...(preview ?? { ...(pending.keys.length > 0 ? { status: 'loading', statusMessage: message('assets.sourceReading') } as const : {}),
+            kind: pending.previewKind ?? (node.audioPreview === true ? 'audio' : node.videoPreview === true ? 'video' : 'image') }),
+          reservePanel: true,
+        }
+      }
+      if (finishedFirstFiles.size > 0) setReadingFirstFiles((items) => items.filter((item) => item.tab !== tab || !finishedFirstFiles.has(item.nodeId)))
       renderer.setNodePreviews(previews)
       // Background overlay updates must not dismiss a still-valid user decision.
       refreshProblemBox()
@@ -6865,9 +7094,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       }
       refreshPresentationNodes()
       setEditorSpaces((previous) => {
+        const scope = `${tab.id}:${currentGraphId(tab)}:${(viewInstancePath(tab) ?? []).join('/')}:`
+        // Controls report their height on mount, so their lifetime must match the measurement scope.
         const next = editorSpaceItems([...renderer.getScene().nodes, ...(panelFace === undefined ? [] : [panelFace])], editorWires)
+          .map((item) => ({ ...item, key: `${scope}${item.key}` }))
         const keys = new Set(next.map((item) => item.key))
-        return [...next, ...previous.filter((item) => !keys.has(item.key) && presentationNodes().get(item.nodeId)?.layout.rows.some((row) =>
+        return [...next, ...previous.filter((item) => item.key.startsWith(scope) && !keys.has(item.key) && presentationNodes().get(item.nodeId)?.layout.rows.some((row) =>
           row.kind === 'editorSpace' && row.valueKey === item.row.valueKey)).map((item) => ({ ...item, departing: true }))]
       })
       setNodeBoxes(renderer.getScene().nodes.map((node) => ({ id: node.id, box: { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height } })))
@@ -6949,6 +7181,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       dismissedLogTabs()
       settingsTick() // overlay-affecting settings (execution.mirrorPreviews)
       widgetDraft()
+      readingFirstFiles()
       const tab = activeTab()
       untrack(() => refreshSceneOverlays(tab))
     })
@@ -7160,27 +7393,22 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             hint.code === 'secret-rejected' && (hint.inputId === hit.row.inputId || hint.inputId === valueKey)
               ? [{ runtimeId, inputId: hint.inputId }] : [])
         })
-        void backend.connection.fetchSecretNames().then((available) => {
-          if (!isCurrent()) return
-          setSecretEditor({ tab, backend, principal, name: initialName, canManageDeployment: available.canManageDeployment,
-            names: available.names, chooseName: async (chosen) => {
-              const current = props.app.liveTabContinuing(tab.store)
-              if (!isCurrent() || current === undefined) throw new Error('Secret context changed')
-              if (chosen === initialName) return
-              const outcome = await props.app.dispatchTo(current,
-                withMaterializeFrames(valueGraphId, valueNodeId, hit.row.materialize, {
-                  command: 'node.setValue',
-                  params: { graphId: valueGraphId, nodeId: valueNodeId, inputId: valueKey, value: chosen },
-                }))
-              if (!outcome.ok) throw new Error('Cannot choose this secret')
-              if (execution !== undefined && isCurrent()) {
-                for (const input of refusedInputs) props.app.store.resolveSecretErrors(backend.id, initialName,
-                  { execution: execution.ref, ...input })
-              }
-            } })
-        }).catch(() => {
-          if (isCurrent()) showGestureRefusal([diag('error', 'command', 'secret.access.failed', 'Cannot access secret. Try again')])
-        })
+        setSecretEditor({ tab, backend, principal, name: initialName,
+          chooseName: async (chosen) => {
+            const current = props.app.liveTabContinuing(tab.store)
+            if (!isCurrent() || current === undefined) throw new Error('Secret context changed')
+            if (chosen === initialName) return
+            const outcome = await props.app.dispatchEditTo(current,
+              withMaterializeFrames(valueGraphId, valueNodeId, hit.row.materialize, {
+                command: 'node.setValue',
+                params: { graphId: valueGraphId, nodeId: valueNodeId, inputId: valueKey, value: chosen },
+              }))
+            if (!outcome.ok) throw new Error('Cannot choose this secret')
+            if (execution !== undefined && isCurrent()) {
+              for (const input of refusedInputs) props.app.store.resolveSecretErrors(backend.id, initialName,
+                { execution: execution.ref, ...input })
+            }
+          } })
         return
       }
       if (spec.widgetType === 'COMPOSITOR') return
@@ -7232,13 +7460,20 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // The built-in Boolean view toggles in place. A registered declarative
       // editor takes the ordinary expanded path instead. A ghost widget's
       // first toggle materializes its member in the SAME batch (one undo step).
-      if (spec.widgetType === 'BOOLEAN' && hit.row.selector === undefined && widgetView?.editorUi === undefined) {
+      // An off/on choice's switch picks the other option.
+      if (spec.widgetType === 'BOOLEAN' && widgetView?.editorUi === undefined) {
         props.app.dispatchEditTo(
           tab,
-          withMaterializeFrames(valueGraphId, valueNodeId, hit.row.materialize, {
-            command: 'node.setValue',
-            params: { graphId: valueGraphId, nodeId: valueNodeId, inputId: valueKey, value: value !== true },
-          }),
+          hit.row.selector !== undefined
+            ? widgetInputValueCommand(graphId, {
+                kind: 'input', nodeId, valueKey: hit.row.valueKey, selector: hit.row.selector,
+                ...(hit.row.materialize !== undefined ? { materialize: hit.row.materialize } : {}),
+                ...(hit.row.familyOwner !== undefined ? { familyOwner: hit.row.familyOwner } : {}),
+              }, value !== true)
+            : withMaterializeFrames(valueGraphId, valueNodeId, hit.row.materialize, {
+                command: 'node.setValue',
+                params: { graphId: valueGraphId, nodeId: valueNodeId, inputId: valueKey, value: value !== true },
+              }),
         )
         return
       }
@@ -7847,417 +8082,358 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     canvasEl.addEventListener('pointermove', rememberPointer)
     canvasEl.addEventListener('pointerleave', forgetPointer)
 
-    let fileDropRequest: { readonly cancel: () => void } | undefined
     let fileDragDepth = 0
     const acceptedFileTransfer = (transfer: DataTransfer | null): transfer is DataTransfer =>
       transfer !== null && transfer.types.includes('Files')
 
     const externallyModalLocked = (): boolean =>
       modalPanel() !== '' ||
-      document.querySelector('[aria-modal="true"]:not([data-modal="embedded-file-drop"]):not([data-modal="canvas-import"])') !== null ||
+      document.querySelector('[aria-modal="true"]') !== null ||
       document.querySelector('.widget-editor[data-dismiss-blocked]') !== null
 
     const fileDropDisabledReason = (): string | undefined => {
-      if (externallyModalLocked()) return 'Close the active modal operation before dropping a file.'
+      if (externallyModalLocked()) return message('fileDrop.closeDialog')
       const tab = activeTab()
-      if (tab === undefined) return 'Open an editable workflow before dropping a file.'
-      if (isReadOnlyTab(tab)) return 'Return to the editable workflow before dropping a file.'
+      if (tab === undefined) return message('fileDrop.noWorkflow')
+      if (isReadOnlyTab(tab)) return message('fileDrop.returnToWorkflow')
       return undefined
     }
 
-    const presentFileDrag = (): void => {
-      if (fileDropRequest !== undefined) return
-      const disabledReason = fileDropDisabledReason()
-      presentFileDropResult(disabledReason === undefined
-        ? {
-            state: 'drag',
-            title: 'Drop file on canvas',
-            detail: 'Add a workflow, image, or latent at this position.',
-          }
-        : {
-            state: 'disabled',
-            title: 'File drop unavailable',
-            detail: disabledReason,
-          })
+    const dropRefused = (name: string, reason: string): void => {
+      props.app.showTransientStatus(message('fileDrop.notAdded', { name }), { tone: 'error', detail: reason, detailBelow: true })
+    }
+
+    const tooLarge = (file: File, kind: string, tab: Tab): string | undefined => {
+      if (desktopFileBridge()?.importFile) return undefined
+      const policy = assetUploadPolicy(kind, props.app.registryForTab(tab)?.uploadLimits)
+      return policy.maxBytes === undefined || file.size <= policy.maxBytes ? undefined
+        : message('fileDrop.tooLarge', { size: formatByteSize(file.size), limit: policy.label ?? formatByteSize(policy.maxBytes) })
+    }
+
+    const fileKind = (mediaType: string): 'media/image' | 'media/audio' | 'media/video' | 'data/latent' =>
+      mediaType.startsWith('video/') ? 'media/video' : mediaType.startsWith('audio/') ? 'media/audio'
+        : mediaType === 'application/x-comfy-latent' ? 'data/latent' : 'media/image'
+
+    // A node field a dragged file would fill: the topmost node under the
+    // pointer with exactly one open file field taking the file's type.
+    const fileDropFieldAt = (clientX: number, clientY: number, mediaType: string, name: string) => {
+      const tab = activeTab()
+      if (tab === undefined || isReadOnlyTab(tab) || mediaType === '') return undefined
+      const rect = canvasEl.getBoundingClientRect()
+      const world = renderer.toWorld(clientX - rect.left, clientY - rect.top)
+      const node = [...renderer.getScene().nodes].reverse().find((item) => item.source === undefined && item.frame === undefined &&
+        !item.layout.minimized && world.x >= item.x && world.x <= item.x + item.layout.width &&
+        world.y >= item.y && world.y <= item.y + item.layout.height)
+      if (node === undefined) return undefined
+      const rows = node.layout.rows.flatMap((row) => {
+        if (row.kind !== 'widget' || row.readOnly || row.disabled || row.ghost === true || row.spec === undefined ||
+          !assetQuickListAllowed(row.spec, fileRowLiteralType(row), props.app.registryForTab(tab)?.mergeableTypes) || rowIsDriven(node.id, row)) return []
+        const accept = row.spec.options['accept']
+        return Array.isArray(accept) && mediaAcceptsFile(accept.filter((item): item is string => typeof item === 'string'), mediaType, name) ? [row] : []
+      })
+      return rows.length === 1 ? { tab, node, row: rows[0]! } : undefined
+    }
+
+    const draggedFileType = (transfer: DataTransfer): string => {
+      const files = [...transfer.items].filter((item) => item.kind === 'file')
+      return files.length === 1 ? files[0]!.type : ''
     }
 
     const onFileDragEnter = (event: DragEvent): void => {
       if (!acceptedFileTransfer(event.dataTransfer)) return
       event.preventDefault()
       fileDragDepth += 1
-      presentFileDrag()
     }
 
     const onFileDragOver = (event: DragEvent): void => {
       if (!acceptedFileTransfer(event.dataTransfer)) return
       event.preventDefault()
-      if (event.dataTransfer) event.dataTransfer.dropEffect = fileDropDisabledReason() === undefined ? 'copy' : 'none'
-      if (fileDropSurface() === undefined) presentFileDrag()
+      event.dataTransfer.dropEffect = 'copy'
+      const field = fileDropFieldAt(event.clientX, event.clientY, draggedFileType(event.dataTransfer), '')
+      controller.setFileDropTarget(field === undefined ? undefined : { nodeId: field.node.id, valueKey: field.row.valueKey })
     }
 
     const onFileDragLeave = (event: DragEvent): void => {
       if (!acceptedFileTransfer(event.dataTransfer)) return
       fileDragDepth = Math.max(0, fileDragDepth - 1)
-      if (fileDragDepth !== 0) return
-      const surface = fileDropSurface()
-      if (surface?.state === 'drag' || surface?.state === 'disabled') presentFileDropResult(undefined)
+      if (fileDragDepth === 0) controller.setFileDropTarget(undefined)
     }
 
-    // Shared ingress for a single local file entering the canvas, whether
-    // dropped or pasted: identical guards, classification, upload, and atomic
-    // insertion; only the surface wording differs by origin.
-    const ingestCanvasFile = (file: File, position: { x: number; y: number }, origin: 'drop' | 'paste', frame?: SceneNode, placement?: LinkDropContext['destination']): void => {
-      const gerund = origin === 'drop' ? 'dropping a file' : 'pasting an image'
-      const unavailableTitle = origin === 'drop' ? 'File drop unavailable' : 'Paste unavailable'
-      const openedTab = activeTab()
-      if (fileDropRequest !== undefined) {
-        if (openedTab) props.app.reportProblems(openedTab.id, [diag('warning', 'import', 'fileDrop.busy', origin === 'drop' ? 'Wait for the current file drop to finish' : 'Wait for the current file import to finish')])
-        return
-      }
-      presentFileDropResult(undefined)
-      if (!startCanvasFileDrop(externallyModalLocked(), () => {})) {
-        if (openedTab) props.app.reportProblems(openedTab.id, [diag('warning', 'import', 'fileDrop.modalLocked', `Close the active modal operation before ${gerund}`)])
-        presentFileDropResult({
-          state: 'error',
-          title: unavailableTitle,
-          detail: `Close the active modal operation before ${gerund}.`,
-        })
-        return
-      }
-      if (!openedTab || isReadOnlyTab(openedTab)) {
-        presentFileDropResult({
-          state: 'error',
-          title: unavailableTitle,
-          detail: openedTab === undefined
-            ? `Open an editable workflow before ${gerund}.`
-            : `Return to the editable workflow before ${gerund}.`,
-        })
-        return
-      }
-      let tab = openedTab
-      presentFileDropResult({
-        state: 'inspecting',
-        title: origin === 'drop' ? 'Inspecting dropped file' : 'Inspecting pasted image',
-        detail: 'Checking the file before any upload or workflow change.',
-        cancelable: true,
-      })
+    const activeFileDrops = new Set<() => void>()
+    // One drop or paste: the guards that keep its files with the tab, graph
+    // and project they were dropped on, and the Load nodes it is adding.
+    const startCanvasFileDrop = (frame?: SceneNode) => {
+      let tab = activeTab()!
       const navigationGraphId = currentGraphId(tab)
       const graphId = frame?.frame?.graphId ?? navigationGraphId
       const frameOwned = frameOwnerGuard(frame, renderer.getScene())
-      const localPosition = { x: position.x - (frame?.frame?.offsetX ?? 0), y: position.y - (frame?.frame?.offsetY ?? 0) }
       const backend = props.app.backendForTab(tab)
       const project = activeProjectId()
+      const abort = new AbortController()
       let graphRetired = false
       let settled = false
-      const abort = new AbortController()
-      let stopOwnershipWatch = (): void => {}
       let stopGraphOwnerWatch: (() => void) | undefined
-      let modalObserver: MutationObserver | undefined
-      let request: { readonly cancel: () => void } | undefined
       const finish = (): void => {
         if (settled) return
         settled = true
+        activeFileDrops.delete(finish)
         abort.abort()
-        stopOwnershipWatch()
-        modalObserver?.disconnect()
-        if (fileDropRequest === request) fileDropRequest = undefined
-        if (cancelCanvasFileDrop === request?.cancel) cancelCanvasFileDrop = undefined
-        const surface = fileDropSurface()
-        if (surface?.state === 'inspecting' || surface?.state === 'uploading') setFileDropSurface(undefined)
-        setEmbeddedDropChoice((choice) => choice?.valid === ownerLive ? undefined : choice)
-        setCanvasImportChoice((choice) => choice?.valid === ownerLive ? undefined : choice)
+        stopWatches()
+        stopGraphOwnerWatch?.()
+        setPendingDropNodes((items) => items.filter((item) => item.signal !== abort.signal))
+        setDropWorkflowChoice((choice) => choice?.signal === abort.signal ? undefined : choice)
       }
-      const ownerLive = (): boolean => {
+      const live = (): boolean => {
         const continuing = props.app.liveTabContinuing(tab.store)
-        const live = !settled && continuing !== undefined &&
+        const current = !settled && continuing !== undefined &&
           continuing.id === (props.host?.tabId() ?? props.app.activeTabId.get()) &&
-          activeProjectId() === project &&
-          props.app.backendForTab(continuing) === backend && !graphRetired && currentGraphId(continuing) === navigationGraphId &&
-          frameOwned(continuing.store.doc) &&
-          !isReadOnlyTab(continuing) && !externallyModalLocked()
-        if (live && (continuing !== tab || stopGraphOwnerWatch === undefined)) {
+          activeProjectId() === project && props.app.backendForTab(continuing) === backend && !graphRetired &&
+          currentGraphId(continuing) === navigationGraphId && frameOwned(continuing.store.doc) && !isReadOnlyTab(continuing)
+        if (current && (continuing !== tab || stopGraphOwnerWatch === undefined)) {
           stopGraphOwnerWatch?.()
           tab = continuing
           stopGraphOwnerWatch = watchFileDropGraphOwner({
-            graphId,
-            navigationGraphId,
-            graphStillOwned: frameOwned,
-            document: tab.store.document,
-            graphStack: tab.graphStack,
-            cancel: finish,
-            onRetired: () => { graphRetired = true },
+            graphId, navigationGraphId, graphStillOwned: frameOwned,
+            document: tab.store.document, graphStack: tab.graphStack,
+            cancel: finish, onRetired: () => { graphRetired = true },
           })
         }
-        if (!live && !settled) finish()
-        return live
+        if (!current) finish()
+        return current
       }
-      request = { cancel: finish }
-      fileDropRequest = request
-      cancelCanvasFileDrop = request.cancel
-      const cancelIfOwnerLost = (): void => { ownerLive() }
-      const stopActiveWatch = props.app.activeTabId.subscribe(cancelIfOwnerLost)
-      const stopTabsWatch = props.app.tabs.subscribe(cancelIfOwnerLost)
-      const stopTargetsWatch = props.app.tabTargets.subscribe(cancelIfOwnerLost)
-      // Split layout changes can retarget this editor to another tab
-      // without the app-global active tab moving.
-      const stopSplitWatch = props.app.editorSplits.layout.subscribe(cancelIfOwnerLost)
-      stopOwnershipWatch = (): void => { stopActiveWatch(); stopTabsWatch(); stopTargetsWatch(); stopSplitWatch(); stopGraphOwnerWatch?.() }
-      if (!ownerLive()) return
-      modalObserver = new MutationObserver(cancelIfOwnerLost)
-      modalObserver.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-modal', 'data-dismiss-blocked'] })
-      const report = (code: string, message: string, title = 'File could not be added'): void => {
-        props.app.reportProblems(tab.id, [diag('warning', 'import', code, message)])
-        presentFileDropResult({ state: 'error', title, detail: message })
+      const check = (): void => { live() }
+      const watches = [
+        props.app.activeTabId.subscribe(check),
+        props.app.tabs.subscribe(check),
+        props.app.tabTargets.subscribe(check),
+        // Split layout changes can retarget this editor to another tab
+        // without the app-global active tab moving.
+        props.app.editorSplits.layout.subscribe(check),
+      ]
+      const stopWatches = (): void => { for (const stop of watches.splice(0)) stop() }
+      activeFileDrops.add(finish)
+      let running = 0
+      return {
+        get tab() { return tab },
+        backend, graphId, navigationGraphId, frame, signal: abort.signal, live, finish,
+        /** Ends the drop once its last node is added or refused. */
+        hold: () => { running += 1 },
+        release: () => { running -= 1; if (running === 0) finish() },
       }
-      const uploadLimit = (kind: 'media/image' | 'media/video' | 'data/latent'): number | undefined => {
-        return assetUploadPolicy(kind, props.app.registryForTab(tab)?.uploadLimits).maxBytes
+    }
+    type CanvasFileDrop = ReturnType<typeof startCanvasFileDrop>
+
+    // A loader that shows the file's picture shows "Adding" where the picture
+    // will be, at the size the renderer gives that kind's preview. One that
+    // names a folder shows it under its outputs, so removing it moves nothing.
+    const pendingDropLayout = (loader: DropLoader, node: NodeData, mediaType: string, typeDisplayNames?: ReadonlyMap<string, string>) => {
+      const base = layoutNode(loader.schema, node, { ...defaultTokens, typeDisplayNames }, measure, widgetMeasure)
+      if (loader.input.widget?.place === true) {
+        const height = defaultTokens.rowHeight * 2 + canvasPaintTokens.node.editorSpace.pad * 2
+        return { ...base, height: base.height + height, minHeight: base.minHeight + height,
+          status: { x: defaultTokens.padX, y: base.height - defaultTokens.padBottom, width: base.width - defaultTokens.padX * 2, height } }
       }
-      const withinUploadLimit = (kind: 'media/image' | 'media/video' | 'data/latent'): boolean => {
-        if (desktopFileBridge()?.importFile) return true
-        const problem = assetUploadSizeProblem(file, kind, assetUploadPolicy(kind, props.app.registryForTab(tab)?.uploadLimits))
-        if (problem === undefined) return true
-        finish()
-        report('fileDrop.tooLarge', problem)
-        return false
-      }
-      const openWorkflow = async (document: unknown, originalPrompt?: JsonObject): Promise<void> => {
-        if (!ownerLive()) { finish(); return }
-        setFileDropSurface({
-          state: 'inspecting',
-          title: 'Opening workflow',
-          detail: 'Validating the dropped workflow before opening it.',
-          cancelable: true,
-        })
-        await props.app.importWorkflowFile({ name: `${origin === 'drop' ? 'dropped' : 'pasted'}-workflow.json`, text: async () => JSON.stringify(document) }, ownerLive, originalPrompt)
-        finish()
-      }
-      const loadLatent = async (metadata: LatentMetadata, existing?: AssetRef): Promise<void> => {
-        if (!ownerLive()) { finish(); return }
-        if (!existing && !withinUploadLimit('data/latent')) return
-        let sizeProblem: string | undefined
-        setFileDropSurface({
-          state: 'uploading',
-          title: 'Adding latent',
-          detail: existing ? 'Using the existing file and preparing Load Latent.' : 'Uploading the latent and preparing Load Latent.',
-          cancelable: true,
-        })
-        const outcome = await insertDroppedLatent({
-          file,
-          graphId,
-          position,
-          tabStillOpen: ownerLive,
-          graphStillOwned: () => !graphRetired,
-          currentGraphId: () => currentGraphId(tab),
-          frozen: () => isReadOnlyTab(tab),
-          document: () => tab.store.doc,
-          schemas: () => props.app.registryForTab(tab)?.schemas.values(),
-          predictedNodeId: () => tab.store.predictedNodeId(graphId),
-          upload: async (body) => {
-            if (existing) return existing
-            if (backend.protocol !== 'dinkster') throw new Error('latent upload requires a Dinkster backend')
-            const imported = await importNativeAsset(backend.baseUrl, file, {
-              name: body.name, mediaType: 'application/x-comfy-latent', kind: 'data/latent',
-            }, ownerLive, { signal: abort.signal })
-            if (!ownerLive()) throw new Error('File import cancelled')
-            if (!imported) {
-              sizeProblem = assetUploadSizeProblem(file, 'data/latent', assetUploadPolicy('data/latent', props.app.registryForTab(tab)?.uploadLimits))
-              if (sizeProblem !== undefined) throw new Error(sizeProblem)
-            }
-            return imported ?? backend.connection.uploadLatentAsset(body, { scope: 'local', name: body.name, signal: abort.signal })
-          },
-          dispatch: async (invocation) => (await props.app.dispatchEditTo(tab, invocation)).ok,
-          onInserted: (nodeId) => { if (activeTab() === tab) controller.setSelection([nodeId]) },
-        })
-        const reportable = ownerLive()
-        finish()
-        if (!reportable) return
-        if (outcome === 'inserted') {
-          const facts = [
-            ...(existing ? [{ label: message('canvasImport.machine'), value: backend.label }, { label: message('canvasImport.file'), value: existing.virtualPath }] : []),
-            ...(metadata.vaeHint === undefined ? [] : [{ label: 'VAE source', value: metadata.vaeHint }]),
-            ...(metadata.latentSpace === undefined ? [] : [{ label: 'Latent space', value: metadata.latentSpace }]),
-          ]
-          presentFileDropResult({
-            state: 'success',
-            title: 'Latent added',
-            detail: existing ? 'Using existing file; no copy made. Load Latent was inserted without running the workflow.' : 'Load Latent was inserted without running the workflow.',
-            ...(existing && backend.protocol === 'dinkster' ? { location: { backend, digest: existing.digest, project } } : {}),
-            ...(facts.length === 0 ? {} : { facts }),
-          })
-        } else if (outcome === 'upload-failed') report(sizeProblem ? 'fileDrop.tooLarge' : 'fileDrop.latentUploadFailed', sizeProblem ?? 'Dropped latent upload failed; no node was inserted', 'Latent could not be added')
-        else if (outcome === 'invalid-asset') report('fileDrop.invalidLatentAsset', 'Latent upload returned an incomplete asset reference; no node was inserted', 'Latent could not be added')
-        else if (outcome === 'schema-missing') report('fileDrop.loadLatentUnavailable', 'The active catalog has no canonical Load Latent ASSET node; no node was inserted', 'Load Latent unavailable')
-        else if (outcome === 'rejected') report('fileDrop.insertLatentRejected', 'Load Latent insertion was rejected atomically', 'Latent could not be added')
-      }
-      const recoverLatentWorkflow = async (metadata: LatentMetadata): Promise<void> => {
-        if (metadata.workflow === undefined) { await loadLatent(metadata); return }
-        if (!ownerLive()) { finish(); return }
-        setFileDropSurface({
-          state: 'inspecting',
-          title: 'Recovering latent workflow',
-          detail: 'Validating the embedded workflow before opening it.',
-          cancelable: true,
-        })
-        const imported = await props.app.importWorkflowFile({
-          name: 'dropped-latent-workflow.json',
-          text: async () => JSON.stringify(metadata.workflow),
-        }, ownerLive)
-        if (imported || !ownerLive()) finish()
-        else await loadLatent(metadata)
-      }
-      const uploadMedia = async (mediaType: string, destination?: UploadDestinationChoice, existing?: AssetRef): Promise<void> => {
-        if (!ownerLive()) { finish(); return }
-        const project = activeProjectId()
-        const video = mediaType.startsWith('video/')
-        const noun = video ? 'video' : 'image'
-        const titleNoun = video ? 'Video' : 'Image'
-        const loaderName = video ? 'Load Video' : 'Load Image'
-        const kind = video ? 'media/video' : 'media/image'
-        if (!existing && !withinUploadLimit(kind)) return
-        let uploaded: AssetRef | undefined
-        let sizeProblem: string | undefined
-        setFileDropSurface({
-          state: 'uploading',
-          title: `Adding ${noun}`,
-          detail: existing ? `Using the existing file and preparing ${loaderName}.` : `Importing the ${noun} and preparing ${loaderName}.`,
-          cancelable: true,
-        })
-        const outcome = await insertDroppedMedia({
-          file,
-          mediaType,
-          graphId,
-          navigationGraphId,
-          position: localPosition,
-          tabStillOpen: ownerLive,
-          graphStillOwned: () => !graphRetired,
-          currentGraphId: () => currentGraphId(tab),
-          frozen: () => isReadOnlyTab(tab),
-          document: () => tab.store.doc,
-          schemas: () => props.app.registryForTab(tab)?.schemas.values(),
-          predictedNodeId: () => tab.store.predictedNodeId(graphId),
-          upload: async (body) => {
-            if (backend.protocol !== 'dinkster') throw new Error('asset upload requires a Dinkster backend')
-            if (existing) { uploaded = existing; return existing }
-            const target = {
-              kind, name: body.name, mediaType,
-              ...(destination?.mount ? { mount: destination.mount } : {}),
-              ...(destination?.folder ? { folder: destination.folder } : {}),
-            }
-            const imported = await importNativeAsset(backend.baseUrl, file, target, ownerLive, { signal: abort.signal })
-            if (!ownerLive()) throw new Error('File import cancelled')
-            if (!imported) {
-              sizeProblem = assetUploadSizeProblem(file, kind, assetUploadPolicy(kind, props.app.registryForTab(tab)?.uploadLimits))
-              if (sizeProblem !== undefined) throw new Error(sizeProblem)
-            }
-            uploaded = imported ?? await backend.connection.uploadMediaAsset(
-              body.type === mediaType ? body : new File([body], body.name, { type: mediaType }),
-              { ...target, scope: 'local', kind, signal: abort.signal },
-            )
-            return uploaded
-          },
-          dispatch: async (invocation) => (await dispatchInsertion(tab, invocation, placement)).ok,
-          onInserted: (nodeId) => { if (activeTab() === tab) controller.setSelection([placedSceneItemId(frame, nodeId, renderer.getScene())]) },
-        })
-        const reportable = ownerLive()
-        finish()
-        if (!reportable) return
-        if (outcome === 'inserted' && uploaded !== undefined && backend.protocol === 'dinkster') {
-          if (destination) {
-            try { saveUploadDestination(String(backend.id), project, destination) } catch { /* Storage failure does not undo a successful import. */ }
-          }
-          presentFileDropResult({
-            state: 'success',
-            title: `${titleNoun} added`,
-            detail: `${existing ? 'Using existing file; no copy made. ' : ''}${loaderName} was inserted without running the workflow.`,
-            facts: [{ label: message('canvasImport.machine'), value: backend.label }, { label: message('canvasImport.file'), value: uploaded.virtualPath }],
-            location: { backend, digest: uploaded.digest, project },
-          })
+      const audio = mediaType.startsWith('audio/') ? canvasPaintTokens.node.audioPreview : undefined
+      const tokens = audio === undefined ? defaultTokens : { ...defaultTokens, previewMinHeight: audio.minHeight, previewDefaultHeight: audio.minHeight }
+      const widen = (layout: NodeLayout, minWidth: number): NodeLayout =>
+        ({ ...projectNodeLayoutWidth(layout, Math.max(layout.width, minWidth)), minWidth: Math.max(layout.minWidth, minWidth) })
+      let layout = withPreviewRegion(mediaType.startsWith('video/') ? widen(base, canvasPaintTokens.node.videoPreview.minWidth) : base, tokens)
+      if (audio !== undefined) layout = widen(layout, audio.minWidth)
+      const picture = layout.preview!
+      return { ...layout, status: { x: picture.x, y: picture.y + tokens.previewCaptionHeight,
+        width: picture.width, height: picture.height - tokens.previewCaptionHeight } }
+    }
+
+    // The Load node is drawn where it will go, with the file named in its
+    // field and "Adding" in place of its picture. The workflow changes once,
+    // when the file is added; a refused file leaves no node and no undo step.
+    const addLoadNode = async (drop: CanvasFileDrop, p: {
+      readonly files: readonly File[]
+      readonly mediaType: string
+      readonly loader: DropLoader
+      readonly position: { readonly x: number; readonly y: number }
+      readonly placement?: LinkDropContext['destination']
+    }): Promise<void> => {
+      drop.hold()
+      const own = new AbortController()
+      const stop = (): void => own.abort()
+      drop.signal.addEventListener('abort', stop)
+      let unshow = (): void => {}
+      try {
+        const tab = drop.tab
+        const name = p.files[0]!.name
+        if (drop.backend.protocol !== 'dinkster') { dropRefused(name, message('fileDrop.needsEngine')); return }
+        const connection = drop.backend.connection
+        const kind = fileKind(p.mediaType)
+        const valueKey = p.loader.input.id
+        let folder: { readonly mount: string; readonly name: string } | undefined
+        if (p.loader.input.widget?.place === true) {
+          const mount = (await connection.fetchMountSettings()).importMount
+          if (!drop.live()) return
+          if (mount === undefined) { dropRefused(name, message('fileDrop.noImportFolder')); return }
+          const now = new Date()
+          const two = (value: number) => String(value).padStart(2, '0')
+          folder = { mount, name: `dropped-${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}` }
         }
-        else if (outcome === 'upload-failed') report(sizeProblem ? 'fileDrop.tooLarge' : 'fileDrop.uploadFailed', sizeProblem ?? `${origin === 'drop' ? 'Dropped' : 'Pasted'} ${noun} import failed; no node was inserted`, `${titleNoun} could not be added`)
-        else if (outcome === 'invalid-asset') report('fileDrop.invalidAsset', `${titleNoun} import returned an incomplete asset reference; no node was inserted`, `${titleNoun} could not be added`)
-        else if (outcome === 'schema-missing') report('fileDrop.loaderUnavailable', `The active catalog has no loader accepting this ${noun}; no node was inserted`, `${loaderName} unavailable`)
-        else if (outcome === 'rejected') report('fileDrop.insertRejected', `${loaderName} insertion was rejected atomically`, `${titleNoun} could not be added`)
+        const shown: Json = folder !== undefined ? `mounts/${folder.mount}/${folder.name}` : {
+          digest: `blake3:${'0'.repeat(64)}`, name, size: p.files[0]!.size, mediaType: p.mediaType, virtualPath: '',
+        }
+        const node: NodeData = { id: asNodeId('__file_drop__'), type: p.loader.schema.type, title: p.loader.schema.displayName,
+          values: { ...(defaultValuesOf(p.loader.schema) as Record<string, Json>), [valueKey]: shown } }
+        const layout = pendingDropLayout(p.loader, node, p.mediaType, props.app.registryForTab(tab)?.typeDisplayNames)
+        const total = p.files.reduce((sum, file) => sum + file.size, 0)
+        const received = p.files.map(() => 0)
+        const [progress, setProgress] = createSolidSignal<number | undefined>(0)
+        const pending: PendingDropNode = {
+          tab, graphId: drop.navigationGraphId, signal: drop.signal, name,
+          x: p.position.x, y: p.position.y, width: layout.width, height: layout.height,
+          status: layout.status,
+          progress, stop,
+          paint: (canvas, scale) => {
+            canvas.style.width = `${layout.width * scale}px`
+            canvas.style.height = `${layout.height * scale}px`
+            const painter = new CanvasRenderer(canvas, renderer.getDesignTokens(), widgetPainter())
+            try {
+              painter.setGridVisible(false)
+              painter.setScene({ graphId: '__file_drop__', nodes: [{ id: node.id, x: 0, y: 0, node, layout, isSubgraph: false }],
+                links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] })
+              painter.setViewport({ x: 0, y: 0, scale })
+              painter.renderNow()
+            } finally { painter.dispose() }
+          },
+        }
+        setPendingDropNodes((items) => [...items, pending])
+        unshow = () => setPendingDropNodes((items) => items.filter((item) => item !== pending))
+        const acceptValue = p.loader.input.widget?.options['accept']
+        const accept = Array.isArray(acceptValue) ? acceptValue.filter((item): item is string => typeof item === 'string') : []
+        const assets: AssetRef[] = []
+        for (const [index, file] of p.files.entries()) {
+          const body = file.type === p.mediaType || desktopFileBridge()?.importFile ? file : new File([file], file.name, { type: p.mediaType })
+          const result = await importAssetFile(body, {
+            baseUrl: drop.backend.baseUrl, connection, accept, kind,
+            policy: assetUploadPolicy(kind, props.app.registryForTab(tab)?.uploadLimits),
+            destination: folder === undefined ? {} : { mount: folder.mount, folder: folder.name },
+            current: () => !own.signal.aborted && drop.live(), signal: own.signal,
+            onProgress: (value) => {
+              received[index] = value.phase === 'copying' && value.total !== null ? value.received : file.size
+              setProgress(total > 0 ? Math.min(1, received.reduce((sum, item) => sum + item, 0) / total) : undefined)
+            },
+          })
+          if (result === undefined || own.signal.aborted || !drop.live()) return
+          assets.push(result.asset as AssetRef)
+        }
+        const value: Json = folder !== undefined
+          ? assets[0]!.virtualPath.split('/').slice(0, -1).join('/')
+          : assets[0]! as unknown as Json
+        const local = { x: p.position.x - (drop.frame?.frame?.offsetX ?? 0), y: p.position.y - (drop.frame?.frame?.offsetY ?? 0) }
+        const nodeId = drop.tab.store.predictedNodeId(drop.graphId)
+        const outcome = await dispatchInsertion(drop.tab, dropLoaderInvocation(drop.graphId, local, p.loader, value), p.placement, () => {})
+        if (!outcome.ok) { dropRefused(name, outcome.diagnostics.map((item) => item.message).join(' ')); return }
+        if (nodeId !== undefined && activeTab() === drop.tab) controller.setSelection([placedSceneItemId(drop.frame, nodeId, renderer.getScene())])
+      } catch (error) {
+        if (!own.signal.aborted && drop.live()) dropRefused(p.files[0]!.name, error instanceof FileImportError ? error.message : failureMessage(error))
+      } finally {
+        drop.signal.removeEventListener('abort', stop)
+        unshow()
+        drop.release()
       }
-      const loadMedia = async (mediaType: string): Promise<void> => {
-        if (!ownerLive()) { finish(); return }
-        setEmbeddedDropChoice(undefined)
-        if (backend.protocol !== 'dinkster') { finish(); report('fileDrop.uploadFailed', 'Asset uploads require a native Dinkster backend'); return }
-        const video = mediaType.startsWith('video/')
-        const kind = video ? 'media/video' : 'media/image'
-        if (!withinUploadLimit(kind)) return
-        const maxBytes = await nativeFileImportAvailable(backend.baseUrl) ? undefined : uploadLimit(kind)
-        if (!ownerLive()) return
-        setFileDropSurface(undefined)
-        setCanvasDestination(readUploadDestination(String(backend.id), activeProjectId()))
-        const choice = singleUseFileDropChoice(() => setCanvasImportChoice(undefined))
-        setCanvasImportChoice({
-          backend, name: file.name, video, ...(maxBytes === undefined ? {} : { maxBytes }), valid: ownerLive,
-          confirm: (destination) => { choice.run(() => { void uploadMedia(mediaType, destination) }) },
-          cancel: () => { choice.run(finish) },
-        })
-      }
+    }
+
+    // A dropped workflow opens as it always has; a latent holding one opens
+    // that workflow, or becomes Load Latent when it cannot open.
+    const openDroppedWorkflow = async (drop: CanvasFileDrop, document: unknown, name: string, prompt?: JsonObject, origin: 'open' | 'drop' = 'drop'): Promise<boolean> => {
+      drop.hold()
+      try { return await props.app.importWorkflowFile({ name, text: async () => JSON.stringify(document) }, drop.live, prompt, origin) }
+      finally { drop.release() }
+    }
+
+    // Shared ingress for local files entering the canvas, whether dropped or
+    // pasted: the same guards, the same nodes, the same refusals.
+    const ingestCanvasFiles = (files: readonly File[], position: { x: number; y: number }, pointer: { x: number; y: number } | undefined, frame?: SceneNode, placement?: LinkDropContext['destination']): void => {
+      const origin = pointer === undefined ? 'open' : 'drop'
+      const disabled = fileDropDisabledReason()
+      if (disabled !== undefined) { dropRefused(files[0]!.name, disabled); return }
+      const drop = startCanvasFileDrop(frame)
+      drop.hold()
       void (async () => {
-        if (backend.protocol === 'dinkster') {
+        const classified: { readonly file: File; readonly mediaType: string; readonly embedded?: { readonly workflow: unknown; readonly prompt?: JsonObject } }[] = []
+        for (const file of files) {
           let existing: AssetRef | undefined
-          try { existing = await resolveDroppedAsset(backend.baseUrl, file, ownerLive) }
-          catch {
-            if (ownerLive()) { finish(); report('fileDrop.nativeResolutionFailed', 'Could not resolve the existing file. Nothing was uploaded.') }
-            return
+          if (drop.backend.protocol === 'dinkster') {
+            try { existing = await resolveDroppedAsset(drop.backend.baseUrl, file, drop.live) }
+            catch (error) { if (drop.live()) dropRefused(file.name, (error as Error).message); continue }
           }
-          if (!ownerLive()) return
-          if (existing) {
-            if (existing.mediaType === 'image/png' || existing.mediaType === 'image/jpeg' || existing.mediaType === 'image/webp' || existing.mediaType.startsWith('video/')) {
-              await uploadMedia(existing.mediaType, undefined, existing)
-            } else if (existing.mediaType === 'application/x-comfy-latent') {
-              await loadLatent({}, existing)
-            } else {
-              finish()
-              report('fileDrop.unsupportedNativeAsset', 'The existing file is not a supported image, video or latent; no node was inserted. Nothing was uploaded.')
-            }
-            return
-          }
-        }
-        return classifyDroppedFile(file)
-      })().then((classification) => {
-        if (classification === undefined) return
-        if (fileDropRequest !== request || !ownerLive()) {
-          finish()
-          return
-        }
-        if (classification.kind === 'rejected') {
-          finish()
-          // The classifier words its messages for the drop path; reword the
-          // codes a pasted clipboard blob can reach so the surface says so.
-          const pasteMessages: Partial<Record<string, string>> = {
-            'fileDrop.invalidSize': 'Pasted image is empty or exceeds the safe size limit',
-            'fileDrop.readFailed': 'Pasted image could not be read',
-            'fileDrop.unsupported': 'Unsupported pasted image type',
-          }
-          report(classification.code, (origin === 'paste' ? pasteMessages[classification.code] : undefined) ?? classification.message)
-        } else if (classification.kind === 'workflow') {
-          void openWorkflow(classification.document)
-        } else if (classification.kind === 'latent') {
-          void recoverLatentWorkflow(classification.metadata)
-        } else if (classification.kind === 'image' && classification.embeddedWorkflow !== undefined) {
-          const choice = singleUseFileDropChoice(() => setEmbeddedDropChoice(undefined))
-          const cancel = (): void => { choice.run(finish) }
-          setEmbeddedDropChoice({
-            loadImage: () => { choice.run(() => { void loadMedia(classification.mediaType) }) },
-            openWorkflow: () => { choice.run(() => { void openWorkflow(classification.embeddedWorkflow, classification.embeddedPrompt) }) },
-            cancel,
-            valid: ownerLive,
+          if (!drop.live()) return
+          if (existing !== undefined) { classified.push({ file, mediaType: existing.mediaType }); continue }
+          const classification = await classifyDroppedFile(file)
+          if (!drop.live()) return
+          if (classification.kind === 'rejected') dropRefused(file.name, classification.code === 'fileDrop.unsupported' ? message('fileDrop.noLoader') : classification.message)
+          else if (classification.kind === 'workflow') {
+            if (files.length === 1) await openDroppedWorkflow(drop, classification.document, file.name, undefined, origin)
+            else dropRefused(file.name, message('fileDrop.workflowAlone'))
+          } else if (classification.kind === 'latent') {
+            if (classification.metadata.workflow !== undefined &&
+              await openDroppedWorkflow(drop, classification.metadata.workflow, 'dropped-latent-workflow.json', undefined, origin)) continue
+            if (!drop.live()) return
+            classified.push({ file, mediaType: 'application/x-comfy-latent' })
+          } else classified.push({
+            file, mediaType: classification.mediaType,
+            ...('embeddedWorkflow' in classification && classification.embeddedWorkflow !== undefined ? {
+              embedded: { workflow: classification.embeddedWorkflow, ...(classification.embeddedPrompt === undefined ? {} : { prompt: classification.embeddedPrompt }) },
+            } : {}),
           })
-        } else {
-          void loadMedia(classification.mediaType)
         }
-      }, () => {
-        if (fileDropRequest !== request || !ownerLive()) {
-          finish()
+        const schemas = [...(props.app.registryForTab(drop.tab)?.schemas.values() ?? [])]
+        const loaderFor = (item: (typeof classified)[number]): DropLoader | undefined => {
+          const loader = dropLoader(schemas, item.mediaType, item.file.name)
+          if (loader === undefined) dropRefused(item.file.name, message('fileDrop.noLoader'))
+          return loader
+        }
+        const admitted = classified.filter((item) => {
+          const problem = tooLarge(item.file, fileKind(item.mediaType), drop.tab)
+          if (problem !== undefined) dropRefused(item.file.name, problem)
+          return problem === undefined
+        })
+        // A picture or video that holds its workflow asks which one is meant.
+        const only = admitted.length === 1 && files.length === 1 ? admitted[0]! : undefined
+        if (only?.embedded !== undefined) {
+          const loader = loaderFor(only)
+          drop.hold()
+          setDropWorkflowChoice({
+            signal: drop.signal, name: only.file.name, video: only.mediaType.startsWith('video/'),
+            x: pointer?.x ?? canvasEl.getBoundingClientRect().left + canvasEl.clientWidth / 2,
+            y: pointer?.y ?? canvasEl.getBoundingClientRect().top + canvasEl.clientHeight / 2,
+            open: () => {
+              setDropWorkflowChoice(undefined)
+              void openDroppedWorkflow(drop, only.embedded!.workflow, only.file.name, only.embedded!.prompt, only.mediaType.startsWith('video/') ? 'open' : origin).finally(drop.release)
+            },
+            ...(loader === undefined ? {} : { use: () => {
+              setDropWorkflowChoice(undefined)
+              void addLoadNode(drop, { files: [only.file], mediaType: only.mediaType, loader, position, ...(placement === undefined ? {} : { placement }) }).finally(drop.release)
+            } }),
+            dismiss: () => { setDropWorkflowChoice(undefined); drop.release() },
+          })
           return
         }
-        finish()
-        report('fileDrop.readFailed', origin === 'drop' ? 'Dropped file could not be read' : 'Pasted image could not be read')
-      })
+        // Several pictures become one node reading them as a folder; every
+        // other file becomes its own node, set out in a column.
+        const pictures = admitted.filter((item) => item.mediaType.startsWith('image/'))
+        const folderLoader = pictures.length > 1 ? dropFolderLoader(schemas, pictures[0]!.mediaType) : undefined
+        const groups = [
+          ...(folderLoader !== undefined ? [{ files: pictures.map((item) => item.file), mediaType: pictures[0]!.mediaType, loader: folderLoader }] : []),
+          ...admitted.filter((item) => folderLoader === undefined || !item.mediaType.startsWith('image/')).flatMap((item) => {
+            const loader = loaderFor(item)
+            return loader === undefined ? [] : [{ files: [item.file], mediaType: item.mediaType, loader }]
+          }),
+        ]
+        let y = position.y
+        for (const group of groups) {
+          void addLoadNode(drop, { ...group, position: { x: position.x, y }, ...(placement === undefined ? {} : { placement }) })
+          // The next node goes under this one as it is drawn while adding.
+          y += pendingDropLayout(group.loader, { id: asNodeId('__file_drop__'), type: group.loader.schema.type,
+            values: defaultValuesOf(group.loader.schema) as Record<string, Json> }, group.mediaType).height + defaultTokens.rowHeight
+        }
+      })().catch(() => { if (drop.live()) dropRefused(files[0]!.name, message('fileDrop.readFailed')) }).finally(drop.release)
     }
 
     const onFileDrop = (event: DragEvent): void => {
@@ -8265,17 +8441,36 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (!acceptedFileTransfer(transfer)) return
       event.preventDefault()
       fileDragDepth = 0
-      if (transfer.files.length !== 1) {
-        const tab = activeTab()
-        if (tab) props.app.reportProblems(tab.id, [diag('warning', 'import', 'fileDrop.multipleFiles', 'Drop exactly one file at a time')])
-        presentFileDropResult({ state: 'error', title: 'File not added', detail: 'Drop exactly one file at a time.' })
+      controller.setFileDropTarget(undefined)
+      const files = [...transfer.files]
+      if (files.length === 0) return
+      // A file dropped onto a node's matching field fills that field; the
+      // field changes only once the file is added, so a refusal loses nothing.
+      const field = files.length === 1 ? fileDropFieldAt(event.clientX, event.clientY, files[0]!.type, files[0]!.name) : undefined
+      if (field !== undefined && fileDropDisabledReason() === undefined) {
+        const problem = tooLarge(files[0]!, fileKind(files[0]!.type), field.tab)
+        if (problem !== undefined) { dropRefused(files[0]!.name, problem); return }
+        const row = field.row
+        void assetFieldImports.start({
+          tab: field.tab, graphId: currentGraphId(field.tab), label: row.name ?? row.label,
+          target: {
+            kind: 'input', nodeId: field.node.id, valueKey: row.valueKey,
+            ...(row.familyOwner !== undefined ? { familyOwner: row.familyOwner } : {}),
+            ...(row.materialize !== undefined ? { materialize: row.materialize } : {}),
+            ...(row.selector !== undefined ? { selector: row.selector } : {}),
+          },
+          spec: row.spec, viewId: row.viewId, declaredType: fileRowLiteralType(row),
+          ...(row.sourceFilename !== undefined ? { sourceFilename: row.sourceFilename } : {}),
+          ...(props.app.registryForTab(field.tab)?.mergeableTypes !== undefined ? { mergeableTypes: props.app.registryForTab(field.tab)!.mergeableTypes! } : {}),
+          multiline: false,
+          rect: { x: field.node.x, y: field.node.y + row.y, width: field.node.layout.width, height: row.height },
+          initial: field.node.node.values[row.valueKey] ?? null,
+        }, files[0]!, { remember: false }, (reason) => dropRefused(files[0]!.name, reason))
         return
       }
-      const file = transfer.files[0]
-      if (!file) return
       const rect = canvasEl.getBoundingClientRect()
       const world = renderer.toWorld(event.clientX - rect.left, event.clientY - rect.top)
-      ingestCanvasFile(file, { x: Math.round(world.x), y: Math.round(world.y) }, 'drop')
+      ingestCanvasFiles(files, { x: Math.round(world.x), y: Math.round(world.y) }, { x: event.clientX, y: event.clientY })
     }
     canvasEl.addEventListener('dragenter', onFileDragEnter)
     canvasEl.addEventListener('dragover', onFileDragOver)
@@ -8442,7 +8637,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             const file = new File([image.blob], pastedImageName(image.mediaType), { type: image.mediaType })
             const rect = canvasEl.getBoundingClientRect()
             const position = anchor ?? renderer.toWorld(rect.width / 2, rect.height / 2)
-            ingestCanvasFile(file, { x: Math.round(position.x), y: Math.round(position.y) }, 'paste', frame, destination)
+            ingestCanvasFiles([file], { x: Math.round(position.x), y: Math.round(position.y) }, undefined, frame, destination)
             return
           }
         }
@@ -8771,7 +8966,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       canvasEl.removeEventListener('dragover', onFileDragOver)
       canvasEl.removeEventListener('dragleave', onFileDragLeave)
       canvasEl.removeEventListener('drop', onFileDrop)
-      fileDropRequest?.cancel()
+      for (const finish of [...activeFileDrops]) finish()
       if (savePressTimer !== undefined) clearTimeout(savePressTimer)
       camera.dispose()
       minimap.dispose()
@@ -8972,65 +9167,46 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           activePoint={(item) => { void editorViewport(); return semanticPinPoint(item) }}
         />
       </Show>
-      <Show when={fileDropSurface()} keyed>
-        {(surface) => {
-          const busy = surface.state === 'inspecting' || surface.state === 'uploading'
-          const stateIcon = surface.state === 'success'
-            ? CheckCircle2
-            : surface.state === 'error' || surface.state === 'disabled'
-              ? TriangleAlert
-              : busy ? LoaderCircle : FileUp
-          return (
-            <section
-              class="canvas-file-drop-surface"
-              data-testid="canvas-file-drop-surface"
-              data-state={surface.state}
-              data-has-location={surface.location === undefined ? undefined : 'true'}
-              role={surface.state === 'error' || surface.state === 'disabled' ? 'alert' : 'status'}
-              aria-live={surface.state === 'error' || surface.state === 'disabled' ? 'assertive' : 'polite'}
-              aria-busy={busy ? 'true' : undefined}
-            >
-              <div class="canvas-file-drop-card">
-                <span class="canvas-file-drop-icon" aria-hidden="true"><Icon icon={stateIcon} /></span>
-                <div class="canvas-file-drop-copy">
-                  <strong>{surface.title}</strong>
-                  <span>{surface.detail}</span>
-                  <Show when={surface.facts !== undefined && surface.facts.length > 0}>
-                    <dl class="canvas-file-drop-facts">
-                      <For each={surface.facts}>{(fact) => <><dt>{fact.label}</dt><dd>{fact.value}</dd></>}</For>
-                    </dl>
-                  </Show>
-                  <Show when={surface.location} keyed>{(location) => <AssetFileLocation
-                    connection={location.backend.connection} backendUrl={location.backend.baseUrl}
-                    digest={location.digest} project={location.project}
-                    isCurrent={() => {
-                      const tab = activeTab()
-                      return tab !== undefined && props.app.backendForTab(tab) === location.backend && activeProjectId() === location.project
-                    }} />}</Show>
-                </div>
-                <Show when={surface.cancelable} fallback={
-                  <Show when={surface.state === 'success' || surface.state === 'error'}>
-                    <ProductButton variant="ghost" size="compact"
-                      type="button"
-                      class="canvas-file-drop-action"
-                      aria-label={`Dismiss ${surface.title}`}
-                      onClick={() => presentFileDropResult(undefined)}
-                    >
-                      <Icon icon={X} />
-                    </ProductButton>
-                  </Show>
-                }>
-                  <ProductButton icon={X} size="compact"
-                    type="button"
-                    class="canvas-file-drop-action"
-                    onClick={() => cancelCanvasFileDrop?.()}
-                  >Cancel</ProductButton>
-                </Show>
-              </div>
-            </section>
-          )
-        }}
-      </Show>
+      <For each={pendingDropNodes()}>{(item) => {
+        const rect = () => {
+          const tab = activeTab()
+          if (tab !== item.tab || currentGraphId(tab) !== item.graphId) return undefined
+          const box = { x: item.x, y: item.y, width: item.width, height: item.height }
+          return mediaScreenRect(box, { ...box, x: 0, y: 0 }, editorViewport(), canvasClientRect())
+        }
+        const copy = () => {
+          const progress = item.progress()
+          const percent = progress === undefined ? undefined : `${Math.round(progress * 100)}%`
+          return {
+            phase: 'copying' as const,
+            label: message('fileDrop.adding'),
+            amount: percent,
+            description: percent === undefined ? message('fileDrop.addingFile', { name: item.name }) : message('fileDrop.addingFileAmount', { name: item.name, percent }),
+            value: progress,
+            stopLabel: message('assets.import.stop'),
+            onStop: item.stop,
+          }
+        }
+        return <Show when={rect()}>{(screen) => <EditorSpaceOverlay rect={screen()} canvas={canvasEl} world={item.status}
+          scale={editorViewport().scale} class="canvas-pending-drop" worldClass="canvas-pending-drop-picture" testId="canvas-pending-drop"
+          under={<canvas class="canvas-pending-drop-node" role="img" aria-label={item.name} ref={(canvas) => {
+            createEffect(() => item.paint(canvas, editorViewport().scale))
+          }} />}>
+          <CanvasFileCopy state={copy()} />
+        </EditorSpaceOverlay>}</Show>
+      }}</For>
+      <Show when={dropWorkflowChoice()} keyed>{(choice) => <ProductPointerChoice data-testid="drop-workflow-choice"
+        ref={(element) => queueMicrotask(() => {
+          const box = element.getBoundingClientRect()
+          element.style.left = `${Math.max(12, Math.min(choice.x, window.innerWidth - box.width - 12))}px`
+          element.style.top = `${Math.max(12, Math.min(choice.y, window.innerHeight - box.height - 12))}px`
+        })}
+        message={message('fileDrop.holdsWorkflow', { name: choice.name })}
+        onDismiss={choice.dismiss}
+        actions={[
+          { label: message('fileDrop.openItsWorkflow'), icon: Workflow, onSelect: choice.open },
+          ...(choice.use === undefined ? [] : [{ label: message(choice.video ? 'fileDrop.useAsVideo' : 'fileDrop.useAsImage'), icon: choice.video ? Film : ImageIcon, onSelect: choice.use }]),
+        ]} />}</Show>
       <Show when={gestureRefusal()} keyed>
         {(refusal) => (
           <ProductRefusal
@@ -9177,21 +9353,18 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             ...stop,
           }
         }
-        return <Show when={projected()}>{(rect) => <div class="node-editor-space-overlay"
-          data-testid="asset-field-import-status" data-phase={item()!.state.phase}
-          style={overlayClipStyle(rect(), canvasEl, editorCovers(item()!))}
-          onWheel={(event) => forwardOverlayWheel(event, canvasEl)}>
-          <div class="node-editor-space-world" style={{ width: `${item()!.space.width}px`, height: `${item()!.space.height}px`, transform: `scale(${editorViewport().scale})` }}>
-            <CanvasEditorSpace ref={(element) => { element.style.inset = '0' }}>
-              <Show when={refusal()} fallback={<CanvasFileCopy state={copyState()} />}>
-                {(state) => <CanvasEditorNote tone="problem" details={{ label: message('runs.details'), title: message('assets.import.refused'),
-                  body: state().message }}>
-                  {message('assets.import.refused')}
-                </CanvasEditorNote>}
-              </Show>
-            </CanvasEditorSpace>
-          </div>
-        </div>}</Show>
+        return <Show when={projected()}>{(rect) => <EditorSpaceOverlay rect={rect()} canvas={canvasEl} covers={editorCovers(item()!)}
+          world={{ x: 0, y: 0, width: item()!.space.width, height: item()!.space.height }} scale={editorViewport().scale}
+          testId="asset-field-import-status" phase={item()!.state.phase}>
+          <CanvasEditorSpace ref={(element) => { element.style.inset = '0' }}>
+            <Show when={refusal()} fallback={<CanvasFileCopy state={copyState()} />}>
+              {(state) => <CanvasEditorNote tone="problem" details={{ label: message('runs.details'), title: message('assets.import.refused'),
+                body: state().message }}>
+                {message('assets.import.refused')}
+              </CanvasEditorNote>}
+            </Show>
+          </CanvasEditorSpace>
+        </EditorSpaceOverlay>}</Show>
       }}</For>
       <For each={visibleEditorSpaceKeys()}>{(key) => {
         const item = () => editorSpaceByKey().get(key)
@@ -9300,11 +9473,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const connection = saveTargetMounts()
           if (connection === undefined) return
           onCleanup(connection.onMountsChanged(() => setSaveTargetMountVersion((value) => value + 1)))
+          onCleanup(connection.principalGeneration.subscribe(() => setSaveTargetMountVersion((value) => value + 1)))
         })
         const fetchSaveTargetMounts = createMemo(() => {
           saveTargetMountVersion()
           const connection = saveTargetMounts()
-          return connection === undefined ? undefined : () => fetchSavePlaces(connection)
+          return connection === undefined ? undefined : savePlacesRead(connection)
         })
         const saveTarget = createMemo(() => {
           const at = valueTarget()
@@ -9434,6 +9608,262 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             image_a: streamed.image_a.length > 0 ? streamed.image_a : arrivingImages().image_a,
             image_b: streamed.image_b.length > 0 ? streamed.image_b : arrivingImages().image_b }
         }
+        const [pictureSource, setPictureSource] = createSolidSignal<MediaPictureSource & { owner: string }>()
+        const pictureOwner = () => {
+          const at = valueTarget()
+          return at && JSON.stringify([at.tab.id, at.tab.store.doc.lineage, at.target.graphId, at.target.nodeId])
+        }
+        let pictureKey: string | undefined
+        let pictureIdentity: string | undefined
+        let pictureRequest = 0
+        let pictureAbort: AbortController | undefined
+        onCleanup(() => { pictureRequest++; pictureAbort?.abort() })
+        const [cropRegions, setCropRegions] = createSolidSignal<readonly CanvasCropBox[]>()
+        createEffect(() => {
+          docTick(); executions()
+          setCropRegions(undefined)
+          const at = valueTarget()
+          if (!at || at.current.row.viewId !== 'core.crop') return
+          const backend = props.app.backendForTab(at.tab)
+          const execution = props.app.executionForTab(at.tab)
+          const compiled = execution?.artifact && props.app.compileTab(at.tab, execution.artifact.scope)
+          const path = viewInstancePath(at.tab)
+          const depth = at.tab.graphStack.get().lastIndexOf(at.target.graphId)
+          if (backend.protocol !== 'dinkster' || execution?.status !== 'completed' || !execution.artifact || !compiled?.ok || !path || depth < 0
+            || execution.ref.connection !== backend.id || compiled.artifact.connection !== backend.id
+            || execution.artifact.snapshot.lineage !== at.tab.store.doc.lineage) return
+          const ids = occurrencesForView({ instancePath: path.slice(0, depth), runtimeIds: Object.keys(execution.outputs),
+            toSource: execution.artifact.provenance.toSource }).own.get(at.target.nodeId) ?? []
+          const runtimeId = ids.length === 1 ? ids[0] : undefined
+          if (!runtimeId || liveExactnessFor(compiled.artifact, execution.artifact)?.(runtimeId) !== true) return
+          const controller = new AbortController()
+          onCleanup(() => controller.abort())
+          const values = backend.connection.values()
+          const query = { jobId: execution.ref.prompt, nodeId: runtimeId,
+            outputId: execution.artifact.provenance.outputAliases?.[runtimeId]?.['regions'] ?? 'regions' }
+          void (async () => {
+            const peek = await values.peek(query, { signal: controller.signal })
+            if (controller.signal.aborted || !peek.available || peek.descriptor.typeId !== 'REGION') return
+            const info = peek.renditions.find((info) => info.kind === 'boxes' && info.mime === 'application/json')
+            if (!info) return
+            const regions = await values.read(query, peek.descriptor, async () => {
+              const result = await values.rendition(query, info.kind, { signal: controller.signal, descriptor: peek.descriptor,
+                ...(info.version === undefined ? {} : { rendererVersion: info.version }) })
+              if (controller.signal.aborted || !result.available || result.mime !== info.mime || result.fingerprint !== peek.descriptor.fingerprint || result.bytes.byteLength > 16 * 1024 * 1024) return undefined
+              const data: unknown = JSON.parse(new TextDecoder().decode(result.bytes))
+              const box = (value: unknown): CanvasCropBox | undefined => {
+                if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+                const fields = value as Record<string, unknown>
+                return ['x', 'y', 'width', 'height'].every((key) => typeof fields[key] === 'number' && Number.isFinite(fields[key]))
+                  ? { x: fields['x'] as number, y: fields['y'] as number, width: fields['width'] as number, height: fields['height'] as number } : undefined
+              }
+              const frames = Array.isArray(data) ? data.map((frame) => Array.isArray(frame) && frame.length === 1 ? frame[0] : frame) : [data]
+              const boxes = frames.map(box)
+              return boxes.length && boxes.every((box): box is CanvasCropBox => box !== undefined) ? boxes : undefined
+            })
+            if (!controller.signal.aborted) setCropRegions(regions)
+          })().catch(() => { /* An expired result leaves the picture explicitly unknown. */ })
+        })
+        // Points wired into the shape picture: placed in a Points node's picture
+        // before a run, or read from the node that gives them once a run holds them.
+        const [shapeWired, setShapeWired] = createSolidSignal<Readonly<Record<string, Json>>>({})
+        createEffect(() => {
+          docTick(); executions()
+          const at = valueTarget()
+          if (!at || at.current.row.viewId !== 'core.shape') { setShapeWired({}); return }
+          const graph = at.tab.store.doc.graphs[at.target.graphId]
+          const resolve = props.app.registryForTab(at.tab)?.resolve
+          const backend = props.app.backendForTab(at.tab)
+          const known: Record<string, Json> = {}
+          const later: [string, { readonly producer: string; readonly output: string }][] = []
+          for (const part of ['points', 'position']) {
+            const inputId = at.current.field.parts?.writes[part] ?? at.current.field.parts?.reads[part]
+            if (!graph || !resolve || !inputId || !at.current.wiredParts.has(part)) continue
+            const source = pointsBeforeRun(graph, resolve, { nodeId: at.target.nodeId, inputId })
+            if (source && 'value' in source) known[part] = source.value
+            else if (source) later.push([part, source])
+          }
+          if (JSON.stringify(untrack(shapeWired)) !== JSON.stringify(known)) setShapeWired(known)
+          const execution = props.app.executionForTab(at.tab)
+          const compiled = props.app.compileTabCached(at.tab)
+          const path = viewInstancePath(at.tab)
+          const depth = at.tab.graphStack.get().lastIndexOf(at.target.graphId)
+          if (!later.length || backend.protocol !== 'dinkster' || execution?.status !== 'completed' || !execution.artifact || !compiled?.ok || !path || depth < 0
+            || execution.ref.connection !== backend.id || compiled.artifact.connection !== backend.id
+            || execution.artifact.snapshot.lineage !== at.tab.store.doc.lineage) return
+          const own = occurrencesForView({ instancePath: path.slice(0, depth), runtimeIds: Object.keys(execution.outputs),
+            toSource: execution.artifact.provenance.toSource }).own
+          const exact = liveExactnessFor(compiled.artifact, execution.artifact)
+          const controller = new AbortController()
+          onCleanup(() => controller.abort())
+          const values = backend.connection.values()
+          for (const [part, source] of later) {
+            const ids = own.get(source.producer) ?? []
+            const runtimeId = ids.length === 1 ? ids[0] : undefined
+            if (!runtimeId || exact?.(runtimeId) !== true) continue
+            const query = { jobId: execution.ref.prompt, nodeId: runtimeId,
+              outputId: execution.artifact.provenance.outputAliases?.[runtimeId]?.[source.output] ?? source.output }
+            void (async () => {
+              const peek = await values.peek(query, { signal: controller.signal })
+              if (controller.signal.aborted || !peek.available || peek.descriptor.typeId !== 'POINTS') return
+              const info = peek.renditions.find((info) => info.kind === 'points' && info.mime === 'application/json')
+              if (!info) return
+              const value = await values.read(query, peek.descriptor, async () => {
+                const result = await values.rendition(query, info.kind, { signal: controller.signal, descriptor: peek.descriptor,
+                  ...(info.version === undefined ? {} : { rendererVersion: info.version }) })
+                if (controller.signal.aborted || !result.available || result.mime !== info.mime || result.fingerprint !== peek.descriptor.fingerprint || result.bytes.byteLength > 16 * 1024 * 1024) return undefined
+                return JSON.parse(new TextDecoder().decode(result.bytes)) as Json
+              })
+              if (!controller.signal.aborted && value !== undefined) setShapeWired((previous) => ({ ...previous, [part]: value }))
+            })().catch(() => { /* An expired result leaves the wired points unknown. */ })
+          }
+        })
+        createEffect(() => {
+          docTick(); executions()
+          const at = valueTarget()
+          if (at === undefined || !['core.crop', 'core.trim', 'core.shape'].includes(at.current.row.viewId)) return
+          const graph = at.tab.store.doc.graphs[at.target.graphId]
+          const resolve = props.app.registryForTab(at.tab)?.resolve
+          const inputId = at.current.field.parts?.reads[{ 'core.crop': 'input', 'core.shape': 'image' }[at.current.row.viewId] ?? 'video']
+          const backend = props.app.backendForTab(at.tab)
+          if (!graph || !resolve || !inputId || backend.protocol !== 'dinkster') return
+          const source = mediaBeforeRun(graph, resolve, { nodeId: at.target.nodeId, inputId })
+          const owner = pictureOwner()!
+          const runtime = !source && at.current.row.viewId === 'core.crop' ? props.app.executionForTab(at.tab) : undefined
+          const identity = JSON.stringify([owner, backend.id, source, runtime?.key, runtime?.status,
+            runtime ? at.tab.store.revision : undefined])
+          const key = JSON.stringify([identity, backend.fileFacts.generation.get()])
+          if (key === pictureKey) return
+          pictureKey = key
+          const request = ++pictureRequest
+          pictureAbort?.abort()
+          pictureAbort = new AbortController()
+          if (identity !== pictureIdentity) setPictureSource(undefined)
+          pictureIdentity = identity
+          if (!source) {
+            if (at.current.row.viewId === 'core.crop') {
+              void openEditorPicture(props.app, at.tab, { ...at.target, inputId }, pictureAbort.signal).then((picture) => {
+                if (request === pictureRequest && picture) setPictureSource({ ...picture, owner })
+              }).catch(() => { /* An expired input leaves the picture unknown. */ })
+            }
+            return
+          }
+          void backend.fileFacts.ensure(source.asset.digest).then(() => {
+            if (request !== pictureRequest) return
+            const facts = backend.fileFacts.read(source.asset.digest)
+            if (!facts?.width || !facts.height) return
+            const media = applyMediaEdits({ ...facts, width: facts.width, height: facts.height, ...(facts.frames === undefined ? {} : { frameCount: facts.frames }) }, source.edits)
+            if (typeof media === 'string') return
+            const count = media.frames?.length ?? facts.frames
+            const duration = count !== undefined && media.fps ? count / media.fps : facts.duration
+            const picture = { owner, src: backend.connection.assetUrl(source.asset.digest), video: source.rendition === 'video', media,
+              sourceFps: facts.fps, count, duration }
+            if (JSON.stringify(untrack(pictureSource)) !== JSON.stringify(picture)) setPictureSource(picture)
+          })
+        })
+        const mediaPicture = () => {
+          const at = valueTarget()
+          if (!at || !['core.crop', 'core.trim', 'core.shape'].includes(at.current.row.viewId)) return undefined
+          const node = at.tab.store.doc.graphs[at.target.graphId]?.nodes[at.target.nodeId]
+          const schema = node && props.app.registryForTab(at.tab)?.resolve(node.type)
+          // A field with nothing stored holds what its row shows: an automatic
+          // field's value in use, else its widget's default, in the scope the
+          // node's choices make active.
+          const inputs = schema && node ? elabInputsOf(elaborateInterface(schema, node)) : []
+          const shown = (key: string): Json | undefined => {
+            const input = inputs.find((item) => valueKeyOf(item) === key)
+            // A field with no widget, such as Points, holds its declared default.
+            return (input?.derivedValue ?? input?.automatic?.value ?? (input?.spec.widget === undefined ? input?.spec.ext?.['default'] : effectiveWidgetDefault(input.spec.widget))) as Json | undefined
+          }
+          const row = (part: string) => at.current.field.parts?.writes[part] ?? at.current.field.parts?.reads[part]
+          const fixed = (part: string) => {
+            const live = item()
+            const graph = at.tab.store.doc.graphs[at.target.graphId]
+            const node = graph?.nodes[at.target.nodeId]
+            const schema = node && props.app.registryForTab(at.tab)?.resolve(node.type)
+            const inputId = live?.field.parts?.writes[part]
+            const input = schema && node ? elabInputsOf(elaborateInterface(schema, node)).find((input) => input.spec.id === inputId) : undefined
+            const state = schema?.body.some((row) => row.kind === 'state' && row.id === inputId && !row.partOfRun)
+            if (!live || live.field.readOnly || live.field.disabled || (!input && !state) || input?.readOnly || input?.disabled || input?.kept !== undefined || live.wiredParts.has(part)) return true
+            if (!graph || !inputId) return true
+            const index = buildRerouteIndex(graph)
+            const port = portRefKey({ node: asNodeId(at.target.nodeId), port: asPortId(inputId) })
+            return index.inputDriverOf.has(port) || index.netSourceOf.has(port)
+          }
+          return {
+            field: (part: string): Json | undefined => (at.current.wiredParts.has(part) ? at.current.carriedParts[part] ?? shapeWired()[part]
+              : row(part) === undefined ? undefined : node?.values[row(part)!] ?? shown(row(part)!)) as Json | undefined,
+            choice: (id: string) => node?.dynamic?.[id]?.selected,
+            fixed,
+            wireColor: (part: string) => {
+              if (!at.current.wiredParts.has(part) || !schema || !node) return undefined
+              const input = elabInputsOf(elaborateInterface(schema, node)).find((input) => input.spec.id === row(part))
+              return input ? presentedType(defaultTokens, input.spec.type).color : undefined
+            },
+            preview: (values: Readonly<Record<string, number>> | undefined) => {
+              const live = item()
+              const shown = values && live && !live.field.readOnly && !live.field.disabled
+                ? Object.fromEntries(Object.entries(values).flatMap(([part, value]) => {
+                  const inputId = live.field.parts?.writes[part]
+                  return inputId === undefined || fixed(part) ? [] : [[inputId, value]]
+                })) : undefined
+              setEditorDrafts((previous) => {
+                if (shown === undefined ? !previous.has(key) : jsonSameValue(previous.get(key)?.values, shown)) return previous
+                const next = new Map(previous)
+                if (shown === undefined) next.delete(key)
+                else next.set(key, { nodeId: at.target.nodeId, values: shown })
+                return next
+              })
+            },
+            commit: (values: Readonly<Record<string, Json>>) => {
+              const live = item()
+              if (!live || live.field.readOnly || live.field.disabled) return
+              const written = Object.fromEntries(Object.entries(values).flatMap(([part, value]) => {
+                const inputId = live.field.parts?.writes[part]
+                return inputId === undefined || fixed(part) ? []
+                  : [[inputId, value]]
+              }))
+              if (Object.keys(written).length) void props.app.dispatchEditTo(at.tab, withMaterializeFrames(at.target.graphId, at.target.nodeId,
+                live.field.materialize, { command: 'node.setValues', params: { graphId: at.target.graphId, nodeId: at.target.nodeId, values: written } }))
+            },
+          }
+        }
+        createEffect(() => {
+          // The size the picture knows is stored only with the person's own
+          // edit of this node, in the same undo step; opening never writes it.
+          const source = pictureSource(), editor = mediaPicture(), at = valueTarget()
+          if (!source || !editor || !at || source.owner !== pictureOwner() || at.current.row.viewId === 'core.shape') return
+          const facts = at.current.row.viewId === 'core.crop'
+            ? { last_width: source.media.width, last_height: source.media.height }
+            : { last_fps: source.media.fps, last_duration: source.duration }
+          const { graphId, nodeId } = at.target
+          const edits = (invocation: CommandInvocation): boolean => {
+            const params = invocation.params as JsonObject
+            return invocation.command === 'batch' && Array.isArray(params['invocations'])
+              ? (params['invocations'] as unknown as readonly CommandInvocation[]).some(edits)
+              : ['node.setValue', 'node.setValues', 'dynamic.selectOption'].includes(invocation.command)
+                && params['graphId'] === graphId && params['nodeId'] === nodeId
+          }
+          // What feeds the node's inputs: removing or replacing its wire is an edit of the node too.
+          const feeds = (document: WorkflowDocument): string => {
+            const graph = document.graphs[graphId]
+            return JSON.stringify([
+              Object.values(graph?.links ?? {}).filter((link) => isPortEndpoint(link.to) && link.to.node === nodeId).map((link) => [link.from, link.to]),
+              Object.values(graph?.nets ?? {}).filter((net) => net.sinks.some((sink) => sink.node === nodeId)).map((net) => [net.source, net.sinks.filter((sink) => sink.node === nodeId)]),
+            ])
+          }
+          const companion = (tab: Tab, invocation: CommandInvocation, after: WorkflowDocument): CommandInvocation | undefined => {
+            // A deleted node keeps nothing; writing to it would refuse the whole delete.
+            if (tab !== at.tab || after.graphs[graphId]?.nodes[nodeId] === undefined
+              || !(edits(invocation) || feeds(after) !== feeds(tab.store.doc))) return undefined
+            const writes = at.current.field.parts?.writes ?? {}
+            const values = Object.fromEntries(Object.entries(facts).flatMap(([part, value]) =>
+              value !== undefined && writes[part] !== undefined && value !== editor.field(part) && !editor.fixed(part) ? [[writes[part]!, value]] : []))
+            return Object.keys(values).length ? { command: 'node.setValues', params: { graphId, nodeId, values } } : undefined
+          }
+          props.app.editCompanions.add(companion)
+          onCleanup(() => props.app.editCompanions.delete(companion))
+        })
         const cameraAngle = () => {
           const at = valueTarget()
           if (at === undefined || at.current.row.viewId !== 'core.cameraAngle') return undefined
@@ -9504,10 +9934,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                   preview={(value) => {
                     const current = item()
                     setEditorDrafts((previous) => {
-                      if (value === undefined ? !previous.has(key) : jsonSameValue(previous.get(key)?.value, value)) return previous
+                      if (value === undefined ? !previous.has(key) : current !== undefined && jsonSameValue(previous.get(key)?.values[current.row.valueKey], value)) return previous
                       const next = new Map(previous)
                       if (value === undefined) next.delete(key)
-                      else if (current !== undefined) next.set(key, { nodeId: current.nodeId, valueKey: current.row.valueKey, value })
+                      else if (current !== undefined) next.set(key, { nodeId: current.nodeId, values: { [current.row.valueKey]: value } })
                       return next
                     })
                   }}
@@ -9529,6 +9959,19 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               <Show when={cameraAngle()}>
                 {(at) => <CameraAngleSpace fields={at().fields} readOnly={readOnly()} commit={at().commit} />}
               </Show>
+              <Show when={mediaPicture()}>{(at) => <Switch>
+                <Match when={item()?.row.viewId === 'core.shape'}>
+                  <ShapeSpace source={pictureSource()} field={at().field} choice={at().choice} fixed={at().fixed} wireColor={at().wireColor} commit={at().commit}
+                    points={item()?.field.spec.options?.['points'] === true}
+                    color={presentedType(defaultTokens, { kind: 'concrete', name: 'MASK' }).color}
+                    measured={(height) => { const current = item(); if (current) measureEditorControls(current, height) }} />
+                </Match>
+                <Match when={true}><Show when={item()?.row.viewId === 'core.crop'} fallback={
+                <TrimSpace source={pictureSource()} field={at().field} choice={at().choice} fixed={at().fixed} wireColor={at().wireColor} commit={at().commit}
+                  measured={(height) => { const current = item(); if (current) measureEditorControls(current, height) }} />
+              }><CropSpace source={pictureSource()} regions={cropRegions()} field={at().field} choice={at().choice} fixed={at().fixed} commit={at().commit} preview={at().preview}
+                measured={(height) => { const current = item(); if (current) measureEditorControls(current, height) }} /></Show></Match>
+              </Switch>}</Show>
               <Show when={compare()?.owner} keyed>
                 {(_owner) => <ImageCompareSpace frames={compare() ?? { image_a: [], image_b: [] }} pictureHeight={item()?.row.picture?.height ?? 0}
                   measured={(height) => { const current = item(); if (current !== undefined) measureEditorControls(current, height) }} />}
@@ -9619,6 +10062,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           images={[viewer().item]}
           initialIndex={0}
           provenance={mediaViewerProvenance(viewer().title)}
+          tabs={props.app.pages}
           backendUrl={props.app.backends.get().find((backend) => backend.id === outputViewerProvenance()?.backendId)?.baseUrl}
           onRequestClose={closeMediaViewer}
         />}
@@ -9630,6 +10074,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             batch={viewer().preview.output.batch}
             initialIndex={viewer().preview.output.index}
             provenance={viewer().provenance}
+            tabs={props.app.pages}
             backendUrl={props.app.backends.get().find((backend) => backend.id === viewer().provenance.backendId)?.baseUrl}
             onRequestClose={closeOutputViewer}
           />}
@@ -9696,43 +10141,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         actionLabel={message('boundaryPanel.promotion.action', { name: promotion.destination })}
         pending={promotionPending()} error={promotionError()}
         onConfirm={() => void confirmAncestorPromotion()} onCancel={promotion.cancel} />}</Show>
-      <Show when={canvasImportChoice()} keyed>{(choice) => <ModalSurface
-        title={message(choice.video ? 'canvasImport.videoTitle' : 'canvasImport.title')} modalId="canvas-import" testId="canvas-import-dialog"
-        onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); choice.cancel() } }}
-        closeLabel={message('canvasImport.cancel')} onRequestClose={choice.cancel}>
-        <div class="canvas-import-choice">
-          <p>{message('canvasImport.description', { name: choice.name })}</p>
-          <Show when={choice.maxBytes !== undefined}><p data-testid="canvas-import-limit">{message('canvasImport.limit', { size: formatByteSize(choice.maxBytes!) })}</p></Show>
-          <UploadDestination connection={choice.backend.connection} machine={choice.backend.label} multipleMachines={backends().length > 1}
-            value={canvasDestination()} onChange={setCanvasDestination} />
-          <ProductActionFooter>
-            <ProductButton icon={X} type="button" onClick={choice.cancel}>{message('canvasImport.cancel')}</ProductButton>
-            <ProductButton icon={Images} type="button" variant="primary" data-testid="canvas-import-confirm" onClick={() => choice.confirm(canvasDestination())}>{message(choice.video ? 'canvasImport.videoTitle' : 'canvasImport.confirm')}</ProductButton>
-          </ProductActionFooter>
-        </div>
-      </ModalSurface>}</Show>
-      <Show when={embeddedDropChoice()} keyed>
-        {(choice) => (
-          <ModalSurface
-            title="Embedded workflow found"
-            ariaLabel="Choose how to open the dropped PNG"
-            describedBy="embedded-drop-description"
-            modalId="embedded-file-drop"
-            testId="embedded-file-drop-dialog"
-            closeLabel="Cancel dropped PNG"
-            onRequestClose={choice.cancel}
-          >
-            <div class="embedded-file-drop-choice">
-              <p id="embedded-drop-description">This PNG contains a Comfy workflow. Choose one action; nothing runs automatically.</p>
-              <ProductActionFooter>
-                <ProductButton icon={Images} type="button" variant="primary" autofocus onClick={choice.loadImage}>Load image</ProductButton>
-                <ProductButton icon={Workflow} type="button" onClick={choice.openWorkflow}>Open embedded workflow</ProductButton>
-                <ProductButton icon={X} type="button" onClick={choice.cancel}>Cancel</ProductButton>
-              </ProductActionFooter>
-            </div>
-          </ModalSurface>
-        )}
-      </Show>
       <Show when={controllerMenu()}>
         {(menu) => (
           <div
@@ -10152,8 +10560,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       </Show>
 
       <Show when={secretEditor()} keyed>
-        {(target) => <ProductSecretDialog name={target.name} names={target.names} contextKey={`${target.tab.id}:${target.backend.id}:${target.principal}`}
-          canManageDeployment={target.canManageDeployment}
+        {(target) => <ProductSecretDialog name={target.name} readNames={secretNamesRead(target.backend.connection)} contextKey={`${target.tab.id}:${target.backend.id}:${target.principal}`}
           onRead={async (name) => {
             if (!secretContextIsCurrent(target.tab, target.backend, target.principal)) throw new Error('Secret context changed')
             return target.backend.connection.fetchSecretPresence(name)

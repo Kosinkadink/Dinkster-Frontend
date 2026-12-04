@@ -24,7 +24,7 @@ import {
 } from './badges.js'
 import { automaticNumberLayout, controllerChipRect, controllerChipTextRight, CONTROLLER_CHIP_TEXT_GAP, EDGE_ACTION_GLYPH_HALF, edgeActionCenterX, widgetFieldBounds } from './controller-chip.js'
 import { linkBounds, linkControlOffset, minimizeArrowRect, previewEdgeShown } from './hit.js'
-import { animationFrameAt, containRect, minimizedStripContent, pictureCaptionControls, previewHasPanel, splitPreviewRect, type OutputTextMap, type PreviewMap } from './previews.js'
+import { animationFrameAt, containRect, minimizedStripContent, previewHasPanel, splitPreviewRect, type OutputTextMap, type PreviewMap } from './previews.js'
 import { memberSpans, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, TITLE_START, widgetChromeRect, withCompactPreviewRegion, withFoldedPreviewRegion, withPreviewRegion, withTextOutputRegion, type LayoutLine, type LayoutRow, type MemberGrip, type MemberRemoval, type NodeLayout, type NoteLookupLine, type PinLayout, noteLookupRows, noteLookupRetryRect } from './layout.js'
 import {
   boundaryFieldNode,
@@ -1810,35 +1810,55 @@ export class CanvasRenderer {
 
   /**
    * Live toolbox placement, or undefined when hidden: no buttons, no node
-   * selection, or a gesture in flight (drags/marquee/link ghosts) - chrome
-   * must never sit under an active gesture. One shared answer for drawing
-   * AND hit-testing, so a click can never land on an invisible button.
+   * selection, or a marquee, wire or resize in flight - chrome must never
+   * sit under an active gesture. It stays through node drags and follows
+   * the selection where this frame paints it: drag offsets, open-in-place
+   * and fold morphs, and the grow-in of placed nodes. One shared answer for
+   * drawing AND hit-testing, so a click can never land on an invisible button.
    */
   getToolboxLayout(): ToolboxLayout | undefined {
     if (this.toolbox.length === 0) return undefined
     if (this.getDetailLevel() === 'overview') return undefined
     const o = this.overlay
-    if (o.dragOffsets || o.marquee || o.ghostLink || o.ghostLinks || o.resizePreview) return undefined
+    if (o.marquee || o.ghostLink || o.ghostLinks || o.resizePreview) return undefined
     if (!o.selection || o.selection.size === 0) return undefined
     const union = this.selectionUnionOutlineRect()
     const unionOuterTop = union
       ? union.y - MULTI_SELECTION_OUTLINE_STROKE_WIDTH / this.viewport.scale / 2
       : undefined
+    const off = (id: string) => o.dragOffsets?.get(id) ?? ZERO_OFFSET
     let attachedBadgeTop: number | undefined
-    for (const node of this.scene.nodes) {
-      if (!o.selection.has(node.id)) continue
-      for (const entry of this.getNodeBadgeLayout(node)) {
+    const nodes: SceneNode[] = []
+    for (const sceneNode of this.scene.nodes) {
+      if (!o.selection.has(sceneNode.id)) continue
+      const live = this.nodeForPaint(sceneNode)
+      const { dx, dy } = off(live.id)
+      const moved = { ...live, x: live.x + dx, y: live.y + dy }
+      // A placed node grows in about its center, tabs included.
+      const { scale } = this.nodePresentationForPaint(live.id)
+      const { width, height } = moved.layout
+      const centerY = moved.y + height / 2
+      const scaleY = (y: number) => centerY + (y - centerY) * scale
+      for (const entry of this.getNodeBadgeLayout(moved)) {
         if ((entry.badge.placement ?? 'above') !== 'above') continue
-        attachedBadgeTop = attachedBadgeTop === undefined ? entry.y : Math.min(attachedBadgeTop, entry.y)
+        attachedBadgeTop = Math.min(attachedBadgeTop ?? Infinity, scaleY(entry.y))
       }
+      nodes.push(scale === 1 ? moved : { ...moved, x: moved.x + width * (1 - scale) / 2, y: scaleY(moved.y),
+        layout: { ...moved.layout, width: width * scale, height: height * scale } })
     }
+    const boundaryNodes = this.scene.boundaryNodes
+      .filter((node) => o.selection!.has(boundarySceneId(node.side)))
+      .map((node) => {
+        const { dx, dy } = off(boundarySceneId(node.side))
+        return { ...node, x: node.x + dx, y: node.y + dy }
+      })
     const badgeDefinesOccupiedTop = attachedBadgeTop !== undefined &&
       (unionOuterTop === undefined || attachedBadgeTop <= unionOuterTop)
     const occupiedTop = attachedBadgeTop === undefined
       ? unionOuterTop
       : unionOuterTop === undefined ? attachedBadgeTop : Math.min(unionOuterTop, attachedBadgeTop)
     return toolboxLayout(
-      this.scene,
+      { ...this.scene, nodes, boundaryNodes },
       o.selection,
       this.toolbox,
       this.viewport.scale,
@@ -1930,6 +1950,9 @@ export class CanvasRenderer {
       tileContext.fillRect(half, half, half, half)
       this.previewChecker = ctx.createPattern(tile, 'repeat')
     }
+    // Squares start at the picture's top-left corner, so they move with the
+    // node and scale with it instead of sliding under it on a graph-fixed grid.
+    this.previewChecker?.setTransform({ e: fit.x, f: fit.y })
     // The checker stops one device pixel inside the picture: an edge that
     // falls part way across a pixel would otherwise show the checker through
     // the picture's partly covered edge pixels as a dashed line.
@@ -2033,18 +2056,6 @@ export class CanvasRenderer {
       let baseLayout = node.previewCapable === true || (preview !== undefined && !panel)
         ? withCompactPreviewRegion(node.layout, tokens)
         : node.layout
-      if (!panel && baseLayout.preview?.compact === true) {
-        const ctx = this.canvas.getContext('2d')!
-        const caption = canvasPaintTokens.preview.caption
-        ctx.save()
-        ctx.font = `${tokens.fontSize}px ${tokens.fontFamily}`
-        const labelWidth = measureWidth(ctx, 'Preview')
-        ctx.font = `${Math.max(canvasPaintTokens.type.smallMinSize, tokens.fontSize - canvasPaintTokens.type.smallReduction)}px ${tokens.fontFamily}`
-        const detailWidth = measureWidth(ctx, node.textPreview === true ? 'no text yet' : node.audioPreview === true ? 'no sound yet' : 'no picture yet')
-        ctx.restore()
-        const minWidth = Math.max(baseLayout.minWidth, Math.ceil(tokens.padX * 2 + caption.padLeft + labelWidth + caption.gap + Math.ceil(detailWidth) + caption.padRight))
-        baseLayout = { ...projectNodeLayoutWidth(baseLayout, Math.max(baseLayout.width, minWidth)), minWidth }
-      }
       if (node.videoPreview === true) {
         const minWidth = Math.max(baseLayout.minWidth, canvasPaintTokens.node.videoPreview.minWidth)
         baseLayout = { ...projectNodeLayoutWidth(baseLayout, Math.max(baseLayout.width, minWidth)), minWidth }
@@ -2053,22 +2064,6 @@ export class CanvasRenderer {
         let layout = withPreviewRegion(baseLayout, tokens)
         if (audio !== undefined) {
           const minWidth = Math.max(layout.minWidth, audio.minWidth)
-          layout = { ...projectNodeLayoutWidth(layout, Math.max(layout.width, minWidth)), minWidth }
-        }
-        if (preview.captionControls === true && (preview.count ?? 0) > 1) {
-          // Several pictures: the node is at least wide enough for "Preview",
-          // the chevrons around the widest count, and both icon buttons.
-          const ctx = this.canvas.getContext('2d')!
-          ctx.save()
-          ctx.font = `${tokens.fontSize}px ${tokens.fontFamily}`
-          const labelWidth = measureWidth(ctx, 'Preview')
-          ctx.font = `${Math.max(canvasPaintTokens.type.smallMinSize, tokens.fontSize - canvasPaintTokens.type.smallReduction)}px ${tokens.fontFamily}`
-          const countWidth = measureWidth(ctx, `${preview.count}/${preview.count}`)
-          ctx.restore()
-          const controls = pictureCaptionControls(tokens.previewCaptionHeight, labelWidth, {
-            countWidth, download: preview.download !== undefined, open: true,
-          })
-          const minWidth = Math.max(layout.minWidth, Math.ceil(tokens.padX * 2 + controls.start + controls.width))
           layout = { ...projectNodeLayoutWidth(layout, Math.max(layout.width, minWidth)), minWidth }
         }
         return { ...node, layout }
@@ -2158,15 +2153,12 @@ export class CanvasRenderer {
   setNodePreviews(previews: PreviewMap): void {
     // Canvas/video pixels can change without replacing their source object.
     this.invalidateNodeTiles(new Set(Object.keys(previews)))
-    // Body regions follow which nodes have a preview, what each minimized
-    // node has to show, and the width several pictures' controls need.
+    // Body regions follow which nodes have a preview and what each minimized
+    // node has to show; caption contents do not change the node's width.
     const regionSignature = (map: PreviewMap): string => [
       ...Object.keys(map).sort().map((id) => {
         const preview = map[id]!
-        const several = preview.captionControls === true && (preview.count ?? 0) > 1
-          ? `:${preview.count}:${preview.download === undefined ? '' : 'download'}`
-          : ''
-        return `${id}:${previewHasPanel(preview) ? 'panel' : 'caption'}${several}`
+        return `${id}:${previewHasPanel(preview) ? 'panel' : 'caption'}`
       }),
       ...this.baseScene.nodes
         .filter((node) => node.layout.minimized === true)
@@ -3224,17 +3216,8 @@ export class CanvasRenderer {
           ctx.lineTo(node.x + o.dx + pin.innerX, y)
           ctx.stroke()
         }
-        if (node.regionKind === 'repeat') paintTypedPin(ctx, t, pin.type, x, y, scale,
-          pin.repeatControl !== undefined ? false : count ? !connected : true, pin.direction)
-        else {
-          ctx.beginPath()
-          ctx.arc(x, y, t.pinRadius, 0, Math.PI * 2)
-          ctx.fillStyle = tintHex(t.colors.canvasBackground, t.colors.nodeBody, Math.min(1, (sceneNode.frame.depth + 1) / 3))
-          ctx.fill()
-          ctx.strokeStyle = pinColorOf(t, pin.type)
-          ctx.lineWidth = canvasPaintTokens.pin.outlineStroke
-          ctx.stroke()
-        }
+        paintTypedPin(ctx, t, pin.type, x, y, scale,
+          pin.repeatControl !== undefined ? false : count ? !connected : true, pin.direction, t.pinRadius, pin.acceptsList)
         if (pin.innerX !== undefined) {
           const innerX = node.x + o.dx + pin.innerX
           paintTypedPin(ctx, t, pin.innerType ?? pin.type, innerX, y, scale, true,
@@ -3250,9 +3233,16 @@ export class CanvasRenderer {
           ?? t.colors.label
         const left = pin.repeatControl === 'round' || pin.repeatControl === undefined && pin.direction === 'in'
         ctx.textAlign = left ? 'left' : 'right'
-        ctx.fillText(fitText(ctx, pin.label, t.nodeMinWidth),
-          node.x + o.dx + (pin.innerX ?? pin.x ?? (pin.direction === 'in' ? 0 : node.layout.width)) + (left ? t.padX : -t.padX),
-          y - t.fontSize)
+        const label = fitText(ctx, pin.label, t.nodeMinWidth)
+        const labelX = node.x + o.dx + (pin.innerX ?? pin.x ?? (pin.direction === 'in' ? 0 : node.layout.width)) + (left ? t.padX : -t.padX)
+        // Keep crossing wires from reading as strokes through wall names.
+        ctx.save()
+        ctx.strokeStyle = tintHex(t.colors.canvasBackground, t.colors.nodeBody, Math.min(1, (node.frame!.depth + 1) / 3))
+        ctx.lineWidth = canvasPaintTokens.region.wallLabelCasingStroke
+        ctx.lineJoin = 'round'
+        ctx.strokeText(label, labelX, y - t.fontSize)
+        ctx.restore()
+        ctx.fillText(label, labelX, y - t.fontSize)
       }
       if (contentDetail) {
         const drawn = { ...node, x: node.x + o.dx, y: node.y + o.dy }
@@ -3862,7 +3852,9 @@ export class CanvasRenderer {
 
   /** Live geometry shared by canvas paint and host overlays; scene and hit geometry stay committed. */
   nodeForPaint(node: SceneNode): SceneNode {
-    const frameBounds = this.frameDragBounds.get(node.id)
+    const preview = this.overlay.resizePreview
+    const frameBounds = node.frame !== undefined && preview?.nodeId === node.id
+      ? preview : this.frameDragBounds.get(node.id)
     if (frameBounds !== undefined) {
       const dx = node.x - frameBounds.x
       const dy = node.y - frameBounds.y
@@ -3915,18 +3907,14 @@ export class CanvasRenderer {
     }
     const picture = this.overlay.pictureHeight
     if (picture?.nodeId === node.id) return { ...node, layout: projectPictureHeight(node.layout, picture.valueKey, picture.height) }
-    const preview = this.overlay.resizePreview
-    if (preview?.nodeId !== node.id) return node
+    if (preview?.nodeId !== node.id || node.frame !== undefined) return node
     const layout = projectNodeLayoutHeight(node.layout, preview.height, this.tokens)
     const resized = projectNodeLayoutWidth(layout, preview.width)
     return {
       ...node,
       x: preview.x,
       y: preview.y,
-      layout: node.frame === undefined || node.regionKind !== 'repeat' ? resized : { ...resized,
-        pins: resized.pins.map((pin) => pin.direction === 'out' && pin.repeatControl === undefined
-          ? { ...pin, x: preview.width - canvasPaintTokens.region.inset / 2 } : pin),
-      },
+      layout: resized,
     }
   }
 
@@ -4352,7 +4340,9 @@ export class CanvasRenderer {
       ctx.stroke()
     }
     if (running && !this.reducedMotion) this.drawRunningAccent(ctx, node.x, node.y, l.width, l.height)
-    if (node.regionKind !== undefined && (node.frame === undefined || node.regionKind !== 'repeat')) {
+    // A Repeat node is drawn with the ordinary border, closed or open; its
+    // title bar's Repeat icon says it repeats.
+    if (node.regionKind !== undefined && node.regionKind !== 'repeat') {
       const paint = canvasPaintTokens.region
       ctx.beginPath()
       ctx.roundRect(node.x + paint.inset, node.y + paint.inset, l.width - paint.inset * 2, l.height - paint.inset * 2, Math.max(0, t.cornerRadius - paint.inset))
@@ -4914,9 +4904,10 @@ export class CanvasRenderer {
       }
       const panel = l.preview.compact === true ? undefined : splitPreviewRect(rect, t.previewCaptionHeight, preview.savedCaptionHeight)
       const folded = l.preview.folded === true
-      const statusLabel = preview.statusMessage ?? (preview.status === 'failed'
-        ? 'failed'
-        : preview.status === 'unavailable' ? 'unavailable' : 'loading...')
+      const statusLabel = preview.statusMessage ?? (preview.reservePanel === true && preview.status === undefined
+        ? node.audioPreview === true ? 'no sound yet' : 'no picture yet'
+        : preview.status === 'failed' ? 'failed'
+          : preview.status === 'unavailable' ? 'unavailable' : 'loading...')
       if (panel !== undefined) {
         const mediaRect = panel.media
         ctx.fillStyle = t.colors.widgetBackground

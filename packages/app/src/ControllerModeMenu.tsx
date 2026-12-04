@@ -1,6 +1,6 @@
 import { For, Show } from 'solid-js'
 import Check from 'lucide-solid/icons/check'
-import { CanvasSeedModeIcon } from '@dinkster/ui'
+import { CanvasSeedModeIcon, ProductScrollbar } from '@dinkster/ui'
 import type { ControllerMode, Diagnostic } from '@dinkster/core'
 import { ProductButton } from './ProductControls.js'
 import { Icon } from './Icon.js'
@@ -34,5 +34,6 @@ export function ControllerModeMenu(props: {
     <Show when={props.refusal} keyed>{(refusal) => <ProductNotice tone="error" testId="controller-refusal">
       <strong>{refusal.code}</strong>: {refusal.message}
     </ProductNotice>}</Show>
+    <ProductScrollbar inside />
   </div>
 }

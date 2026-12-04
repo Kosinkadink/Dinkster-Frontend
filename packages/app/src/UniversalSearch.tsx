@@ -1,4 +1,4 @@
-import { createDeferred, createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js'
+import { createDeferred, createEffect, createMemo, createSignal, onCleanup, onMount, type JSX } from 'solid-js'
 import { createSearchSession, decodeSearchHostAction, type SearchGroup, type SearchHostAction, type SearchResult } from '@dinkster/core'
 import Search from 'lucide-solid/icons/search'
 import type { LucideIcon } from 'lucide-solid'
@@ -12,6 +12,9 @@ import {
   BlueprintIcon,
   ProductSearch,
   ProductSearchNodePreview,
+  ProductLoading,
+  LOADING_DELAY_MS,
+  LOADING_MINIMUM_MS,
   ProductWindowAction,
   productShortcutKeys as shortcutKeys,
   type ProductSearchGroup,
@@ -45,7 +48,7 @@ const moreKey = (group: SearchGroup): string => `more\u0000${group.id}`
 
 export { productShortcutKeys as shortcutKeys } from '@dinkster/ui'
 
-export function UniversalSearchTrigger(props: { readonly shortcut?: string | undefined; readonly open?: boolean; readonly onOpen: () => void }) {
+export function UniversalSearchTrigger(props: { readonly shortcut?: string | undefined; readonly open?: boolean; readonly disabled?: boolean; readonly onOpen: () => void }) {
   const message = useAppMessage()
   return (
     <ProductWindowAction
@@ -53,6 +56,7 @@ export function UniversalSearchTrigger(props: { readonly shortcut?: string | und
       icon={Search}
       shortcut={props.shortcut ?? ''}
       data-testid="topbar-search"
+      disabled={props.disabled}
       aria-haspopup="dialog"
       aria-expanded={props.open ?? false}
       onClick={props.onOpen}
@@ -64,6 +68,18 @@ export function UniversalSearch(props: { app: AppState }) {
   const message = useAppMessage()
   const catalog = useSignal(props.app.searchCatalog)
   const settingsChanged = useSignal(props.app.settings.changed)
+  const activeTabId = useSignal(props.app.activeTabId)
+  const backends = useSignal(props.app.backends)
+  const backendsTick = useSignal(props.app.backendsTick)
+  const boards = useSignal(props.app.boards.entries)
+  const backend = createMemo(() => {
+    activeTabId(); backends(); backendsTick(); boards()
+    return props.app.libraryBackend()
+  })
+  const principal = createMemo(() => {
+    const owner = backend()
+    return owner === undefined ? () => undefined : useSignal(owner.connection.principalGeneration)
+  })
   const [query, setQuery] = createSignal('')
   const [kind, setKind] = createSignal('all')
   const [groups, setGroups] = createSignal<readonly SearchGroup[]>([])
@@ -76,9 +92,11 @@ export function UniversalSearch(props: { app: AppState }) {
   const unsubscribeTab = props.app.activeTabId.subscribe(() => { searchRevision++ })
   let dialog!: HTMLDialogElement
   const typed = () => query().trim() !== ''
-  const ready = () => groups().filter((group) => group.status === 'ready' && group.results.length > 0)
+  const ready = () => groups().filter((group) => (group.status === 'ready' || group.status === 'error') && group.results.length > 0)
+  const searching = () => groups().find((group) => (group.status === 'pending' || group.status === 'loading') && (kind() === 'all' || group.id === kind()))
   const session = createSearchSession({
     registry: props.app.searchRegistry,
+    loading: { delayMs: LOADING_DELAY_MS, minimumMs: LOADING_MINIMUM_MS },
     context: () => {
       const tab = props.app.activeTab()
       return { ...(tab ? { activeTab: { id: tab.id, title: tab.title } } : {}), selection: { nodes: props.app.canvasBridge.get()?.selectedNodes() ?? [] } }
@@ -91,10 +109,10 @@ export function UniversalSearch(props: { app: AppState }) {
     onReset: () => setExpanded(new Set<string>()),
     onGroups: setGroups,
   })
-  createEffect(() => { searchRevision++; session.query(query()) })
+  createEffect(() => { backend(); principal()(); searchRevision++; session.query(query()) })
 
   /** Every row drawn, in order, with what it stands for. */
-  const layout = createMemo((): { readonly groups: readonly { readonly group: SearchGroup | undefined; readonly id: string; readonly label: string; readonly rows: readonly (RowRef & { readonly key: string })[]; readonly note?: string }[] } => {
+  const layout = createMemo((): { readonly groups: readonly { readonly group: SearchGroup | undefined; readonly id: string; readonly label: string; readonly rows: readonly (RowRef & { readonly key: string })[]; readonly note?: JSX.Element }[] } => {
     const chosen = kind()
     if (chosen === 'all' && !typed()) {
       const recents = searchRecents(props.app.settings)
@@ -106,15 +124,16 @@ export function UniversalSearch(props: { app: AppState }) {
         ...(tabs === undefined ? [] : [{ group: tabs, id: tabs.id, label: message('search.group.openTabs'), rows: tabs.results.map((item) => ({ kind: 'result' as const, group: tabs, item, key: keyOf(tabs, item) })) }]),
       ] }
     }
-    return { groups: groups().filter((group) => chosen === 'all' || group.id === chosen).flatMap((group) => {
-      if (group.status === 'loading') return [{ group, id: group.id, label: group.label, rows: [], note: message('search.searching', { kind: group.label.toLocaleLowerCase() }) }]
-      if (group.status === 'error') return [{ group, id: group.id, label: group.label, rows: [], note: message('search.unavailable', { kind: group.label }) }]
-      if (group.results.length === 0) return []
+    return { groups: groups().filter((group) => chosen === 'all' || group.id === chosen).flatMap<{ readonly group: SearchGroup; readonly id: string; readonly label: string; readonly rows: readonly (RowRef & { readonly key: string })[]; readonly note?: JSX.Element }>((group) => {
+      if (group.status === 'pending') return [{ group, id: group.id, label: group.label, rows: [], note: '' }]
+      if (group.status === 'loading') return [{ group, id: group.id, label: group.label, rows: [], note: <ProductLoading label={message('search.searching', { kind: group.label.toLocaleLowerCase() })} /> }]
+      if (group.results.length === 0 && group.status !== 'error') return []
       const short = chosen === 'all' && !expanded().has(group.id) && group.results.length > SHOWN
       return [{
         group,
         id: group.id,
         label: group.label,
+        ...(group.status === 'error' ? { note: message('search.unavailable', { kind: group.label }) } : {}),
         rows: [
           ...(short ? group.results.slice(0, SHOWN) : group.results).map((item) => ({ kind: 'result' as const, group, item, key: keyOf(group, item) })),
           ...(short ? [{ kind: 'more' as const, group, key: moreKey(group) }] : []),
@@ -266,7 +285,9 @@ export function UniversalSearch(props: { app: AppState }) {
   const status = (): string => {
     const ref = currentRef()
     const count = ready().reduce((sum, group) => sum + group.results.length, 0)
-    if (ref === undefined) return typed() ? message('search.empty.detail', { query: query() }) : message('search.empty.nothing')
+    if (ref === undefined) return searching()
+      ? message('search.searching', { kind: searching()!.label.toLocaleLowerCase() })
+      : typed() ? message('search.empty.detail', { query: query() }) : message('search.empty.nothing')
     const title = ref.kind === 'more' ? message('search.more', { count: ref.group.results.length - SHOWN, kind: ref.group.label.toLocaleLowerCase() }) : ref.item.title
     return `${count} results. ${title}.`
   }
@@ -304,11 +325,11 @@ export function UniversalSearch(props: { app: AppState }) {
           {...(currentKey() === undefined ? {} : { current: currentKey()! })}
           onCurrent={setCurrent}
           onActivate={(key) => { void activate(key) }}
-          empty={typed()
+          {...(searching() ? {} : { empty: typed()
             ? { title: message('search.empty.title'), detail: kind() === 'all'
               ? message('search.empty.detail', { query: query() })
               : message('search.empty.kind', { kind: kinds().find((entry) => entry.id === kind())?.label.toLocaleLowerCase() ?? '', query: query() }) }
-            : { title: message('search.empty.nothing') }}
+            : { title: message('search.empty.nothing') } })}
           preview={preview()}
           previewPlace="floating"
           status={status()}

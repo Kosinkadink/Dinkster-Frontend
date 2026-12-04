@@ -30,6 +30,7 @@ import {
   elaborateInterface,
   fileRowPinType,
   groupBoxKey,
+  isUpstreamSpec,
   lineKeyOf,
   materializeFramesOf,
   normalizedComboOptions,
@@ -137,6 +138,8 @@ export interface WidgetMeasure {
   (spec: WidgetSpec): { viewId: string; rows: number; editorControls?: number } | undefined
   /** Kind-owned alternatives, resolved through the same registry as measurement. */
   representations?: WidgetKind['representations']
+  /** A kind this version cannot draw: the node leaves its field out, and an input keeps only its pin. */
+  unavailable?: (spec: WidgetSpec) => boolean
 }
 
 export interface DynamicEditOwner {
@@ -304,6 +307,8 @@ export type LayoutRow = (
        */
       readonly subgraphMark?: { readonly item: string; readonly label: string }
       readonly optional?: boolean
+      /** A generation setting the editor looks for upstream: it stays an ordinary editable field while empty. */
+      readonly upstreamSetting?: true
       /**
        * Value not stored in node.values (DynamicCombo selector: the selected
        * option key). Renderers/editors read this instead of values.
@@ -1200,12 +1205,16 @@ export const connectedPortKey = (direction: 'in' | 'out', portId: string): strin
 export interface LayoutOptions {
   /** Whether after-generate controller chips are exposed in layout. */
   readonly seedControllerEnabled?: boolean
+  /** Space from the title's right edge to the node edge, including header controls. */
+  readonly titleEndInset?: number
   /** Manual size override from view state (view.setNodeSize). */
   readonly size?: SizeOverride
   /** Persisted minimized presentation state. */
   readonly minimized?: true
   /** Per-section collapse overrides from view state (view.setSectionCollapsed). */
   readonly sectionOverrides?: Readonly<Record<string, boolean>>
+  /** Lay out every section and group open, to measure the width the node keeps. */
+  readonly allBoxesOpen?: true
   /** Fold state per line of fields, keyed by its first field's flattened id; absent lines are folded. */
   readonly lineFolds?: Readonly<Record<string, boolean>>
   /** Boundary-driven inputs whose wires and pins are not drawn. */
@@ -1387,7 +1396,7 @@ export function layoutNode(
         id: item.spec.id,
         kind: 'section',
         label: item.spec.displayName ?? item.spec.id,
-        closed: options.sectionOverrides?.[item.spec.id] ?? item.spec.collapsedByDefault ?? false,
+        closed: options.allBoxesOpen !== true && (options.sectionOverrides?.[item.spec.id] ?? item.spec.collapsedByDefault ?? false),
         tab: item.spec.openName === false,
         parents: item.boxes ?? (item.section !== undefined ? [item.section] : []),
       })
@@ -1396,7 +1405,7 @@ export function layoutNode(
         id: item.id,
         kind: item.box,
         label: item.label,
-        closed: item.box === 'group' && (options.sectionOverrides?.[item.id] ?? false),
+        closed: options.allBoxesOpen !== true && item.box === 'group' && (options.sectionOverrides?.[item.id] ?? false),
         tab: item.box === 'group' && item.openName === false,
         parents: item.boxes ?? [],
         construct: item.construct,
@@ -1588,6 +1597,7 @@ export function layoutNode(
       continue
     }
     if (item.kind === 'editor') {
+      if (widgetMeasure.unavailable?.(item.widget) === true) continue
       hold(chain)
       if (isHidden(chain)) continue
       const measured = widgetMeasure(item.widget) ?? { viewId: 'core.unknown', rows: 1 }
@@ -1701,7 +1711,8 @@ export function layoutNode(
     const spec = item.spec
     const pinType = fileRowPinType(spec)
     if (spec.hidden === true) continue
-    const widget = spec.widget
+    const widget = spec.widget !== undefined && widgetMeasure.unavailable?.(spec.widget) === true ? undefined : spec.widget
+    if (widget === undefined && spec.widget !== undefined && spec.socketless === true) continue
     const asSocket = !widget || spec.forceInput
     if (asSocket) holdPort(chain, 'inputs')
     else if (spec.adjacentTo === undefined) hold(chain)
@@ -1798,6 +1809,7 @@ export function layoutNode(
           ? { controllerMode: node.controllers?.[valueKey] ?? representation.spec.controllerInitial ?? 'randomize' as const }
           : {}),
         ...(spec.optional ? { optional: true } : {}),
+        ...(isUpstreamSpec(spec.automatic) ? { upstreamSetting: true as const } : {}),
         ...(item.derivedValue !== undefined ? { derivedValue: item.derivedValue } : {}),
         ...(item.automatic !== undefined ? { automatic: item.automatic } : {}),
         ...(item.automaticIfEmptied !== undefined ? { automaticIfEmptied: item.automaticIfEmptied } : {}),
@@ -2350,7 +2362,7 @@ export function layoutNode(
   const title = schema.source === 'subgraph' ? schema.displayName : node.title ?? schema.displayName
   const titleRenamed = title !== schema.displayName
   const titleWidth = measure(title, titleRenamed ? 'renamedTitle' : 'title')
-  let width = Math.max(tokens.nodeMinWidth, titleWidth + TITLE_START + tokens.padX + canvasPaintTokens.node.titleWidthPadding)
+  let width = Math.max(tokens.nodeMinWidth, titleWidth + TITLE_START + (options.titleEndInset ?? tokens.padX) + canvasPaintTokens.node.titleWidthPadding)
   let fieldDepth = 0
   for (const [index, row] of rows.entries()) {
     const depth = rowDepth[index]!
@@ -2436,6 +2448,12 @@ export function layoutNode(
     if (line.length < 2) continue
     const lineExtra = (fieldInset(rowDepth[rowIndex.get(line[0]!)!]!) - fieldInset(0)) * 2
     width = Math.max(width, line.reduce((sum, row) => sum + measure(cellLabel(row), 'label') + canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.widgetValueMinWidth + tokens.padX * 2, 0) + (line.length - 1) * cellGap + lineExtra)
+  }
+  if (options.allBoxesOpen !== true && [...decls.values()].some((decl) => decl.closed)) {
+    // Opening or closing a section or group never changes the node's width:
+    // it is as wide as the rows of its closed boxes need.
+    const { size: _size, minimized: _minimized, ...rest } = options
+    width = Math.max(width, layoutNode(schema, node, tokens, measure, widgetMeasure, { ...rest, allBoxesOpen: true }).width)
   }
   width = Math.max(minWidth, width)
   const minHeight = naturalHeight

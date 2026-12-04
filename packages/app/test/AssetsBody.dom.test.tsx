@@ -38,6 +38,7 @@ afterEach(() => {
 
 const stubConnection = <T extends object>(members: T): DinksterConnection => ({
   id: 'native',
+  principalGeneration: { get: () => 0, subscribe: () => () => undefined },
   onEvent: () => () => undefined,
   onMountsChanged: () => () => undefined,
   fetchAssetBytes: async () => new Uint8Array([1, 7, 3]).buffer,
@@ -502,8 +503,8 @@ describe('Assets dock body', () => {
       expect(root.querySelector('button[aria-label="Options"]')).not.toBeNull()
       expect(root.querySelector('.asset-place .dinkster-menu-trigger')).not.toBeNull()
       setCurrent(second)
-      await vi.waitFor(() => expect(root.textContent).not.toContain('Loading assets'))
-      expect(place(root)).toBe('second')
+      await vi.waitFor(() => expect(place(root)).toBe('second'))
+      expect(root.textContent).not.toContain('Loading assets')
       release([{ id: 'first', mode: 'read', state: 'ready' }])
       await Promise.resolve(); await Promise.resolve()
       expect(place(root)).toBe('second')
@@ -616,7 +617,8 @@ describe('Shared asset selection', () => {
     let finish!: () => void
     const first = { hideModel: async () => { await new Promise<void>((resolve) => { finish = resolve }); return {
       hiddenModels: [{ name: 'first.safetensors', kind: 'model/checkpoint', identities: ['local-file-identity'] }],
-    } as never }, unhideModel: vi.fn().mockResolvedValue({}), fetchAssetLocationDetails: async () => [] }
+    } as never }, unhideModel: vi.fn().mockResolvedValue({}), fetchAssetLocationDetails: async () => [],
+      principalGeneration: { get: () => 0, subscribe: () => () => {} }, onMountsChanged: () => () => {} }
     const second = { ...first, hideModel: vi.fn() }
     const [connection, setConnection] = createSignal(first)
     const [entry, setEntry] = createSignal(item('first.safetensors'))

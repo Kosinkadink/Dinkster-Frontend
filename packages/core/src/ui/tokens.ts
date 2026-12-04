@@ -573,6 +573,7 @@ export const semanticCssVariablesForTheme = (
     '--dinkster-elevation-low': semanticDesignTokens.elevation.low,
     '--dinkster-elevation-high': semanticDesignTokens.elevation.high,
     '--dinkster-modal-backdrop': components.modalBackdrop,
+    '--dinkster-media-backdrop': components.mediaBackdrop,
   } as const satisfies Readonly<Record<SemanticCssVariableName, string>>)
 
 export const semanticCssVariables =

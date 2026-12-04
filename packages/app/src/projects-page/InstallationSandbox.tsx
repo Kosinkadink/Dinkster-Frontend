@@ -3,7 +3,7 @@ import Wrench from 'lucide-solid/icons/wrench'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 import Check from 'lucide-solid/icons/check'
 import {
-  createPageLoad, ProductButton, ProductDialog, ProductDisclosure, ProductErrorBanner,
+  createPageLoad, retainedPageRead, invalidatePageReads, ProductButton, ProductDialog, ProductDisclosure, ProductErrorBanner,
   ProductField, ProductList, ProductListRow, ProductMiddleText, ProductNotice, ProductPageLoad, ProductPanel,
   ProductProjectSection, ProductSwitch, ProductTable, ProductTextInput, ProductToast,
 } from '@dinkster/ui'
@@ -60,24 +60,33 @@ export function InstallationSandbox(props: {
     if (!response.ok) throw await requestFailure(response)
     return response.json()
   }
-  const readReadiness = async () => Promise.all([
-    request<Omit<Readiness, 'restartRequired'>>(`sandbox/readiness?${new URLSearchParams({ root: props.root })}`),
-    props.onRestart
-      ? request<{ engines: readonly { name: string; state: string; sandboxPacks?: boolean }[] }>(`facts?${new URLSearchParams({ root: props.root })}`)
-      : Promise.resolve({ engines: [] }),
-  ]).then(([status, facts]) => {
+  const readReadiness = retainedPageRead(fetch, JSON.stringify(['installation-sandbox', props.root, props.engine, Boolean(props.onRestart)]), async () => {
+    const statusRead = Promise.all([
+      request<Omit<Readiness, 'restartRequired'>>(`sandbox/readiness?${new URLSearchParams({ root: props.root })}`),
+      props.onRestart
+        ? request<{ engines: readonly { name: string; state: string; sandboxPacks?: boolean }[] }>(`facts?${new URLSearchParams({ root: props.root })}`)
+        : Promise.resolve({ engines: [] }),
+    ]).catch((failure) => { throw pageLoadFailure(failure, message('installations.sandbox.readFailed')) })
+    const packRead = packs.load(async () => {
+      const result = await readPacks().then((value) => ({ value }), (error: unknown) => ({ error }))
+      await statusRead
+      if ('error' in result) throw result.error
+      return result.value
+    }, { cache: readPacks.retained })
+    const [status, facts] = await statusRead
+    const windows = status.status === 'ok' && status.platform === 'windows' && status.mechanism === 'windows-process-container'
+    if (status.sandboxPacks && !(windows && !status.available)) await packRead
     const running = facts.engines.find((engine) => engine.name === props.engine && (engine.state === 'ready' || engine.state === 'starting'))
     return { ...status, restartRequired: running !== undefined && (running.sandboxPacks === true) !== status.sandboxPacks }
-  })
-    .catch((failure) => { throw pageLoadFailure(failure, message('installations.sandbox.readFailed')) })
-  const readPacks = async () => {
+  }, () => !packs.error())
+  const readPacks = retainedPageRead(fetch, JSON.stringify(['installation-sandbox-packs', props.root, props.engine]), async () => {
     const result = await request<{ available: boolean; packs: readonly Pack[] | null; message?: string }>(`packs?${query()}`)
       .catch((failure) => { throw pageLoadFailure(failure, message('installations.sandbox.packsUnavailable')) })
     if (!result.available || result.packs === null) throw new Error(message('installations.sandbox.packsUnavailable'))
     return result.packs
-  }
+  })
   const refresh = async () => {
-    await Promise.all([readiness.load(readReadiness), packs.load(readPacks)])
+    await readiness.load(readReadiness)
   }
   void refresh()
 
@@ -105,6 +114,7 @@ export function InstallationSandbox(props: {
       setError(failureMessage(failure))
     } finally {
       // A lost write reply is ambiguous. Reread saved authority rather than retrying the write.
+      invalidatePageReads(fetch)
       await refresh()
       setChanging(false)
     }
@@ -167,8 +177,8 @@ export function InstallationSandbox(props: {
             </Show>
             <Show when={status.sandboxPacks && !(windows && !status.available)}>
               <ProductPageLoad page={packs} read={readPacks} loadingLabel={message('installations.sandbox.packsLoading')}>
-                {(rows) => <Show when={rows.length} fallback={<p class="dinkster-description">{message('installations.sandbox.noPacks')}</p>}>
-                  <ProductTable variant="quiet" label={message('installations.sandbox.packs')} rows={rows} columns={[
+                {() => <Show when={packs.value()?.length} fallback={<p class="dinkster-description">{message('installations.sandbox.noPacks')}</p>}>
+                  <ProductTable variant="quiet" label={message('installations.sandbox.packs')} rows={packs.value() ?? []} columns={[
                     { label: message('installations.sandbox.pack'), cell: (pack) => pack.pack },
                     { label: message('installations.sandbox.graphics'), cell: (pack) => message(pack.graphicsCard.requested === null
                       ? 'installations.sandbox.unknown' : pack.graphicsCard.requested ? 'installations.sandbox.usesGraphics' : 'installations.sandbox.noGraphics') },
@@ -215,7 +225,7 @@ function InternetAddresses(props: {
   const [fieldError, setFieldError] = createSignal<string>()
   let addressInput!: HTMLInputElement
   const path = `/supervisor/installations/packs/internet?${new URLSearchParams({ root: props.root, engine: props.engine, pack: props.pack })}`
-  const read = async () => {
+  const read = retainedPageRead(fetch, path, async () => {
     try {
       const response = await fetchRequest(path, { cache: 'no-store' })
       if (!response.ok) throw await requestFailure(response)
@@ -223,7 +233,7 @@ function InternetAddresses(props: {
     } catch (failure) {
       throw pageLoadFailure(failure, message('installations.sandbox.addressReadFailed'))
     }
-  }
+  })
   void page.load(read)
 
   async function change(method: 'POST' | 'DELETE', value: string) {
@@ -246,6 +256,7 @@ function InternetAddresses(props: {
     } catch (failure) {
       setError(failureMessage(failure))
     } finally {
+      invalidatePageReads(fetch)
       await page.load(read)
       setChanging(false)
     }
@@ -254,8 +265,8 @@ function InternetAddresses(props: {
   return <ProductDialog title={message('installations.sandbox.addressTitle', { pack: props.pack })} pending={changing()} onDismiss={props.onDismiss}>
     <Show when={error()}>{(failure) => <ProductErrorBanner onDismiss={() => setError(undefined)}>{failure()}</ProductErrorBanner>}</Show>
     <ProductPageLoad page={page} read={read} loadingLabel={message('installations.sandbox.addressLoading')}>
-      {(rows) => <ProductList variant="plain" label={message('installations.sandbox.internet')}>
-        <For each={rows}>{(row) => <ProductListRow title={<span class="dinkster-mono">{row.address}</span>}
+      {() => <ProductList variant="plain" label={message('installations.sandbox.internet')}>
+        <For each={page.value()}>{(row) => <ProductListRow title={<span class="dinkster-mono">{row.address}</span>}
           description={message(row.source === 'pack' ? 'installations.sandbox.asked' : 'installations.sandbox.added')}
           action={<Show when={!changing() && !page.pending() && !page.error()}><ProductButton density="panel" icon={Trash2} intent="remove"
             onClick={() => { void change('DELETE', row.address) }}>{message('installations.sandbox.remove')}</ProductButton></Show>} />}</For>

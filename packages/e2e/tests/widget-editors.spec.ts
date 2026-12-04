@@ -1,9 +1,56 @@
 import { readFileSync } from 'node:fs'
-import { expect, nativeTest as base, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, nativeTest as base, mockProjectPacks, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { waitForProductFonts } from '../visual.js'
 
 const test = base.extend<{ widgetDocument: boolean }>({ widgetDocument: [true, { option: true }] })
 
 const catalogTest = test.extend({ widgetDocument: false })
+
+catalogTest('empty Crop and Trim picture spaces keep their height across populated documents', async ({ page }) => {
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502 }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await mockProjectPacks(page)
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'editor-measurements', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  await page.evaluate(() => {
+    window.__dinksterTest!.app.registerSchemas(['CROP', 'TRIM'].map((widgetType) => ({
+      type: widgetType, displayName: widgetType, category: 'test', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'input', type: { kind: 'concrete', name: 'IMAGE' }, optional: true },
+        { kind: 'editor', id: 'picture', widget: { widgetType, options: { unfolded: true }, reads: { input: 'input' } } },
+      ],
+    })))
+  })
+  const heights = () => page.locator('.dinkster-canvas-editor').evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().height))
+  let first: number[] = []
+  const tabs: string[] = []
+  for (let index = 0; index < 3; index += 1) {
+    tabs.push(await page.evaluate(async (index) => {
+      const app = window.__dinksterTest!.app
+      await app.openDocument({
+        format: 'dinkster-workflow', formatVersion: 1, lineage: `editor-measurements-${index}`, root: 'g0',
+        graphs: { g0: { id: 'g0', name: 'Picture spaces', nextOrdinal: 2, links: {}, nets: {}, reroutes: {},
+          nodes: { crop: { id: 'crop', type: 'CROP', values: {} }, trim: { id: 'trim', type: 'TRIM', values: {} } } } },
+        view: { graphs: { g0: { nodes: { crop: { position: { x: 50, y: 50 } }, trim: { position: { x: 450, y: 50 } } } } } },
+      }, `Picture spaces ${index}`)
+      window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+      return app.activeTab()!.id
+    }, index))
+    await expect(page.locator('.dinkster-canvas-editor')).toHaveCount(2)
+    await expect(page.locator('.dinkster-canvas-editor-controls')).toHaveText(['Not known before a run', ''])
+    if (index === 0) {
+      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+      first = await heights()
+    } else await expect.poll(heights).toEqual(first)
+  }
+  for (const id of tabs) {
+    await page.evaluate((id) => window.__dinksterTest!.app.activeTabId.set(id), id)
+    await expect.poll(heights).toEqual(first)
+  }
+})
 
 catalogTest('secret rows save and remove through the selected connection without changing the workflow', async ({ page }, testInfo) => {
   let source: 'account' | 'deployment' | null = null
@@ -223,7 +270,8 @@ catalogTest('secret rows save and remove through the selected connection without
   const unnamedMissing = page.getByTestId('problems-panel').getByTestId('problem-box-line').filter({ hasText: 'No secret is chosen.' })
   await expect(unnamedMissing).toContainText('No secret is chosen.')
   await unnamedMissing.locator('.problem-box-text').click()
-  await expect(box).toContainText('Caption service: No secret is chosen.')
+  await expect(box.locator('.problem-box-row')).toHaveText('Caption service')
+  await expect(box.locator('.problem-box-message')).toHaveText('No secret is chosen.')
   await page.screenshot({ path: testInfo.outputPath('unnamed-secret-required.png') })
   const unnamedPoint = await nodeRowPoint(page, 'caption', 'credential')
   await page.mouse.click(unnamedPoint.x, unnamedPoint.y)
@@ -363,7 +411,8 @@ async function openUntrustedSecretRun(page: Page, offersTrust: boolean) {
   await expect(refusal).toContainText('Image host')
   await refusal.locator('.problem-box-text').click()
   const box = page.getByTestId('problem-box')
-  await expect(box).toContainText('Image host: RipperPC is not trusted to use the secret "image-host".')
+  await expect(box.locator('.problem-box-row')).toHaveText('Image host')
+  await expect(box.locator('.problem-box-message')).toHaveText('RipperPC is not trusted to use the secret "image-host".')
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getRowMarks()['upload'] ?? {})).toEqual({ credential: 'error' })
   return { panel, box, refusal, trustWrites, jobs }
 }
@@ -463,7 +512,12 @@ catalogTest('a machine signed in to the person\'s account stops being trusted on
     profile: null, signIn: { state: 'idle' },
     machinesUrl: 'https://account.example.test/account/security#signed-in-computers',
   } }))
-  await page.route('/api/machines', (route) => route.fulfill({ json: { machines } }))
+  let answerMachines!: (fail: boolean) => void
+  let machineReads = 0
+  await page.route('/api/machines', async (route) => {
+    const fail = ++machineReads <= 2 && await new Promise<boolean>((resolve) => { answerMachines = resolve })
+    await route.fulfill(fail ? { status: 500, json: { error: 'unavailable' } } : { json: { machines } })
+  })
   await page.route('/api/machines/*/trust', (route) => {
     expect(route.request().method()).toBe('PUT')
     expect(new URL(route.request().url()).pathname).toBe('/api/machines/OfficePC/trust')
@@ -493,6 +547,34 @@ catalogTest('a machine signed in to the person\'s account stops being trusted on
   const rowStop = laptop.locator('.dinkster-setting-row').getByRole('button', { name: 'Stop trusting', exact: true })
   const confirmation = laptop.locator('.dinkster-confirmation')
   const accountLink = settings.getByRole('link', { name: 'Computers signed in to your account', exact: true })
+  const heading = settings.getByRole('heading', { name: 'Trusted to use your secrets', exact: true })
+  const description = settings.getByText('A node that uses a secret runs only on a trusted machine.', { exact: true })
+  const known = async () => {
+    const positions = []
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 1000 })
+      await expect(heading).toBeVisible()
+      await expect(description).toBeVisible()
+      await expect(accountLink).toBeVisible()
+      await waitForProductFonts(page)
+      positions.push(await Promise.all([heading.boundingBox(), description.boundingBox(), accountLink.boundingBox()]))
+    }
+    return positions
+  }
+  await expect(settings.getByRole('status')).toHaveText('Loading machines...')
+  const pendingPositions = await known()
+  await expect(settings.getByRole('switch')).toHaveCount(0)
+  answerMachines(true)
+  await expect(settings).toContainText('Could not load machines')
+  const retryBox = await settings.getByRole('button', { name: 'Try again', exact: true }).boundingBox()
+  expect(retryBox!.width).toBe(retryBox!.height)
+  expect(await known()).toEqual(pendingPositions)
+  await settings.getByRole('button', { name: 'Try again', exact: true }).click()
+  await expect(settings.getByRole('status')).toHaveText('Loading machines...')
+  expect(await known()).toEqual(pendingPositions)
+  answerMachines(false)
+  await expect(laptop.locator('output')).toHaveText('Trusted, signed in as you')
+  expect(await known()).toEqual(pendingPositions)
   await expect(accountLink).toHaveAttribute('href', 'https://account.example.test/account/security#signed-in-computers')
   await expect(accountLink).toHaveAttribute('target', '_blank')
   await expect(accountLink).toHaveAttribute('rel', 'noopener noreferrer')
@@ -945,7 +1027,6 @@ test.beforeEach(async ({ page, widgetDocument }) => {
         ] }),
         widget('empty', 'COMBO', '', { options: [] }),
         widget('asset', 'ASSET', null, { accept: ['image/png'] }),
-        widget('video_edit', 'VIDEO_EDIT', {}, { features: ['trim', 'crop'] }),
         { ...widget('strict_duration', 'BOOLEAN', false), type: { kind: 'concrete', name: 'BOOLEAN' } },
       ],
     }])
@@ -953,11 +1034,6 @@ test.beforeEach(async ({ page, widgetDocument }) => {
       format: 'dinkster-workflow', formatVersion: 1, lineage: 'widget-editors', root: 'g0',
       graphs: { g0: { id: 'g0', name: 'root', nodes: {
         widgets: { id: 'widgets', type: 'WidgetEditorsTest', values: {
-          video_edit: {
-            imported: { future: ['keep', 7] },
-            trim: { start_time: 1.25, duration: 3.5, future_trim: true },
-            crop: { x: 100, y: 40, width: 1280, height: 720, future_crop: 'keep' },
-          },
           strict_duration: false,
         } },
         other: { id: 'other', type: 'WidgetEditorsTest', values: {} },
@@ -1118,7 +1194,7 @@ test('FLOAT slider drafts support pointer, keyboard, Cancel and one undoable Com
     app.registerSchemas([{
       type: 'WidgetEditorsTest', displayName: 'Float sliders', category: 'test', source: 'v3', isOutputNode: false,
       body: [
-        { kind: 'input', id: 'amount', type: { kind: 'concrete', name: 'FLOAT' }, optional: false, widget: { widgetType: 'FLOAT', options: { display: 'slider', min: -0.5, max: 2.5, step: 0.25, round: 0.01, precision: 2 }, default: 0.5 } },
+        { kind: 'input', id: 'amount', type: { kind: 'concrete', name: 'FLOAT' }, optional: false, widget: { widgetType: 'FLOAT', options: { display: 'slider', min: -0.5, max: 2.5, step: 0.25, precision: 2 }, default: 0.5 } },
         { kind: 'input', id: 'ordinary', type: { kind: 'concrete', name: 'FLOAT' }, optional: false, widget: { widgetType: 'FLOAT', options: { min: -0.5, max: 2.5 }, default: 0.5 } },
       ],
     }])
@@ -1799,7 +1875,7 @@ test('INT and single-line STRING popover blur does not commit while in-node mult
   await expect(page.getByTestId('widget-editor')).toHaveCount(0)
 })
 
-test('FLOAT rejects non-finite input and preserves precision including scientific notation', async ({ page }) => {
+test('FLOAT rejects non-finite input and applies commit precision including scientific notation', async ({ page }) => {
   const value = async () => (await activeDoc(page)).graphs.g0!.nodes.widgets!.values.amount
   // Non-finite parses (Number('Infinity') is Infinity) but never commits:
   // JSON has no representation for it and the stored value must survive.
@@ -1811,13 +1887,11 @@ test('FLOAT rejects non-finite input and preserves precision including scientifi
     await expect(page.getByTestId('widget-editor')).toHaveCount(0)
     expect(await value(), bad).toBeUndefined()
   }
-  // Full double precision survives the text round trip; no rounding to a
-  // display precision happens at commit.
   await openEditor(page, 'amount')
   let input = page.getByTestId('widget-editor').locator('input')
   await input.fill('0.1234567890123456'); await input.press('Enter')
   await expect(page.getByTestId('widget-editor')).toHaveCount(0)
-  expect(await value()).toBe(0.1234567890123456)
+  expect(await value()).toBe(0.123457)
   // Scientific notation is ordinary Number syntax.
   await openEditor(page, 'amount'); input = page.getByTestId('widget-editor').locator('input')
   await input.fill('1e-3'); await input.press('Enter')

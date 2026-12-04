@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import { planSubgraphDefinitionCleanup, type SubgraphDefinitionCleanupEntry } from '@dinkster/core'
-import { ProductButton, ProductDisclosure } from '@dinkster/ui'
+import { ProductButton, ProductDisclosure, ProductScrollbar } from '@dinkster/ui'
 import type { AppState } from './app-state.js'
 import { ProductActionFooter } from './ProductForm.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
@@ -72,7 +72,7 @@ export function SubgraphDefinitionsDialog(props: { readonly app: AppState }) {
   }
 
   return (
-    <div class="subgraph-definitions" data-testid="subgraph-definitions">
+    <><div class="subgraph-definitions" data-testid="subgraph-definitions">
       <Show when={plan()} fallback={
         <div data-state="unavailable">
           <ProductEmptyState title="No editable workflow" hint="Open an editable workflow to review its subgraph definitions." />
@@ -109,6 +109,7 @@ export function SubgraphDefinitionsDialog(props: { readonly app: AppState }) {
                   <DefinitionRow entry={entry} state="unreachable" definition={definition} />
                 }</For>
               </ul>
+              <ProductScrollbar />
               <ProductActionFooter status={<span>
                 {current().removable.length} definition{current().removable.length === 1 ? '' : 's'}, {removableNodeCount()} body node{removableNodeCount() === 1 ? '' : 's'}, and {removableRelatedItemCount()} related saved item{removableRelatedItemCount() === 1 ? '' : 's'} will be removed.
               </span>}>
@@ -137,10 +138,11 @@ export function SubgraphDefinitionsDialog(props: { readonly app: AppState }) {
                   <DefinitionRow entry={entry} state="reachable" definition={definition} />
                 }</For>
               </ul>
+              <ProductScrollbar />
             </Show>
           </ProductDisclosure>
         </>}}
       </Show>
-    </div>
+    </div><ProductScrollbar /></>
   )
 }

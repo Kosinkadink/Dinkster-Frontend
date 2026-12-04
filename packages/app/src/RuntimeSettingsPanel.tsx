@@ -7,7 +7,7 @@ import RotateCw from 'lucide-solid/icons/rotate-cw'
 import Check from 'lucide-solid/icons/check'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
-import { createPageLoad, PageLoadError, ProductPageLoad, ProductLoading, ProductIcon, ProductPanelMessage, ProductSelect as SharedProductSelect, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductButton as SharedButton } from '@dinkster/ui'
+import { createPageLoad, invalidatePageReads, PageLoadError, ProductPageLoad, ProductLoading, ProductIcon, ProductPanelMessage, ProductSelect as SharedProductSelect, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductButton as SharedButton, ProductScrollbar } from '@dinkster/ui'
 import {
   RuntimeSettingsError,
   type DinksterConnection,
@@ -354,7 +354,7 @@ function CategoryEditor(props: {
   )
 }
 
-export function RuntimeSettingsPanel(props: { readonly connection: SettingsConnection; readonly backendLabel?: string; readonly categories?: readonly string[] | ((category: string) => boolean); readonly alwaysOpen?: boolean; readonly settingsPage?: boolean; readonly onCopyId?: (id: string) => void; readonly initialRead?: () => Promise<RuntimeSettings> }) {
+export function RuntimeSettingsPanel(props: { readonly connection: SettingsConnection; readonly backendLabel?: string; readonly categories?: readonly string[] | ((category: string) => boolean); readonly alwaysOpen?: boolean; readonly settingsPage?: boolean; readonly onCopyId?: (id: string) => void; readonly initialValue?: RuntimeSettings | undefined; readonly initialRead?: () => Promise<RuntimeSettings> }) {
   const principal = createMemo(() => {
     const signal = props.connection.principalGeneration
     return signal ? useSignal(signal) : () => 0
@@ -366,17 +366,19 @@ export function RuntimeSettingsPanel(props: { readonly connection: SettingsConne
 function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0]) {
   const message = useAppMessage()
   const [open, setOpen] = createSignal(props.alwaysOpen === true)
-  const page = createPageLoad<{ settings?: RuntimeSettings; failure?: PageLoadError; request: number }>()
+  const page = createPageLoad<{ settings?: RuntimeSettings; failure?: PageLoadError; request: number }>(props.initialValue ? { settings: props.initialValue, request: 0 } : undefined)
   const loading = page.pending
-  const [data, setData] = createSignal<RuntimeSettings>()
+  const [data, setData] = createSignal<RuntimeSettings | undefined>(props.initialValue)
   let requestSequence = 0
   let activeSaves = 0
   let initialRead = props.initialRead
   onCleanup(() => { requestSequence++ })
   const invalidateLoad = (): (() => void) => {
+    const connection = props.connection
+    invalidatePageReads(connection)
     requestSequence += 1
     activeSaves++
-    return () => { activeSaves--; requestSequence++ }
+    return () => { activeSaves--; requestSequence++; invalidatePageReads(connection) }
   }
   const read = async () => {
     const request = ++requestSequence
@@ -465,7 +467,7 @@ function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0])
                   </summary>
                   <div class="runtime-setting-content">
                     <dl class="runtime-setting-metadata">
-                      <div><dt>{message('runtimeSettings.metadata.effectiveValue')}</dt><dd><code>{JSON.stringify(item().value)}</code></dd></div>
+                      <div><dt>{message('runtimeSettings.metadata.effectiveValue')}</dt><dd><code>{JSON.stringify(item().value)}</code><ProductScrollbar /></dd></div>
                       <div><dt>{message('runtimeSettings.metadata.source')}</dt><dd>{item().source}</dd></div>
                       <div><dt>{message('runtimeSettings.metadata.mutability')}</dt><dd>{item().mutability}</dd></div>
                       <div><dt>{message('runtimeSettings.metadata.persistence')}</dt><dd>{message(item().persistence.available ? item().persistence.persisted ? 'runtimeSettings.persistence.persisted' : 'runtimeSettings.persistence.notPersisted' : 'runtimeSettings.persistence.unavailable')}</dd></div>

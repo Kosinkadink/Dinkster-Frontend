@@ -49,6 +49,7 @@ import {
   type CanvasListLayout,
   type CanvasListOption,
   type CanvasListStatus,
+  ProductScrollbar,
 } from '../src/index.js'
 import type { LucideIcon } from 'lucide-solid'
 import Pencil from 'lucide-solid/icons/pencil'
@@ -456,10 +457,11 @@ const groups: readonly { readonly title: string; readonly examples: readonly Lis
       {
         id: 'narrow',
         title: 'No side room',
-        caption: 'No room on either side of the node: the side part goes under the node with its own grey border, below the list.',
+        caption: 'No room on either side of the node: the side part sits directly above the field and the list hangs below, inside one outline.',
         node: 'preset',
         open: 'preset',
         place: 'narrow',
+        canvas: { height: 400, nodeY: 110 },
         list: { options: presets(), highlight: 0, actions: refresh },
         side: presetSide,
       },
@@ -708,7 +710,7 @@ export function RowListExample(props: { example: ListExample; theme: 'dark' | 'l
     const nodeAbove = (screen.y - node.y * s) / zoom + MARGIN / 2
     const layout: CanvasListLayout = example().list === undefined
       ? { ...canvasSideLayout(screen, bounds, sideSize(), s, nodeBelow, nodeAbove), listPlace: 'below', listHeight: 0, sideMaxWidth: bounds.width / zoom }
-      : canvasListLayout(screen, bounds, listSize(), sideSize(), s, nodeBelow, nodeAbove)
+      : canvasListLayout(screen, bounds, listSize(), sideSize(), s)
     return { row, rowWidth: screen.width / zoom, screen, ...layout }
   }
   createEffect(() => {
@@ -726,7 +728,7 @@ export function RowListExample(props: { example: ListExample; theme: 'dark' | 'l
   })
   const list = () => example().list
   return (
-    <figure class="dinkster-canvas-example" data-testid={`row-list-${example().id}`}>
+    <><figure class="dinkster-canvas-example" data-testid={`row-list-${example().id}`}>
       <div ref={stage} class="dinkster-canvas-example-stage">
         <canvas ref={canvas} role="img" aria-label={`${example().title} in ${props.theme} theme`} />
         <Show when={example().focus !== undefined && placement()}>
@@ -793,7 +795,7 @@ export function RowListExample(props: { example: ListExample; theme: 'dark' | 'l
       <figcaption class="dinkster-metadata">
         <strong>{example().title}.</strong> {example().caption}
       </figcaption>
-    </figure>
+    </figure><ProductScrollbar /></>
   )
 }
 
@@ -819,7 +821,7 @@ export function RowListsGallery(props: { theme: 'dark' | 'light' }) {
         <For each={[{ x: 16, scale: 1 }, { x: 180, scale: 1.25 }]}>{(example) => {
           const [query, setQuery] = createSignal('')
           const row = { x: example.x, y: 16, width: 140 * example.scale, height: 26 * example.scale }
-          return <figure class="dinkster-canvas-example">
+          return <><figure class="dinkster-canvas-example">
             <div class="dinkster-canvas-example-stage dinkster-canvas-popup-stage">
               <div class="dinkster-canvas-popup-example" ref={(element) => {
                 element.style.left = `${row.x}px`
@@ -836,7 +838,7 @@ export function RowListsGallery(props: { theme: 'dark' | 'light' }) {
               </div>
             </div>
             <figcaption class="dinkster-metadata">The field stays aligned; the separate file list shifts left at the canvas edge.</figcaption>
-          </figure>
+          </figure><ProductScrollbar /></>
         }}</For>
       </div>
     </ProductSection>

@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import { activeLocale, formatDate } from '@dinkster/core'
-import { copyText, ProductErrorBanner, ProductLogRow } from '@dinkster/ui'
+import { copyText, ProductErrorBanner, ProductLogRow, ProductScrollbar } from '@dinkster/ui'
 import Copy from 'lucide-solid/icons/copy'
 import { ArrowDownToLine, CircleX } from 'lucide-solid'
 import type { AppLogEntry } from './app-state.js'
@@ -169,6 +169,7 @@ export function ActivityLog(props: ActivityLogProps) {
           </For>
         </Show>
       </div>
+      <ProductScrollbar />
       <Show when={!followsTail() && entries().length > 0}>
         <ProductButton icon={ArrowDownToLine} variant="secondary" size="compact" class="execution-log-resume" data-testid="activity-log-resume" onClick={() => {
           setFollowsTail(true)

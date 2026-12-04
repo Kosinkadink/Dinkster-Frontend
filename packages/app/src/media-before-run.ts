@@ -298,11 +298,11 @@ const zero: Ratio = [0n, 1n]
  * way a run applies them. A string says which edit keeps nothing.
  *
  * Trims follow the run step by step: Trim Video turns frames into seconds
- * over the frames that reach it (round(duration * fps)), a trim at start 0
- * keeping the rest passes the video on, and a later trim adds the earlier
- * starts to its own and replaces the earlier ones; the engine then counts a
- * start before 0 from the end, keeps `min(duration, what is left)` from the
- * start, and the frames whose times fall in that window, compared in the
+ * over the frames that reach it (round(duration * fps)), and a trim at
+ * start 0 keeping the rest passes the video on. The engine resolves each
+ * trim against what the trims before it kept, as trim_window does: a start
+ * before 0 counts from that end, it keeps `min(duration, what is left)` from
+ * the start, and the frames whose times fall in that window, compared in the
  * stream's ticks when the file's facts give them. When the facts say some
  * frames sit off even spacing, a trim gives only a run knows.
  */
@@ -318,34 +318,17 @@ export function applyMediaEdits(facts: { readonly width: number; readonly height
   let base: number[] | undefined
   let baseDuration: Ratio | undefined = facts.duration !== undefined ? ratioOf(facts.duration)
     : sourceCount !== undefined && fps !== undefined ? ratio(BigInt(sourceCount) * pictureRate(fps)[1], pictureRate(fps)[0]) : undefined
-  let held: { start: number; length: number } | undefined
+  // The window the trims so far keep, in seconds of the frames above.
+  let held: { start: Ratio; length: Ratio } | undefined
   let changed = false
   const unknownLength = 'the length of the video is not known before a run'
   const baseFrames = (): number[] | string => base ?? (sourceCount === undefined ? unknownLength : Array.from({ length: sourceCount }, (_, index) => index))
-  // The engine's trim_window: the seconds kept from the start.
-  // A start before 0 counts from the end, as trim_window does: max(0, duration + start).
-  const startOf = (trim: { start: number }): Ratio => {
-    const start = ratioOf(trim.start)
-    if (!below(start, zero)) return start
-    const fromEnd = plus(baseDuration!, start)
-    return below(fromEnd, zero) ? zero : fromEnd
-  }
-  const kept = (trim: { start: number; length: number }): Ratio | string => {
-    if (baseDuration === undefined) return unknownLength
-    const start = startOf(trim)
-    const left = below(start, baseDuration) ? plus(baseDuration, times(start, [-1n, 1n])) : zero
-    const length = ratioOf(trim.length)
-    const selected = trim.length > 0 && below(length, left) ? length : left
-    return below(zero, selected) ? selected : 'the edits keep no frames'
-  }
   const current = (): number[] | string => {
     const frames = baseFrames()
     if (held === undefined || typeof frames === 'string') return frames
-    const selected = kept(held)
-    if (typeof selected === 'string') return selected
     const rate = pictureRate(fps!)
-    const start = startOf(held)
-    const end = plus(start, selected)
+    const start = held.start
+    const end = plus(start, held.length)
     const time = (index: number): Ratio => ratio(BigInt(index) * rate[1], rate[0])
     if (facts.tickRate === undefined || base !== undefined) return frames.filter((_, index) => !below(time(index), start) && below(time(index), end))
     // The engine compares stream ticks from where the stream starts: each
@@ -363,10 +346,18 @@ export function applyMediaEdits(facts: { readonly width: number; readonly height
     if (start === 0 && length === 0) return undefined
     if (fps === undefined) return unknownLength
     if (base === undefined && (facts.unevenFrames ?? 0) > 0) return 'the frames of this video are not evenly spaced, so only a run knows which frames a trim keeps'
-    held = { start: start + (held?.start ?? 0), length }
+    if (baseDuration === undefined) return unknownLength
+    // The engine's trim_window on what the trims before kept.
+    const from = held?.start ?? zero, available = held?.length ?? baseDuration
+    let offset = ratioOf(start)
+    if (below(offset, zero)) offset = below(plus(available, offset), zero) ? zero : plus(available, offset)
+    const left = below(offset, available) ? plus(available, times(offset, [-1n, 1n])) : zero
+    const wanted = ratioOf(length)
+    const selected = length > 0 && below(wanted, left) ? wanted : left
+    if (!below(zero, selected)) return 'the edits keep no frames'
+    held = { start: plus(from, offset), length: selected }
     changed = true
-    const selected = kept(held)
-    return typeof selected === 'string' ? selected : undefined
+    return undefined
   }
   for (const edit of edits) {
     if (edit.kind === 'crop') {
@@ -384,8 +375,7 @@ export function applyMediaEdits(facts: { readonly width: number; readonly height
       const rate = pictureRate(fps)
       // Trim Video counts what reaches it as round(duration * fps); not
       // strict, a start past the end keeps the last frame and a count stops at the end.
-      const duration = held === undefined ? baseDuration : kept(held)
-      if (typeof duration === 'string') return duration
+      const duration = held === undefined ? baseDuration : held.length
       let start = edit.start
       let count = edit.length
       if (duration !== undefined) {
@@ -404,14 +394,30 @@ export function applyMediaEdits(facts: { readonly width: number; readonly height
         before = Array.from({ length: sampled }, (_, index) => before[Math.min(before.length - 1, Math.floor(index * rate / edit.fps))] as number)
         fps = edit.fps
       }
-      const window = before.slice(edit.start, edit.count > 0 ? edit.start + edit.count : undefined)
+      const count = edit.pick.kind === 'every-nth' ? edit.count * Math.max(1, Math.floor(edit.pick.nth)) : edit.count
+      const window = before.slice(edit.start, count > 0 ? edit.start + count : undefined)
       const picked = pickFrames(window.length, edit.pick)
       base = picked.map((index) => window[index] as number)
       fps = edit.pick.kind === 'every-nth' ? fps! / Math.max(1, Math.floor(edit.pick.nth)) : window.length > 0 ? fps! * picked.length / window.length : fps
       baseDuration = fps !== undefined && fps > 0 ? ratio(BigInt(base.length) * pictureRate(fps)[1], pictureRate(fps)[0]) : undefined
       held = undefined
       changed = true
-      size = { width: edit.width > 0 ? edit.width : size.width, height: edit.height > 0 ? edit.height : size.height }
+      if ((edit.width > 0 && edit.width !== size.width) || (edit.height > 0 && edit.height !== size.height)) {
+        const width = edit.width || Math.max(2, roundHalfEven(size.width * edit.height / size.height / 2) * 2)
+        const height = edit.height || Math.max(2, roundHalfEven(size.height * edit.width / size.width / 2) * 2)
+        if (edit.width > 0 && edit.height > 0) {
+          const ratio = Math.max(width / size.width, height / size.height)
+          const resizedWidth = Math.max(2, Math.ceil(size.width * ratio / 2) * 2)
+          const resizedHeight = Math.max(2, Math.ceil(size.height * ratio / 2) * 2)
+          box = {
+            x: box.x + Math.floor((resizedWidth - width) / 2) * box.width / resizedWidth,
+            y: box.y + Math.floor((resizedHeight - height) / 2) * box.height / resizedHeight,
+            width: width * box.width / resizedWidth,
+            height: height * box.height / resizedHeight,
+          }
+        }
+        size = { width, height }
+      }
       if (base.length === 0) return 'the edits keep no frames'
     }
   }
@@ -420,4 +426,30 @@ export function applyMediaEdits(facts: { readonly width: number; readonly height
   if (typeof frames === 'string') return frames
   if (frames.length === 0) return 'the edits keep no frames'
   return { width: size.width, height: size.height, box, frames, fps }
+}
+
+/** Where a wired Points value comes from: a value known now, or the node to read it from after a run. */
+export type PointsBeforeRun = { readonly value: Json } | { readonly producer: string; readonly output: string }
+
+/**
+ * A Points value wired into `at`, known before a run when it was placed in a
+ * Points node's picture (or is a stored value); otherwise the node that gives
+ * it, whose output a finished run holds.
+ */
+export function pointsBeforeRun(graph: GraphDef, resolve: (type: string) => NodeSchema | undefined, at: { readonly nodeId: string; readonly inputId: string }): PointsBeforeRun | undefined {
+  const source = companionSourceOf(graph, { node: asNodeId(at.nodeId), tap: asPortId(at.inputId) }, undefined, undefined, resolve)
+  if (source?.kind === 'literal') return { value: (parseTypedLiteralWire(source.value)?.value ?? source.value) as Json }
+  if (source?.kind !== 'producer') return undefined
+  const producer = graph.nodes[source.node]
+  const schema = producer === undefined ? undefined : resolve(producer.type)
+  if (producer === undefined || schema === undefined) return undefined
+  const elaborated = elaborateInterface(schema, producer)
+  // A picture that places points alone writes them to its "points" part.
+  const editor = elaborated.items.find((item): item is ElaboratedEditor => item.kind === 'editor' && item.inactiveOption !== true
+    && item.widget.options['points'] === true)
+  const row = editor?.parts.writes['points']
+  if (row === undefined) return { producer: source.node, output: source.output }
+  const input = elabInputsOf(elaborated).find((item) => valueKeyOf(item) === row)
+  const value = producer.values[row] ?? input?.spec.ext?.['default']
+  return value === undefined ? undefined : { value: value as Json }
 }

@@ -474,13 +474,16 @@ test('App view and in-node value failures stay below their controls without noti
     const dispatch = app.dispatchTo.bind(app)
     const editApp = app as unknown as { dispatchEditTo: typeof app.dispatchTo }
     const dispatchEdit = editApp.dispatchEditTo.bind(app)
+    const refused = (invocation: Parameters<typeof app.dispatchTo>[1]) =>
+      (invocation.command === 'node.setValue' && ['staticChoice', 'notes'].includes((invocation.params as { inputId: string }).inputId)) || invocation.command === 'text.splice'
     app.dispatchTo = (tab, invocation) => {
-      if ((invocation.command === 'node.setValue' && (invocation.params as { inputId: string }).inputId === 'staticChoice') || invocation.command === 'text.splice') {
-        throw new Error('This value could not be saved.')
-      }
+      if (refused(invocation)) throw new Error('This value could not be saved.')
       return dispatch(tab, invocation)
     }
-    editApp.dispatchEditTo = () => { throw new Error('This value could not be saved.') }
+    editApp.dispatchEditTo = (tab, invocation) => {
+      if (refused(invocation)) throw new Error('This value could not be saved.')
+      return dispatchEdit(tab, invocation)
+    }
     app.registerSchemas([{
       type: 'AppNoticeVisual', displayName: 'App feedback', category: 'test', source: 'visual', isOutputNode: true,
       body: [
@@ -779,12 +782,12 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
 
 test('Library Assets and Runs use shared empty and loading states', async ({ page }, testInfo) => {
   let mode: 'empty' | 'loading' | 'error' = 'empty'
-  let release: (() => void) | undefined
+  const pendingReads = new Set<() => void>()
   await page.route('**/collection-visual/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname
     if (path.endsWith('/api/mounts')) return route.fulfill({ json: { mounts: [] } })
     if (path.endsWith('/api/library')) {
-      if (mode === 'loading') await new Promise<void>((resolve) => { release = resolve })
+      if (mode === 'loading') await new Promise<void>((resolve) => { pendingReads.add(resolve) })
       return mode === 'error'
         ? route.fulfill({ status: 503, body: 'Library fixture unavailable' })
         : route.fulfill({ json: { records: [] } })
@@ -793,7 +796,7 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
   })
   await boot(page)
   await closeGallery(page)
-  await page.evaluate(async () => {
+  const connect = () => page.evaluate(async () => {
     const app = window.__dinksterTest!.app as unknown as {
       activeTab(): { id: string }
       addBackend(url: string, label: string, persist: boolean, protocol: string): { id: string; connection: { status: { set(value: string): void } } }
@@ -811,6 +814,14 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
     await page.setViewportSize({ width: 1440, height: 900 })
     await chooseLibrarySource(page, 'packs')
     mode = state
+    // These pictures exercise first reads, not a quiet reread of the known empty list.
+    await page.evaluate(() => {
+      const app = window.__dinksterTest!.app
+      for (const backend of app.backends.get()) {
+        if (backend.baseUrl.endsWith('/collection-visual')) app.removeBackend(backend.id)
+      }
+    })
+    await connect()
     await chooseLibrarySource(page, 'workflows')
     const presentation = library.locator('[data-collection-state]')
     await expect(presentation).toHaveAttribute('data-collection-state', state)
@@ -831,7 +842,12 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
       await expect(page.getByTestId('app-tooltip')).toBeHidden()
       await screenshot(page, `library-${state}-${width}`)
     }
-    if (state === 'loading') { release?.(); await expect(presentation).toHaveAttribute('data-collection-state', 'empty') }
+    if (state === 'loading') {
+      mode = 'empty'
+      for (const release of pendingReads) release()
+      pendingReads.clear()
+      await expect(presentation).toHaveAttribute('data-collection-state', 'empty')
+    }
   }
   mode = 'empty'
   await library.getByTestId('collection-retry').click()
@@ -918,6 +934,7 @@ test('A reopened workflow shows no missing node until the node definitions arriv
   }, document)
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
+  await expect(page.getByTestId('tab-bar')).toContainText('Definitions pending')
   // The test bridge appears after startup begins, so read it optionally and let the poll retry.
   const drawn = () => page.evaluate(() => ({
     schemas: window.__dinksterTest?.app.backends.get()[0]?.schemaState.get().status,
@@ -927,12 +944,9 @@ test('A reopened workflow shows no missing node until the node definitions arriv
     problems: window.__dinksterTest?.app.problems.get().filter((problem) => problem.code === 'schema.unresolvedType').length,
   }))
   await expect.poll(drawn, { timeout: 30_000 }).toEqual({
-    schemas: 'loading', nodes: { source: 'pending', sink: 'pending', absent: 'pending' }, problems: 0,
+    schemas: 'loading', nodes: {}, problems: 0,
   })
-  await expect(page.getByTestId('graph-canvas')).toHaveScreenshot('node-definitions-pending-1440.png', {
-    animations: 'disabled',
-    maxDiffPixelRatio: 0.002,
-  })
+  await expect(page.getByTestId('graph-canvas')).toHaveCount(0)
   release()
   await expect.poll(drawn).toEqual({
     schemas: 'ready', nodes: { source: 'resolved', sink: 'resolved', absent: 'missing' }, problems: 1,
@@ -1036,14 +1050,16 @@ test('A reopened workflow draws from the kept node definitions until the real on
       problems: window.__dinksterTest!.app.problems.get().filter((problem) => problem.code === 'schema.unresolvedType').length,
     }
   })
-  // The first scene after the reload already draws from the kept copy.
+  // Kept definitions fill in without waiting for the live table or holding the frame.
   await page.waitForFunction(() => (window.__dinksterTest?.renderer?.getScene().nodes.length ?? 0) === 4)
+  await expect.poll(async () => (await drawn()).nodes).toEqual({ source: 'Source', sink: 'Sink', gone: 'Gone', late: 'pending' })
   const first = await drawn()
-  expect(first.nodes).toEqual({ source: 'Source', sink: 'Sink', gone: 'Gone', late: 'pending' })
   await expect.poll(drawn).toEqual({
     schemas: 'loading', registry: false, run: true, problems: 0, rows: first.rows,
     nodes: { source: 'Source', sink: 'Sink', gone: 'Gone', late: 'pending' },
   })
+  // Compare kept definitions at a fixed camera, independent of initial auto-fit.
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 40, y: 40, scale: 1 }))
   await expect(page.getByTestId('graph-canvas')).toHaveScreenshot('node-definitions-kept-1440.png', {
     animations: 'disabled',
     maxDiffPixelRatio: 0.002,
@@ -1165,16 +1181,16 @@ test('A reopened workflow draws from the engine\'s recorded node definitions unl
       rows: nodes.find((node) => node.id === 'sink')?.layout.rows.length,
     }
   })
-  const firstScene = async () => {
+  const sceneWithDefinitions = async (nodes: Record<string, string>) => {
     await page.waitForFunction(() => (window.__dinksterTest?.renderer?.getScene().nodes.length ?? 0) === 2)
+    await expect.poll(async () => (await drawn()).nodes).toEqual(nodes)
     return drawn()
   }
 
-  // No copy in this browser yet: the first frame draws every node from the record, and Run waits for the engine.
+  // No browser copy yet: the recorded definitions fill in while Run waits for the engine.
   hold()
   await page.goto('/')
-  const first = await firstScene()
-  expect(first.nodes).toEqual({ source: 'Source', sink: 'Recorded sink' })
+  const first = await sceneWithDefinitions({ source: 'Source', sink: 'Recorded sink' })
   await expect.poll(drawn).toEqual({ registry: false, run: true, nodes: { source: 'Source', sink: 'Recorded sink' }, rows: first.rows })
   await page.screenshot({ path: test.info().outputPath('recorded-definitions-first-frame.png') })
   release()
@@ -1192,14 +1208,14 @@ test('A reopened workflow draws from the engine\'s recorded node definitions unl
   record = recorded(1)
   hold()
   await page.reload()
-  expect((await firstScene()).nodes).toEqual({ source: 'Source', sink: 'Sink' })
+  await sceneWithDefinitions({ source: 'Source', sink: 'Sink' })
   release()
 
   // A record made after the browser's copy is the one drawn.
   record = recorded(Date.now() + 60_000)
   hold()
   await page.reload()
-  expect((await firstScene()).nodes).toEqual({ source: 'Source', sink: 'Recorded sink' })
+  await sceneWithDefinitions({ source: 'Source', sink: 'Recorded sink' })
   expect((await drawn()).registry).toBe(false)
   release()
   await expect.poll(drawn).toEqual({ registry: true, run: false, nodes: { source: 'Source', sink: 'Sink' }, rows: first.rows! + 1 })
@@ -1390,7 +1406,7 @@ test('Collaboration discovery distinguishes unavailable loading empty and failed
   await capture('empty')
   mode = 'error'
   await page.getByTestId('collab-refresh').click()
-  await expect(page.getByTestId('collab-list-error')).toContainText('Sessions could not be loaded')
+  await expect(page.getByTestId('collab-list-error')).toHaveText('Shared sessions could not be loaded')
   await expect(page.getByTestId('collab-refresh')).toHaveAttribute('aria-busy', 'false')
   await capture('error')
   mode = 'empty'
@@ -1758,10 +1774,10 @@ test('Workflow queue empty popover preserves disclosure and Escape focus', async
   const toggle = control.getByTestId('workflow-queue-toggle')
   await toggle.click()
   const popover = control.getByRole('region', { name: 'Queue for Empty workflow' })
-  await expect(popover.getByText('No jobs for this workflow.', { exact: true })).toBeVisible()
+  await expect(popover.getByText('No runs for this workflow', { exact: true })).toBeVisible()
   await toggle.evaluate((element) => element.blur())
   await page.mouse.move(0, 0)
-  await expect(toggle).toHaveCSS('background-color', 'rgb(50, 65, 67)')
+  await expect(toggle).toHaveCSS('background-color', 'rgba(240, 245, 245, 0.16)')
   await expect(page.getByTestId('app-tooltip')).toBeHidden()
   for (const [width, height] of [[1440, 900], [900, 700]] as const) {
     await page.setViewportSize({ width, height })
@@ -1978,6 +1994,7 @@ test('Project rows preserve names, rename drafts and host actions', async ({ pag
       ['p-audio', { id: 'p-audio', name: 'Audio experiments', revision: 1 }],
     ])
     const connection = {
+      principalGeneration: window.__dinksterTest!.app.backends.get()[0]!.connection.principalGeneration,
       accountStatus: async () => ({ available: false }),
       listProjects: async () => ({ items: [...records.values()], cursor: null }),
       registerProject: async (id: string, name: string) => {

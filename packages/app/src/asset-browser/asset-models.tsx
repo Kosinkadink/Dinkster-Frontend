@@ -10,7 +10,7 @@
 import { createEffect, createMemo, createSignal, createUniqueId, Show, type JSX } from 'solid-js'
 import type { DinksterConnection, ModelDownloadJob } from '@dinkster/client'
 import { formatNumber, type ReadonlySignal } from '@dinkster/core'
-import { copyText, ProductButton, ProductErrorBanner, ProductLoading, ProductModelList, ProductPanelMessage, ProductProgress, ProductToast, type ProductModel, type ProductToastNotification } from '@dinkster/ui'
+import { copyText, ProductButton, ProductErrorBanner, ProductLoading, ProductModelList, ProductPanelMessage, ProductProgress, ProductToast, type ProductModel, type ProductToastNotification, ProductScrollbar } from '@dinkster/ui'
 import Folder from 'lucide-solid/icons/folder'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 import { SearchInput } from '../SearchSurface.js'
@@ -193,7 +193,7 @@ export function AssetModels(props: {
     <Show when={failure()} keyed>{(error) => <ProductPanelMessage tone="error" message={error.message}
       action={error.retryable ? <ProductButton density="panel" icon={RotateCcw} onClick={() => { void models.load() }}>{message('common.tryAgain')}</ProductButton> : undefined} />}</Show>
     <div class="collection-content asset-model-rows" id={resultsId}>
-      <Show when={!models.loading()} fallback={<ProductLoading label={message('library.models.loading')} />}>
+      <Show when={!models.loading()} fallback={<Show when={models.page.loading()}><ProductLoading label={message('library.models.loading')} /></Show>}>
         <Show when={rows().length > 0} fallback={<Show when={!models.loadFailed() && !models.reading()}>
           <Show when={models.locations().length === 0 && props.onAddModelFolder} fallback={
             <ProductEmptyState title={message(query() === '' && type() === '' ? 'library.models.empty' : 'library.models.noMatch')} />
@@ -205,6 +205,7 @@ export function AssetModels(props: {
         </Show>
       </Show>
     </div>
+    <ProductScrollbar />
     <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
   </div>
 }

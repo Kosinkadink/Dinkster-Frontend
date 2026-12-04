@@ -5,7 +5,7 @@ import { chooseLibrarySource, expect, nativeTest as test, type Locator, type Pag
 const proofDir = process.env['DINKSTER_LIBRARY_PROOF_DIR']
 if (proofDir) mkdirSync(proofDir, { recursive: true })
 
-type TemplateMode = 'ready' | 'loading' | 'empty' | 'error'
+type ListMode = 'ready' | 'loading' | 'empty' | 'error'
 
 const packs = Object.fromEntries(Array.from({ length: 32 }, (_, index) => {
   const suffix = String(index + 1).padStart(2, '0')
@@ -28,26 +28,12 @@ const nodes = Object.fromEntries(Object.keys(packs).map((pack, index) => [`fixtu
   body: [],
 }]))
 
-const templates = Array.from({ length: 32 }, (_, index) => {
-  const suffix = String(index + 1).padStart(2, '0')
-  return {
-    pack: index === 15 ? Object.keys(packs)[15] : `pack-${suffix}`,
-    id: index === 15 ? `template/${'long-identity-'.repeat(5)}tail` : `template-${suffix}`,
-    name: index === 15 ? `Fixture Template ${suffix} with a deliberately long title for containment proof` : `Fixture Template ${suffix}`,
-    description: index === 15 ? 'Long metadata remains readable and selectable without overlapping the action or source controls.' : `Template fixture ${suffix}`,
-    tags: ['fixture', index % 2 === 0 ? 'image' : 'audio'],
-    assets: ['model'],
-    digest: `blake3:${(index + 80).toString(16).padStart(64, '0')}`,
-  }
-})
-
 async function installFixture(page: Page): Promise<{
-  setTemplateMode(mode: TemplateMode): void
-  releaseTemplates(): void
-  templateRequestCount(): number
+  setListMode(mode: ListMode): void
+  releaseList(): void
+  reading(): boolean
 }> {
-  let templateMode: TemplateMode = 'ready'
-  let templateRequests = 0
+  let listMode: ListMode = 'ready'
   let release: (() => void) | undefined
 
   await page.routeWebSocket('**/api/events*', () => {})
@@ -73,48 +59,35 @@ async function installFixture(page: Page): Promise<{
     packs,
     nodes,
   } }))
-  await page.route('/api/library*', (route) => route.fulfill({ json: { records: [
-    {
-      id: `workflow/${'long-identity-'.repeat(4)}tail`,
-      scope: 'local',
-      name: 'Saved workflow with exact provenance',
-      digest: `blake3:${'d'.repeat(64)}`,
-      mediaType: 'application/vnd.dinkster.workflow+json',
-      labels: ['workflow', 'fixture'],
-      created: 1_755_345_600,
-      modified: 1_755_349_200,
-      revision: 7,
-      folder: 'proof/long/folder',
-    },
-  ] } }))
-  await page.route('/api/templates*', async (route) => {
-    templateRequests += 1
-    if (templateMode === 'loading') {
+  const workflow = {
+    id: `workflow/${'long-identity-'.repeat(4)}tail`,
+    scope: 'local',
+    name: 'Saved workflow with exact provenance',
+    digest: `blake3:${'d'.repeat(64)}`,
+    mediaType: 'application/vnd.dinkster.workflow+json',
+    labels: ['workflow', 'fixture'],
+    created: 1_755_345_600,
+    modified: 1_755_349_200,
+    revision: 7,
+    folder: 'proof/long/folder',
+  }
+  await page.route('/api/library*', async (route) => {
+    if (listMode === 'loading') {
       await new Promise<void>((resolve) => { release = resolve })
     }
-    if (templateMode === 'error') {
-      await route.fulfill({ status: 503, body: 'fixture template catalog unavailable' })
+    if (listMode === 'error') {
+      await route.fulfill({ status: 503, body: 'fixture library unavailable' })
       return
     }
-    const url = new URL(route.request().url())
-    const query = (url.searchParams.get('q') ?? '').toLocaleLowerCase()
-    const pack = url.searchParams.get('pack')
-    const filtered = templateMode === 'empty'
-      ? []
-      : templates.filter((template) =>
-          (pack === null || template.pack === pack) && JSON.stringify(template).toLocaleLowerCase().includes(query),
-        )
-    const secondPage = url.searchParams.get('cursor') === 'template-page-2'
-    await route.fulfill({ json: {
-      templates: secondPage ? filtered.slice(24) : filtered.slice(0, 24),
-      ...(!secondPage && filtered.length > 24 ? { cursor: 'template-page-2' } : {}),
-    } })
+    const query = (new URL(route.request().url()).searchParams.get('q') ?? '').toLocaleLowerCase()
+    const records = listMode === 'empty' || !JSON.stringify(workflow).toLocaleLowerCase().includes(query) ? [] : [workflow]
+    await route.fulfill({ json: { records } })
   })
 
   return {
-    setTemplateMode(mode) { templateMode = mode },
-    releaseTemplates() { release?.(); release = undefined },
-    templateRequestCount() { return templateRequests },
+    reading() { return release !== undefined },
+    setListMode(mode) { listMode = mode },
+    releaseList() { release?.(); release = undefined },
   }
 }
 
@@ -189,51 +162,29 @@ test('Library content keeps diagnostics copyable, states, overflow, and responsi
   await capture(page, 'after-library-packs-selected-overflow-1600x950')
 
   await page.setViewportSize({ width: 1366, height: 768 })
-  fixture.setTemplateMode('loading')
-  await selectSource(page, 'templates')
-  await expect(library.getByTestId('library-source-transition')).toContainText('Loading templates')
+  fixture.setListMode('loading')
+  await selectSource(page, 'workflows')
+  await expect.poll(() => fixture.reading()).toBe(true)
+  await expect(library.getByRole('option', { name: /Saved workflow with exact provenance/ })).toBeVisible()
+  await expect(library.locator('[data-collection-state="loading"]')).toHaveCount(0)
   await expect(library.getByRole('option', { name: /Fixture Pack 01/ })).toBeHidden()
   const transitionSearch = library.getByTestId('collection-search')
-  await expect(transitionSearch).toHaveAttribute('aria-label', 'Search templates')
+  await expect(transitionSearch).toHaveAttribute('aria-label', 'Search workflows')
   const transitionDescriptionId = await transitionSearch.getAttribute('aria-describedby')
   const transitionResultsId = await transitionSearch.getAttribute('aria-controls')
   expect(transitionDescriptionId).not.toBeNull()
   expect(transitionResultsId).not.toBeNull()
-  await expect(library.locator(`[id="${transitionDescriptionId}"]`)).toContainText('Loading templates')
-  await expect(library.locator(`[id="${transitionDescriptionId}"]`)).not.toContainText('entry in Templates')
-  await expect(library.locator(`[id="${transitionResultsId}"]`)).toHaveAttribute('aria-label', 'Templates results')
-  await expect(library.locator(`[id="${transitionResultsId}"]`)).toHaveAttribute('aria-busy', 'true')
+  await expect(library.locator(`[id="${transitionDescriptionId}"]`)).toContainText('entry in Workflows')
+  await expect(library.locator(`[id="${transitionResultsId}"]`)).toHaveAttribute('role', 'listbox')
+  await expect(transitionSearch).toHaveAttribute('aria-busy', 'true')
   await expect(library.locator(`[id="${transitionResultsId}"]`)).not.toContainText('Fixture Pack 01')
-  await expect(library.getByTestId('collection-items')).toHaveAttribute('aria-hidden', 'true')
   await capture(page, 'after-library-source-transition-1366x768')
-  fixture.setTemplateMode('ready')
-  fixture.releaseTemplates()
-  await expect.poll(() => library.getByTestId('collection-entry').count()).toBeGreaterThanOrEqual(24)
-  await expect(transitionSearch).not.toHaveAttribute('aria-describedby', transitionDescriptionId!)
-  await expect(transitionSearch).not.toHaveAttribute('aria-controls', transitionResultsId!)
+  fixture.setListMode('ready')
+  fixture.releaseList()
+  await expect(transitionSearch).toHaveAttribute('aria-describedby', transitionDescriptionId!)
+  await expect(transitionSearch).toHaveAttribute('aria-controls', transitionResultsId!)
   await expect(library.getByTestId('collection-items')).not.toHaveAttribute('aria-hidden', 'true')
-  await scrollToEnd(library, 32)
-  const template = library.getByRole('option', { name: /deliberately long title/ })
-  await template.scrollIntoViewIfNeeded()
-  await template.click()
-  await template.focus()
-  await template.evaluate((element) => element.scrollIntoView({ block: 'start' }))
-  await expect(library.getByTestId('library-detail-action')).toHaveText('Open template')
-  await expect(library.getByTestId('library-detail-rail')).not.toContainText('blake3:')
-  await copyDetails(page, {
-    id: templates[15]!.id,
-    pack: Object.keys(packs)[15],
-    digest: `blake3:${(95).toString(16).padStart(64, '0')}`,
-  })
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
-  await library.getByTestId('collection-search').focus()
-  await capture(page, 'after-library-templates-selected-1366x768')
-  await library.getByTestId('library-detail-rail').evaluate((element) => { element.scrollTop = element.scrollHeight })
-  await expect(library.getByTestId('library-detail-action')).toBeInViewport()
-  await library.getByTestId('library-detail-action').focus()
-  await capture(page, 'after-library-templates-detail-tail-1366x768')
 
-  await selectSource(page, 'workflows')
   const workflow = library.getByRole('option', { name: /Saved workflow with exact provenance/ })
   await expect(workflow).toBeVisible()
   await workflow.focus()
@@ -249,42 +200,37 @@ test('Library content keeps diagnostics copyable, states, overflow, and responsi
   })
   await capture(page, 'after-library-workflow-provenance-1366x768')
 
-  await selectSource(page, 'templates')
-  await expect.poll(() => library.getByTestId('collection-entry').count()).toBeGreaterThanOrEqual(24)
-
   const search = library.getByTestId('collection-search')
-  await search.fill('definitely-no-template')
-  await expect(library.locator('[data-collection-state="no-match"]')).toContainText('No matching templates')
+  await search.fill('definitely-no-workflow')
+  await expect(library.locator('[data-collection-state="no-match"]')).toContainText('No matching workflows')
   await search.focus()
   await capture(page, 'after-library-no-match-1366x768')
 
-  fixture.setTemplateMode('loading')
+  fixture.setListMode('loading')
   await search.fill('')
-  await expect(library.locator('[data-collection-state="loading"]')).toContainText('Loading templates')
+  await expect.poll(() => fixture.reading()).toBe(true)
+  await expect(workflow).toBeVisible()
+  await expect(library.locator('[data-collection-state="loading"]')).toHaveCount(0)
   await capture(page, 'after-library-loading-1366x768')
-  fixture.setTemplateMode('ready')
-  fixture.releaseTemplates()
-  await expect.poll(() => library.getByTestId('collection-entry').count()).toBeGreaterThanOrEqual(24)
+  fixture.setListMode('ready')
+  fixture.releaseList()
+  await expect(workflow).toBeVisible()
 
-  fixture.setTemplateMode('error')
+  fixture.setListMode('error')
   await selectSource(page, 'packs')
-  await selectSource(page, 'templates')
-  await expect(library.locator('[data-collection-state="error"]')).toContainText('Could not load templates')
+  await selectSource(page, 'workflows')
+  await expect(library.locator('[data-collection-state="error"]')).toContainText('Could not load workflows')
   await expect(library.getByRole('button', { name: 'Try again', exact: true })).toBeEnabled()
   await capture(page, 'after-library-error-1366x768')
 
-  fixture.setTemplateMode('empty')
+  fixture.setListMode('empty')
   await library.getByRole('button', { name: 'Try again', exact: true }).click()
-  await expect(library.locator('[data-collection-state="empty"]')).toContainText('No templates available')
+  await expect(library.locator('[data-collection-state="empty"]')).toContainText('No saved workflows')
   await capture(page, 'after-library-empty-1366x768')
-  fixture.setTemplateMode('ready')
+  fixture.setListMode('ready')
 
-  await selectSource(page, 'packs')
-  await selectSource(page, 'templates')
-  await expect.poll(() => library.getByTestId('collection-entry').count()).toBeGreaterThanOrEqual(24)
   await page.setViewportSize({ width: 390, height: 844 })
   const sourceTabs = library.getByTestId('library-source-tabs')
-  await expect(sourceTabs.getByRole('combobox')).toBeVisible()
   await selectSource(page, 'packs')
   await expect.poll(() => library.getByTestId('collection-entry').count()).toBeGreaterThanOrEqual(24)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
