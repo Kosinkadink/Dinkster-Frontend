@@ -396,6 +396,10 @@ function checkOccurrenceTopologies(doc: WorkflowDocument, diags: Diagnostic[]): 
             'invariant',
             'doc.occurrenceTopology.suppressionDangling',
             `${where} net-sink suppression does not name a current body delivery`,
+            {
+              anchor: { occurrence: topology.owner },
+              refs: [{ graphId: chain[chain.length - 1]!.parentGraphId, nodeId: topology.owner.node }],
+            },
           ))
         }
         continue
@@ -415,6 +419,10 @@ function checkOccurrenceTopologies(doc: WorkflowDocument, diags: Diagnostic[]): 
             ? 'doc.occurrenceTopology.suppressionDangling'
             : 'doc.occurrenceTopology.routeInvalid',
           `${where} projected-leg suppression does not identify one current parent delivery route`,
+          {
+            anchor: { occurrence: topology.owner },
+            refs: [{ graphId: chain[chain.length - 1]!.parentGraphId, nodeId: topology.owner.node }],
+          },
         ))
       }
     }

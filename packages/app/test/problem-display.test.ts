@@ -85,6 +85,37 @@ const diagnostic = (refs?: Parameters<typeof diag>[4]) =>
   diag('error', 'command', 'link.connect', "link.connect: unknown port 'model'", refs)
 
 describe('problemDisplay', () => {
+  it('locates a refused pin removal on its changed subgraph use and allows repair', () => {
+    const base = subgraphDocument()
+    const binding = { kind: 'port' as const, node: asNodeId('nested'), port: asPortId('model') }
+    const doc: WorkflowDocument = { ...base, graphs: { ...base.graphs,
+      g0: { ...base.graphs.g0!, nodes: {
+        source: { id: asNodeId('source'), type: 'Sampler', values: {} },
+        instance: base.graphs.g0!.nodes.instance!,
+      }, links: {
+        wire: { id: asLinkId('wire'), from: { node: asNodeId('source'), port: asPortId('image') },
+          to: { node: asNodeId('instance'), port: asPortId('incoming') } },
+      } },
+      inner: { ...base.graphs.inner!, boundary: boundaryOf([{ id: 'incoming' as never, binds: binding }], []) },
+    }, occurrenceTopologies: {
+      instance: { owner: { instancePath: [], node: asNodeId('instance') }, bodyGraph: asGraphDefId('inner'),
+        links: {}, nextOrdinal: 0, suppressedDeliveries: [{ kind: 'projectedLeg',
+          delivery: { kind: 'link', graph: asGraphDefId('g0'), linkId: asLinkId('wire') },
+          route: [{ graph: asGraphDefId('inner'), boundaryId: 'incoming' as never, binding }],
+        }] },
+    } }
+    const store = new DocumentStore(doc, coreCommandRegistry())
+    const remove = { command: 'boundary.unbind', params: { graphId: 'inner', side: 'inputs', itemId: 'incoming', removeItem: true } }
+    const refused = store.dispatch(remove)
+    expect(refused.ok).toBe(false)
+    expect(groupNodeProblems(refused.diagnostics, store.doc, 'g0', []).map((group) => group.nodeId)).toEqual(['instance'])
+    expect(Object.keys(deriveNodeProblems({ diagnostics: refused.diagnostics, document: store.doc,
+      graphId: 'g0', instancePath: [] }))).toEqual(['instance'])
+    expect(store.dispatch({ command: 'link.disconnect', params: { graphId: 'g0', linkId: 'wire' } }).ok).toBe(true)
+    expect(store.dispatch(remove).ok).toBe(true)
+    expect(boundaryOf([], [])).toEqual(store.doc.graphs.inner!.boundary)
+  })
+
   it('explains why a repeating frame cannot run with an unknown collected type or bypass', () => {
     for (const mode of ['gather', 'compact', 'flatten', 'bypass'] as const) {
       const doc: WorkflowDocument = {
