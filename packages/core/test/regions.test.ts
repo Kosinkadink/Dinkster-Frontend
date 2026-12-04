@@ -618,8 +618,8 @@ describe('region compile lowering', () => {
       const root = document.graphs.root!
       ;(root.nodes as Record<string, unknown>).first = { id: 'first', type: 'FirstList', values: {} }
       ;(root.nodes as Record<string, unknown>).second = { id: 'second', type: 'SecondList', values: {} }
-      ;(root.links as Record<string, unknown>).first = { id: 'first', from: { node: 'first', port: 'out' }, to: { node: 'n0', port: 'item' } }
-      ;(root.links as Record<string, unknown>).second = { id: 'second', from: { node: 'second', port: 'out' }, to: { node: 'n0', port: 'other' } }
+      ;(root.links as Record<string, unknown>).wireFirst = { id: 'wireFirst', from: { node: 'first', port: 'out' }, to: { node: 'n0', port: 'item' } }
+      ;(root.links as Record<string, unknown>).wireSecond = { id: 'wireSecond', from: { node: 'second', port: 'out' }, to: { node: 'n0', port: 'other' } }
       const resolver = (type: string): NodeSchema | undefined => {
         if (type !== 'FirstList' && type !== 'SecondList') return resolve(type)
         const count = type === 'FirstList' ? first : second
