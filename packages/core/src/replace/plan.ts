@@ -1272,7 +1272,13 @@ function planReplacementForCase(
     let out: Json = raw
     if (mapping.kind === 'value' && mapping.transform) {
       const t = mapping.transform
-      if (t.kind === 'enumRename') {
+      if (t.kind === 'prefix') {
+        if (typeof raw !== 'string') {
+          errors.push(diag('error', 'replace.transform.prefix', `replace: '${mapping.input}' is not text; cannot prefix`))
+          return
+        }
+        out = t.text + raw
+      } else if (t.kind === 'enumRename') {
         if (typeof raw !== 'string' || t.map[raw] === undefined) {
           errors.push(
             diag('error', 'replace.transform.enum', `replace: value '${String(raw)}' of '${mapping.input}' has no rename mapping`),
