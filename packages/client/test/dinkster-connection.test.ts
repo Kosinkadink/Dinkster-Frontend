@@ -2604,26 +2604,30 @@ describe('submit', () => {
     let jobs = 0
     let acknowledged = false
     const decision = { category: 'unknown', action, source: null, evidence: '', token: 'a'.repeat(64), acknowledged: false, permitted: false }
-    const { conn, requests } = submitHarness((url, init) => nodesRoute(url) ??
-      (url.includes('/api/models/licenses/acknowledge') && init?.method === 'POST'
-        ? (acknowledged = true, jsonResponse(200, { acknowledged: true }))
-        : url.endsWith('/api/jobs') && init?.method === 'POST'
-          ? ++jobs === 1 && !runtime
-            ? jsonResponse(409, { error: 'model-license-required', models: [decision] })
-            : jsonResponse(202, { clientId: 'cid', jobId: 'job-fixed', jobRef: `run-${jobs}`, state: 'queued' })
-          : undefined))
+    const failure = { type: 'job_state', jobId: 'job-fixed', runId: 'run-1', state: 'failed',
+      error: { kind: 'model-license', message: 'Review model license', models: [decision] } }
+    const { conn, requests } = submitHarness((url, init) => {
+      if (nodesRoute(url)) return nodesRoute(url)
+      if (url.includes('/api/models/licenses/acknowledge') && init?.method === 'POST') {
+        acknowledged = true
+        return jsonResponse(200, { acknowledged: true })
+      }
+      if (!url.endsWith('/api/jobs') || init?.method !== 'POST') return undefined
+      jobs++
+      if (jobs === 1 && !runtime) return jsonResponse(409, { error: 'model-license-required', models: [decision] })
+      if (jobs === 1 && runtime && action === 'warn') conn.ingest(failure)
+      return jsonResponse(202, { clientId: 'cid', jobId: 'job-fixed', jobRef: `run-${jobs}`, state: 'queued' })
+    })
     await conn.fetchSchemas()
     const reviews: Extract<Awaited<ReturnType<DinksterConnection['submit']>>, { licensesRequired: unknown }>[] = []
     let result = await conn.submit(chainArtifact(), { onModelLicenseRequired: (review) => reviews.push(review) })
     expect(result.ok).toBe(runtime)
     expect(acknowledged).toBe(false)
     if (runtime) {
-      const failure = { type: 'job_state', jobId: 'job-fixed', runId: 'run-1', state: 'failed',
-        error: { kind: 'model-license', message: 'Review model license', models: [decision] } }
       conn.ingest({ ...failure, jobId: 'another-job' })
       conn.ingest({ ...failure, runId: 'previous-run' })
       await Promise.resolve()
-      expect(reviews).toHaveLength(0)
+      expect(reviews).toHaveLength(action === 'warn' ? 1 : 0)
       conn.ingest(failure)
       conn.ingest(failure)
       await Promise.resolve()
