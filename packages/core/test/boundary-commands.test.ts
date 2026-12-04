@@ -430,8 +430,9 @@ describe('boundary item lifecycle commands', () => {
   })
 
   it('removes a pin and its outside deliveries across uses in one undoable step', () => {
-    for (const side of ['inputs', 'outputs'] as const) {
-      const d = subDoc(side === 'inputs' ? [portItem('result')] : [], side === 'outputs' ? [portItem('result')] : [])
+    for (const [side, kind] of [['inputs', 'port'], ['outputs', 'port'], ['inputs', 'construct'], ['outputs', 'construct']] as const) {
+      const item = { ...portItem('result'), binds: { ...portItem('result').binds, kind } } as BoundaryItem
+      const d = subDoc(side === 'inputs' ? [item] : [], side === 'outputs' ? [item] : [])
       const endpoint = (id: string, port = 'result') => ({ node: asNodeId(id), port: asPortId(port) })
       const link = (id: string, use: string, port = 'result') => ({ id, from: side === 'outputs' ? endpoint(use, port) : endpoint('source'),
         to: side === 'inputs' ? endpoint(use, port) : endpoint('sink') })
@@ -444,13 +445,13 @@ describe('boundary item lifecycle commands', () => {
       const store = makeStore(before)
       expect(store.dispatch({ command: 'boundary.unbind', params: { graphId: 'sub', side, itemId: 'result', removeItem: true } }).ok).toBe(true)
       expect(boundaryItems(store.doc.graphs.sub!.boundary, side)).toEqual([])
-      expect(Object.keys(store.doc.graphs.g0!.links)).toEqual(['control'])
+      expect(Object.keys(store.doc.graphs.g0!.links)).toEqual(kind === 'construct' ? ['control'] : ['member', 'control'])
       expect(side === 'outputs' ? store.doc.graphs.g0!.nets.affected : store.doc.graphs.g0!.nets.affected!.sinks)
         .toEqual(side === 'outputs' ? undefined : [endpoint('sink')])
       expect(store.undo()).toBe(true)
       expect(store.doc).toEqual(before)
       expect(store.redo()).toBe(true)
-      expect(Object.keys(store.doc.graphs.g0!.links)).toEqual(['control'])
+      expect(Object.keys(store.doc.graphs.g0!.links)).toEqual(kind === 'construct' ? ['control'] : ['member', 'control'])
     }
   })
 

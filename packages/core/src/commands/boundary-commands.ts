@@ -846,7 +846,7 @@ const boundaryUnbind: CommandDefinition = {
       for (const parent of Object.values(doc.graphs)) {
         const uses = new Set(Object.values(parent.nodes).filter((node) => node.type === `#${def.id}`).map((node) => node.id))
         const removedPort = (endpoint: PortRef): boolean => uses.has(endpoint.node) &&
-          (endpoint.port === found.item.id || endpoint.port.startsWith(`${found.item.id}.`))
+          (endpoint.port === found.item.id || (found.item.binds.kind === 'construct' && endpoint.port.startsWith(`${found.item.id}.`)))
         if (side === 'inputs') {
           for (const link of Object.values(parent.links))
             if (isPortEndpoint(link.to) && removedPort(link.to)) removeDriver(tx.current.graphs[parent.id]!, parent.id, link.to, tx)
