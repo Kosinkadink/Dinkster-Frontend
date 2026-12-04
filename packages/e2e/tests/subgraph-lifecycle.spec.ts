@@ -1,6 +1,66 @@
 
 import { expect, nativeTest, openRailPanel, test, waitForWorkspaceReady, subgraphMarkPoint, type Page } from './fixtures.js'
 
+nativeTest('entered Repeat leaving choices edit only that occurrence and undo in one step', async ({ page }) => {
+  await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'leaving-choice-fixture', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  expect(await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const type = { kind: 'concrete', name: 'INT' } as const
+    app.registerSchemas([{ type: 'Values', displayName: 'Values', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'output', id: 'scalar', type }, { kind: 'output', id: 'list', type: { kind: 'list', element: type } }],
+    }])
+    return app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'leaving-choices', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 2, links: {}, nets: {}, reroutes: {}, nodes: {
+        loop: { id: 'loop', type: '#body', values: { $times: 2 }, region: { kind: 'repeat', countPort: '$times' } },
+        other: { id: 'other', type: '#body', values: { $times: 2 }, region: { kind: 'repeat', countPort: '$times' } },
+      } },
+      body: { id: 'body', name: 'Repeated values', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
+        values: { id: 'values', type: 'Values', values: {} },
+      }, boundary: { body: [
+        { kind: 'output', id: 'scalar', binds: { kind: 'port', node: 'values', port: 'scalar' } },
+        { kind: 'output', id: 'list', binds: { kind: 'port', node: 'values', port: 'list' } },
+      ] } },
+    }, view: { graphs: { root: { nodes: {
+      loop: { position: { x: 100, y: 100 } }, other: { position: { x: 500, y: 100 } },
+    } }, body: { nodes: { values: { position: { x: 300, y: 100 } } } } } } }, 'Leaving choices')
+  })).toEqual([])
+  const badge = await subgraphMarkPoint(page, 'loop')
+  await page.mouse.dblclick(badge.x, badge.y)
+  await expect(page.getByTestId('graph-breadcrumb')).toBeVisible()
+  await page.getByTestId('canvas-fit-view').click()
+  const point = async (port: string) => page.evaluate((port) => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().boundaryNodes.find((node) => node.side === 'outputs')!
+    const row = node.layout.rows.find((row) => row.kind === 'widget' && row.repeatPin?.port === port)
+    if (row?.kind !== 'widget') throw new Error('Missing leaving mark')
+    const viewport = renderer.getViewport()
+    const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    return { x: rect.left + viewport.x + (node.x + row.inset! + row.width! / 2) * viewport.scale,
+      y: rect.top + viewport.y + (node.y + row.y + row.height / 2) * viewport.scale }
+  }, port)
+  const scalar = await point('scalar')
+  await page.mouse.click(scalar.x, scalar.y)
+  const picker = page.getByTestId('combo-dropdown')
+  await expect(picker).toBeVisible()
+  await expect(picker).not.toContainText("join the rounds' lists")
+  await picker.getByText('last value', { exact: true }).click()
+  const role = () => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.root!.nodes.loop!.region!.outputRoles?.scalar?.kind ?? 'gather')
+  await expect.poll(role).toBe('last')
+  await page.keyboard.press('Control+z')
+  await expect.poll(role).toBe('gather')
+  await page.keyboard.press('Control+Shift+z')
+  await expect.poll(role).toBe('last')
+  const list = await point('list')
+  await page.mouse.click(list.x, list.y, { button: 'right' })
+  await page.getByText("join the rounds' lists", { exact: true }).click()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.root!.nodes.loop!.region!.outputRoles?.list?.kind)).toBe('flatten')
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.root!.nodes.other!.region!.outputRoles)).toBeUndefined()
+})
+
 nativeTest('Shift-disconnecting subgraph fan-out keeps wall pins and restores every wire with one Undo', async ({ page }, testInfo) => {
   await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$))).*/, (route) => route.fulfill({ status: 503, json: {} }))
   await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
