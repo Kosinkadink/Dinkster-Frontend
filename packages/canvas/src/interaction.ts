@@ -4214,13 +4214,20 @@ export class InteractionController {
       : scene.nodes.find((node) => node.id === g.intoPort?.node)
     const receiverPin = g.seeking === 'in' && hit.kind === 'pin' ? hit.pin
       : receiverNode?.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === g.intoPort?.port)
-    const sourceName = sourceNode?.layout.title ?? (g.boundarySource === undefined ? undefined
-      : scene.boundaryNodes.find((node) => node.side === g.boundarySource!.side)?.layout.title)
-    const receiverName = receiverNode?.layout.title ?? (g.seeking === 'in' && hit.kind === 'boundary-pin' ? hit.bnode.layout.title : undefined)
+    const sourceBoundary = g.seeking === 'out' && hit.kind === 'boundary-pin' ? hit.bnode
+      : g.boundaryRewire !== undefined ? scene.boundaryNodes.find((node) => node.side === 'inputs')
+      : g.boundarySource?.side === 'inputs' ? scene.boundaryNodes.find((node) => node.side === 'inputs') : undefined
+    const receiverBoundary = g.seeking === 'in' && hit.kind === 'boundary-pin' ? hit.bnode
+      : g.boundarySource?.side === 'outputs' ? scene.boundaryNodes.find((node) => node.side === 'outputs') : undefined
+    const boundaryReceiverPin = receiverBoundary?.layout.pins.find((candidate) => candidate.portId ===
+      (g.seeking === 'in' && hit.kind === 'boundary-pin' ? hit.item : g.boundarySource?.item))
+    const sourceName = sourceNode?.layout.title ?? sourceBoundary?.layout.title
+    const receiverName = receiverNode?.layout.title ?? receiverBoundary?.layout.title
+    const inputName = receiverPin?.label ?? boundaryReceiverPin?.label
     const names = {
       ...(sourceName === undefined ? {} : { sourceName }),
       ...(receiverName === undefined ? {} : { receiverName }),
-      ...(receiverPin?.label === undefined ? {} : { inputName: receiverPin.label }),
+      ...(inputName === undefined ? {} : { inputName }),
     }
     const pin: WireDropPin | undefined = hit.kind === 'pin' || hit.kind === 'widgetTap'
       ? { ...names, x: hit.x, y: hit.y, nodeTop: hit.node.y, nodeBottom: hit.node.y + hit.node.layout.height }
