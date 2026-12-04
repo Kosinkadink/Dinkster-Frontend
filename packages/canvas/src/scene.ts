@@ -2737,6 +2737,8 @@ export function buildScene(input: BuildSceneInput): Scene {
             : derivedOutputs.find((s) => s.id === item.id)
         const binding = item.binds
         const innerType = side === 'outputs' && binding.viaReroute !== undefined ? tracedType({ reroute: binding.viaReroute })
+          : side === 'outputs' && binding.kind === 'unbound' && binding.fromInput !== undefined
+          ? inputsLayout.pins.find((pin) => pin.portId === binding.fromInput)?.type
           : binding.kind === 'port' && !(side === 'inputs' && baseConnectivityOf(binding.node).isInputConnected(binding.port) && binding.viaReroute === undefined)
           ? solvedTypes.portTypeOf(binding.node, side === 'inputs' ? 'input' : 'output', binding.port)
           : binding.kind === 'widgetTap' ? tracedType(binding) : undefined

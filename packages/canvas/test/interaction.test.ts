@@ -6251,6 +6251,20 @@ describe('link double-click interaction', () => {
         expect(store.dispatch({ command: 'reroute.remove', params: { graphId: 'detail', rerouteIds: [nextId] } }).ok).toBe(true)
         expect(boundaryItems(store.doc.graphs.detail!.boundary, 'outputs').at(-1)!.binds)
           .toEqual({ kind: 'unbound', type: { kind: 'concrete', name: 'IMAGE' }, fromInput: 'image' })
+        const genericResolve = (type: string): NodeSchema | undefined => {
+          const schema = resolveBoundarySample(type)
+          return type !== 'Boundary sample' || schema === undefined ? schema : { ...schema, body: schema.body.map((row) =>
+            row.kind === 'input' && row.id === 'image' ? { ...row, type: { kind: 'variable', templateId: 'T' } } : row) }
+        }
+        const typed = { ...wired, graphs: { ...wired.graphs, detail: store.doc.graphs.detail! } }
+        for (const graphId of ['root', 'detail']) {
+          const built = buildScene({ document: typed, graphId, resolve: documentResolver(typed, genericResolve),
+            tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+            ...(graphId === 'detail' ? { occurrence: { owner: { instancePath: [], node: asNodeId('first') }, plannerAvailable: true } } : {}),
+          })
+          expect(built.links.find((link) => link.boundaryBinding?.kind === 'unbound' &&
+            link.boundaryBinding.fromInput === 'image')?.typeName).toBe('IMAGE')
+        }
         const detached = scene().links.find((link) => link.to.kind === 'boundary' && link.to.item === created.id)!
         expect(store.dispatch(commandForScene(scene(), { command: 'link.disconnect', params: {
           graphId: scene().graphId, linkId: detached.id,
