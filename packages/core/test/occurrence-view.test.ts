@@ -51,7 +51,7 @@ describe('occurrenceDynamicView', () => {
       const doc = docOf({
         g0: { ...graph('g0', {
           image: { id: 'image', type: 'IMAGE', values: {} }, video: { id: 'video', type: 'VIDEO', values: {} },
-          a: { id: 'a', type: '#body', values: {}, ...(repeated ? { region: { kind: 'map', elementPorts: ['feed'] } } : {}) },
+          a: { id: 'a', type: '#body', values: {}, ...(repeated ? { region: { kind: 'repeat', elementPorts: ['feed'] } } : {}) },
           b: { id: 'b', type: '#body', values: {} },
         }), links: {
           a: { id: 'a', from: { node: 'image', port: 'out' }, to: { node: 'a', port: 'feed' } },
