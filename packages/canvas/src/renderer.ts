@@ -3338,8 +3338,10 @@ export class CanvasRenderer {
         const connected = this.connectedInputPins.has(`${node.id}\u0000${pin.portId}`)
         const target = this.overlay.dropTargets?.has(dropTargetKey(node.id, pin.portId, pin.direction, false)) ?? false
         if (count && !connected && !target && this.overlay.hoveredNode !== node.id) continue
+        ctx.save()
+        if (pin.ghost) ctx.globalAlpha *= GHOST_ALPHA
         // The wire through the wall runs under both of its pins.
-        if (pin.innerX !== undefined && (pin.repeatChoice === undefined || pin.repeatChoice.choices.length < 2)) {
+        if (!pin.ghost && pin.innerX !== undefined && (pin.repeatChoice === undefined || pin.repeatChoice.choices.length < 2)) {
           ctx.beginPath()
           ctx.strokeStyle = pinColorOf(t, pin.wallType ?? pin.innerType ?? pin.type)
           ctx.lineWidth = canvasPaintTokens.link.stroke
@@ -3347,19 +3349,33 @@ export class CanvasRenderer {
           ctx.lineTo(node.x + o.dx + pin.innerX, y)
           ctx.stroke()
         }
-        paintTypedPin(ctx, t, pin.type, x, y, scale,
-          pin.repeatControl !== undefined ? false : count ? !connected : true, pin.direction, t.pinRadius, pin.acceptsList)
-        if (pin.innerX !== undefined) {
-          const innerX = node.x + o.dx + pin.innerX
-          paintTypedPin(ctx, t, pin.innerType ?? pin.type, innerX, y, scale, true,
-            pin.direction === 'in' ? 'out' : 'in')
+        if (pin.ghost) {
+          const shape = pinShapeOf(pin.type, pin.direction, pin.acceptsList === true)
+          const sockets = pin.innerX === undefined ? [x] : [x, node.x + o.dx + pin.innerX]
+          ctx.strokeStyle = pinColorOf(t, pin.type)
+          ctx.lineWidth = screenAwareStroke(canvasPaintTokens.pin.ghostStroke, scale, canvasPaintTokens.pin.ghostMinScreenStroke)
+          for (const socket of sockets) {
+            pinOutlinePath(ctx, shape, socket, y, pinShapeRadius(shape, t.pinRadius))
+            ctx.stroke()
+          }
+        } else {
+          paintTypedPin(ctx, t, pin.type, x, y, scale,
+            pin.repeatControl !== undefined ? false : count ? !connected : true, pin.direction, t.pinRadius, pin.acceptsList)
+          if (pin.innerX !== undefined) {
+            const innerX = node.x + o.dx + pin.innerX
+            paintTypedPin(ctx, t, pin.innerType ?? pin.type, innerX, y, scale, true,
+              pin.direction === 'in' ? 'out' : 'in')
+          }
         }
         if (pin.repeatControl !== undefined && contentDetail) {
           this.drawRepeatControlIcon(ctx, pin.repeatControl,
             node.x + o.dx + (pin.repeatControl === 'round' ? canvasPaintTokens.region.wallWidth / 2
               : node.layout.width - canvasPaintTokens.region.wallWidth / 2), y)
         }
-        if (!contentDetail || pin.label === undefined || count) continue
+        if (!contentDetail || pin.label === undefined || count) {
+          ctx.restore()
+          continue
+        }
         ctx.fillStyle = this.rowProblemColor(node.id, pin.direction === 'out' ? outputRowKey(pin.portId) : pin.portId)
           ?? t.colors.label
         const left = pin.repeatControl === 'round' || pin.repeatControl === undefined && pin.direction === 'in'
@@ -3374,6 +3390,7 @@ export class CanvasRenderer {
         ctx.strokeText(label, labelX, y - t.fontSize)
         ctx.restore()
         ctx.fillText(label, labelX, y - t.fontSize)
+        ctx.restore()
       }
       if (contentDetail) {
         const drawn = { ...node, x: node.x + o.dx, y: node.y + o.dy }
