@@ -4,7 +4,7 @@ import { planOccurrenceLinkCommand } from '../src/commands/occurrence-link-comma
 import { createLocalSession } from '../src/commands/session.js'
 import { DocumentStore } from '../src/commands/store.js'
 import { compile, documentNodeResolver, scopeClosure } from '../src/compile/compile.js'
-import { validateDinksterGraph, type DinksterGraphValidationContext, type DinksterGraphWire } from '../src/compile/dinkster-graph.js'
+import { validateDinksterGraph, type DinksterGraphValidationContext, type DinksterGraphWire, type DinksterNodeEntryWire } from '../src/compile/dinkster-graph.js'
 import type { GraphDef, Json, RegionContract, WorkflowDocument } from '../src/format/document.js'
 import { loadDocument } from '../src/format/migrate.js'
 import { validateDocumentShape } from '../src/format/validate.js'
@@ -914,7 +914,7 @@ describe('region compile lowering', () => {
     })
     expect(ordinary.ok, JSON.stringify(!ordinary.ok && ordinary.diagnostics)).toBe(true)
     if (!ordinary.ok) return
-    expect(ordinary.artifact.dinksterGraph!.nodes['n0.indexSink']!.inputs.index).toEqual({ $typed: { type: 'INT', value: 0 } })
+    expect((ordinary.artifact.dinksterGraph!.nodes['n0.indexSink'] as DinksterNodeEntryWire).inputs.index).toEqual({ $typed: { type: 'INT', value: 0 } })
     expect(session.undo()).toBe(true)
     expect(session.doc).toEqual(reopened.document)
     expect(planOccurrenceLinkCommand(document, schema, {
