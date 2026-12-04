@@ -3550,5 +3550,21 @@
   "audioRecorder.busy": "The microphone could not be opened. Close other apps using it and try again.",
   "audioRecorder.cannotStart": "Recording could not start. Check your microphone and browser permission, then try again.",
   "audioRecorder.insecure": "Recording is not available over this connection. Open Dinkster on the computer it runs on to record.",
-  "audioRecorder.unsupported": "Recording is not available in this browser. Try a browser that supports microphone recording."
+  "audioRecorder.unsupported": "Recording is not available in this browser. Try a browser that supports microphone recording.",
+  "problemBox.indexOutsideListFull": "The index is outside the list.",
+  "problemBox.indexOutsideList": "Outside the list.",
+  "listCount.retained.known": "Some outputs are outside the list count. Their wires give nothing.",
+  "listCount.retained.estimated": "Some outputs are outside the estimated list count. Their wires give nothing.",
+  "listCount.estimate.run": "Estimated count: {count}, from the last run.",
+  "listCount.estimate.asset": "Estimated count: {count}, from the file.",
+  "listCount.estimate.limit": "Estimated count: {count}. This node allows {limit} outputs.",
+  "listCount.estimate.use": "Use {count}",
+  "listCount.estimate.reading": "Reading count...",
+  "listCount.estimate.unavailable": "Count unavailable",
+  "canvas.wire.count": "list of {count} {type}",
+  "canvas.wire.countUnknown": "{type}, count unknown",
+  "canvas.wire.estimate": "{description} (estimate from {sources})",
+  "canvas.wire.sources.asset": "asset facts",
+  "canvas.wire.sources.run": "last run",
+  "canvas.wire.sources.both": "asset facts and last run"
 }

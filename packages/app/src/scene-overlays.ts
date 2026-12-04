@@ -43,6 +43,7 @@ import {
   asPortId,
   boundaryItems,
   buildGraphConnectivity,
+  combineListCountFacts,
   diag,
   deriveGlslMirrorBindings,
   deriveMirrorEstimates,
@@ -52,6 +53,7 @@ import {
   isDeprecated,
   isMathExpressionGrammar,
   outputsOf,
+  parseListTypeId,
   parseDinksterRuntimePath,
   parseOccurrenceKey,
   supportsFormulaMirror,
@@ -61,12 +63,14 @@ import {
   runtimeIdsFor,
   subgraphDefIdOf,
   type CompanionSourceMap,
+  type CompileArtifact,
   type Diagnostic,
   type GraphDef,
   type Json,
   type RegionOutputMetadata,
   type NodeProgress,
   type NodeSchema,
+  type OccurrenceListCountEstimate,
   type NodeDecoration,
   type NodeDecorationContribution,
   type ValueDiagnostic,
@@ -206,6 +210,55 @@ function eachRecordedAutomaticRow(
       if (found !== undefined) visit(node, row, found.record)
     }
   }
+}
+
+/** Pruned producers have no summaries; their decisions need an unchanged execution document. */
+export function lastRunListCountChoices(
+  live: CompileArtifact | undefined,
+  execution: Pick<ExecutionState, 'artifact' | 'ref'> | undefined,
+): CompileArtifact['listCountChoices'] {
+  const ran = execution?.artifact
+  if (live === undefined || ran === undefined || execution === undefined ||
+      live.connection !== execution.ref.connection || ran.connection !== execution.ref.connection ||
+      live.snapshot.lineage !== ran.snapshot.lineage || live.schemaHash !== ran.schemaHash ||
+      live.semanticHash !== ran.semanticHash) return undefined
+  return ran.listCountChoices
+}
+
+/** Held output summaries remain estimates, and only for an unchanged producer recipe. */
+export function lastRunListCounts(
+  live: CompileArtifact | undefined,
+  execution: Pick<ExecutionState, 'artifact' | 'ref' | 'nodes'> | undefined,
+): Readonly<Record<string, Readonly<Record<string, NonNullable<ReturnType<OccurrenceListCountEstimate>>>>>> | undefined {
+  const ran = execution?.artifact
+  if (live === undefined || ran === undefined || execution === undefined ||
+      live.connection !== execution.ref.connection || ran.connection !== execution.ref.connection ||
+      live.snapshot.lineage !== ran.snapshot.lineage) return undefined
+  const current = liveExactnessFor(live, ran)
+  if (current === undefined) return undefined
+  const result: Record<string, Record<string, NonNullable<ReturnType<OccurrenceListCountEstimate>>>> = {}
+  for (const [key, ids] of Object.entries(ran.provenance.fromSource)) {
+    if (!ids.every((id) => current(id) && live.provenance.fromSource[key]?.includes(id))) continue
+    const ports = new Set(ids.flatMap((id) => {
+      const aliases = Object.entries(ran.provenance.outputAliases?.[id] ?? {})
+      return [...aliases.map(([port]) => port), ...Object.keys(execution.nodes[id]?.outputs ?? {})
+        .filter((output) => !aliases.some(([, runtime]) => runtime === output))]
+    }))
+    for (const port of ports) {
+      const fact = combineListCountFacts(ids.map((id) => {
+        const progress = execution.nodes[id]
+        if (progress?.state !== 'done' && progress?.state !== 'cached') return undefined
+        const output = ran.provenance.outputAliases?.[id]?.[port] ?? port
+        const summary = progress.outputs?.[output]
+        const count = summary?.length
+        return summary === undefined || parseListTypeId(summary.typeId) === undefined || count === undefined ||
+            !Number.isSafeInteger(count) || count < 0 ? undefined
+          : { kind: 'estimate', count, sources: ['last-run'] }
+      }))
+      if (fact?.kind === 'estimate') (result[key] ??= {})[port] = fact
+    }
+  }
+  return result
 }
 
 /**

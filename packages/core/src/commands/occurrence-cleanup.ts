@@ -3,11 +3,6 @@ import { NET_VIEWS_EXT_KEY, removeNetViewPositions, type NetViewPosition } from 
 import { isPortEndpoint, sameEndpoint, samePortRef, type LinkEndpoint, type PortRef } from '../ids.js'
 import type { TransactionBuilder } from './contract.js'
 
-export function removeDefinitionLink(graphId: string, linkId: string, tx: TransactionBuilder): void {
-  removeProjectedLinkSuppressions(graphId, linkId, tx)
-  tx.remove(['graphs', graphId, 'links', linkId])
-}
-
 /** Replace an input's link or net delivery, including its occurrence view state. */
 export function removeDriver(def: GraphDef, graphId: string, to: LinkEndpoint, tx: TransactionBuilder): void {
   for (const [linkId, link] of Object.entries(def.links)) {
@@ -80,4 +75,16 @@ export function removeProjectedLinkSuppressions(graphId: string, linkId: string,
     if (kept.length === 0) tx.remove(['occurrenceTopologies', key, 'suppressedDeliveries'])
     else tx.set(['occurrenceTopologies', key, 'suppressedDeliveries'], kept as unknown as Json)
   }
+}
+
+export function removeDefinitionLink(graphId: string, linkId: string, tx: TransactionBuilder): void {
+  removeProjectedLinkSuppressions(graphId, linkId, tx)
+  tx.remove(['graphs', graphId, 'links', linkId])
+}
+
+export function removeNet(graphId: string, netId: string, tx: TransactionBuilder): void {
+  removeNetDeliverySuppressions(graphId, netId, undefined, tx)
+  tx.remove(['graphs', graphId, 'nets', netId])
+  removeAuthoredNetViews(tx, (position) => position.graphId === graphId && position.netId === netId)
+  pruneNetDisplayState(graphId, netId, tx)
 }

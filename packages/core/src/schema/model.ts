@@ -564,6 +564,8 @@ export interface RuleSpec {
   readonly message: Formulated<string>
   readonly fix: readonly StepSpec[]
   readonly fixLabel?: string
+  readonly severity?: 'error' | 'warning'
+  readonly automaticFix?: 'itemOutsideList'
 }
 
 // ---------------------------------------------------------------------------
@@ -684,6 +686,8 @@ export interface InputSpec extends PortSpecBase {
    * is found.
    */
   readonly automatic?: FormulaSpec | LookupSpec | UpstreamSpec
+  /** Store this list input's known count with its causing edit, never from a run. */
+  readonly listCountOf?: string
   /**
    * Set by elaboration, never declared: the flattened id of the field drawn
    * before this one on a line of several fields.
@@ -761,6 +765,8 @@ export interface OutputSpec extends PortSpecBase {
   readonly knownValue?: OutputKnownValue
   /** Display-only estimate over held inputs, never an exact known value. */
   readonly mirror?: FormulaSpec
+  /** Layout only: on a subgraph node, never share the line of the input pin above. */
+  readonly ownRow?: true
   /** Declared list count or count formula; file-derived answers remain estimates. */
   readonly listCount?: number | OutputListCount | FormulaSpec
 }

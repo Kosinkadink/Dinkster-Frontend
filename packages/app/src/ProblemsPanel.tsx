@@ -359,7 +359,9 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
           const diagnostic = diagnosticFor(group, problem.diagnostic)!
           const tab = diagnosticFocusTarget(props.app.tabs.get(), props.app.activeTabId.get(), diagnostic)?.tab
           if (tab === undefined) return
-          if (action === 'repeat-items' || action === 'use-one-item' || action === 'put-in-list') props.app.repairListInput(tab, diagnostic, action)
+          if (action === 'clear-unused-slots') {
+            if (group.nodeId !== undefined) props.app.clearUnusedSlots(tab, group.graphId, [group.nodeId], group.instancePath)
+          } else if (action === 'repeat-items' || action === 'use-one-item' || action === 'put-in-list') props.app.repairListInput(tab, diagnostic, action)
           else if (action === 'remove-wires') props.app.removeProblemWires(tab, diagnostic)
           else if (action === 'review-model') props.app.reviewModelDownload(tab, diagnostic)
           else if (action === 'model-management' || action === 'model-storage') props.app.openModelStorage(tab, diagnostic)

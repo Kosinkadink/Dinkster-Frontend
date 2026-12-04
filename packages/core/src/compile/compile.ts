@@ -136,7 +136,7 @@ import type {
 } from './artifact.js'
 import { semanticHashOf } from './hash.js'
 import { effectiveOccurrenceTopology, regionUntilSource, type EffectiveLinkIdentity } from './effective-topology.js'
-import { occurrenceTypeSolver } from './occurrence-solve.js'
+import { estimatedListCountValues, occurrenceTypeSolver, type ListCountChoices, type OccurrenceListCountEstimate } from './occurrence-solve.js'
 import { boundaryItems } from '../format/document.js'
 import { fileRowLiteralType, isUpstreamSpec } from '../schema/model.js'
 import { findUpstreamSetting } from '../upstream-settings.js'
@@ -402,6 +402,10 @@ export interface CompileInput {
   readonly lookupAnswers?: ElaborateOptions['lookupAnswers']
   /** The same authorized held file facts used when drawing automatic fields. */
   readonly fileFacts?: ElaborateOptions['fileFacts']
+  readonly listCountEstimateOf?: OccurrenceListCountEstimate
+  readonly listCountFallback?: ListCountChoices
+  /** Replay the original count decisions without reading today's held facts. */
+  readonly listCountChoices?: ListCountChoices
   readonly inputFacts?: (graphId: string, nodeId: string, path: string) => ReturnType<NonNullable<ElaborateOptions['inputFacts']>>
   /** Submission-only worker hints, keyed by root runtime node id. */
   readonly placement?: Readonly<Record<string, string>>
@@ -457,6 +461,7 @@ const branchNamesOf = (fn: FlatNode): readonly string[] =>
  * dynamic state, and link connectivity, so the elaboration is identical.
  */
 interface NodeElab {
+  readonly diagnostics: readonly Diagnostic[]
   /** All elaborated inputs, in interface order (ghosts included). */
   readonly inputs: readonly ElaboratedInput[]
   readonly statePaths: ReadonlySet<string>
@@ -809,6 +814,27 @@ function compileImpl(
     occCtxByPath.set(pathKey(path), ctx)
     return ctx
   }
+  const countValuesCache = new Map<string, ReadonlyMap<string, Readonly<Record<string, number>>>>()
+  const countValuesFor = (defId: string, path: readonly NodeId[]) => {
+    const key = topologyKey(path, defId)
+    let values = countValuesCache.get(key)
+    if (values === undefined) {
+      values = estimatedListCountValues(doc, resolve, defId, path, {
+        ...(options?.fileFacts === undefined ? {} : { fileFacts: options.fileFacts }),
+        ...(options?.listCountEstimateOf === undefined ? {} : { estimateOf: options.listCountEstimateOf }),
+        ...(options?.listCountFallback === undefined ? {} : { fallbackCounts: options.listCountFallback }),
+      }, options?.listCountChoices)
+      countValuesCache.set(key, values)
+    }
+    return values
+  }
+  const valuesAt = (ctx: OccCtx, node: NodeData): Readonly<Record<string, Json>> | undefined => {
+    let values = ctx.values.get(node.id)
+    const stored = doc.occurrenceListCounts?.[occurrenceKey({ instancePath: ctx.path, node: node.id })]
+    if (stored?.graphId === ctx.defId) values = { ...(values ?? node.values), ...stored.counts }
+    const counts = countValuesFor(ctx.defId, ctx.path).get(node.id)
+    return counts === undefined ? values : { ...(values ?? node.values), ...counts }
+  }
   const projectedLegSuppressions = new Set(
     Object.values(doc.occurrenceTopologies ?? {}).flatMap((topology) =>
       (topology.suppressedDeliveries ?? [])
@@ -951,7 +977,7 @@ function compileImpl(
   const occElabCache = new Map<string, NodeElab>()
   const elabAt = (ctx: OccCtx, node: NodeData, schema: NodeSchema): NodeElab => {
     const overlay = ctx.overlays.get(node.id)
-    const valuesOverlay = ctx.values.get(node.id)
+    const valuesOverlay = valuesAt(ctx, node)
     const extraIn = ctx.extraIn.get(node.id)
     const extraOut = ctx.extraOut.get(node.id)
     const runtimeId = occurrenceKey({ instancePath: ctx.path, node: node.id })
@@ -976,6 +1002,7 @@ function compileImpl(
       state,
       connectivity,
       { graphId: ctx.defId, nodeId: node.id, runtimeId, instancePath: ctx.path },
+      countValuesFor(ctx.defId, ctx.path).get(node.id),
     )
     occElabCache.set(runtimeId, elab)
     return elab
@@ -1006,6 +1033,7 @@ function compileImpl(
     state: Pick<NodeData, 'values' | 'dynamic' | 'additionalInputs'>,
     connectivity: Connectivity,
     owner: { readonly graphId: GraphDefId; readonly nodeId: NodeId; readonly runtimeId?: string; readonly instancePath?: readonly NodeId[] },
+    listCountValues?: Readonly<Record<string, number>>,
   ): NodeElab {
     // promoteGhosts: false - promotion is a view affordance for the one
     // frame before normalization persists a just-connected ghost. A compile
@@ -1015,6 +1043,8 @@ function compileImpl(
     // shifts output wire indexes.
     const e = elaborateInterface(schema, state, connectivity, {
       promoteGhosts: false, nodeId,
+      listCountOf: (port) => solvedTypesOf(owner.graphId, owner.instancePath ?? [])?.listCountOf(nodeId, 'input', port),
+      ...(listCountValues === undefined ? {} : { listCountValues }),
       ...(options?.lookupAnswers !== undefined ? { lookupAnswers: options.lookupAnswers } : {}),
       ...(options?.fileFacts !== undefined ? { fileFacts: options.fileFacts } : {}),
       ...(options?.inputFacts !== undefined ? { inputFacts: (path: string) => options.inputFacts!(owner.graphId, owner.nodeId, path) } : {}),
@@ -1033,7 +1063,7 @@ function compileImpl(
       // The canvas reports an automatic value it cannot work out while the
       // field is shown and drops it the moment a value is fixed; a compiled
       // copy would outlive that fix and list the warning twice.
-      if (d.code === 'automatic.default') continue
+      if (d.code === 'automatic.default' || d.code === 'elab.group.retainedOutputs') continue
       // A failed node rule keeps its data and names its node (and its one
       // field), so the editor's copy and this one read as one cause.
       const rule = d.code === 'node.rule.failed'
@@ -1094,7 +1124,7 @@ function compileImpl(
       }
       return dormantInputs.get(port)!
     }
-    return { inputs, statePaths: new Set(e.statePaths), outputs, ...(e.outputMembers ? { outputMembers: e.outputMembers } : {}), ...(e.choices ? { choices: e.choices } : {}), submissionValues: e.submissionValues, inputsByValueKey, inputsByAddr, isDormantInput, outputsByAddr, outputIndexByAddr }
+    return { diagnostics: e.diagnostics, inputs, statePaths: new Set(e.statePaths), outputs, ...(e.outputMembers ? { outputMembers: e.outputMembers } : {}), ...(e.choices ? { choices: e.choices } : {}), submissionValues: e.submissionValues, inputsByValueKey, inputsByAddr, isDormantInput, outputsByAddr, outputIndexByAddr }
   }
 
   // -- Structural port resolution (walks definitions only; no flat state) ----
@@ -1815,7 +1845,7 @@ function compileImpl(
     graphOccurrences.push({ defId, path })
     for (const authored of Object.values(def.nodes)) {
       const overlay = ctx.overlays.get(authored.id)
-      const valuesOverlay = ctx.values.get(authored.id)
+      const valuesOverlay = valuesAt(ctx, authored)
       const node = overlay === undefined && valuesOverlay === undefined
         ? authored
         : { ...authored, ...(overlay !== undefined ? { dynamic: overlay } : {}), ...(valuesOverlay !== undefined ? { values: valuesOverlay } : {}) }
@@ -2191,7 +2221,12 @@ function compileImpl(
           nodeDiags.push(diag('error', 'compile', 'compile.internal.overrideUnresolved', `internal: promoted override targets unknown input '${inputId}' on '${fn.node.type}'`, { anchor: { occurrence: fn.occ } }))
           continue
         }
-        const lowered = lowerWidgetLiteral(fn, input, v, nodeDiags)
+        // Elaboration already used the concrete occurrence's saved count;
+        // an older promoted field must not send a different count to execution.
+        const stored = doc.occurrenceListCounts?.[occurrenceKey(fn.occ)]
+        const count = countValuesFor(fn.graphId, fn.occ.instancePath).get(fn.node.id)?.[valueKeyOf(input)] ??
+          (stored?.graphId === fn.graphId ? stored.counts[valueKeyOf(input)] : undefined)
+        const lowered = lowerWidgetLiteral(fn, input, count ?? v, nodeDiags)
         if (lowered !== undefined) fn.inputs[inputId] = lowered
       }
     }
@@ -2970,6 +3005,12 @@ function compileImpl(
 
   for (const fn of flat.values()) {
     if (!validatesNode(fn.runtimeId)) continue
+    for (const diagnostic of fn.elab.diagnostics) {
+      if (diagnostic.code !== 'elab.group.retainedOutputs') continue
+      diags.push({ ...diagnostic, origin: 'compile',
+        anchor: { occurrence: fn.occ }, refs: [{ graphId: fn.graphId, nodeId: fn.node.id }],
+      })
+    }
     const unavailableReason = resolveNode(fn.graphId, fn.node)?.unavailableReason
     if (unavailableReason !== undefined) {
       diags.push(diag('error', 'compile', 'dinksterGraph.nodeUnavailable', unavailableReason, { anchor: { occurrence: fn.occ } }))
@@ -3548,6 +3589,10 @@ function compileImpl(
   }
 
   const snapshot = deepFreeze(structuredClone(doc) as WorkflowDocument)
+  const listCountChoices = Object.fromEntries([...flat.values()].flatMap(fn => {
+    const counts = countValuesFor(fn.graphId, fn.occ.instancePath).get(fn.node.id)
+    return counts === undefined ? [] : [[occurrenceKey(fn.occ), counts]]
+  }))
   const provenance: Provenance = deepFreeze({
     toSource,
     fromSource,
@@ -3576,6 +3621,7 @@ function compileImpl(
     ...(partialTargets ? { partialTargets: deepFreeze(structuredClone(partialTargets)) } : {}),
     provenance,
     ...(selectorChoices.length > 0 ? { choices: deepFreeze(structuredClone(selectorChoices)) } : {}),
+    ...(Object.keys(listCountChoices).length > 0 ? { listCountChoices: deepFreeze(structuredClone(listCountChoices)) } : {}),
     ...(() => {
       const taps = automaticTaps.filter((tap) => included.has(tap.receiverRuntimeId))
       return taps.length > 0 ? { automaticTaps: deepFreeze(structuredClone(taps)) } : {}

@@ -3545,5 +3545,21 @@
   "audioRecorder.busy": "无法打开麦克风。请关闭正在使用它的其他应用后重试。",
   "audioRecorder.cannotStart": "无法开始录音。请检查麦克风和浏览器权限后重试。",
   "audioRecorder.insecure": "此连接无法录音。请在运行 Dinkster 的电脑上打开它来录音。",
-  "audioRecorder.unsupported": "此浏览器无法录音。请使用支持麦克风录音的浏览器。"
+  "audioRecorder.unsupported": "此浏览器无法录音。请使用支持麦克风录音的浏览器。",
+  "problemBox.indexOutsideListFull": "索引超出列表范围。",
+  "problemBox.indexOutsideList": "超出列表范围。",
+  "listCount.retained.known": "部分输出超出列表数量。它们的连线不提供值。",
+  "listCount.retained.estimated": "部分输出超出预计的列表数量。它们的连线不提供值。",
+  "listCount.estimate.run": "预计数量：{count}，来自上次运行。",
+  "listCount.estimate.asset": "预计数量：{count}，来自文件。",
+  "listCount.estimate.limit": "预计数量：{count}。此节点最多允许 {limit} 个输出。",
+  "listCount.estimate.use": "使用 {count}",
+  "listCount.estimate.reading": "正在读取数量...",
+  "listCount.estimate.unavailable": "数量不可用",
+  "canvas.wire.count": "包含 {count} 个{type}的列表",
+  "canvas.wire.countUnknown": "{type}，数量未知",
+  "canvas.wire.estimate": "{description}（根据{sources}估计）",
+  "canvas.wire.sources.asset": "文件信息",
+  "canvas.wire.sources.run": "上次运行",
+  "canvas.wire.sources.both": "文件信息和上次运行"
 }

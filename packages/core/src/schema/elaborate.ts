@@ -225,8 +225,9 @@ export interface DynamicAncestor {
 
 export interface ElaboratedInput {
   readonly kind: 'input'
-  readonly countConditions?: readonly ScopedFormula[]
   readonly address: PortAddress
+  /** Formulas selecting the groups and choices that contain this port. */
+  readonly countConditions?: readonly ScopedFormula[]
   /**
    * The id the run receives (the flattened id). Absent on rows that never
    * reach the run: a member the document does not store, a choice's own
@@ -362,12 +363,14 @@ export interface AutomaticState {
 
 export interface ElaboratedOutput {
   readonly kind: 'output'
-  readonly countConditions?: readonly ScopedFormula[]
-  readonly countContext?: FormulaContext
   readonly address: PortAddress
   readonly spec: OutputSpec
+  /** Formulas selecting the groups and choices that contain this port. */
+  readonly countConditions?: readonly ScopedFormula[]
   /** The declared scope of this output's presentation formula. */
   readonly mirrorContext?: FormulaContext
+  /** The declared scope of this output's item-count formula. */
+  readonly countContext?: FormulaContext
   readonly origin: ElaboratedOrigin
   /** Canonical backend output id when it differs from the flattened id. */
   readonly backendId?: string
@@ -806,6 +809,8 @@ export interface ElaborateOptions {
    * rates and durations stay decimals, including integral rates and durations.
    */
   readonly fileFacts?: (digest: string) => Readonly<Partial<Record<FileFactName, number>>> | undefined
+  /** Occurrence-local lower estimates used by count formulas, not the stored count widget. */
+  readonly listCountValues?: Readonly<Record<string, number>>
   /** Held media facts. Sizes are width x height text for each ordered list item. */
   readonly inputFacts?: (path: string) => (Readonly<Partial<Record<FileFactName, number>>> & {
     readonly sizes?: readonly string[]
@@ -828,6 +833,8 @@ export interface ElaborateOptions {
   readonly incomingValue?: (path: string) => Json | undefined
   /** Connected producer's resolved type, independent of its execution value. */
   readonly incomingType?: (path: string) => string | undefined
+  /** Workflow-known list counts only; estimates and opaque values stay unknown. */
+  readonly listCountOf?: (path: string) => number | undefined
   /** Outer shape of the connected producer, even when its element type is unresolved. */
   readonly incomingCardinality?: (path: string, source?: OuterSource) => 'list' | 'scalar' | 'unknown'
   /** Read-only branch selection for structural boundary type checks, not stored state. */
@@ -846,7 +853,10 @@ export interface FormulaContext {
   readonly values: FormulaValues
   /** Unexposed values captured by a forwarded declaration, including asset references. */
   readonly fixed?: ReadonlyMap<string, { readonly value: unknown; readonly linked?: true }>
+  /** Names under choice options that are not selected. */
   readonly unknown?: ReadonlySet<string>
+  /** The selected file behind a numeric fact, without fetching its metadata. */
+  readonly fileFactDigest?: (name: string) => string | undefined
   /** Each name's flattened id. */
   readonly paths: ReadonlyMap<string, string>
   /** The scope is a member the node shows but does not store. */
@@ -856,6 +866,7 @@ export interface FormulaContext {
 export interface ScopedFormula {
   readonly formula: string
   readonly context: FormulaContext
+  /** The selected key a choice leader must reproduce. */
   readonly value?: FormulaValue
 }
 
@@ -1226,6 +1237,8 @@ function elaboratePass(
   /** The value a formula reads for one flattened id, and whether a wire feeds it. */
   const valueFor = (path: string, kind: FormulaNameKind, fallback: unknown): FormulaValue | Unknown => {
     if (chosen.has(path)) return chosen.get(path)!
+    const count = options.listCountValues?.[path]
+    if (count !== undefined) return formulaValueOf(count, kind)
     if (kind === 'choice') {
       const key = unsettledKey(path)
       if (key !== undefined) return key
@@ -1626,7 +1639,13 @@ function elaboratePass(
       const constant = readFixedValue(reference)
       return constant === undefined ? undefined : { value: constant.value, ...(constant.linked === true ? { linked: true as const } : {}) }
     })
-    for (const name of new Set([...names.assets, ...names.inputs])) for (const fact of ['filename', 'kind', 'width', 'height', 'frames', 'fps', 'duration', 'sizes'] as const) facts.setLazy(`${fact}(${name})`, () => {
+    for (const name of names.inputs) facts.setLazy(`list_count(${name})`, () => {
+      const path = where.get(name)
+      if (path === undefined || unknown.has(name) || fixed.has(name)) return undefined
+      const count = options.listCountOf?.(path)
+      return count === undefined ? undefined : BigInt(count)
+    })
+    const valueOf = (name: string) => {
       if (unknown.has(name)) return undefined
       const reference = fixed.get(name)
       const constant = reference === undefined ? undefined : readFixedValue(reference)
@@ -1634,6 +1653,17 @@ function elaboratePass(
       const value = constant !== undefined ? (constant.linked === true ? undefined : constant.value)
         : path === undefined ? undefined : linked(path) ? options.incomingValue?.(path)
           : Object.hasOwn(node.values, path) ? node.values[path] : defaults.get(path)
+      return value
+    }
+    const assetOf = (name: string) => {
+      const value = valueOf(name)
+      return isAssetRefValue(value) ? value : undefined
+    }
+    for (const name of new Set([...names.assets, ...names.inputs])) for (const fact of ['filename', 'kind', 'width', 'height', 'frames', 'fps', 'duration', 'sizes'] as const) facts.setLazy(`${fact}(${name})`, () => {
+      const value = valueOf(name)
+      const path = where.get(name)
+      const reference = fixed.get(name)
+      if (unknown.has(name)) return undefined
       const held = path === undefined || reference !== undefined ? undefined : options.inputFacts?.(path)
       if (path !== undefined && reference === undefined && !linked(path) && value == null && held === undefined) readEmpty = path
       if (fact === 'sizes') return held?.sizes
@@ -1737,15 +1767,22 @@ function elaboratePass(
       },
       fixed: fixedValues,
       unknown,
+      fileFactDigest: (name) => assetOf(name)?.digest,
       paths: where,
       ...(scope.ghost ? { ghost: true as const } : {}),
     }
   }
 
-  const evaluate = (text: string, scope: Scope): ReturnType<Formula['evaluate']> => {
+  const evaluate = (text: string, scope: Scope, onRead?: (path: string) => void): ReturnType<Formula['evaluate']> => {
     const context = contextOf(scope, false)
     try {
-      return Formula.parse(text, context.scope).evaluate(context.values)
+      return Formula.parse(text, context.scope).evaluate(onRead === undefined ? context.values : {
+        ...context.values,
+        onRead: (name, fact) => {
+          const path = context.paths.get(name)
+          if (fact === undefined && path !== undefined) onRead(path)
+        },
+      })
     } catch (error) {
       if (error instanceof FormulaRefused) return { kind: 'failed', reason: error.message }
       throw error
@@ -2398,11 +2435,11 @@ function elaboratePass(
     }
   }
 
-  const countedMembers = (row: GroupSpec, scope: Scope): { keys: string[]; available: boolean } => {
+  const countedMembers = (row: GroupSpec, scope: Scope, onRead?: (path: string) => void): { keys: string[]; available: boolean } => {
     const limit = memberLimitOf(row)
     const grows = row.grows
     if (typeof grows !== 'object' || !('count' in grows)) return { keys: [], available: false }
-    const outcome = evaluate(grows.count, scope)
+    const outcome = evaluate(grows.count, scope, onRead)
     const value = outcome.kind === 'value' ? outcome.value : undefined
     const available = typeof value === 'bigint' && value >= 0n && value <= BigInt(limit)
     const count = Math.min(typeof value === 'bigint' && value >= 0n
@@ -2420,13 +2457,16 @@ function elaboratePass(
     if (countConditions !== undefined) countPathConditions[path] = countConditions
     let keys: string[]
     let storedCount: number
+    let estimatedCount = false
     let mirrorAvailable = !scope.mirrorUnavailable
     if (typeof grows === 'object' && 'followList' in grows) {
       report('elab.group.followList', `group '${path}' follows a list, and a field that holds a list of assets is not built yet`, path)
       return undefined
     }
     if (typeof grows === 'object' && 'count' in grows) {
-      const counted = countedMembers(row, scope)
+      const counted = countedMembers(row, scope, path => {
+        if (options.listCountValues?.[path] !== undefined) estimatedCount = true
+      })
       mirrorAvailable &&= counted.available
       keys = counted.keys
       storedCount = keys.length
@@ -2583,11 +2623,14 @@ function elaboratePass(
       if (halted) return
       if (!member(position, key, false)) allUsed = false
     }
-    // A count that shrank leaves its later members stored: the census reads
-    // them as dormant, as it reads an option that is not chosen.
-    if (census && typeof grows === 'object' && 'count' in grows) {
+    // The census reads stored later members; the interface keeps only rows
+    // whose output still has a wire. Neither changes the live member list.
+    if (typeof grows === 'object' && 'count' in grows && (census || holdsOutput)) {
       const later = new Map<number, string>()
-      for (const stored of [...Object.keys(node.values), ...Object.keys(node.dynamic ?? {})]) {
+      const addresses = census
+        ? [...Object.keys(node.values), ...Object.keys(node.dynamic ?? {})]
+        : connectivity.outputPorts?.() ?? []
+      for (const stored of addresses) {
         if (!stored.startsWith(`${path}.`)) continue
         const key = stored.slice(path.length + 1).split('.')[0]!
         const position = keyPosition(row.keys, key)
@@ -2595,7 +2638,12 @@ function elaboratePass(
       }
       for (const [position, key] of [...later.entries()].sort(([a], [b]) => a - b)) {
         if (halted) return
-        member(position, key, false, true)
+        if (census) member(position, key, false, true)
+        else keep(() => { member(position, key, false, true) }, true)
+      }
+      if (!census && !scope.ghost && !scope.dormant && later.size > 0) {
+        const message = t(estimatedCount ? 'listCount.retained.estimated' : 'listCount.retained.known')
+        report('elab.group.retainedOutputs', message, undefined, 'warning', { construct: path, nodeMessage: message })
       }
     }
 
@@ -3086,18 +3134,17 @@ function elaboratePass(
     return [...fields]
   }
 
-  // A rule of the node. Unknown, or a check that cannot be worked out,
-  // passes; a failed rule is an error, or a warning when it has a fix. It
-  // names the fields its check reads; with exactly one, it is that field's
-  // problem.
+  // Unknown checks pass. Omitted severity keeps the fix-derived behavior,
+  // including revealing the one referenced hidden field. Explicit warnings
+  // are diagnostic-only and do not change which fields are shown.
   if (!census && !halted) {
     for (const [index, rule] of (schema.validate ?? []).entries()) {
       const outcome = evaluate(rule.check.formula, topScope)
       if (outcome.kind !== 'value' || outcome.value !== false) continue
       const fields = fieldsRead(rule.check.formula)
-      if (fields.length === 1) problems.add(fields[0]!)
+      if (fields.length === 1 && rule.severity !== 'warning') problems.add(fields[0]!)
       const message = answer(rule.message, topScope, 'string') || 'The input does not satisfy this rule.'
-      diagnostics.push(diag(rule.fix.length > 0 ? 'warning' : 'error', 'schema', 'node.rule.failed', message, {
+      diagnostics.push(diag(rule.severity ?? (rule.fix.length > 0 ? 'warning' : 'error'), 'schema', 'node.rule.failed', message, {
         data: { rule: index, hasFix: rule.fix.length > 0, fields },
         ...(fields.length === 1 && options.nodeId !== undefined
           ? { anchor: { port: { node: options.nodeId, port: asPortId(fields[0]!) } } }
