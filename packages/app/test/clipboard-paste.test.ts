@@ -6,7 +6,7 @@
  * reports the fresh ids.
  */
 import { describe, expect, it, vi } from 'vitest'
-import { serializeSelection, type WorkflowDocument } from '@dinkster/core'
+import { boundaryOf, coreCommandRegistry, DocumentStore, occurrenceDynamicView, occurrenceKey, serializeSelection, type WorkflowDocument } from '@dinkster/core'
 import { pasteClipboardIntoTab, type ClipboardPasteOutcome } from '../src/clipboard-paste.js'
 
 const document = (): WorkflowDocument => ({
@@ -25,7 +25,8 @@ const envelopeText = (): string =>
 interface Overrides {
   readonly readText?: () => Promise<string | undefined>
   readonly instancePath?: readonly string[]
-  readonly currentInstancePath?: () => readonly string[] | undefined
+  readonly navigationInstancePath?: readonly string[]
+  readonly currentNavigationInstancePath?: () => readonly string[] | undefined
   readonly tabStillOpen?: () => boolean
   readonly frozen?: () => boolean
   readonly currentGraphId?: () => string
@@ -51,7 +52,8 @@ const run = async (overrides: Overrides = {}): Promise<{
     ...(overrides.connectInputs !== undefined ? { connectInputs: overrides.connectInputs } : {}),
     ...(overrides.actor !== undefined ? { actor: overrides.actor } : {}),
     ...(overrides.instancePath !== undefined ? { instancePath: overrides.instancePath } : {}),
-    ...(overrides.currentInstancePath !== undefined ? { currentInstancePath: overrides.currentInstancePath } : {}),
+    ...(overrides.navigationInstancePath !== undefined ? { navigationInstancePath: overrides.navigationInstancePath } : {}),
+    ...(overrides.currentNavigationInstancePath !== undefined ? { currentNavigationInstancePath: overrides.currentNavigationInstancePath } : {}),
     tabStillOpen: overrides.tabStillOpen ?? (() => true),
     frozen: overrides.frozen ?? (() => false),
     currentGraphId: overrides.currentGraphId ?? (() => 'g0'),
@@ -86,10 +88,50 @@ describe('pasteClipboardIntoTab (review AP8)', () => {
     expect(outcome).toBe('stale-graph')
     expect(doc).not.toHaveBeenCalled()
     expect(dispatch).not.toHaveBeenCalled()
-    const sibling = await run({ instancePath: ['left'], currentInstancePath: () => ['right'] })
+    const sibling = await run({ navigationInstancePath: ['left'], currentNavigationInstancePath: () => ['right'] })
     expect(sibling.outcome).toBe('stale-graph')
     expect(sibling.dispatch).not.toHaveBeenCalled()
     expect(sibling.doc).not.toHaveBeenCalled()
+  })
+
+  it('copies concrete inline counts and pastes into the frame without confusing its enclosing navigation', async () => {
+    const source = document()
+    const owner = { instancePath: ['left'] as never, node: 'a' as never }
+    const doc: WorkflowDocument = {
+      ...source,
+      graphs: {
+        g0: { ...source.graphs.g0!, nodes: {
+          left: { id: 'left' as never, type: '#body', values: {} },
+          right: { id: 'right' as never, type: '#body', values: {} },
+        } },
+        body: { ...source.graphs.g0!, id: 'body' as never, boundary: boundaryOf([], []) },
+      },
+      view: { graphs: { g0: { nodes: {} }, body: source.view.graphs.g0! } },
+      occurrenceListCounts: { [occurrenceKey(owner)]: { owner, graphId: 'body' as never, counts: { count: 3 } } },
+    }
+    const text = JSON.stringify(serializeSelection(doc, 'body', { nodes: ['a'], reroutes: [] }, '', undefined, ['left']))
+    const store = new DocumentStore(doc, coreCommandRegistry())
+    let navigation: readonly string[] | undefined = []
+    const paste = (readText = async () => text) => pasteClipboardIntoTab({
+      readText, graphId: 'body', instancePath: ['right'], navigationGraphId: 'g0', navigationInstancePath: [],
+      currentNavigationInstancePath: () => navigation, anchor: { x: 20, y: 30 },
+      tabStillOpen: () => true, frozen: () => false, currentGraphId: () => 'g0', graphStillOwned: () => true,
+      doc: () => store.doc, dispatch: (invocation) => store.dispatch(invocation).ok, onPasted: () => {},
+    })
+    expect(await paste()).toBe('pasted')
+    expect(store.doc.graphs.body!.nodes.n10!.values.seed).toBe(7)
+    expect(occurrenceDynamicView(store.doc, () => undefined, ['right']).values.get('n10')?.count).toBe(3)
+    expect(occurrenceDynamicView(store.doc, () => undefined, ['left']).values.get('n10')).toBeUndefined()
+    const pasted = store.doc
+    expect(store.undo()).toBe(true)
+    expect(store.doc.graphs.body!.nodes).toEqual(doc.graphs.body!.nodes)
+    expect(store.doc.occurrenceListCounts).toEqual(doc.occurrenceListCounts)
+    expect(store.redo()).toBe(true)
+    expect(store.doc).toEqual(pasted)
+    for (const changed of [['other'], undefined]) {
+      expect(await paste(async () => { navigation = changed; return text })).toBe('stale-graph')
+      expect(store.doc).toEqual(pasted)
+    }
   })
 
   it('a tab frozen during the read refuses', async () => {
