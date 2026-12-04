@@ -39,6 +39,13 @@ export interface BoardEntry {
   }
 }
 
+export interface BoardRecovery {
+  readonly title: string
+  readonly baseUrl: string
+  readonly document: BoardDocument
+  readonly saved?: { readonly record: LibraryRecord; readonly snapshot: BoardDocument }
+}
+
 /** Compatibility follows the exposed face, not node names or hidden inputs. */
 export function cardInputAcceptsMedia(row: ParamRow, asset: BoardAsset): boolean {
   if (row.kind !== 'live' || !parameterValueEditable(row) || row.derived || row.spec === undefined || !isAssetWidgetInput(row.item.spec) || row.spec.selection === true || row.spec.place === true) return false
@@ -295,6 +302,33 @@ export class BoardWorkspace {
     return saved.connection !== this.options.mediaConnection(entry.baseUrl) ||
       saved.record.name !== entry.title ||
       !jsonSameValue(entry.session.doc as unknown as Json, saved.snapshot as unknown as Json)
+  }
+
+  recovery(): readonly BoardRecovery[] {
+    return this.entries.get().map((entry) => {
+      const saved = this.saved.get(entry.id)
+      return { title: entry.title, baseUrl: entry.baseUrl, document: entry.session.doc,
+        ...(saved === undefined ? {} : { saved: { record: saved.record, snapshot: saved.snapshot } }) }
+    })
+  }
+
+  restoreRecovery(value: unknown): BoardEntry | undefined {
+    if (value === null || typeof value !== 'object') return undefined
+    const recovery = value as Partial<BoardRecovery>
+    if (typeof recovery.title !== 'string' || typeof recovery.baseUrl !== 'string') return undefined
+    const document = loadBoard(recovery.document).document
+    if (!document) return undefined
+    const entry = this.open(document, recovery.title, recovery.baseUrl)
+    const record = recovery.saved?.record
+    const snapshot = loadBoard(recovery.saved?.snapshot).document
+    const connection = this.options.mediaConnection(entry.baseUrl)
+    if (connection && snapshot?.lineage === entry.id && record && typeof record.id === 'string' &&
+      typeof record.name === 'string' && typeof record.digest === 'string' && record.scope === 'local' &&
+      record.mediaType === BOARD_MEDIA_TYPE && Number.isSafeInteger(record.revision) && record.revision >= 0) {
+      this.saved.set(entry.id, { connection, record, snapshot })
+      this.changed.update((value) => value + 1)
+    }
+    return entry
   }
 
   /** Serialize saves for the exact open entry, never a same-identity replacement. */
