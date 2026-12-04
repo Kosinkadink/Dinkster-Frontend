@@ -484,6 +484,11 @@ describe('declared list counts', () => {
     const selected: GraphDef = { ...graph, nodes: { ...graph.nodes, source: { ...graph.nodes['source']!, values: { file: asset } } } }
     const resolver: SchemaResolver = (type) => type === 'Frames' ? frames : resolveCounts(type)
     const before = JSON.stringify(selected)
+    const elaborated = elaborateInterface(frames, selected.nodes.source!)
+    const context = elabOutputsOf(elaborated)[0]!.countContext!
+    expect(context.fileFactDigests?.get('file')).toBe(asset.digest)
+    const transferred = structuredClone(elaborated)
+    expect(elabOutputsOf(transferred)[0]!.countContext!.fileFactDigests?.get('file')).toBe(asset.digest)
     const solve = (frames?: number, graph = selected) => solveGraphTypes(graph, resolver, { fileFacts: (digest) => digest === asset.digest && frames !== undefined ? { frames } : undefined })
     expect(solve().listCountFilesOf(n('copy'), 'output', 'out')).toEqual([asset.digest])
     expect(solve(7, graph).listCountFilesOf(n('copy'), 'output', 'out')).toEqual([])

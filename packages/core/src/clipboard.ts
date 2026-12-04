@@ -619,6 +619,7 @@ export function serializeSurfaceSelections(
   doc: WorkflowDocument,
   surfaces: readonly {
     readonly graphId: string
+    readonly instancePath?: readonly string[]
     readonly nodes: readonly string[]
     readonly reroutes: readonly string[]
     readonly groups: readonly string[]
@@ -635,6 +636,7 @@ export function serializeSurfaceSelections(
     graphs: { ...doc.graphs, [graphId]: graph },
     view: { ...doc.view, graphs: { ...doc.view.graphs, [graphId]: { nodes: {} } } },
     occurrenceTopologies: {},
+    occurrenceListCounts: {},
   })
   for (const sourceGraph of new Set(surfaces.map((surface) => surface.graphId))) {
     const appearances = surfaces.filter((surface) => surface.graphId === sourceGraph)
@@ -642,10 +644,15 @@ export function serializeSurfaceSelections(
     const reroutes = new Map<string, { readonly x: number; readonly y: number }>()
     const groups = new Map<string, { readonly x: number; readonly y: number }>()
     const links = new Set<string>()
+    const counts = new Map<string, Json>()
     const membership = { nodes: {}, reroutes: {}, groups: {}, boundary: {} }
     for (const surface of appearances) {
-      const selected = serializeSelection(doc, sourceGraph, surface, '', surface.membership)
+      const selected = serializeSelection(doc, sourceGraph, surface, '', surface.membership, surface.instancePath)
       if (selected === undefined) return undefined
+      for (const raw of selected.occurrenceListCounts ?? []) {
+        const owner = (raw as unknown as OccurrenceListCounts).owner
+        if (!nodes.has(owner.instancePath[0] ?? owner.node)) counts.set(occurrenceKey(owner), raw)
+      }
       for (const [ids, offsets] of [[surface.nodes, nodes], [surface.reroutes, reroutes], [surface.groups, groups]] as const)
         for (const id of ids) if (!offsets.has(id)) offsets.set(id, surface.offset)
       for (const raw of selected.links) links.add((raw as unknown as LinkData).id)
@@ -663,6 +670,12 @@ export function serializeSurfaceSelections(
     })
     const placed = {
       ...envelope,
+      ...(counts.size === 0 ? {} : {
+        version: 6 as const,
+        occurrenceListCounts: [...counts.values()],
+        definitions: envelope.definitions ?? { graphs: {}, view: {} },
+        nets: envelope.nets ?? [],
+      }),
       nodes: translate(envelope.nodes, nodes),
       reroutes: translate(envelope.reroutes, reroutes),
       groups: envelope.groups.map((raw) => {
@@ -682,7 +695,7 @@ export function serializeSurfaceSelections(
             surface.nodes.includes(net.source.node) && surface.nodes.includes(sink.node))) } as unknown as Json
         }) }),
     }
-    const failures = materialize(tx, graphId, tx.current.graphs[graphId]!, placed, 0, 0, [], undefined)
+    const failures = materialize(tx, graphId, tx.current.graphs[graphId]!, placed, 0, 0, [], [])
     if (failures.length > 0) return undefined
   }
   const combined = tx.current.graphs[graphId]!

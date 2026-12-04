@@ -1441,7 +1441,7 @@ export function solveGraphTypes(
           }
           asset = true
           if (fact !== 'filename' && fact !== 'kind') {
-            const digest = context.fileFactDigest?.(name)
+            const digest = context.fileFactDigests?.get(name)
             if (digest !== undefined) activeCountFiles?.add(digest)
           }
           const key = `${fact}(${name})`
