@@ -210,7 +210,17 @@ export function planRepeatReplacement(
     const source = sourceOf(value)
     if (source !== undefined) deliverSource(source, target, body)
   }
+  const meanings = new Set<string>()
+  for (const output of [...(repeat.elements ?? []).map((row) => row.current.output),
+    ...(repeat.state ?? []).map((row) => row.current.output), ...(repeat.index ?? []).map((row) => row.output),
+    ...(repeat.openOutputs ?? []).map((row) => row.target.output)]) {
+    if (meanings.has(output)) fail('current', 'The loop rule gives this round\'s value more than one meaning. Its nodes were kept.')
+    meanings.add(output)
+  }
+  if (diagnostics.some((entry) => entry.severity === 'error')) return { diagnostics }
+
   for (const [name, helper] of Object.entries(branch.nodes ?? {})) {
+    if (!recipe.helpers.has(name)) continue
     const schema = resolve(helper.type)
     if (schema === undefined) { fail('helper', 'The loop needs a value node that is not installed. Its nodes were kept.'); continue }
     const id = allocator.mint('n')
@@ -232,12 +242,14 @@ export function planRepeatReplacement(
     inside.add(id)
     bodyNodes[id] = { id: asNodeId(id), type: primitive.type, values: {} }
     bind(row.id, port(id, shape.value.id))
-    if (current.has(row.current.output)) fail('current', 'The loop rule gives this round\'s value more than one meaning. Its nodes were kept.')
     current.set(row.current.output, port(id, shape.output.id))
   }
   for (const row of repeat.index ?? []) {
-    if (current.has(row.output)) fail('current', 'The loop rule gives this round\'s value more than one meaning. Its nodes were kept.')
     current.set(row.output, port('$region', 'index'))
+  }
+  for (const row of repeat.openOutputs ?? []) {
+    const id = helpers.get(row.source.node)
+    if (id !== undefined) current.set(row.target.output, port(id, row.source.output))
   }
   for (const row of repeat.outputs) if (row.target !== undefined) {
     if (result.has(row.target.output)) fail('result', 'The loop rule gives a result more than one leaving choice. Its nodes were kept.')
@@ -309,7 +321,8 @@ export function planRepeatReplacement(
       if (local(source) || isPortEndpoint(source) && source.node === '$region') addLink(source, link.to, true, link)
       else if (isPortEndpoint(link.to)) incoming(source, link.to)
       else fail('rerouteCut', 'A loop wire cannot be kept through its bend. Its nodes were kept.')
-    } else if (local(source)) fail('escape', 'A value leaves the loop before its end. Its nodes were kept.')
+    } else if (local(source) || isPortEndpoint(source) && source.node === '$region')
+      fail('escape', 'A value leaves the loop before its end. Its nodes were kept.')
     else addLink(source, link.to, false, link)
   }
   for (const net of Object.values(graph.nets)) {
@@ -329,11 +342,13 @@ export function planRepeatReplacement(
         }
       } else external.push(target)
     }
-    if (local(source) && external.length > 0) fail('escape', 'A value leaves the loop before its end. Its nodes were kept.')
+    if ((local(source) || source.node === '$region') && external.length > 0)
+      fail('escape', 'A value leaves the loop before its end. Its nodes were kept.')
     if (internal.length > 0) bodyNets[net.id] = { ...net, source, sinks: internal }
     if (external.length > 0) parentNets[net.id] = { ...net, source, sinks: external }
   }
   for (const link of branch.links ?? []) {
+    if (link.to.node !== '$repeat' && !helpers.has(link.to.node)) continue
     const source = link.from.node === 'open' || link.from.node === 'close'
       ? rewriteSource(port(link.from.node === 'open' ? pair.open : pair.close, link.from.output))
       : link.from.node === '$repeat' ? port(pair.close, link.from.output) : helperSource(link.from.node, link.from.output)
@@ -345,7 +360,8 @@ export function planRepeatReplacement(
     if (side === 'outputs') {
       if (item.binds.kind === 'port') {
         const source = rewriteSource(item.binds)
-        if (source !== undefined && isPortEndpoint(source) && !local(source)) return { ...item, binds: { ...item.binds, ...source } }
+        if (source !== undefined && isPortEndpoint(source) && !local(source) && source.node !== '$region')
+          return { ...item, binds: { ...item.binds, ...source } }
       }
       if (item.binds.kind !== 'unbound' && (inside.has(item.binds.node) || closed(item.binds)))
         fail('boundaryOutput', 'A loop result is used outside before its end. Its nodes were kept.')
@@ -500,6 +516,26 @@ export function planRepeatReplacement(
   const nextResolve = documentResolver(tx.current, resolve)
   for (const definition of [tx.current.graphs[graphId]!, tx.current.graphs[bodyId]!]) {
     if (!Object.keys(definition.nodes).some((id) => helperPorts.has(id))) continue
+    const key = (endpoint: LinkEndpoint): string => isRerouteRef(endpoint) ? `r:${endpoint.reroute}` : `n:${endpoint.node}`
+    const children = new Map<string, Set<string>>()
+    for (const [from, to] of [
+      ...Object.values(definition.links).map((link) => [link.from, link.to] as const),
+      ...Object.values(definition.nets).flatMap((net) => net.sinks.map((sink) => [net.source, sink] as const)),
+    ]) {
+      const source = key(from)
+      if (!children.has(source)) children.set(source, new Set())
+      children.get(source)!.add(key(to))
+    }
+    for (const id of helperPorts.keys()) if (definition.nodes[id] !== undefined) {
+      const seen = new Set<string>(), pending = [...(children.get(`n:${id}`) ?? [])]
+      while (pending.length > 0) {
+        const next = pending.pop()!
+        if (next === `n:${id}`) { fail('cycle', 'A loop input wire runs in a circle. Its nodes were kept.'); break }
+        if (seen.has(next)) continue
+        seen.add(next)
+        pending.push(...(children.get(next) ?? []))
+      }
+    }
     const counterTargets = definition.id !== bodyId ? [] : Object.values(indexLinks).flatMap((link) => {
       if (link.to.kind !== 'body') return []
       const endpoint = link.to.endpoint

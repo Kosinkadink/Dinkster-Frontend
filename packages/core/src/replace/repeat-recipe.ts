@@ -5,7 +5,7 @@ import { asPortId, isPortEndpoint, isRerouteRef, type LinkEndpoint } from '../id
 import { buildGraphConnectivity, elabInputsOf, elabOutputsOf, elaborateInterface } from '../schema/elaborate.js'
 import { parseDinksterSchema } from '../schema/dinkster-wire.js'
 import { readWhenUnset } from '../schema/widget-defaults.js'
-import type { LoopMapping, LoopPredicate, RepeatReplacementCase } from './import-model.js'
+import type { LoopMapping, LoopOutput, LoopPredicate, RepeatReplacementCase } from './import-model.js'
 import { evaluatePredicate, sourceStateOf } from './plan.js'
 import type { RepeatPair } from './repeat-topology.js'
 
@@ -182,6 +182,7 @@ export function resolveRepeatRecipe(
     }
     return { kind: 'endpoint', endpoint: { node: nodes[source.node].id, port: asPortId(source.output) } }
   }
+  const helperInputs = new Map<string, ReadonlyMap<string, RepeatValue>>()
   const recipe: ResolvedRepeatRecipe = {
     branch,
     ...(branch.repeat.count === undefined ? {} : { count: mapping(branch.repeat.count) }),
@@ -190,12 +191,46 @@ export function resolveRepeatRecipe(
     next: new Map((branch.repeat.state ?? []).map((row) => [row.id, input('close', row.next.input)])),
     outputs: new Map(branch.repeat.outputs.map((row) => [row.id, 'input' in row.source
       ? input('close', row.source.input) : output(row.source)])),
-    helpers: new Map(Object.entries(branch.nodes ?? {}).map(([id, helper]) => [id,
-      new Map(Object.entries(helper.inputs ?? {}).map(([input, source]) => [input, mapping(source)]))])),
+    helpers: helperInputs,
   }
   for (const row of [...(branch.repeat.elements ?? []), ...(branch.repeat.state ?? [])]) output(row.current)
   for (const row of branch.repeat.index ?? []) output(row)
+  for (const row of branch.repeat.openOutputs ?? []) output(row.target)
   for (const row of branch.repeat.outputs) if (row.target !== undefined) output(row.target)
+  // Resolve helpers only when a surviving consumer needs them, following their dependencies backwards.
+  const pending: LoopOutput[] = []
+  const needValue = (value: RepeatValue | undefined): void => {
+    if (value?.kind === 'helper') pending.push({ node: value.node, output: value.output })
+    else if (value?.kind === 'endpoint' && isPortEndpoint(value.endpoint) && value.endpoint.node === pair.open)
+      pending.push({ node: 'open', output: value.endpoint.port })
+  }
+  for (const value of [recipe.count, ...recipe.elements.values(), ...recipe.initial.values(),
+    ...recipe.next.values(), ...recipe.outputs.values()]) needValue(value)
+  const removed = (endpoint: LinkEndpoint): boolean => !isRerouteRef(endpoint) &&
+    (endpoint.node === pair.open || endpoint.node === pair.close)
+  for (const link of Object.values(graph.links)) if (!removed(link.to)) needValue({ kind: 'endpoint', endpoint: link.from })
+  for (const net of Object.values(graph.nets)) if (net.sinks.some((sink) => !removed(sink)))
+    needValue({ kind: 'endpoint', endpoint: net.source })
+  for (const item of boundaryItems(graph.boundary, 'outputs')) if (item.binds.kind === 'port')
+    needValue({ kind: 'endpoint', endpoint: item.binds })
+  for (const link of branch.links ?? []) if (link.to.node === '$repeat') pending.push(link.from)
+  const visited = new Set<string>()
+  while (pending.length > 0) {
+    const source = pending.pop()!
+    const key = JSON.stringify(source)
+    if (visited.has(key)) continue
+    visited.add(key)
+    if (source.node === 'open') {
+      for (const row of branch.repeat.openOutputs ?? []) if (row.target.output === source.output) pending.push(row.source)
+    } else {
+      const helper = branch.nodes?.[source.node]
+      if (helper === undefined || helperInputs.has(source.node)) continue
+      const inputs = new Map(Object.entries(helper.inputs ?? {}).map(([input, source]) => [input, mapping(source)]))
+      helperInputs.set(source.node, inputs)
+      for (const value of inputs.values()) needValue(value)
+      for (const link of branch.links ?? []) if (link.to.node === source.node) pending.push(link.from)
+    }
+  }
   const literals = [recipe.count, ...recipe.elements.values(), ...recipe.initial.values(), ...recipe.next.values(),
     ...recipe.outputs.values(), ...[...recipe.helpers.values()].flatMap((inputs) => [...inputs.values()])]
   for (const value of literals) if (value?.kind === 'literal' && !ownJson(value.value).ok)
