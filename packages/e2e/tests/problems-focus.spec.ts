@@ -216,7 +216,7 @@ test('Problems keeps root refs and workflow-wide notices out of the current subg
   await expect(warning).toHaveCount(1)
 })
 
-test('Problems shows each declared rule once per occurrence and edits its intended field', async ({ page }) => {
+test('Problems groups shared rule causes and edits their intended fields', async ({ page }) => {
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     app.registerSchemas([{
@@ -260,10 +260,9 @@ test('Problems shows each declared rule once per occurrence and edits its intend
     ])
   })
   const panel = page.getByTestId('problems-panel')
-  const first = panel.getByRole('group', { name: 'Inner source', exact: true }).filter({ hasText: 'in First detail' })
-  const second = panel.getByRole('group', { name: 'Inner source', exact: true }).filter({ hasText: 'in Second detail' })
+  const shared = panel.getByRole('group', { name: 'Inner source', exact: true })
   const root = panel.getByRole('group', { name: 'Root source', exact: true })
-  for (const [view, occurrence] of [['root', undefined], ['first', first], ['second', second], ['back-to-root', root]] as const) {
+  for (const [view, occurrence] of [['root', undefined], ['first', shared], ['back-to-root', root]] as const) {
     if (occurrence !== undefined) {
       await occurrence.click({ button: 'right' })
       await page.getByRole('menuitem', { name: 'Show on canvas' }).click()
@@ -271,52 +270,48 @@ test('Problems shows each declared rule once per occurrence and edits its intend
         .toEqual(view === 'back-to-root' ? [] : [view])
       await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-selection', '1')
     }
-    for (const block of [first, second]) {
-      const lines = block.getByTestId('problem-box-line')
-      await expect(lines).toHaveCount(3)
-      await expect(lines.filter({ hasText: 'w Use a smaller even value' })).toHaveCount(2)
-      await expect(lines.filter({ hasText: 'h Use a smaller even value' })).toHaveCount(1)
-      await expect(block.getByRole('button', { name: 'Edit field', exact: true })).toHaveCount(3)
-    }
+    await expect(shared).toHaveCount(1)
+    await expect(shared).toContainText('2 places')
+    const lines = shared.getByTestId('problem-box-line')
+    await expect(lines).toHaveCount(2)
+    await expect(lines.filter({ hasText: 'w Use a smaller even value' })).toHaveCount(1)
+    await expect(lines.filter({ hasText: 'h Use a smaller even value' })).toHaveCount(1)
+    await expect(shared.getByRole('button', { name: 'Edit field', exact: true })).toHaveCount(2)
     await expect(root.getByTestId('problem-box-line')).toHaveCount(1)
     await expect(panel).toContainText('Workflow information')
     const tabBadge = page.getByTestId('dock-zone-right').locator('[role="tab"][data-tab-id="problems"]').getByTestId('panel-indicator')
     const regionBadge = page.getByTestId('rail-toggle').getByTestId('panel-indicator')
     for (const badge of [tabBadge, regionBadge]) {
-      await expect(badge.locator('[aria-hidden="true"]')).toHaveText('7')
+      await expect(badge.locator('[aria-hidden="true"]')).toHaveText('3')
       await expect(badge).toHaveAttribute('data-severity', 'error')
     }
-    await expect(page.getByTestId('status-problems')).toHaveText('7 problems')
+    await expect(page.getByTestId('status-problems')).toHaveText('3 problems')
     await expect(page.getByTestId('status-problems')).toHaveAttribute('data-severity', 'error')
     const refusal = page.locator('.dinkster-toast-message[data-kind="error"]').filter({ hasText: 'Run refused' })
-    await expect(refusal.locator('.dinkster-toast-detail')).toHaveText('7 problems')
+    await expect(refusal.locator('.dinkster-toast-detail')).toHaveText('3 problems')
     await page.screenshot({ path: evidencePath('problems-rule-causes', `${view}.png`) })
   }
   const input = page.getByTestId('widget-editor').locator('input')
-  for (const [instance, block] of [['first', first], ['second', second]] as const) {
-    for (const [field, value] of [['w', '9'], ['h', '11']] as const) {
-      for (const start of [root, instance === 'first' ? second : first]) {
-        await start.click({ button: 'right' })
-        await page.getByRole('menuitem', { name: 'Show on canvas' }).click()
-        if (field === 'w') await page.evaluate(async () => {
-          const app = window.__dinksterTest!.app
-          await app.dispatchTo(app.activeTab()!, { command: 'view.setSectionCollapsed',
-            params: { graphId: 'inner', nodeId: 'target', sectionId: 'size', collapsed: true } })
-        })
-        const before = await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc.graphs))
-        await block.getByTestId('problem-box-line').filter({ hasText: `${field} Use a smaller even value` })
-          .first().getByRole('button', { name: 'Edit field', exact: true }).click()
-        await expect(input).toBeFocused()
-        await expect(input).toHaveValue(value)
-        await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.instancePath.get())).toEqual([instance])
-        expect(await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc.graphs))).toBe(before)
-        await expect(panel).not.toContainText('This stored asset has no editable ASSET row')
-        await page.screenshot({ path: evidencePath('problems-field-editor', `${instance}-${field}-${start === root ? 'root' : 'other'}.png`) })
-        await input.press('Escape')
-      }
-    }
+  for (const [field, value] of [['w', '9'], ['h', '11']] as const) {
+    await root.click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Show on canvas' }).click()
+    if (field === 'w') await page.evaluate(async () => {
+      const app = window.__dinksterTest!.app
+      await app.dispatchTo(app.activeTab()!, { command: 'view.setSectionCollapsed',
+        params: { graphId: 'inner', nodeId: 'target', sectionId: 'size', collapsed: true } })
+    })
+    const before = await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc.graphs))
+    await shared.getByTestId('problem-box-line').filter({ hasText: `${field} Use a smaller even value` })
+      .first().getByRole('button', { name: 'Edit field', exact: true }).click()
+    await expect(input).toBeFocused()
+    await expect(input).toHaveValue(value)
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.instancePath.get())).toEqual(['first'])
+    expect(await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc.graphs))).toBe(before)
+    await expect(panel).not.toContainText('This stored asset has no editable ASSET row')
+    await page.screenshot({ path: evidencePath('problems-field-editor', `shared-${field}.png`) })
+    await input.press('Escape')
   }
-  await first.getByTestId('problem-box-line').filter({ hasText: 'w Use a smaller even value' })
+  await shared.getByTestId('problem-box-line').filter({ hasText: 'w Use a smaller even value' })
     .first().getByRole('button', { name: 'Edit field', exact: true }).click()
   await expect(input).toBeFocused()
   await input.fill('4')
