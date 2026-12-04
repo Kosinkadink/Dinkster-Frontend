@@ -5166,8 +5166,12 @@ export class AppState {
       () => [...this.workspaceAcknowledgedOperations].map(([opId, revision]) => ({ opId, revision })),
       (key, value, _documents) => {
         try {
-          globalThis.localStorage?.setItem(key, persistenceJson(value))
-          return Promise.resolve(globalThis.localStorage?.getItem(key) ?? undefined)
+          const serialized = persistenceJson(value)
+          globalThis.localStorage?.setItem(key, serialized)
+          const stored = globalThis.localStorage?.getItem(key) ?? undefined
+          // The complete recovery source protects this refresh before canonical cleanup runs.
+          if (value === state && stored === serialized) this.clearProblems(this.recoveryStorageProblemsOwner)
+          return Promise.resolve(stored)
         } catch (error) {
           if (!this.disposed && (error instanceof Error) &&
             (error.name === 'QuotaExceededError' || error.name === 'SecurityError')) {
