@@ -245,6 +245,50 @@ nativeTest('keyboard and menu mode changes across frames edit selected definitio
   await page.screenshot({ path: testInfo.outputPath('frame-keyboard-mode-restored.png') })
 })
 
+nativeTest('Repeat bypass shortcut shows its refusal without adding a workflow Problem', async ({ page }) => {
+  await page.route('**/api/**', (route) => route.fulfill({ status: 503, json: {} }))
+  await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'repeat-mode', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  await page.evaluate(async () => {
+    window.__dinksterTest!.app.registerSchemas([{
+      type: 'Int', displayName: 'Int', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'output', id: 'value', type: { kind: 'concrete', name: 'INT' } }],
+    }])
+    const diagnostics = await window.__dinksterTest!.app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'repeat-mode', root: 'root',
+      graphs: {
+        root: { id: 'root', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
+          repeat: { id: 'repeat', type: '#body', values: { $times: 3 }, region: { kind: 'repeat', countPort: '$times' } },
+        } },
+        body: { id: 'body', name: 'Repeat values', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
+          nodes: { inner: { id: 'inner', type: 'Int', values: {} } }, boundary: { body: [
+            { kind: 'output', id: 'result', binds: { kind: 'port', node: 'inner', port: 'value' } },
+          ] } },
+      },
+      view: { graphs: { root: { nodes: { repeat: { position: { x: 100, y: 150 } } } } } },
+    }, 'Repeat mode')
+    if (diagnostics.length > 0) throw new Error(JSON.stringify(diagnostics))
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(1)
+  await selectNode(page)
+  const before = await page.evaluate(() => ({ document: window.__dinksterTest!.app.activeTab()!.store.doc,
+    problems: window.__dinksterTest!.app.problems.get() }))
+  await page.keyboard.press('Control+b')
+  const refusal = page.getByTestId('gesture-refusal-toast')
+  await expect(refusal).toHaveText('A repeating frame cannot be bypassed. Mute it instead.')
+  expect(await page.evaluate(() => ({ document: window.__dinksterTest!.app.activeTab()!.store.doc,
+    problems: window.__dinksterTest!.app.problems.get() }))).toEqual(before)
+  await refusal.getByRole('button', { name: 'Dismiss refusal message' }).click()
+  await expect(refusal).toBeHidden()
+  await page.keyboard.press('Control+m')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.root!.nodes.repeat!.mode)).toBe('muted')
+})
+
 async function ready(page: Page, mockLegacyDiscovery = false): Promise<void> {
   if (mockLegacyDiscovery) {
     await page.route('/system_stats', (route) =>

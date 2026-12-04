@@ -1766,7 +1766,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const diagnostic = diagnostics[0]
     if (diagnostic === undefined) return
     if (diagnostic.code !== 'Frozen' && diagnostic.code !== 'subgraph.extract.mixedSurfaces' &&
-      diagnostic.code !== 'replacement.unstable' && input === undefined) {
+      diagnostic.code !== 'replacement.unstable' && diagnostic.code !== 'compile.region.bypassUnsupported' && input === undefined) {
       props.app.showTransientStatus((diagnostic?.code.startsWith('solve.') || diagnostic?.code === 'subgraph.flatten.repeatUnsupported') && diagnostic.message
         ? diagnostic.message : message(diagnostic?.code === 'dynamic.notReorderable'
           ? 'canvas.members.cannotReorder' : 'canvas.editRefused'), { tone: 'info' }, 'canvas-gesture-refusal')
@@ -9135,7 +9135,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           : toggledSelectionMode(selected.map((node) => node.node.mode ?? 'active'), mode)
         props.app.dispatchTo(tab, commandForScene(scene, { command: 'node.setMode', params: {
           graphId: currentGraphId(tab), nodeIds: selected.map((node) => node.id), mode: nextMode,
-        } }))
+        } }), (diagnostics) => {
+          if (diagnostics[0]?.code === 'compile.region.bypassUnsupported') reportGestureRefusal(diagnostics)
+          else props.app.reportProblems(tab.id, diagnostics)
+        })
       },
       toggleSelectedCollapsed: () => {
         const tab = activeTab()
