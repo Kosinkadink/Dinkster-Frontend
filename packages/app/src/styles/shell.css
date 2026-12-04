@@ -8,14 +8,9 @@
 }
 
 /* Holds the layout menu so a command can open it; it takes no box of its own. */
-.app-layout-menu {
-  display: contents;
-}
+.app-layout-menu { display: contents; }
 
-.dinkster-window-toolbar-host {
-  position: relative;
-  z-index: 1;
-}
+.dinkster-window-toolbar-host { position: relative; z-index: 1; }
 
 .services-badge {
   flex-shrink: 0;
@@ -36,17 +31,14 @@
   cursor: pointer;
 }
 
-.sidebar-button:hover {
-  color: var(--dinkster-text-primary);
-  background: var(--dinkster-interaction-hover);
-}
+.sidebar-button:hover { color: var(--dinkster-text-primary); background: var(--dinkster-interaction-hover); }
 
-.sidebar-button[aria-pressed="true"] {
+.sidebar-button[aria-pressed='true'] {
   color: var(--dinkster-text-primary);
   background: var(--dinkster-surface-panel);
   border-color: transparent;
 }
-.sidebar-button[aria-pressed="true"]::before {
+.sidebar-button[aria-pressed='true']::before {
   position: absolute;
   top: 9px;
   bottom: 9px;
@@ -54,12 +46,11 @@
   width: 3px;
   border-radius: 0 var(--dinkster-radius-small) var(--dinkster-radius-small) 0;
   background: var(--dinkster-accent-foreground);
-  content: "";
+  content: '';
 }
 
 .sidebar-button:focus-visible {
-  outline: var(--dinkster-focus-ring-width) solid
-    var(--dinkster-border-keyboard-focus);
+  outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus);
   outline-offset: -1px;
 }
 
@@ -74,9 +65,7 @@
   stroke-width: 1.5;
 }
 
-.shell-region-icon-panel[data-active="true"] {
-  fill: currentColor;
-}
+.shell-region-icon-panel[data-active='true'] { fill: currentColor; }
 
 /* The bar is the whole frame strip left of the first panel: it takes the row's
    6px gap into itself, so its buttons are centred in that strip. Its width is
@@ -92,9 +81,7 @@
   background: var(--dinkster-surface-frame);
 }
 
-.left-sidebar[hidden] {
-  display: none;
-}
+.left-sidebar[hidden] { display: none; }
 
 .sidebar-toggle-stack {
   width: 100%;
@@ -106,13 +93,7 @@
      bar would cover the icons that fill the rail's width. */
   overflow-y: auto;
 }
-.sidebar-toggle-group {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--dinkster-space-4);
-  width: 100%;
-}
+.sidebar-toggle-group { display: flex; flex-direction: column; align-items: center; gap: var(--dinkster-space-4); width: 100%; }
 
 .sidebar-button {
   position: relative;
@@ -126,64 +107,20 @@
   padding: var(--dinkster-space-4);
 }
 
-.sidebar-button-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-.sidebar-button-icon svg {
-  width: 20px;
-  height: 20px;
-  stroke-width: 1.5;
-}
-.sidebar-settings-button {
-  flex: 0 0 auto;
-  margin-top: var(--dinkster-space-4);
-}
-.sidebar-logo {
-  display: flex;
-  justify-content: center;
-  margin-bottom: var(--dinkster-space-4);
-}
-.sidebar-logo .dinkster-window-action > .dinkster-button {
-  width: 40px;
-  height: 40px;
-  padding: 0;
-  border-color: transparent;
-  background: transparent;
-}
-.sidebar-logo
-  .dinkster-window-action
-  > .dinkster-button:is(:hover, [aria-expanded="true"]):where(
-    :not(:disabled, [aria-disabled="true"])
-  ) {
-  background: var(--dinkster-interaction-hover);
-}
-.sidebar-logo .dinkster-brand-mark {
-  width: 22px;
-  height: 22px;
-}
-.sidebar-account {
-  display: flex;
-  justify-content: center;
-  margin-top: var(--dinkster-space-4);
-}
-.sidebar-account:empty {
-  display: none;
-}
+.sidebar-button-icon { display: inline-flex; align-items: center; justify-content: center; }
+.sidebar-button-icon svg { width: 20px; height: 20px; stroke-width: 1.5; }
+.sidebar-settings-button { flex: 0 0 auto; margin-top: var(--dinkster-space-4); }
+.sidebar-logo { display: flex; justify-content: center; margin-bottom: var(--dinkster-space-4); }
+.sidebar-logo .dinkster-window-action > .dinkster-button { width: 40px; height: 40px; padding: 0; border-color: transparent; background: transparent; }
+.sidebar-logo .dinkster-window-action > .dinkster-button:is(:hover, [aria-expanded='true']):where(:not(:disabled, [aria-disabled='true'])) { background: var(--dinkster-interaction-hover); }
+.sidebar-logo .dinkster-brand-mark { width: 22px; height: 22px; }
+.sidebar-account { display: flex; justify-content: center; margin-top: var(--dinkster-space-4); }
+.sidebar-account:empty { display: none; }
 /* The Dinkster menu's account rows, shown while the left bar is hidden. */
-.menu-item.disabled[data-item-id="account.identity"] {
-  color: var(--dinkster-text-primary);
-}
-.menu-item[data-item-id="account.signOut"] {
-  color: var(--dinkster-danger-foreground);
-}
+.menu-item.disabled[data-item-id='account.identity'] { color: var(--dinkster-text-primary); }
+.menu-item[data-item-id='account.signOut'] { color: var(--dinkster-danger-foreground); }
 
-.view-toggle-cluster {
-  display: inline-flex;
-  align-items: center;
-  margin-right: var(--dinkster-space-4);
-}
+.view-toggle-cluster { display: inline-flex; align-items: center; margin-right: var(--dinkster-space-4); }
 .view-toggle-button {
   display: inline-flex;
   align-items: center;
@@ -194,20 +131,10 @@
   border-radius: 0;
   cursor: pointer;
 }
-.view-toggle-button:first-child {
-  border-radius: var(--dinkster-radius-small) 0 0 var(--dinkster-radius-small);
-}
-.view-toggle-button:last-child {
-  margin-left: -1px;
-  border-radius: 0 var(--dinkster-radius-small) var(--dinkster-radius-small) 0;
-}
-.view-toggle-button svg {
-  width: var(--dinkster-space-16);
-  height: var(--dinkster-space-16);
-}
-.view-toggle-button:disabled {
-  cursor: default;
-}
+.view-toggle-button:first-child { border-radius: var(--dinkster-radius-small) 0 0 var(--dinkster-radius-small); }
+.view-toggle-button:last-child { margin-left: -1px; border-radius: 0 var(--dinkster-radius-small) var(--dinkster-radius-small) 0; }
+.view-toggle-button svg { width: var(--dinkster-space-16); height: var(--dinkster-space-16); }
+.view-toggle-button:disabled { cursor: default; }
 
 .dock-panel,
 .bottom-panel,
@@ -238,9 +165,7 @@
   border-radius: 8px;
 }
 
-.body > :is(.dock-panel, .rail) {
-  clip-path: inset(0 -6px);
-}
+.body > :is(.dock-panel, .rail) { clip-path: inset(0 -6px); }
 .body > :is(.dock-panel, .rail) > .dock-zone {
   flex: none;
   width: var(--panel-content-width);
@@ -248,17 +173,14 @@
   opacity: var(--panel-content-opacity);
   transform: translateX(var(--panel-content-offset));
 }
-.body > .rail > .dock-zone {
-  align-self: flex-end;
-}
+.body > .rail > .dock-zone { align-self: flex-end; }
 
 .dock-header {
   display: flex;
   align-items: center;
   gap: var(--dinkster-space-8);
   min-height: 40px;
-  padding: var(--dinkster-space-4) var(--dinkster-space-8)
-    var(--dinkster-space-4) var(--dinkster-space-12);
+  padding: var(--dinkster-space-4) var(--dinkster-space-8) var(--dinkster-space-4) var(--dinkster-space-12);
   color: var(--dinkster-text-secondary);
   background: var(--dinkster-surface-panel);
   font-size: var(--dinkster-type-body-size);
@@ -266,15 +188,7 @@
   line-height: var(--dinkster-type-body-line);
 }
 
-.dock-title {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font: inherit;
-}
+.dock-title { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: inherit; }
 
 .shell-panel-header-action:not(.product-button),
 .dock-close,
@@ -287,36 +201,17 @@
   cursor: pointer;
 }
 
-.shell-panel-header-action:not(.product-button) {
-  padding: var(--dinkster-space-4) var(--dinkster-space-8);
-  font: inherit;
-}
+.shell-panel-header-action:not(.product-button) { padding: var(--dinkster-space-4) var(--dinkster-space-8); font: inherit; }
 .dock-close,
-.shell-panel-close {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--dinkster-control-compact-height);
-  padding: 0;
-}
+.shell-panel-close { display: inline-flex; align-items: center; justify-content: center; width: var(--dinkster-control-compact-height); padding: 0; }
 .shell-panel-header-action:not(.product-button):hover,
 .dock-close:hover,
-.shell-panel-close:hover {
-  color: var(--dinkster-text-primary);
-  background: var(--dinkster-interaction-hover);
-}
+.shell-panel-close:hover { color: var(--dinkster-text-primary); background: var(--dinkster-interaction-hover); }
 .dock-close:focus-visible,
 .shell-panel-header-action:not(.product-button):focus-visible,
-.shell-panel-close:focus-visible {
-  outline: var(--dinkster-focus-ring-width) solid
-    var(--dinkster-border-keyboard-focus);
-  outline-offset: -1px;
-}
+.shell-panel-close:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: -1px; }
 
-.rail-panel-body {
-  min-height: 0;
-  padding: var(--dinkster-space-12);
-}
+.rail-panel-body { min-height: 0; padding: var(--dinkster-space-12); }
 
 .node-help-panel {
   height: 100%;
@@ -370,7 +265,7 @@
   padding: var(--dinkster-space-8);
 }
 
-.dinkster-markdown-video:has(.video-preview[data-unavailable="true"]) {
+.dinkster-markdown-video:has(.video-preview[data-unavailable='true']) {
   background: transparent;
   border: 0;
   padding: 0;
@@ -435,109 +330,43 @@
 }
 
 .dock-resize,
-.rail-resize {
-  top: 0;
-  width: 6px;
-  height: 100%;
-  cursor: col-resize;
-}
-.dock-resize {
-  right: -6px;
-}
-.rail-resize {
-  left: -6px;
-}
-.bottom-resize {
-  top: -6px;
-  left: 0;
-  width: 100%;
-  height: 6px;
-  cursor: row-resize;
-}
+.rail-resize { top: 0; width: 6px; height: 100%; cursor: col-resize; }
+.dock-resize { right: -6px; }
+.rail-resize { left: -6px; }
+.bottom-resize { top: -6px; left: 0; width: 100%; height: 6px; cursor: row-resize; }
 
-.panel-resize-handle {
-  --dinkster-resize-grip-position: 50%;
-  touch-action: none;
-}
+.panel-resize-handle { --dinkster-resize-grip-position: 50%; touch-action: none; }
 .panel-resize-handle::before,
-.panel-resize-handle::after {
-  position: absolute;
-  pointer-events: none;
-  background: transparent;
-  content: "";
-}
-.panel-resize-handle::after {
-  top: 0;
-  bottom: 0;
-  left: 2px;
-  width: var(--dinkster-border-width);
-}
+.panel-resize-handle::after { position: absolute; pointer-events: none; background: transparent; content: ''; }
+.panel-resize-handle::after { top: 0; bottom: 0; left: 2px; width: var(--dinkster-border-width); }
 .panel-resize-handle::before {
   z-index: 1;
-  top: clamp(
-    var(--dinkster-space-24),
-    var(--dinkster-resize-grip-position, 50%),
-    calc(100% - var(--dinkster-space-24))
-  );
+  top: clamp(var(--dinkster-space-24), var(--dinkster-resize-grip-position, 50%), calc(100% - var(--dinkster-space-24)));
   left: var(--dinkster-border-width);
   width: calc(var(--dinkster-border-width) * 3);
   height: calc(var(--dinkster-space-32) + var(--dinkster-space-8));
   border-radius: var(--dinkster-radius-small);
   transform: translateY(-50%);
 }
-.panel-resize-handle[aria-orientation="horizontal"]::after {
-  top: 2px;
-  right: 0;
-  bottom: auto;
-  left: 0;
-  width: auto;
-  height: var(--dinkster-border-width);
-}
-.panel-resize-handle[aria-orientation="horizontal"]::before {
+.panel-resize-handle[aria-orientation='horizontal']::after { top: 2px; right: 0; bottom: auto; left: 0; width: auto; height: var(--dinkster-border-width); }
+.panel-resize-handle[aria-orientation='horizontal']::before {
   top: var(--dinkster-border-width);
-  left: clamp(
-    var(--dinkster-space-24),
-    var(--dinkster-resize-grip-position, 50%),
-    calc(100% - var(--dinkster-space-24))
-  );
+  left: clamp(var(--dinkster-space-24), var(--dinkster-resize-grip-position, 50%), calc(100% - var(--dinkster-space-24)));
   width: calc(var(--dinkster-space-32) + var(--dinkster-space-8));
   height: calc(var(--dinkster-border-width) * 3);
   transform: translateX(-50%);
 }
-.panel-resize-handle:is(:hover, :active, :focus-visible)::after {
-  background: var(--dinkster-border-hover);
-}
-.panel-resize-handle:is(:hover, :active, :focus-visible)::before {
-  background: var(--dinkster-text-secondary);
-}
-.panel-resize-handle:focus-visible {
-  outline: none;
-}
+.panel-resize-handle:is(:hover, :active, :focus-visible)::after { background: var(--dinkster-border-hover); }
+.panel-resize-handle:is(:hover, :active, :focus-visible)::before { background: var(--dinkster-text-secondary); }
+.panel-resize-handle:focus-visible { outline: none; }
 
 /* Tabbed dock zone host (#105): one tab row with host-owned actions, one
    visible body. Hidden bodies stay mounted, so the panels keep state.
    Complete titles and badges fit together or move to the all-tabs menu;
    the active tab stays visible. The strip never scrolls. */
-.dock-zone {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-  flex-direction: column;
-  border-radius: inherit;
-  background: var(--dinkster-surface-frame);
-}
-.dock-zone[data-zone="bottom"] {
-  flex-direction: row;
-}
-.dock-zone-section {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  flex-direction: column;
-  border-radius: 8px;
-  background: var(--dinkster-surface-panel);
-}
+.dock-zone { display: flex; flex: 1; min-height: 0; flex-direction: column; border-radius: inherit; background: var(--dinkster-surface-frame); }
+.dock-zone[data-zone='bottom'] { flex-direction: row; }
+.dock-zone-section { display: flex; flex: 1; min-width: 0; min-height: 0; flex-direction: column; border-radius: 8px; background: var(--dinkster-surface-panel); }
 
 /* The frame gap between dock sections is the resize hit area. */
 .dock-section-divider {
@@ -547,17 +376,12 @@
   cursor: row-resize;
   touch-action: none;
 }
-.dock-zone[data-zone="bottom"] .dock-section-divider {
+.dock-zone[data-zone='bottom'] .dock-section-divider {
   width: 6px;
   height: auto;
   cursor: col-resize;
 }
-.dock-zone-tabs {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-  flex-direction: column;
-}
+.dock-zone-tabs { display: flex; flex: 1; min-height: 0; flex-direction: column; }
 .dock-zone-tabs .product-tabs-header {
   position: relative;
   display: flex;
@@ -575,77 +399,26 @@
 /* The strip's bar sits two pixels under the selected tab's underline, over the
    strip's bottom edge without taking height; only its thumb takes the pointer,
    so the panel body under it stays reachable. */
-.dock-zone-tabs .product-tabs-header > .dinkster-scrollbar[data-axis="x"] {
-  translate: 0
-    calc(var(--dinkster-scrollbar-size) - var(--dinkster-space-4) + 2px);
-  pointer-events: none;
-}
-.dock-zone-tabs
-  .product-tabs-header
-  > .dinkster-scrollbar[data-axis="x"]
-  > .dinkster-scrollbar-thumb {
-  pointer-events: auto;
-}
-.dock-zone-tabs .product-tab {
-  position: relative;
-  flex: none;
-  min-width: 64px;
-  border-radius: var(--dinkster-radius-control);
-  background: transparent;
-  border-color: transparent;
-}
-.dock-zone-tabs .product-tab[aria-selected="true"] {
-  color: var(--dinkster-text-primary);
-  background: var(--dinkster-surface-raised);
-}
-.dock-zone-tabs .product-tab-mark {
-  border: 0;
-}
-.dock-zone-tabs .product-tab-mark::after {
-  content: "";
-  position: absolute;
-  right: 10px;
-  bottom: 0;
-  left: 10px;
-  height: 3px;
-  border-radius: 3px;
-  background: var(--dinkster-accent-foreground);
-  pointer-events: none;
-}
-.dock-zone-tabs .product-tab[data-dragged="true"] {
-  display: none;
-}
-.panel-tab-drop-slot {
-  flex: none;
-  width: var(--tab-drag-width);
-  min-height: var(--dinkster-control-compact-height);
-}
+.dock-zone-tabs .product-tabs-header > .dinkster-scrollbar[data-axis='x'] { translate: 0 calc(var(--dinkster-scrollbar-size) - var(--dinkster-space-4) + 2px); pointer-events: none; }
+.dock-zone-tabs .product-tabs-header > .dinkster-scrollbar[data-axis='x'] > .dinkster-scrollbar-thumb { pointer-events: auto; }
+.dock-zone-tabs .product-tab { position: relative; flex: none; min-width: 64px; border-radius: var(--dinkster-radius-control); background: transparent; border-color: transparent; }
+.dock-zone-tabs .product-tab[aria-selected='true'] { color: var(--dinkster-text-primary); background: var(--dinkster-surface-raised); }
+.dock-zone-tabs .product-tab-mark { border: 0; }
+.dock-zone-tabs .product-tab-mark::after { content: ''; position: absolute; right: 10px; bottom: 0; left: 10px; height: 3px; border-radius: 3px; background: var(--dinkster-accent-foreground); pointer-events: none; }
+.dock-zone-tabs .product-tab[data-dragged='true'] { display: none; }
+.panel-tab-drop-slot { flex: none; width: var(--tab-drag-width); min-height: var(--dinkster-control-compact-height); }
 /* Keep the whole title and its attention badge in the measured tab width. */
-.dock-zone-tabs .tab-title {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.dock-zone-tabs .tab-title-text {
-  white-space: nowrap;
-}
-.dock-zone-tabs .tab-title .panel-indicator {
-  flex: none;
-}
-.dock-zone-title-only > .product-tabs-header > .product-tablist {
-  display: none;
-}
+.dock-zone-tabs .tab-title { display: flex; align-items: center; justify-content: center; }
+.dock-zone-tabs .tab-title-text { white-space: nowrap; }
+.dock-zone-tabs .tab-title .panel-indicator { flex: none; }
+.dock-zone-title-only > .product-tabs-header > .product-tablist { display: none; }
 .dock-zone-title-only > .product-tabs-header > .dock-zone-actions {
   flex: 1;
   min-width: 0;
   min-height: 36px;
   padding-left: var(--dinkster-space-12);
 }
-.dock-zone-title-only .dock-title {
-  touch-action: none;
-  user-select: none;
-  cursor: grab;
-}
+.dock-zone-title-only .dock-title { touch-action: none; user-select: none; cursor: grab; }
 .dock-zone-actions {
   display: flex;
   flex: none;
@@ -653,20 +426,9 @@
   gap: var(--dinkster-space-4);
   padding-right: var(--dinkster-space-4);
 }
-.dock-zone-overflow {
-  position: relative;
-  display: flex;
-}
-.lens-menu.dock-zone-overflow-menu {
-  top: calc(100% + 4px);
-  right: 0;
-  left: auto;
-  min-width: 180px;
-}
-.dock-zone-overflow-menu button[aria-checked="true"] {
-  color: var(--dinkster-accent-foreground);
-  background: var(--dinkster-interaction-selected);
-}
+.dock-zone-overflow { position: relative; display: flex; }
+.lens-menu.dock-zone-overflow-menu { top: calc(100% + 4px); right: 0; left: auto; min-width: 180px; }
+.dock-zone-overflow-menu button[aria-checked='true'] { color: var(--dinkster-accent-foreground); background: var(--dinkster-interaction-selected); }
 .dock-zone-tabs .product-tabpanel {
   flex: 1;
   min-height: 0;
@@ -675,12 +437,8 @@
   border-radius: 0 0 8px 8px;
   background: transparent;
 }
-.dock-zone-tabs .product-tabpanel[hidden] {
-  display: none;
-}
-.dock-zone .product-tab {
-  touch-action: none;
-}
+.dock-zone-tabs .product-tabpanel[hidden] { display: none; }
+.dock-zone .product-tab { touch-action: none; }
 
 .panel-drag-layer {
   position: fixed;
@@ -694,50 +452,27 @@
   cursor: grabbing;
 }
 .panel-drag-ghost,
-.panel-drag-target {
-  position: fixed;
-  box-sizing: border-box;
-}
+.panel-drag-target { position: fixed; box-sizing: border-box; }
 .panel-drag-ghost {
-  background: color-mix(
-    in srgb,
-    var(--dinkster-interaction-hover) 55%,
-    transparent
-  );
+  background: color-mix(in srgb, var(--dinkster-interaction-hover) 55%, transparent);
   border: 1px solid var(--dinkster-border-hover);
 }
-.panel-drag-ghost-active {
-  background: color-mix(
-    in srgb,
-    var(--dinkster-interaction-hover) 55%,
-    transparent
-  );
-}
+.panel-drag-ghost-active { background: color-mix(in srgb, var(--dinkster-interaction-hover) 55%, transparent); }
 .panel-drag-target {
   display: grid;
   place-items: start center;
   padding: var(--dinkster-space-8);
   color: var(--dinkster-text-secondary);
-  background: color-mix(
-    in srgb,
-    var(--dinkster-interaction-hover) 55%,
-    transparent
-  );
+  background: color-mix(in srgb, var(--dinkster-interaction-hover) 55%, transparent);
   border: 1px solid var(--dinkster-border-hover);
   border-radius: var(--dinkster-radius-control);
 }
-.panel-drag-target[data-allowed="false"] {
+.panel-drag-target[data-allowed='false'] {
   color: var(--dinkster-danger-foreground);
-  background: color-mix(
-    in srgb,
-    var(--dinkster-danger-background) 72%,
-    transparent
-  );
+  background: color-mix(in srgb, var(--dinkster-danger-background) 72%, transparent);
   border-color: var(--dinkster-danger-border);
   border-width: 2px;
-  box-shadow:
-    inset 0 0 0 1px var(--dinkster-surface-selected),
-    var(--dinkster-elevation-high);
+  box-shadow: inset 0 0 0 1px var(--dinkster-surface-selected), var(--dinkster-elevation-high);
 }
 .panel-drag-target-label {
   padding: var(--dinkster-space-4) var(--dinkster-space-8);
@@ -748,17 +483,11 @@
   font-weight: var(--dinkster-weight-regular);
   line-height: var(--dinkster-type-metadata-line);
 }
-.panel-drag-target[data-allowed="false"] .panel-drag-target-label {
-  border-color: currentColor;
-}
+.panel-drag-target[data-allowed='false'] .panel-drag-target-label { border-color: currentColor; }
 body.panel-drag-active,
-body.panel-drag-active * {
-  cursor: grabbing !important;
-}
+body.panel-drag-active * { cursor: grabbing !important; }
 body.panel-drag-not-allowed,
-body.panel-drag-not-allowed * {
-  cursor: not-allowed !important;
-}
+body.panel-drag-not-allowed * { cursor: not-allowed !important; }
 .tab-drag-ghost {
   position: fixed;
   z-index: 1300;
@@ -776,31 +505,20 @@ body.panel-drag-not-allowed * {
   font-size: var(--dinkster-type-metadata-size);
   line-height: var(--dinkster-type-metadata-line);
 }
-.tab-drag-ghost[data-refused="true"] {
+.tab-drag-ghost[data-refused='true'] {
   color: var(--dinkster-danger-foreground);
-  background: color-mix(
-    in srgb,
-    var(--dinkster-danger-background) 72%,
-    var(--dinkster-surface-raised)
-  );
+  background: color-mix(in srgb, var(--dinkster-danger-background) 72%, var(--dinkster-surface-raised));
   border-color: var(--dinkster-danger-border);
   opacity: 0.85;
 }
-.tab-drag-ghost-icon {
-  display: inline-flex;
-  flex: none;
-}
+.tab-drag-ghost-icon { display: inline-flex; flex: none; }
 .tab-drag-ghost-title {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.rail-section {
-  padding: var(--dinkster-space-12);
-}
-.rail-section h2:not(.dinkster-confirmation > h2) {
-  display: none;
-}
+.rail-section { padding: var(--dinkster-space-12); }
+.rail-section h2:not(.dinkster-confirmation > h2) { display: none; }
 
 .statusbar {
   display: flex;
@@ -819,87 +537,38 @@ body.panel-drag-not-allowed * {
   line-height: var(--dinkster-type-metadata-line);
   white-space: nowrap;
 }
-.statusbar[hidden] {
-  display: none;
-}
+.statusbar[hidden] { display: none; }
 .statusbar-left,
-.statusbar-right {
-  min-width: 0;
-  max-width: 100%;
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: var(--dinkster-space-12);
-}
-.statusbar-right {
-  margin-left: auto;
-}
-.host-ui-contribution {
-  display: inline-flex;
-  min-width: 0;
-  max-width: 100%;
-  align-items: center;
-}
-.statusbar .host-ui-group {
-  max-width: 100%;
-}
-.statusbar .host-ui-row {
-  flex-wrap: wrap;
-}
+.statusbar-right { min-width: 0; max-width: 100%; display: flex; flex-wrap: nowrap; align-items: center; gap: var(--dinkster-space-12); }
+.statusbar-right { margin-left: auto; }
+.host-ui-contribution { display: inline-flex; min-width: 0; max-width: 100%; align-items: center; }
+.statusbar .host-ui-group { max-width: 100%; }
+.statusbar .host-ui-row { flex-wrap: wrap; }
 .statusbar-toggle.product-button {
   flex: none;
   min-height: 0;
   padding-block: 0;
 }
 .statusbar-backend,
-.statusbar-composing {
-  color: var(--dinkster-info-foreground);
-}
+.statusbar-composing { color: var(--dinkster-info-foreground); }
 
 @media not all and (max-width: 520px) {
   .statusbar,
   .statusbar-left,
   .statusbar-right,
-  .statusbar .host-ui-row {
-    gap: var(--dinkster-space-8);
-  }
-  .statusbar .host-ui-column {
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--dinkster-space-8);
-  }
+  .statusbar .host-ui-row { gap: var(--dinkster-space-8); }
+  .statusbar .host-ui-column { flex-direction: row; flex-wrap: wrap; align-items: center; gap: var(--dinkster-space-8); }
 }
 
 @media (max-width: 520px) {
-  .modal-surface {
-    min-width: 0;
-    max-width: calc(100vw - var(--dinkster-space-32));
-  }
-  .product-field[data-layout="row"] {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: "copy copy" "control actions" "message message";
-  }
-  .product-field[data-layout="row"] .product-field-control {
-    justify-content: flex-start;
-    max-width: none;
-  }
-  .product-field[data-layout="row"] .product-field-actions {
-    align-self: stretch;
-  }
-  .product-field[data-layout="row"] .product-field-actions button {
-    height: 100%;
-  }
-  .product-field[data-layout="row"]:has(> .product-field-actions) {
-    grid-template-areas: "copy copy" "control actions" "message .";
-  }
-  .product-action-footer {
-    align-items: stretch;
-    flex-direction: column;
-  }
-  .product-action-buttons {
-    width: 100%;
-  }
+  .modal-surface { min-width: 0; max-width: calc(100vw - var(--dinkster-space-32)); }
+  .product-field[data-layout='row'] { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'copy copy' 'control actions' 'message message'; }
+  .product-field[data-layout='row'] .product-field-control { justify-content: flex-start; max-width: none; }
+  .product-field[data-layout='row'] .product-field-actions { align-self: stretch; }
+  .product-field[data-layout='row'] .product-field-actions button { height: 100%; }
+  .product-field[data-layout='row']:has(> .product-field-actions) { grid-template-areas: 'copy copy' 'control actions' 'message .'; }
+  .product-action-footer { align-items: stretch; flex-direction: column; }
+  .product-action-buttons { width: 100%; }
   .dock-panel,
   .rail {
     position: absolute;
@@ -910,42 +579,18 @@ body.panel-drag-not-allowed * {
     max-width: calc(100vw - 54px);
     box-shadow: var(--dinkster-elevation-high);
   }
-  .dock-panel {
-    left: 54px;
-  }
-  .rail {
-    right: 0;
-  }
-  .body > :is(.dock-panel, .rail) > .dock-zone {
-    width: 100%;
-  }
+  .dock-panel { left: 54px; }
+  .rail { right: 0; }
+  .body > :is(.dock-panel, .rail) > .dock-zone { width: 100%; }
   /* Overlaid dock/rail surfaces cover the editors, but each group's tab
      strip must stay visible and reachable. Hide only the stages and
      dividers underneath. */
-  .body:has(> .dock-panel)
-    > .canvas-pane
-    > .editor-split-region
-    > .editor-group
-    > .canvas-stage,
-  .body:has(> .rail)
-    > .canvas-pane
-    > .editor-split-region
-    > .editor-group
-    > .canvas-stage,
-  .body:has(> .dock-panel)
-    > .canvas-pane
-    > .editor-split-region
-    > .editor-split-divider,
-  .body:has(> .rail)
-    > .canvas-pane
-    > .editor-split-region
-    > .editor-split-divider {
-    visibility: hidden;
-  }
+  .body:has(> .dock-panel) > .canvas-pane > .editor-split-region > .editor-group > .canvas-stage,
+  .body:has(> .rail) > .canvas-pane > .editor-split-region > .editor-group > .canvas-stage,
+  .body:has(> .dock-panel) > .canvas-pane > .editor-split-region > .editor-split-divider,
+  .body:has(> .rail) > .canvas-pane > .editor-split-region > .editor-split-divider { visibility: hidden; }
   .body:has(> .dock-panel) > .canvas-pane > .bottom-panel,
-  .body:has(> .rail) > .canvas-pane > .bottom-panel {
-    display: none;
-  }
+  .body:has(> .rail) > .canvas-pane > .bottom-panel { display: none; }
   .body:has(> .dock-panel):has(> .rail) > .dock-panel {
     bottom: calc(50% - var(--dinkster-space-16) - var(--dinkster-space-4));
   }
@@ -953,15 +598,9 @@ body.panel-drag-not-allowed * {
     top: calc(50% + var(--dinkster-space-16) + var(--dinkster-space-4));
   }
   .dock-resize,
-  .rail-resize {
-    display: none;
-  }
-  .tab {
-    max-width: 120px;
-  }
-  .tab-target {
-    max-width: 120px;
-  }
+  .rail-resize { display: none; }
+  .tab { max-width: 120px; }
+  .tab-target { max-width: 120px; }
 }
 
 .canvas-stage {
@@ -999,14 +638,9 @@ body.panel-drag-not-allowed * {
 }
 
 .editor-split-region[data-opening][data-grid] {
-  background-image: radial-gradient(
-    circle,
-    var(--dinkster-border-subtle) var(--canvas-grid-radius),
-    transparent var(--canvas-grid-radius)
-  );
+  background-image: radial-gradient(circle, var(--dinkster-border-subtle) var(--canvas-grid-radius), transparent var(--canvas-grid-radius));
   background-size: var(--canvas-grid-spacing) var(--canvas-grid-spacing);
-  background-position: calc(var(--canvas-grid-spacing) / -2)
-    calc(var(--canvas-grid-spacing) / -2);
+  background-position: calc(var(--canvas-grid-spacing) / -2) calc(var(--canvas-grid-spacing) / -2);
 }
 
 .editor-group {
@@ -1020,24 +654,15 @@ body.panel-drag-not-allowed * {
   background: var(--dinkster-surface-canvas);
 }
 
-section.editor-group:not(:only-of-type):not([data-focused="true"]) .tab.active {
+section.editor-group:not(:only-of-type):not([data-focused='true']) .tab.active {
   color: var(--dinkster-text-secondary);
 }
 
-.editor-group[data-focused="false"]
-  :is(
-    .canvas-view-controls,
-    .extension-toolbar-panel,
-    .tab-target,
-    .minimap,
-    .canvas-corner-bar,
-    .frozen-banner,
-    .breadcrumb
-  ):not(:hover):not(:focus-within) {
+.editor-group[data-focused='false'] :is(.canvas-view-controls, .extension-toolbar-panel, .tab-target, .minimap, .canvas-corner-bar, .frozen-banner, .breadcrumb):not(:hover):not(:focus-within) {
   opacity: var(--dinkster-interaction-unfocused-opacity);
 }
 
-.editor-group[data-focused="false"] .workflow-queue-control {
+.editor-group[data-focused='false'] .workflow-queue-control {
   visibility: hidden;
 }
 
@@ -1046,24 +671,15 @@ section.editor-group:not(:only-of-type):not([data-focused="true"]) .tab.active {
   z-index: 8;
   background: transparent;
 }
-.editor-split-divider[data-direction="row"] {
-  cursor: col-resize;
-}
-.editor-split-divider[data-direction="column"] {
-  cursor: row-resize;
-}
+.editor-split-divider[data-direction='row'] { cursor: col-resize; }
+.editor-split-divider[data-direction='column'] { cursor: row-resize; }
 
 .editor-split-drop-preview {
   position: absolute;
   z-index: 9;
   pointer-events: none;
-  background: color-mix(
-    in srgb,
-    var(--dinkster-interaction-hover) 55%,
-    transparent
-  );
-  box-shadow: inset 0 0 0 var(--dinkster-border-width)
-    var(--dinkster-border-hover);
+  background: color-mix(in srgb, var(--dinkster-interaction-hover) 55%, transparent);
+  box-shadow: inset 0 0 0 var(--dinkster-border-width) var(--dinkster-border-hover);
 }
 
 .shell > .dinkster-root > .dinkster-message {
@@ -1072,10 +688,7 @@ section.editor-group:not(:only-of-type):not([data-focused="true"]) .tab.active {
 
 .canvas-library-error-banner {
   position: absolute;
-  top: calc(
-    var(--canvas-toolbar-bottom, 0px) + var(--dinkster-space-8) +
-      var(--canvas-breadcrumb-height, 0px) + var(--canvas-breadcrumb-gap, 0px)
-  );
+  top: calc(var(--canvas-toolbar-bottom, 0px) + var(--dinkster-space-8) + var(--canvas-breadcrumb-height, 0px) + var(--canvas-breadcrumb-gap, 0px));
   left: var(--dinkster-space-8);
   right: var(--dinkster-space-8);
   z-index: 8;

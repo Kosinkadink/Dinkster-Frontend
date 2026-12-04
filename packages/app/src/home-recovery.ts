@@ -1,255 +1,181 @@
-import { createSignal, onCleanup, type Accessor } from "solid-js";
-import { RequestFailure, subscribeRequestOutcomes } from "@dinkster/client";
-import { t } from "@dinkster/core";
-import {
-  readHomeStatus,
-  type HomeStatus,
-  type ProjectInstallation,
-} from "./shell-route.js";
+import { createSignal, onCleanup, type Accessor } from 'solid-js'
+import { RequestFailure, subscribeRequestOutcomes } from '@dinkster/client'
+import { t } from '@dinkster/core'
+import { readHomeStatus, type HomeStatus, type ProjectInstallation } from './shell-route.js'
 
-export type HomeLibraryPause = "updating" | "moving";
+export type HomeLibraryPause = 'updating' | 'moving'
 
 export interface HomeRecovery {
-  readonly state: Accessor<"ready" | "restarting" | "failed">;
-  readonly libraryPause: Accessor<HomeLibraryPause | undefined>;
-  readonly libraryError: Accessor<string | undefined>;
-  readonly revision: Accessor<number>;
-  readonly bannerDismissed: Accessor<boolean>;
-  readonly retrying: Accessor<boolean>;
-  dismissBanner(): void;
-  dismissLibraryError(): void;
-  reportLibraryError(message: string): void;
-  observeStatus(status: HomeStatus | undefined): void;
-  read<T>(work: () => Promise<T>): Promise<T>;
-  retry(): Promise<void>;
+  readonly state: Accessor<'ready' | 'restarting' | 'failed'>
+  readonly libraryPause: Accessor<HomeLibraryPause | undefined>
+  readonly libraryError: Accessor<string | undefined>
+  readonly revision: Accessor<number>
+  readonly bannerDismissed: Accessor<boolean>
+  readonly retrying: Accessor<boolean>
+  dismissBanner(): void
+  dismissLibraryError(): void
+  reportLibraryError(message: string): void
+  observeStatus(status: HomeStatus | undefined): void
+  read<T>(work: () => Promise<T>): Promise<T>
+  retry(): Promise<void>
 }
 
-const LIBRARY_ERROR_CODES = new Set([
-  "busy",
-  "migration",
-  "recovery",
-  "locking",
-  "moved",
-  "disconnected",
-  "timeout",
-]);
-const LIBRARY_PAUSE_CODES = new Set(["library-updating", "library-moving"]);
+const LIBRARY_ERROR_CODES = new Set(['busy', 'migration', 'recovery', 'locking', 'moved', 'disconnected', 'timeout'])
+const LIBRARY_PAUSE_CODES = new Set(['library-updating', 'library-moving'])
 
 export function isLibraryPauseErrorText(text: string | undefined): boolean {
-  if (!text) return false;
+  if (!text) return false
   return (
-    text.startsWith("Library update ") ||
-    text.startsWith("Library move ") ||
-    text.startsWith(
-      "This library cannot be opened because native file locking is unavailable:",
-    ) ||
-    text.startsWith("This library moved to ") ||
-    text.startsWith("Lost the library connection.") ||
-    text.startsWith("The library is still in use")
-  );
+    text.startsWith('Library update ') ||
+    text.startsWith('Library move ') ||
+    text.startsWith('This library cannot be opened because native file locking is unavailable:') ||
+    text.startsWith('This library moved to ') ||
+    text.startsWith('Lost the library connection.') ||
+    text.startsWith('The library is still in use')
+  )
 }
 
 export function isLibraryPauseError(error: unknown): boolean {
-  if (
-    error instanceof RequestFailure &&
-    error.code !== undefined &&
-    LIBRARY_PAUSE_CODES.has(error.code)
-  ) {
-    return true;
-  }
-  return false;
+  return error instanceof RequestFailure && error.code !== undefined && LIBRARY_PAUSE_CODES.has(error.code)
 }
 
 function isLibraryRoute(path: string): boolean {
-  if (path === "/api/library" || path.startsWith("/api/library/")) return true;
-  if (path === "/api/projects") return true;
-  if (path.startsWith("/api/projects/") && !path.endsWith("/opened"))
-    return true;
-  return /^\/supervisor\/projects\/[^/]+\/installation$/.test(path);
+  if (path === '/api/library' || path.startsWith('/api/library/')) return true
+  if (path === '/api/projects') return true
+  if (path.startsWith('/api/projects/') && !path.endsWith('/opened')) return true
+  return /^\/supervisor\/projects\/[^/]+\/installation$/.test(path)
 }
 
 function isMutatingLibraryRequest(method: string, path: string): boolean {
-  return (
-    isLibraryRoute(path) &&
-    (method === "POST" ||
-      method === "PATCH" ||
-      method === "PUT" ||
-      method === "DELETE")
-  );
+  return isLibraryRoute(path) && (method === 'POST' || method === 'PATCH' || method === 'PUT' || method === 'DELETE')
 }
 
 export function createLibraryErrorTracker(): {
-  readonly error: Accessor<string | undefined>;
-  readonly dismiss: () => void;
-  readonly report: (message: string, write?: boolean) => void;
+  readonly error: Accessor<string | undefined>
+  readonly dismiss: () => void
+  readonly report: (message: string, write?: boolean) => void
 } {
-  const [error, setError] = createSignal<string>();
-  let writeError = false;
+  const [error, setError] = createSignal<string>()
+  let writeError = false
   const unsubscribe = subscribeRequestOutcomes((outcome) => {
-    if (!isLibraryRoute(outcome.path)) return;
-    const mutating = isMutatingLibraryRequest(outcome.method, outcome.path);
+    if (!isLibraryRoute(outcome.path)) return
+    const mutating = isMutatingLibraryRequest(outcome.method, outcome.path)
     if (outcome.ok) {
       if (mutating) {
-        writeError = false;
-        setError(undefined);
+        writeError = false
+        setError(undefined)
       } else if (!writeError) {
-        setError(undefined);
+        setError(undefined)
       }
-      return;
+      return
     }
-    if (
-      mutating &&
-      (outcome.status === undefined ||
-        outcome.code === "disconnected" ||
-        outcome.code === "timeout")
-    ) {
-      writeError = true;
-      setError(
-        outcome.serverMessage && isLibraryPauseErrorText(outcome.serverMessage)
-          ? outcome.serverMessage
-          : t("shell.library.connectionLostWrite"),
-      );
-      return;
+    if (mutating && (outcome.status === undefined || outcome.code === 'disconnected' || outcome.code === 'timeout')) {
+      writeError = true
+      setError(outcome.serverMessage && isLibraryPauseErrorText(outcome.serverMessage)
+        ? outcome.serverMessage
+        : t('shell.library.connectionLostWrite'))
+      return
     }
-    if (
-      (outcome.code !== undefined && LIBRARY_ERROR_CODES.has(outcome.code)) ||
-      isLibraryPauseErrorText(outcome.serverMessage)
-    ) {
+    if ((outcome.code !== undefined && LIBRARY_ERROR_CODES.has(outcome.code)) || isLibraryPauseErrorText(outcome.serverMessage)) {
       if (outcome.serverMessage) {
-        writeError = mutating;
-        setError(outcome.serverMessage);
+        writeError = mutating
+        setError(outcome.serverMessage)
       }
     }
-  });
-  onCleanup(unsubscribe);
+  })
+  onCleanup(unsubscribe)
   return {
     error,
     dismiss: () => {
-      writeError = false;
-      setError(undefined);
+      writeError = false
+      setError(undefined)
     },
     report: (message, write = false) => {
-      writeError = write;
-      setError(message);
+      writeError = write
+      setError(message)
     },
-  };
+  }
 }
 
-const RESTART_GRACE_MS = 60_000;
-const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 1000));
+const RESTART_GRACE_MS = 60_000
+const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 1000))
 
 /** One outage state for the page and its retained editor, not one error per read. */
-export function createHomeRecovery(
-  initial: HomeStatus,
-  resume: (installation: ProjectInstallation) => Promise<void>,
-): HomeRecovery {
-  const [state, setState] = createSignal<"ready" | "restarting" | "failed">(
-    "ready",
-  );
-  const [libraryPause, setLibraryPause] = createSignal<
-    HomeLibraryPause | undefined
-  >(initial.libraryPause);
-  const libraryErrors = createLibraryErrorTracker();
-  const [revision, setRevision] = createSignal(0);
-  const [bannerDismissed, setBannerDismissed] = createSignal(false);
-  const [retrying, setRetrying] = createSignal(false);
-  let alive = true;
-  let since: number | undefined;
-  let wasReady = initial.state === "ready";
-  let installation = initial.open;
-  let homeId = initial.homeId;
-  let probing: Promise<boolean> | undefined;
+export function createHomeRecovery(initial: HomeStatus, resume: (installation: ProjectInstallation) => Promise<void>): HomeRecovery {
+  const [state, setState] = createSignal<'ready' | 'restarting' | 'failed'>('ready')
+  const [libraryPause, setLibraryPause] = createSignal<HomeLibraryPause | undefined>(initial.libraryPause)
+  const libraryErrors = createLibraryErrorTracker()
+  const [revision, setRevision] = createSignal(0)
+  const [bannerDismissed, setBannerDismissed] = createSignal(false)
+  const [retrying, setRetrying] = createSignal(false)
+  let alive = true
+  let since: number | undefined
+  let wasReady = initial.state === 'ready'
+  let installation = initial.open
+  let homeId = initial.homeId
+  let probing: Promise<boolean> | undefined
   const applyPause = (status: HomeStatus | undefined): boolean => {
-    const nextPause =
-      status?.libraryPause === "updating" || status?.libraryPause === "moving"
-        ? status.libraryPause
-        : undefined;
-    const previousPause = libraryPause();
-    if (nextPause !== previousPause) setLibraryPause(nextPause);
+    const nextPause = status?.libraryPause === 'updating' || status?.libraryPause === 'moving' ? status.libraryPause : undefined
+    const previousPause = libraryPause()
+    if (nextPause !== previousPause) setLibraryPause(nextPause)
     if (nextPause !== undefined) {
-      if (status?.open) installation = status.open;
-      if (status?.homeId) homeId = status.homeId;
+      if (status?.open) installation = status.open
+      if (status?.homeId) homeId = status.homeId
       if (since !== undefined) {
-        since = undefined;
-        setState("ready");
-        setBannerDismissed(false);
+        since = undefined
+        setState('ready')
+        setBannerDismissed(false)
       }
-      return true;
+      return true
     }
     if (previousPause !== undefined) {
-      if (
-        status?.state === "failed" &&
-        isLibraryPauseErrorText(status.detail)
-      ) {
-        libraryErrors.report(status.detail!);
+      if (status?.state === 'failed' && isLibraryPauseErrorText(status.detail)) {
+        libraryErrors.report(status.detail!)
       } else {
-        setRevision((value) => value + 1);
+        setRevision((value) => value + 1)
       }
     }
-    return false;
-  };
-  const probe = (): Promise<boolean> =>
-    (probing ??= (async () => {
-      const status = await readHomeStatus(AbortSignal.timeout(2000));
-      if (!alive) return false;
-      const hadPause = libraryPause() !== undefined;
-      if (applyPause(status)) return true;
-      if (
-        hadPause &&
-        status?.state === "failed" &&
-        isLibraryPauseErrorText(status.detail)
-      )
-        return true;
-      // Only a new Home process lost its open selection. An intentional engine stop stays stopped.
-      const resumeInstallation =
-        status?.homeId !== undefined &&
-        status.homeId !== homeId &&
-        (status.state === "stopped" || status.state === "failed") &&
-        (status.open === undefined || status.open.root === installation?.root)
-          ? installation
-          : undefined;
-      const unavailable =
-        status === undefined ||
-        ((wasReady || since !== undefined) && status.state === "starting") ||
-        (since !== undefined && status.state === "failed") ||
-        resumeInstallation !== undefined;
-      if (unavailable) {
-        since ??= Date.now();
-        setState(
-          Date.now() - since >= RESTART_GRACE_MS ? "failed" : "restarting",
-        );
-        if (resumeInstallation)
-          await resume(resumeInstallation).catch(() => undefined);
-        return false;
-      }
-      const movedRoot =
-        status.open !== undefined &&
-        installation !== undefined &&
-        status.open.root !== installation.root;
-      installation = status.open;
-      homeId = status.homeId;
-      wasReady ||= status.state === "ready";
-      if (since !== undefined) {
-        since = undefined;
-        setState("ready");
-        setBannerDismissed(false);
-        setRevision((value) => value + 1);
-      } else if (movedRoot) {
-        setRevision((value) => value + 1);
-      }
-      return true;
-    })().finally(() => {
-      probing = undefined;
-    }));
+    return false
+  }
+  const probe = (): Promise<boolean> => probing ??= (async () => {
+    const status = await readHomeStatus(AbortSignal.timeout(2000))
+    if (!alive) return false
+    const hadPause = libraryPause() !== undefined
+    if (applyPause(status)) return true
+    if (hadPause && status?.state === 'failed' && isLibraryPauseErrorText(status.detail)) return true
+    // Only a new Home process lost its open selection. An intentional engine stop stays stopped.
+    const resumeInstallation = status?.homeId !== undefined && status.homeId !== homeId
+      && (status.state === 'stopped' || status.state === 'failed')
+      && (status.open === undefined || status.open.root === installation?.root) ? installation : undefined
+    const unavailable = status === undefined || ((wasReady || since !== undefined) && status.state === 'starting')
+      || (since !== undefined && status.state === 'failed') || resumeInstallation !== undefined
+    if (unavailable) {
+      since ??= Date.now()
+      setState(Date.now() - since >= RESTART_GRACE_MS ? 'failed' : 'restarting')
+      if (resumeInstallation) await resume(resumeInstallation).catch(() => undefined)
+      return false
+    }
+    const movedRoot = status.open !== undefined && installation !== undefined && status.open.root !== installation.root
+    installation = status.open
+    homeId = status.homeId
+    wasReady ||= status.state === 'ready'
+    if (since !== undefined) {
+      since = undefined
+      setState('ready')
+      setBannerDismissed(false)
+      setRevision((value) => value + 1)
+    } else if (movedRoot) {
+      setRevision((value) => value + 1)
+    }
+    return true
+  })().finally(() => { probing = undefined })
   void (async () => {
     while (alive) {
-      await pause();
-      if (alive) await probe();
+      await pause()
+      if (alive) await probe()
     }
-  })();
-  onCleanup(() => {
-    alive = false;
-  });
+  })()
+  onCleanup(() => { alive = false })
   return {
     state,
     libraryPause,
@@ -260,31 +186,23 @@ export function createHomeRecovery(
     dismissBanner: () => setBannerDismissed(true),
     dismissLibraryError: libraryErrors.dismiss,
     reportLibraryError: (message) => libraryErrors.report(message),
-    observeStatus: (status) => {
-      void applyPause(status);
-    },
+    observeStatus: (status) => { void applyPause(status) },
     async read<T>(work: () => Promise<T>): Promise<T> {
       while (alive) {
-        if (state() === "ready") {
-          try {
-            return await work();
-          } catch (error) {
+        if (state() === 'ready') {
+          try { return await work() } catch (error) {
             // A healthy Home leaves answered request failures to their own surface.
-            if (await probe()) throw error;
+            if (await probe()) throw error
           }
         }
-        await pause();
+        await pause()
       }
-      throw new DOMException("The project view was closed", "AbortError");
+      throw new DOMException('The project view was closed', 'AbortError')
     },
     async retry() {
-      if (retrying()) return;
-      setRetrying(true);
-      try {
-        await probe();
-      } finally {
-        setRetrying(false);
-      }
+      if (retrying()) return
+      setRetrying(true)
+      try { await probe() } finally { setRetrying(false) }
     },
-  };
+  }
 }

@@ -19,18 +19,18 @@
  * already being ready after an earlier engine-not-ready failure) so the app
  * can retry a schema fetch the 503 gate rejected.
  */
-import type { SupervisorProbe, SupervisorStatus } from "@dinkster/client";
+import type { SupervisorProbe, SupervisorStatus } from '@dinkster/client'
 
 export interface SupervisorPollOptions {
-  readonly probe: () => Promise<SupervisorProbe>;
+  readonly probe: () => Promise<SupervisorProbe>
   /** Current WS connection status of the same backend. */
-  readonly connected: () => boolean;
-  readonly get: () => SupervisorStatus | undefined;
-  readonly set: (status: SupervisorStatus | undefined) => void;
+  readonly connected: () => boolean
+  readonly get: () => SupervisorStatus | undefined
+  readonly set: (status: SupervisorStatus | undefined) => void
   /** Engine just became ready: reload anything the 503 gate blocked. */
-  readonly onReady: () => void;
-  readonly schedule?: (fn: () => void, ms: number) => unknown;
-  readonly cancel?: (handle: unknown) => void;
+  readonly onReady: () => void
+  readonly schedule?: (fn: () => void, ms: number) => unknown
+  readonly cancel?: (handle: unknown) => void
 }
 
 /** Poll cadence by what is being narrated. */
@@ -41,74 +41,71 @@ export const POLL_MS = {
   stopped: 5_000,
   ready: 5_000,
   unreachable: 3_000,
-} as const;
+} as const
 
 /** Start polling. Returns a cancel function (idempotent). */
 export function pollSupervisor(opts: SupervisorPollOptions): () => void {
-  const schedule = opts.schedule ?? ((fn, ms) => setTimeout(fn, ms));
-  const cancelHandle =
-    opts.cancel ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>));
-  let cancelled = false;
-  let pending: unknown;
+  const schedule = opts.schedule ?? ((fn, ms) => setTimeout(fn, ms))
+  const cancelHandle = opts.cancel ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>))
+  let cancelled = false
+  let pending: unknown
   const later = (ms: number): void => {
-    pending = schedule(() => void step(), ms);
-  };
+    pending = schedule(() => void step(), ms)
+  }
   const step = async (): Promise<void> => {
-    if (cancelled) return;
-    let probe: SupervisorProbe;
+    if (cancelled) return
+    let probe: SupervisorProbe
     try {
-      probe = await opts.probe();
+      probe = await opts.probe()
     } catch {
       // Probes return 'unreachable' for network failures, so rejection is an
       // unexpected error that must not wedge the loop or escape unhandled.
-      if (cancelled) return;
+      if (cancelled) return
       if (opts.connected()) {
-        opts.set(undefined);
-        return;
+        opts.set(undefined)
+        return
       }
-      later(POLL_MS.unreachable);
-      return;
+      later(POLL_MS.unreachable)
+      return
     }
-    if (cancelled) return;
+    if (cancelled) return
     switch (probe.kind) {
-      case "absent":
-        opts.set(undefined);
-        return;
-      case "unreachable":
+      case 'absent':
+        opts.set(undefined)
+        return
+      case 'unreachable':
         if (opts.connected()) {
-          opts.set(undefined);
-          return;
+          opts.set(undefined)
+          return
         }
-        later(POLL_MS.unreachable);
-        return;
-      case "status": {
-        const previous = opts.get();
+        later(POLL_MS.unreachable)
+        return
+      case 'status': {
+        const previous = opts.get()
         // Unchanged polls must not invalidate backend data and re-page open lists.
-        if (JSON.stringify(previous) !== JSON.stringify(probe.status))
-          opts.set(probe.status);
-        if (probe.status.state === "ready") {
+        if (JSON.stringify(previous) !== JSON.stringify(probe.status)) opts.set(probe.status)
+        if (probe.status.state === 'ready') {
           if (
-            probe.status.libraryPause === undefined &&
-            (previous?.state !== "ready" || previous.libraryPause !== undefined)
+            probe.status.libraryPause === undefined
+            && (previous?.state !== 'ready' || previous.libraryPause !== undefined)
           ) {
-            opts.onReady();
+            opts.onReady()
           }
           later(
-            probe.status.progress !== undefined ||
-              probe.status.libraryPause !== undefined
+            probe.status.progress !== undefined || probe.status.libraryPause !== undefined
               ? POLL_MS.composing
               : POLL_MS.ready,
-          );
-          return;
+          )
+          return
         }
-        later(POLL_MS[probe.status.state]);
-        return;
+        later(POLL_MS[probe.status.state])
+        return
       }
     }
-  };
-  void step();
+  }
+  void step()
   return () => {
-    cancelled = true;
-    if (pending !== undefined) cancelHandle(pending);
-  };
+    cancelled = true
+    if (pending !== undefined) cancelHandle(pending)
+  }
 }
