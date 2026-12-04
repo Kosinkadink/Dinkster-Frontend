@@ -2290,8 +2290,18 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
       command: 'link.connect',
       params: { graphId: 'root', from: { node: 'first', port: 'outputs.o0' }, to: { node: 'sink', port: 'number' } },
     }).ok).toBe(true)
+    const sample1OffBefore = sample1Store.doc
+    const outputLinkId = Object.keys(sample1OffBefore.graphs.root!.links)[0]!
+    // With Keep unused pins off (default), deleting the inner node prunes the construct item and its outside wire, and one Undo restores both.
+    expect(sample1Store.dispatch({ command: 'node.remove', params: { graphId: 'detail', nodeIds: ['sample'] } }).ok).toBe(true)
+    expect(sample1Store.doc.graphs.root!.links[outputLinkId]).toBeUndefined()
+    expect(boundaryItems(sample1Store.doc.graphs.detail!.boundary, 'outputs').some((i) => i.id === 'outputs')).toBe(false)
+    expect(sample1Store.undo()).toBe(true)
+    expect(sample1Store.doc).toEqual(sample1OffBefore)
+
+    // With Keep unused pins on, deleting the inner node keeps the wired member pin and wire as a warning.
+    expect(sample1Store.dispatch({ command: 'boundary.setKeepUnusedPins', params: { graphId: 'detail', keep: true } }).ok).toBe(true)
     const sample1Before = sample1Store.doc
-    const outputLinkId = Object.keys(sample1Before.graphs.root!.links)[0]!
     const compiledBefore1 = compile({
       document: sample1Before, revision: 1, resolve: resolveBoundarySample,
       scope: { kind: 'full' }, connection: asConnectionId('c0'), schemaHash: 'boundary-sample',
@@ -2425,6 +2435,8 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
       view: { graphs: {} },
     }
     const listStore = new DocumentStore(listDoc, coreCommandRegistry())
+    expect(listStore.dispatch({ command: 'boundary.setKeepUnusedPins', params: { graphId: 'sub', keep: true } }).ok).toBe(true)
+    const listDocBefore = listStore.doc
     expect(listStore.dispatch({ command: 'node.remove', params: { graphId: 'sub', nodeIds: ['cl'] } }).ok).toBe(true)
 
     const listScene = sceneOf(listStore.doc, resolveList, 'root')
@@ -2470,10 +2482,12 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
     expect(u1Msg).not.toContain('inputs.input1')
 
     expect(listStore.undo()).toBe(true)
-    expect(listStore.doc).toEqual(listDoc)
+    expect(listStore.doc).toEqual(listDocBefore)
 
     // 3. Nested 2-level forwarding (outputs.o0 + mixed construct layers.layer0.image).
     const sample2Store = new DocumentStore(boundarySample(2), coreCommandRegistry())
+    expect(sample2Store.dispatch({ command: 'boundary.setKeepUnusedPins', params: { graphId: 'detail', keep: true } }).ok).toBe(true)
+    expect(sample2Store.dispatch({ command: 'boundary.setKeepUnusedPins', params: { graphId: 'portrait', keep: true } }).ok).toBe(true)
     expect(sample2Store.dispatch({
       command: 'link.connect',
       params: { graphId: 'root', from: { node: 'first', port: 'outputs.o0' }, to: { node: 'sink', port: 'number' } },
