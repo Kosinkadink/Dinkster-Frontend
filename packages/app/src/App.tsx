@@ -754,17 +754,19 @@ export function App(props: {
     emptyLabel: (project: string) => message('projectImport.workflows.empty', { project }),
   }
   const importProjects = createMemo(() => {
-    libraryOwner()
+    const connection = libraryConnection()
+    if (connection !== undefined) useSignal(connection.principalGeneration)()
+    return createPageLoad<readonly LibraryProject[]>()
+  })
+  createEffect(() => {
+    const connection = libraryConnection()
+    const page = importProjects()
     libraryReconnect()
     projectChanges()
-    const backend = app.libraryBackend()
-    const page = createPageLoad<readonly LibraryProject[]>()
-    if (backend?.protocol !== 'dinkster') return page
-    useSignal(backend.connection.principalGeneration)()
+    if (connection === undefined) return
     const controller = new AbortController()
     onCleanup(() => controller.abort())
-    untrack(() => { void page.load(readImportProjects(backend.connection, activeProjectId(), controller.signal), { loading: false }) })
-    return page
+    untrack(() => { void page.load(readImportProjects(connection, activeProjectId(), controller.signal), { loading: false }) })
   })
   const hasImportProjects = createMemo(() => (importProjects().value()?.length ?? 0) > 0)
   const openProjectImport = (kind: ProjectImportKind): void => {

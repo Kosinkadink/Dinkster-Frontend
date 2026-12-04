@@ -10546,7 +10546,8 @@ export class AppState {
     this.startingBackends.add(backend)
     backend.connection.connect()
     if (backend.protocol === 'dinkster') this.superviseBackend(backend)
-    await this.schemaRefreshes.get(backend)?.()
+    if (backend.protocol === 'dinkster') await this.schemaRefreshes.get(backend)?.()
+    else await this.loadBackendSchemas(backend)
   }
 
   private executionResultIdentity(
