@@ -260,7 +260,7 @@ export function SuggestionSurface<T extends SuggestionSurfaceItem>(props: {
         >
           <span class="suggestion-surface-announcement">{status()}</span>
           <Show when={props.state.status === 'loading'} fallback={<span aria-hidden="true">{visibleStatus()}</span>}>
-            <div aria-hidden="true"><ProductLoading label="Loading suggestions..." /></div>
+            <div aria-hidden="true"><ProductLoading label={status()} /></div>
           </Show>
         </div>
       </div>

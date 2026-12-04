@@ -235,10 +235,11 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   // stays single-select: a pick stages one descriptor and the footer Apply
   // commits it. asset<list<T>> stays single-select (decoder multi-ness).
   const assetMulti = assetPickerMulti(ed)
-  const sourceUpload = ed.spec?.widgetType === 'ASSET' && ed.spec.allowUpload === true &&
+  const assetSpec = ed.spec?.widgetType === 'ASSET' ? ed.spec : undefined
+  const sourceUpload = assetSpec?.allowUpload === true &&
     ed.sourceFilename !== undefined
   const uploadKind = ed.sourceFilename?.kind ?? assetBrowseKind()
-  const classifiedMediaKind = ed.spec?.widgetType === 'ASSET' &&
+  const classifiedMediaKind = assetSpec !== undefined &&
     (uploadKind === 'media/image' || uploadKind === 'media/audio' || uploadKind === 'media/video')
     ? uploadKind
     : undefined
@@ -391,7 +392,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   }) : undefined
 
   const discovery = createAssetSourceDiscovery(() => props.backend().connection, assetBrowseKind,
-    () => connected() && ed.spec?.widgetType === 'ASSET' && props.backend().protocol === 'dinkster' && !usesLogicalModelSource())
+    () => connected() && assetSpec !== undefined && props.backend().protocol === 'dinkster' && !usesLogicalModelSource())
   const assetSources = discovery.sources
   const mounts = discovery.mounts
   const mountDiscoveryLoading = discovery.page.pending
