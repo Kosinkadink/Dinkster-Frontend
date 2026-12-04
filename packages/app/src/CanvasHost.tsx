@@ -271,12 +271,13 @@ import { openVideoFramesPicture, VideoFramesSpace } from './InNodeVideoFrames.js
 import { imageCompareFrames, IMAGE_COMPARE_SIDES, readImageCompareInput, type ImageCompareSide } from './image-compare-frames.js'
 import { CropSpace, TrimSpace, type MediaPictureSource } from './InNodeMediaSpaces.js'
 import { ShapeSpace } from './InNodeShapeSpace.js'
+import { RegionsSpace } from './InNodeRegionsSpace.js'
 import { mediaBeforeRun, applyMediaEdits, pointsBeforeRun } from './media-before-run.js'
-import { openEditorPicture, readEditorCurve } from './in-node-editor-source.js'
+import { openEditorPicture, readEditorCurve, readEditorRegions } from './in-node-editor-source.js'
 import { openLoad3dSource } from './load3d-source.js'
 import { boundedVisibleOverlayKeys, mediaScreenRect, overlayClipStyle, retainActiveOverlayKeys, type EditorWorldRect } from './widget-editor-position.js'
 import { bindFocusedCanvasTestBridge } from './test-bridge.js'
-import { boundaryItems } from '@dinkster/core'
+import { boundaryItems, isDisconnectedBoundaryItem } from '@dinkster/core'
 import { fetchSavePlaces, savePlacesRead, placeLabel } from './storage-places.js'
 import Undo2 from 'lucide-solid/icons/undo-2'
 
@@ -1082,6 +1083,7 @@ export function NodeMediaOverlay(props: {
   readonly scale: number
   readonly opacity?: number
   readonly canvas: HTMLCanvasElement
+  readonly covers?: readonly EditorWorldRect[]
   readonly onActiveChange?: (active: boolean) => void
   readonly videoPreferences?: VideoPreferences | undefined
   readonly onVideoPreferences?: (preferences: VideoPreferences) => void
@@ -1106,7 +1108,7 @@ export function NodeMediaOverlay(props: {
     width: props.rect.width, height: props.rect.height + caption() * props.scale,
   })
   const style = () => ({
-    ...overlayClipStyle(area(), props.canvas), opacity: props.opacity ?? 1,
+    ...overlayClipStyle(area(), props.canvas, props.covers), opacity: props.opacity ?? 1,
     '--node-output-caption-height': `${defaultTokens.previewCaptionHeight}px`,
   })
   const [videoFacts, setVideoFacts] = createSolidSignal<string>()
@@ -1201,6 +1203,7 @@ export function NodeModel3dOverlay(props: {
   readonly scale: number
   readonly opacity?: number
   readonly canvas: HTMLCanvasElement
+  readonly covers?: readonly EditorWorldRect[]
   readonly onActiveChange?: (active: boolean) => void
 }) {
   const [active, setActive] = createSolidSignal(false)
@@ -1250,7 +1253,7 @@ export function NodeModel3dOverlay(props: {
       class="node-media-overlay"
       data-node-id={props.ownerId}
       data-media-kind="model3d"
-      style={{ ...overlayClipStyle(props.rect, props.canvas), opacity: props.opacity ?? 1 }}
+      style={{ ...overlayClipStyle(props.rect, props.canvas, props.covers), opacity: props.opacity ?? 1 }}
     >
       <NodeMediaWorld rect={props.rect} scale={props.scale}>
         <Show when={active()} fallback={
@@ -1351,8 +1354,7 @@ export function NodeOutputPager(props: {
     readonly size?: string | undefined
     readonly color?: string | undefined
   } | undefined
-  /** Screen pixels of `rect` outside the canvas, cut off the heading controls. */
-  readonly clip?: { readonly top: number; readonly right: number; readonly bottom: number; readonly left: number } | undefined
+  readonly covers?: readonly EditorWorldRect[]
   /** The pointer is over `rect`, so a picture's heading draws Download and Open image. */
   readonly hovered?: boolean
   readonly canvas: HTMLCanvasElement
@@ -1375,15 +1377,10 @@ export function NodeOutputPager(props: {
   const savedPaths = () => props.savedPaths ?? []
   const filename = (path: string) => path.split(/[\\/]/).at(-1) ?? path
   const style = () => ({
-    left: `${props.rect.x}px`, top: `${props.rect.y}px`, width: `${props.rect.width / props.scale}px`, height: `${props.rect.height / props.scale}px`,
-    transform: `scale(${props.scale})`, 'transform-origin': '0 0',
+    ...overlayClipStyle(props.rect, props.canvas, props.covers),
     opacity: props.opacity ?? 1,
     '--node-output-caption-inset': `${canvasPaintTokens.preview.caption.padLeft}px`,
     '--node-output-caption-height': `${defaultTokens.previewCaptionHeight}px`,
-    ...(props.clip === undefined ? {} : {
-      'clip-path': `inset(${[props.clip.top, props.clip.right, props.clip.bottom, props.clip.left]
-        .map((inset) => `${inset / props.scale}px`).join(' ')})`,
-    }),
   })
   let root!: HTMLDivElement
   const page = (action: () => void): void => {
@@ -1442,6 +1439,7 @@ export function NodeOutputPager(props: {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) props.onActiveChange?.(false)
       }}
     >
+      <NodeMediaWorld rect={props.rect} scale={props.scale}>
       {/* A refused output is only its caption row, which paints the reason. */}
       <Show when={props.refusal}>{(reason) => <span class="visually-hidden" role="alert">{reason()}</span>}</Show>
       <Show when={inHeading()}>
@@ -1493,6 +1491,7 @@ export function NodeOutputPager(props: {
           </div>
         </Show>
       </Show>
+      </NodeMediaWorld>
     </div>
   )
 }
@@ -1949,19 +1948,22 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const offset = nodeDrag()?.get(nodeId)
     return offset === undefined ? box : { ...box, x: box.x + offset.dx, y: box.y + offset.dy }
   }
-  /** The screen rectangles of nodes the canvas draws in front of an editor that overlap its space. */
-  const editorCovers = (item: Pick<EditorSpaceItem, 'nodeId' | 'node' | 'space'>): readonly EditorWorldRect[] => {
+  /** The screen rectangles of nodes drawn in front of a node's DOM contents. */
+  const nodeCovers = (nodeId: string): readonly EditorWorldRect[] => {
     const boxes = nodeBoxes()
-    const at = boxes.findIndex((entry) => entry.id === item.nodeId)
+    const at = boxes.findIndex((entry) => entry.id === nodeId)
     if (at < 0) return []
-    const node = dragged(item.node, item.nodeId)
-    const space = { x: node.x + item.space.x, y: node.y + item.space.y, width: item.space.width, height: item.space.height }
     return boxes.slice(at + 1).flatMap((entry) => {
+      if (presentationNodes().get(entry.id)?.frame !== undefined) return []
       const box = dragged(entry.box, entry.id)
-      if (box.x >= space.x + space.width || box.x + box.width <= space.x || box.y >= space.y + space.height || box.y + box.height <= space.y) return []
       const screen = mediaScreenRect({ x: 0, y: 0, width: 0, height: 0 }, box, editorViewport(), canvasClientRect())
       return screen === undefined ? [] : [screen]
     })
+  }
+  const editorCovers = (item: Pick<EditorSpaceItem, 'nodeId' | 'node' | 'space'>): readonly EditorWorldRect[] => {
+    const space = mediaScreenRect(dragged(item.node, item.nodeId), item.space, editorViewport(), canvasClientRect())
+    return space === undefined ? [] : nodeCovers(item.nodeId).filter((box) =>
+      box.x < space.x + space.width && box.x + box.width > space.x && box.y < space.y + space.height && box.y + box.height > space.y)
   }
   const audioRecorders = createAudioRecorders()
   const visibleEditorSpaceKeys = (): readonly string[] => {
@@ -4851,6 +4853,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             action: { kind: 'host', action: 'removeBoundaryItem', params: { graphId: wall.graphId, item: wall.item } },
           }] })
         }
+        const boundaryGraphId = hit.kind === 'boundary-pin' || hit.kind === 'boundary-header' || hit.kind === 'boundary-body'
+          ? currentGraphId(tab)
+          : wall?.graphId ?? ('node' in hit && hit.node.frame !== undefined ? subgraphDefIdOf(hit.node.node.type) : undefined)
+        if (boundaryGraphId !== undefined && boundaryGraphId !== tab.store.doc.root) {
+          const boundary = tab.store.doc.graphs[boundaryGraphId]?.boundary
+          additionalGroups.push({ group: '46-boundary-cleanup', items: [{
+            id: 'core.boundary.removeDisconnected', label: message('boundaryPanel.removeDisconnected.menu'), icon: 'trash-2', keepWhenDisabled: true,
+            disabled: isReadOnlyTab(tab) || !['inputs', 'outputs'].some((side) => boundaryItems(boundary, side as 'inputs' | 'outputs').some(isDisconnectedBoundaryItem)),
+            action: { kind: 'host', action: 'removeDisconnectedBoundaryItems', params: { graphId: boundaryGraphId } },
+          }] })
+        }
         if (hit.kind === 'boundary-pin' && (hit.regionIndex || hit.regionUntil)) {
           const reg = props.app.registryForTab(tab)
           if (reg !== undefined) {
@@ -5433,6 +5446,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (typeof graphId !== 'string' || typeof item !== 'string') return
         props.app.boundaryFocus.set({ tabId: m.tab.id, graphId, item })
         props.app.boundaryRemoval.set({ tabId: m.tab.id, graphId, item })
+        const zone = panelDockZone(props.app.panels, props.app.dock, 'boundary')
+        if (zone !== undefined) setPanelOpen(props.app.panels, props.app.dock, 'boundary', zone, true)
+      },
+      removeDisconnectedBoundaryItems: (params, m) => {
+        if (refuseFrozenEdit() || !params || typeof params !== 'object' || Array.isArray(params)) return
+        const { graphId } = params as JsonObject
+        if (typeof graphId !== 'string') return
+        props.app.boundaryRemoval.set({ tabId: m.tab.id, graphId })
         const zone = panelDockZone(props.app.panels, props.app.dock, 'boundary')
         if (zone !== undefined) setPanelOpen(props.app.panels, props.app.dock, 'boundary', zone, true)
       },
@@ -7062,7 +7083,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           : undefined
       const currentDiagnostics = composeCanvasProblemDiagnostics({
         owned: problems().filter((diagnostic) =>
-          diagnostic.owner === tab.id && (diagnostic.origin === 'compile' || diagnostic.origin === 'validation' || diagnostic.code === 'schema.unreadableNode')),
+          diagnostic.owner === tab.id && (diagnostic.origin === 'compile' || diagnostic.origin === 'validation' || diagnostic.origin === 'import' || diagnostic.code === 'schema.unreadableNode')),
         scene: instanceDiagnostics(),
         ...(tab.execution && exec?.artifact !== undefined ? { artifact: exec.artifact.diagnostics } : {}),
         ...(exec === undefined ? {} : { execution: executionProblemDiagnostics(exec) }),
@@ -9594,6 +9615,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 scale={editorViewport().scale * currentItem().paintScale}
                 opacity={currentItem().opacity}
                 canvas={canvasEl}
+                covers={nodeCovers(id)}
                 videoPreferences={(() => {
                   docTick()
                   const tab = activeTab()
@@ -9620,6 +9642,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 scale={editorViewport().scale * currentItem().paintScale}
                 opacity={currentItem().opacity}
                 canvas={canvasEl}
+                covers={nodeCovers(id)}
                 onActiveChange={(active) => setCanvasMediaActive(`media:${id}`, active)}
               />
             </Show>
@@ -9972,6 +9995,19 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             if (!controller.signal.aborted) setCropRegions(regions)
           })().catch(() => { /* An expired result leaves the picture explicitly unknown. */ })
         })
+        const [incomingRegions, setIncomingRegions] = createSolidSignal<Json>()
+        createEffect(() => {
+          docTick(); executions()
+          const at = valueTarget()
+          if (!at || at.current.row.viewId !== 'core.regions') return
+          const inputId = at.current.field.parts?.reads['incoming']
+          if (!inputId || !at.current.wiredParts.has('incoming')) { setIncomingRegions(undefined); return }
+          const abort = new AbortController()
+          onCleanup(() => abort.abort())
+          void readEditorRegions(props.app, at.tab, { ...at.target, inputId }, abort.signal).then((value) => {
+            if (!abort.signal.aborted) setIncomingRegions(value)
+          }).catch(() => undefined)
+        })
         // Points wired into the shape picture: placed in a Points node's picture
         // before a run, or read from the node that gives them once a run holds them.
         const [shapeWired, setShapeWired] = createSolidSignal<Readonly<Record<string, Json>>>({})
@@ -10029,10 +10065,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         createEffect(() => {
           docTick(); executions()
           const at = valueTarget()
-          if (at === undefined || !['core.crop', 'core.trim', 'core.shape'].includes(at.current.row.viewId)) return
+          if (at === undefined || !['core.crop', 'core.trim', 'core.shape', 'core.regions'].includes(at.current.row.viewId)) return
           const graph = at.tab.store.doc.graphs[at.target.graphId]
           const resolve = props.app.registryForTab(at.tab)?.resolve
-          const inputId = at.current.field.parts?.reads[{ 'core.crop': 'input', 'core.shape': 'image' }[at.current.row.viewId] ?? 'video']
+          const inputId = at.current.field.parts?.reads[{ 'core.crop': 'input', 'core.shape': 'image', 'core.regions': 'image' }[at.current.row.viewId] ?? 'video']
           const backend = props.app.backendForTab(at.tab)
           if (!graph || !resolve || !inputId || backend.protocol !== 'dinkster') return
           const source = mediaBeforeRun(graph, resolve, { nodeId: at.target.nodeId, inputId })
@@ -10072,7 +10108,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         })
         const mediaPicture = () => {
           const at = valueTarget()
-          if (!at || !['core.crop', 'core.trim', 'core.shape'].includes(at.current.row.viewId)) return undefined
+          if (!at || !['core.crop', 'core.trim', 'core.shape', 'core.regions'].includes(at.current.row.viewId)) return undefined
           const node = at.tab.store.doc.graphs[at.target.graphId]?.nodes[at.target.nodeId]
           const schema = node && props.app.registryForTab(at.tab)?.resolve(node.type)
           // A field with nothing stored holds what its row shows: an automatic
@@ -10101,7 +10137,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           }
           return {
             field: (part: string): Json | undefined => (at.current.wiredParts.has(part) ? at.current.carriedParts[part] ?? shapeWired()[part]
-              : row(part) === undefined ? undefined : node?.values[row(part)!] ?? shown(row(part)!)) as Json | undefined,
+              : row(part) === undefined ? undefined : node && Object.hasOwn(node.values, row(part)!)
+                ? node.values[row(part)!] : shown(row(part)!)) as Json | undefined,
             choice: (id: string) => node?.dynamic?.[id]?.selected,
             fixed,
             wireColor: (part: string) => {
@@ -10141,7 +10178,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           // The size the picture knows is stored only with the person's own
           // edit of this node, in the same undo step; opening never writes it.
           const source = pictureSource(), editor = mediaPicture(), at = valueTarget()
-          if (!source || !editor || !at || source.owner !== pictureOwner() || at.current.row.viewId === 'core.shape') return
+          if (!source || !editor || !at || source.owner !== pictureOwner() || ['core.shape', 'core.regions'].includes(at.current.row.viewId)) return
           const facts = at.current.row.viewId === 'core.crop'
             ? { last_width: source.media.width, last_height: source.media.height }
             : { last_fps: source.media.fps, last_duration: source.duration }
@@ -10269,6 +10306,24 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 {(at) => <CameraAngleSpace fields={at().fields} readOnly={readOnly()} commit={at().commit} />}
               </Show>
               <Show when={mediaPicture()}>{(at) => <Switch>
+                <Match when={item()?.row.viewId === 'core.regions'}>
+                  <RegionsSpace source={pictureSource()} field={at().field} choice={at().choice} fixed={at().fixed} commit={at().commit}
+                    incoming={incomingRegions()} wired={item()?.wiredParts.has('incoming') === true}
+                    runKey={(() => { executions(); const target = valueTarget(); return target && props.app.executionForTab(target.tab)?.key })()}
+                    color={presentedType(defaultTokens, { kind: 'concrete', name: 'REGION' }).color}
+                    openSections={['text', 'position'].filter((section) => {
+                      const target = valueTarget()
+                      return target && target.tab.store.doc.view.graphs[target.target.graphId]?.nodes[target.target.nodeId]
+                        ?.sections?.[`${target.current.row.valueKey}.${section}`]?.collapsed === false
+                    })}
+                    setSection={(section, open) => {
+                      const target = valueTarget()
+                      if (target) void props.app.dispatchTo(target.tab, { command: 'view.setSectionCollapsed', params: {
+                        ...target.target, sectionId: `${target.current.row.valueKey}.${section}`, collapsed: open ? false : null,
+                      } })
+                    }}
+                    measured={(height) => { const current = item(); if (current) measureEditorControls(current, height) }} />
+                </Match>
                 <Match when={item()?.row.viewId === 'core.shape'}>
                   <ShapeSpace source={pictureSource()} field={at().field} choice={at().choice} fixed={at().fixed} wireColor={at().wireColor} commit={at().commit}
                     points={item()?.field.spec.options?.['points'] === true}
@@ -10336,21 +10391,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                     scale={editorViewport().scale * current().paintScale}
                     opacity={current().opacity}
                     heading={current().heading}
+                    covers={nodeCovers(current().id)}
                     hovered={(() => {
                       const pointer = previewPointer()
                       const area = rect()
                       return pointer !== undefined && pointer.x >= area.x && pointer.x < area.x + area.width &&
                         pointer.y >= area.y && pointer.y < area.y + area.height
-                    })()}
-                    clip={current().heading === undefined ? undefined : (() => {
-                      const area = rect()
-                      const canvas = canvasClientRect()
-                      return {
-                        top: Math.max(0, canvas.top - area.y),
-                        right: Math.max(0, area.x + area.width - canvas.left - canvas.width),
-                        bottom: Math.max(0, area.y + area.height - canvas.top - canvas.height),
-                        left: Math.max(0, canvas.left - area.x),
-                      }
                     })()}
                     canvas={canvasEl}
                     onPrevious={() => page(current().output.index - 1)}
@@ -10722,8 +10768,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                     } else if (action === 'check-problem-fix' || action === 'apply-problem-fix') {
                       const tab = activeTab()
                       if (tab === undefined || open.owner !== problemBoxHost?.owner() || line.fix === undefined) return
-                      if (action === 'check-problem-fix') props.app.problemFixes.recheck(tab, line.fix.key)
-                      else void props.app.problemFixes.apply(tab, [line.fix])
+                      if (action === 'check-problem-fix') {
+                        props.app.problemFixes.recheck(tab, line.fix.key)
+                        refreshProblemBox()
+                      } else void props.app.problemFixes.apply(tab, [line.fix]).then(refreshProblemBox)
                     } else if (action === 'show-log') {
                       openExecutionLogForNode(open.nodeId)
                     } else if (action === 'dismiss-run') {

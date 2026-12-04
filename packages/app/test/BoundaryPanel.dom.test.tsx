@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
 
-import { asNodeId, asPortId, boundaryItems, registerCatalog, setLocale, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
+import { buildScene, defaultTokens } from '@dinkster/canvas'
+import { asNodeId, asPortId, boundaryItems, documentResolver, registerCatalog, setLocale, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import { render } from 'solid-js/web'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppState, pushGraph, truncateGraphStack } from '../src/app-state.js'
 import { BoundaryPanel } from '../src/BoundaryPanel.js'
+import { canvasMeasures } from '../src/canvas-measures.js'
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 import { buildScene, defaultTokens } from '@dinkster/canvas'
 import { canvasMeasures } from '../src/canvas-measures.js'
@@ -552,6 +554,38 @@ describe('BoundaryPanel rows and settings', () => {
     expect(root.querySelector<HTMLButtonElement>('[data-testid="boundary-show-select"]')!.textContent).toBe('Its own rule')
     expect(root.querySelector<HTMLInputElement>('[data-testid="boundary-show-formula"]')!.value).toBe('linked(mask)')
     expect(app.boundaryFocus.get()?.item).toBe('strength')
+    unmount()
+  })
+
+  it('removes disconnected pins from the entered view without moving either open frame body, with one Undo', async () => {
+    const original = blendDocument()
+    const source: WorkflowDocument = { ...original, graphs: { ...original.graphs, sub: { ...original.graphs.sub!,
+      boundary: { body: [...original.graphs.sub!.boundary!.body, {
+        kind: 'output', id: 'unused', displayName: 'a much longer unused result',
+        binds: { kind: 'unbound', type: { kind: 'concrete', name: 'IMAGE' } },
+      }] },
+    } }, view: { ...original.view, graphs: { ...original.view.graphs, g0: { nodes: {
+      occ: { position: { x: 100, y: 80 }, frame: { open: true } },
+      occ2: { position: { x: 800, y: 120 }, frame: { open: true } },
+    } } } } }
+    const { app, tab, root, unmount } = await mountPanel({ document: source })
+    const positions = () => buildScene({ document: tab.store.doc, graphId: 'g0',
+      resolve: documentResolver(tab.store.doc, app.registryForTab(tab)!.resolve), tokens: defaultTokens,
+      ...canvasMeasures(() => app.widgetRegistryForTab(tab)),
+    }).nodes.map((node) => ({ id: node.id, x: node.x, y: node.y }))
+    const before = tab.store.doc
+    const painted = positions()
+    app.boundaryRemoval.set({ tabId: tab.id, graphId: 'sub' })
+    const confirmation = root.querySelector('[data-testid="boundary-remove-disconnected-confirm"]')!
+    expect(confirmation).not.toBeNull()
+    ;[...confirmation.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Remove')!.click()
+    await idle(root)
+    expect(itemOf(app, 'unused')).toBeUndefined()
+    expect(positions()).toEqual(painted)
+    expect(tab.store.doc.graphs.sub!.nodes).toEqual(before.graphs.sub!.nodes)
+    expect(tab.store.undo()).toBe(true)
+    expect(tab.store.doc).toEqual(before)
+    expect(positions()).toEqual(painted)
     unmount()
   })
 

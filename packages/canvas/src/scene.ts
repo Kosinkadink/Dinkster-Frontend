@@ -38,6 +38,7 @@ import {
   hasPreviewSurface,
   innerConstructAddress,
   inputsOf,
+  isMathExpressionGrammar,
   isOccurrenceKeyWithin,
   isPortEndpoint,
   isRerouteRef,
@@ -396,6 +397,8 @@ export interface SceneNode {
   readonly videoPreview?: true
   /** Declared final preview is text rather than a picture. */
   readonly textPreview?: true
+  /** An expression result reserves one text row even before its value is known. */
+  readonly textResultRow?: true
   /** The open node's preview is folded to its caption row. */
   readonly previewFolded?: true
   /** A minimized node's preview was opened by its caption; minimized previews start folded. */
@@ -1650,6 +1653,10 @@ export function buildScene(input: BuildSceneInput): Scene {
     boundaryTypes,
   }
   const solvedTypes = solveGraphTypes(effectiveGraph, input.resolve, solveOptions)
+  parentConstraints.forEach((constraint, index) => {
+    const type = solvedTypes.projectedInputTypeOf(index)
+    if (type !== undefined) parentInputTypes.set(constraint.identity, type)
+  })
   const replacementTypes = new Map<string, TypeExpr | undefined>()
   const replacementInputType = (node: NodeId, port: string, replaceBinding: boolean): TypeExpr | undefined => {
     if (!replaceBinding && (projectedInputs.get(node)?.has(port) || !baseConnectivityOf(node).isInputConnected(port))) return undefined
@@ -1946,6 +1953,9 @@ export function buildScene(input: BuildSceneInput): Scene {
         : {}),
       ...(previewOutputs.some((output) => output.type.kind === 'concrete' && output.type.name === 'STRING')
         ? { textPreview: true as const }
+        : {}),
+      ...(schema?.mirror?.kind === 'expression' && isMathExpressionGrammar(schema.mirror.grammarVersion)
+        ? { textResultRow: true as const }
         : {}),
       ...(view?.previewFolded === true ? { previewFolded: true as const } : {}),
       ...(view?.collapsed === true && view.minimizedPreviewOpen === true ? { minimizedPreviewOpen: true as const } : {}),
@@ -3220,6 +3230,14 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
       const y = reroute?.y ?? (source === undefined ? undefined : pin !== undefined ? source.y + pin.y
         : row === undefined ? undefined : source.y + row.y + row.height / 2)
       if (y !== undefined) pinY.set(key, y + offsetY - node.y)
+    }
+    const keptHeights = input.document.view.graphs[graphId]?.boundaryPinHeights
+    for (const side of ['inputs', 'outputs'] as const) {
+      for (const item of boundaryItems(input.document.graphs[graphId]!.boundary, side)) {
+        const y = keptHeights?.[side]?.[item.id]
+        if (item.binds.kind === 'unbound' && y !== undefined)
+          pinY.set(`${side === 'inputs' ? 'in' : 'out'}:${item.id}`, y + offsetY - node.y)
+      }
     }
     const carriedInputs = new Set(node.node.region?.kind === 'repeat'
       ? node.node.region.statePorts ?? [] : [])
