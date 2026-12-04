@@ -489,8 +489,6 @@ export interface InteractionHost {
     readonly materialize: readonly MaterializeStep[]
     readonly input: { readonly x: number; readonly y: number; readonly nodeTop: number; readonly nodeBottom: number }
   }): void
-  /** A fresh wire released on a pin whose type does not fit; no edit is made. */
-  onLinkDropTypeMismatch?(from: TypeExpr, to: TypeExpr): void
   /** Double-click on an ordinary link; the host chooses reroute vs node splice. */
   onLinkDoubleClick?(context: LinkDoubleClickContext, screenX: number, screenY: number): void
   /**
