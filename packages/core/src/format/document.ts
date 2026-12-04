@@ -386,6 +386,8 @@ export interface WidgetTapBoundaryBinding {
 export interface UnboundBoundaryBinding {
   readonly kind: 'unbound'
   readonly type: TypeExpr
+  /** An output passing through the named input of this same boundary. */
+  readonly fromInput?: string
   readonly node?: never
   readonly port?: never
   readonly tap?: never
@@ -672,7 +674,7 @@ export interface OccurrenceTopology {
 
 const boundaryBindingIdentity = (binding: BoundaryBinding): readonly Json[] =>
   binding.kind === 'unbound'
-    ? [binding.kind, binding.type as unknown as Json, ...(binding.viaReroute !== undefined ? [binding.viaReroute] : [])]
+    ? [binding.kind, binding.type as unknown as Json, ...(binding.viaReroute !== undefined ? [binding.viaReroute] : []), ...(binding.fromInput === undefined ? [] : [{ fromInput: binding.fromInput }])]
     : binding.kind === 'widgetTap'
     ? [binding.kind, binding.node, binding.tap, ...(binding.viaReroute !== undefined ? [binding.viaReroute] : [])]
     : [

@@ -30,7 +30,7 @@ import { groupAllocationFloor } from '../group-alloc.js'
 import { asNodeId, asPortId, isPortEndpoint, isRerouteRef, isWidgetTapRef, sameEndpoint, samePortRef, type LinkEndpoint, type PortRef } from '../ids.js'
 import { subgraphDefIdOf } from '../invariants.js'
 import { allocateOne, graphAllocator } from './alloc.js'
-import { buildRerouteIndex, rerouteDriverOf, wouldCreateRerouteCycle, wouldCreateTapCycle } from '../reroute.js'
+import { buildRerouteIndex, rerouteBoundaryInput, rerouteDriverOf, wouldCreateRerouteCycle, wouldCreateTapCycle } from '../reroute.js'
 import { createTransactionBuilder, executeCommand, type CommandDefinition, type CommandExecutionContext, type TransactionBuilder } from './contract.js'
 import { BOUNDARY_COMMANDS } from './boundary-commands.js'
 import { SUBGRAPH_COMMANDS } from './subgraph-commands.js'
@@ -2960,6 +2960,10 @@ const rerouteRemove: CommandDefinition = {
         if (binding.viaReroute === undefined || !removed.has(binding.viaReroute)) return [binding]
         const { viaReroute, ...direct } = binding
         const ends = side === 'inputs' ? survivingTargets(viaReroute) : [survivingSource(viaReroute)].filter((end) => end !== undefined)
+        if (ends.length === 0 && side === 'outputs' && binding.kind === 'unbound') {
+          const input = rerouteBoundaryInput(def, viaReroute)
+          if (input !== undefined) return [{ kind: 'unbound', type: binding.type, fromInput: input.id }]
+        }
         return ends.length === 0 ? [direct] : ends.map((end): BoundaryBinding => isRerouteRef(end)
           ? { ...direct, viaReroute: end.reroute }
           : isWidgetTapRef(end) ? { kind: 'widgetTap', node: end.node, tap: end.tap }

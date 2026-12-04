@@ -1327,6 +1327,11 @@ function compileImpl(
         }))
         return undefined
       }
+      if (item.binds.kind === 'unbound' && item.binds.fromInput !== undefined) {
+        const route = [...boundaryRoute, { graph: child.id, boundaryId: item.id, binding: item.binds }]
+        if (routeIsSuppressed([...path, node.id], delivery, route)) return undefined
+        return { structuralSource: { path, defId, endpoint: { node: node.id, tap: asPortId(item.binds.fromInput) } } }
+      }
       if (item.binds.viaReroute !== undefined) {
         const route = [...boundaryRoute, { graph: child.id, boundaryId: item.id, binding: item.binds }]
         if (routeIsSuppressed([...path, node.id], delivery, route)) return undefined

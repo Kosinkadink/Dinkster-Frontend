@@ -2301,12 +2301,16 @@ export function buildScene(input: BuildSceneInput): Scene {
     const innerAnchor = (
       binds: BoundaryItem['binds'],
       direction: 'in' | 'out',
-    ): { x: number; y: number; end: Extract<SceneLinkEnd, { kind: 'port' | 'widgetTap' | 'reroute' }> } | undefined => {
+    ): { x: number; y: number; end: SceneLinkEnd } | undefined => {
       if (binds.viaReroute !== undefined) {
         const reroute = rerouteById.get(binds.viaReroute)
         return reroute && { x: reroute.x, y: reroute.y, end: { kind: 'reroute', reroute: reroute.id } }
       }
-      if (binds.kind === 'unbound') return undefined
+      if (binds.kind === 'unbound') {
+        if (direction !== 'out' || binds.fromInput === undefined) return undefined
+        const point = boundaryPin(inputsNode, binds.fromInput)
+        return point === undefined ? undefined : { ...point, end: { kind: 'boundary', side: 'inputs', item: binds.fromInput } }
+      }
       const node = byId.get(binds.node)
       if (!node) return undefined
       const edgeX = direction === 'out' ? node.x + node.layout.width : node.x

@@ -829,6 +829,16 @@ const boundaryUnbind: CommandDefinition = {
     return isObj(params) ? { ok: true, params: unbindParams(doc, params, context) } : undefined
   },
   run(doc, params, tx, context) {
+    if (isObj(params) && params.side === 'outputs' && params.kind === 'unbound' && typeof params.itemId === 'string') {
+      const def = graphOf(doc, params.graphId)
+      const found = def && findItem(def, 'outputs', params.itemId)
+      if (found?.item.binds.kind !== 'unbound' ||
+          found.item.binds.viaReroute !== params.viaReroute || found.item.binds.fromInput !== params.fromInput)
+        return [err('boundary.bindMissing', 'boundary.unbind: output source is missing')]
+      tx.set(['graphs', def!.id, 'boundary'], withBoundaryItems(def!.boundary, 'outputs',
+        boundaryItems(def!.boundary, 'outputs').filter((item) => item.id !== params.itemId)) as unknown as Json)
+      return []
+    }
     if (!isObj(params) || typeof params.graphId !== 'string' || !isSide(params.side) || typeof params.itemId !== 'string' || bindingFromParams(params, params.side) === undefined)
       return [err('params.invalid', "boundary.unbind: params must identify one port binding, or one outputs-side widget tap")]
     const def = graphOf(doc, params.graphId)
@@ -1088,7 +1098,7 @@ const boundarySetVisible: CommandDefinition = {
 
 const boundaryInsertReroute: CommandDefinition = {
   id: 'boundary.insertReroute',
-  run(doc, params, tx) {
+  run(doc, params, tx, context) {
     if (!isObj(params) || typeof params.graphId !== 'string' || !isSide(params.side) ||
         typeof params.itemId !== 'string' || !isObj(params.binding) ||
         !isObj(params.position) || !Number.isFinite(params.position.x) || !Number.isFinite(params.position.y))
@@ -1099,8 +1109,20 @@ const boundaryInsertReroute: CommandDefinition = {
     const bindings = found === undefined ? [] : [found.item.binds, ...(found.item.alsoBinds ?? [])]
     const index = bindings.findIndex((binding) => canonicalJson(binding as unknown as Json) === canonicalJson(params.binding!))
     const binding = bindings[index]
+    if (binding?.kind === 'unbound' && binding.fromInput !== undefined && params.side === 'outputs') {
+      const input = findItem(def, 'inputs', binding.fromInput)
+      if (input === undefined) return [err('boundary.bindMissing', 'boundary.insertReroute: input source is missing')]
+      const diagnostics = boundaryInsertReroute.run(doc, {
+        ...params, side: 'inputs', itemId: input.item.id, binding: input.item.binds as unknown as Json,
+      }, tx, context)
+      if (diagnostics.length > 0) return diagnostics
+      const updated = findItem(tx.current.graphs[def.id]!, 'inputs', input.item.id)!
+      tx.set([...found!.path, 'binds'], { kind: 'unbound', type: binding.type,
+        viaReroute: updated.item.binds.viaReroute } as unknown as Json)
+      return []
+    }
     if (found === undefined || binding === undefined || binding.kind === 'construct' ||
-        binding.kind === 'unbound' && binding.viaReroute === undefined)
+        binding.kind === 'unbound' && binding.viaReroute === undefined && params.side !== 'inputs')
       return [err('boundary.bindMissing', 'boundary.insertReroute: wire binding is missing')]
     const alloc = graphAllocator(tx, def.id, def)
     const rerouteId = alloc.mint('r')
@@ -1108,9 +1130,9 @@ const boundaryInsertReroute: CommandDefinition = {
     alloc.commit()
     const endpoint = binding.viaReroute !== undefined ? { reroute: binding.viaReroute }
       : binding.kind === 'widgetTap' ? { node: binding.node, tap: binding.tap }
-        : { node: binding.node, port: binding.port }
+        : binding.kind === 'unbound' ? undefined : { node: binding.node, port: binding.port }
     tx.set(['graphs', def.id, 'reroutes', rerouteId], { id: rerouteId })
-    tx.set(['graphs', def.id, 'links', linkId], {
+    if (endpoint !== undefined) tx.set(['graphs', def.id, 'links', linkId], {
       id: linkId,
       from: params.side === 'inputs' ? { reroute: rerouteId } : endpoint,
       to: params.side === 'inputs' ? endpoint : { reroute: rerouteId },

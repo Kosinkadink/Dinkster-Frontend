@@ -12,8 +12,18 @@ export function removeDefinitionLink(graphId: string, linkId: string, tx: Transa
 /** Run after the whole edit, so a batch can reconnect a wire before its bends are pruned. */
 export function pruneDetachedBoundaryReroutes(before: WorkflowDocument, tx: TransactionBuilder): void {
   for (const [graphId, old] of Object.entries(before.graphs)) {
-    const graph = tx.current.graphs[graphId]
+    let graph = tx.current.graphs[graphId]
     if (graph === undefined || graph === old || old.boundary === undefined) continue
+    const inputIds = new Set(boundaryItems(graph.boundary, 'inputs').map((item) => item.id))
+    const outputs = boundaryItems(graph.boundary, 'outputs')
+    if (outputs.some((item) => item.binds.kind === 'unbound' && item.binds.fromInput !== undefined && !inputIds.has(item.binds.fromInput))) {
+      tx.set(['graphs', graphId, 'boundary'], withBoundaryItems(graph.boundary, 'outputs', outputs.map((item) => {
+        if (item.binds.kind !== 'unbound' || item.binds.fromInput === undefined || inputIds.has(item.binds.fromInput)) return item
+        const { fromInput: _input, ...binds } = item.binds
+        return { ...item, binds }
+      })) as unknown as Json)
+      graph = tx.current.graphs[graphId]!
+    }
     const items = new Map((['inputs', 'outputs'] as const).flatMap((side) =>
       boundaryItems(graph.boundary, side)).map((item) => [item.id, item]))
     if (!Object.keys(old.links).some((id) => graph.links[id] === undefined) &&

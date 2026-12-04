@@ -279,9 +279,9 @@ function routeCommandForScene(
   if (command === 'reroute.insert' && typeof params.linkId === 'string') {
     const link = scene.links.find((link) => link.id === params.linkId)
     const binding = link?.boundaryBinding
-    const boundary = link?.from.kind === 'boundary' ? link.from : link?.to.kind === 'boundary' ? link.to : undefined
-    const frameEnd = link?.from.kind === 'port' && link.from.node === link.source?.frameId ? link.from
-      : link?.to.kind === 'port' && link.to.node === link.source?.frameId ? link.to : undefined
+    const boundary = link?.to.kind === 'boundary' ? link.to : link?.from.kind === 'boundary' ? link.from : undefined
+    const frameEnd = link?.to.kind === 'port' && link.to.node === link.source?.frameId ? link.to
+      : link?.from.kind === 'port' && link.from.node === link.source?.frameId ? link.from : undefined
     const itemId = boundary?.item ?? frameEnd?.port
     if (link?.boundary && binding !== undefined && itemId !== undefined) {
       const position = params.position
@@ -328,12 +328,12 @@ function routeCommandForScene(
   if (command === 'link.disconnect' && typeof params.linkId === 'string') {
     const link = scene.links.find((link) => link.id === params.linkId)
     const binding = link?.boundaryBinding
-    const boundary = link?.from.kind === 'boundary' ? link.from : link?.to.kind === 'boundary' ? link.to : undefined
-    const frameEnd = link?.from.kind === 'port' && link.from.node === link.source?.frameId ? link.from
-      : link?.to.kind === 'port' && link.to.node === link.source?.frameId ? link.to : undefined
+    const boundary = link?.to.kind === 'boundary' ? link.to : link?.from.kind === 'boundary' ? link.from : undefined
+    const frameEnd = link?.to.kind === 'port' && link.to.node === link.source?.frameId ? link.to
+      : link?.from.kind === 'port' && link.from.node === link.source?.frameId ? link.from : undefined
     const item = boundary?.item ?? frameEnd?.port
     if (link?.boundary && link.effectiveIdentity === undefined && link.effectiveIdentities === undefined &&
-        binding !== undefined && binding.kind !== 'unbound' && item !== undefined)
+        binding !== undefined && (binding.kind !== 'unbound' || boundary?.side === 'outputs' || frameEnd === link.to) && item !== undefined)
       return { command: 'boundary.unbind', params: { graphId: link.source?.graphId ?? scene.graphId,
         side: boundary?.side ?? (frameEnd === link.from ? 'inputs' : 'outputs'), itemId: item, ...binding,
       } }

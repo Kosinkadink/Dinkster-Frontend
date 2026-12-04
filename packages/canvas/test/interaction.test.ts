@@ -5948,6 +5948,53 @@ describe('link double-click interaction', () => {
         expect(store.undo()).toBe(true)
       }
       expect(store.undo()).toBe(true)
+      if (side === 'inputs' && entered && !repeat) {
+        const outputCount = boundaryItems(store.doc.graphs.detail!.boundary, 'outputs').length
+        harness.swapScene(scene())
+        const outputs = scene().boundaryNodes.find((panel) => panel.side === 'outputs')!
+        const add = outputs.layout.pins.find((pin) => pin.portId === BOUNDARY_ADD_SLOT)!
+        harness.fire('pointermove', dot.x, dot.y)
+        harness.fire('pointerdown', dot.x + REROUTE_SOCKET_OFFSET, dot.y)
+        harness.fire('pointermove', outputs.x, outputs.y + add.y, { buttons: 1 })
+        harness.fire('pointerup', outputs.x, outputs.y + add.y)
+        const created = boundaryItems(store.doc.graphs.detail!.boundary, 'outputs').at(-1)!
+        expect(boundaryItems(store.doc.graphs.detail!.boundary, 'outputs')).toHaveLength(outputCount + 1)
+        expect(created.binds.viaReroute).toBe(id)
+        expect(store.dispatch({ command: 'reroute.remove', params: { graphId: 'detail', rerouteIds: [id] } }).ok).toBe(true)
+        expect(boundaryItems(store.doc.graphs.detail!.boundary, 'outputs').at(-1)!.binds)
+          .toEqual({ kind: 'unbound', type: { kind: 'concrete', name: 'IMAGE' }, fromInput: 'image' })
+        expect(scene().links.find((link) => link.to.kind === 'boundary' && link.to.item === created.id)?.from)
+          .toEqual({ kind: 'boundary', side: 'inputs', item: 'image' })
+        const reopened = loadDocument(JSON.parse(JSON.stringify(store.doc))).document!
+        const wired = { ...reopened, graphs: { ...reopened.graphs, root: { ...reopened.graphs.root!, links: {
+          feed: { id: 'feed', from: { node: 'imageA', port: 'image' }, to: { node: 'first', port: 'image' } },
+          consume: { id: 'consume', from: { node: 'first', port: created.id }, to: { node: 'second', port: 'image' } },
+        } } } } as unknown as WorkflowDocument
+        const run = compile({ document: wired, revision: 1, resolve: resolveBoundarySample,
+          scope: { kind: 'full' }, connection: 'bend' as never, schemaHash: 'sample' })
+        expect(run.ok, JSON.stringify(run)).toBe(true)
+        if (run.ok) expect(run.artifact.prompt['second.sample']!.inputs.image).toEqual(['imageA', 0])
+        const direct = scene().links.find((link) => link.to.kind === 'boundary' && link.to.item === created.id)!
+        const rebend = store.dispatch(commandForScene(scene(), { command: 'reroute.insert', params: {
+          graphId: scene().graphId, linkId: direct.id, position: { x: 600, y: 350 },
+        } }, store.doc))
+        expect(rebend.ok, JSON.stringify(rebend)).toBe(true)
+        const nextId = Object.keys(store.doc.graphs.detail!.reroutes)[0]!
+        expect(boundaryItems(store.doc.graphs.detail!.boundary, 'outputs').at(-1)!.binds.viaReroute).toBe(nextId)
+        expect(store.dispatch({ command: 'reroute.remove', params: { graphId: 'detail', rerouteIds: [nextId] } }).ok).toBe(true)
+        expect(boundaryItems(store.doc.graphs.detail!.boundary, 'outputs').at(-1)!.binds)
+          .toEqual({ kind: 'unbound', type: { kind: 'concrete', name: 'IMAGE' }, fromInput: 'image' })
+        const detached = scene().links.find((link) => link.to.kind === 'boundary' && link.to.item === created.id)!
+        expect(store.dispatch(commandForScene(scene(), { command: 'link.disconnect', params: {
+          graphId: scene().graphId, linkId: detached.id,
+        } }, store.doc)).ok).toBe(true)
+        expect(boundaryItems(store.doc.graphs.detail!.boundary, 'outputs')).toHaveLength(outputCount)
+        expect(store.undo()).toBe(true)
+        expect(store.undo()).toBe(true)
+        expect(store.undo()).toBe(true)
+        expect(store.undo()).toBe(true)
+        expect(store.undo()).toBe(true)
+      }
       expect(store.dispatch({ command: 'reroute.remove', params: { graphId: 'detail', rerouteIds: [id] } }).ok).toBe(true)
       expect(store.doc.graphs.detail!.boundary).toEqual(document.graphs.detail!.boundary)
       expect(store.doc.graphs.detail!.links).toEqual({})

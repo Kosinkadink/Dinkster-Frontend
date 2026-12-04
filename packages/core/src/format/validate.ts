@@ -146,6 +146,7 @@ function checkBoundaryBinding(c: ShapeChecker, v: unknown, path: string): void {
   const kind = binding['kind']
   if (kind === 'unbound') {
     checkTypeExpr(c, binding['type'], `${path}.type`)
+    if (binding['fromInput'] !== undefined) c.str(binding['fromInput'], `${path}.fromInput`, { nonEmpty: true })
     if (binding['viaReroute'] !== undefined) c.str(binding['viaReroute'], `${path}.viaReroute`, { nonEmpty: true })
     for (const field of ['node', 'port', 'tap']) {
       if (binding[field] !== undefined) c.fail(`${path}.${field}`, `invalid on kind '${kind}'`)
@@ -177,6 +178,7 @@ function checkBoundaryItem(c: ShapeChecker, v: unknown, path: string, side: 'inp
   const primaryBinding = typeof v['binds'] === 'object' && v['binds'] !== null
     ? v['binds'] as Record<string, unknown>
     : undefined
+  if (primaryBinding?.['fromInput'] !== undefined && side !== 'outputs') c.fail(`${path}.binds.fromInput`, 'only boundary outputs can pass through an input')
   if (primaryBinding?.['kind'] === 'unbound') {
     if (v['alsoBinds'] !== undefined) c.fail(`${path}.alsoBinds`, 'an unattached boundary cannot fan out')
     if (v['promoted'] !== undefined) c.fail(`${path}.promoted`, 'an unattached boundary has no widget to promote')

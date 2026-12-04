@@ -641,6 +641,9 @@ function checkGraphDef(doc: WorkflowDocument, defId: string, def: GraphDef, diag
         }
         for (const b of [item.binds, ...(item.alsoBinds ?? [])]) {
           if (b.kind === 'unbound') {
+            if (b.fromInput !== undefined && (side !== 'outputs' ||
+                !boundaryItems(def.boundary, 'inputs').some((input) => input.id === b.fromInput)))
+              diags.push(diag('error', 'invariant', 'doc.boundary.missingInput', where(`boundary '${item.id}' passes through a missing input`)))
             if (item.alsoBinds !== undefined || item.promoted !== undefined) diags.push(diag('error', 'invariant', 'doc.boundary.unbound', where(`unattached boundary '${item.id}' cannot fan out or promote a widget`)))
             if (b.viaReroute !== undefined && (def.reroutes[b.viaReroute] === undefined ||
                 side === 'inputs' && (drivenReroutes.has(b.viaReroute) || boundaryReroutes.has(b.viaReroute))))
