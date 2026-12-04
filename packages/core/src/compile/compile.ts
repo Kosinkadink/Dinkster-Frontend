@@ -459,6 +459,7 @@ const branchNamesOf = (fn: FlatNode): readonly string[] =>
 interface NodeElab {
   /** All elaborated inputs, in interface order (ghosts included). */
   readonly inputs: readonly ElaboratedInput[]
+  readonly statePaths: ReadonlySet<string>
   /** All elaborated outputs, in interface order (ghosts included). */
   readonly outputs: readonly ElaboratedOutput[]
   /** Stored member keys of each group that holds outputs. */
@@ -1093,7 +1094,7 @@ function compileImpl(
       }
       return dormantInputs.get(port)!
     }
-    return { inputs, outputs, ...(e.outputMembers ? { outputMembers: e.outputMembers } : {}), ...(e.choices ? { choices: e.choices } : {}), submissionValues: e.submissionValues, inputsByValueKey, inputsByAddr, isDormantInput, outputsByAddr, outputIndexByAddr }
+    return { inputs, statePaths: new Set(e.statePaths), outputs, ...(e.outputMembers ? { outputMembers: e.outputMembers } : {}), ...(e.choices ? { choices: e.choices } : {}), submissionValues: e.submissionValues, inputsByValueKey, inputsByAddr, isDormantInput, outputsByAddr, outputIndexByAddr }
   }
 
   // -- Structural port resolution (walks definitions only; no flat state) ----
@@ -2157,6 +2158,7 @@ function compileImpl(
     for (const [key, value] of Object.entries(fn.node.values)) {
       const input = fn.elab.inputsByValueKey.get(key)
       if (!input) {
+        if (fn.elab.statePaths.has(key)) continue
         // Lists determine the rounds while Repeat keeps the typed count for switching back.
         if (fn.node.region?.kind === 'repeat' && key === '$times') continue
         // Dormant dynamic-scoped values (inactive combo branches, hidden

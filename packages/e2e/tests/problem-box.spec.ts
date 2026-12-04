@@ -93,6 +93,51 @@ test('import losses appear on the imported node', async ({ page }) => {
     .toHaveText('The file must be chosen again.')
 })
 
+test('Problems removes retained input findings when their node is deleted', async ({ page }, testInfo) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{
+      type: 'RequiredImage', displayName: 'Blur Image', category: 'test', source: 'v3', isOutputNode: true,
+      body: [{ kind: 'input', id: 'image', type: { kind: 'concrete', name: 'IMAGE' }, optional: false }],
+    }])
+    await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'deleted-problem', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'root', nodes: {
+        blur: { id: 'blur', type: 'RequiredImage', values: {} },
+      }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 } },
+      view: { graphs: { g0: { nodes: { blur: { position: { x: 100, y: 100 } } } } } },
+    }, 'Deleted problem')
+    const tab = app.activeTab()!
+    const result = app.compileTab(tab) as import('@dinkster/core').CompileResult
+    const missing = (result.ok ? result.artifact.diagnostics : result.diagnostics).find(diagnostic => diagnostic.code === 'compile.input.missing')!
+    if (!missing) throw new Error('Expected a real missing input compiler finding')
+    app.reportProblems(tab.id, [missing, {
+      ...missing, origin: 'validation', code: 'validation.missing-input', message: 'image needs a value or a wire.',
+    }, { severity: 'warning', origin: 'import', code: 'import.notice', message: 'Workflow notice remains.' }])
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  })
+  await openRailPanel(page, 'Problems')
+  const panel = page.getByTestId('problems-panel')
+  await expect(panel).toContainText('Blur Image')
+  await expect(panel).toContainText('is required')
+  await page.screenshot({ path: testInfo.outputPath('before-deletion.png'), animations: 'disabled' })
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.dispatchEditTo(app.activeTab()!, { command: 'node.remove', params: { graphId: 'g0', nodeIds: ['blur'] } })
+  })
+  await page.screenshot({ path: testInfo.outputPath('after-deletion.png'), animations: 'disabled' })
+  await expect(panel.locator('.problem-box-line')).toHaveCount(1)
+  await expect(panel).toContainText('Workflow notice remains.')
+  await expect(panel).not.toContainText('is required')
+  await expect(panel).not.toContainText('needs a value or a wire')
+  await page.getByTestId('graph-canvas').click({ position: { x: 500, y: 300 } })
+  await page.keyboard.press('Control+z')
+  await expect(panel).toContainText('Blur Image')
+  await expect(panel).toContainText('is required')
+  await expect(panel.locator('.problem-box-line')).toHaveCount(2)
+  await page.screenshot({ path: testInfo.outputPath('after-undo.png'), animations: 'disabled' })
+})
+
 test('a blocked tab opens its full reason in the shared box and toggles closed', async ({ page }) => {
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app

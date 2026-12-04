@@ -19,7 +19,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  DINKSTER_REF: d504286619e11a574080b4559fbd6606a5e5df3a
+  DINKSTER_REF: 36d28541199fec609ba4fcd118e5cc92620614b4
 
 jobs:
   validation-plan:

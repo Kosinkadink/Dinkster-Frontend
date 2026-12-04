@@ -211,7 +211,7 @@ import { RowFocusOverlay, type RowFocusState, type RowRepresentation } from './e
 import type { RowBox } from './editors/row-placement.js'
 import type { ExecutedImagePreview, SceneOverlayModel } from './scene-overlays.js'
 import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics, retainProvenExecution, withRecordedAutomaticValues, type SelectedInputPreview } from './scene-overlays.js'
-import { WorkflowViewWorker } from './workflow-view-worker.js'
+import { sameExecutionDocument, WorkflowViewWorker } from './workflow-view-worker.js'
 import { workflowScenes as buildWorkflowScenes, type WorkflowScenesInput } from './workflow-scenes.js'
 import { displayCompanionSources } from './display-companion-sources.js'
 import { compilerProblemMessage, composeCanvasProblemDiagnostics, deriveProblemProjection, executionProblemDiagnostics, problemDisplay, type NodeProblemKind, type NodeProblemMap } from './problem-display.js'
@@ -271,8 +271,9 @@ import { openVideoFramesPicture, VideoFramesSpace } from './InNodeVideoFrames.js
 import { imageCompareFrames, IMAGE_COMPARE_SIDES, readImageCompareInput, type ImageCompareSide } from './image-compare-frames.js'
 import { CropSpace, TrimSpace, type MediaPictureSource } from './InNodeMediaSpaces.js'
 import { ShapeSpace } from './InNodeShapeSpace.js'
+import { RegionsSpace } from './InNodeRegionsSpace.js'
 import { mediaBeforeRun, applyMediaEdits, pointsBeforeRun } from './media-before-run.js'
-import { openEditorPicture, readEditorCurve } from './in-node-editor-source.js'
+import { openEditorPicture, readEditorCurve, readEditorRegions } from './in-node-editor-source.js'
 import { openLoad3dSource } from './load3d-source.js'
 import { boundedVisibleOverlayKeys, mediaScreenRect, overlayClipStyle, retainActiveOverlayKeys, type EditorWorldRect } from './widget-editor-position.js'
 import { bindFocusedCanvasTestBridge } from './test-bridge.js'
@@ -6180,6 +6181,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     let workflowScenes: readonly { scene: Scene; path: readonly string[] }[] = []
     let workflowSceneOwner: string | undefined
     let workflowSceneGeneration = 0
+    let workflowSceneNonCurrent: { readonly sources: readonly unknown[]; readonly nonCurrentViews: ReadonlyMap<string, unknown>; readonly ready: boolean } | undefined
+    let workflowSceneCurrent: { readonly scene: Scene; readonly path: readonly string[] } | undefined
     let publishWorkflowScenes: (() => void) | undefined
     const workflowSceneWorker = new WorkflowViewWorker(
       () => new Worker(new URL('./workflow-scenes-worker-entry.ts', import.meta.url), { type: 'module' }),
@@ -6359,12 +6362,69 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       })()
       if (built === undefined) {
         if (previousBuild?.key === key && previousBuild.pathKey === pathKey) {
-          const positioned = withPendingSceneEdits(scene, Object.entries(doc.view.graphs).map(([graphId, view]) => ({
-            command: 'node.move', params: { graphId,
-              positions: Object.fromEntries(Object.entries(view.nodes).flatMap(([id, node]) =>
-                node.position === undefined ? [] : [[id, node.position]])),
-            } as unknown as Json,
-          })))
+          const baseDoc = presentedDocument ?? previousBuild.sourceDocument
+          const interimEdits: CommandInvocation[] = Object.entries(doc.view.graphs).flatMap(([viewGraphId, view]) => {
+            const baseView = baseDoc.view.graphs[viewGraphId]
+            const out: CommandInvocation[] = []
+            const nodePositions = Object.fromEntries(Object.entries(view.nodes).flatMap(([id, node]) =>
+              node.position === undefined ? [] : [[id, node.position]]))
+            if (Object.keys(nodePositions).length > 0) {
+              out.push({ command: 'node.move', params: { graphId: viewGraphId, positions: nodePositions } as unknown as Json })
+            }
+            for (const [id, node] of Object.entries(view.nodes)) {
+              const prev = baseView?.nodes[id]
+              if (node.size !== undefined && (prev?.size?.width !== node.size.width || prev?.size?.height !== node.size.height)) {
+                out.push({ command: 'view.setNodeSize', params: { graphId: viewGraphId, nodeId: id, size: node.size } as unknown as Json })
+              }
+              if (node.frame?.open === true && node.frame.width !== undefined && node.frame.height !== undefined &&
+                  (prev?.frame?.width !== node.frame.width || prev?.frame?.height !== node.frame.height)) {
+                out.push({
+                  command: 'view.setNodeSize',
+                  params: { graphId: viewGraphId, nodeId: id, size: { width: node.frame.width, height: node.frame.height } } as unknown as Json,
+                })
+              }
+              const folded = node.collapsed === true ? node.minimizedPreviewOpen !== true : node.previewFolded === true
+              const prevFolded = prev?.collapsed === true ? prev.minimizedPreviewOpen !== true : prev?.previewFolded === true
+              if (folded !== prevFolded) {
+                out.push({ command: 'view.setPreviewFolded', params: { graphId: viewGraphId, nodeId: id, folded } as unknown as Json })
+              }
+              if (node.color !== prev?.color) {
+                out.push({ command: 'view.setNodeColor', params: { graphId: viewGraphId, nodeId: id, color: node.color ?? null } as unknown as Json })
+              }
+            }
+            const reroutePositions = Object.fromEntries(Object.entries(view.reroutes ?? {}).flatMap(([id, reroute]) =>
+              reroute.position === undefined ? [] : [[id, reroute.position]]))
+            if (Object.keys(reroutePositions).length > 0) {
+              out.push({ command: 'reroute.move', params: { graphId: viewGraphId, positions: reroutePositions } as unknown as Json })
+            }
+            for (const side of ['inputs', 'outputs'] as const) {
+              const pos = view.boundary?.[side]?.position
+              if (pos !== undefined) {
+                out.push({ command: 'view.moveBoundaryNode', params: { graphId: viewGraphId, side, position: pos } as unknown as Json })
+              }
+            }
+            for (const [groupId, group] of Object.entries(view.groups ?? {})) {
+              const prevGroup = baseView?.groups?.[groupId]
+              if (prevGroup === undefined ||
+                  prevGroup.bounds.x !== group.bounds.x || prevGroup.bounds.y !== group.bounds.y ||
+                  prevGroup.bounds.width !== group.bounds.width || prevGroup.bounds.height !== group.bounds.height) {
+                out.push({ command: 'view.setGroupBounds', params: { graphId: viewGraphId, groupId, bounds: group.bounds } as unknown as Json })
+              }
+              if (prevGroup?.title !== group.title) {
+                out.push({ command: 'view.setGroupTitle', params: { graphId: viewGraphId, groupId, title: group.title } as unknown as Json })
+              }
+              if (prevGroup?.color !== group.color) {
+                out.push({ command: 'view.setGroupColor', params: { graphId: viewGraphId, groupId, color: group.color ?? null } as unknown as Json })
+              }
+            }
+            for (const groupId of Object.keys(baseView?.groups ?? {})) {
+              if (view.groups?.[groupId] === undefined) {
+                out.push({ command: 'view.removeGroup', params: { graphId: viewGraphId, groupId } as unknown as Json })
+              }
+            }
+            return out
+          })
+          const positioned = withPendingSceneEdits(scene, interimEdits)
           // Keep accepted field values usable while formula-dependent geometry catches up.
           const acceptedValues = (node: SceneNode): SceneNode => {
             const values = { ...node.node.values }
@@ -6386,7 +6446,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 ?.nodes[owner?.nodeId ?? node.source?.nodeId ?? node.id]
               if (stored === undefined) continue
               const value = stored.values[owner?.valueKey ?? row.valueKey]
-              const before = (presentedDocument ?? previousBuild.sourceDocument).graphs[owner?.graphId ?? node.source?.graphId ?? graphId]
+              const before = baseDoc.graphs[owner?.graphId ?? node.source?.graphId ?? graphId]
                 ?.nodes[owner?.nodeId ?? node.source?.nodeId ?? node.id]?.values[owner?.valueKey ?? row.valueKey]
               if (value === before) continue
               if (value === values[row.valueKey]) continue
@@ -6403,8 +6463,18 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             const accepted = acceptedValues(node)
             return accepted === node ? panel : { ...panel, layout: accepted.layout, fields: { ...panel.fields!, node: accepted.node } }
           })
-          if (positioned !== scene || nodes.some((node, index) => node !== scene.nodes[index])) {
-            scene = { ...positioned, nodes, boundaryNodes }
+          const nextMembership = path.length === 0 ? doc.view.graphs[graphId]?.groupMembership : scene.groupMembership
+          const membershipChanged = nextMembership !== scene.groupMembership
+          if (positioned !== scene || membershipChanged ||
+              nodes.some((node, index) => node !== scene.nodes[index]) ||
+              boundaryNodes.some((panel, index) => panel !== scene.boundaryNodes[index])) {
+            const { groupMembership: _oldMembership, ...restPositioned } = positioned
+            scene = {
+              ...restPositioned,
+              nodes,
+              boundaryNodes,
+              ...(nextMembership === undefined ? {} : { groupMembership: nextMembership }),
+            }
             renderer.setScene(scene, true)
             setSceneVersion((version) => version + 1)
           }
@@ -6429,21 +6499,36 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           occurrenceView: occurrenceDynamicView(doc, captured.resolve, path, path.length === 0 ? graphId : doc.root),
         }))
       }
-      workflowScenes = [{ scene: built, path }, ...(workflowSceneOwner === tab.id ? workflowScenes.filter((old) =>
+      workflowSceneCurrent = { scene: built, path }
+      workflowScenes = [workflowSceneCurrent, ...(workflowSceneOwner === tab.id ? workflowScenes.filter((old) =>
         old.scene.graphId !== graphId || JSON.stringify(old.path) !== JSON.stringify(path)) : [])]
       workflowSceneOwner = tab.id
-      const input = { document: doc, schemas, typeDisplayNames: shown?.typeDisplayNames,
-        typeAcceptance: shown?.resolve.typeAcceptance?.(), locale: currentLocale, seedControllerEnabled,
-        schemasPending: reg === undefined, current: { scene: built, path }, live: lookupBackend !== undefined }
-      const signature = String(++workflowSceneGeneration)
-      workflowSceneWorker.snapshot('workflow', input, signature, read)
-      publishWorkflowScenes = () => {
-        if (signature !== String(workflowSceneGeneration)) return
-        const snapshot = workflowSceneWorker.snapshot('workflow', input, signature, read)
-        if (snapshot.pending || snapshot.result === undefined || activeTab() !== tab || tab.store.doc !== doc) return
-        workflowScenes = snapshot.result
-        refreshSceneDiagnostics(tab)
-        refreshSceneOverlays(tab)
+      const nonCurrentSources = [tab.id, doc.root, doc.graphs, graphId, JSON.stringify(path), shown, currentLocale,
+        seedControllerEnabled, reg === undefined, lookupBackend, lookupGeneration, keptRows]
+      const nonCurrentViews = new Map(Object.entries(doc.view.graphs).filter(([id]) => id !== graphId))
+      const sameNonCurrent = workflowSceneNonCurrent !== undefined &&
+        nonCurrentSources.every((source, index) => source === workflowSceneNonCurrent!.sources[index]) &&
+        nonCurrentViews.size === workflowSceneNonCurrent.nonCurrentViews.size &&
+        [...nonCurrentViews].every(([id, view]) => workflowSceneNonCurrent!.nonCurrentViews.get(id) === view)
+      if (!sameNonCurrent) {
+        const state = { sources: nonCurrentSources, nonCurrentViews, ready: false }
+        workflowSceneNonCurrent = state
+        const input = { document: doc, schemas, typeDisplayNames: shown?.typeDisplayNames,
+          typeAcceptance: shown?.resolve.typeAcceptance?.(), locale: currentLocale, seedControllerEnabled,
+          schemasPending: reg === undefined, current: { scene: built, path }, live: lookupBackend !== undefined }
+        const signature = String(++workflowSceneGeneration)
+        workflowSceneWorker.snapshot('workflow', input, signature, read)
+        publishWorkflowScenes = () => {
+          if (signature !== String(workflowSceneGeneration)) return
+          const snapshot = workflowSceneWorker.snapshot('workflow', input, signature, read)
+          if (snapshot.pending || snapshot.result === undefined || activeTab() !== tab ||
+              !sameExecutionDocument(tab.store.doc, doc)) return
+          state.ready = true
+          const current = workflowSceneCurrent ?? { scene: built, path }
+          workflowScenes = [current, ...snapshot.result.filter((entry) =>
+            entry.scene.graphId !== current.scene.graphId || JSON.stringify(entry.path) !== JSON.stringify(current.path))]
+          if (!refreshSceneDiagnostics(tab)) refreshSceneOverlays(tab)
+        }
       }
       const graphView = doc.view.graphs[graphId]
       sceneBuildContext = {
@@ -6749,7 +6834,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       return out
     }
 
-    function refreshSceneDiagnostics(tab: Tab): void {
+    let previousSceneDiagnosticsKey = '[]'
+    function refreshSceneDiagnostics(tab: Tab): boolean {
       const reg = props.app.registryForTab(tab)
       const hasResidentMetadata = workflowScenes.some(({ scene }) => scene.nodes.some(({ node }) => {
         const schema = reg?.resolve(node.type)
@@ -6759,8 +6845,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         ? [] : props.app.previewAvailabilityDiagnostics(tab) ?? []
       const managed = isReadOnlyTab(tab) ? [] : props.app.problemFixes.diagnostics(tab)
       const diagnostics = [...workflowScenes.flatMap(({ scene, path }) => diagnosticsForScene(tab, scene, path, managed)), ...availabilityDiags, ...lastRunAutomatic]
+      const nextKey = canonicalJson(diagnostics)
+      if (nextKey === previousSceneDiagnosticsKey) return false
+      previousSceneDiagnosticsKey = nextKey
       setInstanceDiagnostics(diagnostics)
       if (hostFocused()) props.app.solveDiagnostics.set(diagnostics)
+      return true
     }
 
     function diagnosticsForScene(tab: Tab, scene: Scene, instancePath: readonly string[], managed: readonly Diagnostic[]): readonly Diagnostic[] {
@@ -6864,7 +6954,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
     createEffect(on(problemFixesChanged, () => {
       const tab = activeTab()
-      if (tab) untrack(() => { refreshSceneDiagnostics(tab); refreshSceneOverlays(tab) })
+      if (tab) untrack(() => { if (!refreshSceneDiagnostics(tab)) refreshSceneOverlays(tab) })
     }, { defer: true }))
 
     // Execution state + badges: frozen tabs pin their execution, live tabs
@@ -6877,7 +6967,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     // that is actually installed in the renderer.
     const displayCompanionWorker = new WorkflowViewWorker(
       () => new Worker(new URL('./display-companion-worker-entry.ts', import.meta.url), { type: 'module' }), displayCompanionSources,
-      () => untrack(() => refreshSceneOverlays(activeTab())))
+      () => untrack(() => refreshSceneOverlays(activeTab())), { executionOnly: true })
     onCleanup(() => displayCompanionWorker.dispose())
     function refreshSceneOverlays(tab: Tab | undefined): void {
       if (!tab) {
@@ -7006,9 +7096,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           } }
         }
       }
+      const mirrorsOn = !frozen && props.app.settings.get<boolean>('execution.mirrorPreviews') === true
       const model = deriveSceneOverlays({
         scene,
-        companionSources: (def, path, defaults) => {
+        companionSources: (def, path, defaults, producerValue) => {
           const input = {
             document: tab.store.doc,
             def,
@@ -7018,11 +7109,21 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               new Map(node.layout.rows.flatMap((row) => row.kind === 'widget' && row.automatic !== undefined
                 ? [[row.valueKey, row.automatic.value] as const] : [])),
             ])) : undefined,
+            mirrorPreviews: mirrorsOn,
+            hasExecution: exec !== undefined,
           }
           const snapshot = displayCompanionWorker.snapshot(JSON.stringify([tab.id, gid, path, defaults]), input,
-            JSON.stringify([path, def, input.automaticValues === undefined ? null
-              : [...input.automaticValues].map(([id, values]) => [id, [...values]])]))
-          return { sources: snapshot.result ?? new Map(), pending: snapshot.pending }
+            JSON.stringify([path, def, mirrorsOn, exec?.key ?? null, exec?.status ?? null,
+              exec === undefined ? null : Object.keys(exec.nodes),
+              input.automaticValues === undefined ? null
+                : [...input.automaticValues].map(([id, values]) => [id, [...values]])]),
+            producerValue === undefined ? undefined : ({ method, args: callArgs }) =>
+              method === 'producer' ? producerValue(...callArgs as [string, string, (readonly string[])?]) : undefined)
+          return {
+            sources: snapshot.result?.sources ?? new Map(),
+            ...(snapshot.result?.estimates === undefined ? {} : { estimates: snapshot.result.estimates }),
+            pending: snapshot.pending,
+          }
         },
         exec,
         graphId: gid,
@@ -9604,7 +9705,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             const index = buildRerouteIndex(graph)
             const port = portRefKey({ node: asNodeId(target.nodeId), port: asPortId(target.inputId) })
             if (live.wired || index.inputDriverOf.has(port) || index.netSourceOf.has(port)) return false
-            const outcome = await props.app.dispatchEditTo(tab,
+            const outcome = await props.app.dispatchEditInBackground(tab,
               withMaterializeFrames(target.graphId, target.nodeId, live.field.materialize, { command: 'node.setValue', params: { ...target, value } }))
             return outcome.ok
           }
@@ -9718,7 +9819,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               values[inputId] = (value as JsonObject)[key]!
             }
             if (Object.keys(values).length === 0) return true
-            const outcome = await props.app.dispatchEditTo(at.tab, withMaterializeFrames(at.target.graphId, at.target.nodeId, live.field.materialize,
+            const outcome = await props.app.dispatchEditInBackground(at.tab, withMaterializeFrames(at.target.graphId, at.target.nodeId, live.field.materialize,
               { command: 'node.setValues', params: { graphId: at.target.graphId, nodeId: at.target.nodeId, values } }))
             return outcome.ok
           }
@@ -9872,6 +9973,19 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             if (!controller.signal.aborted) setCropRegions(regions)
           })().catch(() => { /* An expired result leaves the picture explicitly unknown. */ })
         })
+        const [incomingRegions, setIncomingRegions] = createSolidSignal<Json>()
+        createEffect(() => {
+          docTick(); executions()
+          const at = valueTarget()
+          if (!at || at.current.row.viewId !== 'core.regions') return
+          const inputId = at.current.field.parts?.reads['incoming']
+          if (!inputId || !at.current.wiredParts.has('incoming')) { setIncomingRegions(undefined); return }
+          const abort = new AbortController()
+          onCleanup(() => abort.abort())
+          void readEditorRegions(props.app, at.tab, { ...at.target, inputId }, abort.signal).then((value) => {
+            if (!abort.signal.aborted) setIncomingRegions(value)
+          }).catch(() => undefined)
+        })
         // Points wired into the shape picture: placed in a Points node's picture
         // before a run, or read from the node that gives them once a run holds them.
         const [shapeWired, setShapeWired] = createSolidSignal<Readonly<Record<string, Json>>>({})
@@ -9929,10 +10043,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         createEffect(() => {
           docTick(); executions()
           const at = valueTarget()
-          if (at === undefined || !['core.crop', 'core.trim', 'core.shape'].includes(at.current.row.viewId)) return
+          if (at === undefined || !['core.crop', 'core.trim', 'core.shape', 'core.regions'].includes(at.current.row.viewId)) return
           const graph = at.tab.store.doc.graphs[at.target.graphId]
           const resolve = props.app.registryForTab(at.tab)?.resolve
-          const inputId = at.current.field.parts?.reads[{ 'core.crop': 'input', 'core.shape': 'image' }[at.current.row.viewId] ?? 'video']
+          const inputId = at.current.field.parts?.reads[{ 'core.crop': 'input', 'core.shape': 'image', 'core.regions': 'image' }[at.current.row.viewId] ?? 'video']
           const backend = props.app.backendForTab(at.tab)
           if (!graph || !resolve || !inputId || backend.protocol !== 'dinkster') return
           const source = mediaBeforeRun(graph, resolve, { nodeId: at.target.nodeId, inputId })
@@ -9972,7 +10086,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         })
         const mediaPicture = () => {
           const at = valueTarget()
-          if (!at || !['core.crop', 'core.trim', 'core.shape'].includes(at.current.row.viewId)) return undefined
+          if (!at || !['core.crop', 'core.trim', 'core.shape', 'core.regions'].includes(at.current.row.viewId)) return undefined
           const node = at.tab.store.doc.graphs[at.target.graphId]?.nodes[at.target.nodeId]
           const schema = node && props.app.registryForTab(at.tab)?.resolve(node.type)
           // A field with nothing stored holds what its row shows: an automatic
@@ -10001,7 +10115,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           }
           return {
             field: (part: string): Json | undefined => (at.current.wiredParts.has(part) ? at.current.carriedParts[part] ?? shapeWired()[part]
-              : row(part) === undefined ? undefined : node?.values[row(part)!] ?? shown(row(part)!)) as Json | undefined,
+              : row(part) === undefined ? undefined : node && Object.hasOwn(node.values, row(part)!)
+                ? node.values[row(part)!] : shown(row(part)!)) as Json | undefined,
             choice: (id: string) => node?.dynamic?.[id]?.selected,
             fixed,
             wireColor: (part: string) => {
@@ -10032,7 +10147,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 return inputId === undefined || fixed(part) ? []
                   : [[inputId, value]]
               }))
-              if (Object.keys(written).length) void props.app.dispatchEditTo(at.tab, withMaterializeFrames(at.target.graphId, at.target.nodeId,
+              if (Object.keys(written).length) void props.app.dispatchEditInBackground(at.tab, withMaterializeFrames(at.target.graphId, at.target.nodeId,
                 live.field.materialize, { command: 'node.setValues', params: { graphId: at.target.graphId, nodeId: at.target.nodeId, values: written } }))
             },
           }
@@ -10041,7 +10156,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           // The size the picture knows is stored only with the person's own
           // edit of this node, in the same undo step; opening never writes it.
           const source = pictureSource(), editor = mediaPicture(), at = valueTarget()
-          if (!source || !editor || !at || source.owner !== pictureOwner() || at.current.row.viewId === 'core.shape') return
+          if (!source || !editor || !at || source.owner !== pictureOwner() || ['core.shape', 'core.regions'].includes(at.current.row.viewId)) return
           const facts = at.current.row.viewId === 'core.crop'
             ? { last_width: source.media.width, last_height: source.media.height }
             : { last_fps: source.media.fps, last_duration: source.duration }
@@ -10095,7 +10210,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               if (live === undefined || live.field.readOnly || live.field.disabled) return
               const inputId = row(part)
               if (inputId === undefined) return
-              void props.app.dispatchEditTo(at.tab, withMaterializeFrames(at.target.graphId, at.target.nodeId, at.current.field.materialize,
+              void props.app.dispatchEditInBackground(at.tab, withMaterializeFrames(at.target.graphId, at.target.nodeId, at.current.field.materialize,
                 { command: 'node.setValue', params: { graphId: at.target.graphId, nodeId: at.target.nodeId, inputId, value } }))
             },
           }
@@ -10169,6 +10284,24 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 {(at) => <CameraAngleSpace fields={at().fields} readOnly={readOnly()} commit={at().commit} />}
               </Show>
               <Show when={mediaPicture()}>{(at) => <Switch>
+                <Match when={item()?.row.viewId === 'core.regions'}>
+                  <RegionsSpace source={pictureSource()} field={at().field} choice={at().choice} fixed={at().fixed} commit={at().commit}
+                    incoming={incomingRegions()} wired={item()?.wiredParts.has('incoming') === true}
+                    runKey={(() => { executions(); const target = valueTarget(); return target && props.app.executionForTab(target.tab)?.key })()}
+                    color={presentedType(defaultTokens, { kind: 'concrete', name: 'REGION' }).color}
+                    openSections={['text', 'position'].filter((section) => {
+                      const target = valueTarget()
+                      return target && target.tab.store.doc.view.graphs[target.target.graphId]?.nodes[target.target.nodeId]
+                        ?.sections?.[`${target.current.row.valueKey}.${section}`]?.collapsed === false
+                    })}
+                    setSection={(section, open) => {
+                      const target = valueTarget()
+                      if (target) void props.app.dispatchTo(target.tab, { command: 'view.setSectionCollapsed', params: {
+                        ...target.target, sectionId: `${target.current.row.valueKey}.${section}`, collapsed: open ? false : null,
+                      } })
+                    }}
+                    measured={(height) => { const current = item(); if (current) measureEditorControls(current, height) }} />
+                </Match>
                 <Match when={item()?.row.viewId === 'core.shape'}>
                   <ShapeSpace source={pictureSource()} field={at().field} choice={at().choice} fixed={at().fixed} wireColor={at().wireColor} commit={at().commit}
                     points={item()?.field.spec.options?.['points'] === true}

@@ -233,7 +233,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   })
   const [fieldTick, setFieldTick] = createSignal(0)
   const fieldWorker = new WorkflowViewWorker(() => new Worker(new URL('./problem-fields-worker-entry.ts', import.meta.url), { type: 'module' }),
-    problemFields, () => setFieldTick((tick) => tick + 1))
+    problemFields, () => setFieldTick((tick) => tick + 1), { executionOnly: true })
   onCleanup(() => fieldWorker.dispose())
   const emptySchemas = new Map<string, NodeSchema>()
   const fields = createMemo(() => {

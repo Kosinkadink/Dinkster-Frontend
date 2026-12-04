@@ -517,6 +517,7 @@ interface DinksterTestBridge {
         protocol: 'v1' | 'dinkster'
         scopedClient: Pick<import('@dinkster/client').RefreshableScopedClient, 'remoteChoices'>
         lookups: Pick<import('@dinkster/client').LookupClient, 'request'>
+        lookupGeneration: { update(fn: (value: number) => number): void }
         connection: Pick<import('@dinkster/client').DinksterConnection,
           'fetchMountSettings' | 'fetchMountLocations' | 'fetchModelSettings' | 'retryMount' | 'principalGeneration'> & {
           status: { get(): string }

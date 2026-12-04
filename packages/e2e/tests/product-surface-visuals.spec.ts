@@ -513,6 +513,8 @@ test('App view and in-node value failures stay below their controls without noti
   await expect(page.getByTestId('app-view-error')).toBeVisible()
   await page.getByTestId('app-view-combo').first().click()
   await expect(page.getByTestId('app-view-remote-error')).toBeVisible()
+  await page.evaluate(() => window.__dinksterTest!.app.backends.get()[0]!.lookupGeneration.update((value) => value + 1))
+  await expect(page.getByTestId('app-view-remote-error')).toBeVisible()
   await page.keyboard.press('Escape')
   await page.getByTestId('app-view-combo').nth(1).click()
   await page.getByRole('option', { name: 'square', exact: true }).click()

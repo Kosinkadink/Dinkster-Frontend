@@ -46,6 +46,8 @@ export interface ProductMenuItem {
   icon?: LucideIcon
   intent?: ProductRole
   disabled?: boolean
+  /** Keep a disabled action in a stable menu without adding explanatory text. */
+  showWhenDisabled?: boolean
   /** Keep an unavailable action visible and explain what prevents it. */
   disabledReason?: string
   checked?: boolean
@@ -124,7 +126,7 @@ function Menu(props: {
         separator = entries.length > 0
         continue
       }
-      if (menuItem(entry)?.disabled === true && !menuItem(entry)?.disabledReason) continue
+      if (menuItem(entry)?.disabled === true && !menuItem(entry)?.disabledReason && !menuItem(entry)?.showWhenDisabled) continue
       if (separator) entries.push('separator')
       entries.push(entry)
       separator = false
