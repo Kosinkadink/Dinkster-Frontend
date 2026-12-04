@@ -251,6 +251,9 @@ function planRepeatReplacementWithResults(
   }
   const openSchema = parseDinksterSchema(pair.rule.open, { body: pair.rule.openBody }).schema!
   const closeSchema = parseDinksterSchema(pair.rule.from, { body: pair.rule.sourceBody }).schema!
+  const stateNames = new Map<string, string>()
+  const stateOutputNames = new Map<string, string>()
+  const opening = elabOutputsOf(elaborateInterface(openSchema, graph.nodes[pair.open]!, buildGraphConnectivity(graph)(asNodeId(pair.open))))
   for (const row of [...(repeat.elements ?? []), ...(repeat.state ?? [])]) {
     const output = outputsOf(openSchema).find((output) => output.id === row.current.output)
     if (output === undefined) { fail('current', 'The loop rule cannot read this round\'s value. Its nodes were kept.'); continue }
@@ -262,6 +265,10 @@ function planRepeatReplacementWithResults(
     bodyNodes[id] = { id: asNodeId(id), type: primitive.type, values: {} }
     bind(row.id, port(id, shape.value.id))
     current.set(row.current.output, port(id, shape.output.id))
+    if ('next' in row && 'output' in row.next) {
+      const field = opening.find((field) => field.address.port === row.current.output)
+      stateNames.set(row.id, field?.ownLabel ?? field?.spec.displayName ?? row.current.output.replaceAll('_', ' ').toLowerCase())
+    }
   }
   for (const row of repeat.index ?? []) {
     current.set(row.output, port('$region', 'index'))
@@ -330,11 +337,15 @@ function planRepeatReplacementWithResults(
     if (existing !== undefined) {
       if (JSON.stringify(recipe.outputs.get(existing.id)) !== JSON.stringify(recipe.next.get(row.id)))
         fail('state', 'The loop rule gives two different next values for a carried value. Its nodes were kept.')
+      const label = stateNames.get(row.id)
+      if (label !== undefined) stateOutputNames.set(existing.id, label)
       continue
     }
     const id = freshPort(`${row.id}_next`)
     exportValue(id, recipe.next.get(row.id)!, row.next)
     roles[id] = { kind: 'state', statePort: row.id }
+    const label = stateNames.get(row.id)
+    if (label !== undefined) stateOutputNames.set(id, label)
   }
   for (const link of Object.values(graph.links)) {
     if (closed(link.to)) continue
@@ -510,9 +521,12 @@ function planRepeatReplacementWithResults(
       if (tx.current === before || diagnostics.some((entry) => entry.severity === 'error')) break
     }
   }
-  tx.set(['graphs', bodyId, 'boundary'], mapBoundaryItems(tx.current.graphs[bodyId]!.boundary!, (item, side) => side !== 'outputs' || item.binds.kind === 'unbound'
-    ? item : { ...item, displayName: newBoundaryDisplayName(tx.current, bodyId, item.binds, 'outputs',
-      { kind: 'initial', schemaResolverFor: () => resolve }) ?? 'Value' }) as unknown as Json)
+  tx.set(['graphs', bodyId, 'boundary'], mapBoundaryItems(tx.current.graphs[bodyId]!.boundary!, (item, side) => {
+    const name = (side === 'inputs' ? stateNames : stateOutputNames).get(item.id)
+    if (name !== undefined) return { ...item, displayName: name }
+    return side !== 'outputs' || item.binds.kind === 'unbound' ? item : { ...item, displayName: newBoundaryDisplayName(tx.current, bodyId, item.binds, 'outputs',
+      { kind: 'initial', schemaResolverFor: () => resolve }) ?? 'Value' }
+  }) as unknown as Json)
   const invariant = checkDocument(tx.current)
   if (invariant.some((entry) => entry.severity === 'error')) return { diagnostics: [...diagnostics, ...invariant] }
   const helperPorts = new Map<string, { inputs: Set<string>; outputs: Set<string> }>()
@@ -541,8 +555,10 @@ function planRepeatReplacementWithResults(
   const helperEndpoint = (endpoint: LinkEndpoint): boolean => !isRerouteRef(endpoint) && helperPorts.has(endpoint.node)
   const nextResolve = documentResolver(tx.current, resolve)
   const resolveNode = documentNodeResolver(tx.current, resolve)
-  if (deriveBoundarySchema(tx.current.graphs[bodyId]!, nextResolve, parentNodes[pair.close]!.region).diagnostics
-    .some((entry) => entry.code === 'doc.region.outputRequired')) {
+  const boundaryDiagnostics = deriveBoundarySchema(tx.current.graphs[bodyId]!, nextResolve, parentNodes[pair.close]!.region).diagnostics
+  if (boundaryDiagnostics.some((entry) => entry.code === 'doc.region.stateTypeMismatch'))
+    fail('helperType', 'A value node needed by the loop cannot take one of its wired values. Its nodes were kept.')
+  if (boundaryDiagnostics.some((entry) => entry.code === 'doc.region.outputRequired')) {
     // An unfinished result must remain available to wire when pruning would invalidate the frame.
     if (!keepClosingResults && repeat.closeOutputs?.length)
       return planRepeatReplacementWithResults(document, graphId, pair, available, resolve, true)

@@ -36,7 +36,7 @@ export interface LoopInput { readonly node: string; readonly input: string }
 export interface RepeatRecipe {
   readonly count?: LoopMapping
   readonly elements?: readonly { readonly id: string; readonly source: LoopMapping; readonly current: LoopOutput }[]
-  readonly state?: readonly { readonly id: string; readonly initial: LoopMapping; readonly current: LoopOutput; readonly next: LoopInput }[]
+  readonly state?: readonly { readonly id: string; readonly initial: LoopMapping; readonly current: LoopOutput; readonly next: LoopInput | LoopOutput }[]
   readonly index?: readonly LoopOutput[]
   readonly openOutputs?: readonly { readonly target: LoopOutput; readonly source: LoopOutput }[]
   readonly closeOutputs?: readonly { readonly target: LoopOutput; readonly source: LoopOutput }[]
@@ -142,9 +142,9 @@ const repeatCase = (v: unknown): boolean => {
   if (!Array.isArray(elements) || !Array.isArray(states) || !Array.isArray(index) || !uniqueIds([...elements, ...states])) return false
   const open = new Set(['open']), close = new Set(['close'])
   for (const e of elements) if (!object(e) || !fields(e, ['id', 'source', 'current']) || !mapping(e.source, helpers) || !port(e.current, 'output', open)) return false
-  for (const s of states) if (!object(s) || !fields(s, ['id', 'initial', 'current', 'next']) || !mapping(s.initial, helpers) ||
-    !port(s.current, 'output', open) || !port(s.next, 'input', close)) return false
   const bodyHelpers = new Set(Object.entries(nodes).filter(([, node]) => object(node) && node.scope === 'body').map(([name]) => name))
+  for (const s of states) if (!object(s) || !fields(s, ['id', 'initial', 'current', 'next']) || !mapping(s.initial, helpers) ||
+    !port(s.current, 'output', open) || !(port(s.next, 'input', close) || port(s.next, 'output', bodyHelpers))) return false
   if ('openOutputs' in r && (!Array.isArray(r.openOutputs) || !r.openOutputs.every((row) => object(row) &&
     fields(row, ['target', 'source']) && port(row.target, 'output', open) && port(row.source, 'output', bodyHelpers)))) return false
   const outsideHelpers = new Set(Object.entries(nodes).filter(([, node]) => object(node) && node.scope === 'outside').map(([name]) => name))

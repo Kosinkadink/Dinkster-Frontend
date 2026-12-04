@@ -185,12 +185,14 @@ export function resolveRepeatRecipe(
   }
   const helperInputs = new Map<string, ReadonlyMap<string, RepeatValue>>()
   const outputValues = new Map<string, RepeatValue>()
+  const initial = new Map<string, RepeatValue>()
+  const next = new Map<string, RepeatValue>()
   const recipe: ResolvedRepeatRecipe = {
     branch,
     ...(branch.repeat.count === undefined ? {} : { count: mapping(branch.repeat.count) }),
     elements: new Map((branch.repeat.elements ?? []).map((row) => [row.id, mapping(row.source)])),
-    initial: new Map((branch.repeat.state ?? []).map((row) => [row.id, mapping(row.initial)])),
-    next: new Map((branch.repeat.state ?? []).map((row) => [row.id, input('close', row.next.input)])),
+    initial,
+    next,
     outputs: outputValues,
     helpers: helperInputs,
   }
@@ -208,20 +210,36 @@ export function resolveRepeatRecipe(
       if (value.endpoint.node === pair.close) pending.push({ node: 'close', output: value.endpoint.port })
     }
   }
+  const needState = (id: string): void => {
+    if (initial.has(id)) return
+    const row = branch.repeat.state?.find((row) => row.id === id)
+    if (row === undefined) return
+    const start = mapping(row.initial)
+    const end = 'input' in row.next ? input('close', row.next.input) : output(row.next)
+    initial.set(id, start)
+    next.set(id, end)
+    needValue(start)
+    needValue(end)
+    for (const result of branch.repeat.outputs) if (result.mode === 'state' && result.statePort === id) needFrameOutput(result.id)
+  }
   const needFrameOutput = (id: string): void => {
     if (outputValues.has(id)) return
     const row = branch.repeat.outputs.find((row) => row.id === id)
     if (row === undefined) { fail('export', 'A loop result cannot be kept on its leaving pin. Its nodes were kept.'); return }
     const value = 'input' in row.source ? input('close', row.source.input) : output(row.source)
     outputValues.set(id, value)
+    if (row.mode === 'state') needState(row.statePort!)
     needValue(value)
   }
   for (const row of branch.repeat.outputs) {
+    const state = branch.repeat.state?.find((state) => state.id === row.statePort)
+    if (row.mode === 'state' && state !== undefined && 'output' in state.next && row.id !== branch.repeat.until) continue
     const feedsOnlyHelpers = row.target === undefined && (branch.links ?? []).some((link) =>
       link.from.node === '$repeat' && link.from.output === row.id && link.to.node !== '$repeat')
     if (!feedsOnlyHelpers || row.mode === 'state' || row.id === branch.repeat.until) needFrameOutput(row.id)
   }
-  for (const value of [recipe.count, ...recipe.elements.values(), ...recipe.initial.values(), ...recipe.next.values()]) needValue(value)
+  for (const row of branch.repeat.state ?? []) if ('input' in row.next) needState(row.id)
+  for (const value of [recipe.count, ...recipe.elements.values()]) needValue(value)
   const removed = (endpoint: LinkEndpoint): boolean => !isRerouteRef(endpoint) &&
     (endpoint.node === pair.open || endpoint.node === pair.close)
   for (const link of Object.values(graph.links)) if (!removed(link.to)) needValue({ kind: 'endpoint', endpoint: link.from })
@@ -238,8 +256,10 @@ export function resolveRepeatRecipe(
     if (visited.has(key)) continue
     visited.add(key)
     if (source.node === 'open') {
+      for (const row of branch.repeat.state ?? []) if (row.current.output === source.output) needState(row.id)
       for (const row of branch.repeat.openOutputs ?? []) if (row.target.output === source.output) pending.push(row.source)
     } else if (source.node === 'close') {
+      for (const row of branch.repeat.outputs) if (row.target?.output === source.output) needFrameOutput(row.id)
       for (const row of branch.repeat.closeOutputs ?? []) if (row.target.output === source.output) pending.push(row.source)
     } else if (source.node === '$repeat') {
       needFrameOutput(source.output)
@@ -256,5 +276,8 @@ export function resolveRepeatRecipe(
     ...recipe.outputs.values(), ...[...recipe.helpers.values()].flatMap((inputs) => [...inputs.values()])]
   for (const value of literals) if (value?.kind === 'literal' && !ownJson(value.value).ok)
     fail('literal', 'A saved loop value cannot be read. Its nodes were kept.')
-  return diagnostics.some((entry) => entry.severity === 'error') ? { diagnostics } : { recipe, diagnostics }
+  const keptBranch = { ...branch, repeat: { ...branch.repeat,
+    ...(branch.repeat.state === undefined ? {} : { state: branch.repeat.state.filter((row) => initial.has(row.id)) }),
+  } }
+  return diagnostics.some((entry) => entry.severity === 'error') ? { diagnostics } : { recipe: { ...recipe, branch: keptBranch }, diagnostics }
 }
