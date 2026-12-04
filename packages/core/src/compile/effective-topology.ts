@@ -185,7 +185,7 @@ interface ResolvedOwner {
   readonly bodyPath: readonly NodeId[]
 }
 
-function resolveOwner(document: WorkflowDocument, owner: OccurrenceRef): ResolvedOwner | undefined {
+export function resolveOwner(document: WorkflowDocument, owner: OccurrenceRef): ResolvedOwner | undefined {
   let graph = document.graphs[document.root]
   const parentPath: NodeId[] = []
   for (const hop of owner.instancePath) {

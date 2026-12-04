@@ -1125,13 +1125,14 @@ export function buildScene(input: BuildSceneInput): Scene {
   // visible pin receives the solver's display type. Keeping this substitution
   // here (rather than teaching layout about graph constraints) preserves the
   // document -> elaboration -> solving -> rendering dependency direction.
-  const { constraints: parentConstraints, types: parentInputTypes } = effective === undefined
-    ? { constraints: [], types: new Map<EffectiveLinkIdentity, TypeExpr>() }
-    : projectedParentTypes(input.document, input.resolve, effective, def.id)
+  const { constraints: parentConstraints, types: parentInputTypes, boundaryTypes } = effective === undefined
+    ? { constraints: [], types: new Map<EffectiveLinkIdentity, TypeExpr>(), boundaryTypes: [] }
+    : projectedParentTypes(input.document, input.resolve, effective, def.id, input.occurrence?.owner)
   const solvedTypes = solveGraphTypes(effectiveGraph, input.resolve, {
     resolveNode: (node) => resolveNode(input.graphId, node, sourcePath),
     connectivityOf,
     projectedInputs: parentConstraints,
+    boundaryTypes,
   })
   // Definition-owned identities (the shown body graph's own links and net
   // sinks) keep their ordinary scene ids so every selection/gesture seam
@@ -2126,6 +2127,13 @@ export function buildScene(input: BuildSceneInput): Scene {
           side === 'inputs'
             ? derivedInputs.find((s) => s.id === item.id)
             : derivedOutputs.find((s) => s.id === item.id)
+        const binding = item.binds
+        const innerType = side === 'outputs' && binding.viaReroute !== undefined ? tracedType({ reroute: binding.viaReroute })
+          : binding.kind === 'port' && !(side === 'inputs' && baseConnectivityOf(binding.node).isInputConnected(binding.port) && binding.viaReroute === undefined)
+          ? solvedTypes.portTypeOf(binding.node, side === 'inputs' ? 'input' : 'output', binding.port)
+          : binding.kind === 'widgetTap' ? tracedType(binding) : undefined
+        const type = innerType !== undefined && (!item.alsoBinds?.length || canonicalTypeIdOf(innerType) !== undefined)
+          ? innerType : spec?.type
         const fields = side === 'inputs' ? outsideRows.get(item.id) : undefined
         const tree = side === 'inputs' ? outsideTrees.get(item.id) : undefined
         const constructHead = tree?.rows.find((row) =>
@@ -2140,7 +2148,7 @@ export function buildScene(input: BuildSceneInput): Scene {
         return {
           id: item.id,
           label,
-          ...(spec !== undefined ? { type: spec.type } : {}),
+          ...(type === undefined ? {} : { type }),
           ...(spec?.kind === 'input' && spec.acceptsList ? { acceptsList: true as const } : {}),
           ...(fields !== undefined ? { fields: pinless ? fields.map((field, index) => index === 0 ? { ...field, subgraphMark: { item: item.id, label } } : field) : fields } : {}),
           ...(tree !== undefined ? { tree: { ...tree, rows: tree.rows.map((row) =>
