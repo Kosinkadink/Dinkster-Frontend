@@ -1,4 +1,32 @@
 import { asNodeId, buildGraphConnectivity, documentNodeResolver, effectiveOccurrenceTopology, effectiveWidgetDefault, elabInputsOf, elaborateInterface, isAssetWidgetInput, occurrenceDynamicView, readWhenUnset, subgraphDefIdOf, valueKeyOf, type AssetRef, type ElaborateOptions, type Json, type LinkId, type SchemaResolver, type WorkflowDocument } from '@dinkster/core'
+import type { NodeSchema } from '@dinkster/core'
+import { lookupArgsJson } from '@dinkster/client'
+import type { ViewRead } from './workflow-view-worker.js'
+
+export interface WorkflowDependenciesInput {
+  readonly document: WorkflowDocument
+  readonly schemas: ReadonlyMap<string, NodeSchema>
+  readonly typeDisplayNames: SchemaResolver['typeDisplayNames']
+  readonly typeAcceptance: ReturnType<NonNullable<SchemaResolver['typeAcceptance']>>
+}
+
+export interface WorkflowDependencies {
+  readonly assets: readonly WorkflowAssetOccurrence[]
+  readonly models: readonly WorkflowModelOccurrence[]
+}
+
+/** Requirement traversal is separate from the host's availability requests. */
+export function workflowDependencies(input: WorkflowDependenciesInput, read?: (query: ViewRead) => unknown): WorkflowDependencies {
+  const resolve = Object.assign((type: string) => input.schemas.get(type), {
+    typeDisplayNames: input.typeDisplayNames, typeAcceptance: () => input.typeAcceptance,
+  })
+  return {
+    assets: workflowAssetOccurrences(input.document, resolve),
+    models: workflowModelOccurrences(input.document, resolve, (lookup, args) =>
+      read?.({ key: lookupArgsJson([lookup, args], true),
+        method: 'lookup', args: [lookup, args] }) as ReturnType<NonNullable<ElaborateOptions['lookupAnswers']>>),
+  }
+}
 
 export function isAssetRef(value: unknown): value is AssetRef {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false

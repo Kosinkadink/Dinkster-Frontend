@@ -233,7 +233,7 @@ test('exposure lens marks the exposed set and toggles App view rows', async ({ p
     }
   })
   await page.getByTestId('lens-switcher').click()
-  await page.getByRole('menuitemradio', { name: /Exposure/ }).click()
+  await page.getByRole('menuitemradio', { name: /App inputs/ }).click()
   await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-lens', 'exposure')
 
   const indicators = await page.evaluate(() => {

@@ -46,8 +46,6 @@ import {
   diag,
   deriveGlslMirrorBindings,
   deriveMirrorEstimates,
-  documentPrimitiveResolver,
-  elabInputsOf,
   elabOutputsOf,
   elaborateInterface,
   formatReadOnlyValue,
@@ -56,23 +54,17 @@ import {
   outputsOf,
   parseDinksterRuntimePath,
   parseOccurrenceKey,
-  primitiveOf,
   supportsFormulaMirror,
   supportsOutputRepresentation,
-  withPrimitiveValue,
-  effectiveWidgetDefault,
   documentIdentityOf,
   occurrencesForView,
   runtimeIdsFor,
   subgraphDefIdOf,
-  valueKeyOf,
   type CompanionSourceMap,
   type Diagnostic,
   type GraphDef,
   type Json,
   type RegionOutputMetadata,
-  type NodeData,
-  type NodeId,
   type NodeProgress,
   type NodeSchema,
   type NodeDecoration,
@@ -84,6 +76,7 @@ import {
 } from '@dinkster/core'
 import { imageAssetRefsOf, type DinksterValuesClient, type ExecutionLogEntry, type ExecutionState } from '@dinkster/client'
 import { deriveCompanions, liveExactnessFor, recordedProducerDisplay } from './companion-display.js'
+import { displayCompanionSources, type DisplayCompanionSnapshot } from './display-companion-sources.js'
 import { projectExecutionNodeStates, projectRegionIterationLabels } from './execution-projection.js'
 import {
   mirrorImageEstimateIdentity,
@@ -697,6 +690,12 @@ function mirroredImageOutputId(schema: NodeSchema): string | undefined {
 
 export function deriveSceneOverlays(args: {
   readonly scene: Scene
+  readonly companionSources?: (
+    def: GraphDef | undefined,
+    path: readonly string[] | undefined,
+    defaults: boolean,
+    producerValue?: (nodeId: string, outputId: string, path?: readonly string[]) => Json | undefined,
+  ) => DisplayCompanionSnapshot
   /** The tab's BOUND execution (frozen pin or lineage latest). */
   readonly exec: ExecutionState | undefined
   readonly graphId: string
@@ -920,50 +919,29 @@ export function deriveSceneOverlays(args: {
     rowProblems = rows
   }
 
-  // Resolve tap defaults from the elaborated interface, not only top-level
-  // schema items: a persisted dynamic member is a real widget source too.
-  // Cache one elaboration per source node for this overlay pass.
-  // A primitive's value field takes the widget its own row draws, so a field
-  // it feeds shows the value an empty primitive passes on in a run. An
-  // automatic field passes on the value its own row has in use, as a run does.
-  const tapDefaults = new Map<string, ReadonlyMap<string, Json | undefined>>()
-  let connectivity: ReturnType<typeof buildGraphConnectivity> | undefined
-  let resolvePrimitive: ReturnType<typeof documentPrimitiveResolver> | undefined
-  const tapSchemaOf = (node: NodeData): NodeSchema | undefined => {
-    const schema = args.resolveSchema?.(node.type)
-    const shape = schema && args.doc !== undefined ? primitiveOf(schema) : undefined
-    if (schema === undefined || shape === undefined) return schema
-    resolvePrimitive ??= documentPrimitiveResolver(args.doc!, args.resolveSchema!)
-    const effective = resolvePrimitive(gid, node, instancePath as readonly NodeId[] | undefined)
-    return effective === undefined ? schema : withPrimitiveValue(schema, shape, effective)
-  }
-  const tapValueOf = (nodeId: string, inputId: string) => {
-    let defaults = tapDefaults.get(nodeId)
-    if (defaults === undefined) {
-      const resolved = new Map<string, Json | undefined>()
-      const node = args.def?.nodes[nodeId]
-      const schema = node === undefined ? undefined : tapSchemaOf(node)
-      if (node !== undefined && schema !== undefined) {
-        const items = elabInputsOf(elaborateInterface(
-          schema,
-          node,
-          (connectivity ??= buildGraphConnectivity(args.def!))(node.id),
-          { promoteGhosts: false },
-        ))
-        const rows = args.scene.nodes.find((candidate) => candidate.id === nodeId)?.layout.rows ?? []
-        for (const item of items) {
-          if (item.spec.widget === undefined) continue
-          const key = valueKeyOf(item)
-          const row = rows.find((candidate) => candidate.kind === 'widget' && candidate.valueKey === key)
-          resolved.set(key, row?.kind === 'widget' && row.automatic !== undefined
-            ? row.automatic.value
-            : effectiveWidgetDefault(item.spec.widget))
-        }
-      }
-      defaults = resolved
-      tapDefaults.set(nodeId, defaults)
-    }
-    return defaults.get(inputId)
+  const sourceSnapshot = (
+    def: GraphDef | undefined,
+    path: readonly string[] | undefined,
+    defaults: boolean,
+    producerValue?: (nodeId: string, outputId: string, path?: readonly string[]) => Json | undefined,
+  ): DisplayCompanionSnapshot => {
+    if (args.companionSources !== undefined) return args.companionSources(def, path, defaults, producerValue)
+    const types = new Set([
+      ...Object.values(def?.nodes ?? {}).map((node) => node.type),
+      ...Object.values(args.doc?.graphs ?? {}).flatMap((graph) => Object.values(graph.nodes).map((node) => node.type)),
+    ])
+    const evaluated = displayCompanionSources({
+      document: args.doc, def, instancePath: path,
+      schemas: new Map([...types].flatMap((type) => {
+        const schema = args.resolveSchema?.(type)
+        return schema === undefined ? [] : [[type, schema] as const]
+      })),
+      automaticValues: defaults ? new Map(scene.nodes.map((node) => [node.id,
+        new Map(node.layout.rows.flatMap((row) => row.kind === 'widget' && row.automatic !== undefined
+          ? [[row.valueKey, row.automatic.value] as const] : [])),
+      ])) : undefined,
+    })
+    return { pending: false, sources: evaluated.sources }
   }
 
   // Companion (propagated) values: every link/net-driven widget row displays
@@ -1010,8 +988,10 @@ export function deriveSceneOverlays(args: {
     }
     return agreed
   }
-  const estimates =
-    mirrorsOn && !args.frozen && args.def !== undefined && args.resolveSchema !== undefined
+  const viewedSnapshot = sourceSnapshot(args.def, instancePath, true, currentProducerValue)
+  const estimates = viewedSnapshot.estimates !== undefined
+    ? viewedSnapshot.estimates
+    : args.companionSources === undefined && mirrorsOn && !args.frozen && args.def !== undefined && args.resolveSchema !== undefined
       ? deriveMirrorEstimates(args.def, args.resolveSchema, {
           producerValue: currentProducerValue,
           ...(args.doc === undefined || instancePath === undefined ? {} : {
@@ -1034,9 +1014,9 @@ export function deriveSceneOverlays(args: {
 
   const viewed = deriveCompanions({
     def: args.def,
+    sourceSnapshot: viewedSnapshot,
     ...(args.doc === undefined || instancePath === undefined ? {} : { occurrence: { document: args.doc, instancePath } }),
     ...recordedProducerArgs,
-    tapValueOf,
     resolveSchema: args.resolveSchema,
     estimates,
   })
@@ -1049,11 +1029,15 @@ export function deriveSceneOverlays(args: {
     if (frame.frame === undefined) continue
     const occurrence = { document: args.doc!, instancePath: frame.frame.instancePath }
     const body = args.doc!.graphs[frame.frame.graphId]
-    const innerEstimates = mirrorsOn && !args.frozen && body !== undefined && args.resolveSchema !== undefined
-      ? deriveMirrorEstimates(body, args.resolveSchema, { producerValue: currentProducerValue, occurrence })
-      : undefined
+    const innerSnapshot = sourceSnapshot(body, frame.frame.instancePath, false, currentProducerValue)
+    const innerEstimates = innerSnapshot.estimates !== undefined
+      ? innerSnapshot.estimates
+      : args.companionSources === undefined && mirrorsOn && !args.frozen && body !== undefined && args.resolveSchema !== undefined
+        ? deriveMirrorEstimates(body, args.resolveSchema, { producerValue: currentProducerValue, occurrence })
+        : undefined
     const inner = deriveCompanions({
       def: body,
+      sourceSnapshot: innerSnapshot,
       occurrence,
       ...recordedProducerArgs,
       resolveSchema: args.resolveSchema,
@@ -1237,9 +1221,7 @@ export function deriveSceneOverlays(args: {
       const output = outputsOf(schema).find((item) => item.type.kind === 'concrete' && item.type.name === 'FLOAT')
       const recorded = output === undefined ? undefined : previewProducerValue(output.id)
       const value = recorded ?? (output === undefined ? undefined : estimate?.outputs[output.id])
-      // Reserve one result row while typing, including when its value is unknown.
-      // Runtime and locally computed results use the same ordinary text surface.
-      outputTexts[n.id] = { text: value === undefined ? '' : companionText(value) }
+      outputTexts[n.id] = value === undefined ? { text: '', unknown: true } : { text: companionText(value) }
       continue
     }
     if (schema !== undefined && supportsFormulaMirror(schema)) {
@@ -1255,7 +1237,8 @@ export function deriveSceneOverlays(args: {
         const text = typeof value === 'string' ? value : companionText(value)
         return [outputs.length === 1 ? text : `${output.spec.displayName ?? output.spec.id}: ${text}`]
       })
-      if (lines.length > 0 || !args.frozen && mirrorsOn) outputTexts[n.id] = { text: lines.join('\n') }
+      if (lines.length > 0) outputTexts[n.id] = { text: lines.join('\n') }
+      else if (mirrorsOn) outputTexts[n.id] = { text: '', unknown: true }
       continue
     }
     const hasCurrentOutput = schema?.mirror?.kind === 'expression' && outputsOf(schema).some((output) =>

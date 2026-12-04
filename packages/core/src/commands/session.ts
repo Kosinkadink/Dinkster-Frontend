@@ -35,7 +35,7 @@ import type {
 } from './contract.js'
 import { predictAllocatedId } from './alloc.js'
 import type { PatchOp } from './patch.js'
-import { DocumentStore, type BoundaryPositionResolver, type NodeHeightResolver, type DocumentCommitPolicy, type HistorySnapshot, type PreparedDocumentDispatch } from './store.js'
+import { DocumentStore, type BoundaryPositionResolver, type NodeHeightResolver, type DocumentCommandEvaluator, type DocumentCommitPolicy, type HistorySnapshot, type PreparedDocumentDispatch } from './store.js'
 import type { GroupGeometryResolver } from '../group-membership.js'
 
 /**
@@ -120,6 +120,8 @@ export interface DocumentSession extends DocumentStoreContract {
   replayRecorded(ops: readonly PatchOp[]): boolean
   /** Stage an exact candidate without publishing or submitting shared operations. */
   prepareDispatch?(invocation: CommandInvocation): PreparedDocumentDispatch
+  /** Trusted background evaluation retains this session's publication and history authority. */
+  prepareDispatchAsync?(invocation: CommandInvocation, evaluate: DocumentCommandEvaluator): Promise<PreparedDocumentDispatch>
 }
 
 /**
@@ -261,6 +263,10 @@ class LocalDocumentSession implements DocumentSession {
 
   prepareDispatch(invocation: CommandInvocation): PreparedDocumentDispatch {
     return this.store.prepareDispatch(invocation)
+  }
+
+  prepareDispatchAsync(invocation: CommandInvocation, evaluate: DocumentCommandEvaluator): Promise<PreparedDocumentDispatch> {
+    return this.store.prepareDispatchAsync(invocation, evaluate)
   }
 
   undo(): boolean {

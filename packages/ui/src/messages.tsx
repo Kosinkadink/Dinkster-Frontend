@@ -11,6 +11,7 @@ import {
   ProductFieldError,
   ProductIcon,
   ProductIconButton,
+  type ProductFill,
   type ProductRole,
 } from './controls.js'
 import rules from '@dinkster/branding/rules' with { type: 'json' }
@@ -348,6 +349,8 @@ function ToastMessage(props: { notification: ProductToastNotification; onDismiss
   createEffect(() => {
     props.notification
     untrack(() => {
+      // Refreshing a notification must not undo its pending dismissal.
+      if (leaving()) return
       window.clearTimeout(timer)
       window.clearTimeout(exitTimer)
       remaining = rules.messages.success.timeoutMs
@@ -402,9 +405,10 @@ function ToastMessage(props: { notification: ProductToastNotification; onDismiss
 
 export interface ProductConfirmationProps {
   title?: string
-  consequence: string
+  consequence: JSX.Element
   actionLabel: string
   actionIcon?: LucideIcon | undefined
+  actionFill?: ProductFill
   intent: ProductRole
   items?: readonly { readonly name: string; readonly detail?: string; readonly outcome: string }[] | undefined
   children?: JSX.Element
@@ -443,7 +447,7 @@ function ConfirmationBody(props: ProductConfirmationProps) {
         </ProductButton>
         <ProductButton
           icon={props.actionIcon}
-          fill="solid"
+          fill={props.actionFill ?? 'solid'}
           intent={props.intent}
           disabled={props.disabled === true}
           pending={props.pending === true}

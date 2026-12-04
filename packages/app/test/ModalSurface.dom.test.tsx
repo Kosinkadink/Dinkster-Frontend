@@ -23,6 +23,7 @@ const assetLocationMethods = {
   fetchMountSettings: async () => ({ mounts: [], mountChangesAllowed: false }),
   fetchMountLocations: async () => ({ mounts: [], activeMounts: [], importMount: null }),
   onMountsChanged: () => () => {},
+  onLibraryChanged: () => () => {},
 }
 
 /** Model settings with one enabled model folder per mount, named as the mount. */

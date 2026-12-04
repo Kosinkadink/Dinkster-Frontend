@@ -56,6 +56,23 @@ const done = (outputs?: NodeProgress['outputs']): NodeProgress => ({
 
 describe('deriveCompanions: literals', () => {
 
+  it('keeps prior companion values stale until the current source evaluation arrives', () => {
+    const def = graph({
+      id: 'root',
+      nodes: { source: { ...node('source'), values: { value: 7 } }, consumer: node('consumer') },
+      links: { l1: link('l1', tap('source', 'value'), port('consumer', 'steps')) },
+    })
+    const previous = deriveCompanions({ def, frozen: false })
+    const edited = { ...def, nodes: { ...def.nodes, source: { ...def.nodes.source!, values: { value: 13 } } } }
+    expect(deriveCompanions({ def: edited, frozen: false,
+      sourceSnapshot: { sources: previous.sources, pending: true },
+    }).companions.consumer?.steps).toEqual({ value: 7, stale: true })
+    const current = deriveCompanions({ def: edited, frozen: false })
+    expect(deriveCompanions({ def: edited, frozen: false,
+      sourceSnapshot: { sources: current.sources, pending: false },
+    }).companions.consumer?.steps).toEqual({ value: 13 })
+  })
+
   it.each([[0, 7], ['', 'changed']] as const)('keeps an unstored tap default %j and a later stored value in companion presentation', (fallback, stored) => {
     const def = graph({
       id: 'root',
@@ -139,29 +156,48 @@ describe('deriveCompanions: producers', () => {
   })
 
   it('several agreeing occurrences display the shared value', () => {
-    const { companions } = deriveCompanions({
-      def: producerGraph,
-      frozen: true,
-      execNodes: {
-        producer: done({ out: { typeId: 'INT', value: 42 } }),
-        'producer[1]': done({ out: { typeId: 'INT', value: 42 } }),
-      },
-      runtimeIdsOf: (id) => (id === 'producer' ? ['producer', 'producer[1]'] : [id]),
-    })
-    expect(companions['consumer']?.['steps']).toEqual({ value: 42 })
+    for (const value of [
+      42,
+      [4, 19, 8],
+      [
+        [4, 19, 8],
+        [8, 4],
+      ],
+      [],
+    ]) {
+      const { companions } = deriveCompanions({
+        def: producerGraph,
+        frozen: true,
+        execNodes: {
+          producer: done({ out: { typeId: 'INT', value } }),
+          'producer[1]': done({ out: { typeId: 'INT', value: structuredClone(value) } }),
+        },
+        runtimeIdsOf: (id) => (id === 'producer' ? ['producer', 'producer[1]'] : [id]),
+      })
+      expect(companions['consumer']?.['steps']).toEqual({ value })
+    }
   })
 
   it('disagreeing occurrences abstain (ambiguous value never presented as exact)', () => {
-    const { companions } = deriveCompanions({
-      def: producerGraph,
-      frozen: true,
-      execNodes: {
-        producer: done({ out: { typeId: 'INT', value: 42 } }),
-        'producer[1]': done({ out: { typeId: 'INT', value: 43 } }),
-      },
-      runtimeIdsOf: (id) => (id === 'producer' ? ['producer', 'producer[1]'] : [id]),
-    })
-    expect(companions['consumer']).toBeUndefined()
+    for (const [first, second] of [
+      [42, 43],
+      [
+        [4, 19, 8],
+        [4, 8, 19],
+      ],
+      [[], [4]],
+    ]) {
+      const { companions } = deriveCompanions({
+        def: producerGraph,
+        frozen: true,
+        execNodes: {
+          producer: done({ out: { typeId: 'INT', value: first! } }),
+          'producer[1]': done({ out: { typeId: 'INT', value: second! } }),
+        },
+        runtimeIdsOf: (id) => (id === 'producer' ? ['producer', 'producer[1]'] : [id]),
+      })
+      expect(companions['consumer']).toBeUndefined()
+    }
   })
 })
 

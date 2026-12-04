@@ -22,6 +22,7 @@ import {
   connectSharedSession,
   coreCommandRegistry,
   compile,
+  importLitegraph,
   DocumentStore,
   effectiveOccurrenceTopology,
   occurrenceDynamicView,
@@ -44,7 +45,7 @@ import {
   boundaryItems,
 } from '@dinkster/core'
 import { historicalSchemas as schemas } from './historical-schemas.js'
-import { buildScene, boundaryFieldNode, boundaryPositions, boundaryNodesInGroup, nodesInGroup, nodeStatesForGraph, scenesEqual, updateSceneNodePositions, updateSceneNodeValues, NET_STUB_GAP, NET_STUB_HEIGHT, NET_STUB_PAD_X, type Scene } from '../src/scene.js'
+import { buildScene, boundaryFieldNode, boundaryPositions, boundaryNodesInGroup, nodesInGroup, nodeStatesForGraph, scenesEqual, updateSceneNodePositions, updateSceneNodeValues, replacementInputType, withReplacementInputTypes, NET_STUB_GAP, NET_STUB_HEIGHT, NET_STUB_PAD_X, type Scene } from '../src/scene.js'
 import { canvasPaintTokens, defaultTokens } from '../src/tokens.js'
 import { TITLE_START, type TextMeasurer, type WidgetMeasure } from '../src/layout.js'
 import { layoutNodeBadges, subgraphBadge } from '../src/badges.js'
@@ -266,6 +267,51 @@ it.each([false, true])('joins both boundary wire legs without changing the defin
   expect(store.undo()).toBe(true)
   expect(buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, resolve),
     tokens: defaultTokens, measure, widgetMeasure }).nodes.some((node) => node.source?.nodeId === 'inner')).toBe(true)
+})
+
+it('removes a disconnected output span and its parent delivery only in the edited use, with one undo', () => {
+  const type = { kind: 'concrete', name: 'IMAGE' } as const
+  const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: true,
+    body: [{ kind: 'input', id: 'in', type, optional: false }, { kind: 'output', id: 'out', type }] }
+  const native = (name: string) => name === 'Pass' ? schema : undefined
+  const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'output-span', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 10, nets: {}, reroutes: {}, nodes: {
+      first: { id: 'first', type: '#body', values: {} }, second: { id: 'second', type: '#body', values: {} },
+      sink: { id: 'sink', type: 'Pass', values: {} }, other: { id: 'other', type: 'Pass', values: {} },
+    }, links: {
+      firstWire: { id: 'firstWire', from: { node: 'first', port: 'result' }, to: { node: 'sink', port: 'in' } },
+      secondWire: { id: 'secondWire', from: { node: 'second', port: 'result' }, to: { node: 'other', port: 'in' } },
+    } },
+    body: { id: 'body', name: 'Body', nextOrdinal: 10, nets: {}, reroutes: {}, links: {},
+      nodes: { inner: { id: 'inner', type: 'Pass', values: {} } }, boundary: { body: [
+        { kind: 'output', id: 'result', binds: { kind: 'port', node: 'inner', port: 'out' } },
+      ] } },
+  }, view: { graphs: { root: { nodes: {
+    first: { position: { x: 0, y: 0 }, frame: { open: true, width: 400, height: 300 } },
+  } } } } }).document!
+  const store = new DocumentStore(document, coreCommandRegistry())
+  const scene = () => buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, native),
+    tokens: defaultTokens, measure, widgetMeasure })
+  const before = scene()
+  const span = before.links.find((link) => link.boundary && link.to.kind === 'port' && link.to.node === 'first')!
+  const plan = planOccurrenceLinkMutation(store.doc, native, { kind: 'disconnect',
+    owner: { instancePath: [], node: asNodeId('first') }, bodyGraph: 'body', link: span.effectiveIdentity! })
+  expect(plan.ok).toBe(true)
+  if (!plan.ok) throw new Error(JSON.stringify(plan.diagnostics))
+  expect(store.dispatch(plan.invocation).ok).toBe(true)
+  expect(scene().links.map((link) => link.id)).toEqual(['secondWire'])
+  expect(scene().diagnostics).toEqual([])
+  expect(scene().nodes.find((node) => node.id === 'first')!.layout.pins)
+    .toEqual(before.nodes.find((node) => node.id === 'first')!.layout.pins)
+  expect(store.doc.graphs.body).toEqual(document.graphs.body)
+  for (const node of ['first', 'second']) {
+    const entered = buildScene({ document: store.doc, graphId: 'body', resolve: documentResolver(store.doc, native),
+      tokens: defaultTokens, measure, widgetMeasure,
+      occurrence: { owner: { instancePath: [], node: asNodeId(node) }, plannerAvailable: true } })
+    expect(entered.links.map((link) => link.id)).toEqual(node === 'first' ? [] : ['boundary:outputs:result'])
+  }
+  expect(store.undo()).toBe(true)
+  expect(scene().links).toEqual(before.links)
 })
 
 function sceneOf(workflow: string, graphId = 'g0') {
@@ -1329,6 +1375,19 @@ describe('buildScene', () => {
     ])
     expect(missingRows(stored).map((row) => row.label)).toEqual(['Field 1', 'Field 2'])
     expect(reopened.graphs).toEqual(stored.graphs)
+    const inputPins = (document: WorkflowDocument) => buildScene({ document, graphId: 'g0', resolve: () => undefined,
+      tokens: defaultTokens, measure, widgetMeasure }).nodes[0]!.layout.pins.filter((pin) => pin.direction === 'in')
+    expect(inputPins(reopened).map((pin) => [pin.portId, pin.label])).toEqual([
+      ['field_73656564', 'renamed seed'], ['field_67756964616e6365', 'guidance'],
+    ])
+    const imported = importLitegraph({ nodes: [{ id: 0, type: 'MissingImageEffect',
+      inputs: [{ name: 'source_image', type: 'IMAGE', link: null }, { name: 'strength', type: 'FLOAT', link: null }],
+      widgets_values_named: { strength: 0.375 },
+    }], links: [] }, () => undefined).document!
+    const reloaded = loadDocument(JSON.parse(JSON.stringify(imported))).document!
+    expect(inputPins(reloaded).map((pin) => pin.portId)).toEqual(['source_image', 'strength'])
+    expect(reloaded.graphs.g0!.nodes.n0!.values).toEqual({ strength: 0.375 })
+    expect(reloaded.graphs).toEqual(imported.graphs)
   })
 
   it('an unresolved node keeps its manual size override (never snaps back to natural size)', () => {
@@ -1508,6 +1567,11 @@ describe('buildScene', () => {
       expect(pin.matchConstraint).toEqual(declared.type)
     }
     expect(scene.links[0]!.typeName).toBe('IMAGE')
+    const transferred = structuredClone(withReplacementInputTypes(scene))
+    expect(replacementInputType(transferred.nodes.find((node) => node.id === 'match')!, 'in')).toEqual({
+      kind: 'variable', templateId: 'T',
+      allowedTypes: [{ kind: 'concrete', name: 'IMAGE' }, { kind: 'concrete', name: 'MASK' }],
+    })
   })
 
   it('projects parent input constraints into each drilled MatchType occurrence', () => {

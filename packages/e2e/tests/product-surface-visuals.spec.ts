@@ -474,6 +474,7 @@ test('App view and in-node value failures stay below their controls without noti
     const dispatch = app.dispatchTo.bind(app)
     const editApp = app as unknown as { dispatchEditTo: typeof app.dispatchTo }
     const dispatchEdit = editApp.dispatchEditTo.bind(app)
+    const dispatchBackground = app.dispatchEditInBackground.bind(app)
     const refused = (invocation: Parameters<typeof app.dispatchTo>[1]) =>
       (invocation.command === 'node.setValue' && ['staticChoice', 'notes'].includes((invocation.params as { inputId: string }).inputId)) || invocation.command === 'text.splice'
     app.dispatchTo = (tab, invocation) => {
@@ -483,6 +484,10 @@ test('App view and in-node value failures stay below their controls without noti
     editApp.dispatchEditTo = (tab, invocation) => {
       if (refused(invocation)) throw new Error('This value could not be saved.')
       return dispatchEdit(tab, invocation)
+    }
+    app.dispatchEditInBackground = (tab, invocation) => {
+      if (refused(invocation)) throw new Error('This value could not be saved.')
+      return dispatchBackground(tab, invocation)
     }
     app.registerSchemas([{
       type: 'AppNoticeVisual', displayName: 'App feedback', category: 'test', source: 'visual', isOutputNode: true,
@@ -499,7 +504,7 @@ test('App view and in-node value failures stay below their controls without noti
       view: { graphs: { g0: { nodes: { n: { position: { x: 100, y: 100 } }, below: { position: { x: 100, y: 290 } } } } } },
       ext: { 'dinkster.exposed': ['count', 'choice', 'staticChoice'].map((inputId) => ({ graphId: 'g0', nodeId: 'n', inputId })) },
     }, 'App feedback')
-    return () => { app.dispatchTo = dispatch; editApp.dispatchEditTo = dispatchEdit }
+    return () => { app.dispatchTo = dispatch; editApp.dispatchEditTo = dispatchEdit; app.dispatchEditInBackground = dispatchBackground }
   })
   await page.getByTestId('views-switcher').click()
   await page.getByRole('menuitemradio', { name: 'App', exact: true }).click()
@@ -507,6 +512,8 @@ test('App view and in-node value failures stay below their controls without noti
   await page.getByTestId('app-view-number').press('Enter')
   await expect(page.getByTestId('app-view-error')).toBeVisible()
   await page.getByTestId('app-view-combo').first().click()
+  await expect(page.getByTestId('app-view-remote-error')).toBeVisible()
+  await page.evaluate(() => window.__dinksterTest!.app.backends.get()[0]!.lookupGeneration.update((value) => value + 1))
   await expect(page.getByTestId('app-view-remote-error')).toBeVisible()
   await page.keyboard.press('Escape')
   await page.getByTestId('app-view-combo').nth(1).click()
