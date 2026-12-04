@@ -103,6 +103,16 @@ import { callPackFunction } from './pack-functions.js'
 import { createLookupClient, type LookupClient } from './lookups.js'
 import { parseResultAssetOffer, type ResultAssetOffer } from './result-asset-offer.js'
 
+/** Only additions preserve existing byte authority; unknown changes must retire held answers. */
+export function classifyLibraryChange(kinds: readonly string[] | undefined): 'view' | 'additions' | 'authority' {
+  if (kinds === undefined || kinds.length === 0) return 'authority'
+  const view = new Set(['project', 'record', 'workflow', 'history', 'acquisition-receipt',
+    'provenance', 'derivation', 'dependencies', 'policy'])
+  const files = kinds.filter((kind) => !view.has(kind))
+  if (files.length === 0) return 'view'
+  return files.every((kind) => kind === 'grant' || kind === 'observation') ? 'additions' : 'authority'
+}
+
 /** Existing /api/nodes capability flag for the placement submission sidecar. */
 export const DINKSTER_GRAPH_FEATURE_PLACEMENT = 'placement'
 
@@ -2239,7 +2249,7 @@ export class DinksterConnection {
   private readonly liveTerminalListeners = new Set<(execution: ExecutionRef) => void>()
   private readonly memoryListeners = new Set<(status: MemoryStatus) => void>()
   private readonly mountListeners = new Set<() => void>()
-  private readonly libraryListeners = new Set<() => void>()
+  private readonly libraryListeners = new Set<(kinds: readonly string[] | undefined) => void>()
   private readonly lookupListeners = new Set<(functions: readonly string[]) => void>()
   private readonly socket: ReconnectingSocket
   private readonly jobIdFactory: () => string
@@ -2395,14 +2405,14 @@ export class DinksterConnection {
     return () => this.memoryListeners.delete(listener)
   }
 
-  /** Mount notifications invalidate the project snapshot, never carry host paths. */
+  /** Mount or library-authority changes invalidate storage snapshots without carrying host paths. */
   onMountsChanged(listener: () => void): () => void {
     this.mountListeners.add(listener)
     return () => this.mountListeners.delete(listener)
   }
 
-  /** Library pings carry no records; consumers refetch through authorized routes. */
-  onLibraryChanged(listener: () => void): () => void {
+  /** Change kinds carry no record identities; missing kinds require a full refresh. */
+  onLibraryChanged(listener: (kinds: readonly string[] | undefined) => void): () => void {
     this.libraryListeners.add(listener)
     return () => this.libraryListeners.delete(listener)
   }
@@ -2419,8 +2429,14 @@ export class DinksterConnection {
 
   private emitRaw(raw: DinksterRawMessage, live: boolean): void {
     if (live && !(raw instanceof ArrayBuffer) && (raw.type === 'mounts_changed' || raw.type === 'library_changed')) {
-      for (const listener of [...this.mountListeners]) listener()
-      if (raw.type === 'library_changed') for (const listener of [...this.libraryListeners]) listener()
+      if (raw.type === 'mounts_changed') for (const listener of [...this.mountListeners]) listener()
+      else {
+        const kinds = raw['kinds']
+        const checked = Array.isArray(kinds) && kinds.length > 0 && kinds.every((kind): kind is string => typeof kind === 'string')
+          ? kinds : undefined
+        if (classifyLibraryChange(checked) === 'authority') for (const listener of [...this.mountListeners]) listener()
+        for (const listener of [...this.libraryListeners]) listener(checked)
+      }
       return
     }
     if (live && !(raw instanceof ArrayBuffer) && raw.type === 'lookups_changed') {
@@ -4387,6 +4403,15 @@ export class DinksterConnection {
     const raw = await res.json() as FolderDeletion | null
     if (!raw || typeof raw.removed !== 'boolean' || !Number.isSafeInteger(raw.remainingFiles) || raw.remainingFiles < 0) throw new Error('Malformed folder deletion result')
     return raw
+  }
+
+  async forgetFolder(id: string, revision: number, location?: string): Promise<FolderDeletion> {
+    const res = await this.fetchFn(`${this.baseUrl}/api/mounts/${encodeURIComponent(id)}/removal`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ revision, ...(location === undefined ? {} : { location }) }),
+    })
+    if (!res.ok) throw await requestFailure(res)
+    return { removed: true, remainingFiles: 0 }
   }
 
   async fetchMountLocations(): Promise<MountLocations> {

@@ -602,6 +602,11 @@ function compileImpl(
   const emitAbsentInputs = options?.graphFeatures?.includes(DINKSTER_GRAPH_FEATURE_ABSENT_INPUT) ?? false
   const emitRegions = options?.graphFeatures?.includes(DINKSTER_GRAPH_FEATURE_REGIONS) ?? false
   const diags: Diagnostic[] = []
+  let typeSolver: ReturnType<typeof occurrenceTypeSolver> | undefined
+  function solvedTypesOf(graphId: string, instancePath: readonly NodeId[]): ReturnType<typeof solveGraphTypes> | undefined {
+    typeSolver ??= occurrenceTypeSolver(doc, resolve)
+    return typeSolver.solve(graphId, instancePath)?.result
+  }
   /** Automatic values copied into a node, by the node that receives each. */
   const automaticTaps: AutomaticTap[] = []
   const automaticCalls: AutomaticCall[] = []
@@ -951,7 +956,7 @@ function compileImpl(
     const extraIn = ctx.extraIn.get(node.id)
     const extraOut = ctx.extraOut.get(node.id)
     const runtimeId = occurrenceKey({ instancePath: ctx.path, node: node.id })
-    if (doc.occurrenceTopologies === undefined && overlay === undefined && valuesOverlay === undefined && extraIn === undefined && extraOut === undefined) {
+    if (ctx.path.length === 0 && doc.occurrenceTopologies === undefined && overlay === undefined && valuesOverlay === undefined && extraIn === undefined && extraOut === undefined) {
       return elabOf(ctx.defId, node, schema)
     }
     const hit = occElabCache.get(runtimeId)
@@ -971,7 +976,7 @@ function compileImpl(
       schema,
       state,
       connectivity,
-      { graphId: ctx.defId, nodeId: node.id, runtimeId },
+      { graphId: ctx.defId, nodeId: node.id, runtimeId, instancePath: ctx.path },
     )
     occElabCache.set(runtimeId, elab)
     return elab
@@ -1001,7 +1006,7 @@ function compileImpl(
     schema: NodeSchema,
     state: Pick<NodeData, 'values' | 'dynamic' | 'additionalInputs'>,
     connectivity: Connectivity,
-    owner: { readonly graphId: GraphDefId; readonly nodeId: NodeId; readonly runtimeId?: string },
+    owner: { readonly graphId: GraphDefId; readonly nodeId: NodeId; readonly runtimeId?: string; readonly instancePath?: readonly NodeId[] },
   ): NodeElab {
     // promoteGhosts: false - promotion is a view affordance for the one
     // frame before normalization persists a just-connected ghost. A compile
@@ -1014,6 +1019,10 @@ function compileImpl(
       ...(options?.lookupAnswers !== undefined ? { lookupAnswers: options.lookupAnswers } : {}),
       ...(options?.fileFacts !== undefined ? { fileFacts: options.fileFacts } : {}),
       ...(options?.inputFacts !== undefined ? { inputFacts: (path: string) => options.inputFacts!(owner.graphId, owner.nodeId, path) } : {}),
+      incomingCardinality: (port, source) => {
+        typeSolver ??= occurrenceTypeSolver(doc, resolve)
+        return typeSolver.incomingCardinalityOf(owner.graphId, owner.instancePath ?? [], nodeId, port, source)
+      },
       upstream: (port, setting) => findUpstreamSetting(doc, resolve, owner.graphId, owner.nodeId, port, setting),
     })
     // Elaboration diagnostics surface once per cache entry: once per
@@ -2083,11 +2092,6 @@ function compileImpl(
     return listTypeId(assetTypeId(element ?? dstTypeId))
   }
 
-  let typeSolver: ReturnType<typeof occurrenceTypeSolver> | undefined
-  const solvedTypesOf = (graphId: string, instancePath: readonly NodeId[]): ReturnType<typeof solveGraphTypes> | undefined => {
-    typeSolver ??= occurrenceTypeSolver(doc, resolve)
-    return typeSolver.solve(graphId, instancePath)?.result
-  }
   /**
    * The type a primitive typed by a type variable holds: the one the fields
    * it feeds bind the variable to. Its value is a plain literal, so it is

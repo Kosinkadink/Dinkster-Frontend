@@ -809,7 +809,7 @@ const boundarySetBinding: CommandDefinition = {
 // ---------------------------------------------------------------------------
 
 function unbindParams(doc: WorkflowDocument, params: JsonObject, context: CommandExecutionContext): JsonObject {
-  if (params.retainType !== undefined || context.kind !== 'initial') return params
+  if (params.removeItem === true || params.retainType !== undefined || context.kind !== 'initial') return params
   const def = graphOf(doc, params.graphId)
   if (def === undefined) return params
   if (params.side === 'inputs') {
@@ -841,7 +841,8 @@ const boundaryUnbind: CommandDefinition = {
         boundaryItems(def!.boundary, 'outputs').filter((item) => item.id !== params.itemId)) as unknown as Json)
       return []
     }
-    if (!isObj(params) || typeof params.graphId !== 'string' || !isSide(params.side) || typeof params.itemId !== 'string' || bindingFromParams(params, params.side) === undefined)
+    if (!isObj(params) || typeof params.graphId !== 'string' || !isSide(params.side) || typeof params.itemId !== 'string' ||
+      (params.removeItem !== true && bindingFromParams(params, params.side) === undefined))
       return [err('params.invalid', "boundary.unbind: params must identify one port binding, or one outputs-side widget tap")]
     const def = graphOf(doc, params.graphId)
     if (!def) return [err('graph.missing', `boundary.unbind: unknown graph '${params.graphId}'`)]
@@ -852,6 +853,10 @@ const boundaryUnbind: CommandDefinition = {
     const side = params.side
     const removeItem = (): void => tx.set(['graphs', params.graphId as string, 'boundary'], withBoundaryItems(def.boundary, side,
       boundaryItems(def.boundary, side).filter((_, index) => index !== found.index)) as unknown as Json)
+    if (params.removeItem === true) {
+      removeItem()
+      return []
+    }
     const also = found.item.alsoBinds ?? []
     if (params.side === 'outputs' || also.length === 0) {
       if (!bindingMatchesEndpoint(found.item.binds, target)) return [err('boundary.bindMissing', `boundary.unbind: boundary ${side.slice(0, -1)} '${params.itemId}' does not bind '${params.node}/${params.port}'`)]

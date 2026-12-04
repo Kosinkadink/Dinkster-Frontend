@@ -6,7 +6,7 @@
  * owner pushes scene/state and the renderer repaints on a rAF dirty loop.
  */
 
-import { atomNamesOf, canonicalTypeIdOf, cardinalityOf, effectiveWidgetDefault, formatReadOnlyValue, formatReadOnlyWidgetValue, formatWidgetValue, isComboWidgetInput, t as translate, type CanvasLayerContribution, type CanvasLayerNode, type Json, type NodeDecoration, type NodeProgress, type NodeRunState, type TypeExpr } from '@dinkster/core'
+import { atomNamesOf, canonicalTypeIdOf, cardinalityOf, effectiveWidgetDefault, formatReadOnlyValue, formatReadOnlyWidgetValue, formatWidgetValue, isComboWidgetInput, t as translate, type CanvasLayerContribution, type CanvasLayerNode, type CommandInvocation, type Json, type NodeDecoration, type NodeProgress, type NodeRunState, type TypeExpr } from '@dinkster/core'
 import {
   BYPASSED_BADGE,
   LAST_RUN_BADGE,
@@ -37,6 +37,7 @@ import {
   REROUTE_SOCKET_RADIUS,
   sceneEndId,
   structuralEqual,
+  withPendingSceneEdits,
   type Scene,
   type SceneBoundaryNode,
   type SceneGroup,
@@ -936,6 +937,7 @@ export function canvasGridLayer(tokens: DesignTokens, paint: Readonly<{ spacing:
 
 export class CanvasRenderer {
   private baseScene: Scene = { graphId: '', nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
+  private pendingEdits: readonly CommandInvocation[] = []
   private scene: Scene = { graphId: '', nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
   private connectedInputPins: ReadonlySet<string> = new Set()
   /**
@@ -1023,7 +1025,7 @@ export class CanvasRenderer {
   setScene(scene: Scene, animate = false): void {
     const previous = this.scene
     this.baseScene = scene
-    this.replacePaintScene(this.sceneWithBodyRegions(scene))
+    this.replacePaintScene(this.sceneWithBodyRegions(withPendingSceneEdits(scene, this.pendingEdits)))
     if (!animate || this.reducedMotion) {
       this.placements.clear()
       this.wirePlacements.clear()
@@ -1067,6 +1069,13 @@ export class CanvasRenderer {
     this.updatePresentation()
     this.refreshDetailMinScale()
     this.refreshConnectivity()
+    this.refreshSceneGeometry()
+    // Notify AFTER installation so listeners (gesture cancellation) observe
+    // the new scene through getScene().
+    for (const listener of this.sceneReplacedListeners) listener(this.scene)
+  }
+
+  private refreshSceneGeometry(): void {
     this.canvasLayerNodes = Object.freeze(this.scene.nodes.map((node) => Object.freeze({
       id: node.id,
       type: node.node.type,
@@ -1076,9 +1085,6 @@ export class CanvasRenderer {
       width: node.layout.width,
       height: node.layout.height,
     })))
-    // Notify AFTER installation so listeners (gesture cancellation) observe
-    // the new scene through getScene().
-    for (const listener of this.sceneReplacedListeners) listener(this.scene)
   }
 
   setCanvasLayers(layers: readonly CanvasLayerContribution[], onError?: (id: string, error: unknown) => void): void {
@@ -1288,6 +1294,14 @@ export class CanvasRenderer {
 
   getScene(): Scene {
     return this.scene
+  }
+
+  /** Pending input changes paint and hit testing, never accepted scene ownership or gesture lifetime. */
+  setPendingEdits(edits: readonly CommandInvocation[]): void {
+    if (edits === this.pendingEdits || (edits.length === 0 && this.pendingEdits.length === 0)) return
+    this.pendingEdits = edits
+    this.replacePaintScene(this.sceneWithBodyRegions(withPendingSceneEdits(this.baseScene, edits)))
+    this.refreshSceneGeometry()
   }
 
   /** Measure a tab's text in the font drawBadgeTabs paints it with. */
@@ -2034,6 +2048,7 @@ export class CanvasRenderer {
   sceneWithBodyRegions(scene: Scene, previews: PreviewMap = this.previews, outputTexts: OutputTextMap = this.outputTexts): Scene {
     if (Object.keys(previews).length === 0 && Object.keys(outputTexts).length === 0 &&
         !scene.nodes.some((node) => node.previewCapable === true)) return scene
+    const previousLayouts = new Map(this.scene.nodes.map((node) => [node.id, node.layout]))
     let nodes = scene.nodes.map((node) => {
       if (node.frame !== undefined) return node
       if (node.previewSection === false) return node
@@ -2074,12 +2089,16 @@ export class CanvasRenderer {
       if (preview === undefined && outputText !== undefined) {
         // The text result takes the place of the caption row a node that
         // can preview reserves before its first picture.
+        const previous = outputText.unknown === true ? previousLayouts.get(node.id)?.textOutput : undefined
+        const lineCount = previous === undefined || previous.folded === true
+          ? this.outputTextLineCount(node.layout, outputText.text)
+          : Math.ceil((previous.height - this.tokens.previewCaptionHeight) / this.tokens.rowHeight)
         return {
           ...node,
           layout: withTextOutputRegion(
             node.layout,
             this.tokens,
-            this.outputTextLineCount(node.layout, outputText.text),
+            lineCount,
             folded,
           ),
         }
@@ -2169,7 +2188,7 @@ export class CanvasRenderer {
     this.updateNodePaint(this.previews, previews, () => {
       this.previews = previews
       if (before !== after) {
-        this.replacePaintScene(this.sceneWithBodyRegions(this.baseScene))
+        this.replacePaintScene(this.sceneWithBodyRegions(withPendingSceneEdits(this.baseScene, this.pendingEdits)))
         for (const listener of this.sceneReplacedListeners) listener(this.scene)
       }
     })
@@ -2192,7 +2211,7 @@ export class CanvasRenderer {
     this.updateNodePaint(this.outputTexts, outputTexts, () => {
       this.outputTexts = outputTexts
       if (before !== after) {
-        this.replacePaintScene(this.sceneWithBodyRegions(this.baseScene))
+        this.replacePaintScene(this.sceneWithBodyRegions(withPendingSceneEdits(this.baseScene, this.pendingEdits)))
         for (const listener of this.sceneReplacedListeners) listener(this.scene)
       }
     })
@@ -5057,7 +5076,8 @@ export class CanvasRenderer {
         this.paintPreviewCaption(ctx, caption, {
           arrow: folded ? 'folded' : 'open',
           label: 'Preview',
-          detail: folded ? lines.find((line) => line.trim().length > 0) ?? '' : textResultLineCount(outputText.text),
+          detail: outputText.unknown === true ? 'no value yet'
+            : folded ? lines.find((line) => line.trim().length > 0) ?? '' : textResultLineCount(outputText.text),
           detailColor: t.colors.valueMark,
           detailFont: folded ? `${t.fontSize}px ${t.fontFamily}` : smallFont,
           hovered: captionHovered,

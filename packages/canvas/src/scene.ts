@@ -48,6 +48,7 @@ import {
   normalizedComboOptions,
   occurrenceKey,
   occurrenceDynamicView,
+  occurrenceTypeSolver,
   outerConstructAddress,
   portAddressKey,
   portRefKey,
@@ -86,6 +87,7 @@ import {
   type NodeSchema,
   type OccurrenceLinkEndpoint,
   type OccurrenceRef,
+  type OuterSource,
   type PortRef,
   type RegionContract,
   type RerouteTrace,
@@ -136,12 +138,34 @@ interface PositionedSceneCacheEntry {
 }
 
 const positionedSceneCache = new WeakMap<GraphDef, PositionedSceneCacheEntry>()
-const frameSceneInputs = new WeakMap<NonNullable<SceneNode['frame']>, BuildSceneInput>()
+const frameSceneInputs = new WeakMap<NonNullable<SceneNode['frame']>, () => BuildSceneInput>()
 const replacementTypesByInterface = new WeakMap<ElaboratedInterface, (port: string, replaceBinding: boolean) => TypeExpr | undefined>()
+
+/** Reattach host capabilities to frame geometry received from a worker. */
+export function retainFrameSceneInput(scene: Scene, input: () => BuildSceneInput): void {
+  for (const node of scene.nodes) if (node.frame !== undefined && node.source === undefined) frameSceneInputs.set(node.frame, input)
+}
 
 /** The socket stays occupied, but its current driver does not constrain the replacement wire. */
 export function replacementInputType(node: SceneNode, port: string, replaceBinding = false): TypeExpr | undefined {
-  return node.elaborated && replacementTypesByInterface.get(node.elaborated)?.(port, replaceBinding)
+  return (replaceBinding ? node.replacementBindingInputTypes : node.replacementInputTypes)?.[port] ??
+    (node.elaborated && replacementTypesByInterface.get(node.elaborated)?.(port, replaceBinding))
+}
+
+/** Materialize lazy replacement answers before a worker's scene crosses structured clone. */
+export function withReplacementInputTypes(scene: Scene): Scene {
+  return { ...scene, nodes: scene.nodes.map((node) => ({ ...node,
+    replacementInputTypes: Object.fromEntries(node.layout.pins.flatMap((pin) => {
+      if (pin.direction !== 'in' || (pin.matchVariable === undefined && pin.dynamicSlot === undefined)) return []
+      const type = replacementInputType(node, pin.portId)
+      return type === undefined ? [] : [[pin.portId, type]]
+    })),
+    replacementBindingInputTypes: Object.fromEntries(node.layout.pins.flatMap((pin) => {
+      if (pin.direction !== 'in' || (pin.matchVariable === undefined && pin.dynamicSlot === undefined)) return []
+      const type = replacementInputType(node, pin.portId, true)
+      return type === undefined ? [] : [[pin.portId, type]]
+    })),
+  })) }
 }
 
 const snapshotGraph = (graph: GraphDef): Readonly<Record<string, unknown>> => Object.fromEntries(
@@ -328,6 +352,8 @@ export interface SceneNode {
   readonly virtual?: VirtualNodeRenderModel
   /** Full effective interface, including inputs hidden by presentation state. */
   readonly elaborated?: ElaboratedInterface
+  readonly replacementInputTypes?: Readonly<Record<string, TypeExpr>>
+  readonly replacementBindingInputTypes?: Readonly<Record<string, TypeExpr>>
   /**
    * Every field row of a minimized node or of a node with a folded section,
    * laid out open with its sections unfolded, so a problem on a field the
@@ -841,6 +867,137 @@ export function updateSceneNodePositions(
   return { ...scene, nodes: nodes as SceneNode[], links, netStubs }
 }
 
+/** Show owned pending input without evaluating formulas or changing the accepted scene. */
+export function withPendingSceneEdits(scene: Scene, edits: readonly CommandInvocation[]): Scene {
+  if (edits.length === 0) return scene
+  const object = (value: Json | undefined): value is { readonly [key: string]: Json } =>
+    value !== null && typeof value === 'object' && !Array.isArray(value)
+  const values = new Map<string, Map<string, Json>>()
+  const choices = new Map<string, Map<string, string>>()
+  const positions = new Map<string, { readonly x: number; readonly y: number }>()
+  const address = (graph: string, node: string) => JSON.stringify([graph, node])
+  const collect = ({ command, params }: CommandInvocation): void => {
+    if (!object(params)) return
+    if (command === 'batch' && Array.isArray(params.invocations)) {
+      for (const item of params.invocations) if (object(item) && typeof item.command === 'string')
+        collect(item as unknown as CommandInvocation)
+    } else if (command === 'node.setValue' && typeof params.graphId === 'string' &&
+        typeof params.nodeId === 'string' && typeof params.inputId === 'string' && params.value !== undefined) {
+      const key = address(params.graphId, params.nodeId)
+      const fields = values.get(key) ?? new Map<string, Json>()
+      fields.set(params.inputId, params.value)
+      values.set(key, fields)
+    } else if (command === 'dynamic.selectOption' && typeof params.graphId === 'string' &&
+        typeof params.nodeId === 'string' && typeof params.construct === 'string' && typeof params.option === 'string') {
+      const key = address(params.graphId, params.nodeId)
+      const selected = choices.get(key) ?? new Map<string, string>()
+      selected.set(params.construct, params.option)
+      choices.set(key, selected)
+    } else if (command === 'node.move' && typeof params.graphId === 'string' && object(params.positions)) {
+      for (const [id, position] of Object.entries(params.positions)) if (object(position) &&
+          typeof position.x === 'number' && typeof position.y === 'number')
+        positions.set(address(params.graphId, id), { x: position.x, y: position.y })
+    }
+  }
+  for (const edit of edits) collect(edit)
+  if (values.size === 0 && positions.size === 0 && choices.size === 0) return scene
+  const deltas = new Map<string, { readonly dx: number; readonly dy: number }>()
+  const byId = new Map(scene.nodes.map((node) => [node.id, node]))
+  const deltaFor = (node: SceneNode): { readonly dx: number; readonly dy: number } => {
+    const known = deltas.get(node.id)
+    if (known !== undefined) return known
+    const parent = node.source === undefined ? undefined : byId.get(node.source.frameId)
+    const carried = parent === undefined ? { dx: 0, dy: 0 } : deltaFor(parent)
+    const position = positions.get(address(node.source?.graphId ?? scene.graphId, node.source?.nodeId ?? node.id))
+    const delta = position === undefined ? carried : {
+      dx: position.x + (node.source?.offsetX ?? 0) - node.x + carried.dx,
+      dy: position.y + (node.source?.offsetY ?? 0) - node.y + carried.dy -
+        (node.frame === undefined ? 0 : node.frame.stripHeight + (node.frame.headerExtra ?? 0)),
+    }
+    deltas.set(node.id, delta)
+    return delta
+  }
+  const pendingValues = (node: SceneNode) => {
+    let nextValues = node.node.values
+    for (const row of node.layout.rows) {
+      if (row.kind !== 'widget' || row.derivedValue !== undefined) continue
+      const owner = row.familyOwner
+      const fields = values.get(address(owner?.graphId ?? node.source?.graphId ?? scene.graphId,
+        owner?.nodeId ?? node.source?.nodeId ?? node.id))
+      const value = fields?.get(owner?.valueKey ?? row.valueKey)
+      if (value !== undefined && value !== nextValues[row.valueKey]) nextValues = { ...nextValues, [row.valueKey]: value }
+    }
+    return nextValues
+  }
+  const pendingLayout = (node: SceneNode) => {
+    const rows = node.layout.rows.map((row) => {
+      if (row.kind !== 'widget' || row.selector === undefined) return row
+      const owner = row.familyOwner
+      const option = choices.get(address(owner?.graphId ?? node.source?.graphId ?? scene.graphId,
+        owner?.nodeId ?? node.source?.nodeId ?? node.id))?.get(owner?.valueKey ?? row.selector.construct)
+      return option === undefined ? row : { ...row, derivedValue: row.viewId === 'core.toggle' ? option === 'on' : option }
+    })
+    return rows.some((row, index) => row !== node.layout.rows[index]) ? { ...node.layout, rows } : node.layout
+  }
+  const nodes = scene.nodes.map((node) => {
+    const delta = deltaFor(node)
+    const nextValues = pendingValues(node)
+    const layout = pendingLayout(node)
+    const parent = node.source === undefined ? undefined : deltas.get(node.source.frameId)
+    if (delta.dx === 0 && delta.dy === 0 && !(parent?.dx || parent?.dy) && nextValues === node.node.values && layout === node.layout) return node
+    const frame = node.frame === undefined ? undefined : { ...node.frame,
+      offsetX: node.frame.offsetX + delta.dx, offsetY: node.frame.offsetY + delta.dy }
+    if (frame !== undefined) {
+      const input = frameSceneInputs.get(node.frame!)
+      if (input !== undefined) frameSceneInputs.set(frame, input)
+    }
+    return { ...node, layout, x: node.x + delta.dx, y: node.y + delta.dy,
+      node: nextValues === node.node.values ? node.node : { ...node.node, values: nextValues },
+      ...(node.source === undefined ? {} : { source: { ...node.source,
+        offsetX: node.source.offsetX + (parent?.dx ?? 0), offsetY: node.source.offsetY + (parent?.dy ?? 0) } }),
+      ...(frame === undefined ? {} : { frame }),
+    }
+  })
+  const carry = <T extends SceneGroup | SceneReroute>(item: T): T => {
+    const delta = item.source === undefined ? undefined : deltas.get(item.source.frameId)
+    return delta === undefined || (delta.dx === 0 && delta.dy === 0) ? item : {
+      ...item, x: item.x + delta.dx, y: item.y + delta.dy,
+      source: { ...item.source!, offsetX: item.source!.offsetX + delta.dx, offsetY: item.source!.offsetY + delta.dy },
+    }
+  }
+  const reroutes = scene.reroutes.map(carry)
+  const rerouteDeltas = new Map(reroutes.map((item, index) => [item.id,
+    { dx: item.x - scene.reroutes[index]!.x, dy: item.y - scene.reroutes[index]!.y }]))
+  const links = scene.links.map((link) => {
+    const from = link.from.kind === 'reroute' ? rerouteDeltas.get(sceneEndId(link.from)) : deltas.get(sceneEndId(link.from))
+    const to = link.to.kind === 'reroute' ? rerouteDeltas.get(sceneEndId(link.to)) : deltas.get(sceneEndId(link.to))
+    const parent = link.source === undefined ? undefined : deltas.get(link.source.frameId)
+    if (!(from?.dx || from?.dy || to?.dx || to?.dy || parent?.dx || parent?.dy)) return link
+    return { ...link, x1: link.x1 + (from?.dx ?? 0), y1: link.y1 + (from?.dy ?? 0),
+      x2: link.x2 + (to?.dx ?? 0), y2: link.y2 + (to?.dy ?? 0),
+      ...(link.source === undefined ? {} : { source: { ...link.source,
+        offsetX: link.source.offsetX + (parent?.dx ?? 0), offsetY: link.source.offsetY + (parent?.dy ?? 0) } }),
+    }
+  })
+  const netStubs = scene.netStubs.map((stub) => {
+    const delta = deltas.get(stub.nodeId)
+    return delta === undefined || (delta.dx === 0 && delta.dy === 0) ? stub : {
+      ...stub, pinX: stub.pinX + delta.dx, pinY: stub.pinY + delta.dy,
+      x: stub.x + (stub.authoredAbsolute === true ? 0 : delta.dx), y: stub.y + (stub.authoredAbsolute === true ? 0 : delta.dy),
+    }
+  })
+  const boundaryNodes = scene.boundaryNodes.map((panel) => {
+    const node = boundaryFieldNode(panel)
+    if (node === undefined) return panel
+    const nextValues = pendingValues(node)
+    const layout = pendingLayout(node)
+    return nextValues === node.node.values && layout === node.layout ? panel : {
+      ...panel, layout, fields: { ...panel.fields!, node: { ...node.node, values: nextValues } },
+    }
+  })
+  return { ...scene, nodes, links, reroutes, groups: scene.groups.map(carry), netStubs, boundaryNodes }
+}
+
 /** Reuse static geometry only when numeric edits leave the effective interface unchanged. */
 export function updateSceneNodeValues(
   scene: Scene,
@@ -912,6 +1069,7 @@ export function boundaryPositions(input: BuildSceneInput): ReturnType<BoundaryPo
 export function buildScene(input: BuildSceneInput): Scene {
   const def: GraphDef | undefined = input.document.graphs[input.graphId]
   const typeAcceptance = input.resolve.typeAcceptance?.()
+  let typeSolver: ReturnType<typeof occurrenceTypeSolver> | undefined
   /**
    * A node's interface as drawn. A row hidden by its `visible` shows while it
    * has a problem: a solver problem on its port, a stored value its
@@ -931,6 +1089,11 @@ export function buildScene(input: BuildSceneInput): Scene {
     const lookups = { ...(input.lookupAnswers === undefined ? {} : { lookupAnswers: input.lookupAnswers }),
       ...(input.fileFacts === undefined ? {} : { fileFacts: input.fileFacts }),
       ...(input.inputFacts === undefined ? {} : { inputFacts: (path: string) => input.inputFacts!(nodeId, path) }),
+      incomingCardinality: (path: string, source?: OuterSource) => {
+        if (source === undefined) return solvedTypes.incomingCardinalityOf(node.id, path)
+        typeSolver ??= occurrenceTypeSolver(input.document, input.resolve)
+        return typeSolver.incomingCardinalityOf(input.graphId, sourcePath ?? [], node.id, path, source)
+      },
       upstream: (port: string, setting: UpstreamSetting) => findUpstreamSetting(input.document, input.resolve, input.graphId, nodeId, port, setting) }
     const elaborated = elaborateInterface(schema, node, connectivity, problemRows.size > 0 ? { problemRows, ...lookups } : lookups)
     const check = input.storedValueProblem
@@ -1637,7 +1800,7 @@ export function buildScene(input: BuildSceneInput): Scene {
   }
 
   const links: SceneLink[] = []
-  const connections: {
+  let connections: {
     id: string
     from: LinkEndpoint
     to: LinkEndpoint
@@ -1699,6 +1862,25 @@ export function buildScene(input: BuildSceneInput): Scene {
         })),
       ),
   ]
+  // An output span disconnect removes the source of its parent delivery,
+  // not the shared declaration. Do not leave that delivery as a hit target.
+  connections = connections.filter((connection) => {
+    if (sourcePath === undefined || !isPortEndpoint(connection.from)) return true
+    const owner = { instancePath: sourcePath, node: connection.from.node }
+    const topology = input.document.occurrenceTopologies?.[occurrenceKey(owner)]
+    if (topology === undefined) return true
+    const body = input.document.graphs[topology.bodyGraph]
+    return !topology.suppressedDeliveries?.some((entry) => {
+      if (entry.kind !== 'projectedLeg') return false
+      const delivery = entry.delivery
+      const leg = entry.route.at(-1)
+      return delivery.graph === def.id &&
+        (delivery.kind === 'link' ? connection.netId === undefined && delivery.linkId === connection.id
+          : delivery.netId === connection.netId && isPortEndpoint(connection.to) && samePortRef(delivery.to, connection.to)) &&
+        leg !== undefined && leg.graph === body?.id && boundaryItems(body?.boundary, 'outputs').some((item) =>
+          item.id === leg.boundaryId && boundaryBindingKey(item.binds) === boundaryBindingKey(leg.binding))
+    })
+  })
   const endpointKey = (end: LinkEndpoint): string => isRerouteRef(end)
     ? `reroute:${end.reroute}`
     : isPortEndpoint(end) ? `port:${portRefKey(end)}` : `tap:${end.node}:${end.tap}`
@@ -2485,7 +2667,12 @@ export function buildScene(input: BuildSceneInput): Scene {
       const sourceMuted = item.binds.kind === 'port' && tracedSourceMuted({ node: item.binds.node, port: item.binds.port })
       const projected = projectedAnchors('out', item, item.binds)
       const fallback = innerAnchor(item.binds, 'out')
-      const sources = projected.length > 0 ? projected : fallback === undefined ? [] : [{ anchor: fallback, identities: [] }]
+      const suppressed = input.occurrence !== undefined && input.document.occurrenceTopologies?.[occurrenceKey(input.occurrence.owner)]
+        ?.suppressedDeliveries?.some((delivery) => {
+          const leg = delivery.kind === 'projectedLeg' ? delivery.route.at(-1) : undefined
+          return leg?.graph === def.id && leg.boundaryId === item.id && boundaryBindingKey(leg.binding) === boundaryBindingKey(item.binds)
+        }) === true
+      const sources = projected.length > 0 ? projected : fallback === undefined || suppressed ? [] : [{ anchor: fallback, identities: [] }]
       sources.forEach(({ anchor: from, identities }, aliasIndex) => {
         links.push({
           id: `boundary:outputs:${item.id}${aliasIndex === 0 ? '' : `:${aliasIndex}`}`,
@@ -2690,6 +2877,22 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
       const key = `in:${leg.boundaryId}`
       pinY.set(key, Math.min(pinY.get(key) ?? Infinity, y + offsetY - node.y))
     }
+    // A disconnected span does not move the existing declared wall pin.
+    for (const item of boundaryItems(input.document.graphs[graphId]!.boundary, 'outputs')) {
+      const key = `out:${item.id}`
+      if (pinY.has(key)) continue
+      const binding = item.binds
+      const source = binding.kind === 'unbound' ? undefined : body.nodes.find((child) => child.id === binding.node)
+      const pin = source?.layout.pins.find((candidate) => binding.kind === 'widgetTap'
+        ? candidate.widgetTap === true && candidate.address.port === binding.tap
+        : binding.kind !== 'unbound' && candidate.direction === 'out' && candidate.widgetTap !== true && candidate.portId === binding.port)
+      const row = binding.kind === 'construct' ? source?.layout.rows.find((row) => row.kind === 'section'
+        ? row.sectionId === `group:${binding.port}` : row.kind === 'widget' && row.inputId === binding.port) : undefined
+      const reroute = binding.viaReroute === undefined ? undefined : body.reroutes.find((dot) => dot.id === binding.viaReroute)
+      const y = reroute?.y ?? (source === undefined ? undefined : pin !== undefined ? source.y + pin.y
+        : row === undefined ? undefined : source.y + row.y + row.height / 2)
+      if (y !== undefined) pinY.set(key, y + offsetY - node.y)
+    }
     const carriedInputs = new Set(node.node.region?.kind === 'repeat'
       ? node.node.region.statePorts ?? [] : [])
     const wireless = new Set(boundaryItems(input.document.graphs[graphId]!.boundary, 'inputs')
@@ -2730,7 +2933,7 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
         })),
       },
     }
-    frameSceneInputs.set(frame.frame!, input)
+    frameSceneInputs.set(frame.frame!, () => input)
     // Closed-node previews and minimization do not occupy the opened body.
     const layout = { ...frame.layout }
     if (node.node.region?.kind === 'repeat') layout.pins = [...layout.pins, {
@@ -2855,7 +3058,7 @@ export function frameBoundaryGrowthCommands(
   changedFrames: ReadonlySet<string>,
 ): CommandInvocation[] {
   const rootFrame = scene.nodes.find((node) => node.frame !== undefined && node.source === undefined)?.frame
-  const input = rootFrame === undefined ? undefined : frameSceneInputs.get(rootFrame)
+  const input = rootFrame === undefined ? undefined : frameSceneInputs.get(rootFrame)?.()
   if (input === undefined || changedFrames.size === 0) return []
   const next = buildScene({ ...input, document, resolve: documentResolver(document, input.resolve), layoutGeneration: undefined })
   const paddings = new Map(next.nodes.filter((node) => changedFrames.has(node.id))

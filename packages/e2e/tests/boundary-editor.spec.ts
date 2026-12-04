@@ -61,8 +61,8 @@ async function drillIntoOccurrence(page: Page): Promise<void> {
   await expect(page.getByTestId('boundary-panel')).toBeVisible()
 }
 
-async function openBoundaryWorkflow(page: Page): Promise<void> {
-  await page.evaluate(async () => {
+async function openBoundaryWorkflow(page: Page, shared = false): Promise<void> {
+  await page.evaluate(async (shared) => {
     const app = window.__dinksterTest!.app
     app.registerSchemas([
       {
@@ -103,7 +103,7 @@ async function openBoundaryWorkflow(page: Page): Promise<void> {
           g0: {
             id: 'g0',
             name: 'root',
-            nodes: { i0: { id: 'i0', type: '#sub', values: {} } },
+            nodes: { i0: { id: 'i0', type: '#sub', values: {} }, ...(shared ? { i1: { id: 'i1', type: '#sub', values: {} } } : {}) },
             links: {},
             nets: {},
             reroutes: {},
@@ -147,7 +147,7 @@ async function openBoundaryWorkflow(page: Page): Promise<void> {
       },
       'BoundaryEditor',
     )
-  })
+  }, shared)
   await page.waitForFunction(() => {
     const tab = window.__dinksterTest!.app.activeTab()
     return tab?.store.doc.lineage === 'lineage-boundary-editor' && 'status' in tab.store
@@ -179,7 +179,7 @@ test.beforeEach(async ({ page }, testInfo) => {
   }
   await page.goto('/')
   await waitForWorkspaceReady(page)
-  await openBoundaryWorkflow(page)
+  await openBoundaryWorkflow(page, testInfo.annotations.some((annotation) => annotation.type === 'shared-boundary'))
 })
 
 test('boundary edits await acceptance and preserve refused drafts for retry', {
@@ -227,6 +227,60 @@ test('boundary edits await acceptance and preserve refused drafts for retry', {
   await page.screenshot({ path: testInfo.outputPath('boundary-accepted.png') })
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.undo())).toBe(true)
   await expect(input).toHaveValue('')
+})
+
+test('canvas selection clears the boundary edited row without changing a pending removal', {
+  annotation: [{ type: 'mock-boundary-dispatch' }, { type: 'shared-boundary' }],
+}, async ({ page }) => {
+  await page.getByTestId('rail-resize').focus()
+  await page.keyboard.press('Home')
+  await page.evaluate(() => window.__dinksterTest!.renderer!.fitToScene())
+  const point = (kind: 'input' | 'output' | 'node' | 'input-pin') => page.evaluate((kind) => {
+    const renderer = window.__dinksterTest!.renderer!
+    const scene = renderer.getScene()
+    const viewport = renderer.getViewport()
+    const rect = document.querySelector('[data-testid="graph-canvas"]')!.getBoundingClientRect()
+    const node = scene.nodes.find((node) => node.id === 'n1')!
+    const boundary = scene.boundaryNodes.find((node) => node.side === (kind === 'output' ? 'outputs' : 'inputs'))!
+    const pin = boundary.layout.pins.find((pin) => pin.portId !== '__add__')!
+    const x = kind === 'node' ? node.x + node.layout.width / 2 : boundary.x + boundary.layout.width / (kind === 'input-pin' ? 1 : 2)
+    const y = kind === 'node' ? node.y + node.layout.headerHeight / 2 : boundary.y + pin.y
+    return { x: rect.left + x * viewport.scale + viewport.x, y: rect.top + y * viewport.scale + viewport.y }
+  }, kind)
+  const click = async (kind: 'input' | 'output' | 'node') => {
+    const position = await point(kind)
+    await page.mouse.click(position.x, position.y)
+  }
+  const panel = page.getByTestId('boundary-panel')
+  const settings = panel.getByTestId('boundary-settings')
+  await click('input')
+  await expect(settings).toHaveAttribute('data-boundary-id', 'workflow.input.masks_m4')
+  await click('output')
+  await expect(settings).toHaveAttribute('data-boundary-id', 'image')
+  await capture(page, 'boundary-row-clicked')
+  await click('node')
+  await expect(settings).toHaveCount(0)
+  await expect(panel.getByTestId('boundary-pick')).toBeVisible()
+  await capture(page, 'boundary-row-after-node')
+  await click('input')
+  await expect(settings).toBeVisible()
+  await page.getByTestId('graph-canvas').click({ position: { x: 30, y: 700 } })
+  await expect(settings).toHaveCount(0)
+  await expect(panel.getByTestId('boundary-pick')).toBeVisible()
+  await capture(page, 'boundary-row-after-empty')
+
+  await click('input')
+  const pin = await point('input-pin')
+  await page.mouse.click(pin.x, pin.y, { button: 'right' })
+  await page.getByTestId('context-menu').locator('[data-item-id="core.boundary.remove"]').click()
+  const confirmation = panel.getByTestId('boundary-remove-confirm')
+  await expect(confirmation).toBeVisible()
+  await click('node')
+  await expect(confirmation).toBeVisible()
+  await expect(settings).toHaveAttribute('data-boundary-id', 'workflow.input.masks_m4')
+  await confirmation.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(settings).toHaveCount(0)
+  expect(boundaryItems((await activeDoc(page)).graphs.sub!.boundary as Boundary | undefined, 'inputs').some((item) => item.id === 'workflow.input.masks_m4')).toBe(true)
 })
 
 test('root prompt reopens definitions and the panel follows the drilled tab', async ({ page }) => {

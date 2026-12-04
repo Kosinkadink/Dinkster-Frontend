@@ -12,12 +12,13 @@ import chinese from '../src/locales/zh.json'
 const disposers: (() => void)[] = []
 afterEach(() => { for (const dispose of disposers.splice(0)) dispose(); document.body.replaceChildren(); vi.restoreAllMocks() })
 
-it('guards permanent folder cleanup by use, access and typed name, and keeps partial failures listed', async () => {
-  let folders = ['user-folder', 'private', 'shared', 'read-only'].map((id) => ({
-    id, path: `/storage/${id}`, name: id, writable: id !== 'read-only', createdByProject: id === 'private' ? 'project-uuid' : null,
+it('offers disk cleanup only for made folders, guards use and access, and keeps partial failures listed', async () => {
+  let folders = ['user-folder', 'archive', 'private', 'shared', 'read-only', 'output'].map((id) => ({
+    id, path: `/storage/${id}/input`, name: id === 'output' ? id : 'input', writable: id !== 'read-only', createdByProject: ['user-folder', 'archive'].includes(id) ? null : 'project-uuid',
     usedBy: id === 'shared' ? [{ id: 'harbour', name: 'Harbour at dawn' }] : [], files: 14, bytes: 96, available: true,
   }))
   let partial = true
+  let archiveTracked = true
   let revision = 7
   const connection = new DinksterConnection({ id: asConnectionId('storage-cleanup'), baseUrl: 'http://storage.test', clientId: 'browser',
     fetchFn: async (url, init) => {
@@ -25,15 +26,27 @@ it('guards permanent folder cleanup by use, access and typed name, and keeps par
       const mounts = folders.map((folder) => ({ id: folder.id, path: folder.path, mode: folder.writable ? 'readwrite' : 'read', state: 'ready' }))
       if (path === '/api/mounts') return Response.json({ mounts: [], mountChangesAllowed: true })
       if (path === '/api/mounts/locations') return Response.json({ mounts })
-      if (path === '/api/models/settings') return Response.json({ settings: { version: 1, locations: [], downloadLocation: null },
-        locations: [], changesAllowed: true, project: 'default', revision: 'models', restartRequired: false, pendingRemovals: [] })
+      if (path === '/api/models/settings') {
+        const location = { id: 'archive', path: '/storage/user-folder/input', mode: 'readwrite', visibility: 'opt-in' }
+        return Response.json({ settings: { version: 1, locations: archiveTracked ? [location] : [], downloadLocation: null },
+          locations: archiveTracked ? [{ ...location, enabled: false, active: true, mounts: [] }] : [],
+          changesAllowed: true, project: 'default', revision: 'models', restartRequired: false, pendingRemovals: [] })
+      }
       if (path.endsWith('/removal')) {
         const id = path.split('/').at(-2)
         const folder = folders.find((row) => row.id === id)
+        if (init?.method === 'POST') {
+          const body = JSON.parse(String(init.body))
+          if (!folder || folder.usedBy.length || body.revision !== revision) return Response.json({ error: 'In use' }, { status: 409 })
+          if (body.location === 'archive') archiveTracked = false
+          folders = folders.filter((row) => row !== folder)
+          revision++
+          return Response.json({ removed: true, remainingFiles: 0 })
+        }
         if (init?.method !== 'DELETE') return Response.json({ folders, revision })
         const body = JSON.parse(String(init.body))
         if (!folder || folder.usedBy.length || !folder.writable || body.revision !== revision ||
-          !folder.createdByProject && body.confirmation !== folder.name) return Response.json({ error: 'Not approved' }, { status: 409 })
+          !folder.createdByProject) return Response.json({ error: 'Not approved' }, { status: 409 })
         if (partial) return Response.json({ removed: false, remainingFiles: 3 })
         folders = folders.filter((row) => row !== folder)
         revision++
@@ -55,21 +68,23 @@ it('guards permanent folder cleanup by use, access and typed name, and keeps par
     item().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
   }
   expect(root.querySelector('[data-mount-id="user-folder"]')?.textContent).toContain('Not used by any project')
-  menu('user-folder'); item().click()
-  await vi.waitFor(() => expect(document.querySelector('dialog')?.textContent).toContain('Dinkster did not make this folder.'))
-  const input = document.querySelector<HTMLInputElement>('dialog input')!
-  expect(button('Delete folder and files').disabled).toBe(true)
-  input.value = 'user-folder-wrong'; input.dispatchEvent(new Event('input', { bubbles: true }))
-  expect(button('Delete folder and files').disabled).toBe(true)
-  input.value = 'user-folder'; input.dispatchEvent(new Event('input', { bubbles: true }))
-  expect(button('Delete folder and files').disabled).toBe(false)
-  button('Cancel').click()
-  menu('user-folder'); item().click()
-  await vi.waitFor(() => expect(document.querySelector('dialog input')).not.toBeNull())
-  expect(document.querySelector<HTMLInputElement>('dialog input')!.value).toBe('')
-  button('Cancel').click()
+  for (const id of ['user-folder', 'archive']) {
+    menu(id)
+    expect(item()).toBeUndefined()
+    const forget = [...root.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((row) => row.textContent === 'Remove from list')!
+    expect(forget).toBeDefined()
+    forget.click()
+    await vi.waitFor(() => expect(button('Remove from list').disabled).toBe(false))
+    expect(document.querySelector('dialog')?.textContent).toContain('Dinkster stops tracking this folder. Nothing on disk changes.')
+    expect(document.querySelector('dialog input')).toBeNull()
+    button('Remove from list').click()
+    await vi.waitFor(() => expect(root.querySelector(`[data-mount-id="${id}"]`)).toBeNull())
+  }
+  expect(root.querySelector('[data-model-location="archive"]')).toBeNull()
   menu('private'); item().click()
   await vi.waitFor(() => expect(button('Delete folder and files').disabled).toBe(false))
+  expect(document.querySelector('dialog')?.textContent).toContain('Delete folder "private"?')
+  expect(document.querySelector('dialog')?.textContent).toContain('/storage/private/input')
   expect(document.querySelector('dialog input')).toBeNull()
   button('Delete folder and files').click()
   await vi.waitFor(() => expect(document.body.textContent).toContain('3 files could not be removed. "private" stays listed'))
@@ -80,6 +95,13 @@ it('guards permanent folder cleanup by use, access and typed name, and keeps par
   button('Delete folder and files').click()
   await vi.waitFor(() => expect(document.body.textContent).toContain('Deleted "private".'))
   expect(root.querySelector('[data-mount-id="private"]')).toBeNull()
+  menu('output'); item().click()
+  await vi.waitFor(() => expect(button('Delete folder and files').disabled).toBe(false))
+  expect(document.querySelector('dialog')?.textContent).toContain('Delete folder "Outputs"?')
+  expect(document.querySelector('dialog input')).toBeNull()
+  button('Delete folder and files').click()
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Deleted "Outputs".'))
+  expect(root.querySelector('[data-mount-id="output"]')).toBeNull()
 })
 
 it('shows free room only beside the folder downloads land in and never invents unavailable room', async () => {
@@ -170,6 +192,35 @@ it('lists a model folder and a mount on the same folder as one place, biggest fi
   expect(items).toContain('Open in Assets')
   expect(items).toContain('Edit model folder')
   expect(items.filter((item) => item === 'Stop using')).toHaveLength(1)
+})
+
+it.each([[true, false], [false, true], [true, true], [false, false]])('lists a paired folder once when model use is %s and ordinary use is %s', async (modelUsed, folderUsed) => {
+  const mount = { id: 'ordinary', path: '/library/paired', mode: 'readwrite', state: 'ready', entryCount: 0 }
+  const location = { id: 'paired', path: '/library/paired', mode: 'readwrite', visibility: 'opt-in', kind: 'model/lora' }
+  const connection = new DinksterConnection({ id: asConnectionId('paired-use'), baseUrl: 'http://paired.test', clientId: 'browser',
+    fetchFn: async (url) => {
+      const path = new URL(url).pathname
+      if (path === '/api/mounts') return Response.json({ mounts: folderUsed ? [mount] : [], mountChangesAllowed: true })
+      if (path === '/api/mounts/locations') return Response.json({ mounts: [mount] })
+      if (path === '/api/models/settings') return Response.json({ settings: { version: 1, locations: [location], downloadLocation: null },
+        locations: [{ ...location, enabled: modelUsed, active: true, mounts: [] }], changesAllowed: true,
+        revision: 'models', project: 'default', restartRequired: false, pendingRemovals: [] })
+      if (path.endsWith('/removal')) return Response.json({ folders: [], revision: 0 })
+      throw new Error(`Unexpected request: ${path}`)
+    } })
+  const root = document.createElement('div'); document.body.append(root)
+  disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
+  await vi.waitFor(() => expect(root.querySelector('[data-model-location="paired"]')).not.toBeNull())
+  for (const details of root.querySelectorAll('details')) details.open = true
+  expect(root.querySelectorAll('[data-mount-id="ordinary"]')).toHaveLength(1)
+  expect(root.querySelectorAll('[data-model-location="paired"]')).toHaveLength(1)
+  expect(root.querySelector('[data-model-location="paired"]')?.getAttribute('data-mount-id')).toBe('ordinary')
+  const used = modelUsed || folderUsed
+  expect(root.querySelector('ul[aria-label="Places"] [data-model-location="paired"]') !== null).toBe(used)
+  root.querySelector<HTMLButtonElement>('[data-model-location="paired"] [aria-haspopup="menu"]')!.click()
+  const labels = [...root.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)
+  expect(labels.includes('Use in this project')).toBe(!used)
+  expect(labels.includes('Stop using')).toBe(used)
 })
 
 it('restarts the Storage engine and keeps its notice until refreshed folder changes are active', async () => {

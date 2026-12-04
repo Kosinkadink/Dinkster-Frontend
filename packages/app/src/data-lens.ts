@@ -21,7 +21,7 @@
  */
 
 import { companionText, type DataPanelMap, type DesignTokens, type NodeBadge, type DataPanelRow, type PinLayout, type SceneNode } from '@dinkster/canvas'
-import { t, type NodeProgress, type NodeRunState } from '@dinkster/core'
+import { t, type NodeOutputSummary, type NodeProgress, type NodeRunState } from '@dinkster/core'
 
 /** Registered canvas lens ids. 'standard' is the default editing view. */
 export type CanvasLens = 'standard' | 'data' | 'exposure'
@@ -37,7 +37,7 @@ type OutputPinLabel = Pick<PinLayout, 'portId' | 'direction' | 'label' | 'widget
 
 interface RecordedInlineOutput {
   readonly id: string
-  readonly value: string | number | boolean
+  readonly value: NonNullable<NodeOutputSummary['value']>
   readonly isText: boolean
   readonly stale: boolean
 }
@@ -101,7 +101,7 @@ const projectRecordedOutputs = (
       context.frozen ||
       (context.exactProducer !== undefined && recorded.every(([runtimeId]) => context.exactProducer!(runtimeId)))
     if (values.every((value) => value !== undefined)) {
-      if (new Set(values).size === 1) {
+      if (new Set(values.map((value) => JSON.stringify(value))).size === 1) {
         const value = values[0]!
         rows.push({ label, port: outputId, text: companionText(value), tone: exact ? 'value' : 'stale' })
         inline.push({ id: outputId, value, isText, stale: !exact })

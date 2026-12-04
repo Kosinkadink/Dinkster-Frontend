@@ -627,6 +627,7 @@ const ARITY: Readonly<Record<string, readonly [number, number | null]>> = {
   get: [3, 3],
   linked: [1, 1],
   linked_type: [1, 1],
+  linked_list: [1, 1],
   selected_variant: [1, 1],
   list_count: [1, 1],
   index: [0, 0],
@@ -635,7 +636,7 @@ const ARITY: Readonly<Record<string, readonly [number, number | null]>> = {
   previous: [1, 1],
   ...Object.fromEntries(FORMULA_ASSET_FACTS.map((fact) => [fact, [1, 1] as const])),
 }
-const NAME_FACTS = new Set<string>(['linked', 'linked_type', 'selected_variant', 'list_count', ...FORMULA_ASSET_FACTS])
+const NAME_FACTS = new Set<string>(['linked', 'linked_type', 'linked_list', 'selected_variant', 'list_count', ...FORMULA_ASSET_FACTS])
 
 // ---------------------------------------------------------------------------
 // Reading the text: a Python expression subset with Python's tree shape
@@ -1259,7 +1260,7 @@ class Checker {
         return
       }
       const allowed =
-        name === 'linked' || name === 'linked_type' || name === 'list_count'
+        name === 'linked' || name === 'linked_type' || name === 'linked_list' || name === 'list_count'
           ? (this.scope.inputs ?? new Set<string>())
           : new Set([...(this.scope.assets ?? []), ...(this.scope.inputs ?? [])])
       if (target === undefined || !allowed.has(target)) refuse(`${name}() takes the name of an input`)
@@ -1291,7 +1292,7 @@ class Checker {
         !(
           argument.type === 'call' &&
           argument.func.type === 'name' &&
-          (argument.func.name === 'selected_variant' || argument.func.name === 'list_count' || (FORMULA_ASSET_FACTS as readonly string[]).includes(argument.func.name))
+          (argument.func.name === 'linked_list' || argument.func.name === 'selected_variant' || argument.func.name === 'list_count' || (FORMULA_ASSET_FACTS as readonly string[]).includes(argument.func.name))
         )
       ) {
         refuse('known() takes a name or a fact')
@@ -1653,6 +1654,7 @@ class Evaluator {
       this.values.onRead?.(target, name, this.checkingAvailability)
       if (name === 'linked') return this.values.linked?.get(target) ?? false
       if (name === 'linked_type') return this.values.linkedTypes?.get(target) ?? null
+      if (name === 'linked_list' && !this.values.linked?.get(target)) return false
       const fact = this.values.facts?.get(`${name}(${target})`)
       if (fact === undefined) throw STOP_UNKNOWN
       return check(fact)
