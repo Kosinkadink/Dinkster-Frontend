@@ -648,8 +648,8 @@ export function checkBody(
           for (const option of row.options) {
             const used = option.rows.filter((item) => item.kind === 'use').map((item) => item.id)
             if (new Set(used).size !== used.length) throw new Error(`choice ${row.id}: option ${option.key} uses a row twice`)
-            // Different options may each hold a layout row with one id: only one
-            // option is shown, and a section's saved open state is shared.
+            // Mutually exclusive outputs keep their pin id when their type changes.
+            // Shared outputs still cannot be redeclared inside an option.
             const layout = { section: new Set<string>(), button: new Set<string>(), note: new Set<string>(), editor: new Set<string>() }
             visit(option.rows, depth + 1, inner, { ...choiceIds, ...layout, output: new Set(choiceIds.output) }, sharedRows, choiceFrames)
           }

@@ -1017,6 +1017,8 @@
   "assets.place.search": "Search images",
   "assets.place.useAll": "Use all {count} images",
   "assets.place.imageCount": "{count, plural, one {# image} other {# images}}",
+  "assets.place.emptyBatch": "No pictures in this folder.",
+  "assets.batch.tooManyItems": "Asked for {count}, but the batch has {size}.",
   "assets.place.loadFailed": "Could not load image places",
   "assets.place.countFailed": "Could not count images",
   "assets.quickList.placeholder": "Type a name",

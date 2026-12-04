@@ -118,6 +118,7 @@ import {
   elabOutputsOf,
   effectiveOccurrenceTopology,
   effectiveWidgetDefault,
+  parseTypedLiteralWire,
   normalizedComboOptions,
   elabInputsOf,
   lookupSitesOf,
@@ -3487,6 +3488,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     })
     const [mountFacts, setMountFacts] = createSolidSignal<Record<string, Json>>({})
     const [imagePlaceCounts, setImagePlaceCounts] = createSolidSignal<Record<string, Json>>({})
+    const [recursiveImagePlaceCounts, setRecursiveImagePlaceCounts] = createSolidSignal<Record<string, Json>>({})
     const [mountsKnown, setMountsKnown] = createSolidSignal(false)
     const [mountReadFailed, setMountReadFailed] = createSolidSignal(false)
     createEffect(() => renderer.setWidgetFacts({ ...mountFacts(), IMAGE_PLACES: imagePlaceCounts(), SECRET: secretFacts() }))
@@ -3498,24 +3500,36 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         return typeof value === 'string' ? [value] : []
       })))].sort()
     }, undefined, { equals: (before, after) => before.length === after.length && before.every((value, index) => value === after[index]) })
+    const recursiveImagePlaces = createMemo(() => {
+      sceneVersion()
+      return [...new Set(renderer.getScene().nodes.flatMap(({ node }) =>
+        node.type === 'dinkster.image.load_images' && node.values.include_subfolders === true && typeof node.values.place === 'string'
+          ? [node.values.place] : []))].sort()
+    }, undefined, { equals: (before, after) => before.length === after.length && before.every((value, index) => value === after[index]) })
     createEffect(() => {
       const backend = factsBackend()
       const places = imagePlaces()
+      const recursivePlaces = recursiveImagePlaces()
       const abort = new AbortController()
       setImagePlaceCounts({})
+      setRecursiveImagePlaceCounts({})
       if (backend?.protocol !== 'dinkster') return
       let request = 0
       const read = (): void => {
         const current = ++request
         setImagePlaceCounts({})
-        for (const place of places) {
+        setRecursiveImagePlaceCounts({})
+        for (const [place, recursive] of [...places.map((place) => [place, false] as const), ...recursivePlaces.map((place) => [place, true] as const)]) {
           const match = /^mounts\/([^/]+)(?:\/(.*))?$/.exec(place)
           if (match === null) continue
           void backend.connection.listMountEntries(match[1]!, {
-            path: match[2] ?? '', kind: 'media/image', recursive: false, limit: 1, signal: abort.signal,
+            path: match[2] ?? '', kind: 'media/image', recursive, limit: 1, signal: abort.signal,
           }).then((page) => {
             const count = page.total
-            if (!abort.signal.aborted && current === request && count !== undefined) setImagePlaceCounts((counts) => ({ ...counts, [place]: count }))
+            if (!abort.signal.aborted && current === request && count !== undefined) {
+              const setCounts = recursive ? setRecursiveImagePlaceCounts : setImagePlaceCounts
+              setCounts((counts) => ({ ...counts, [place]: count }))
+            }
           }).catch(() => {})
         }
       }
@@ -6579,7 +6593,39 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             data: { input: row.valueKey },
           })]
         }))
-      return [...scene.diagnostics, ...widgetDiags, ...ruleDiags, ...mountDiags, ...secretDiags].map((diagnostic) => {
+      const emptyFolderDiags = isReadOnlyTab(tab) ? [] : scene.nodes.flatMap(({ node, layout }): Diagnostic[] => {
+        if (node.type !== 'dinkster.image.load_images' || node.dynamic?.load_as?.selected !== 'batch') return []
+        if (companionInputs.get(node.id)?.has('place') || companionInputs.get(node.id)?.has('start') || companionInputs.get(node.id)?.has('include_subfolders')) return []
+        const place = node.values.place
+        if (typeof place !== 'string') return []
+        const count = (node.values.include_subfolders === true ? recursiveImagePlaceCounts() : imagePlaceCounts())[place]
+        const start = node.values.start ?? 0
+        if (typeof count !== 'number' || typeof start !== 'number' || count > start) return []
+        const text = message('assets.place.emptyBatch')
+        return [diag('error', 'validation', 'image.folder.empty', `${layout.title}: ${text}`, {
+          refs: [{ graphId: scene.graphId, nodeId: node.id, portId: 'place', valueKey: 'place', direction: 'input' }],
+          data: { input: 'place', nodeMessage: text },
+        })]
+      })
+      const batchCountDiags = isReadOnlyTab(tab) ? [] : scene.nodes.flatMap(({ node, layout }): Diagnostic[] => {
+        if (node.type !== 'dinkster.image.pick_from_batch' || node.dynamic?.pick?.selected !== 'random') return []
+        const incoming = companionInputs.get(node.id)
+        const held = (key: string): unknown => {
+          const source = incoming?.get(key)
+          return source === undefined ? node.values[key] : source.kind === 'literal'
+            ? parseTypedLiteralWire(source.value)?.value ?? source.value : undefined
+        }
+        if (held('skip_missing') === true || (incoming?.has('skip_missing') && held('skip_missing') === undefined)) return []
+        const count = held('pick.count') ?? (incoming?.has('pick.count') ? undefined : 1)
+        const size = props.app.inputFactsForTab(tab, scene.graphId, node.id, 'batch')?.frames
+        if (typeof count !== 'number' || size === undefined || count <= size) return []
+        const text = message('assets.batch.tooManyItems', { count, size })
+        return [diag('error', 'validation', 'image.batch.count', `${layout.title}: ${text}`, {
+          refs: [{ graphId: scene.graphId, nodeId: node.id, portId: 'pick.count', valueKey: 'pick.count', direction: 'input' }],
+          data: { input: 'pick.count', nodeMessage: text },
+        })]
+      })
+      return [...scene.diagnostics, ...widgetDiags, ...ruleDiags, ...mountDiags, ...secretDiags, ...emptyFolderDiags, ...batchCountDiags].map((diagnostic) => {
         const node = diagnostic.anchor?.port?.node ?? diagnostic.refs?.[0]?.nodeId
         return node !== undefined && diagnostic.anchor?.occurrence === undefined
           ? { ...diagnostic, anchor: { ...diagnostic.anchor, occurrence: { instancePath: instancePath.map(asNodeId), node: asNodeId(node) } } }
@@ -6596,7 +6642,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (tab) untrack(() => refreshSceneDiagnostics(tab))
     }, { defer: true }))
 
-    createEffect(on(() => [mountFacts(), mountsKnown(), mountReadFailed()], () => {
+    createEffect(on(() => [mountFacts(), mountsKnown(), mountReadFailed(), imagePlaceCounts(), recursiveImagePlaceCounts()], () => {
       const tab = activeTab()
       if (tab) untrack(() => refreshSceneDiagnostics(tab))
     }, { defer: true }))
