@@ -42,13 +42,13 @@ test.beforeEach(async ({ page }, testInfo) => {
 })
 
 test('Open subgraph problems use each occurrence outer input before entering', async ({ page }) => {
-  await page.evaluate(() => {
+  expect(await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     app.registerSchemas([{
       type: 'NumberSource', displayName: 'Number source', category: 'test', source: 'v3', isOutputNode: false,
       body: [{ kind: 'output', id: 'out', type: { kind: 'concrete', name: 'INT' } }],
     }])
-    app.openDocument({
+    return await app.openDocument({
       format: 'dinkster-workflow', formatVersion: 1, lineage: 'frame-occurrence-problems', root: 'root',
       graphs: {
         root: { id: 'root', name: 'Root', nextOrdinal: 5, nets: {}, reroutes: {}, nodes: {
@@ -57,8 +57,8 @@ test('Open subgraph problems use each occurrence outer input before entering', a
           bad: { id: 'bad', type: '#body', title: 'Image detail', values: {} },
           good: { id: 'good', type: '#body', title: 'Number detail', values: {} },
         }, links: {
-          bad: { id: 'bad', from: { node: 'image', port: 'out' }, to: { node: 'bad', port: 'input' } },
-          good: { id: 'good', from: { node: 'number', port: 'out' }, to: { node: 'good', port: 'input' } },
+          imageWire: { id: 'imageWire', from: { node: 'image', port: 'out' }, to: { node: 'bad', port: 'input' } },
+          numberWire: { id: 'numberWire', from: { node: 'number', port: 'out' }, to: { node: 'good', port: 'input' } },
         } },
         body: { id: 'body', name: 'Detail', nextOrdinal: 2, nets: {}, reroutes: {}, links: {},
           nodes: { target: { id: 'target', type: 'ProblemTarget', values: {} } },
@@ -70,10 +70,15 @@ test('Open subgraph problems use each occurrence outer input before entering', a
         good: { position: { x: 350, y: 400 }, frame: { open: true } },
       } }, body: { nodes: { target: { position: { x: 60, y: 80 } } } } } },
     }, 'Occurrence problems')
-  })
+  })).toEqual([])
   const panel = page.getByTestId('problems-panel')
   const cause = panel.getByTestId('problem-box-line').filter({ hasText: 'but the outer input sends an image' })
   await expect(cause).toHaveCount(1)
+  await expect.poll(() => page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    return Object.fromEntries(renderer.getScene().nodes.filter((node) => node.source?.nodeId === 'target')
+      .map((node) => [node.source!.instancePath[0], renderer.getNodeBadgeLayout(node).map((entry) => entry.badge.id)]))
+  })).toMatchObject({ bad: expect.arrayContaining(['core.problem.warning']), good: expect.not.arrayContaining(['core.problem.warning']) })
   const bad = panel.getByRole('group', { name: 'Problem Target', exact: true }).filter({ hasText: 'in Image detail' })
   await expect(bad).toContainText('but the outer input sends an image')
   await expect(panel.getByRole('group', { name: 'Problem Target', exact: true }).filter({ hasText: 'in Number detail' })).toHaveCount(0)
