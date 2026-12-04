@@ -515,7 +515,7 @@ export interface SceneLink {
    * DISTINCT from error/conflict styling - maybe-absent is normal.
    */
   readonly maybeAbsent?: true
-  /** The wire leaves a kept row (a field no longer part of its node): drawn dimmed, it gives nothing. */
+  /** A retained endpoint cannot deliver: its wire stays dimmed and dashed. */
   readonly dimmed?: true
   /** The traced producer is a muted node: the wire is drawn faded like that node. */
   readonly sourceMuted?: true
@@ -1854,6 +1854,18 @@ export function buildScene(input: BuildSceneInput): Scene {
         fieldDiagnostics.set(JSON.stringify(anchored), anchored)
         continue
       }
+      const boundaryRef = diagnostic.refs?.find((ref) => ref.portId !== undefined && ref.direction !== undefined)
+      if (diagnostic.code.startsWith('boundary.') && boundaryRef?.portId !== undefined) {
+        const connectivity = connectivityOf(node.id)
+        if (diagnostic.code === 'boundary.danglingNode' &&
+          !connectivity.isInputConnected(boundaryRef.portId) && !connectivity.isOutputConnected(boundaryRef.portId)) continue
+        const anchored = { ...diagnostic, origin: 'compile' as const,
+          anchor: { port: { node: asNodeId(node.id), port: asPortId(boundaryRef.portId) },
+            ...(sourcePath === undefined ? {} : { occurrence: { instancePath: sourcePath, node: asNodeId(node.id) } }) },
+          refs: [{ ...boundaryRef, graphId: input.graphId, nodeId: node.id }],
+        }
+        fieldDiagnostics.set(JSON.stringify(anchored), anchored)
+      }
       const port = diagnostic.data?.['input']
       if ((diagnostic.code !== 'automatic.default' && diagnostic.code !== 'record-field-removed') || typeof port !== 'string') continue
       const selection = diagnostic.code === 'record-field-removed'
@@ -2371,7 +2383,7 @@ export function buildScene(input: BuildSceneInput): Scene {
       ...(listCountFact?.kind === 'known' ? { listCount: listCountFact.count } : {}),
       ...(types.every((type) => tracedMaybeAbsent(c.from, type)) ? { maybeAbsent: true as const } : {}),
       ...(types.every((type) => tracedSourceMuted(c.from, type)) ? { sourceMuted: true as const } : {}),
-      ...(from.kept === true ? { dimmed: true as const } : {}),
+      ...(from.kept === true || to.kept === true ? { dimmed: true as const } : {}),
       ...(c.mismatch === true ? {
         mismatch: true as const,
         mismatchKind: c.diagnostics?.some(diagnosticBlocksExecution) ? 'error' as const : 'warning' as const,
@@ -2919,7 +2931,7 @@ export function buildScene(input: BuildSceneInput): Scene {
     const innerAnchor = (
       binds: BoundaryItem['binds'],
       direction: 'in' | 'out',
-    ): { x: number; y: number; end: Extract<SceneLinkEnd, { kind: 'port' | 'widgetTap' | 'reroute' }> } | undefined => {
+    ): { x: number; y: number; kept?: boolean; end: Extract<SceneLinkEnd, { kind: 'port' | 'widgetTap' | 'reroute' }> } | undefined => {
       if (binds.viaReroute !== undefined) {
         const reroute = rerouteById.get(binds.viaReroute)
         return reroute && { x: reroute.x, y: reroute.y, end: { kind: 'reroute', reroute: reroute.id } }
@@ -2950,7 +2962,7 @@ export function buildScene(input: BuildSceneInput): Scene {
           : row.kind === 'widget' && row.inputId === key)
         return row === undefined ? undefined : { x: edgeX, y: node.y + row.y + row.height / 2, end }
       }
-      return { x: edgeX, y: node.y + pin.y, end }
+      return { x: edgeX, y: node.y + pin.y, end, ...(pin.kept === undefined ? {} : { kept: true }) }
     }
 
     const boundaryPin = (bnode: SceneBoundaryNode, itemId: string): { x: number; y: number } | undefined => {
@@ -3057,6 +3069,7 @@ export function buildScene(input: BuildSceneInput): Scene {
             ...(listCountFact?.kind === 'known' ? { listCount: listCountFact.count } : {}),
             boundary: true,
             boundaryBinding: b,
+            ...(to.kept === true ? { dimmed: true as const } : {}),
             ...(boundaryFields === undefined ? {} : { boundaryFields }),
             ...(item.wireHidden === true ? { hidden: true as const } : {}),
             ...(item.wireHidden === true && !Object.hasOwn(wiredFields, item.id) ? { drivesValue: false as const } : {}),
@@ -3128,6 +3141,7 @@ export function buildScene(input: BuildSceneInput): Scene {
           ...(sourceMuted ? { sourceMuted: true as const } : {}),
           boundary: true,
           boundaryBinding: item.binds,
+          ...(from.kept === true ? { dimmed: true as const } : {}),
           ...(identities.length === 1 ? { effectiveIdentity: identities[0] } : {}),
           ...(identities.length > 0 ? { effectiveIdentities: identities } : {}),
         })

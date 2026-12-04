@@ -40,6 +40,7 @@ import { InstallationDevelopment } from './InstallationDevelopment.js'
 import { InstallationRemove } from './InstallationRemove.js'
 import { RenameDialog } from './RenameDialog.js'
 import { setupJobActive, type SetupJob } from '../setup-job.js'
+import { isLibraryPauseErrorText } from '../home-recovery.js'
 import { desktopBridge } from '../desktop-bridge.js'
 import { windowBarPlatform } from '../ShellChrome.js'
 import { WslModelCopy } from '../wsl-job.js'
@@ -401,7 +402,10 @@ export function InstallationsView(props: {
         <Show when={!restoring() && !moving() && !developing() && !removing() && jobs.error()}>{(error) => <ProductErrorBanner onDismiss={jobs.dismissError}>{error()}</ProductErrorBanner>}</Show>
         <Show when={maintenanceJob()?.id !== dismissedJob() && maintenanceJob()?.error}>{(error) =>
           <ProductErrorBanner onDismiss={() => setDismissedJob(maintenanceJob()?.id)}>{maintenanceJob()?.operation === 'restore'
-            ? error().message : `${maintenanceJob()!.root}: ${jobStatus(maintenanceJob()!)}`}</ProductErrorBanner>}</Show>
+            ? error().message
+            : maintenanceJob()?.operation === 'move' && (error().code === 'library-busy' || isLibraryPauseErrorText(error().detail)) && error().detail
+            ? error().detail!
+            : `${maintenanceJob()!.root}: ${jobStatus(maintenanceJob()!)}`}</ProductErrorBanner>}</Show>
         <Show when={!showSetup()} fallback={
           <SetupForm surface="projects" initialHost={setupHost()} onStatusChange={props.onSetupStatusChange} onInstallation={(installation) => {
             setChosen(installation.root)

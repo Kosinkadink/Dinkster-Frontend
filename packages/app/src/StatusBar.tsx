@@ -165,10 +165,16 @@ export function StatusBar(props: {
   const runTitle = () => props.tab()?.execution !== undefined ? message('shell.status.frozen')
     : busy() ? props.tab()!.title : message('shell.status.idle')
   const runLabel = () => `${props.tab()?.title}: ${busy() ? activityLabel() : message('shell.status.noActivity')}${props.tab()?.execution === undefined ? '' : ` - ${message('shell.status.frozen')}`}${runWords() === '' ? '' : ` - ${runWords()}`}`
+  const libraryPause = () => {
+    backendTick()
+    const own = props.backend().supervisor.get()?.libraryPause
+    return props.backend().id === 'local' ? props.recovery?.libraryPause() ?? own : own
+  }
   const connection = () => {
     backendTick()
     if (props.backend().id === 'local' && props.recovery && props.recovery.state() !== 'ready') return props.recovery.state()
     const supervisor = props.backend().supervisor.get()
+    if (libraryPause() !== undefined) return 'starting'
     if (noEngineOpen(supervisor) || supervisor?.state === 'stopped') return 'no-engine'
     if (supervisor?.state === 'starting' || supervisor?.state === 'failed') return supervisor.state
     return backendConnectionStatus(props.backend())
@@ -176,6 +182,8 @@ export function StatusBar(props: {
   const connectionWords = () => {
     if (connection() === 'restarting') return message('shell.status.restarting')
     if (props.backend().id === 'local' && props.recovery?.state() === 'failed') return message('shell.opening.notAnswering')
+    const pause = libraryPause()
+    if (pause !== undefined) return message(pause === 'moving' ? 'shell.library.movingWait' : 'shell.library.updatingWait')
     if (props.setupStatus?.() !== undefined) return message(props.setupStatus() === 'setting-up' ? 'shell.status.settingUp' : 'shell.status.notSetUp')
     switch (connection()) {
       case 'no-engine': return message('shell.engine.notRunning')
@@ -213,10 +221,10 @@ export function StatusBar(props: {
           data-state={connection()} data-recovery={props.backend().id === 'local' && props.recovery?.state() !== 'ready' ? props.recovery?.state() : undefined}
           aria-label={connectionLabel()} data-tooltip-label={connectionLabel()} onClick={() => props.openPanel('backends')}>
           <span class="status-connection-dot" aria-hidden="true" /><span class="status-connection-name">{backendName()}</span>
-          <Show when={(!props.recovery || props.recovery.state() === 'ready' || props.backend().id !== 'local') && (props.setupStatus?.() !== undefined || connection() !== 'connected')}><span>{connectionWords()}</span></Show>
+          <Show when={libraryPause() === undefined && (!props.recovery || props.recovery.state() === 'ready' || props.backend().id !== 'local') && (props.setupStatus?.() !== undefined || connection() !== 'connected')}><span>{connectionWords()}</span></Show>
         </ProductButton>
-        <Show when={props.backend().id === 'local' && props.recovery && props.recovery.state() !== 'ready'}>
-          <span class="status-item" role="status">{connectionWords()}</span>
+        <Show when={(props.backend().id === 'local' && props.recovery && props.recovery.state() !== 'ready') || libraryPause() !== undefined}>
+          <span class="status-item" role="status" data-testid={libraryPause() !== undefined ? 'library-pause-status' : undefined}>{connectionWords()}</span>
         </Show>
         <Show when={workflowTab()}>
           <ProductButton variant="ghost" size="compact" class="status-item status-run" data-testid="status-run"
