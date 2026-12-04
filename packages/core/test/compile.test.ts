@@ -2379,6 +2379,19 @@ describe('dynamic interfaces', () => {
     if (!result.ok) expect(result.diagnostics.some((diagnostic) => diagnostic.code === 'compile.port.unknownOutput')).toBe(true)
   })
 
+  it('keeps declared UI-only state out of the run without warning about it', () => {
+    const schema = dynSchemaOf('UIState', [
+      { kind: 'state', id: 'follow_run', type: { kind: 'concrete', name: 'STRING' }, default: '', partOfRun: false },
+      { kind: 'state', id: 'boxes', type: { kind: 'concrete', name: 'STRING' }, default: '', partOfRun: true },
+    ])
+    const doc = dynDoc({ nodes: { editor: { type: 'UIState', values: { follow_run: 'run-7', boxes: 'drawn', removed: 3 } } } })
+    const result = compile({ ...compileInput(doc), resolve: () => schema })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.artifact.prompt['editor']?.inputs).toEqual({ boxes: 'drawn' })
+    expect(result.artifact.diagnostics.filter((item) => item.code === 'compile.value.unknownInput').map((item) => item.data?.['input'])).toEqual(['removed'])
+  })
+
   it('scopes staged value diagnostics to the partial closure', () => {
     const assetRef = {
       digest: `blake3:${'a'.repeat(64)}`,
