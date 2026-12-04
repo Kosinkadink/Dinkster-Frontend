@@ -222,7 +222,7 @@ import { pasteClipboardIntoTab } from './clipboard-paste.js'
 import { pastedImageName, readClipboardImage } from './clipboard-image.js'
 import { pendingClipboardText, writeClipboardText } from './clipboard-text.js'
 import { useAppMessage } from './locale.js'
-import { showUnusedPinNotices } from './unused-pin-notices.js'
+import { showInactiveKindNotices, showUnusedPinNotices } from './unused-pin-notices.js'
 import { useSignal } from './solid-adapter.js'
 import { catalogNodeKey, runSearchAction } from './universal-search.js'
 import { isNativeTextScopeTarget, shortcutSuppressed } from './settings.js'
@@ -3860,8 +3860,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const before = tab.store.doc
         const outcome = await props.app.dispatchEditInBackground(tab, commandForScene(renderer.getScene(), invocation, tab.store.doc), logGestureRefusal)
         if (!outcome.ok && target.isCurrent()) showGestureRefusal(outcome.diagnostics)
-        if (outcome.ok && target.isCurrent())
+        if (outcome.ok && target.isCurrent()) {
           showUnusedPinNotices(props.app, tab, before, outcome.doc, path)
+          const resolve = props.app.registryForTab(tab)?.resolve
+          if (resolve !== undefined) showInactiveKindNotices(props.app, tab, before, outcome.doc, path, resolve)
+        }
         return outcome
       } finally {
         target.dispose()
