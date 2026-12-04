@@ -98,6 +98,8 @@ export interface NodePreview {
   readonly height?: number
   readonly status?: 'loading' | 'unavailable' | 'failed'
   readonly statusMessage?: string
+  /** Keep the initial file's picture space fixed while its selection and decode finish. */
+  readonly reservePanel?: true
   /** Total image count for a list or pageable execution output. */
   readonly count?: number
   /** Zero-based page for a pageable execution output. */
@@ -151,7 +153,7 @@ export function minimizedStripContent(
  */
 export function previewHasPanel(preview: NodePreview): boolean {
   return (preview.status === undefined && (preview.image !== undefined || preview.src !== undefined || preview.value !== undefined)) ||
-    preview.index !== undefined || (preview.count ?? 0) > 1 || preview.download !== undefined
+    preview.reservePanel === true || preview.index !== undefined || (preview.count ?? 0) > 1 || preview.download !== undefined
 }
 
 export interface PreviewRect {

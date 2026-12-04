@@ -1564,6 +1564,41 @@ describe('shared DocumentSession', () => {
     expect(session.doc.graphs.g0!.nodes.n1!.title).toBe('foreign')
   })
 
+  it('keeps late initial values in their insertion undo step across intervening edits and shared rebases', async () => {
+    for (const shared of [false, true]) {
+      const remote = shared ? await makeShared('actorA') : undefined
+      const session = remote?.session ?? createLocalSession(baseDoc(), coreCommandRegistry())
+      const settle = async () => { await remote?.session.settle() }
+      const id = session.predictedNodeId('g0')!
+      const historyGroup = { id: 'initial-file' }
+      expect(session.dispatch({ ...addNode, historyGroup }).ok).toBe(true)
+      expect(session.dispatch(setTitle('n1', 'unrelated')).ok).toBe(true)
+      expect(session.dispatch({ command: 'node.setValue', params: {
+        graphId: 'g0', nodeId: id, inputId: 'image', value: imageRef(IMAGE_SOURCE, 'first.png'),
+      }, historyGroup: { ...historyGroup, continuation: true } }).ok).toBe(true)
+      if (remote) remote.conn.appendForeign('peer', [{ op: 'add', path: ['graphs', 'g0', 'nodes', 'n2', 'title'], value: 'peer' }])
+      await settle()
+      expect(session.doc.graphs.g0!.nodes[id]!.values.image).toEqual(imageRef(IMAGE_SOURCE, 'first.png'))
+      expect(session.undo()).toBe(true)
+      await settle()
+      expect(session.doc.graphs.g0!.nodes.n1!.title).toBeUndefined()
+      expect(session.doc.graphs.g0!.nodes[id]).toBeDefined()
+      expect(session.undo()).toBe(true)
+      await settle()
+      expect(session.doc.graphs.g0!.nodes[id]).toBeUndefined()
+      expect(session.redo()).toBe(true)
+      await settle()
+      expect(session.doc.graphs.g0!.nodes[id]!.values.image).toEqual(imageRef(IMAGE_SOURCE, 'first.png'))
+      expect(session.undo()).toBe(true)
+      await settle()
+      expect(session.dispatch({ command: 'node.setTitle', params: { graphId: 'g0', nodeId: 'n1', title: 'late' },
+        historyGroup: { ...historyGroup, continuation: true } }).ok).toBe(false)
+      expect(session.doc.graphs.g0!.nodes.n1!.title).toBeUndefined()
+      if (remote) expect(session.doc.graphs.g0!.nodes.n2!.title).toBe('peer')
+      remote?.session.close()
+    }
+  })
+
   it('adopts predecessor history across a same-document handoff: undo and redo replay', async () => {
     const local = createLocalSession(baseDoc(), coreCommandRegistry())
     expect(local.dispatch(setTitle('n1', 'first')).ok).toBe(true)

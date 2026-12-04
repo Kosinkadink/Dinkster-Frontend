@@ -40,7 +40,7 @@ import {
   type NodeSchema,
   type OptionRow,
 } from '../schema/model.js'
-import { applyUse, keyPosition, memberKeyAt, memberLimitOf, memberRowsOf } from '../schema/body.js'
+import { applyUse, defaultValuesOf, keyPosition, memberKeyAt, memberLimitOf, memberRowsOf } from '../schema/body.js'
 import { EMPTY_CONNECTIVITY, elaborateInterface, elabInputsOf, elabOutputsOf } from '../schema/elaborate.js'
 import {
   FORMAT_VERSION,
@@ -818,6 +818,13 @@ export function importLitegraph(
       if (sources.includes(node.type)) {
         diagnostics.push(imp('warning', 'import.translation.cycle', `translation cycle at '${node.type}' in ${graphId}/${nodeId}; node kept for review`))
         continue
+      }
+      const sourceSchema = record.rule.sourceBody === undefined ? undefined : resolveForImport(node.type)
+      if (sourceSchema !== undefined) {
+        // Missing historical widgets use their source defaults, not the replacement's defaults.
+        const tx = createTransactionBuilder(document)
+        tx.set(['graphs', graphId, 'nodes', nodeId, 'values'], { ...defaultValuesOf(sourceSchema), ...node.values } as JsonObject)
+        document = tx.result().doc
       }
       const rule = freshImportHelpers({ ...record.rule, from: node.type }, document.graphs[graphId]!, node.id)
       const planned = planReplacement(document, graphId, node.id, rule, resolveForImport)

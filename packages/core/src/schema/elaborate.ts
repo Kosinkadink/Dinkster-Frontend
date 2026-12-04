@@ -799,8 +799,11 @@ export interface ElaborateOptions {
    * rates and durations stay decimals, including integral rates and durations.
    */
   readonly fileFacts?: (digest: string) => Readonly<Partial<Record<FileFactName, number>>> | undefined
-  /** Held facts of the media reaching a row, including edits made upstream. */
-  readonly inputFacts?: (path: string) => ReturnType<NonNullable<ElaborateOptions['fileFacts']>>
+  /** Held media facts. Sizes are width x height text for each ordered list item. */
+  readonly inputFacts?: (path: string) => (Readonly<Partial<Record<FileFactName, number>>> & {
+    readonly sizes?: readonly string[]
+    readonly kind?: string
+  }) | undefined
   /**
    * Flattened ids of rows that have a problem (an error or a warning) found
    * outside elaboration. Such a row, and every box that holds it, shows even
@@ -1273,6 +1276,7 @@ function elaboratePass(
     if (outcome === undefined) return UNKNOWN
     if (!waiting(outcome)) return outcome.value
     readWaiting = true
+    if (outcome.reason === 'argument-empty') readEmpty = outcome.waitingFor
     return UNKNOWN
   }
 
@@ -1369,7 +1373,11 @@ function elaboratePass(
         return standIn(held.reason === 'timeout' ? 'lookup-timeout' : 'lookup-failed', call)
       } else return { value: fallback, state: 'loading', call }
     } else {
+      readWaiting = false
+      readEmpty = undefined
       const outcome = evaluate(automatic.formula, scope)
+      if (outcome.kind === 'unknown' && readEmpty !== undefined)
+        return { value: fallback, state: 'not-known', reason: 'argument-empty', waitingFor: readEmpty }
       if (outcome.kind === 'unknown') return standIn('unknown')
       if (outcome.kind === 'failed') return standIn('failed')
       found = outcome.value
@@ -1580,7 +1588,7 @@ function elaboratePass(
       const constant = readFixedValue(reference)
       return constant === undefined ? undefined : { value: constant.value, ...(constant.linked === true ? { linked: true as const } : {}) }
     })
-    for (const name of names.assets) for (const fact of ['filename', 'kind', 'width', 'height', 'frames', 'fps', 'duration'] as const) facts.setLazy(`${fact}(${name})`, () => {
+    for (const name of new Set([...names.assets, ...names.inputs])) for (const fact of ['filename', 'kind', 'width', 'height', 'frames', 'fps', 'duration', 'sizes'] as const) facts.setLazy(`${fact}(${name})`, () => {
       if (unknown.has(name)) return undefined
       const reference = fixed.get(name)
       const constant = reference === undefined ? undefined : readFixedValue(reference)
@@ -1588,8 +1596,11 @@ function elaboratePass(
       const value = constant !== undefined ? (constant.linked === true ? undefined : constant.value)
         : path === undefined ? undefined : linked(path) ? options.incomingValue?.(path)
           : Object.hasOwn(node.values, path) ? node.values[path] : defaults.get(path)
+      const held = path === undefined || reference !== undefined ? undefined : options.inputFacts?.(path)
+      if (path !== undefined && reference === undefined && !linked(path) && value == null && held === undefined) readEmpty = path
+      if (fact === 'sizes') return held?.sizes
+      if (fact === 'kind' && held?.kind !== undefined) return held.kind
       if (fact !== 'filename' && fact !== 'kind') {
-        const held = path === undefined || reference !== undefined ? undefined : options.inputFacts?.(path)
         const numeric = (held ?? (isAssetRefValue(value) ? options.fileFacts?.(value.digest) : undefined))?.[fact]
         if (numeric === undefined || !Number.isFinite(numeric)) return undefined
         return fact === 'width' || fact === 'height' || fact === 'frames'
@@ -2943,7 +2954,8 @@ function elaboratePass(
       if (outcome.kind !== 'value' || outcome.value !== false) continue
       const fields = fieldsRead(rule.check.formula)
       if (fields.length === 1) problems.add(fields[0]!)
-      diagnostics.push(diag(rule.fix.length > 0 ? 'warning' : 'error', 'schema', 'node.rule.failed', rule.message, {
+      const message = answer(rule.message, topScope, 'string') || 'The input does not satisfy this rule.'
+      diagnostics.push(diag(rule.fix.length > 0 ? 'warning' : 'error', 'schema', 'node.rule.failed', message, {
         data: { rule: index, hasFix: rule.fix.length > 0, fields },
         ...(fields.length === 1 && options.nodeId !== undefined
           ? { anchor: { port: { node: options.nodeId, port: asPortId(fields[0]!) } } }

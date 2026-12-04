@@ -402,7 +402,7 @@ export interface CompileInput {
   readonly lookupAnswers?: ElaborateOptions['lookupAnswers']
   /** The same authorized held file facts used when drawing automatic fields. */
   readonly fileFacts?: ElaborateOptions['fileFacts']
-  readonly inputFacts?: (graphId: string, nodeId: string, path: string) => ReturnType<NonNullable<ElaborateOptions['fileFacts']>>
+  readonly inputFacts?: (graphId: string, nodeId: string, path: string) => ReturnType<NonNullable<ElaborateOptions['inputFacts']>>
   /** Submission-only worker hints, keyed by root runtime node id. */
   readonly placement?: Readonly<Record<string, string>>
 }
@@ -3016,6 +3016,8 @@ function compileImpl(
       }
       // A visible-hidden row is revealed; a declaration-hidden field belongs to the node.
       if (missingInputValue(input, value)) {
+        // A cleared file is missing, not a literal for native type validation.
+        delete fn.inputs[spec.id]
         // Server-side validation is authoritative; surface early as a warning.
         const hidden = input.hiddenByDeclaration === true
         const label = spec.displayName ?? spec.id

@@ -69,6 +69,7 @@ import {
   type Diagnostic,
   type GraphDef,
   type Json,
+  type RegionOutputMetadata,
   type NodeData,
   type NodeId,
   type NodeProgress,
@@ -445,6 +446,7 @@ export interface SceneOverlayModel {
   readonly companions: CompanionMap
   /** Driven inputs of the CURRENT graph (read-only widget guard). */
   readonly companionSources: CompanionSourceMap
+  readonly regionMetadataFor: (nodeId: string, outputId: string, path?: readonly string[]) => RegionOutputMetadata | undefined
   /**
    * Runtime ids a document node's OWN occurrence holds in this view;
    * undefined when navigation provenance is untrustworthy (occurrence-keyed
@@ -996,6 +998,20 @@ export function deriveSceneOverlays(args: {
     const display = recordedProducerDisplay(recordedProducerArgs, nodeId, outputId, true, path)
     return display?.stale === true ? undefined : display?.value
   }
+  const regionMetadataFor: SceneOverlayModel['regionMetadataFor'] = (nodeId, outputId, path) => {
+    const ids = recordedProducerArgs.runtimeIdsOf(nodeId, path)
+    if (ids.length === 0) return undefined
+    let agreed: RegionOutputMetadata | undefined
+    for (const id of ids) {
+      if (!args.frozen && args.retainedRuntimeIds?.has(id) !== true && args.exactProducer?.(id) !== true) return undefined
+      const output = recordedProducerArgs.outputAliases?.[id]?.[outputId] ?? outputId
+      const summary = exec?.nodes[id]?.outputs?.[output]
+      if (summary?.typeId !== 'REGION' || summary.meta === undefined) return undefined
+      if (agreed !== undefined && JSON.stringify(agreed) !== JSON.stringify(summary.meta)) return undefined
+      agreed = summary.meta
+    }
+    return agreed
+  }
   const estimates =
     mirrorsOn && !args.frozen && args.def !== undefined && args.resolveSchema !== undefined
       ? deriveMirrorEstimates(args.def, args.resolveSchema, {
@@ -1370,6 +1386,7 @@ export function deriveSceneOverlays(args: {
     states: shownStates,
     companions: derived.companions,
     companionSources: derived.sources,
+    regionMetadataFor,
     ownRuntimeIds,
     badges,
     runLogsByNode,

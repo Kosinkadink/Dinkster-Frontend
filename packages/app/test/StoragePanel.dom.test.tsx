@@ -453,7 +453,8 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   expect(root.textContent).toContain('Dinkster is not allowed to read this folder.')
 })
 
-it.each([true, false])('adds a model folder with download destination enabled: %s', async (download) => {
+it.each([true, false])('adds a model folder from Model management with download destination enabled: %s, and returns there', async (download) => {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ places: [] }))
   const existing = { id: 'models', path: '/existing/models', mode: 'readwrite' as const, visibility: 'default-on' as const }
   let state: ModelSettingsState = {
     settings: { version: 1, locations: [existing], downloadLocation: 'models' },
@@ -465,6 +466,7 @@ it.each([true, false])('adds a model folder with download destination enabled: %
     fetchMountSettings: async () => ({ mounts: [], mountChangesAllowed: true }),
     fetchMountLocations: async () => ({ mounts: [] }),
     fetchModelSettings: async () => state,
+    fetchModelProvider: async () => ({ provider: 'huggingface', configured: false }),
     onMountsChanged: () => () => {},
     updateModelSettings: async (settings: ModelSettingsState['settings'], revision: string) => {
       expect(revision).toBe('before')
@@ -474,7 +476,13 @@ it.each([true, false])('adds a model folder with download destination enabled: %
     },
   } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
-  disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} focus={{ addModelFolder: true }} />, root))
+  disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} focus={{ hiddenModels: true }} />, root))
+  const button = (text: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent === text)
+  await vi.waitFor(() => expect(button('Add a model folder')).toBeDefined())
+  expect(root.querySelector('h2')?.textContent).toBe('Model management')
+  button('Add a model folder')!.click()
+  expect(root.querySelector('h2')?.textContent).toBe('Add a model folder')
+  expect(root.querySelector('[aria-label="Back to Model management"]')).not.toBeNull()
   await vi.waitFor(() => expect(root.querySelector('[role="combobox"]')).not.toBeNull())
   const folderLabel = [...root.querySelectorAll('label')].find((label) => label.textContent === 'Folder')!
   const folder = root.querySelector<HTMLInputElement>(`#${folderLabel.htmlFor}`)!
@@ -495,6 +503,7 @@ it.each([true, false])('adds a model folder with download destination enabled: %
   refused = false
   root.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
   await vi.waitFor(() => expect(root.querySelector('[data-model-location="models-2"]')).not.toBeNull())
+  expect(root.querySelector('h2')?.textContent).toBe('Model management')
   expect(state.settings.locations).toEqual([existing, { id: 'models-2', path: '/archive/models', mode: download ? 'readwrite' : 'read', visibility: 'opt-in' }])
   expect(state.settings.downloadLocation).toBe(download ? 'models-2' : 'models')
 })

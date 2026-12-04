@@ -3935,10 +3935,11 @@ export class InteractionController {
       const fraction = Math.min(1, Math.max(0, (worldX - g.rowLeft) / Math.max(1, g.hit.width)))
       const step = constraints.integer ? Number(constraints.step) : constraints.step
       const raw = min + Math.round((fraction * (max - min)) / step) * step
-      const clamped = Math.min(max, Math.max(min, raw))
-      g.value = constraints.integer
-        ? Math.round(clamped)
-        : Number(clamped.toFixed(numericStepPrecision(step)))
+      const snapped = constraints.integer ? raw : Number(raw.toFixed(
+        Math.max(numericStepPrecision(Math.abs(min)), numericStepPrecision(step)),
+      ))
+      const clamped = Math.min(max, Math.max(min, snapped))
+      g.value = constraints.integer ? Math.round(clamped) : clamped
     } else {
       g.value = dragNumericValue(g.start, sx - this.downX, constraints, fast)
     }
@@ -4168,7 +4169,7 @@ export class InteractionController {
       : framePin
         ? { kind: 'pin', hit: framePin, x: clientX, y: clientY }
       : hit && (hit.kind === 'pin' || hit.kind === 'boundary-pin' && hit.item !== BOUNDARY_ADD_SLOT || hit.kind === 'widgetTap' || hit.kind === 'widget' && !hit.row.inert || hit.kind === 'button' || hit.kind === 'memberRemove' || hit.kind === 'header' || hit.kind === 'reroute' ||
-        hit.kind === 'link' && (hit.link.mismatch === true || hit.link.fromType?.kind === 'record'))
+        hit.kind === 'link')
         ? { kind: hit.kind, hit, x: clientX, y: clientY } as CanvasHoverTarget
         : undefined)
   }
@@ -4626,6 +4627,16 @@ export class InteractionController {
         this.renderer.setRowDrag(undefined)
         this.pushOverlay()
         // A drag that ends where it began stores nothing and leaves no undo step.
+        if (String(g.value) === String(g.start)) return
+        const row = g.hit.row
+        const precision = row.spec.options['precision']
+        if (row.spec.options['display'] === 'slider' && typeof g.value === 'number'
+          && typeof precision === 'number' && Number.isInteger(precision) && precision >= 0 && precision <= 100) {
+          const constraints = numericStepConstraints(row.spec)
+          if (!constraints.integer && Number.isFinite(constraints.min) && Number.isFinite(constraints.max) && constraints.max > constraints.min) {
+            g.value = Math.min(constraints.max, Math.max(constraints.min, Number(g.value.toFixed(precision))))
+          }
+        }
         if (String(g.value) === String(g.start)) return
         this.host.dispatch(rowValueCommand(g.hit.row, scene.graphId, g.hit.node.id, g.value))
         return

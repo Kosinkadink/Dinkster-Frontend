@@ -165,9 +165,10 @@ test('hides the histogram input and its wire in one undo step and keeps the over
   await page.keyboard.press('Escape')
   const plot = editor.locator('svg.dinkster-canvas-curve')
   await plot.click({ position: { x: 80, y: 25 } })
-  await page.mouse.click(30, 300)
+  const canvas = (await page.getByTestId('graph-canvas').boundingBox())!
+  await page.mouse.click(canvas.x + 10, canvas.y + 300)
   await plot.click({ position: { x: 80, y: 25 } })
-  await page.mouse.move(30, 300)
+  await page.mouse.move(canvas.x + 10, canvas.y + 300)
   await expect(plot).toHaveCSS('outline-style', 'none')
   await expect(page.locator('.app-tooltip')).toHaveCount(0)
   await plot.click({ button: 'right', position: { x: 80, y: 25 } })
@@ -299,7 +300,8 @@ test('renders finite curve geometry across extreme float values', async ({ page 
     elements.map((element) => element.getAttribute('points') ?? ''))
   expect(lines.length).toBeGreaterThan(0)
   for (const line of lines) expect(line).not.toMatch(/NaN|Infinity/)
-  await expect(points(editor)).toHaveCount(4)
+  expect(await storedCurve(page)).toEqual(extremeCurve)
+  await expect(points(editor)).toHaveCount(2)
   const screenshot = await editor.screenshot({ animations: 'disabled' })
   await testInfo.attach('native-curve-editor-extreme-floats', { body: screenshot, contentType: 'image/png' })
   if (process.env['DINKSTER_CAPTURE_EVIDENCE'] === '1') {
@@ -314,7 +316,7 @@ test('renders finite curve geometry across extreme float values', async ({ page 
 
 test('edits in the node, undoes, reloads, runs and draws the wired histogram of the run', async ({ page }, testInfo) => {
   const editor = await unfoldNodeEditor(page, 'editor', 'curve')
-  await expect(editor.getByRole('button', { name: /^Interpolation/ })).toContainText('Monotone cubic')
+  await expect(editor.getByRole('button', { name: /^interpolation / })).toContainText('Monotone cubic')
   await expect(points(editor)).toHaveCount(2)
   await expect(editor.getByText('Histogram', { exact: true })).toBeVisible()
   await expect(editor.locator('.dinkster-canvas-curve-histogram')).toHaveCount(0)
@@ -322,8 +324,8 @@ test('edits in the node, undoes, reloads, runs and draws the wired histogram of 
   const revision = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)
 
   // Each change below is written at once as its own step.
-  await editor.getByRole('button', { name: /^Interpolation/ }).click()
-  await page.getByRole('listbox', { name: 'Interpolation options' }).getByRole('option', { name: 'Linear' }).click()
+  await editor.getByRole('button', { name: /^interpolation / }).click()
+  await page.getByRole('listbox', { name: 'interpolation options' }).getByRole('option', { name: 'Linear' }).click()
   await expect.poll(() => storedCurve(page)).toEqual({
     interpolation: 'linear', points: [{ position: 0, value: 0 }, { position: 1, value: 1 }],
   })

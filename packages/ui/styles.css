@@ -492,6 +492,10 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-actions[data-layout='input'] { flex-wrap: nowrap; }
 .dinkster-actions[data-layout='input'] > :is(.dinkster-input, .dinkster-path-input) { flex: 1; width: 0; }
 .dinkster-actions[data-layout='input'] > .dinkster-button { flex: none; }
+.dinkster-actions[data-layout='switch-end'] { justify-content: space-between; flex-wrap: nowrap; }
+.model-folder-form > .dinkster-field > .dinkster-description { min-height: var(--dinkster-type-body-line); }
+.model-folder-found { display: flex; min-width: 0; white-space: pre; contain: inline-size; }
+.model-folder-found > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 @media (width < 520px) {
   .dinkster-table-scroll[data-variant='quiet'] thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .dinkster-table-scroll[data-variant='quiet'] :is(tbody, tr) { display: block; }
@@ -626,7 +630,6 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-inline-problem { display: inline-flex; align-items: center; gap: var(--dinkster-space-4); max-width: 100%; vertical-align: top; color: var(--dinkster-danger-foreground); }
 .dinkster-inline-problem > .dinkster-icon { flex: none; width: 1em; height: 1em; }
 .dinkster-inline-problem > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dinkster-inline-problem > .dinkster-button { flex: none; width: var(--dinkster-type-body-line); height: var(--dinkster-type-body-line); min-height: 0; margin-inline-start: var(--dinkster-space-4); color: var(--dinkster-text-primary); }
 .dinkster-inline-problem > .dinkster-button > .dinkster-icon { width: 12px; height: 12px; }
 .dinkster-message-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--dinkster-space-4); margin-top: var(--dinkster-space-8); }
 /* Toasts use a neutral raised surface; only the meaning icon carries color. */
@@ -1141,6 +1144,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-editable-select > .dinkster-input { width: 100%; padding-right: var(--dinkster-space-32); }
 .dinkster-editable-select > .dinkster-icon { position: absolute; right: calc(var(--dinkster-space-8) + var(--dinkster-border-width)); top: 50%; transform: translateY(-50%); color: var(--dinkster-text-secondary); pointer-events: none; }
 .dinkster-select-trigger > .dinkster-canvas-list-label { min-width: 0; }
+.dinkster-select-trigger > .dinkster-canvas-list-label[data-placeholder] { color: var(--dinkster-text-muted); }
 .dinkster-select-trigger > .dinkster-icon { flex: none; color: var(--dinkster-text-secondary); }
 .dinkster-select-trigger:disabled { color: var(--dinkster-text-disabled); cursor: default; }
 .dinkster-asset-field { width: 100%; min-width: 0; }
@@ -1570,7 +1574,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-color-checker-light { fill: var(--dinkster-checker-light); }
 .dinkster-canvas-color-checker-dark { fill: var(--dinkster-checker-dark); }
 /* The transparency checker behind a picture. It goes on the picture element itself, so its squares start at the picture's top-left corner and move and scale with it. */
-.dinkster-transparency-checker { background-color: var(--dinkster-surface-panel); background-image: conic-gradient(var(--dinkster-surface-raised) 25%, transparent 0 50%, var(--dinkster-surface-raised) 0 75%, transparent 0); background-position: 0 0; background-size: var(--dinkster-space-16) var(--dinkster-space-16); }
+.dinkster-transparency-checker, .dinkster-media-picture canvas[data-checker='true'] { background-color: var(--dinkster-surface-panel); background-image: conic-gradient(var(--dinkster-surface-raised) 25%, transparent 0 50%, var(--dinkster-surface-raised) 0 75%, transparent 0); background-position: 0 0; background-size: var(--dinkster-space-16) var(--dinkster-space-16); }
 .dinkster-canvas-color-code { display: inline-flex; align-items: center; gap: calc(var(--dinkster-space-4) + var(--dinkster-space-4) / 2); white-space: nowrap; vertical-align: top; font-family: var(--dinkster-font-mono); }
 .dinkster-canvas-side-facts:has(.dinkster-canvas-color-code) { display: flex; flex-direction: column; }
 .dinkster-canvas-side-fact:has(.dinkster-canvas-color-code) { display: flex; flex-wrap: wrap; column-gap: var(--dinkster-space-12); }
@@ -1893,6 +1897,7 @@ button.dinkster-row-main { cursor: pointer; }
 
 .dinkster-media-picture { position: absolute; inset: 0; max-width: 100%; max-height: 100%; margin: auto; }
 .dinkster-media-picture canvas { display: block; width: 100%; height: 100%; object-fit: contain; }
+.dinkster-media-picture canvas[data-checker='true'] { background-color: var(--dinkster-surface-inset); background-image: conic-gradient(var(--dinkster-border-subtle) 25%, transparent 0 50%, var(--dinkster-border-subtle) 0 75%, transparent 0); }
 /* Above the picture area's height bar, so the handles on the picture's bottom edge take the pointer. */
 .dinkster-crop-overlay { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; overflow: visible; touch-action: none; user-select: none; }
 .dinkster-crop-shade { fill: var(--dinkster-surface-canvas); fill-opacity: 0.65; pointer-events: none; }
@@ -3099,6 +3104,8 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-dialog .dinkster-button { height: var(--dinkster-menu-row-height); min-height: 0; padding-block: 0; }
 :is(.dinkster-dialog, .dinkster-settings) .dinkster-button[data-density='panel'] { height: var(--dinkster-input-canvas-height); min-height: 0; padding: 0 var(--dinkster-space-8); }
 .dinkster-dialog .dinkster-button[data-icon-only] { width: var(--dinkster-menu-row-height); max-width: var(--dinkster-menu-row-height); }
+/* Inline retries keep text-line sizing inside dialog control density. */
+.dinkster-inline-problem > .dinkster-button[data-icon-only] { flex: none; width: var(--dinkster-type-body-line); height: var(--dinkster-type-body-line); min-height: 0; margin-inline-start: var(--dinkster-space-4); color: var(--dinkster-text-primary); }
 .dinkster-settings-section { padding: var(--dinkster-space-16); border-radius: var(--dinkster-radius-card); background: var(--dinkster-surface-quiet); }
 .dinkster-settings-section > h2 { display: flex; align-items: center; gap: var(--dinkster-space-8); margin: 0 0 var(--dinkster-space-8); color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); line-height: var(--dinkster-type-metadata-line); font-weight: var(--dinkster-weight-regular); }
 .dinkster-settings-section .dinkster-fact { align-items: first baseline; }

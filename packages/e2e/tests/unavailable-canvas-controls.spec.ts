@@ -58,10 +58,13 @@ async function cross(page: Page, nodeId: string) {
 }
 
 test('the minimum-row cross is absent without moving the field, and returns after undo', async ({ page }, testInfo) => {
+  const before = await cross(page, 'extra')
+  await page.mouse.move(before.x, before.y)
   await page.screenshot({ path: testInfo.outputPath('minimum-and-extra.png') })
   await expect.poll(async () => (await cross(page, 'extra')).ink).toBeGreaterThan(0)
+  const minimum = await cross(page, 'minimum')
+  await page.mouse.move(minimum.x, minimum.y)
   await expect.poll(async () => (await cross(page, 'minimum')).ink).toBe(0)
-  const before = await cross(page, 'extra')
   await page.mouse.click(before.x, before.y)
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.extra!.dynamic!.values!.members)).toEqual(['v1'])
   // The remaining row occupies exactly the same field bounds.
@@ -73,7 +76,10 @@ test('the minimum-row cross is absent without moving the field, and returns afte
   expect(remaining).toEqual({ width: before.width, inset: before.inset, nodeWidth: before.nodeWidth, removable: false })
   await page.getByTestId('graph-canvas').focus()
   await page.keyboard.press('Control+z')
+  await page.mouse.move(minimum.x, minimum.y)
+  await page.mouse.move(before.x, before.y)
   await expect.poll(async () => (await cross(page, 'extra')).ink).toBeGreaterThan(0)
+  await page.screenshot({ path: testInfo.outputPath('restored-extra.png') })
 })
 
 test('a wired seed hides its mode and disconnect restores the stored mode', async ({ page }, testInfo) => {
