@@ -1572,6 +1572,7 @@ export function solveGraphTypes(
     const data = def.nodes[node]
     if (data === undefined || (data.mode !== undefined && data.mode !== 'active')) return undefined
     if (side === 'input') {
+      if (inactiveInputs.has(JSON.stringify([node, port]))) return undefined
       const input = countInputs.get(node)?.get(port)
       if (input === undefined || !membershipKnown(node, input.countConditions)) return undefined
       const projected = projectedCounts.get(JSON.stringify([node, port])) ?? []
