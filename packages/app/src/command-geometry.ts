@@ -9,7 +9,7 @@ export function boundaryFrameGrowth(before: WorkflowDocument, after: WorkflowDoc
       ((edit.params as JsonObject).invocations as unknown as CommandInvocation[]).some(editsBoundary)
   if (!editsBoundary(invocation)) return []
   const changed = new Set<string>(Object.values(before.graphs).filter((graph) =>
-    graph.boundary !== after.graphs[graph.id]?.boundary).map((graph) => graph.id))
+    !jsonSameValue(graph.boundary as unknown as Json, after.graphs[graph.id]?.boundary as unknown as Json)).map((graph) => graph.id))
   if (changed.size === 0) return []
   const growth = new Map<string, CommandInvocation>()
   for (const [graphId, view] of Object.entries(before.view.graphs)) {

@@ -126,12 +126,16 @@ const delayDispatch = (app: AppState) => {
 describe('BoundaryPanel rows and settings', () => {
   it.each(['direct', 'background'] as const)('keeps open shared frame contents fixed through %s wall-label edits and Undo', async (mode) => {
     const source = blendDocument()
-    const workflow = { ...source, graphs: { ...source.graphs, sub: { ...source.graphs.sub!, boundary: {
+    const workflow = { ...source, graphs: { ...source.graphs, sub: { ...source.graphs.sub!,
+      nodes: { ...source.graphs.sub!.nodes, nest: { id: 'nest', type: '#inner', values: {} } }, boundary: {
       body: [{ kind: 'output' as const, id: asPortId('out'), displayName: 'value',
         binds: { kind: 'port' as const, node: asNodeId('n1'), port: asPortId('out') } }],
-    } } }, view: { ...source.view, graphs: { ...source.view.graphs,
+    } }, inner: { ...source.graphs.sub!, id: 'inner', boundary: { body: [] } } }, view: { ...source.view, graphs: { ...source.view.graphs,
       g0: { nodes: Object.fromEntries(Object.entries(source.view.graphs.g0!.nodes).map(([id, view]) =>
         [id, { ...view, frame: { open: true, width: 600, height: 800 } }])) },
+      sub: { nodes: { ...source.view.graphs.sub!.nodes,
+        nest: { position: { x: 30, y: 500 }, frame: { open: true, width: 420, height: 500 } } } },
+      inner: source.view.graphs.sub!,
     } } }
     const { app, tab, unmount } = await mountPanel({ document: workflow })
     const dispatch = mode === 'direct' ? app.dispatchTo.bind(app) : app.dispatchEditInBackground.bind(app)
@@ -142,7 +146,7 @@ describe('BoundaryPanel rows and settings', () => {
       .map((node) => ({ id: node.id, x: node.x, y: node.y }))
     const before = tab.store.doc
     const original = positions()
-    expect(original).toHaveLength(4)
+    expect(original).toHaveLength(10)
     expect((await dispatch(tab, { command: 'boundary.addItem', params: {
       graphId: 'sub', side: 'outputs', node: 'n2', port: 'out', itemId: 'second', displayName: 'value 2',
     } })).ok).toBe(true)
