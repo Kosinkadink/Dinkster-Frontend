@@ -6448,7 +6448,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             const accepted = acceptedValues(node)
             return accepted === node ? panel : { ...panel, layout: accepted.layout, fields: { ...panel.fields!, node: accepted.node } }
           })
-          const nextMembership = path.length === 0 ? doc.view.graphs[graphId]?.groupMembership : scene.groupMembership
+          const nextMembership = path.length === 0 &&
+              doc.view.graphs[graphId]?.groupMembership !== baseDoc.view.graphs[graphId]?.groupMembership
+            ? doc.view.graphs[graphId]?.groupMembership : scene.groupMembership
           if (!scenesEqual({ ...positioned, nodes, boundaryNodes, groupMembership: nextMembership }, scene)) {
             const { groupMembership: _oldMembership, ...restPositioned } = positioned
             scene = {
