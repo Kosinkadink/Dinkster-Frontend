@@ -10277,7 +10277,7 @@ export class AppState {
       })) : {}
       return CanvasRenderer.sceneWithBodyRegions(scene, canvas ??= globalThis.document.createElement('canvas'), defaultTokens, {}, outputTexts)
     }
-    const repeatHelpers: { bodyId: string; helpers: string[] }[] = []
+    const repeatHelpers: { bodyId: string; helpers: string[]; selection: ReturnType<typeof sceneOf>['nodes'] }[] = []
     const result = importLitegraph(json as JsonObject, registry.resolve, undefined, [
       ...translations.filter((record) => !installedSources.has(record.source ?? record.rule.from)),
       // A rule that renames inputs must name the source's inputs, so the saved
@@ -10286,17 +10286,20 @@ export class AppState {
         Object.entries(branch.inputs ?? {}).every(([target, mapping]) =>
           mapping.kind === 'constant' || mapping.input === target))),
     ], registry.schemas.values(), (before, after, graphId, pair) => {
+      const original = sceneOf(before, graphId).nodes.filter((node) => node.source === undefined)
+      const body = original.filter((node) => pair.nodes.includes(node.id))
       repeatHelpers.push({ bodyId: after.graphs[graphId]!.nodes[pair.close]!.type.slice(1),
+        selection: body.length > 0 ? body : original.filter((node) => node.id === pair.open),
         helpers: Object.keys(after.graphs[graphId]!.nodes).filter((id) => id !== pair.close && before.graphs[graphId]!.nodes[id] === undefined) })
       return layoutImportedRepeat(before, after, graphId, pair, sceneOf)
     })
     let importedDocument = result.document
     if (importedDocument !== undefined) {
-      for (const { bodyId, helpers } of repeatHelpers) {
+      for (const { bodyId, helpers, selection } of repeatHelpers) {
         // An enclosing loop may move this frame, or refuse the entire nested conversion.
         for (const [graphId, graph] of Object.entries(importedDocument.graphs)) {
           const frame = Object.values(graph.nodes).find((node) => node.type === `#${bodyId}`)
-          if (frame !== undefined) importedDocument = layoutImportedRepeatHelpers(importedDocument, graphId, frame.id, helpers, sceneOf)
+          if (frame !== undefined) importedDocument = layoutImportedRepeatHelpers(importedDocument, graphId, frame.id, helpers, sceneOf, selection)
         }
       }
     }

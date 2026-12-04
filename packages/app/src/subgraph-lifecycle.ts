@@ -76,9 +76,24 @@ export function layoutImportedRepeat(before: WorkflowDocument, after: WorkflowDo
 
 /** Ordinary replacements can change the frame bounds after its loop is converted. */
 export function layoutImportedRepeatHelpers(document: WorkflowDocument, graphId: string, frameId: string,
-  helperIds: readonly string[], sceneOf: (document: WorkflowDocument, graphId: string) => Scene): WorkflowDocument {
-  const parentScene = sceneOf(document, graphId)
+  helperIds: readonly string[], sceneOf: (document: WorkflowDocument, graphId: string) => Scene,
+  selection: readonly SceneNode[] = []): WorkflowDocument {
+  let parentScene = sceneOf(document, graphId)
   const frame = parentScene.nodes.find((node) => node.id === frameId)!
+  const selected = selection.map((original) => parentScene.nodes.find((node) =>
+    node.source?.frameId === frameId && node.source.nodeId === original.id) ?? original)
+  if (selected.length > 0) {
+    const geometry: ResolvedGeometryItem[] = selected.map((node) => ({ kind: 'node', id: node.id,
+      x: node.x, y: node.y, width: node.layout.width, height: node.layout.height }))
+    const room = repeatRoomInvocation(document, { ...parentScene,
+      nodes: parentScene.nodes.filter((node) => !helperIds.includes(node.id)) }, frame, geometry, defaultTokens.padX * 2)
+    if (room !== undefined) {
+      const tx = createTransactionBuilder(document)
+      executeCommand(coreCommandRegistry().get(room.command)!, document, room.params!, tx, { kind: 'initial' })
+      document = tx.current
+      parentScene = sceneOf(document, graphId)
+    }
+  }
   const outsideHelpers = parentScene.nodes.filter((node) => node.source === undefined && helperIds.includes(node.id))
   const neighbors = parentScene.nodes.filter((node) => node.source === undefined && !outsideHelpers.includes(node))
   const gap = defaultTokens.padX * 2

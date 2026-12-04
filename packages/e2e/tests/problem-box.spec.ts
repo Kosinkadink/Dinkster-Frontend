@@ -539,7 +539,6 @@ test('removing a missing node refuses a used output until its wire is removed', 
   expect((await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.dispatch({
     command: 'link.disconnect', params: { graphId: 'g0', linkId: 'l3' },
   }))).ok).toBe(true)
-  await panel.getByRole('button', { name: 'Check again', exact: true }).click()
   await panel.getByRole('button', { name: 'Remove and join wires', exact: true }).click()
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n2 === undefined)).toBe(true)
   expect(await page.evaluate(() => Object.values(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.links)
