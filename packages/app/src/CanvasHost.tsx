@@ -279,7 +279,7 @@ import { openEditorPicture, readEditorCurve, readEditorRegions } from './in-node
 import { openLoad3dSource } from './load3d-source.js'
 import { boundedVisibleOverlayKeys, mediaScreenRect, overlayClipStyle, retainActiveOverlayKeys, type EditorWorldRect } from './widget-editor-position.js'
 import { bindFocusedCanvasTestBridge } from './test-bridge.js'
-import { boundaryItems } from '@dinkster/core'
+import { boundaryItems, isDisconnectedBoundaryItem } from '@dinkster/core'
 import { fetchSavePlaces, savePlacesRead, placeLabel } from './storage-places.js'
 import Undo2 from 'lucide-solid/icons/undo-2'
 
@@ -4871,6 +4871,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             action: { kind: 'host', action: 'removeBoundaryItem', params: { graphId: wall.graphId, item: wall.item } },
           }] })
         }
+        const boundaryGraphId = hit.kind === 'boundary-pin' || hit.kind === 'boundary-header' || hit.kind === 'boundary-body'
+          ? currentGraphId(tab)
+          : wall?.graphId ?? ('node' in hit && hit.node.frame !== undefined ? subgraphDefIdOf(hit.node.node.type) : undefined)
+        const def = boundaryGraphId === undefined ? undefined : tab.store.doc.graphs[boundaryGraphId]
+        if (def?.keepUnusedPins && def.id !== tab.store.doc.root) {
+          additionalGroups.push({ group: '46-boundary-cleanup', items: [{
+            id: 'core.boundary.removeDisconnected', label: message('boundaryPanel.removeDisconnected.menu'), icon: 'trash-2', keepWhenDisabled: true,
+            disabled: isReadOnlyTab(tab) || !(['inputs', 'outputs'] as const).some((side) => boundaryItems(def.boundary, side).some((item) => isDisconnectedBoundaryItem(def, item))),
+            action: { kind: 'host', action: 'removeDisconnectedBoundaryItems', params: { graphId: def.id } },
+          }] })
+        }
         if (hit.kind === 'boundary-pin' && (hit.regionIndex || hit.regionUntil)) {
           const reg = props.app.registryForTab(tab)
           if (reg !== undefined) {
@@ -5463,6 +5474,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (typeof graphId !== 'string' || typeof item !== 'string') return
         props.app.boundaryFocus.set({ tabId: m.tab.id, graphId, item })
         props.app.boundaryRemoval.set({ tabId: m.tab.id, graphId, item })
+        const zone = panelDockZone(props.app.panels, props.app.dock, 'boundary')
+        if (zone !== undefined) setPanelOpen(props.app.panels, props.app.dock, 'boundary', zone, true)
+      },
+      removeDisconnectedBoundaryItems: (params, m) => {
+        if (refuseFrozenEdit() || !params || typeof params !== 'object' || Array.isArray(params)) return
+        const { graphId } = params as JsonObject
+        if (typeof graphId !== 'string') return
+        props.app.boundaryRemoval.set({ tabId: m.tab.id, graphId })
         const zone = panelDockZone(props.app.panels, props.app.dock, 'boundary')
         if (zone !== undefined) setPanelOpen(props.app.panels, props.app.dock, 'boundary', zone, true)
       },

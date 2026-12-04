@@ -24,6 +24,8 @@ import { buildGraphConnectivity, elabInputsOf, elaborateInterface } from '../sch
 import { solveGraphTypes, typeProblemWords } from '../schema/solve.js'
 import { typesCompatible } from '../schema/type-relations.js'
 import { removeDriver } from './occurrence-cleanup.js'
+import { isDisconnectedBoundaryItem, mapBoundaryItems } from '../format/document.js'
+import { disconnectUses } from './unused-boundary-pins.js'
 
 const err = (code: string, message: string): Diagnostic => diag('error', 'command', code, message)
 
@@ -1117,6 +1119,26 @@ const boundarySetKeepUnusedPins: CommandDefinition = {
 }
 
 export const BOUNDARY_COMMANDS: readonly CommandDefinition[] = [
+  {
+    id: 'boundary.removeDisconnected',
+    run(doc, params, tx) {
+      if (!isObj(params) || typeof params.graphId !== 'string') return [err('params.invalid', 'boundary.removeDisconnected: expected graphId')]
+      const def = graphOf(doc, params.graphId)
+      if (!def) return [err('graph.missing', `Unknown graph '${params.graphId}'`)]
+      if (!def.keepUnusedPins || !def.boundary) return []
+      const removed: Record<Side, BoundaryItem[]> = { inputs: [], outputs: [] }
+      const boundary = mapBoundaryItems(def.boundary, (item, side) => {
+        if (!isDisconnectedBoundaryItem(def, item)) return item
+        removed[side].push(item)
+        return undefined
+      })
+      if (removed.inputs.length || removed.outputs.length) {
+        tx.set(['graphs', def.id, 'boundary'], boundary as unknown as Json)
+        disconnectUses(tx, def, removed)
+      }
+      return []
+    },
+  },
   boundarySetKeepUnusedPins,
   boundaryShowButton,
   boundaryHideButton,

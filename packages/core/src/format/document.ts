@@ -534,6 +534,11 @@ export function boundaryItemsWithPaths(
 export const boundaryItems = (boundary: Boundary | undefined, side: 'inputs' | 'outputs'): readonly BoundaryItem[] =>
   boundaryItemsWithPaths(boundary, side).map(({ item }) => item)
 
+/** An item without any wire to the subgraph's contents, regardless of outside wires. */
+export const isDisconnectedBoundaryItem = (graph: GraphDef, item: BoundaryItem): boolean =>
+  ![item.binds, ...item.alsoBinds ?? []].some((binding) => binding.viaReroute !== undefined
+    ? graph.reroutes[binding.viaReroute] !== undefined : binding.kind !== 'unbound' && graph.nodes[binding.node] !== undefined)
+
 /** Buttons in body order, including those inside layout sections. */
 export const boundaryButtons = (boundary: Boundary | undefined): readonly BoundaryButtonEntry[] =>
   (boundary?.body ?? []).flatMap((entry) => entry.kind === 'button' ? [entry]

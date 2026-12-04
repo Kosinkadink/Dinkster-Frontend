@@ -1,15 +1,10 @@
 import { resolveOwner } from '../compile/effective-topology.js'
-import { boundaryItems, mapBoundaryItems, type BoundaryBinding, type BoundaryItem, type BoundarySide, type GraphDef, type Json, type OccurrenceLinkEndpoint, type WorkflowDocument } from '../format/document.js'
+import { boundaryItems, isDisconnectedBoundaryItem, mapBoundaryItems, type BoundaryBinding, type BoundaryItem, type BoundaryRouteLeg, type BoundarySide, type GraphDef, type Json, type OccurrenceLinkEndpoint, type WorkflowDocument } from '../format/document.js'
 import type { LinkEndpoint } from '../ids.js'
 import type { TransactionBuilder } from './contract.js'
 import { pruneNetDisplayState, removeAuthoredNetViews, removeDefinitionLink, removeDriver, removeNetDeliverySuppressions } from './occurrence-cleanup.js'
 
 const sides = ['inputs', 'outputs'] as const
-
-function insideWire(graph: GraphDef, binding: BoundaryBinding): boolean {
-  if (binding.viaReroute !== undefined) return graph.reroutes[binding.viaReroute] !== undefined
-  return binding.kind !== 'unbound' && graph.nodes[binding.node] !== undefined
-}
 
 function hasOutsideWire(doc: WorkflowDocument, defId: string, side: BoundarySide, id: string): boolean {
   const touches = (graph: GraphDef, endpoint: LinkEndpoint) => 'node' in endpoint && graph.nodes[endpoint.node]?.type === `#${defId}` &&
@@ -27,14 +22,14 @@ function hasOutsideWire(doc: WorkflowDocument, defId: string, side: BoundarySide
   }))
 }
 
-function survivingBindings(item: BoundaryItem, bindings: readonly BoundaryBinding[]): BoundaryItem {
+function survivingBindings(item: BoundaryItem, bindings: readonly BoundaryBinding[], fallback?: BoundaryBinding): BoundaryItem {
   const { alsoBinds: _also, ...rest } = item
-  return { ...rest, binds: bindings[0] ?? { kind: 'unbound', type: { kind: 'wildcard' } },
+  return { ...rest, binds: bindings[0] ?? (fallback?.kind === 'unbound' ? fallback : { kind: 'unbound', type: { kind: 'wildcard' } }),
     ...(bindings.length > 1 ? { alsoBinds: bindings.slice(1) } : {}) }
 }
 
 /** Remove the outside deliveries, including wires in enclosing definitions and occurrence overlays. */
-function disconnectUses(tx: TransactionBuilder, def: GraphDef, removed: Record<BoundarySide, BoundaryItem[]>): void {
+export function disconnectUses(tx: TransactionBuilder, def: GraphDef, removed: Record<BoundarySide, BoundaryItem[]>): void {
   const doc = tx.current
   const matches = (side: BoundarySide, port: string) => removed[side].some((item) => item.id === port ||
     item.binds.kind === 'construct' && port.startsWith(`${item.id}.`)) ||
@@ -94,13 +89,15 @@ function disconnectUses(tx: TransactionBuilder, def: GraphDef, removed: Record<B
         const kept = bindings.filter((b) => b.kind === 'unbound' || !touches(graph, side, b))
         if (kept.length === bindings.length) return item
         changed = true
-        return survivingBindings(item, kept)
+        const primary = item.binds
+        const source = primary.kind !== 'unbound' && 'port' in primary ? removed[side].find((row) => row.id === primary.port) : undefined
+        return survivingBindings(item, kept, source?.binds)
       })
       if (changed) tx.set(['graphs', graph.id, 'boundary'], boundary as unknown as Json)
     }
   }
-  const lostLeg = (leg: { graph: string; boundaryId: string }) => leg.graph === def.id &&
-    sides.some((side) => removed[side].some((item) => item.id === leg.boundaryId))
+  const lostLeg = (leg: BoundaryRouteLeg) => leg.graph === def.id && sides.some((side) => matches(side, leg.boundaryId)) ||
+    leg.binding.kind !== 'unbound' && sides.some((side) => touches(doc.graphs[leg.graph]!, side, leg.binding as LinkEndpoint))
   for (const [key, topology] of Object.entries(tx.current.occurrenceTopologies ?? {})) {
     const uses = (endpoint: OccurrenceLinkEndpoint, side: BoundarySide) => endpoint.kind === 'body'
       ? touches(doc.graphs[topology.bodyGraph]!, side, endpoint.endpoint)
@@ -140,9 +137,8 @@ export function pruneUnusedBoundaryPins(before: WorkflowDocument, tx: Transactio
       let changed = false
       const boundary = mapBoundaryItems(graph.boundary, (item, side) => {
         const priorItem = items[side].get(item.id)
-        const bindings = [item.binds, ...(item.alsoBinds ?? [])]
-        if (bindings.some((binding) => insideWire(graph, binding))) return item
-        const lostInside = priorItem && [priorItem.binds, ...priorItem.alsoBinds ?? []].some((binding) => insideWire(old, binding))
+        if (!isDisconnectedBoundaryItem(graph, item)) return item
+        const lostInside = priorItem && !isDisconnectedBoundaryItem(old, priorItem)
         if (!old.keepUnusedPins && !lostInside && !(outsideEdit && priorItem && hasOutsideWire(previous, graph.id, side, item.id) &&
             !hasOutsideWire(after, graph.id, side, item.id))) return item
         changed = true
