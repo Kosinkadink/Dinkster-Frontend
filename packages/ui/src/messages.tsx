@@ -349,6 +349,8 @@ function ToastMessage(props: { notification: ProductToastNotification; onDismiss
   createEffect(() => {
     props.notification
     untrack(() => {
+      // Refreshing a notification must not undo its pending dismissal.
+      if (leaving()) return
       window.clearTimeout(timer)
       window.clearTimeout(exitTimer)
       remaining = rules.messages.success.timeoutMs

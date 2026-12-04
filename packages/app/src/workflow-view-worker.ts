@@ -23,8 +23,15 @@ interface Slot<Input, Result> {
   completion: Promise<void>
   settle: (() => void) | undefined
 }
-const same = <Input extends ViewInput>(a: Request<Input> | undefined, b: Request<Input>): boolean => a !== undefined &&
-  a.input.document === b.input.document && a.input.schemas === b.input.schemas && a.signature === b.signature
+export function sameExecutionDocument(left: WorkflowDocument, right: WorkflowDocument): boolean {
+  return left === right || (Object.keys(left).length === Object.keys(right).length &&
+    Object.entries(right).every(([key, value]) => key === 'view' || value === left[key as keyof WorkflowDocument]))
+}
+
+const same = <Input extends ViewInput>(a: Request<Input> | undefined, b: Request<Input>, executionOnly: boolean): boolean => a !== undefined &&
+  (a.input.document === b.input.document || (executionOnly && a.input.document !== undefined && b.input.document !== undefined &&
+    sameExecutionDocument(a.input.document, b.input.document))) &&
+  a.input.schemas === b.input.schemas && a.signature === b.signature
 
 /** One running evaluation per view; newer snapshots replace queued work. */
 export class WorkflowViewWorker<Input extends ViewInput, Result> {
@@ -35,9 +42,12 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
   private readonly pending = new Map<number, Slot<Input, Result>>()
   private readonly frames = new Map<number, number>()
   private readonly timers = new Map<number, ReturnType<typeof setTimeout>>()
+  private readonly executionOnly: boolean
 
   constructor(private readonly spawn: () => Worker, private readonly evaluate: (input: Input, read?: (query: ViewRead) => unknown) => Result,
-    private readonly changed: () => void) {}
+    private readonly changed: () => void, options?: { readonly executionOnly?: boolean }) {
+    this.executionOnly = options?.executionOnly === true
+  }
 
   snapshot(key: string, input: Input, signature: string, read?: (query: ViewRead) => unknown): { readonly result: Result | undefined; readonly pending: boolean; readonly completion: Promise<void> } {
     if (typeof Worker === 'undefined') return { result: this.evaluate(input, read), pending: false, completion: Promise.resolve() }
@@ -48,11 +58,11 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
       this.slots.set(key, slot)
     }
     slot.desired = desired
-    if (!same(slot.completed, desired) && slot.settle === undefined) {
+    if (!same(slot.completed, desired, this.executionOnly) && slot.settle === undefined) {
       slot.completion = new Promise((resolve) => { slot!.settle = resolve })
     }
-    if (!same(slot.completed, desired) && slot.running === undefined) this.start(slot)
-    return { result: slot.result, pending: !same(slot.completed, desired), completion: slot.completion }
+    if (!same(slot.completed, desired, this.executionOnly) && slot.running === undefined) this.start(slot)
+    return { result: slot.result, pending: !same(slot.completed, desired, this.executionOnly), completion: slot.completion }
   }
 
   private start(slot: Slot<Input, Result>): void {
@@ -76,7 +86,7 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
           this.pending.delete(data.id)
           const finished = slot.running!
           slot.running = undefined
-          if (!same(finished, slot.desired)) {
+          if (!same(finished, slot.desired, this.executionOnly)) {
             this.start(slot)
             return
           }

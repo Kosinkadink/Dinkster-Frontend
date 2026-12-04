@@ -50,10 +50,10 @@ it('uses current disk counts and sizes for used and unused folders instead of sc
   expect(size('archive')?.textContent ?? '').toBe('')
 })
 
-it('offers disk cleanup only for made folders, guards use and access, and keeps partial failures listed', async () => {
-  let folders = ['user-folder', 'archive', 'private', 'shared', 'read-only', 'output'].map((id) => ({
+it('offers disk cleanup only for available made folders, guards use and access, and keeps partial failures listed', async () => {
+  let folders = ['user-folder', 'archive', 'missing', 'private', 'shared', 'read-only', 'output'].map((id) => ({
     id, path: `/storage/${id}/input`, name: id === 'output' ? id : 'input', writable: id !== 'read-only', createdByProject: ['user-folder', 'archive'].includes(id) ? null : 'project-uuid',
-    usedBy: id === 'shared' ? [{ id: 'harbour', name: 'Harbour at dawn' }] : [], files: 14, bytes: 96, available: true,
+    usedBy: id === 'shared' ? [{ id: 'harbour', name: 'Harbour at dawn' }] : [], files: 14, bytes: 96, available: id !== 'missing',
   }))
   let partial = true
   let archiveTracked = true
@@ -106,7 +106,7 @@ it('offers disk cleanup only for made folders, guards use and access, and keeps 
     item().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
   }
   expect(root.querySelector('[data-mount-id="user-folder"]')?.textContent).toContain('Not used by any project')
-  for (const id of ['user-folder', 'archive']) {
+  for (const id of ['user-folder', 'archive', 'missing']) {
     menu(id)
     expect(item()).toBeUndefined()
     const forget = [...root.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((row) => row.textContent === 'Remove from list')!

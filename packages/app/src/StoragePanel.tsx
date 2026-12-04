@@ -283,7 +283,7 @@ export function StorageFolders(props: {
     : !folder.available ? message('storagePanel.delete.unavailable') : undefined
   const deleteItems = (id: string, name = placeLabel(message, id), unused = false, location?: string): MenuEntry[] => {
     const folder = removal(id)
-    const trackingOnly = !folder?.createdByProject
+    const trackingOnly = !folder?.createdByProject || !folder.available
     const reason = folder && (trackingOnly ? folder.usedBy.length ? message('storagePanel.delete.usedBy', { projects: folder.usedBy.map((project) => `"${project.name}"`).join(', ') }) : undefined : removalBlocked(folder))
     return folder && (!trackingOnly || unused) ? [{ label: message(trackingOnly ? 'storagePanel.forget.action' : 'storagePanel.delete.action'),
       ...(trackingOnly ? { intent: 'neutral' as const } : { icon: Trash2, intent: 'remove' as const }),
