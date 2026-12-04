@@ -120,7 +120,7 @@ export function Shell(props: {
   const [editorProject, setEditorProject] = createSignal<string>()
   const [editorProjectName, setEditorProjectName] = createSignal<string>()
   const [editorUnsavedBoards, setEditorUnsavedBoards] = createSignal(0)
-  const [notification, setNotification] = createSignal<{ readonly message: string }>()
+  const [notification, setNotification] = createSignal<{ readonly message: string; readonly tone: 'info' }>()
   let editorHost!: HTMLDivElement
   let heldHost!: HTMLDivElement
   let coverElement!: HTMLDivElement
@@ -427,7 +427,7 @@ export function Shell(props: {
         await mounting.catch(() => undefined)
       }
       clearProjectBrowserState(projectId)
-      if (notify) setNotification({ message: message('projects.delete.elsewhere') })
+      if (notify) setNotification({ message: message('projects.delete.elsewhere'), tone: 'info' })
     },
     openProject: (projectId, installation, projectName) => void open(projectId, installation, projectName),
     returnToEditor: () => {
