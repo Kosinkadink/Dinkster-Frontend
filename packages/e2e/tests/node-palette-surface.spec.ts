@@ -106,6 +106,7 @@ async function installPaletteFixture(page: Page): Promise<void> {
     }, 'Node palette surface proof'))
     if (diagnostics.length > 0) throw new Error(JSON.stringify(diagnostics))
   }, schemas)
+  await waitForWorkspaceReady(page)
 }
 
 async function openPalette(page: Page, edge = false): Promise<void> {
