@@ -3951,6 +3951,7 @@ describe('heterogeneous selection movement', () => {
     const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'mixed-owner-drop', root: 'root', graphs: {
       root: { id: 'root', name: 'Root', nextOrdinal: 10, nodes: {
         moving: { id: 'moving', type: 'Pass', values: {} }, box: { id: 'box', type: '#body', values: {} },
+        copy: { id: 'copy', type: '#body', values: {} },
         source: { id: 'source', type: 'Pass', values: {} }, sink: { id: 'sink', type: 'Pass', values: {} },
       }, links: {}, nets: { wire: { id: 'wire', name: 'Number', source: { node: tagOwner === 'moving' ? 'moving' : 'source', port: 'out' }, sinks: [{ node: 'sink', port: 'in' }] } },
       reroutes: {}, boundary: { body: [
@@ -3959,6 +3960,7 @@ describe('heterogeneous selection movement', () => {
       body: { id: 'body', name: 'Body', nextOrdinal: 0, nodes: {}, links: {}, nets: {}, reroutes: {}, boundary: { body: [] } },
     }, view: { graphs: { root: { nodes: {
       moving: { position: { x: 250, y: 100 } }, box: { position: { x: 600, y: 100 }, frame: { open: true, width: 500, height: 400 } },
+      copy: { position: { x: 1600, y: 100 }, frame: { open: true, width: 500, height: 400 } },
       source: { position: { x: 0, y: 600 } }, sink: { position: { x: 300, y: 600 } },
     } } } } }).document!
     const registry = coreCommandRegistry(), store = new DocumentStore(document, registry)
@@ -3968,12 +3970,13 @@ describe('heterogeneous selection movement', () => {
     const panel = scene.boundaryNodes.find((node) => node.side === 'inputs')!
     const tag = scene.netStubs.find((stub) => stub.role === (tagOwner === 'moving' ? 'source' : 'sink'))!
     const harness = interactionHarness(scene, { dispatch: (invocation) => {
-      if (invocation.command !== 'node.drop') return store.dispatch(commandForScene(scene, invocation, before))
+      const current = store.doc, currentScene = sceneOf(current)
+      if (invocation.command !== 'node.drop') return store.dispatch(commandForScene(currentScene, invocation, current))
       const params = invocation.params as { positions: Record<string, { x: number; y: number }>; point: { x: number; y: number };
         boundary?: Partial<Record<'inputs' | 'outputs', { x: number; y: number }>>; netViews?: JsonObject[] }
-      const planned = planNodeDrop(scene, before, params.positions, params.point, (candidate) => {
-        const tx = createTransactionBuilder(before)
-        const diagnostics = executeCommand(registry.get(candidate.command)!, before, candidate.params, tx, { kind: 'initial' })
+      const planned = planNodeDrop(currentScene, current, params.positions, params.point, (candidate) => {
+        const tx = createTransactionBuilder(current)
+        const diagnostics = executeCommand(registry.get(candidate.command)!, current, candidate.params, tx, { kind: 'initial' })
         expect(diagnostics.filter((item) => item.severity === 'error')).toEqual([])
         return { document: tx.current, scene: sceneOf(tx.current) }
       }, undefined, params, resolve)
@@ -3999,6 +4002,29 @@ describe('heterogeneous selection movement', () => {
     expect(store.doc.graphs.root!.boundary).toEqual(before.graphs.root!.boundary)
     expect(store.doc.view.graphs.root).toEqual(before.view.graphs.root)
     expect(store.doc.ext).toEqual(before.ext)
+    if (tagOwner === 'moving') {
+      expect(store.redo()).toBe(true)
+      const inside = store.doc, innerScene = sceneOf(inside)
+      const innerNodes = innerScene.nodes.filter((node) => node.source?.frameId === 'copy')
+      const innerTags = innerScene.netStubs.filter((stub) => innerNodes.some((node) => node.id === stub.nodeId))
+      const outwardOwner = innerNodes[0]!
+      harness.replaceScene(innerScene)
+      harness.controller.setSelection(innerNodes.map((node) => node.id), [], [], [], innerTags.map((stub) => stub.id))
+      harness.fire('pointerdown', outwardOwner.x + 30, outwardOwner.y + 10)
+      harness.fire('pointermove', 230, 310)
+      harness.fire('pointerup', 230, 310)
+      expect(Object.keys(store.doc.graphs.body!.nodes)).toEqual([])
+      expect(sceneOf(store.doc).nodes.filter((node) => node.source?.graphId === 'body')).toEqual([])
+      expect(Object.values(store.doc.graphs.root!.nets).map((net) => net.name)).toEqual(['Number'])
+      const outwardTags = sceneOf(store.doc).netStubs
+      for (const original of innerTags) expect(outwardTags.find((stub) => stub.role === original.role)).toMatchObject({
+        x: original.x + 200 - outwardOwner.x, y: original.y + 300 - outwardOwner.y,
+      })
+      expect(store.undo()).toBe(true)
+      expect(store.doc.graphs.body).toEqual(inside.graphs.body)
+      expect(store.doc.graphs.root!.nets).toEqual(inside.graphs.root!.nets)
+      expect(store.doc.ext).toEqual(inside.ext)
+    }
   })
 
   it('moves selected nodes and reroutes in one selection.move command', () => {

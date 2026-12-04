@@ -5009,6 +5009,7 @@ export class InteractionController {
             return [{
               netId: stub.netId,
               role: stub.role,
+              ...(scene.nodes.find((node) => node.id === stub.nodeId)?.source === undefined ? {} : { node: stub.nodeId }),
               ...(stub.role === 'sink' ? {
                 to: { node: stub.nodeId, port: stub.portId },
               } : {}),

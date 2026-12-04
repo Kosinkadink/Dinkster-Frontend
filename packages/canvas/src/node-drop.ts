@@ -140,21 +140,32 @@ export function planNodeDrop(
   }
   const replacements = new Map<string, string>()
   const emptiedPins: JsonObject[] = []
-  if ((selection.boundary !== undefined || selection.netViews !== undefined) &&
-      !append(commandForScene(scene, { command: 'selection.move', params: {
-        graphId: scene.graphId, nodes: {},
-        ...(selection.boundary === undefined ? {} : { boundary: selection.boundary }),
-        ...(selection.netViews === undefined ? {} : { netViews: selection.netViews.map((view) => {
-          const stub = scene.netStubs.find((stub) => stub.netId === view.netId && stub.role === view.role &&
-            (stub.role === 'source' || (view.to as JsonObject)?.node === stub.nodeId && (view.to as JsonObject)?.port === stub.portId))
-          const node = scene.nodes.find((node) => node.id === stub?.nodeId)
-          const position = node === undefined ? undefined : positions[node.id]
-          if (node === undefined || position === undefined) return view
-          // Stage the offset before the owner moves, not the final world position.
-          const tag = view.position as { x: number; y: number }
-          return { ...view, position: { x: tag.x - (position.x - node.x), y: tag.y - (position.y - node.y) } }
-        }) }),
-      } }, document))) return
+  if (selection.boundary !== undefined && !append({ command: 'selection.move', params: {
+    graphId: scene.graphId, nodes: {}, boundary: selection.boundary,
+  } })) return
+  const tagMoves = new Map<string, JsonObject[]>()
+  for (const view of selection.netViews ?? []) {
+    const stub = scene.netStubs.find((stub) => stub.netId === view.netId && stub.role === view.role &&
+      (view.node === undefined || stub.nodeId === view.node) &&
+      (stub.role === 'source' || (view.to as JsonObject)?.node === stub.nodeId && (view.to as JsonObject)?.port === stub.portId))
+    if (stub === undefined) return
+    const node = scene.nodes.find((node) => node.id === stub.nodeId)
+    if (node === undefined) return
+    const position = positions[node.id]
+    const tag = view.position as { x: number; y: number }
+    const graphId = node.source?.graphId ?? scene.graphId
+    const entries = tagMoves.get(graphId) ?? []
+    // Stage the offset before the owner moves, in its definition's coordinates.
+    entries.push({ netId: stub.netId, role: stub.role,
+      ...(stub.role === 'sink' ? { to: { node: node.source?.nodeId ?? node.id, port: stub.portId } } : {}),
+      position: { x: tag.x - (node.source?.offsetX ?? 0) - (position === undefined ? 0 : position.x - node.x),
+        y: tag.y - (node.source?.offsetY ?? 0) - (position === undefined ? 0 : position.y - node.y) },
+    })
+    tagMoves.set(graphId, entries)
+  }
+  for (const [graphId, netViews] of tagMoves) {
+    if (!append({ command: 'selection.move', params: { graphId, nodes: {}, netViews } })) return
+  }
   for (const topology of Object.values(document.occurrenceTopologies ?? {})) {
     const affected = Object.values(topology.links).filter((link) => [link.from, link.to].some((end) => {
       if (end.kind === 'boundary') return movingItems.some((item) => item.kind === 'nodes' &&
