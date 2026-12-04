@@ -157,7 +157,7 @@ export function initialValuesOf(schema: NodeSchema): Record<string, unknown> {
  * part in the run, and each choice stores the option it starts on. It
  * follows the start option and the stored members down the tree.
  */
-export function initialDynamicStateOf(schema: NodeSchema): Record<string, { readonly selected?: string; readonly members?: readonly string[]; readonly seq?: number }> {
+export function initialDynamicStateOf(schema: NodeSchema, values: Readonly<Record<string, unknown>> = {}): Record<string, { readonly selected?: string; readonly members?: readonly string[]; readonly seq?: number }> {
   const state: Record<string, { selected?: string; members?: readonly string[]; seq?: number }> = {}
   const visit = (rows: readonly OptionRow[], prefix: string, shared?: ReadonlyMap<string, BodyRow>): void => {
     for (const raw of scopeRowsOf(rows)) {
@@ -171,7 +171,7 @@ export function initialDynamicStateOf(schema: NodeSchema): Record<string, { read
         state[path] = { members, ...(row.keys.kind === 'numbered' ? { seq: count } : {}) }
         if (row.member !== undefined) for (const key of members) visit(row.member, `${path}.${key}.`)
       } else if (row.kind === 'choice' && row.leader === undefined) {
-        const key = row.required ? row.default ?? row.options[0]?.key : undefined
+        const key = values[path] ?? (row.required ? row.default ?? row.options[0]?.key : undefined)
         const option = row.options.find((candidate) => candidate.key === key)
         if (option === undefined) continue
         state[path] = { selected: option.key }
