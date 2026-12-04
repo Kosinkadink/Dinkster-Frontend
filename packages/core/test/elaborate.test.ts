@@ -1380,8 +1380,23 @@ describe('automatic values', () => {
       })
       expect(elabInputsOf(edited).filter((input) => input.automatic !== undefined).map((input) => input.automatic!.value))
         .toEqual([9, 3, 12, 0.25])
+      const formulas = schemaOf([
+        { ...file, type },
+        intInput('width', { automatic: { formula: 'width(file)' } }),
+        intInput('twice', { automatic: { formula: 'width * 2' } }),
+      ])
+      for (const values of [{}, { file: null }]) {
+        const empty = elaborateInterface(formulas, { values }, EMPTY_CONNECTIVITY, options)
+        expect(empty.diagnostics).toEqual([])
+        expect(elabInputsOf(empty).filter((input) => input.automatic !== undefined).map((input) => input.automatic))
+          .toEqual([
+            { value: 0, state: 'not-known', reason: 'argument-empty', waitingFor: 'file' },
+            { value: 0, state: 'not-known', reason: 'argument-empty', waitingFor: 'file' },
+          ])
+      }
     }
-    for (const picked of [null, { ...video, digest: `blake3:${'d'.repeat(64)}` }, { ...video, digest: `blake3:${'e'.repeat(64)}`, mediaType: 'text/plain' }]) {
+    expect(automatic(null)[0]).toEqual({ value: 0, state: 'not-known', reason: 'argument-empty', waitingFor: 'file' })
+    for (const picked of [{ ...video, digest: `blake3:${'d'.repeat(64)}` }, { ...video, digest: `blake3:${'e'.repeat(64)}`, mediaType: 'text/plain' }]) {
       expect(automatic(picked)[0]).toEqual({ value: 0, state: 'default', reason: 'unknown' })
     }
     expect(automatic(video, connectedInputs('file'))[0]).toEqual({ value: 0, state: 'default', reason: 'unknown' })
