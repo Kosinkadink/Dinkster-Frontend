@@ -1,10 +1,11 @@
 import {
-  buildGraphConnectivity, companionSourcesOf, documentPrimitiveResolver,
+  buildGraphConnectivity, companionSourcesOf, deriveMirrorEstimates, documentPrimitiveResolver,
   effectiveWidgetDefault, elabInputsOf, elaborateInterface, primitiveOf,
   valueKeyOf, withPrimitiveValue,
-  type CompanionSourceMap, type GraphDef, type Json, type NodeId,
+  type CompanionSourceMap, type GraphDef, type Json, type MirrorEstimateMap, type NodeId,
   type NodeSchema, type WorkflowDocument,
 } from '@dinkster/core'
+import type { ViewRead } from './workflow-view-worker.js'
 
 export interface DisplayCompanionInput {
   readonly document: WorkflowDocument | undefined
@@ -13,16 +14,24 @@ export interface DisplayCompanionInput {
   readonly schemas: ReadonlyMap<string, NodeSchema>
   /** Undefined for in-place frames, whose sources do not use outer scene rows. */
   readonly automaticValues: ReadonlyMap<string, ReadonlyMap<string, Json>> | undefined
+  readonly mirrorPreviews?: boolean
+  readonly hasExecution?: boolean
+}
+
+export interface DisplayCompanionResult {
+  readonly sources: CompanionSourceMap
+  readonly estimates?: MirrorEstimateMap
 }
 
 export interface DisplayCompanionSnapshot {
   readonly sources: CompanionSourceMap
+  readonly estimates?: MirrorEstimateMap
   readonly pending: boolean
 }
 
-export function displayCompanionSources(input: DisplayCompanionInput): CompanionSourceMap {
+export function displayCompanionSources(input: DisplayCompanionInput, read?: (query: ViewRead) => unknown): DisplayCompanionResult {
   const { document, def, instancePath, automaticValues } = input
-  if (def === undefined) return new Map()
+  if (def === undefined) return { sources: new Map() }
   const resolveSchema = (type: string) => input.schemas.get(type)
   const tapDefaults = new Map<string, ReadonlyMap<string, Json | undefined>>()
   let connectivity: ReturnType<typeof buildGraphConnectivity> | undefined
@@ -56,6 +65,19 @@ export function displayCompanionSources(input: DisplayCompanionInput): Companion
     }
     return defaults.get(inputId)
   }
-  return companionSourcesOf(def, undefined, automaticValues === undefined ? undefined : tapValueOf,
-    resolveSchema, document === undefined || instancePath === undefined ? undefined : { document, instancePath })
+  const occurrence = document === undefined || instancePath === undefined ? undefined : { document, instancePath }
+  const sources = companionSourcesOf(def, undefined, automaticValues === undefined ? undefined : tapValueOf, resolveSchema, occurrence)
+  const estimates = input.mirrorPreviews === true
+    ? deriveMirrorEstimates(def, resolveSchema, {
+        ...(input.hasExecution && read !== undefined ? {
+          producerValue: (nodeId, outputId, path) => read({
+            key: JSON.stringify(['producer', nodeId, outputId, path ?? null]),
+            method: 'producer',
+            args: [nodeId, outputId, path],
+          }) as Json | undefined,
+        } : {}),
+        ...(occurrence === undefined ? {} : { occurrence }),
+      })
+    : undefined
+  return { sources, ...(estimates === undefined ? {} : { estimates }) }
 }

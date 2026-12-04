@@ -269,6 +269,51 @@ it.each([false, true])('joins both boundary wire legs without changing the defin
     tokens: defaultTokens, measure, widgetMeasure }).nodes.some((node) => node.source?.nodeId === 'inner')).toBe(true)
 })
 
+it('removes a disconnected output span and its parent delivery only in the edited use, with one undo', () => {
+  const type = { kind: 'concrete', name: 'IMAGE' } as const
+  const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: true,
+    body: [{ kind: 'input', id: 'in', type, optional: false }, { kind: 'output', id: 'out', type }] }
+  const native = (name: string) => name === 'Pass' ? schema : undefined
+  const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'output-span', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 10, nets: {}, reroutes: {}, nodes: {
+      first: { id: 'first', type: '#body', values: {} }, second: { id: 'second', type: '#body', values: {} },
+      sink: { id: 'sink', type: 'Pass', values: {} }, other: { id: 'other', type: 'Pass', values: {} },
+    }, links: {
+      firstWire: { id: 'firstWire', from: { node: 'first', port: 'result' }, to: { node: 'sink', port: 'in' } },
+      secondWire: { id: 'secondWire', from: { node: 'second', port: 'result' }, to: { node: 'other', port: 'in' } },
+    } },
+    body: { id: 'body', name: 'Body', nextOrdinal: 10, nets: {}, reroutes: {}, links: {},
+      nodes: { inner: { id: 'inner', type: 'Pass', values: {} } }, boundary: { body: [
+        { kind: 'output', id: 'result', binds: { kind: 'port', node: 'inner', port: 'out' } },
+      ] } },
+  }, view: { graphs: { root: { nodes: {
+    first: { position: { x: 0, y: 0 }, frame: { open: true, width: 400, height: 300 } },
+  } } } } }).document!
+  const store = new DocumentStore(document, coreCommandRegistry())
+  const scene = () => buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, native),
+    tokens: defaultTokens, measure, widgetMeasure })
+  const before = scene()
+  const span = before.links.find((link) => link.boundary && link.to.kind === 'port' && link.to.node === 'first')!
+  const plan = planOccurrenceLinkMutation(store.doc, native, { kind: 'disconnect',
+    owner: { instancePath: [], node: asNodeId('first') }, bodyGraph: 'body', link: span.effectiveIdentity! })
+  expect(plan.ok).toBe(true)
+  if (!plan.ok) throw new Error(JSON.stringify(plan.diagnostics))
+  expect(store.dispatch(plan.invocation).ok).toBe(true)
+  expect(scene().links.map((link) => link.id)).toEqual(['secondWire'])
+  expect(scene().diagnostics).toEqual([])
+  expect(scene().nodes.find((node) => node.id === 'first')!.layout.pins)
+    .toEqual(before.nodes.find((node) => node.id === 'first')!.layout.pins)
+  expect(store.doc.graphs.body).toEqual(document.graphs.body)
+  for (const node of ['first', 'second']) {
+    const entered = buildScene({ document: store.doc, graphId: 'body', resolve: documentResolver(store.doc, native),
+      tokens: defaultTokens, measure, widgetMeasure,
+      occurrence: { owner: { instancePath: [], node: asNodeId(node) }, plannerAvailable: true } })
+    expect(entered.links.map((link) => link.id)).toEqual(node === 'first' ? [] : ['boundary:outputs:result'])
+  }
+  expect(store.undo()).toBe(true)
+  expect(scene().links).toEqual(before.links)
+})
+
 function sceneOf(workflow: string, graphId = 'g0') {
   const doc = loadDocument(readJson(`fixtures/workflows/${workflow}.json`)).document as WorkflowDocument
   return buildScene({

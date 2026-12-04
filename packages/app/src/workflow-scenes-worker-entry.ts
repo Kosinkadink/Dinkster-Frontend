@@ -10,6 +10,7 @@ registerCatalog('en', english)
 registerCatalog('zh', chinese)
 
 const pending = new Map<number, { readonly input: WorkflowScenesInput; readonly answers: Map<string, unknown> }>()
+const measureAnswers = new Map<string, unknown>()
 const snapshots = new WorkflowWorkerReceiver()
 self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<string, unknown>; cancel?: boolean } & Partial<WorkflowWorkerSnapshot<WorkflowScenesInput>>>) => {
   try {
@@ -20,9 +21,16 @@ self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<str
     if (data.input !== undefined) pending.set(data.id, { input: snapshots.receive(data as WorkflowWorkerSnapshot<WorkflowScenesInput>), answers: new Map() })
     const task = pending.get(data.id)
     if (task === undefined) return
-    for (const [key, answer] of data.answers ?? []) task.answers.set(key, answer)
+    for (const [key, answer] of data.answers ?? []) {
+      task.answers.set(key, answer)
+      if (key.startsWith('["measure",')) {
+        if (measureAnswers.size >= 16384) measureAnswers.clear()
+        measureAnswers.set(key, answer)
+      }
+    }
     const missing = new Map<string, ViewRead>()
     const result = workflowScenes(task.input, (query) => {
+      if (query.method === 'measure' && measureAnswers.has(query.key)) return measureAnswers.get(query.key)
       if (!task.answers.has(query.key)) missing.set(query.key, query)
       return task.answers.get(query.key)
     })
