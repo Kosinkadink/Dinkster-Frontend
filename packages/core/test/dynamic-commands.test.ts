@@ -1149,7 +1149,7 @@ describe('a count that shrinks', () => {
             arrival: { id: asLinkId('arrival'), from: port('source', 'out'), to: port('pass', 'source') },
           }),
           feed: { id: asLinkId('feed'), from: port('pass', 'out'), to: port('count', 'items') },
-        }, ...(projected ? { boundary: boundaryOf([{ id: 'in', binds: { kind: 'port', node: 'pass', port: 'source' } }], []) } : {}) })
+        }, ...(projected ? { boundary: boundaryOf([{ id: 'in', binds: { kind: 'port', ...port('pass', 'source') } }], []) } : {}) })
         const initial = doc(projected ? { body, g0: graph({ id: 'g0', nodes: {
           source: node('source', { type: 'Source' }),
           use: node('use', { type: '#body' }),
