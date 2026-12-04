@@ -1,4 +1,4 @@
-import { defaultValuesOf, type CommandInvocation, type Json, type JsonObject, type NodeSchema, type WorkflowDocument, inputsOf, type InputSpec } from '@dinkster/core'
+import { initialValuesOf, type CommandInvocation, type Json, type JsonObject, type NodeSchema, type WorkflowDocument, inputsOf, type InputSpec } from '@dinkster/core'
 import { readLatentMetadata, type LatentMetadata } from './latent-metadata.js'
 import { mediaAcceptsFile } from './asset-browser/helpers.js'
 import { EMBEDDED_DINKSTER_WORKFLOW_KEY, readEmbeddedWorkflow } from './embedded-workflow.js'
@@ -293,7 +293,7 @@ export function dropFolderLoader(schemas: Iterable<NodeSchema>, mediaType: strin
 
 /** One undo step that adds the loader at `position` holding `value`. */
 export function dropLoaderInvocation(graphId: string, position: { readonly x: number; readonly y: number }, loader: DropLoader, value: Json): CommandInvocation {
-  const values = { ...(defaultValuesOf(loader.schema) as Record<string, Json>), [loader.input.id]: value }
+  const values = { ...(initialValuesOf(loader.schema) as Record<string, Json>), [loader.input.id]: value }
   return {
     command: 'batch',
     params: { invocations: [{ command: 'node.add', params: { graphId, type: loader.schema.type, position, values } }] } as unknown as Json,

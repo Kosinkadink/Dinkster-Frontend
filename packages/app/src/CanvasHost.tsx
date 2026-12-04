@@ -101,6 +101,7 @@ import {
   createTransactionBuilder,
   executeCommand,
   defaultValuesOf,
+  initialValuesOf,
   formatByteProgress,
   formatByteSize,
   hasKnownLinkDropAnchorType,
@@ -2644,7 +2645,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly owner: string
     readonly nodeId: string
     readonly nodeTitle: string
-    readonly runLevel?: 'error' | 'warning' | 'info'
+    readonly runLevel?: 'error' | 'warning' | 'info' | 'blocked'
     readonly lines: readonly ProblemBoxLine[]
     readonly highlighted?: string | undefined
   } | undefined>(undefined)
@@ -2652,10 +2653,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const [problemBoxTick, setProblemBoxTick] = createSolidSignal(0)
   let problemBoxElement: HTMLDivElement | undefined
   /** The box a pointer press outside closed, so the same press on its tab does not reopen it. */
-  let problemBoxPointerClose: { readonly nodeId: string; readonly runLevel?: 'error' | 'warning' | 'info'; readonly at: number } | undefined
+  let problemBoxPointerClose: { readonly nodeId: string; readonly runLevel?: 'error' | 'warning' | 'info' | 'blocked'; readonly at: number } | undefined
   let problemBoxHost: {
     readonly place: (nodeId: string) => ReturnType<typeof problemBoxPlacement>
-    readonly lines: (nodeId: string, runLevel?: 'error' | 'warning' | 'info') => readonly ProblemBoxLine[]
+    readonly lines: (nodeId: string, runLevel?: 'error' | 'warning' | 'info' | 'blocked') => readonly ProblemBoxLine[]
     readonly title: (nodeId: string) => string
     readonly owner: () => string | undefined
     readonly highlightRow: (highlight: { readonly nodeId: string; readonly row: string } | undefined) => void
@@ -2678,7 +2679,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   }
 
   /** Opens the node's box, optionally with one line highlighted; false when the node has no line to show. */
-  const openProblemBox = (nodeId: string, pick?: (line: ProblemBoxLine) => boolean, runLevel?: 'error' | 'warning' | 'info'): boolean => {
+  const openProblemBox = (nodeId: string, pick?: (line: ProblemBoxLine) => boolean, runLevel?: 'error' | 'warning' | 'info' | 'blocked'): boolean => {
     const host = problemBoxHost
     const owner = host?.owner()
     if (!host || owner === undefined) return false
@@ -2841,6 +2842,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const [runErrorsByNode, setRunErrorsByNode] = createSolidSignal<
     ReadonlyMap<string, readonly Diagnostic[]>
   >(new Map())
+  const [blockedByNode, setBlockedByNode] = createSolidSignal<ReadonlyMap<string, string>>(new Map())
   /** Node error badges the user dismissed, keyed by execution key (V9). */
   const [dismissedErrorNodes, setDismissedErrorNodes] = createSolidSignal<
     ReadonlyMap<string, ReadonlySet<string>>
@@ -3624,9 +3626,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (typeof end !== 'object' || end === null || Array.isArray(end)) return undefined
       const e = end as JsonObject
       if (typeof e['node'] !== 'string' || typeof e['port'] !== 'string') return undefined
-      return renderer.getScene().nodes.find((node) => node.id === e['node'])?.layout.pins.find((pin) =>
+      const node = renderer.getScene().nodes.find((node) => node.id === e['node'])
+      const pin = node?.layout.pins.find((pin) =>
         pin.direction === direction && pin.address.port === e['port'] && pin.widgetTap !== true,
       )
+      return pin === undefined ? undefined : { pin, frame: node?.source?.frameId }
     }
     const specializeFreshConnect = (invocation: CommandInvocation): CommandInvocation => {
       const params = invocation.params as JsonObject
@@ -3637,13 +3641,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (connectIndex < 0) return invocation
       const connect = invocations[connectIndex]!
       const connectParams = connect['params'] as JsonObject
-      const producer = endpointPin(connectParams['from'], 'out')
-      const target = endpointPin(connectParams['to'], 'in')
-      const slot = target?.dynamicSlot
-      if (!producer || !slot) return invocation
       const to = connectParams['to'] as JsonObject
+      const producer = endpointPin(connectParams['from'], 'out')
+      const target = endpointPin(to, 'in')
+      const slot = target?.pin.dynamicSlot
+      if (!producer || !slot) return invocation
+      // A wire across a frame belongs to the use. Its solved type must not
+      // become a stored selection on the shared body node.
+      if (target.frame !== undefined && target.frame !== producer.frame) return invocation
       const occupied = renderer.getScene().links.some(({ to: sink, drivesValue }) => drivesValue !== false && sink.kind === 'port' && sink.node === to['node'] && sink.port === to['port'])
-      const variant = autoSpecialization(producer.type, slot.variants, occupied ? undefined : slot.selected)
+      const variant = autoSpecialization(producer.pin.type, slot.variants, occupied ? undefined : slot.selected)
       if (variant === undefined || variant === slot.selected) return invocation
       const specialization = {
         command: 'dynamic.specializeSlot',
@@ -4533,7 +4540,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         setEditor(undefined)
         setMenu(undefined)
         const runLevel = badge.id === 'core.error' || badge.id === 'core.error.lastRun' ? 'error'
-          : badge.id === 'core.log.warning' ? 'warning' : badge.id === 'core.log.info' ? 'info' : undefined
+          : badge.id === 'core.log.warning' ? 'warning' : badge.id === 'core.log.info' ? 'info'
+          : badge.id === 'core.execution.blocked' ? 'blocked' : undefined
         if (badge.id.startsWith('core.problem.') || runLevel !== undefined) {
           // Either problem tab opens the node's one box; a second click on
           // it, which the press outside the box already closed, leaves it closed.
@@ -4779,11 +4787,21 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         // fixed anchor to drop point, oriented by what the drag was seeking.
         controller.setPaletteGhost(linkDropPaletteGhost(context, worldX, worldY))
       },
-      onLinkDropTypeMismatch: (from, to) => {
+      onLinkDropTypeMismatch: (from, to, target, port) => {
         if (refuseFrozenEdit()) return
-        const names = (registry() ?? keptRegistry())?.typeDisplayNames
+        const schemas = registry() ?? keptRegistry()
+        const names = schemas?.typeDisplayNames
+        const row = target?.elaborated && elabInputsOf(target.elaborated).find((input) => input.address.port === port)
+        const defId = subgraphDefIdOf(target?.node.type ?? '')
+        const def = defId === undefined ? undefined : activeTab()?.store.doc.graphs[defId]
+        const item = boundaryItems(def?.boundary, 'inputs').find((input) => input.id === port)
+        const receiver = def && item && !item.alsoBinds?.length && (item.binds.kind === 'construct' || item.binds.kind === 'port')
+          ? def.nodes[item.binds.node] : target?.node
+        const title = row?.origin.kind === 'slot' && receiver ? receiver.title ?? schemas?.resolve(receiver.type)?.displayName : undefined
+        const expected = typeProblemWords(to, 'value', names)
+        const actual = typeProblemWords(from, 'value', names)
         reportGestureRefusal([diag('warning', 'schema', 'solve.linkMismatch',
-          `Expected ${typeProblemWords(to, 'value', names)}; got ${typeProblemWords(from, 'value', names)}.`)])
+          title ? `${title} needs ${expected} here; ${actual} cannot be used.` : `Expected ${expected}; got ${actual}.`)])
       },
       onContextMenu: (hit, worldX, worldY) => {
         const tab = activeTab()
@@ -5668,9 +5686,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // Registry state can change after the palette opens. Preserve the old
       // unresolved-node fallback rather than turning that narrow race into a
       // silent no-op; only known schemas can contribute defaults or state.
-      const values = { ...(virtualKind?.defaultValues ?? (schema ? (defaultValuesOf(schema) as Record<string, Json>) : {})), ...startValues }
+      const values = { ...(virtualKind?.defaultValues ?? (schema ? (initialValuesOf(schema) as Record<string, Json>) : {})), ...startValues }
       const dynamic = schema ? initialDynamicStateOf(schema) : {}
-      const fileFields = schema === undefined || virtualKind !== undefined ? []
+      const fileFields = schema === undefined || schema.source === 'subgraph' || virtualKind !== undefined ? []
         : elabInputsOf(elaborateInterface(schema, { values, dynamic }))
           .filter((field) => assetQuickListAllowed(field.spec.widget, field.spec.type) &&
             !Object.hasOwn(startValues ?? {}, valueKeyOf(field)) &&
@@ -5949,6 +5967,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const node = renderer.getScene().nodes.find((candidate) => candidate.id === nodeId)
         const tab = activeTab()
         if (node === undefined || tab === undefined) return []
+        if (runLevel === 'blocked') {
+          const reason = blockedByNode().get(nodeId)
+          return reason === undefined ? [] : [{ key: 'blocked', kind: 'warning', message: reason, actions: [] }]
+        }
         if (runLevel !== undefined) {
           const exec = props.app.executionForTab(tab)
           if (exec === undefined || (runLevel === 'error'
@@ -6839,6 +6861,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       renderer.setNodeStates(model.states)
       setRunLogsByNode(model.runLogsByNode)
       setRunErrorsByNode(model.runErrorsByNode)
+      setBlockedByNode(model.blockedByNode)
       lastRunNodes = model.lastRunNodes
       minimap.setStates(model.states)
       companionInputs = model.companionSources

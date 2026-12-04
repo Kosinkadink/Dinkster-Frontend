@@ -60,8 +60,8 @@ test('compares selected files without a run and clears only the side whose input
         b: { id: 'b', type: 'dinkster.image.load_image', values: { image: assets[1] } },
         compare: { id: 'compare', type: 'dinkster.image.image_compare', values: {} },
       }, links: {
-        wire_a: { id: 'wire_a', from: { node: 'a', port: 'IMAGE' }, to: { node: 'compare', port: 'image_a' } },
-        wire_b: { id: 'wire_b', from: { node: 'b', port: 'IMAGE' }, to: { node: 'compare', port: 'image_b' } },
+        wire_a: { id: 'wire_a', from: { node: 'a', port: 'images' }, to: { node: 'compare', port: 'image_a' } },
+        wire_b: { id: 'wire_b', from: { node: 'b', port: 'images' }, to: { node: 'compare', port: 'image_b' } },
       }, nets: {}, reroutes: {}, nextOrdinal: 4 } },
       view: { graphs: { g0: { nodes: {
         a: { position: { x: -1000, y: 100 } }, b: { position: { x: -1000, y: 400 } },
@@ -140,11 +140,11 @@ test('compares real completed image batches in the node with independent keyboar
         nodes[id] = { id, type: 'dinkster.image.empty_image', values: { width: 64, height: 36, batch_size: 1, color } }
       }
       const link = (id: string, from: string, to: string, port: string): void => {
-        links[id] = { id, from: { node: from, port: 'IMAGE' }, to: { node: to, port } }
+        links[id] = { id, from: { node: from, port: ['a', 'b1', 'b'].includes(from) ? 'batch' : 'IMAGE' }, to: { node: to, port } }
       }
       for (const [id, first, second] of [['a', 'red', 'green'], ['b1', 'blue', 'yellow'], ['b', 'b1', 'cyan']] as const) {
-        nodes[id] = { id, type: 'dinkster.image.image_batch', values: {} }
-        link(`link-${id}-first`, first, id, 'image1'); link(`link-${id}-second`, second, id, 'image2')
+        nodes[id] = { id, type: 'dinkster.image.batch', values: {}, dynamic: { items: { members: ['item0', 'item1'], seq: 2 } } }
+        link(`link-${id}-first`, first, id, 'items.item0'); link(`link-${id}-second`, second, id, 'items.item1')
       }
       link('a-compare', 'a', 'compare', 'image_a')
       if (!single) link('b-compare', 'b', 'compare', 'image_b')
