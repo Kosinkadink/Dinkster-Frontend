@@ -875,7 +875,12 @@ export function frameInsertionGrowthCommands(scene: Scene, next: Scene): Command
     groups: next.groups.map(rebase),
     reroutes: next.reroutes.map(rebase),
   }
-  const bounds = frameBoundsForMoves(projected, new Map(), new Map([...frames].map(([id, node]) => [id, node.frame!.padding!])))
+  const bounds = frameBoundsForMoves(projected, new Map(), new Map([...frames].map(([id, node]) => {
+    const before = node.frame!.padding!
+    const after = next.nodes.find((node) => node.id === id)?.frame?.padding ?? before
+    return [id, { x: Math.max(before.x, after.x), y: Math.max(before.y, after.y),
+      bottom: Math.max(before.bottom ?? before.y, after.bottom ?? after.y) }]
+  })))
   const changed = new Map([...bounds].filter(([id, box]) => {
     const before = frames.get(id)
     const after = next.nodes.find((node) => node.id === id)

@@ -73,6 +73,8 @@ it.each([[false, false, false, false], [true, false, false, false], [false, true
   const inside = store.doc
   const shared = sceneOf(inside).nodes.filter((node) => node.source?.graphId === owner)
   expect(shared).toHaveLength(repeat ? 4 : 2)
+  const placed = shared.find((node) => node.source?.nodeId !== 'retained')!
+  expect({ x: placed.x, y: placed.y }).toEqual({ x: destination.offsetX + 60, y: destination.offsetY + 55 })
   expect(Object.values(inside.graphs.root!.links).map((link) => ({ from: link.from, to: link.to }))).toEqual(entered ? [] : [
     { from: { node: 'source', port: 'out' }, to: { node: 'box', port: 'in' } },
     { from: { node: 'box', port: 'out' }, to: { node: 'sink', port: 'in' } },
