@@ -2191,8 +2191,7 @@ function elaboratePass(
     if ((row.kind === 'input' || row.kind === 'output') && row.unavailable !== undefined) {
       const path = raw.prefix + row.id
       const { code, message, inactive } = row.unavailable
-      if ((inactive || row.kind === 'output' && code === 'boundary.danglingNode') && !census &&
-        !connectivity.isInputConnected(path) && !connectivity.isOutputConnected(path)) return
+      if (inactive && !census && !connectivity.isInputConnected(path) && !connectivity.isOutputConnected(path)) return
       problems.add(path)
       diagnostics.push(diag('warning', 'schema', code, message, {
         refs: [{ portId: path, direction: row.kind }],

@@ -1967,7 +1967,7 @@
   "problemBox.bypassNoInput": "It is bypassed, and no input can pass through to {output}.",
   "problemBox.inputSourceGone": "the input it fed no longer exists.",
   "problemBox.namedInputSourceGone": "{node} no longer has the input it fed.",
-  "problemBox.innerNodeGone": "the node it was connected to inside is gone.",
+  "problemBox.innerNodeGone": "The node it was connected to inside is gone.",
   "problemBox.boundaryOptionInactive": "This pin is not part of the chosen option inside. Its wire is kept but passes no value.",
   "problemBox.boundaryTypeDisconnected": "This pin's type choice is not connected inside. Its wire is kept but passes no value.",
   "problemBox.memberGone": "the slot it fed on {node} is no longer there.",
