@@ -513,7 +513,7 @@ interface DinksterTestBridge {
         scopedClient: Pick<import('@dinkster/client').RefreshableScopedClient, 'remoteChoices'>
         lookups: Pick<import('@dinkster/client').LookupClient, 'request'>
         connection: Pick<import('@dinkster/client').DinksterConnection,
-          'fetchMountSettings' | 'fetchMountLocations' | 'fetchModelSettings' | 'retryMount'> & {
+          'fetchMountSettings' | 'fetchMountLocations' | 'fetchModelSettings' | 'retryMount' | 'principalGeneration'> & {
           status: { get(): string }
           accountStatus(): Promise<unknown>
           ingest(event: Readonly<Record<string, unknown>> & { type: string }): void

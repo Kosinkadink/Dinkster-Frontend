@@ -125,7 +125,11 @@ export function ProductFolderDialog(props: {
       const next = opening.value()!
       if (listing()?.path !== next.path) setDraft(next.path)
       setListing(next)
-      if (focusList && list.contains(document.activeElement))
+      if (
+        focusList &&
+        (list.contains(document.activeElement) ||
+          document.activeElement === document.body)
+      )
         queueMicrotask(() =>
           (list.querySelector<HTMLButtonElement>('button') ?? list).focus(),
         )

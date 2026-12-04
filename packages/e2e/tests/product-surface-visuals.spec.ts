@@ -782,12 +782,12 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
 
 test('Library Assets and Runs use shared empty and loading states', async ({ page }, testInfo) => {
   let mode: 'empty' | 'loading' | 'error' = 'empty'
-  let release: (() => void) | undefined
+  const pendingReads = new Set<() => void>()
   await page.route('**/collection-visual/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname
     if (path.endsWith('/api/mounts')) return route.fulfill({ json: { mounts: [] } })
     if (path.endsWith('/api/library')) {
-      if (mode === 'loading') await new Promise<void>((resolve) => { release = resolve })
+      if (mode === 'loading') await new Promise<void>((resolve) => { pendingReads.add(resolve) })
       return mode === 'error'
         ? route.fulfill({ status: 503, body: 'Library fixture unavailable' })
         : route.fulfill({ json: { records: [] } })
@@ -796,7 +796,7 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
   })
   await boot(page)
   await closeGallery(page)
-  await page.evaluate(async () => {
+  const connect = () => page.evaluate(async () => {
     const app = window.__dinksterTest!.app as unknown as {
       activeTab(): { id: string }
       addBackend(url: string, label: string, persist: boolean, protocol: string): { id: string; connection: { status: { set(value: string): void } } }
@@ -816,8 +816,12 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
     mode = state
     // These pictures exercise first reads, not a quiet reread of the known empty list.
     await page.evaluate(() => {
-      window.__dinksterTest!.app.libraryBackend()!.connection.principalGeneration.update((value) => value + 1)
+      const app = window.__dinksterTest!.app
+      for (const backend of app.backends.get()) {
+        if (backend.baseUrl.endsWith('/collection-visual')) app.removeBackend(backend.id)
+      }
     })
+    await connect()
     await chooseLibrarySource(page, 'workflows')
     const presentation = library.locator('[data-collection-state]')
     await expect(presentation).toHaveAttribute('data-collection-state', state)
@@ -838,7 +842,12 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
       await expect(page.getByTestId('app-tooltip')).toBeHidden()
       await screenshot(page, `library-${state}-${width}`)
     }
-    if (state === 'loading') { release?.(); await expect(presentation).toHaveAttribute('data-collection-state', 'empty') }
+    if (state === 'loading') {
+      mode = 'empty'
+      for (const release of pendingReads) release()
+      pendingReads.clear()
+      await expect(presentation).toHaveAttribute('data-collection-state', 'empty')
+    }
   }
   mode = 'empty'
   await library.getByTestId('collection-retry').click()
