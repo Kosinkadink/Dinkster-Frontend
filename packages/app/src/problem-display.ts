@@ -326,8 +326,7 @@ export function deriveProblemProjection(args: {
   const groups = args.document === undefined ? [] : groupNodeProblems(args.diagnostics, args.document, args.graphId, args.instancePath, false)
   for (const diagnostic of uniqueProblemDiagnostics(withoutSupersededTypeProblems(args.diagnostics), args.document)) {
     if (diagnostic.severity === 'info') continue
-    const nodeIds = new Map<string, string>()
-    const ancestors = new Set<string>()
+    const nodeIds = new Map<string, { readonly graphId: string; readonly nodeId: string }>()
     const targets = diagnosticNodeTargets(diagnostic, args.document)
     for (const target of targets) {
       if (target.source === 'ref') {
@@ -335,17 +334,19 @@ export function deriveProblemProjection(args: {
         // problemDisplay, but cannot soundly select a node in this view.
         if (target.graphId === args.graphId && (target.instancePath === undefined ||
           (args.instancePath !== undefined && target.instancePath.length === args.instancePath.length &&
-            target.instancePath.every((id, index) => id === args.instancePath![index])))) nodeIds.set(target.nodeId, target.nodeId)
+            target.instancePath.every((id, index) => id === args.instancePath![index])))) {
+          nodeIds.set(target.nodeId, { graphId: args.graphId, nodeId: target.nodeId })
+        }
       } else if (target.source === 'occurrence' && args.instancePath !== undefined &&
         (args.document === undefined || target.graphId === args.graphId) &&
         target.instancePath?.length === args.instancePath.length &&
         target.instancePath.every((id, index) => id === args.instancePath![index])) {
-        nodeIds.set(target.nodeId, target.nodeId)
+        nodeIds.set(target.nodeId, { graphId: target.graphId ?? args.graphId, nodeId: target.nodeId })
       } else if (target.source === 'port' && args.instancePath !== undefined &&
         args.document?.graphs[args.graphId]?.nodes[target.nodeId] !== undefined) {
         // A port-only anchor has no graph identity. Qualify it only against
         // the active graph instead of scanning graph-local node ids.
-        nodeIds.set(target.nodeId, target.nodeId)
+        nodeIds.set(target.nodeId, { graphId: args.graphId, nodeId: target.nodeId })
       }
       for (const node of args.visibleNodes ?? []) {
         const source = node.source
@@ -353,20 +354,21 @@ export function deriveProblemProjection(args: {
         if (target.instancePath === undefined ? target.source !== 'ref'
           : target.instancePath.length !== source.instancePath.length ||
             !target.instancePath.every((id, index) => id === source.instancePath[index])) continue
-        nodeIds.set(node.id, source.nodeId)
+        nodeIds.set(node.id, { graphId: source.graphId, nodeId: source.nodeId })
       }
     }
+    const ancestorTargets: { readonly sceneId: string; readonly graphId: string; readonly nodeId: string; readonly row: string | undefined }[] = []
     if (args.document !== undefined && args.instancePath !== undefined &&
       !hasOuterInputProblem(diagnostic, args.diagnostics, args.document)) {
       for (const group of groups) {
-        if (!group.lines.some((line) => line.diagnostic === diagnostic)) continue
+        const line = group.lines.find((candidate) => candidate.diagnostic === diagnostic)
+        if (line === undefined) continue
         const path = group.instancePath
         if (path === undefined || path.length <= args.instancePath.length ||
           !args.instancePath.every((id, index) => id === path[index])) continue
         const nodeId = path[args.instancePath.length]!
         if (args.document.graphs[args.graphId]?.nodes[nodeId] === undefined) continue
-        nodeIds.set(nodeId, nodeId)
-        ancestors.add(nodeId)
+        ancestorTargets.push({ sceneId: nodeId, graphId: group.graphId, nodeId: group.nodeId ?? group.key, row: line.row })
       }
     }
     const kind = problemKindOf(diagnostic)
@@ -387,17 +389,24 @@ export function deriveProblemProjection(args: {
         }
       }
     }
-    for (const [sceneId, nodeId] of nodeIds) {
-      const row = ancestors.has(sceneId) ? undefined : diagnosticRow(diagnostic, nodeId, (_node, port) => args.portSideOf?.(sceneId, port))
-      // A failed node rule reaches the view from the editor and from compile,
-      // whose copy prefixes the node's name; the rule's index names the cause.
-      const rule = diagnostic.code === 'node.rule.failed' ? diagnostic.data?.['rule'] : undefined
-      const key = JSON.stringify(rule === undefined
-        ? [sceneId, row ?? null, diagnostic.code, diagnostic.message, diagnostic.anchor?.occurrence]
-        : [sceneId, diagnostic.code, rule, diagnostic.anchor?.occurrence])
-      if (seen.has(key)) continue
-      seen.add(key)
-      ;(lines[sceneId] ??= []).push({ kind, diagnostic, ...(row === undefined ? {} : { row }) })
+    // Use the same cause identity as groupNodeProblems so each node's badge
+    // and problem box count the problems Problems lists for it.
+    const rule = diagnostic.code === 'node.rule.failed' ? diagnostic.data?.['rule'] : undefined
+    const causeMessage = diagnostic.data?.['nodeMessage'] ?? diagnostic.message
+    const addLine = (sceneId: string, graphId: string, nodeId: string, causeRow: string | undefined, lineRow: string | undefined): void => {
+      const causeKey = JSON.stringify([sceneId, graphId, nodeId, causeRow ?? null, kind, diagnostic.code, causeMessage])
+      const ruleKey = rule === undefined ? undefined : JSON.stringify([sceneId, graphId, nodeId, causeRow ?? null, kind, diagnostic.code, 'rule', rule])
+      if (seen.has(causeKey) || (ruleKey !== undefined && seen.has(ruleKey))) return
+      seen.add(causeKey)
+      if (ruleKey !== undefined) seen.add(ruleKey)
+      ;(lines[sceneId] ??= []).push({ kind, diagnostic, ...(lineRow === undefined ? {} : { row: lineRow }) })
+    }
+    for (const [sceneId, target] of nodeIds) {
+      const row = diagnosticRow(diagnostic, target.nodeId, (_node, port) => args.portSideOf?.(sceneId, port))
+      addLine(sceneId, target.graphId, target.nodeId, row, row)
+    }
+    for (const ancestor of ancestorTargets) {
+      addLine(ancestor.sceneId, ancestor.graphId, ancestor.nodeId, ancestor.row, undefined)
     }
   }
   const nodes: Record<string, readonly NodeProblemLine[]> = {}
