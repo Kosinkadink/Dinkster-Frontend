@@ -15,6 +15,7 @@ import { coreCommandRegistry } from '../src/commands/core-commands.js'
 import { DocumentStore } from '../src/commands/store.js'
 import { compile, documentResolver } from '../src/compile/compile.js'
 import { deriveBoundarySchema, type SchemaResolver } from '../src/schema/derive-boundary.js'
+import { solveGraphTypes } from '../src/schema/solve.js'
 import { elaborateInterface, elabInputsOf, type LookupAnswerState } from '../src/schema/elaborate.js'
 import { parseDinksterSchema } from '../src/schema/dinkster-wire.js'
 import { inputsOf, outputsOf, type GroupSpec, type NodeSchema } from '../src/schema/model.js'
@@ -733,6 +734,28 @@ describe('whole constructs on the subgraph node', () => {
   const defWith = (nodes: Record<string, unknown>, inputs: readonly unknown[], outputs: readonly unknown[] = []): GraphDef =>
     asDef({ id: 'gW', name: 'whole', nodes, links: {}, nets: {}, boundary: boundaryOf(inputs as BoundaryItem[], outputs as BoundaryItem[]), nextOrdinal: 1 })
   const errors = (def: GraphDef) => deriveBoundarySchema(def, resolve).diagnostics.filter((d) => d.severity === 'error').map((d) => d.code)
+
+  it('keeps the forwarded match output tied to its use and respects a surviving consumer', () => {
+    const def = defWith({ n: { id: 'n', type: 'MatchedSlotNode', values: {}, dynamic: { source: { selected: 'image' } } } },
+      [{ id: 'feed', binds: { kind: 'construct', node: 'n', port: 'source' } }],
+      [{ id: 'result', binds: { kind: 'port', node: 'n', port: 'out' } }])
+    const { schema } = deriveBoundarySchema(def, resolve)
+    const preview: NodeSchema = { ...innerSchemas.VAEDecode!, type: 'Preview', body: [
+      { kind: 'input', id: 'image', type: { kind: 'concrete', name: 'IMAGE' }, optional: false },
+    ] }
+    const catalog = Object.assign((type: string) => type === '#gW' ? schema : type === 'Preview' ? preview : innerSchemas[type], {
+      typeAcceptance: () => ({ atoms: {}, assetDecoders: [], batchMerges: [] }),
+    })
+    const graph = asDef({ id: 'parent', name: 'parent', nets: {}, links: {}, nodes: {
+      use: { id: 'use', type: '#gW', values: {}, dynamic: { feed: { selected: 'mask' } } },
+      sink: { id: 'sink', type: 'Preview', values: {} },
+    } })
+    const use = asNodeId('use')
+    expect(solveGraphTypes(graph, catalog).portTypeOf(use, 'output', 'result')).toEqual({ kind: 'concrete', name: 'MASK' })
+    const linked = asDef({ ...graph, links: { consumer: { id: 'consumer', from: { node: use, port: 'result' }, to: { node: 'sink', port: 'image' } } } })
+    const replacement = solveGraphTypes(linked, catalog, { unboundSlot: (node, port) => node === use && port === 'feed' })
+    expect(replacement.portTypeOf(use, 'input', 'feed')).toEqual({ kind: 'concrete', name: 'IMAGE' })
+  })
 
   it('a whole group keeps its template, growth and the definition members inside, and nested members stay per member', () => {
     const def = defWith(

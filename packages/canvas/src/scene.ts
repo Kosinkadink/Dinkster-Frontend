@@ -1158,7 +1158,7 @@ export function buildScene(input: BuildSceneInput): Scene {
       const next = solveGraphTypes({ ...effectiveGraph,
         links: Object.fromEntries(Object.entries(effectiveGraph.links).filter(([, link]) => !displaced(link.to))),
         nets: Object.fromEntries(Object.entries(effectiveGraph.nets).map(([id, net]) => [id, { ...net, sinks: net.sinks.filter((sink) => !displaced(sink)) }])),
-      }, input.resolve, { ...solveOptions, replacingSlot: { node, port: asPortId(port) } })
+      }, input.resolve, { ...solveOptions, unboundSlot: (id, key) => id === node && key === port })
       replacementTypes.set(key, next.portTypeOf(node, 'input', port))
     }
     return replacementTypes.get(key)
