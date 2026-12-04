@@ -17,6 +17,7 @@
  */
 
 import type { Diagnostic, RuntimeErrorDetail } from '../diagnostics.js'
+import type { Json } from '../format/document.js'
 import type { ConnectionId, ExecutionRef } from '../ids.js'
 import type { ExecutionArm } from '../schema/model.js'
 
@@ -69,13 +70,11 @@ export interface NodeOutputSummary {
    */
   readonly length?: number
   /**
-   * Inline small scalar (backend commit a58cdb6): present only for types
-   * with a registered inline serializer (core int/float/bool/string; packs
-   * can register more). JSON-native scalars only - lists never inline at
-   * top level and absence never inlines. Omission means "not inline",
+   * Inline small scalar or bounded nested list of registered inline scalars.
+   * Absence never inlines. Omission means "not inline",
    * NEVER null/absent: absence keeps its own channel (node_skipped).
    */
-  readonly value?: string | number | boolean
+  readonly value?: string | number | boolean | readonly Json[]
   readonly meta?: RegionOutputMetadata
 }
 

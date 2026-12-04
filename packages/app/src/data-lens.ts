@@ -20,7 +20,7 @@
  */
 
 import { companionText, typeIdDisplayLabel, type DataPanelMap, type DataPanelRow, type PinLayout, type SceneNode } from '@dinkster/canvas'
-import { t, type NodeActivity, type NodeProgress, type TypeDisplayNames } from '@dinkster/core'
+import { t, type NodeActivity, type NodeOutputSummary, type NodeProgress, type TypeDisplayNames } from '@dinkster/core'
 
 /** Registered canvas lens ids. 'standard' is the default editing view. */
 export type CanvasLens = 'standard' | 'types' | 'data' | 'exposure'
@@ -38,7 +38,7 @@ type OutputPinLabel = Pick<PinLayout, 'portId' | 'direction' | 'label' | 'widget
 
 interface RecordedInlineOutput {
   readonly id: string
-  readonly value: string | number | boolean
+  readonly value: NonNullable<NodeOutputSummary['value']>
   readonly isText: boolean
   readonly stale: boolean
 }
@@ -100,7 +100,7 @@ const projectRecordedOutputs = (
     const isText = summaries.length > 0 && summaries.every((summary) => summary.typeId === 'STRING' && typeof summary.value === 'string')
     if (isText) stringOutputCount += 1
     if (values.every((value) => value !== undefined)) {
-      if (new Set(values).size === 1) {
+      if (new Set(values.map((value) => JSON.stringify(value))).size === 1) {
         const exact =
           context.frozen ||
           (context.exactProducer !== undefined && recorded.every(([runtimeId]) => context.exactProducer!(runtimeId)))
