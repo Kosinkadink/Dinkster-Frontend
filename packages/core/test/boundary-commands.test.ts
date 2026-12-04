@@ -435,19 +435,20 @@ describe('boundary item lifecycle commands', () => {
       const d = subDoc(side === 'inputs' ? [item] : [], side === 'outputs' ? [item] : [])
       const endpoint = (id: string, port = 'result') => ({ node: asNodeId(id), port: asPortId(port) })
       const link = (id: string, use: string, port = 'result') => ({ id, from: side === 'outputs' ? endpoint(use, port) : endpoint('source'),
-        to: side === 'inputs' ? endpoint(use, port) : endpoint('sink') })
+        to: side === 'inputs' ? endpoint(use, port) : endpoint('sink', id) })
       const before = { ...d, graphs: { ...d.graphs, g0: graph({ id: 'g0',
         nodes: { first: node('first', { type: '#sub' }), second: node('second', { type: '#sub' }), source: node('source'), sink: node('sink') },
         links: { first: link('first', 'first'), member: link('member', 'second', 'result.child'), control: link('control', 'first', 'resultOther') } as unknown as GraphDef['links'],
         nets: { affected: { id: 'affected', name: 'affected', source: side === 'outputs' ? endpoint('second') : endpoint('source'),
-          sinks: side === 'inputs' ? [endpoint('second'), endpoint('sink')] : [endpoint('sink')] } } as unknown as GraphDef['nets'],
+          sinks: side === 'inputs' ? [endpoint('second'), endpoint('sink', 'net')] : [endpoint('sink', 'net')] } } as unknown as GraphDef['nets'],
       }) } }
       const store = makeStore(before)
-      expect(store.dispatch({ command: 'boundary.unbind', params: { graphId: 'sub', side, itemId: 'result', removeItem: true } }).ok).toBe(true)
+      const result = store.dispatch({ command: 'boundary.unbind', params: { graphId: 'sub', side, itemId: 'result', removeItem: true } })
+      expect(result.ok, JSON.stringify(result.diagnostics)).toBe(true)
       expect(boundaryItems(store.doc.graphs.sub!.boundary, side)).toEqual([])
       expect(Object.keys(store.doc.graphs.g0!.links)).toEqual(kind === 'construct' ? ['control'] : ['member', 'control'])
       expect(side === 'outputs' ? store.doc.graphs.g0!.nets.affected : store.doc.graphs.g0!.nets.affected!.sinks)
-        .toEqual(side === 'outputs' ? undefined : [endpoint('sink')])
+        .toEqual(side === 'outputs' ? undefined : [endpoint('sink', 'net')])
       expect(store.undo()).toBe(true)
       expect(store.doc).toEqual(before)
       expect(store.redo()).toBe(true)
