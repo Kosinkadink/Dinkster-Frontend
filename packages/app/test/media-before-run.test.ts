@@ -22,7 +22,10 @@ describe('media before a run', () => {
             { kind: 'input', id: 'amount', type: { kind: 'concrete', types: ['INT'] }, default: 1 },
             { kind: 'output', id: 'mask', type: mask },
           ] },
-          Read: { nodeType: 'Read', body: [{ kind: 'input', id: 'list', required: true, type: masks }] },
+          Read: { nodeType: 'Read', body: [
+            { kind: 'input', id: 'list', required: true, type: masks },
+            { kind: 'input', id: 'amount', type: { kind: 'concrete', types: ['INT'] }, default: 1 },
+          ] },
         },
       }))
       expect(backend.registry.get()!.diagnostics).toEqual([])
@@ -59,6 +62,8 @@ describe('media before a run', () => {
         ] },
       } })
       app.store.apply({ kind: 'completed', execution: ref, timestamp: 2 })
+      expect(app.inputFactsForTab(tab, 'g0', 'read', 'list')).toEqual({ kind: type === 'MASK' ? 'mask' : 'latent', sizes: ['13 x 29', '11 x 17'] })
+      tab.store.dispatch({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'read', inputId: 'amount', value: 3 } })
       expect(app.inputFactsForTab(tab, 'g0', 'read', 'list')).toEqual({ kind: type === 'MASK' ? 'mask' : 'latent', sizes: ['13 x 29', '11 x 17'] })
       tab.store.dispatch({ command: 'node.setValue', params: { graphId: 'body', nodeId: 'pass', inputId: 'amount', value: 2 } })
       expect(app.inputFactsForTab(tab, 'g0', 'read', 'list')).toBeUndefined()
