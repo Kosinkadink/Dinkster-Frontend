@@ -62,6 +62,7 @@ it.each([[false, false, false], [true, false, false], [false, true, false], [tru
     expect(command).toBeDefined()
     const result = store.dispatch(command!.invocation)
     expect(result).toMatchObject({ ok: true })
+    return command!.nodeIds[0]!
   }
   const destination = sceneOf(initial).nodes.find((node) => node.frame?.graphId === owner)!.frame!
   drop('moving', destination.offsetX + 60, destination.offsetY + 55)
@@ -84,15 +85,17 @@ it.each([[false, false, false], [true, false, false], [false, true, false], [tru
   } })
   expect(store.redo()).toBe(true)
   const inner = sceneOf(store.doc).nodes.find((node) => node.source?.graphId === owner && node.source.nodeId !== 'retained')!
-  drop(inner.id, 220, 300)
+  const outsideId = drop(inner.id, 220, 300)
   expect(Object.keys(store.doc.graphs[owner]!.nodes)).toEqual(repeat ? ['retained'] : [])
   expect(Object.values(store.doc.graphs.root!.links)).toHaveLength(entered ? 0 : 2)
   if (entered) expect(store.doc.graphs.root!.boundary).toMatchObject({ body: [
-    { id: 'outer_in', binds: { kind: 'port', node: 'n10', port: 'in' } },
-    { id: 'outer_out', binds: { kind: 'port', node: 'n10', port: 'out' } },
+    { id: 'outer_in', binds: { kind: 'port', node: outsideId, port: 'in' } },
+    { id: 'outer_out', binds: { kind: 'port', node: outsideId, port: 'out' } },
   ] })
-  else expect(Object.values(store.doc.graphs.root!.links).some((link) => 'node' in link.from && link.from.node === 'source' &&
-    'node' in link.to && store.doc.graphs.root!.nodes[link.to.node]?.type === 'Pass')).toBe(true)
+  else expect(Object.values(store.doc.graphs.root!.links).map((link) => ({ from: link.from, to: link.to }))).toEqual([
+    { from: { node: 'source', port: 'out' }, to: { node: outsideId, port: 'in' } },
+    { from: { node: outsideId, port: 'out' }, to: { node: 'sink', port: 'in' } },
+  ])
   expect(store.undo()).toBe(true)
   expect(store.doc).toEqual({ ...inside, graphs: { ...inside.graphs, root: { ...inside.graphs.root!, nextOrdinal: entered ? 11 : 15 } } })
 })
