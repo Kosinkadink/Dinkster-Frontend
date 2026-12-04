@@ -45,7 +45,7 @@ import {
   boundaryItems,
 } from '@dinkster/core'
 import { historicalSchemas as schemas } from './historical-schemas.js'
-import { buildScene, boundaryFieldNode, boundaryPositions, boundaryNodesInGroup, nodesInGroup, nodeStatesForGraph, scenesEqual, updateSceneNodePositions, updateSceneNodeValues, NET_STUB_GAP, NET_STUB_HEIGHT, NET_STUB_PAD_X, type Scene } from '../src/scene.js'
+import { buildScene, boundaryFieldNode, boundaryPositions, boundaryNodesInGroup, nodesInGroup, nodeStatesForGraph, scenesEqual, updateSceneNodePositions, updateSceneNodeValues, replacementInputType, withReplacementInputTypes, NET_STUB_GAP, NET_STUB_HEIGHT, NET_STUB_PAD_X, type Scene } from '../src/scene.js'
 import { canvasPaintTokens, defaultTokens } from '../src/tokens.js'
 import { TITLE_START, type TextMeasurer, type WidgetMeasure } from '../src/layout.js'
 import { layoutNodeBadges, subgraphBadge } from '../src/badges.js'
@@ -1522,6 +1522,11 @@ describe('buildScene', () => {
       expect(pin.matchConstraint).toEqual(declared.type)
     }
     expect(scene.links[0]!.typeName).toBe('IMAGE')
+    const transferred = structuredClone(withReplacementInputTypes(scene))
+    expect(replacementInputType(transferred.nodes.find((node) => node.id === 'match')!, 'in')).toEqual({
+      kind: 'variable', templateId: 'T',
+      allowedTypes: [{ kind: 'concrete', name: 'IMAGE' }, { kind: 'concrete', name: 'MASK' }],
+    })
   })
 
   it('projects parent input constraints into each drilled MatchType occurrence', () => {

@@ -1210,6 +1210,10 @@ export interface InteractionHost {
   onOccurrenceMutationRefused?(code: string, message: string): void
   /** Resolve the same intrinsic value a registry-backed compact view paints. */
   resolveWidgetDefault?(spec: WidgetSpec): Json | undefined
+  /** Read an accepted value while the displayed occurrence is rebuilding. */
+  storedWidgetValue?(node: SceneNode, row: Extract<LayoutRow, { kind: 'widget' }>): { readonly value: Json | undefined } | undefined
+  /** Accepted section overrides can be newer than the displayed geometry. */
+  sectionCollapsed?(hit: Extract<Hit, { kind: 'section' }>): boolean | undefined
   /** Report a producer used on a boundary side that cannot represent it. */
   onBoundaryExposureRefused?(
     code: 'boundary.structuralProducerUnsupported',
@@ -3997,7 +4001,8 @@ export class InteractionController {
   private numberRowValue(hit: Extract<Hit, { kind: 'widget' }>): IntegerWidgetValue | undefined {
     const row = hit.row
     // An automatic field steps and drags from the value it has in use.
-    const stored = hit.node.node.values[row.valueKey] ?? row.automatic?.value
+    const current = this.host.storedWidgetValue?.(hit.node, row)
+    const stored = (current === undefined ? hit.node.node.values[row.valueKey] : current.value) ?? row.automatic?.value
     const intrinsic = this.host.resolveWidgetDefault?.(row.spec)
     return row.spec.widgetType === 'INT'
       ? isIntegerWidgetValue(stored)
@@ -4799,7 +4804,7 @@ export class InteractionController {
               graphId: scene.graphId,
               ...(g.hit.bnode !== undefined ? { inputsPanel: true } : { nodeId: g.hit.node.id }),
               sectionId: g.hit.row.sectionId,
-              collapsed: !g.hit.row.collapsed,
+              collapsed: !(this.host.sectionCollapsed?.(g.hit) ?? g.hit.row.collapsed),
             },
           })
         }

@@ -70,6 +70,13 @@ type PreparedCommand =
   | Extract<CommandOutcome, { readonly ok: false }>
   | (Extract<CommandOutcome, { readonly ok: true }> & { readonly invocation: CommandInvocation })
 
+/** Trusted command evaluation, including geometry and invariants, without publication. */
+export type DocumentCommandEvaluator = (
+  document: WorkflowDocument,
+  invocation: CommandInvocation,
+) => Promise<Extract<CommandOutcome, { readonly ok: false }> |
+  Omit<Extract<CommandOutcome, { readonly ok: true }>, 'doc'>>
+
 export type PreparedDocumentDispatch =
   | Extract<CommandOutcome, { readonly ok: false }>
   | {
@@ -475,7 +482,7 @@ export class DocumentStore implements DocumentStoreContract {
     }
   }
 
-  private evaluateDispatch(invocation: CommandInvocation): PreparedCommand {
+  private ownDispatch(invocation: CommandInvocation): Extract<CommandOutcome, { ok: false }> | { readonly ok: true; readonly invocation: CommandInvocation } {
     const def = this.commands.get(invocation.command)
     if (!def) {
       return {
@@ -519,7 +526,14 @@ export class DocumentStore implements DocumentStoreContract {
       ...(invocation.actor !== undefined ? { actor: invocation.actor } : {}),
       ...(invocation.historyGroup === undefined ? {} : { historyGroup: Object.freeze({ ...invocation.historyGroup }) }),
     })
+    return { ok: true, invocation: ownedInvocation }
+  }
 
+  private evaluateDispatch(invocation: CommandInvocation): PreparedCommand {
+    const owned = this.ownDispatch(invocation)
+    if (!owned.ok) return owned
+    const ownedInvocation = owned.invocation
+    const def = this.commands.get(ownedInvocation.command)!
     const tx = createTransactionBuilder(this.doc, ownedInvocation.actor)
     let commandDiags: readonly Diagnostic[]
     try {
@@ -602,6 +616,44 @@ export class DocumentStore implements DocumentStoreContract {
   prepareDispatch(invocation: CommandInvocation): PreparedDocumentDispatch {
     const prepared = this.evaluateDispatch(invocation)
     if (!prepared.ok) return prepared
+    return this.stageDispatch(prepared)
+  }
+
+  /** Stage a trusted background evaluation only while its original authority is current. */
+  async prepareDispatchAsync(invocation: CommandInvocation, evaluate: DocumentCommandEvaluator): Promise<PreparedDocumentDispatch> {
+    const currentDocument = this.doc
+    const revision = this.revision
+    const undo = this.undoStack.slice()
+    const redo = this.redoStack.slice()
+    const owned = this.ownDispatch(invocation)
+    if (!owned.ok) return owned
+    const ownedInvocation = owned.invocation
+    let outcome: Awaited<ReturnType<DocumentCommandEvaluator>>
+    try {
+      outcome = await evaluate(currentDocument, ownedInvocation)
+    } catch (error) {
+      return { ok: false, diagnostics: [diag('error', 'command', 'command.threw', `${invocation.command}: ${error instanceof Error ? error.message : String(error)}`)] }
+    }
+    if (this.doc !== currentDocument || this.revision !== revision ||
+      this.undoStack.length !== undo.length || this.undoStack.some((record, index) => record !== undo[index]) ||
+      this.redoStack.length !== redo.length || this.redoStack.some((record, index) => record !== redo[index])) {
+      return { ok: false, diagnostics: [diag('error', 'command', 'command.candidate.stale', 'Prepared command is stale or already consumed')] }
+    }
+    if (!outcome.ok) return outcome
+    // Own only the returned patches, not a cloned whole document. Unchanged
+    // branches retain their identity for subscriptions and subsequent inputs.
+    const patches = ownJson({ forward: outcome.forward, inverse: outcome.inverse } as unknown as Json, { undefinedProps: 'reject' })
+    if (!patches.ok) return { ok: false, diagnostics: [diag('error', 'command', 'command.params.notJson', `Command evaluation is not JSON: ${patches.reason}`)] }
+    const { forward, inverse } = patches.value as unknown as Pick<Extract<CommandOutcome, { ok: true }>, 'forward' | 'inverse'>
+    try {
+      const doc = applyOwnedOps(currentDocument as unknown as Json, forward) as unknown as WorkflowDocument
+      return this.stageDispatch({ ...outcome, doc, forward, inverse, invocation: ownedInvocation })
+    } catch (error) {
+      return { ok: false, diagnostics: [diag('error', 'command', 'command.threw', `${invocation.command}: ${error instanceof Error ? error.message : String(error)}`)] }
+    }
+  }
+
+  private stageDispatch(prepared: Extract<PreparedCommand, { ok: true }>): PreparedDocumentDispatch {
     const { invocation: ownedInvocation, ...outcome } = prepared
     const revision = this.revision
     const currentDocument = this.doc

@@ -126,6 +126,11 @@ export interface AskRequest {
   readonly rows: readonly InputSpec[]
 }
 
+/** A live session or an isolated planner with the same allocation authority. */
+export type ActionSession = Pick<DocumentSession, 'doc' | 'allocationActor' | 'dispatch'> & {
+  onOp(listener: () => void): () => void
+}
+
 /**
  * Everything a press needs from the editor around it. Each wait takes the
  * press's signal and rejects when it is aborted; any other rejection is a
@@ -375,6 +380,8 @@ function defaultValueOf(field: ElaboratedInput, name: string): Json | undefined 
 // ---------------------------------------------------------------------------
 // Looking at a node
 
+export type ActionViewHost = Pick<ActionHost, 'schemaOf' | 'schemaResolverFor' | 'fileFacts' | 'lookupAnswers'>
+
 interface View {
   readonly doc: WorkflowDocument
   readonly graph: GraphDef
@@ -388,7 +395,7 @@ interface View {
   readonly incomingType: (path: string, onRead?: (place: StepPlace, path: string) => void) => string | undefined
 }
 
-function viewOf(doc: WorkflowDocument, target: StepPlace, host: ActionHost, reading = new Set<string>()): View | undefined {
+function viewOf(doc: WorkflowDocument, target: StepPlace, host: ActionViewHost, reading = new Set<string>()): View | undefined {
   const graph = doc.graphs[target.graphId]
   const stored = graph?.nodes[target.nodeId]
   const path = target.instancePath ?? []
@@ -557,7 +564,7 @@ export interface StoredNumberFix {
 }
 
 /** Wired, derived, unstored and not-yet-known values are never correction targets. */
-export function storedNumberFixes(doc: WorkflowDocument, target: StepPlace, host: ActionHost): readonly StoredNumberFix[] {
+export function storedNumberFixes(doc: WorkflowDocument, target: StepPlace, host: ActionViewHost): readonly StoredNumberFix[] {
   const view = viewOf(doc, target, host)
   if (view === undefined) return []
   return elabInputsOf(view.elaborated).flatMap((field): StoredNumberFix[] => {
@@ -597,7 +604,7 @@ export interface StoredSaveTargetFix {
 
 /** Only stored, unwired targets are offered; Project default and derived values stay as they are. */
 export function storedSaveTargetFixes(
-  doc: WorkflowDocument, target: StepPlace, host: ActionHost, readyMounts: ReadonlySet<string>,
+  doc: WorkflowDocument, target: StepPlace, host: ActionViewHost, readyMounts: ReadonlySet<string>,
 ): readonly StoredSaveTargetFix[] {
   const view = viewOf(doc, target, host)
   if (view === undefined) return []
@@ -635,7 +642,7 @@ export interface StoredRuleFix {
 export type StoredProblemFix = StoredNumberFix | StoredRuleFix
 
 /** Rules are always offered, never applied merely because their check failed. */
-export function storedRuleFixes(doc: WorkflowDocument, target: StepPlace, host: ActionHost): readonly StoredRuleFix[] {
+export function storedRuleFixes(doc: WorkflowDocument, target: StepPlace, host: ActionViewHost): readonly StoredRuleFix[] {
   const view = viewOf(doc, target, host)
   if (view === undefined) return []
   const failed = new Set(view.elaborated.diagnostics.filter((diagnostic) => diagnostic.code === 'node.rule.failed')
@@ -660,7 +667,7 @@ export function storedRuleFixes(doc: WorkflowDocument, target: StepPlace, host: 
 
 /** Recheck every offered correction, then store all of them as one strict step run. */
 export function applyStoredProblemFixes(
-  session: DocumentSession,
+  session: ActionSession,
   fixes: readonly StoredProblemFix[],
   host: ActionHost,
   options: PressOptions & {
@@ -809,7 +816,7 @@ function definitionDriverOf(graph: GraphDef, node: string, port: string): { read
   return net === undefined ? undefined : { from: net.source }
 }
 
-function occurrenceDriverOf(doc: WorkflowDocument, target: StepPlace, port: string, host: ActionHost): { readonly chain: readonly EffectiveLink[]; readonly outside: boolean } {
+function occurrenceDriverOf(doc: WorkflowDocument, target: StepPlace, port: string, host: ActionViewHost): { readonly chain: readonly EffectiveLink[]; readonly outside: boolean } {
   const path = target.instancePath ?? []
   if (path.length === 0) return { chain: [], outside: false }
   const topology = effectiveOccurrenceTopology(doc, host.schemaResolverFor!(doc), {
@@ -1030,7 +1037,7 @@ class Press {
 
   /** Runs on `store`, a scratch copy shared by every part of one run, so a later part sees what an earlier one staged. */
   constructor(
-    readonly session: DocumentSession,
+    readonly session: ActionSession,
     readonly target: StepPlace,
     readonly host: ActionHost,
     readonly prefix: string,
@@ -1829,7 +1836,7 @@ const ASKS_THE_USER = new Set<Step['step']>(['pick', 'ask', 'openPicker', 'openE
  * press is one undo step, or nothing when it fails or is cancelled.
  */
 export async function runPress(
-  session: DocumentSession,
+  session: ActionSession,
   target: PressTarget,
   host: ActionHost,
   options: PressOptions = {},
@@ -1851,7 +1858,7 @@ export async function runPress(
  * Steps outside the workflow run after that, part by part.
  */
 export async function runSteps(
-  session: DocumentSession,
+  session: ActionSession,
   parts: readonly StepPart[],
   host: ActionHost,
   options: PressOptions = {},
@@ -1860,7 +1867,7 @@ export async function runSteps(
 }
 
 /** Declarations triggered by explicit field edits, never by their resulting writes. */
-export function onEditParts(before: WorkflowDocument, after: WorkflowDocument, invocation: CommandInvocation, host: ActionHost,
+export function onEditParts(before: WorkflowDocument, after: WorkflowDocument, invocation: CommandInvocation, host: ActionViewHost,
   instancePath: readonly string[] = []): readonly (StepPart & { readonly field: string })[] {
   const targets = new Map<string, { place: StepPlace; fields: Set<string> }>()
   const wireGraphs = new Set<string>()
@@ -1946,7 +1953,7 @@ export function onEditParts(before: WorkflowDocument, after: WorkflowDocument, i
 const failedOutcome = (message: string, notes: readonly string[] = [], own = false): PressOutcome =>
   ({ kind: 'failed', message: own ? message : `Nothing was changed. ${message}`, warning: true, skipped: [], notes })
 
-async function run(session: DocumentSession, parts: readonly StepPart[], host: ActionHost, options: PressOptions, shownWrites?: ReadonlySet<string>): Promise<PressOutcome> {
+async function run(session: ActionSession, parts: readonly StepPart[], host: ActionHost, options: PressOptions, shownWrites?: ReadonlySet<string>): Promise<PressOutcome> {
   const original = session.doc
   const stale = options.staleMessage ?? STALE_MESSAGE
   if (options.onEdit === true && parts.some((part) => part.steps.some((step) =>

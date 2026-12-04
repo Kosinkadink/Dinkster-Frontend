@@ -9,7 +9,7 @@
  */
 
 import { createEffect, createMemo, createSignal as createSolidSignal, on, onCleanup, onMount, Show, For, Index, Switch, Match, untrack, type JSX } from 'solid-js'
-import type { ExecutionLogEntry, ExecutionState, LookupClient, PreviewData } from '@dinkster/client'
+import { classifyLibraryChange, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PreviewData } from '@dinkster/client'
 import {
   autoSpecialization,
   buildScene,
@@ -42,6 +42,8 @@ import {
   toolboxSeparator,
   updateSceneNodePositions,
   updateSceneNodeValues,
+  withPendingSceneEdits,
+  retainFrameSceneInput,
   memberAt,
   memberRemovalAt,
   rowSideEdges,
@@ -110,7 +112,6 @@ import {
   initialGroupMembership,
   remapGroupMembership,
   buildRerouteIndex,
-  companionSourcesOf,
   portRefKey,
   initialDynamicStateOf,
   ruleProblemRefs,
@@ -210,6 +211,9 @@ import { RowFocusOverlay, type RowFocusState, type RowRepresentation } from './e
 import type { RowBox } from './editors/row-placement.js'
 import type { ExecutedImagePreview, SceneOverlayModel } from './scene-overlays.js'
 import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics, retainProvenExecution, withRecordedAutomaticValues, type SelectedInputPreview } from './scene-overlays.js'
+import { WorkflowViewWorker } from './workflow-view-worker.js'
+import { workflowScenes as buildWorkflowScenes, type WorkflowScenesInput } from './workflow-scenes.js'
+import { displayCompanionSources } from './display-companion-sources.js'
 import { compilerProblemMessage, composeCanvasProblemDiagnostics, deriveProblemProjection, executionProblemDiagnostics, problemDisplay, type NodeProblemKind, type NodeProblemMap } from './problem-display.js'
 import { problemBoxLines, problemBoxRows, runtimeProblemBoxLines, type ProblemBoxLine } from './problem-box.js'
 import { NodeProblemBox } from './NodeProblemBox.js'
@@ -1737,6 +1741,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const settingsTick = useSignal(props.app.settings.changed)
   const problemFixesChanged = useSignal(props.app.problemFixes.changed)
   const adjustmentNotices = useSignal(props.app.adjustmentNotices)
+  const pendingEdits = useSignal(props.app.pendingEdits)
   const [detailMinScale, setDetailMinScale] = createSolidSignal(defaultTokens.detailMinScale)
   const extensionRevision = useSignal(props.app.extensionRevision)
   const selectionScopesChanged = useSignal(props.app.selectionScopesChanged)
@@ -3540,8 +3545,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       }
       read()
       const stop = backend.connection.onMountsChanged(read)
+      const stopLibrary = backend.connection.onLibraryChanged((kinds) => {
+        if (classifyLibraryChange(kinds) === 'additions') read()
+      })
       const stopPrincipal = backend.connection.principalGeneration.subscribe(read)
-      onCleanup(() => { abort.abort(); stop(); stopPrincipal() })
+      onCleanup(() => { abort.abort(); stop(); stopLibrary(); stopPrincipal() })
     })
     createEffect(() => {
       const backend = factsBackend()
@@ -3816,7 +3824,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const dispatchGesture = async (tab: Tab, invocation: CommandInvocation): Promise<CommandOutcome> => {
       const target = captureLifecycleTarget(tab, currentGraphId(tab))
       try {
-        const outcome = await props.app.dispatchEditTo(tab, commandForScene(renderer.getScene(), invocation, tab.store.doc), logGestureRefusal)
+        const outcome = await props.app.dispatchEditInBackground(tab, commandForScene(renderer.getScene(), invocation, tab.store.doc), logGestureRefusal)
         if (!outcome.ok && target.isCurrent()) showGestureRefusal(outcome.diagnostics)
         return outcome
       } finally {
@@ -4412,6 +4420,23 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         })
       },
       resolveWidgetDefault: effectiveWidgetDefault,
+      sectionCollapsed: (hit) => {
+        const tab = activeTab()
+        if (tab === undefined) return undefined
+        const graph = tab.store.doc.view.graphs[hit.node.source?.graphId ?? scene.graphId]
+        const view = hit.bnode !== undefined ? graph?.inputsPanel : graph?.nodes[hit.node.source?.nodeId ?? hit.node.id]
+        return view?.sections?.[hit.row.sectionId]?.collapsed
+      },
+      storedWidgetValue: (node, row) => {
+        const tab = activeTab()
+        if (tab === undefined || isReadOnlyTab(tab)) return undefined
+        const owner = row.familyOwner
+        const stored = tab.store.doc.graphs[owner?.graphId ?? node.source?.graphId ?? scene.graphId]
+          ?.nodes[owner?.nodeId ?? node.source?.nodeId ?? node.id]
+        return stored === undefined ? undefined : { value: props.app.pendingStoredValue(tab,
+          owner?.graphId ?? node.source?.graphId ?? scene.graphId,
+          owner?.nodeId ?? node.source?.nodeId ?? node.id, owner?.valueKey ?? row.valueKey) }
+      },
       onBoundaryExposureRefused: (_code, source, side) => {
         const tab = activeTab()
         if (refuseFrozenEdit()) return
@@ -4508,7 +4533,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       onControllerActivate: (hit, screenX, screenY) => {
         const tab = activeTab()
         if (!tab || refuseFrozenEdit() || hit.row.controllerMode === undefined || hit.row.readOnly || hit.row.disabled) return
-        if (companionInputs.get(hit.node.id)?.has(hit.row.inputId)) return
+        if (rowIsDriven(hit.node.id, hit.row)) return
         const rect = canvasEl.getBoundingClientRect()
         props.tooltips?.hide()
         setControllerMenu({
@@ -5901,6 +5926,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     }
 
     let scene: Scene = { graphId: '', nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
+    createEffect(() => {
+      pendingEdits(); docTick()
+      const tab = activeTab()
+      renderer.setPendingEdits(tab === undefined ? [] : props.app.pendingEditsFor(tab))
+    })
     clientRectToWorld = (rect) => {
       const canvas = canvasEl.getBoundingClientRect()
       const start = renderer.toWorld(rect.left - canvas.left, rect.top - canvas.top)
@@ -6072,6 +6102,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     let sceneKey = ''
     const transferredFrozenViews = new Set<string>()
     let sceneBuildInput: Parameters<typeof buildScene>[0] | undefined
+    let presentedDocument: WorkflowDocument | undefined
     let sceneBuildContext: {
       readonly document: WorkflowDocument
       readonly sourceDocument: WorkflowDocument
@@ -6101,6 +6132,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       return tab?.execution === undefined ? undefined : props.app.executionForTab(tab)?.automaticValues
     })
     let sceneViewportOwner: { readonly tabId: string; readonly graphId: string } | undefined
+    let fitPendingScene = false
     let pendingViewport: { readonly tabId: string; readonly graphId: string; readonly viewport: ReturnType<CanvasRenderer['getViewport']> } | undefined
     let viewportPause: ReturnType<typeof setTimeout> | undefined
     const flushViewport = (): void => {
@@ -6113,6 +6145,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const unregisterViewportFlusher = props.app.registerTabViewFlusher(flushViewport)
     const unsubscribeTabViewport = renderer.onViewportChange((viewport) => {
       if (!sceneViewportOwner) return
+      fitPendingScene = false
       pendingViewport = { ...sceneViewportOwner, viewport: { ...viewport } }
       if (viewportPause !== undefined) clearTimeout(viewportPause)
       viewportPause = setTimeout(() => {
@@ -6142,9 +6175,22 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       keptNumberRows().has(JSON.stringify([graphId, path, nodeId, valueKey]))
 
     let workflowScenes: readonly { scene: Scene; path: readonly string[] }[] = []
+    let workflowSceneOwner: string | undefined
+    let workflowSceneGeneration = 0
+    let publishWorkflowScenes: (() => void) | undefined
+    const workflowSceneWorker = new WorkflowViewWorker(
+      () => new Worker(new URL('./workflow-scenes-worker-entry.ts', import.meta.url), { type: 'module' }),
+      buildWorkflowScenes, () => untrack(() => publishWorkflowScenes?.()))
+    const [displayedSceneTick, setDisplayedSceneTick] = createSolidSignal(0)
+    const displayedSceneWorker = new WorkflowViewWorker(
+      () => new Worker(new URL('./workflow-scenes-worker-entry.ts', import.meta.url), { type: 'module' }),
+      buildWorkflowScenes, () => setDisplayedSceneTick((tick) => tick + 1))
+    let displayedRequest: { readonly sources: readonly unknown[]; readonly input: WorkflowScenesInput; readonly signature: string } | undefined
+    onCleanup(() => { workflowSceneWorker.dispose(); displayedSceneWorker.dispose() })
 
     // Scene: rebuilt when the tab, graph stack, document, or schemas change.
     createEffect(() => {
+      displayedSceneTick()
       docTick() // track document + graph-stack changes
       const currentLocale = locale().tag
       const focusRequest = diagnosticFocus()
@@ -6168,6 +6214,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const path = viewInstancePath(tab) ?? []
       const key = `${tab.id}:${graphId}`
       const pathKey = path.join('/')
+      const continuesFrozenView = tab.replacesFrozenTabId !== undefined && !transferredFrozenViews.has(tab.id) &&
+        sceneKey === `${tab.replacesFrozenTabId}:${graphId}`
+      if (sceneViewportOwner?.tabId !== tab.id || sceneViewportOwner.graphId !== graphId) {
+        flushViewport()
+        sceneViewportOwner = { tabId: tab.id, graphId }
+        const saved = props.app.graphViewport(tab.id, graphId)
+        fitPendingScene = !continuesFrozenView && saved === undefined
+        if (!continuesFrozenView && saved !== undefined) renderer.setViewport(saved)
+      }
       const measurements = editorMeasurements()
       const editorControls = measurements.scope === `${key}:${pathKey}` ? measurements.controls : undefined
       const extensionsGeneration = props.app.extensions.changed.get()
@@ -6220,13 +6275,36 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const repositioned = canReusePositions
         ? updateSceneNodePositions(scene, previousBuild.document, doc, graphId)
         : undefined
+      const values = widgetRegistry()
+      const read = ({ method, args }: import('./workflow-view-worker.js').ViewRead): unknown => {
+        if (method === 'measure') return measure(...args as Parameters<typeof measure>)
+        if (method === 'widgetMeasure') return widgetMeasure(...args as Parameters<typeof widgetMeasure>)
+        if (method === 'representations') return widgetMeasure.representations?.(...args as Parameters<NonNullable<WidgetMeasure['representations']>>)
+        if (method === 'unavailable') return widgetMeasure.unavailable?.(...args as Parameters<NonNullable<WidgetMeasure['unavailable']>>)
+        if (method === 'lookup') return lookupAnswers?.(...args as Parameters<NonNullable<typeof lookupAnswers>>)
+        if (method === 'file') return fileFacts?.(args[0] as string)
+        if (method === 'input') return props.app.inputFactsForTab(tab, ...args as [string, string, string])
+        if (method === 'virtual') {
+          const [node] = args as [NodeData]
+          return props.app.virtualNodeKinds.get(node.type)?.render(node)
+        }
+        if (method === 'problem') {
+          const [id, into, row, value] = args as [string, readonly string[], StoredValueRow, Json | undefined]
+          return !keptRows.has(JSON.stringify([id, into, row.nodeId, row.valueKey])) &&
+            storedValueProblems(values, id, row, value).some((d) => d.severity !== 'info')
+        }
+      }
+      const schemas = new Map(shown?.schemas)
+      for (const graph of Object.values(doc.graphs)) for (const node of Object.values(graph.nodes)) {
+        const virtual = props.app.virtualNodeSchema(node.type)
+        if (virtual !== undefined) schemas.set(node.type, virtual)
+      }
       const built = valuesUpdated ?? repositioned ?? (() => {
         props.app.extensionRevision.get()
         const resolve = documentResolver(doc, Object.assign((type: string) => props.app.virtualNodeSchema(type) ?? shown?.resolve(type), {
           typeDisplayNames: shown?.typeDisplayNames,
           typeAcceptance: () => shown?.resolve.typeAcceptance?.(),
         }))
-        const occurrenceView = occurrenceDynamicView(doc, resolve, path, path.length === 0 ? graphId : doc.root)
         const valueRegistry = widgetRegistry()
         sceneBuildInput = {
           document: doc,
@@ -6250,41 +6328,120 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           measure,
           widgetMeasure,
           ...(editorControls === undefined ? {} : { editorControls }),
-          ...(path.length > 0 || occurrenceView.values.size > 0 ? { occurrenceView } : {}),
           ...(occurrenceOwner !== undefined ? {
             occurrence: { owner: occurrenceOwner, plannerAvailable },
           } : {}),
         }
-        const fresh = buildScene(sceneBuildInput)
+        const sources = [tab.store, doc, key, pathKey, currentLocale, shown, extensionsGeneration, currentExtensionRevision,
+          seedControllerEnabled, plannerAvailable, recordedAutomatic, inputFactsExecution, lookups, lookupGeneration,
+          keptRows, noticeHeights, fieldStatus, editorControls, reg === undefined]
+        if (displayedRequest === undefined || sources.some((source, index) => source !== displayedRequest!.sources[index])) {
+          displayedRequest = { sources, signature: String(++workflowSceneGeneration), input: {
+            document: doc, schemas, typeDisplayNames: shown?.typeDisplayNames, typeAcceptance: shown?.resolve.typeAcceptance?.(),
+            locale: currentLocale, seedControllerEnabled, schemasPending: reg === undefined, live: lookupBackend !== undefined,
+            onlyCurrent: true, current: { graphId, path, presentation: {
+              buttonNoticeHeights: noticeHeights, fieldStatus,
+              ...(editorControls === undefined ? {} : { editorControls }),
+              ...(sceneBuildInput.missingNodeTitles === undefined ? {} : { missingNodeTitles: sceneBuildInput.missingNodeTitles }),
+              ...(sceneBuildInput.occurrence === undefined ? {} : { occurrence: sceneBuildInput.occurrence }),
+            } },
+          } }
+        }
+        const snapshot = displayedSceneWorker.snapshot('displayed', displayedRequest.input, displayedRequest.signature, read)
+        if (snapshot.pending) return undefined
+        const fresh = snapshot.result?.[0]?.scene
+        if (fresh === undefined) return undefined
         return recordedAutomatic === undefined ? fresh
           : withRecordedAutomaticValues(fresh, untrack(() => props.app.executionForTab(tab)), path)
       })()
-      const resolve = documentResolver(doc, Object.assign((type: string) => props.app.virtualNodeSchema(type) ?? shown?.resolve(type), {
-        typeDisplayNames: shown?.typeDisplayNames,
-        typeAcceptance: () => shown?.resolve.typeAcceptance?.(),
-      }))
-      const checked: { scene: Scene; path: readonly string[] }[] = []
-      const visit = (id: string, into: readonly string[], parents: ReadonlySet<string>): void => {
-        if (parents.has(id)) return
-        const current = id === graphId && JSON.stringify(into) === JSON.stringify(path) ? built : buildScene({
-          document: doc, graphId: id, resolve, schemasPending: reg === undefined,
-          tokens: { ...defaultTokens, typeDisplayNames: shown?.typeDisplayNames }, measure, widgetMeasure,
-          seedControllerEnabled,
-          ...(lookupAnswers === undefined ? {} : { lookupAnswers }),
-          ...(fileFacts === undefined ? {} : { fileFacts }),
-          ...(lookupBackend === undefined ? {} : { inputFacts: (nodeId: string, inputId: string) => props.app.inputFactsForTab(tab, id, nodeId, inputId) }),
-          storedValueProblem: (row, value) => !numberIsKept(row.nodeId, row.valueKey, id, into) &&
-            storedValueProblems(widgetRegistry(), id, row, value).some((d) => d.severity !== 'info'),
-          occurrenceView: occurrenceDynamicView(doc, resolve, into),
-        })
-        checked.push({ scene: current, path: into })
-        for (const node of Object.values(doc.graphs[id]?.nodes ?? {})) {
-          const child = subgraphDefIdOf(node.type)
-          if (child !== undefined) visit(child, [...into, node.id], new Set([...parents, id]))
+      if (built === undefined) {
+        if (previousBuild?.key === key && previousBuild.pathKey === pathKey) {
+          const positioned = withPendingSceneEdits(scene, Object.entries(doc.view.graphs).map(([graphId, view]) => ({
+            command: 'node.move', params: { graphId,
+              positions: Object.fromEntries(Object.entries(view.nodes).flatMap(([id, node]) =>
+                node.position === undefined ? [] : [[id, node.position]])),
+            } as unknown as Json,
+          })))
+          // Keep accepted field values usable while formula-dependent geometry catches up.
+          const acceptedValues = (node: SceneNode): SceneNode => {
+            const values = { ...node.node.values }
+            let changed = false
+            const rows = node.layout.rows.map((row) => {
+              if (row.kind !== 'widget' || row.selector === undefined) return row
+              const owner = row.familyOwner
+              const option = doc.graphs[owner?.graphId ?? node.source?.graphId ?? graphId]
+                ?.nodes[owner?.nodeId ?? node.source?.nodeId ?? node.id]?.dynamic?.[owner?.valueKey ?? row.selector.construct]?.selected
+              if (option == null) return row
+              const derivedValue = row.viewId === 'core.toggle' ? option === 'on' : option
+              return derivedValue === row.derivedValue ? row : { ...row, derivedValue }
+            })
+            const layout = rows.some((row, index) => row !== node.layout.rows[index]) ? { ...node.layout, rows } : node.layout
+            for (const row of node.layout.rows) {
+              if (row.kind !== 'widget') continue
+              const owner = row.familyOwner
+              const stored = doc.graphs[owner?.graphId ?? node.source?.graphId ?? graphId]
+                ?.nodes[owner?.nodeId ?? node.source?.nodeId ?? node.id]
+              if (stored === undefined) continue
+              const value = stored.values[owner?.valueKey ?? row.valueKey]
+              const before = (presentedDocument ?? previousBuild.sourceDocument).graphs[owner?.graphId ?? node.source?.graphId ?? graphId]
+                ?.nodes[owner?.nodeId ?? node.source?.nodeId ?? node.id]?.values[owner?.valueKey ?? row.valueKey]
+              if (value === before) continue
+              if (value === values[row.valueKey]) continue
+              if (value === undefined) delete values[row.valueKey]
+              else values[row.valueKey] = value
+              changed = true
+            }
+            return changed || layout !== node.layout ? { ...node, layout, node: { ...node.node, values } } : node
+          }
+          const nodes = positioned.nodes.map(acceptedValues)
+          const boundaryNodes = positioned.boundaryNodes.map((panel) => {
+            const node = boundaryFieldNode(panel)
+            if (node === undefined) return panel
+            const accepted = acceptedValues(node)
+            return accepted === node ? panel : { ...panel, layout: accepted.layout, fields: { ...panel.fields!, node: accepted.node } }
+          })
+          if (positioned !== scene || nodes.some((node, index) => node !== scene.nodes[index])) {
+            scene = { ...positioned, nodes, boundaryNodes }
+            renderer.setScene(scene, true)
+            setSceneVersion((version) => version + 1)
+          }
+        } else if (!continuesFrozenView && (scene.nodes.length > 0 || scene.boundaryNodes.length > 0)) {
+          scene = { graphId, nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
+          renderer.setScene(scene)
+          controller.setSelectionOwner(key)
+          setEditor(undefined)
+          setMenu(undefined)
+          setControllerMenu(undefined)
+          setRowFocus(undefined)
+          hideCanvasTooltips()
+          setSceneVersion((version) => version + 1)
         }
+        presentedDocument = doc
+        return
       }
-      visit(doc.root, [], new Set())
-      workflowScenes = checked
+      presentedDocument = doc
+      if (sceneBuildInput !== undefined) {
+        const captured = sceneBuildInput
+        retainFrameSceneInput(built, () => ({ ...captured,
+          occurrenceView: occurrenceDynamicView(doc, captured.resolve, path, path.length === 0 ? graphId : doc.root),
+        }))
+      }
+      workflowScenes = [{ scene: built, path }, ...(workflowSceneOwner === tab.id ? workflowScenes.filter((old) =>
+        old.scene.graphId !== graphId || JSON.stringify(old.path) !== JSON.stringify(path)) : [])]
+      workflowSceneOwner = tab.id
+      const input = { document: doc, schemas, typeDisplayNames: shown?.typeDisplayNames,
+        typeAcceptance: shown?.resolve.typeAcceptance?.(), locale: currentLocale, seedControllerEnabled,
+        schemasPending: reg === undefined, current: { scene: built, path }, live: lookupBackend !== undefined }
+      const signature = String(++workflowSceneGeneration)
+      workflowSceneWorker.snapshot('workflow', input, signature, read)
+      publishWorkflowScenes = () => {
+        if (signature !== String(workflowSceneGeneration)) return
+        const snapshot = workflowSceneWorker.snapshot('workflow', input, signature, read)
+        if (snapshot.pending || snapshot.result === undefined || activeTab() !== tab || tab.store.doc !== doc) return
+        workflowScenes = snapshot.result
+        refreshSceneDiagnostics(tab)
+        refreshSceneOverlays(tab)
+      }
       const graphView = doc.view.graphs[graphId]
       sceneBuildContext = {
         sourceDocument: doc,
@@ -6328,8 +6485,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // in-flight link drag and hiding tooltips for no observable change -
       // so the identical scene stays installed. Everything downstream that
       // rebinds to the live Tab wrapper still runs.
-      const continuesFrozenView = tab.replacesFrozenTabId !== undefined && !transferredFrozenViews.has(tab.id) &&
-        sceneKey === `${tab.replacesFrozenTabId}:${graphId}`
       if (tab.replacesFrozenTabId !== undefined) transferredFrozenViews.add(tab.id)
       const keptSelection = continuesFrozenView ? [
         controller.getSelection(), controller.getLinkSelection(), controller.getRerouteSelection(),
@@ -6468,13 +6623,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       }
 
       if (key !== sceneKey) {
-        flushViewport()
         sceneKey = key
-        sceneViewportOwner = { tabId: tab.id, graphId }
-        const saved = props.app.graphViewport(tab.id, graphId)
         if (continuesFrozenView) props.app.setGraphViewport(tab.id, graphId, renderer.getViewport())
-        else if (saved) renderer.setViewport(saved)
-        else renderer.fitToScene()
+        // A camera change made while the scene was building belongs to the person, not the worker.
+        else if (fitPendingScene) renderer.fitToScene()
+        fitPendingScene = false
       }
       if (focusPlan && graphId === focusPlan.graphStack[focusPlan.graphStack.length - 1]) {
         const node = scene.nodes.find((candidate) => candidate.id === focusPlan.nodeId)
@@ -6546,6 +6699,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     // a driven input's widget is read-only - the wire decides its value,
     // and the dormant stored value must survive untouched underneath.
     let companionInputs: CompanionSourceMap = new Map()
+    const emptyCompanionSchemas = new Map<string, NodeSchema>()
     let companionDisplays: CompanionMap = {}
     let regionMetadataFor: SceneOverlayModel['regionMetadataFor'] = () => undefined
     // The last run's automatic fields that used their default, derived with
@@ -6608,9 +6762,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
     function diagnosticsForScene(tab: Tab, scene: Scene, instancePath: readonly string[], managed: readonly Diagnostic[]): readonly Diagnostic[] {
       const reg = props.app.registryForTab(tab)
-      const resolve = documentResolver(tab.store.doc, (type) => reg?.resolve(type))
-      const companionInputs = companionSourcesOf(tab.store.doc.graphs[scene.graphId]!, undefined, undefined, resolve,
-        { document: tab.store.doc, instancePath })
+      const companionInputs = props.app.problemFixes.companionInputs(tab, scene.graphId, instancePath)
       const widgetDiags = widgetValueDiagnostics(scene, instancePath, companionInputs, managed)
       // A node's declared rules are checked as the user edits, so a failed
       // one is listed before the run is queued, under the same workflow
@@ -6720,8 +6872,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     // changes) and directly after a scene rebuild - the model anchors
     // states/badges/previews to scene nodes, so it must always see the scene
     // that is actually installed in the renderer.
+    const displayCompanionWorker = new WorkflowViewWorker(
+      () => new Worker(new URL('./display-companion-worker-entry.ts', import.meta.url), { type: 'module' }), displayCompanionSources,
+      () => untrack(() => refreshSceneOverlays(activeTab())))
+    onCleanup(() => displayCompanionWorker.dispose())
     function refreshSceneOverlays(tab: Tab | undefined): void {
       if (!tab) {
+        displayCompanionWorker.dispose()
         setBadgePopover(undefined)
         renderer.setInactiveNodes(undefined)
         companionInputs = new Map()
@@ -6848,6 +7005,22 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       }
       const model = deriveSceneOverlays({
         scene,
+        companionSources: (def, path, defaults) => {
+          const input = {
+            document: tab.store.doc,
+            def,
+            instancePath: path,
+            schemas: reg?.schemas ?? emptyCompanionSchemas,
+            automaticValues: defaults ? new Map(scene.nodes.map((node) => [node.id,
+              new Map(node.layout.rows.flatMap((row) => row.kind === 'widget' && row.automatic !== undefined
+                ? [[row.valueKey, row.automatic.value] as const] : [])),
+            ])) : undefined,
+          }
+          const snapshot = displayCompanionWorker.snapshot(JSON.stringify([tab.id, gid, path, defaults]), input,
+            JSON.stringify([path, def, input.automaticValues === undefined ? null
+              : [...input.automaticValues].map(([id, values]) => [id, [...values]])]))
+          return { sources: snapshot.result ?? new Map(), pending: snapshot.pending }
+        },
         exec,
         graphId: gid,
         doc: tab.store.doc,
@@ -7405,8 +7578,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (refuseFrozenEdit()) return
       const graphId = currentGraphId(tab)
       const nodeId = hit.node.id
-      const valueGraphId = hit.row.familyOwner?.graphId ?? graphId
-      const valueNodeId = hit.row.familyOwner?.nodeId ?? nodeId
+      const valueGraphId = hit.row.familyOwner?.graphId ?? hit.node.source?.graphId ?? graphId
+      const valueNodeId = hit.row.familyOwner?.nodeId ?? hit.node.source?.nodeId ?? nodeId
       const valueKey = hit.row.familyOwner?.valueKey ?? hit.row.valueKey
       const spec = hit.row.spec
       if (hit.row.secret === true) {
@@ -7466,7 +7639,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const widgetEditorSize = widgetView?.editorUi === undefined ? undefined : widgetEditorSizing(widgetView, spec)
       // Selector rows (DynamicCombo) carry their value on the row; everything
       // else persists under the row's value key.
-      const stored = tab.store.doc.graphs[valueGraphId]?.nodes[valueNodeId]?.values[valueKey]
+      const stored = props.app.pendingStoredValue(tab, valueGraphId, valueNodeId, valueKey)
       const value =
         hit.row.derivedValue !== undefined
           ? hit.row.derivedValue
@@ -7492,7 +7665,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // first toggle materializes its member in the SAME batch (one undo step).
       // An off/on choice's switch picks the other option.
       if (spec.widgetType === 'BOOLEAN' && widgetView?.editorUi === undefined) {
-        props.app.dispatchEditTo(
+        dispatchGesture(
           tab,
           hit.row.selector !== undefined
             ? widgetInputValueCommand(graphId, {
@@ -7645,6 +7818,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     function rowIsDriven(nodeId: string, row: WidgetLayoutRow): boolean {
       // Selector choices have a separate stored value even when their parent input is wired.
       return row.selector === undefined && (companionInputs.get(nodeId)?.has(row.address.port) === true ||
+        scene.links.some((link) => link.drivesValue !== false && link.to.kind === 'port' &&
+          link.to.node === nodeId && link.to.port === row.address.port) ||
         Object.hasOwn(rowNodeOf(nodeId)?.wired ?? {}, row.valueKey))
     }
 
@@ -10625,6 +10800,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           <WidgetEditor
             app={props.app}
             ed={ed}
+            dispatchEdit={(invocation) => props.app.dispatchEditInBackground(ed.tab, invocation)}
             boundary={canvasEl.parentElement!}
             viewport={editorViewport}
             previewValue={(value) => setWidgetDraft((current) => value === undefined

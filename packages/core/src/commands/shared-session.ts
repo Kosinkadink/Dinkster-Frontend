@@ -71,7 +71,7 @@ import type {
 import { predictAllocatedId } from './alloc.js'
 import { isValidActorId, uuidv4 } from '../ids.js'
 import { applyOps, type PatchOp } from './patch.js'
-import { DocumentStore, jsonSameValue, replayHistoryOps, type BoundaryPositionResolver, type NodeHeightResolver, type DocumentCommitPolicy, type HistorySnapshot, type ListenerErrorSink, type PreparedDocumentDispatch } from './store.js'
+import { DocumentStore, jsonSameValue, replayHistoryOps, type BoundaryPositionResolver, type NodeHeightResolver, type DocumentCommandEvaluator, type DocumentCommitPolicy, type HistorySnapshot, type ListenerErrorSink, type PreparedDocumentDispatch } from './store.js'
 import type { GroupGeometryResolver } from '../group-membership.js'
 import { toWirePatch, type DocumentSession, type SessionOp, type WirePatchOp } from './session.js'
 import { diag, type Diagnostic } from '../diagnostics.js'
@@ -424,6 +424,11 @@ class SharedDocumentSession implements DocumentSession {
     return this.prepareRun(invocation, undefined, true)
   }
 
+  async prepareDispatchAsync(invocation: CommandInvocation, evaluate: DocumentCommandEvaluator): Promise<PreparedDocumentDispatch> {
+    if (invocation.command === sessionPatchCommand.id) return this.prepareDispatch(invocation)
+    return this.prepareRun(invocation, undefined, true, evaluate)
+  }
+
   undo(): boolean {
     return this.replayHistory(this.undoStack, this.redoStack, 'undo')
   }
@@ -556,7 +561,10 @@ class SharedDocumentSession implements DocumentSession {
     return prepared.ok ? prepared.commit() : prepared
   }
 
-  private prepareRun(invocation: CommandInvocation, origin?: string, recordHistory = false): PreparedDocumentDispatch {
+  private prepareRun(invocation: CommandInvocation, origin?: string, recordHistory?: boolean): PreparedDocumentDispatch
+  private prepareRun(invocation: CommandInvocation, origin: string | undefined, recordHistory: boolean, evaluate: DocumentCommandEvaluator): PreparedDocumentDispatch | Promise<PreparedDocumentDispatch>
+  private prepareRun(invocation: CommandInvocation, origin?: string, recordHistory = false,
+    evaluate?: DocumentCommandEvaluator): PreparedDocumentDispatch | Promise<PreparedDocumentDispatch> {
     const status = this.statusSignal.get()
     if (status === 'closed' || status === 'error') {
       return {
@@ -614,8 +622,34 @@ class SharedDocumentSession implements DocumentSession {
     const store = this.store
     // The shared session owns history; its zero-history evaluation store does not.
     const { historyGroup: _historyGroup, ...evaluation } = stamped
-    const prepared = store.prepareDispatch(evaluation)
+    if (evaluate === undefined) return this.stageRun(stamped, store.prepareDispatch(evaluation), origin, recordHistory)
+    const confirmedRevision = this.confirmedRevision
+    const confirmed = this.confirmed
+    const revision = this.revision
+    const currentDocument = store.doc
+    const undoRecords = this.undoStack.slice()
+    const redoRecords = this.redoStack.slice()
+    const finish = (prepared: PreparedDocumentDispatch): PreparedDocumentDispatch => {
+      if (this.store !== store || this.confirmedRevision !== confirmedRevision || this.confirmed !== confirmed ||
+        this.statusSignal.get() !== status || this.revision !== revision || this.doc !== currentDocument ||
+        this.undoStack.length !== undoRecords.length || this.undoStack.some((record, index) => record !== undoRecords[index]) ||
+        this.redoStack.length !== redoRecords.length || this.redoStack.some((record, index) => record !== redoRecords[index])) {
+        return { ok: false, diagnostics: [diag('error', 'command', 'command.candidate.stale', 'Prepared shared command is stale or already consumed')] }
+      }
+      return this.stageRun(stamped, prepared, origin, recordHistory)
+    }
+    return store.prepareDispatchAsync(evaluation, evaluate).then(finish)
+  }
+
+  private stageRun(stamped: CommandInvocation, prepared: PreparedDocumentDispatch, origin: string | undefined,
+    recordHistory: boolean): PreparedDocumentDispatch {
     if (!prepared.ok) return prepared
+    const store = this.store
+    const status = this.statusSignal.get()
+    const definition = this.commands.get(stamped.command)
+    const confirmedRevision = this.confirmedRevision
+    const confirmed = this.confirmed
+    const currentDocument = store.doc
     // Keep measured heights in the intention: replay has no live layout authority.
     const sizes = (definition?.replaysHistory ? [] : prepared.forward).flatMap<Json>((op) => {
       const [root, graphs, graphId, nodes, nodeId, field] = op.path
@@ -635,8 +669,6 @@ class SharedDocumentSession implements DocumentSession {
         ...sizes,
       ] },
     }
-    const confirmedRevision = this.confirmedRevision
-    const confirmed = this.confirmed
     const freezeHistory = (history: HistorySnapshot): HistorySnapshot => Object.freeze({
       revision: history.revision,
       undo: Object.freeze(history.undo.map((record) => Object.freeze(record))),
@@ -662,7 +694,6 @@ class SharedDocumentSession implements DocumentSession {
       undo,
       redo: recordHistory && changes ? [] : currentHistory.redo,
     })
-    const currentDocument = store.doc
     const pendingPatches = this.pending.map((entry) => entry.predicted)
     let retainedDocuments: readonly WorkflowDocument[] | undefined
     let consumed = false
