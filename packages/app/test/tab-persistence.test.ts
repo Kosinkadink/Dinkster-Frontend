@@ -82,7 +82,7 @@ describe('open-tab persistence', () => {
       const connection = first.backends.get()[0]!.connection
       vi.spyOn(connection, 'uploadAsset').mockResolvedValue(`blake3:${'d'.repeat(64)}`)
       vi.spyOn(connection, 'createLibraryRecord').mockImplementation(async (input) => ({
-        ...input, id: input.name, created: 1, modified: 2, revision: 1,
+        ...input, labels: input.labels ?? [], id: input.name, created: 1, modified: 2, revision: 1,
       }))
       for (const tab of first.tabs.get()) {
         expect(await first.saveWorkflow(tab.id)).toBe(true)
