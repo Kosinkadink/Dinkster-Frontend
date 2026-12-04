@@ -6012,6 +6012,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       window.removeEventListener('pointerup', dismissButtonBoxes)
     })
 
+    let cancelProblemFieldOpen: (() => void) | undefined
+    onCleanup(() => cancelProblemFieldOpen?.())
     problemBoxHost = {
       owner: () => {
         const tab = activeTab()
@@ -6059,11 +6061,21 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       title: (nodeId) => renderer.getScene().nodes.find((candidate) => candidate.id === nodeId)?.layout.title ?? nodeId,
       highlightRow: (highlight) => renderer.setProblemRowHighlight(highlight),
       editField: (nodeId, row, missingAssetDigest) => {
+        cancelProblemFieldOpen?.()
         const tab = activeTab()
         const node = renderer.getScene().nodes.find((candidate) => candidate.id === nodeId)
         if (!tab || !node || refuseFrozenEdit()) return
         const graphId = currentGraphId(tab)
         const store = tab.store
+        const path = JSON.stringify(viewInstancePath(tab))
+        let cancelled = false
+        let unsubscribe: (() => void) | undefined
+        const cancel = (): void => {
+          cancelled = true
+          unsubscribe?.()
+          if (cancelProblemFieldOpen === cancel) cancelProblemFieldOpen = undefined
+        }
+        cancelProblemFieldOpen = cancel
         void (async () => {
           // Edit field is the user asking for the row: a minimized node opens
           // and the folded section holding the row unfolds; the value is not changed.
@@ -6082,12 +6094,19 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               ?.some((box) => box.id === sectionId && box.closed)
             if (closed) await props.app.dispatchTo(tab, { command: 'view.setSectionCollapsed', params: { graphId, nodeId, sectionId, collapsed: false } })
           }
-          queueMicrotask(() => {
-            if (activeTab() !== tab || tab.store !== store || currentGraphId(tab) !== graphId) return
+          const document = store.doc
+          const openShownField = (): void => {
+            if (cancelled) return
+            if (activeTab() !== tab || tab.store !== store || store.doc !== document || currentGraphId(tab) !== graphId ||
+              JSON.stringify(viewInstancePath(tab)) !== path) {
+              cancel()
+              return
+            }
             const shown = renderer.getScene().nodes.find((candidate) => candidate.id === nodeId)
             const field = shown?.layout.rows.find((candidate) =>
               candidate.kind === 'widget' && (candidate.valueKey === row || candidate.inputId === row))
             if (!shown || field?.kind !== 'widget') return
+            cancel()
             controller.setSelection([nodeId])
             const inNode = IN_NODE_EDITORS[field.viewId] !== undefined
             // An Edit field action reveals its editor; it never toggles the value or closes an open editor.
@@ -6098,7 +6117,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               }, missingAssetDigest)
             }
             if (inNode || field.viewId === 'core.toggle') focusEditorRow({ nodeId, valueKey: field.valueKey })
-          })
+          }
+          // Unfolding updates the document before its worker-built scene arrives.
+          if (cancelled) return
+          unsubscribe = renderer.onSceneReplaced(() => queueMicrotask(openShownField))
+          queueMicrotask(openShownField)
         })()
       },
     }
