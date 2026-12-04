@@ -148,7 +148,10 @@ test('numeric increments paint without synchronous whole-workflow comparison', a
       requestAnimationFrame(() => { counts.nextFrame = counts.calls })
     }, { capture: true })
   })
-  await expect.poll(() => page.evaluate(() => window.canvasWorkCounts.calls)).toBeGreaterThan(0)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(1)
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.app.previewComparisonCompile(window.__dinksterTest!.app.activeTab()!) !== undefined)).toBe(true)
+  expect(await page.evaluate(() => window.canvasWorkCounts.calls)).toBe(0)
   const point = await page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!, viewport = renderer.getViewport()
     const node = renderer.getScene().nodes[0]!

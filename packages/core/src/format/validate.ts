@@ -555,6 +555,7 @@ function checkGraphDef(c: ShapeChecker, v: unknown, path: string): void {
   }
   if (v['valueSources'] !== undefined) c.fail(`${path}.valueSources`, 'value sources are no longer supported; use primitive nodes')
   if (v['selectors'] !== undefined) c.fail(`${path}.selectors`, 'selectors are no longer supported; use a Switch node')
+  c.optBool(v['keepUnusedPins'], `${path}.keepUnusedPins`)
   if (v['boundary'] !== undefined && c.obj(v['boundary'], `${path}.boundary`)) {
     const boundary = v['boundary']
     if (boundary['body'] === undefined && (boundary['inputs'] !== undefined || boundary['outputs'] !== undefined)) {
@@ -698,6 +699,13 @@ function checkGraphView(c: ShapeChecker, v: unknown, path: string): void {
       if (!c.obj(b, p)) continue
       checkVec2(c, b['position'], `${p}.position`)
       c.optExt(b['ext'], `${p}.ext`)
+    }
+  }
+  if (v['boundaryPinHeights'] !== undefined && c.obj(v['boundaryPinHeights'], `${path}.boundaryPinHeights`)) {
+    for (const [side, heights] of Object.entries(v['boundaryPinHeights'])) {
+      const p = `${path}.boundaryPinHeights.${side}`
+      if (side !== 'inputs' && side !== 'outputs') c.fail(p, 'boundary side must be inputs or outputs')
+      else if (c.obj(heights, p)) for (const [id, height] of Object.entries(heights)) c.num(height, `${p}.${id}`)
     }
   }
   if (v['inputsPanel'] !== undefined && c.obj(v['inputsPanel'], `${path}.inputsPanel`)) {

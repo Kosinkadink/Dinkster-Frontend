@@ -344,6 +344,30 @@ describe('positional tuple types', () => {
 })
 
 describe('concrete and union edges', () => {
+  it('keeps a generic list relay distinct from a list-accepting consumer element', () => {
+    const image: TypeExpr = { kind: 'concrete', name: 'IMAGE' }
+    const relay = schemaOf('Relay', [input('in', T('T')), output('out', T('T'))])
+    const whole = schemaOf('Whole', [{ ...input('in', T('T')), acceptsList: true as const }, output('out', T('T'))])
+    const anyList = schemaOf('AnyList', [input('in', { kind: 'list', element: { kind: 'wildcard' } })])
+    const localResolve: SchemaResolver = (type) => type === relay.type ? relay : type === whole.type ? whole
+      : type === anyList.type ? anyList : resolve(type)
+    for (const reverse of [false, true]) {
+      const links: Record<string, { from: [string, string]; to: [string, string] }> = {
+        incoming: { from: ['source', 'out'], to: ['relay', 'in'] },
+        outgoing: { from: ['relay', 'out'], to: ['sink', 'in'] },
+        listOnly: { from: ['relay', 'out'], to: ['listOnly', 'in'] },
+      }
+      const result = solveGraphTypes(defOf({
+        nodes: { source: { type: 'ListImageSrc' }, relay: { type: relay.type }, sink: { type: whole.type }, listOnly: { type: anyList.type } },
+        links: reverse ? Object.fromEntries(Object.entries(links).reverse()) : links,
+      }), localResolve)
+      expect(result.diagnostics).toEqual([])
+      expect(result.linkVerdicts.get('outgoing' as never)).toBe('ok')
+      expect(result.portTypeOf(asNodeId('relay'), 'output', 'out')).toEqual({ kind: 'list', element: image })
+      expect(result.portTypeOf(asNodeId('sink'), 'output', 'out')).toEqual(image)
+    }
+  })
+
   it.each(['link', 'net', 'projected'] as const)(
     'admits whole lists only at opted-in inputs through a %s',
     (route) => {

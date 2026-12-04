@@ -154,7 +154,7 @@ test('new file nodes choose the first compatible file in the placement undo step
   await expect.poll(values).toEqual([null])
 })
 
-test('paste and palette placement use the pointed frame body and the containing surface on its bar and wall', async ({ page, context }, testInfo) => {
+test('paste, palette placement and double click use the innermost frame body', async ({ page, context }, testInfo) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.setViewportSize({ width: 1600, height: 1000 })
@@ -176,6 +176,10 @@ test('paste and palette placement use the pointed frame body and the containing 
           inner: { id: 'inner', type: '#leaf', values: {} },
         }, links: {}, nets: {}, reroutes: {}, boundary: { body: [] } },
         leaf: { id: 'leaf', name: 'Leaf', nextOrdinal: 30, nodes: {}, links: {}, nets: {}, reroutes: {}, boundary: { body: [] } },
+        container: { id: 'container', name: 'Other ancestor', nextOrdinal: 1, nodes: {
+          use: { id: 'use', type: '#body', values: {} },
+        }, links: {}, nets: {}, reroutes: {}, boundary: { body: [] } },
+        unrelated: { id: 'unrelated', name: 'Unrelated', nextOrdinal: 0, nodes: {}, links: {}, nets: {}, reroutes: {}, boundary: { body: [] } },
       },
       view: { graphs: {
         root: { nodes: {
@@ -187,6 +191,10 @@ test('paste and palette placement use the pointed frame body and the containing 
       } },
     }, 'Pointer placement')
     if (result.length > 0) throw new Error(JSON.stringify(result))
+  })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .filter((node) => node.source?.nodeId === 'inner').length)).toBe(2)
+  await page.evaluate(() => {
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.8 })
     window.__dinksterTest!.controller!.setSelection(['copy'])
   })
@@ -199,8 +207,9 @@ test('paste and palette placement use the pointed frame body and the containing 
     })) }
   })
   const original = await documentState()
-  for (const action of ['paste', 'palette'] as const) {
+  for (const action of ['paste', 'palette', 'double-click'] as const) {
     for (const surface of ['body', 'bar', 'wall', 'bottom', 'nested-body', 'nested-bar', 'nested-wall', 'nested-bottom', 'canvas', 'crowded-wall']) {
+      if (action === 'double-click' && surface !== 'body' && surface !== 'nested-body') continue
       if (surface === 'crowded-wall') await page.evaluate(async () => {
         const app = window.__dinksterTest!.app
         const result = await app.dispatchEditTo(app.activeTab()!, { command: 'node.move', params: { graphId: 'root', positions: { second: { x: 850, y: 100 } } } })
@@ -223,30 +232,51 @@ test('paste and palette placement use the pointed frame body and the containing 
           obstacleRight: scene.nodes.find((node) => node.id === 'second')!.x + scene.nodes.find((node) => node.id === 'second')!.layout.width,
           offset: { x: owner?.frame?.offsetX ?? 0, y: owner?.frame?.offsetY ?? 0 } }
       }, surface)
-      if (action === 'palette') {
-        await openPalette(page, true)
+      const box = (await page.getByTestId('graph-canvas').boundingBox())!
+      if (action !== 'paste') {
+        if (action === 'double-click') {
+          await page.mouse.dblclick(box.x + target.point.x * 0.8, box.y + target.point.y * 0.8)
+          await expect(page.getByTestId('node-palette')).toBeVisible()
+          const palette = page.getByTestId('node-palette')
+          await expect(palette.getByRole('option', { name: 'Body subgraph', exact: true })).toHaveCount(0)
+          await expect(palette.getByRole('option', { name: 'Other ancestor subgraph', exact: true })).toHaveCount(0)
+          await expect(palette.getByRole('option', { name: 'Leaf subgraph', exact: true })).toHaveCount(target.nested ? 0 : 1)
+          await expect(palette.getByRole('option', { name: 'Unrelated subgraph', exact: true })).toHaveCount(1)
+          await page.screenshot({ path: testInfo.outputPath(`${action}-${surface}-search.png`), animations: 'disabled' })
+        } else {
+          await openPalette(page, true)
+          const palette = page.getByTestId('node-palette')
+          await expect(palette.getByRole('option', { name: 'Body subgraph', exact: true })).toHaveCount(1)
+          await expect(palette.getByRole('option', { name: 'Other ancestor subgraph', exact: true })).toHaveCount(1)
+          await expect(palette.getByRole('option', { name: 'Leaf subgraph', exact: true })).toHaveCount(1)
+        }
         await page.getByTestId('palette-search').fill('Amount')
         await page.getByTestId('palette-search').press('Enter')
         await expect(page.getByTestId('node-palette')).not.toBeVisible()
       }
-      const box = (await page.getByTestId('graph-canvas').boundingBox())!
       await page.mouse.move(box.x + target.point.x * 0.8, box.y + target.point.y * 0.8)
       if (action === 'paste') await page.keyboard.press('Control+v')
       else await page.mouse.click(box.x + target.point.x * 0.8, box.y + target.point.y * 0.8)
       await expect.poll(() => page.evaluate((graphId) => Object.values(window.__dinksterTest!.app.activeTab()!.store.doc.graphs[graphId]!.nodes)
         .filter((node) => node.type === 'PlacementAmount').length, target.graphId)).toBe(target.graphId === 'root' ? 2 : 1)
+      await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+        .filter((node) => node.layout.title === 'Amount').length)).toBe(target.graphId === 'root' ? 2 : 3)
       const placed = await page.evaluate(({ graphId }) => {
         const bridge = window.__dinksterTest!
         const tab = bridge.app.activeTab()!
         const node = Object.values(tab.store.doc.graphs[graphId]!.nodes).find((node) => node.type === 'PlacementAmount' && node.id !== 'copy')!
         return {
           position: tab.store.doc.view.graphs[graphId]!.nodes[node.id]!.position,
-          drawings: bridge.renderer!.getScene().nodes.filter((item) => item.node === node).map((item) => ({ id: item.id, x: item.x, y: item.y, width: item.layout.width, height: item.layout.height, header: item.layout.headerHeight })),
+          drawings: bridge.renderer!.getScene().nodes.filter((item) => item.source === undefined
+            ? graphId === 'root' && item.id === node.id
+            : item.source.graphId === graphId && item.source.nodeId === node.id)
+            .map((item) => ({ id: item.id, x: item.x, y: item.y, width: item.layout.width, height: item.layout.height, header: item.layout.headerHeight })),
           selected: [...bridge.controller!.getSelection()],
           counts: Object.fromEntries(Object.entries(tab.store.doc.graphs).map(([id, graph]) => [id, Object.keys(graph.nodes).length])),
         }
       }, target)
-      expect(placed.counts).toEqual({ root: target.graphId === 'root' ? 4 : 3, body: target.graphId === 'body' ? 2 : 1, leaf: target.graphId === 'leaf' ? 1 : 0 })
+      expect(placed.counts).toEqual({ root: target.graphId === 'root' ? 4 : 3, body: target.graphId === 'body' ? 2 : 1, leaf: target.graphId === 'leaf' ? 1 : 0,
+        container: 1, unrelated: 0 })
       expect(placed.drawings).toHaveLength(target.graphId === 'root' ? 1 : 2)
       expect(placed.selected).toHaveLength(1)
       const selected = placed.drawings.find((node) => placed.selected.includes(node.id))!
@@ -259,7 +289,7 @@ test('paste and palette placement use the pointed frame body and the containing 
         else expect(selected.x).toBeCloseTo(target.frame.x + target.frame.width + 20, 3)
       } else if (target.part === 'bottom') {
         expect(selected.y).toBeCloseTo(target.frame.y + target.frame.height + 20, 3)
-      } else if (action === 'palette') {
+      } else if (action !== 'paste') {
         expect(selected.x + selected.width / 2).toBeCloseTo(target.point.x, 0)
         expect(selected.y + selected.header / 2).toBeCloseTo(target.point.y, 0)
       } else {

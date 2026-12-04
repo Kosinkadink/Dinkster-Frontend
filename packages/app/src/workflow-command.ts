@@ -4,11 +4,11 @@ import {
   applyStoredProblemFixes, asNodeId, coreCommandRegistry, diag, DocumentStore, documentNodeResolver, documentResolver,
   occurrenceDynamicView, onEditParts, runSteps, schemaForEditorRole, setLocale, t,
   type ActionHost, type ActionSession, type CommandInvocation, type CommandOutcome, type DocumentCommandEvaluator,
-  type JsonObject, type NodeSchema, type PressOutcome, type SchemaResolver, type StoredNumberFix, type WorkflowDocument,
+  type Json, type JsonObject, type NodeSchema, type PressOutcome, type SchemaResolver, type StoredNumberFix, type WorkflowDocument,
 } from '@dinkster/core'
-import { commandGeometry } from './command-geometry.js'
+import { boundaryFrameGrowth, commandGeometry } from './command-geometry.js'
 import { scanWorkflowProblems } from './workflow-problem-scan.js'
-import type { ViewRead } from './workflow-view-worker.js'
+import { sameExecutionDocument, type ViewRead } from './workflow-view-worker.js'
 
 export interface WorkflowCommandInput {
   readonly document: WorkflowDocument
@@ -50,7 +50,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
   const widgetMeasure: WidgetMeasure = (spec) => ask('widgetMeasure', [spec]) as ReturnType<WidgetMeasure>
   widgetMeasure.representations = (spec) => ask('representations', [spec]) as ReturnType<NonNullable<WidgetMeasure['representations']>>
   widgetMeasure.unavailable = (spec) => ask('unavailable', [spec]) as boolean
-  const geometry = commandGeometry((document, graphId): BuildSceneInput => {
+  const sceneInput = (document: WorkflowDocument, graphId: string): BuildSceneInput => {
     const path = input.graphId === graphId ? input.path : []
     const resolve = documentResolver(document, base)
     return {
@@ -64,17 +64,35 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
         plannerAvailable: false,
       } }),
     }
-  })
+  }
+  const geometry = commandGeometry(sceneInput)
   const commands = coreCommandRegistry([], base)
-  const store = new DocumentStore(input.document, commands, 0, undefined,
+  const createStore = () => new DocumentStore(input.document, commands, 0, undefined,
     () => ({ kind: 'initial', schemaResolverFor: (document) => documentResolver(document, base) }),
     undefined, geometry.boundaryPositionsFor, geometry.nodeHeightFor, geometry.groupGeometryFor)
+  const dispatch = (command: CommandInvocation) => {
+    let result = createStore().dispatch(command)
+    if (result.ok) {
+      const growth = boundaryFrameGrowth(input.document, result.doc, command, sceneInput)
+      if (growth.length > 0) {
+        const leading = command.command === 'batch'
+          ? (command.params as JsonObject)['invocations'] as readonly Json[] : [command as unknown as Json]
+        command = { ...command, command: 'batch', params: { invocations: [...leading, ...growth] as unknown as Json[] } }
+        result = createStore().dispatch(command)
+      }
+    }
+    return { command, result }
+  }
   // Session history belongs to the caller, not the detached evaluation store.
-  const { historyGroup: _historyGroup, ...invocation } = input.invocation
-  const result = store.dispatch(invocation)
+  const { historyGroup: _historyGroup, ...requested } = input.invocation
+  const { command: invocation, result } = dispatch(requested)
   if (!result.ok) return result
   let analysis: WorkflowEditAnalysis | undefined
   if (input.analyzeEdit && result.forward.length > 0) {
+    if (sameExecutionDocument(input.document, result.doc)) {
+      analysis = { parts: [], beforeNumberFixes: [], afterNumberFixes: [] }
+      return { ok: true, forward: result.forward, inverse: result.inverse, diagnostics: result.diagnostics, analysis }
+    }
     const schemas = input.actionSchemasAvailable === false ? new Map<string, NodeSchema>() : input.schemas
     const actionBase = Object.assign((type: string) => schemas.get(type), {
       forEditorRole: (role: string) => schemaForEditorRole(schemas.values(), role),
@@ -109,15 +127,13 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
         ? (command.params as JsonObject)['invocations'] as unknown as readonly CommandInvocation[] : [command]
       const stage = (command: CommandInvocation): CommandOutcome => {
         command = { ...invocation, ...command }
-        const candidate = new DocumentStore(input.document, commands, 0, undefined,
-          () => ({ kind: 'initial', schemaResolverFor: (document) => documentResolver(document, base) }),
-          undefined, geometry.boundaryPositionsFor, geometry.nodeHeightFor, geometry.groupGeometryFor).dispatch(command)
-        if (candidate.ok) planned = command
-        return candidate
+        const candidate = dispatch(command)
+        if (candidate.result.ok) planned = candidate.command
+        return candidate.result
       }
       let numberFixes: readonly StoredNumberFix[] = []
       const correct = async (command: CommandInvocation): Promise<CommandOutcome> => {
-        const candidate = stage(command)
+        const candidate = command === invocation ? result : stage(command)
         if (!candidate.ok || candidate.forward.length === 0) return candidate
         const kept = (fix: StoredNumberFix): boolean => {
           const cause = input.keptNumberCauses?.get(JSON.stringify([fix.owner.graphId, fix.owner.nodeId, fix.owner.valueKey, fix.stamp]))
@@ -152,7 +168,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
       }
       completed ??= await correct(invocation)
       if (!completed.ok) return completed
-      if (numberFixes.length > 0 || stepsOutcome !== undefined) analysis = { ...analysis, edit: { invocation: planned, numberFixes,
+      if (numberFixes.length > 0 || stepsOutcome !== undefined || invocation !== requested) analysis = { ...analysis, edit: { invocation: planned, numberFixes,
         ...(stepsOutcome === undefined ? {} : { stepsOutcome }) } }
     }
   }

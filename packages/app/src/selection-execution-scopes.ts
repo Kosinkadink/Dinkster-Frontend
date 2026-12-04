@@ -1,7 +1,7 @@
 import {
   analyzeSelectionExecution, asNodeId, boundaryItems, companionSourcesOf, compile, defaultValuesOf, documentResolver,
   occurrencesForView, parseOccurrenceKey, schemaForEditorRole, scopeClosure, setLocale, subgraphDefIdOf, t,
-  type CompileArtifact, type CompileInput, type ExecutionScope, type Json, type NodeId, type NodeSchema, type Occurrence,
+  type CompileArtifact, type CompileInput, type CompileResult, type ExecutionScope, type Json, type NodeId, type NodeSchema, type Occurrence,
   type SchemaResolver, type SelectionExecutionAnalysis, type WorkflowDocument,
 } from '@dinkster/core'
 import type { ViewRead } from './workflow-view-worker.js'
@@ -42,12 +42,11 @@ export interface SelectionScopesInput {
   }
 }
 
-/** Availability and queue-time validation use the same target-backend closure rules. */
-export function selectionExecutionScopes(input: SelectionScopesInput, read?: (query: ViewRead) => unknown): SelectionExecutionScopes | undefined {
+export type ComparisonCompileInput = Omit<SelectionScopesInput, 'nodeIds'>
+
+function workerCompileContext(input: ComparisonCompileInput, read?: (query: ViewRead) => unknown) {
   setLocale(input.locale)
   const document = input.document
-  const def = document.graphs[document.root]
-  if (!def) return undefined
   const base = Object.assign((type: string) => input.schemas.get(type), {
     typeDisplayNames: input.typeDisplayNames, typeAcceptance: () => input.typeAcceptance,
     forEditorRole: (role: string) => schemaForEditorRole(input.schemas.values(), role),
@@ -100,6 +99,25 @@ export function selectionExecutionScopes(input: SelectionScopesInput, read?: (qu
     const { frameCount, frameCountKind: _kind, ...numeric } = videoTiming(value['meta'] as Record<string, unknown>)
     return { ...numeric, ...(frameCount === undefined ? {} : { frames: frameCount }) }
   }
+  return { document, base, compileInput, inputFacts }
+}
+
+/** Full-scope comparison compile for nonblocking availability and live-recipe checks. */
+export function comparisonCompile(input: ComparisonCompileInput, read?: (query: ViewRead) => unknown): CompileResult {
+  const { compileInput, inputFacts } = workerCompileContext(input, read)
+  return compile({
+    ...compileInput,
+    scope: { kind: 'full' },
+    inputFacts,
+    pickCandidate: () => 0,
+  })
+}
+
+/** Availability and queue-time validation use the same target-backend closure rules. */
+export function selectionExecutionScopes(input: SelectionScopesInput, read?: (query: ViewRead) => unknown): SelectionExecutionScopes | undefined {
+  const { document, base, compileInput, inputFacts } = workerCompileContext(input, read)
+  const def = document.graphs[document.root]
+  if (!def) return undefined
   const analysis = analyzeSelectionExecution(def, input.nodeIds.filter((id) => {
     const node = def.nodes[id]
     return node?.virtual !== true || input.virtualSchemas.get(node.type)?.virtual !== true

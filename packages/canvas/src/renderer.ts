@@ -935,6 +935,37 @@ export function canvasGridLayer(tokens: DesignTokens, paint: Readonly<{ spacing:
   }
 }
 
+const NODE_SKIP_PAINT_KEYS = new Set([
+  'x', 'y', 'elaborated', 'replacementInputTypes', 'replacementBindingInputTypes', 'fieldRows', 'source', 'frame',
+])
+
+function sameNodeTilePaintWithoutPosition(a: SceneNode, b: SceneNode): boolean {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)])
+  for (const key of keys) {
+    if (NODE_SKIP_PAINT_KEYS.has(key)) continue
+    if (!structuralEqual(a[key as keyof SceneNode], b[key as keyof SceneNode])) return false
+  }
+  const sourceA = a.source === undefined ? undefined : { ...a.source, offsetX: 0, offsetY: 0 }
+  const sourceB = b.source === undefined ? undefined : { ...b.source, offsetX: 0, offsetY: 0 }
+  if (!structuralEqual(sourceA, sourceB)) return false
+  const frameA = a.frame === undefined ? undefined : { ...a.frame, offsetX: 0, offsetY: 0 }
+  const frameB = b.frame === undefined ? undefined : { ...b.frame, offsetX: 0, offsetY: 0 }
+  return structuralEqual(frameA, frameB)
+}
+
+const LINK_SKIP_PAINT_KEYS = new Set(['x1', 'y1', 'x2', 'y2', 'fromType', 'toType', 'source'])
+
+function sameLinkTilePaintWithoutPosition(a: Scene['links'][number], b: Scene['links'][number]): boolean {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)])
+  for (const key of keys) {
+    if (LINK_SKIP_PAINT_KEYS.has(key)) continue
+    if (!structuralEqual(a[key as keyof typeof a], b[key as keyof typeof b])) return false
+  }
+  const sourceA = a.source === undefined ? undefined : { ...a.source, offsetX: 0, offsetY: 0 }
+  const sourceB = b.source === undefined ? undefined : { ...b.source, offsetX: 0, offsetY: 0 }
+  return structuralEqual(sourceA, sourceB)
+}
+
 export class CanvasRenderer {
   private baseScene: Scene = { graphId: '', nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
   private pendingEdits: readonly CommandInvocation[] = []
@@ -982,6 +1013,8 @@ export class CanvasRenderer {
   private readonly graphTiles = new Map<string, ImageBitmap | null>()
   private graphTileTransform = ''
   private graphTileSurface: OffscreenCanvas | undefined
+  private paintedTileScene: Scene | undefined
+  private paintedTileDragOffsets: ReadonlyMap<string, { readonly dx: number; readonly dy: number }> | undefined
   private canvasLayers: readonly CanvasLayerContribution[] = []
   private readonly frameGrid: CanvasLayerContribution
   private canvasLayerNodes: readonly CanvasLayerNode[] = []
@@ -1003,22 +1036,15 @@ export class CanvasRenderer {
     const { nodes: beforeNodes, links: beforeLinks, ...before } = this.scene
     const { nodes: afterNodes, links: afterLinks, ...after } = scene
     if (!structuralEqual(before, after) ||
-        !structuralEqual(beforeNodes.map((node) => node.id), afterNodes.map((node) => node.id)) ||
-        !structuralEqual(beforeLinks.map((link) => link.id), afterLinks.map((link) => link.id))) {
+        beforeNodes.length !== afterNodes.length ||
+        beforeNodes.some((node, index) => node.id !== afterNodes[index]?.id) ||
+        beforeLinks.length !== afterLinks.length ||
+        beforeLinks.some((link, index) => link.id !== afterLinks[index]?.id)) {
       this.scene = scene
       this.invalidate()
       return
     }
-    const changedNodes = new Set(afterNodes.filter((node, index) => !structuralEqual(node, beforeNodes[index])).map((node) => node.id))
-    const changedLinks = new Set(afterLinks.filter((link, index) => !structuralEqual(link, beforeLinks[index])).map((link) => link.id))
-    for (const link of [...beforeLinks, ...afterLinks]) {
-      if (!changedLinks.has(link.id)) continue
-      changedNodes.add(sceneEndId(link.from))
-      changedNodes.add(sceneEndId(link.to))
-    }
-    this.invalidateNodeTiles(changedNodes)
     this.scene = scene
-    this.invalidateNodeTiles(changedNodes)
     this.requestRender()
   }
 
@@ -1272,11 +1298,7 @@ export class CanvasRenderer {
         return
       }
       if (key === 'dragOffsets') {
-        for (const id of new Set([...previous.dragOffsets?.keys() ?? [], ...overlay.dragOffsets?.keys() ?? []])) {
-          const a = previous.dragOffsets?.get(id)
-          const b = overlay.dragOffsets?.get(id)
-          if (a?.dx !== b?.dx || a?.dy !== b?.dy) nodes.add(id)
-        }
+        continue
       } else {
         for (const state of [previous, overlay]) {
           const value = state[key]
@@ -1304,15 +1326,13 @@ export class CanvasRenderer {
     this.refreshSceneGeometry()
   }
 
+  private measureCtx: CanvasRenderingContext2D | null | undefined
+
   /** Measure a tab's text in the font drawBadgeTabs paints it with. */
   private measureBadgeTabText(text: string): number {
-    const ctx = this.canvas.getContext('2d')
+    const ctx = this.measureCtx === undefined ? (this.measureCtx = this.canvas.getContext('2d')) : this.measureCtx
     if (!ctx) return text.length * this.tokens.badgeTab.fontSize
-    const font = ctx.font
-    ctx.font = `${canvasPaintTokens.type.semiboldWeight} ${this.tokens.badgeTab.fontSize}px ${this.tokens.fontFamily}`
-    const width = measureWidth(ctx, text)
-    ctx.font = font
-    return width
+    return measureWidth(ctx, text, `${canvasPaintTokens.type.semiboldWeight} ${this.tokens.badgeTab.fontSize}px ${this.tokens.fontFamily}`)
   }
 
   /** Measure widget-row text in the same font used by render(). */
@@ -1638,6 +1658,11 @@ export class CanvasRenderer {
   private lensCapabilities: RendererLensCapabilities = {}
 
   setLensCapabilities(capabilities: RendererLensCapabilities): void {
+    if (
+      this.lensCapabilities.nodeBodyContent === capabilities.nodeBodyContent &&
+      this.lensCapabilities.widgetRowAffordance === capabilities.widgetRowAffordance &&
+      this.lensCapabilities.previewSurfaceAffordance === capabilities.previewSurfaceAffordance
+    ) return
     this.lensCapabilities = capabilities
     this.invalidate()
   }
@@ -1931,12 +1956,16 @@ export class CanvasRenderer {
   private outputTexts: OutputTextMap = {}
 
   private outputTextLineCount(layout: NodeLayout, text: string): number {
-    const maxWidth = Math.max(0, layout.width - this.tokens.padX * 2 - canvasPaintTokens.preview.outputPadding * 2)
+    return CanvasRenderer.outputTextLineCount(layout, text, this.canvas, this.tokens)
+  }
+
+  private static outputTextLineCount(layout: NodeLayout, text: string, canvas: HTMLCanvasElement, tokens: DesignTokens): number {
+    const maxWidth = Math.max(0, layout.width - tokens.padX * 2 - canvasPaintTokens.preview.outputPadding * 2)
     const canonical = text.replace(/\r\n?/g, '\n').split('\n')
-    const ctx = this.canvas.getContext('2d')
+    const ctx = canvas.getContext('2d')
     if (ctx === null) return Math.max(1, Math.min(canvasPaintTokens.node.textOutputMaxRows, canonical.length))
     ctx.save()
-    ctx.font = `italic ${this.tokens.fontSize}px ${this.tokens.fontFamily}`
+    ctx.font = `italic ${tokens.fontSize}px ${tokens.fontFamily}`
     const count = canonical.reduce((total, line) => total + wrapText(ctx, line, maxWidth).length, 0)
     ctx.restore()
     return Math.max(1, Math.min(canvasPaintTokens.node.textOutputMaxRows, count))
@@ -2046,24 +2075,29 @@ export class CanvasRenderer {
 
   /** Project a measurement scene with the same preview/text regions the canvas paints, without installing it. */
   sceneWithBodyRegions(scene: Scene, previews: PreviewMap = this.previews, outputTexts: OutputTextMap = this.outputTexts): Scene {
+    return CanvasRenderer.sceneWithBodyRegions(scene, this.canvas, this.tokens, previews, outputTexts, this.scene)
+  }
+
+  /** Measure body regions before a renderer exists, including during workflow import. */
+  static sceneWithBodyRegions(scene: Scene, canvas: HTMLCanvasElement, baseTokens: DesignTokens, previews: PreviewMap = {}, outputTexts: OutputTextMap = {}, previousScene?: Scene): Scene {
     if (Object.keys(previews).length === 0 && Object.keys(outputTexts).length === 0 &&
-        !scene.nodes.some((node) => node.previewCapable === true)) return scene
-    const previousLayouts = new Map(this.scene.nodes.map((node) => [node.id, node.layout]))
+        !scene.nodes.some((node) => node.previewCapable === true || node.textResultRow === true)) return scene
+    const previousLayouts = new Map(previousScene?.nodes.map((node) => [node.id, node.layout]))
     let nodes = scene.nodes.map((node) => {
       if (node.frame !== undefined) return node
       if (node.previewSection === false) return node
       if (node.previewInBody === true && node.layout.minimized !== true) return node
       const folded = previewFoldedOf(node)
       const preview = previews[node.id]
-      const outputText = outputTexts[node.id]
+      const outputText = outputTexts[node.id] ?? (node.textResultRow === true ? { text: '' } : undefined)
       const audio = preview?.kind === 'audio' || node.audioPreview === true ? canvasPaintTokens.node.audioPreview : undefined
-      const tokens = audio === undefined ? this.tokens : { ...this.tokens, previewMinHeight: audio.minHeight, previewDefaultHeight: audio.minHeight }
+      const tokens = audio === undefined ? baseTokens : { ...baseTokens, previewMinHeight: audio.minHeight, previewDefaultHeight: audio.minHeight }
       if (node.layout.minimized === true) {
         const content = minimizedStripContent(preview, outputText)
         return content === 'picture'
           ? { ...node, layout: folded ? withFoldedPreviewRegion(node.layout, tokens) : withPreviewRegion(node.layout, tokens) }
           : content === 'text'
-            ? { ...node, layout: withTextOutputRegion(node.layout, this.tokens, this.outputTextLineCount(node.layout, outputText!.text), folded) }
+            ? { ...node, layout: withTextOutputRegion(node.layout, baseTokens, CanvasRenderer.outputTextLineCount(node.layout, outputText!.text, canvas, baseTokens), folded) }
             : node
       }
       // Only the caption row: before a picture, while it loads or failed, and folded.
@@ -2084,20 +2118,20 @@ export class CanvasRenderer {
         return { ...node, layout }
       }
       if (preview !== undefined && folded && previewHasPanel(preview)) {
-        return { ...node, layout: withFoldedPreviewRegion(baseLayout, this.tokens) }
+        return { ...node, layout: withFoldedPreviewRegion(baseLayout, baseTokens) }
       }
       if (preview === undefined && outputText !== undefined) {
         // The text result takes the place of the caption row a node that
         // can preview reserves before its first picture.
         const previous = outputText.unknown === true ? previousLayouts.get(node.id)?.textOutput : undefined
         const lineCount = previous === undefined || previous.folded === true
-          ? this.outputTextLineCount(node.layout, outputText.text)
-          : Math.ceil((previous.height - this.tokens.previewCaptionHeight) / this.tokens.rowHeight)
+          ? CanvasRenderer.outputTextLineCount(node.layout, outputText.text, canvas, baseTokens)
+          : Math.ceil((previous.height - baseTokens.previewCaptionHeight) / baseTokens.rowHeight)
         return {
           ...node,
           layout: withTextOutputRegion(
             node.layout,
-            this.tokens,
+            baseTokens,
             lineCount,
             folded,
           ),
@@ -2200,6 +2234,8 @@ export class CanvasRenderer {
 
   /** Automatic text and scalar results per node, allocated inside the body. */
   setNodeOutputTexts(outputTexts: OutputTextMap): void {
+    if (this.outputTexts === outputTexts ||
+        (Object.keys(this.outputTexts).length === 0 && Object.keys(outputTexts).length === 0)) return
     const lineCounts = (texts: OutputTextMap): string => this.baseScene.nodes
       .flatMap((node) => texts[node.id] === undefined
         ? []
@@ -2333,6 +2369,77 @@ export class CanvasRenderer {
     for (const tile of this.graphTiles.values()) tile?.close()
     this.graphTiles.clear()
     this.graphTileTransform = ''
+    this.paintedTileScene = undefined
+    this.paintedTileDragOffsets = undefined
+  }
+
+  private reconcilePaintedSceneTiles(): void {
+    const prevScene = this.paintedTileScene
+    const prevOffsets = this.paintedTileDragOffsets
+    const nextScene = this.scene
+    const nextOffsets = this.overlay.dragOffsets
+    if (this.graphTiles.size === 0 || prevScene === undefined ||
+        (prevScene === nextScene && prevOffsets === nextOffsets)) return
+    if (prevScene.nodes.length !== nextScene.nodes.length || prevScene.links.length !== nextScene.links.length) {
+      this.clearGraphTiles()
+      return
+    }
+    const changedIds = new Set<string>()
+    if (prevOffsets !== undefined || nextOffsets !== undefined) {
+      const nodeIds = new Set(nextScene.nodes.map((node) => node.id))
+      for (const id of new Set([...prevOffsets?.keys() ?? [], ...nextOffsets?.keys() ?? []])) {
+        if (nodeIds.has(id)) continue
+        const a = prevOffsets?.get(id)
+        const b = nextOffsets?.get(id)
+        if ((a?.dx ?? 0) !== (b?.dx ?? 0) || (a?.dy ?? 0) !== (b?.dy ?? 0)) changedIds.add(id)
+      }
+    }
+    for (let index = 0; index < nextScene.nodes.length; index++) {
+      const prevNode = prevScene.nodes[index]!
+      const nextNode = nextScene.nodes[index]!
+      const prevOff = prevOffsets?.get(nextNode.id) ?? ZERO_OFFSET
+      const nextOff = nextOffsets?.get(nextNode.id) ?? ZERO_OFFSET
+      if (prevNode === nextNode && prevOff.dx === nextOff.dx && prevOff.dy === nextOff.dy) continue
+      const moved = Math.abs((nextNode.x + nextOff.dx) - (prevNode.x + prevOff.dx)) > 1e-2 ||
+        Math.abs((nextNode.y + nextOff.dy) - (prevNode.y + prevOff.dy)) > 1e-2
+      if (moved || !sameNodeTilePaintWithoutPosition(prevNode, nextNode)) changedIds.add(nextNode.id)
+    }
+    for (let index = 0; index < nextScene.links.length; index++) {
+      const prevLink = prevScene.links[index]!
+      const nextLink = nextScene.links[index]!
+      const prevFrom = prevOffsets?.get(sceneEndId(prevLink.from)) ?? ZERO_OFFSET
+      const prevTo = prevOffsets?.get(sceneEndId(prevLink.to)) ?? ZERO_OFFSET
+      const nextFrom = nextOffsets?.get(sceneEndId(nextLink.from)) ?? ZERO_OFFSET
+      const nextTo = nextOffsets?.get(sceneEndId(nextLink.to)) ?? ZERO_OFFSET
+      if (prevLink === nextLink &&
+          prevFrom.dx === nextFrom.dx && prevFrom.dy === nextFrom.dy &&
+          prevTo.dx === nextTo.dx && prevTo.dy === nextTo.dy) continue
+      const moved =
+        Math.abs((nextLink.x1 + nextFrom.dx) - (prevLink.x1 + prevFrom.dx)) > 1e-2 ||
+        Math.abs((nextLink.y1 + nextFrom.dy) - (prevLink.y1 + prevFrom.dy)) > 1e-2 ||
+        Math.abs((nextLink.x2 + nextTo.dx) - (prevLink.x2 + prevTo.dx)) > 1e-2 ||
+        Math.abs((nextLink.y2 + nextTo.dy) - (prevLink.y2 + prevTo.dy)) > 1e-2
+      if (moved || !sameLinkTilePaintWithoutPosition(prevLink, nextLink)) {
+        changedIds.add(sceneEndId(prevLink.from))
+        changedIds.add(sceneEndId(prevLink.to))
+        changedIds.add(sceneEndId(nextLink.from))
+        changedIds.add(sceneEndId(nextLink.to))
+      }
+    }
+    if (changedIds.size === 0) return
+    const liveOverlay = this.overlay
+    const prevOverlay: OverlayState = prevOffsets === undefined
+      ? (() => { const { dragOffsets: _dragOffsets, ...rest } = liveOverlay; return rest })()
+      : { ...liveOverlay, dragOffsets: prevOffsets }
+    this.scene = prevScene
+    this.overlay = prevOverlay
+    try {
+      this.invalidateNodeTiles(changedIds)
+    } finally {
+      this.scene = nextScene
+      this.overlay = liveOverlay
+    }
+    this.invalidateNodeTiles(changedIds)
   }
 
   private invalidateGraphBounds(bounds: ReturnType<typeof linkBounds>): void {
@@ -2736,6 +2843,8 @@ export class CanvasRenderer {
     if (transform !== this.graphTileTransform) {
       this.clearGraphTiles()
       this.graphTileTransform = transform
+    } else {
+      this.reconcilePaintedSceneTiles()
     }
     const used = new Set<string>()
     const firstColumn = Math.floor(-pixelX / size)
@@ -2817,6 +2926,8 @@ export class CanvasRenderer {
       tile?.close()
       this.graphTiles.delete(key)
     }
+    this.paintedTileScene = this.scene
+    this.paintedTileDragOffsets = this.overlay.dragOffsets
   }
 
   private drawGraph(
@@ -4880,7 +4991,10 @@ export class CanvasRenderer {
             if (row.input.ghost) ctx.globalAlpha = rowAlpha * GHOST_ALPHA
             if (row.input.inactive) ctx.globalAlpha = rowAlpha * canvasPaintTokens.widget.inactiveOpacity
             ctx.fillStyle = t.colors.label
-            paintPinLabel(ctx, t, panel === undefined ? row.input.label : fitText(ctx, row.input.label, t.nodeMinWidth), node.x + t.rowGeometry.portLabelInset + (row.nameInset ?? 0), rowY + row.height / 2, 'left')
+            const mark = panel === undefined ? undefined : l.rows.find((candidate) =>
+              candidate.kind === 'widget' && candidate.repeatPin?.port === row.input!.portId)
+            const labelWidth = mark?.kind === 'widget' ? mark.inset - t.rowGeometry.portLabelInset - t.padX : t.nodeMinWidth
+            paintPinLabel(ctx, t, panel === undefined ? row.input.label : fitText(ctx, row.input.label, labelWidth), node.x + t.rowGeometry.portLabelInset + (row.nameInset ?? 0), rowY + row.height / 2, 'left')
             ctx.globalAlpha = rowAlpha
           }
           if (row.output) {
@@ -5370,8 +5484,9 @@ export class CanvasRenderer {
     const t = this.tokens
     const l = node.layout
     const rowY = node.y + row.y
-    if (row.repeatPin !== undefined && node.frame !== undefined) {
-      const pin = node.layout.pins.find((pin) => pin.portId === row.repeatPin!.port && pin.direction === row.repeatPin!.side)!
+    if (row.repeatPin !== undefined) {
+      const direction = sceneNode.id === boundarySceneId('outputs') ? 'in' : row.repeatPin.side
+      const pin = node.layout.pins.find((pin) => pin.portId === row.repeatPin!.port && pin.direction === direction)!
       const paint = canvasPaintTokens.region
       const x = node.x + row.inset
       const width = row.width!

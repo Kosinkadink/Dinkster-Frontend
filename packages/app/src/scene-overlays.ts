@@ -690,7 +690,12 @@ function mirroredImageOutputId(schema: NodeSchema): string | undefined {
 
 export function deriveSceneOverlays(args: {
   readonly scene: Scene
-  readonly companionSources?: (def: GraphDef | undefined, path: readonly string[] | undefined, defaults: boolean) => DisplayCompanionSnapshot
+  readonly companionSources?: (
+    def: GraphDef | undefined,
+    path: readonly string[] | undefined,
+    defaults: boolean,
+    producerValue?: (nodeId: string, outputId: string, path?: readonly string[]) => Json | undefined,
+  ) => DisplayCompanionSnapshot
   /** The tab's BOUND execution (frozen pin or lineage latest). */
   readonly exec: ExecutionState | undefined
   readonly graphId: string
@@ -914,13 +919,18 @@ export function deriveSceneOverlays(args: {
     rowProblems = rows
   }
 
-  const sourceSnapshot = (def: GraphDef | undefined, path: readonly string[] | undefined, defaults: boolean): DisplayCompanionSnapshot => {
-    if (args.companionSources !== undefined) return args.companionSources(def, path, defaults)
+  const sourceSnapshot = (
+    def: GraphDef | undefined,
+    path: readonly string[] | undefined,
+    defaults: boolean,
+    producerValue?: (nodeId: string, outputId: string, path?: readonly string[]) => Json | undefined,
+  ): DisplayCompanionSnapshot => {
+    if (args.companionSources !== undefined) return args.companionSources(def, path, defaults, producerValue)
     const types = new Set([
       ...Object.values(def?.nodes ?? {}).map((node) => node.type),
       ...Object.values(args.doc?.graphs ?? {}).flatMap((graph) => Object.values(graph.nodes).map((node) => node.type)),
     ])
-    return { pending: false, sources: displayCompanionSources({
+    const evaluated = displayCompanionSources({
       document: args.doc, def, instancePath: path,
       schemas: new Map([...types].flatMap((type) => {
         const schema = args.resolveSchema?.(type)
@@ -930,7 +940,8 @@ export function deriveSceneOverlays(args: {
         new Map(node.layout.rows.flatMap((row) => row.kind === 'widget' && row.automatic !== undefined
           ? [[row.valueKey, row.automatic.value] as const] : [])),
       ])) : undefined,
-    }) }
+    })
+    return { pending: false, sources: evaluated.sources }
   }
 
   // Companion (propagated) values: every link/net-driven widget row displays
@@ -977,8 +988,10 @@ export function deriveSceneOverlays(args: {
     }
     return agreed
   }
-  const estimates =
-    mirrorsOn && !args.frozen && args.def !== undefined && args.resolveSchema !== undefined
+  const viewedSnapshot = sourceSnapshot(args.def, instancePath, true, currentProducerValue)
+  const estimates = viewedSnapshot.estimates !== undefined
+    ? viewedSnapshot.estimates
+    : args.companionSources === undefined && mirrorsOn && !args.frozen && args.def !== undefined && args.resolveSchema !== undefined
       ? deriveMirrorEstimates(args.def, args.resolveSchema, {
           producerValue: currentProducerValue,
           ...(args.doc === undefined || instancePath === undefined ? {} : {
@@ -1001,7 +1014,7 @@ export function deriveSceneOverlays(args: {
 
   const viewed = deriveCompanions({
     def: args.def,
-    sourceSnapshot: sourceSnapshot(args.def, instancePath, true),
+    sourceSnapshot: viewedSnapshot,
     ...(args.doc === undefined || instancePath === undefined ? {} : { occurrence: { document: args.doc, instancePath } }),
     ...recordedProducerArgs,
     resolveSchema: args.resolveSchema,
@@ -1016,12 +1029,15 @@ export function deriveSceneOverlays(args: {
     if (frame.frame === undefined) continue
     const occurrence = { document: args.doc!, instancePath: frame.frame.instancePath }
     const body = args.doc!.graphs[frame.frame.graphId]
-    const innerEstimates = mirrorsOn && !args.frozen && body !== undefined && args.resolveSchema !== undefined
-      ? deriveMirrorEstimates(body, args.resolveSchema, { producerValue: currentProducerValue, occurrence })
-      : undefined
+    const innerSnapshot = sourceSnapshot(body, frame.frame.instancePath, false, currentProducerValue)
+    const innerEstimates = innerSnapshot.estimates !== undefined
+      ? innerSnapshot.estimates
+      : args.companionSources === undefined && mirrorsOn && !args.frozen && body !== undefined && args.resolveSchema !== undefined
+        ? deriveMirrorEstimates(body, args.resolveSchema, { producerValue: currentProducerValue, occurrence })
+        : undefined
     const inner = deriveCompanions({
       def: body,
-      sourceSnapshot: sourceSnapshot(body, frame.frame.instancePath, false),
+      sourceSnapshot: innerSnapshot,
       occurrence,
       ...recordedProducerArgs,
       resolveSchema: args.resolveSchema,

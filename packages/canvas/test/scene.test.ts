@@ -61,6 +61,48 @@ const measure: TextMeasurer = (text) => text.length * 6
 const widgetMeasure: WidgetMeasure = (spec) =>
   spec.options['multiline'] === true ? { viewId: 'core.text', rows: 2 } : { viewId: 'core.line', rows: 1 }
 
+it('colours projected wall wires from their solved producer without specializing Any', () => {
+  const image: TypeExpr = { kind: 'concrete', name: 'IMAGE' }
+  const variable: TypeExpr = { kind: 'variable', templateId: 'T' }
+  for (const sourceType of [variable, { kind: 'wildcard' } as TypeExpr]) {
+    const schema = (type: string, body: NodeSchema['body']): NodeSchema => ({
+      type, displayName: type, category: 'test', source: 'v3', isOutputNode: false, body,
+    })
+    const schemas = [
+      schema('Source', [{ kind: 'output', id: 'out', type: sourceType }]),
+      schema('Pass', [{ kind: 'input', id: 'in', type: variable, optional: false }, { kind: 'output', id: 'out', type: variable }]),
+      schema('Sink', [{ kind: 'input', id: 'in', type: image, optional: false }]),
+    ]
+    const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'wall-wire-types', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 1, nets: {}, reroutes: {}, nodes: {
+        source: { id: 'source', type: 'Source', values: {} }, use: { id: 'use', type: '#body', values: {} },
+        ordinarySource: { id: 'ordinarySource', type: 'Source', values: {} },
+        ordinaryPass: { id: 'ordinaryPass', type: 'Pass', values: {} }, ordinarySink: { id: 'ordinarySink', type: 'Sink', values: {} },
+      }, links: {
+        wall: { id: 'wall', from: { node: 'source', port: 'out' }, to: { node: 'use', port: 'input' } },
+        ordinary: { id: 'ordinary', from: { node: 'ordinarySource', port: 'out' }, to: { node: 'ordinaryPass', port: 'in' } },
+        demand: { id: 'demand', from: { node: 'ordinaryPass', port: 'out' }, to: { node: 'ordinarySink', port: 'in' } },
+      } },
+      body: { id: 'body', name: 'Body', nextOrdinal: 1, nets: {}, reroutes: {}, nodes: {
+        pass: { id: 'pass', type: 'Pass', values: {} }, sink: { id: 'sink', type: 'Sink', values: {} },
+      }, links: { demand: { id: 'demand', from: { node: 'pass', port: 'out' }, to: { node: 'sink', port: 'in' } } },
+      boundary: { body: [{ kind: 'input', id: 'input', binds: { kind: 'port', node: 'pass', port: 'in' } }] } },
+    }, view: { graphs: { root: { nodes: { use: { frame: { open: true } } } } } } }).document!
+    const resolve = documentResolver(document, (type) => schemas.find((schema) => schema.type === type))
+    const open = buildScene({ document, graphId: 'root', resolve, tokens: defaultTokens, measure, widgetMeasure })
+    const entered = buildScene({ document, graphId: 'body', resolve, tokens: defaultTokens, measure, widgetMeasure,
+      occurrence: { owner: { instancePath: [], node: asNodeId('use') }, plannerAvailable: true },
+    })
+    const expected = sourceType.kind === 'wildcard' ? undefined : 'IMAGE'
+    expect(open.links.find((link) => link.id === 'ordinary')?.typeName).toBe(expected)
+    for (const scene of [open, entered]) {
+      const wire = scene.links.find((link) => link.boundary === true && link.to.kind === 'port')!
+      expect(wire.typeName).toBe(expected)
+      expect(wire.fromType).toEqual(sourceType.kind === 'wildcard' ? sourceType : image)
+    }
+  }
+})
+
 it('keeps duplicate wall pins individually targetable and fans their wires without moving earlier pins', () => {
   const type: TypeExpr = { kind: 'concrete', name: 'INT' }
   const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
@@ -267,6 +309,51 @@ it.each([false, true])('joins both boundary wire legs without changing the defin
   expect(store.undo()).toBe(true)
   expect(buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, resolve),
     tokens: defaultTokens, measure, widgetMeasure }).nodes.some((node) => node.source?.nodeId === 'inner')).toBe(true)
+})
+
+it('removes a disconnected output span and its parent delivery only in the edited use, with one undo', () => {
+  const type = { kind: 'concrete', name: 'IMAGE' } as const
+  const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: true,
+    body: [{ kind: 'input', id: 'in', type, optional: false }, { kind: 'output', id: 'out', type }] }
+  const native = (name: string) => name === 'Pass' ? schema : undefined
+  const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'output-span', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 10, nets: {}, reroutes: {}, nodes: {
+      first: { id: 'first', type: '#body', values: {} }, second: { id: 'second', type: '#body', values: {} },
+      sink: { id: 'sink', type: 'Pass', values: {} }, other: { id: 'other', type: 'Pass', values: {} },
+    }, links: {
+      firstWire: { id: 'firstWire', from: { node: 'first', port: 'result' }, to: { node: 'sink', port: 'in' } },
+      secondWire: { id: 'secondWire', from: { node: 'second', port: 'result' }, to: { node: 'other', port: 'in' } },
+    } },
+    body: { id: 'body', name: 'Body', nextOrdinal: 10, nets: {}, reroutes: {}, links: {},
+      nodes: { inner: { id: 'inner', type: 'Pass', values: {} } }, boundary: { body: [
+        { kind: 'output', id: 'result', binds: { kind: 'port', node: 'inner', port: 'out' } },
+      ] } },
+  }, view: { graphs: { root: { nodes: {
+    first: { position: { x: 0, y: 0 }, frame: { open: true, width: 400, height: 300 } },
+  } } } } }).document!
+  const store = new DocumentStore(document, coreCommandRegistry())
+  const scene = () => buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, native),
+    tokens: defaultTokens, measure, widgetMeasure })
+  const before = scene()
+  const span = before.links.find((link) => link.boundary && link.to.kind === 'port' && link.to.node === 'first')!
+  const plan = planOccurrenceLinkMutation(store.doc, native, { kind: 'disconnect',
+    owner: { instancePath: [], node: asNodeId('first') }, bodyGraph: 'body', link: span.effectiveIdentity! })
+  expect(plan.ok).toBe(true)
+  if (!plan.ok) throw new Error(JSON.stringify(plan.diagnostics))
+  expect(store.dispatch(plan.invocation).ok).toBe(true)
+  expect(scene().links.map((link) => link.id)).toEqual(['secondWire'])
+  expect(scene().diagnostics).toEqual([])
+  expect(scene().nodes.find((node) => node.id === 'first')!.layout.pins)
+    .toEqual(before.nodes.find((node) => node.id === 'first')!.layout.pins)
+  expect(store.doc.graphs.body).toEqual(document.graphs.body)
+  for (const node of ['first', 'second']) {
+    const entered = buildScene({ document: store.doc, graphId: 'body', resolve: documentResolver(store.doc, native),
+      tokens: defaultTokens, measure, widgetMeasure,
+      occurrence: { owner: { instancePath: [], node: asNodeId(node) }, plannerAvailable: true } })
+    expect(entered.links.map((link) => link.id)).toEqual(node === 'first' ? [] : ['boundary:outputs:result'])
+  }
+  expect(store.undo()).toBe(true)
+  expect(scene().links).toEqual(before.links)
 })
 
 function sceneOf(workflow: string, graphId = 'g0') {

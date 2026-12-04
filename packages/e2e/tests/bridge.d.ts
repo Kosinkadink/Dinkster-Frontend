@@ -34,6 +34,7 @@ interface DinksterBridgeSceneNode {
       inputId?: string
       viewId?: string
       representationId?: string
+      repeatPin?: { side: 'in' | 'out'; port: string }
       /** Field rows: the input port (and members) the row edits. */
       address?: { port: string; members?: readonly string[] }
       /** Field rows shown on the subgraph node without a wire. */
@@ -162,6 +163,7 @@ interface DinksterBridgeTab {
       graphs: Record<
         string,
         {
+          keepUnusedPins?: boolean
           nodes: Record<
             string,
             {
@@ -170,6 +172,7 @@ interface DinksterBridgeTab {
               title?: string
               virtual?: true
               values: Record<string, unknown>
+              region?: import('@dinkster/core').RegionContract
               controllers?: Record<string, string>
               dynamic?: Record<string, {
                 selected?: string
@@ -385,6 +388,7 @@ interface DinksterTestBridge {
     saveWorkflow(tabId: string): Promise<boolean>
     importWorkflowFile(file: Pick<File, 'name' | 'text'>): Promise<boolean>
     selectionExecutionScopes(tab: DinksterBridgeTab, nodeIds: readonly string[]): unknown
+    readonly selectionScopesChanged: import('@dinkster/core').Signal<number>
     previewSelectionExecutionScopes(tab: DinksterBridgeTab, nodeIds: readonly string[]): {
       readonly upTo?: import('@dinkster/core').ExecutionScope
     } | undefined
@@ -517,6 +521,7 @@ interface DinksterTestBridge {
         protocol: 'v1' | 'dinkster'
         scopedClient: Pick<import('@dinkster/client').RefreshableScopedClient, 'remoteChoices'>
         lookups: Pick<import('@dinkster/client').LookupClient, 'request'>
+        lookupGeneration: { update(fn: (value: number) => number): void }
         connection: Pick<import('@dinkster/client').DinksterConnection,
           'fetchMountSettings' | 'fetchMountLocations' | 'fetchModelSettings' | 'retryMount' | 'principalGeneration'> & {
           status: { get(): string }
@@ -665,9 +670,11 @@ interface DinksterTestBridge {
         from:
           | { kind: 'port'; node: string; port: string }
           | { kind: 'reroute'; reroute: string }
+          | { kind: 'boundary'; side: 'inputs' | 'outputs'; item: string }
         to:
           | { kind: 'port'; node: string; port: string }
           | { kind: 'reroute'; reroute: string }
+          | { kind: 'boundary'; side: 'inputs' | 'outputs'; item: string }
         x1: number
         y1: number
         x2: number
