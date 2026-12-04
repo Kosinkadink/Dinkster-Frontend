@@ -1014,21 +1014,28 @@ export function deriveSceneOverlays(args: {
   const recordedProducerArgs = {
     execNodes: exec?.nodes,
     frozen: args.frozen,
-    runtimeIdsOf: (nodeId: string) => draftAffected.has(nodeId) ? [] : ownRuntimeIds?.(nodeId) ?? [],
+    runtimeIdsOf: (nodeId: string, path?: readonly string[]) => {
+      if (path === undefined || JSON.stringify(path) === JSON.stringify(instancePath)) return draftAffected.has(nodeId) ? [] : ownRuntimeIds?.(nodeId) ?? []
+      if (exec === undefined) return []
+      return occurrencesForView({ instancePath: path, runtimeIds: new Set(Object.keys(exec.nodes)), toSource: executionToSource }).own.get(nodeId) ?? []
+    },
     exactProducer: args.exactProducer,
     retainedRuntimeIds: args.retainedRuntimeIds,
     ...(exec?.artifact?.provenance.outputAliases !== undefined
       ? { outputAliases: exec.artifact.provenance.outputAliases }
       : {}),
   }
-  const currentProducerValue = (nodeId: string, outputId: string): Json | undefined => {
-    const display = recordedProducerDisplay(recordedProducerArgs, nodeId, outputId, true)
+  const currentProducerValue = (nodeId: string, outputId: string, path?: readonly string[]): Json | undefined => {
+    const display = recordedProducerDisplay(recordedProducerArgs, nodeId, outputId, true, path)
     return display?.stale === true ? undefined : display?.value
   }
   const estimates =
     mirrorsOn && !args.frozen && args.def !== undefined && args.resolveSchema !== undefined
       ? deriveMirrorEstimates(args.def, args.resolveSchema, {
           producerValue: currentProducerValue,
+          ...(args.doc === undefined || instancePath === undefined ? {} : {
+            occurrence: { document: args.doc, instancePath },
+          }),
         })
       : undefined
 
@@ -1046,11 +1053,31 @@ export function deriveSceneOverlays(args: {
 
   const derived = deriveCompanions({
     def: args.def,
+    ...(args.doc === undefined || instancePath === undefined ? {} : { occurrence: { document: args.doc, instancePath } }),
     ...recordedProducerArgs,
     tapValueOf,
     resolveSchema: args.resolveSchema,
     estimates,
   })
+
+  const subgraphOccurrences = new Map<string, number>()
+  if (args.doc !== undefined) {
+    const visited = new Set<string>()
+    const pending: string[] = [args.doc.root]
+    while (pending.length > 0) {
+      const graphId = pending.pop()!
+      if (visited.has(graphId)) continue
+      visited.add(graphId)
+      const graph = args.doc.graphs[graphId]
+      if (graph === undefined) continue
+      for (const node of Object.values(graph.nodes)) {
+        const defId = subgraphDefIdOf(node.type)
+        if (defId === undefined) continue
+        subgraphOccurrences.set(defId, (subgraphOccurrences.get(defId) ?? 0) + 1)
+        pending.push(defId)
+      }
+    }
+  }
 
   const badges: Record<string, NodeBadge[]> = {}
   for (const n of scene.nodes) {
@@ -1096,8 +1123,7 @@ export function deriveSceneOverlays(args: {
     if (warningLines.length > 0) list.push(problemBadge(PROBLEM_WARNING_BADGE, warningLines.length))
     if (n.isSubgraph) {
       const defId = subgraphDefIdOf(n.node.type)
-      const occurrences = defId === undefined || args.doc === undefined ? 1 : Object.values(args.doc.graphs).reduce((count, graph) =>
-        count + Object.values(graph.nodes).filter((node) => subgraphDefIdOf(node.type) === defId).length, 0)
+      const occurrences = defId === undefined || args.doc === undefined ? 1 : subgraphOccurrences.get(defId) ?? 0
       list.push(subgraphBadge(occurrences))
     }
     else if (args.reviewReplacements === true && (args.replacementNodes?.has(n.id) || s !== undefined && isDeprecated(s))) list.push(DEPRECATED_BADGE)

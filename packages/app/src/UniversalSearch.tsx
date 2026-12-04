@@ -1,7 +1,13 @@
 import { createDeferred, createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js'
 import { createSearchSession, decodeSearchHostAction, type SearchGroup, type SearchHostAction, type SearchResult } from '@dinkster/core'
 import Search from 'lucide-solid/icons/search'
-import { AppWindow, Download, PanelTop, SlidersHorizontal, SquareTerminal, Workflow, type LucideIcon } from 'lucide-solid'
+import type { LucideIcon } from 'lucide-solid'
+import AppWindow from 'lucide-solid/icons/app-window'
+import Download from 'lucide-solid/icons/download'
+import PanelTop from 'lucide-solid/icons/panel-top'
+import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal'
+import SquareTerminal from 'lucide-solid/icons/square-terminal'
+import Workflow from 'lucide-solid/icons/workflow'
 import {
   BlueprintIcon,
   ProductSearch,
@@ -78,6 +84,7 @@ export function UniversalSearch(props: { app: AppState }) {
       return { ...(tab ? { activeTab: { id: tab.id, title: tab.title } } : {}), selection: { nodes: props.app.canvasBridge.get()?.selectedNodes() ?? [] } }
     },
     boost: (provider, item) => {
+      if (provider.id === 'core.nodes' && item.score !== 0) return 0
       const index = searchRecents(props.app.settings).indexOf(`${provider.id}:${item.id}`)
       return index < 0 ? 0 : Math.max(0.005, 0.05 - index * 0.005)
     },
@@ -141,7 +148,7 @@ export function UniversalSearch(props: { app: AppState }) {
     const icon = KIND_ICONS[group.id]
     const action = hostAction(item)
     const setting = switchSetting(action)
-    const base: ProductSearchRow = { key: ref.key, title: item.title, ...(icon === undefined ? {} : { icon }) }
+    const base: ProductSearchRow = { key: ref.key, title: item.title, fuzzyTitle: group.id === 'core.nodes', ...(icon === undefined ? {} : { icon }) }
     if (group.id === 'core.commands') return { ...base, ...(item.detail === undefined ? {} : { keys: shortcutKeys(item.detail) }) }
     if (setting !== undefined) {
       return {

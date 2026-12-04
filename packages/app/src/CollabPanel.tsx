@@ -1,4 +1,6 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js'
+import RotateCw from 'lucide-solid/icons/rotate-cw'
+import Users from 'lucide-solid/icons/users'
 import type { CollabSessionDescriptor, SharedSessionStatus } from '@dinkster/core'
 import type { AppState, CollabTabState, Tab } from './app-state.js'
 import type { BoardEntry } from './board-workspace.js'
@@ -322,6 +324,7 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
           {(entry) => {
             const status = useSignal(entry.session.status)
             const remotes = 'presence' in entry ? useSignal(entry.presence.remotes) : () => undefined
+            const selfIdentity = 'presence' in entry ? useSignal(entry.presence.selfIdentity) : () => undefined
             const settingsRevision = useSignal(props.app.settings.changed)
             const [appliedProposals, setAppliedProposals] = createSignal<ReadonlySet<string>>(new Set())
             const [dismissedProposals, setDismissedProposals] = createSignal<ReadonlySet<string>>(new Set())
@@ -380,7 +383,7 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
                   >
                     <li>
                       <span class="collab-swatch" style={{ background: actorColor(props.app.collabActorId) }} />
-                      <code>{actorLabel(props.app.collabActorId)}</code>
+                      <code>{actorLabel(props.app.collabActorId, selfIdentity(), message)}</code>
                       <span class="collab-you">You</span>
                     </li>
                     <For each={[...(remotes()?.values() ?? [])]}>
@@ -388,7 +391,7 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
                         <li data-testid="collab-participant" data-actor-id={remote.actorId}>
                           <span class="collab-swatch" style={{ background: actorColor(remote.actorId) }} />
                           <span class="collab-participant-identity">
-                            <code>{remote.identity?.displayName ?? actorLabel(remote.actorId)}</code>
+                            <code>{actorLabel(remote.actorId, remote.identity, message)}</code>
                             <Show when={remote.activity}>{(activity) => (
                               <span class="collab-participant-identity" data-testid="agent-activity" aria-live="polite">
                                 <small>{message('collab.agentActivity.status', { tool: activity().tool, status: activity().status })}</small>
@@ -428,7 +431,7 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
                             <li class="collab-proposal-card dinkster-list-row" data-testid="collab-proposal" data-proposal-id={proposal.id}>
                               <header>
                                 <span class="collab-proposal-agent">
-                                  <strong>{remote.identity?.displayName ?? actorLabel(remote.actorId)}</strong>
+                                  <strong>{actorLabel(remote.actorId, remote.identity, message)}</strong>
                                   <span class="collab-agent">agent</span>
                                 </span>
                                 <code>{proposal.settingId}</code>
@@ -446,21 +449,21 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
                               </dl>
                               <Show when={proposal.note !== undefined}><p class="collab-proposal-note">{proposal.note}</p></Show>
                               <div class="collab-proposal-actions">
-                                <button
+                                <ProductButton
                                   type="button"
-                                  class="collab-primary-action"
+                                  variant="accent"
                                   data-testid="collab-proposal-apply"
                                   disabled={definition() === undefined || !valid() || applied()}
                                   onClick={() => {
                                     props.app.settings.set(proposal.settingId, proposal.value)
                                     updateProposalState(setAppliedProposals, key)
                                   }}
-                                >{applied() ? 'Applied' : 'Apply'}</button>
-                                <button
+                                >{applied() ? 'Applied' : 'Apply'}</ProductButton>
+                                <ProductButton
                                   type="button"
                                   data-testid="collab-proposal-dismiss"
                                   onClick={() => updateProposalState(setDismissedProposals, key)}
-                                >Dismiss</button>
+                                >Dismiss</ProductButton>
                               </div>
                             </li>
                           )
@@ -472,7 +475,7 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
 
                 <Show when={ending()} fallback={
                   <div class="collab-current-actions">
-                    <button
+                    <ProductButton
                       type="button"
                       data-testid="collab-leave"
                       data-action-state={isPending('leave') ? 'pending' : 'idle'}
@@ -482,16 +485,16 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
                     >
                       <Show when={isPending('leave')}><span class="collab-spinner" aria-hidden="true" /></Show>
                       {isPending('leave') ? 'Leaving...' : 'Leave session'}
-                    </button>
-                    <button
+                    </ProductButton>
+                    <ProductButton
                       ref={endButton}
                       type="button"
-                      class="danger"
+                      variant="danger"
                       data-testid="collab-end"
                       onClick={() => askToEnd(entry.descriptor.sessionId)}
                     >
                       End for everyone
-                    </button>
+                    </ProductButton>
                   </div>
                 }>
                   <div class="collab-end-confirm" data-testid="collab-end-confirm" role="group" aria-label="Confirm ending session">
@@ -517,6 +520,8 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
         <span class="collab-eyebrow">Available now</span>
         <ProductPanelHeader headingId="collab-join-heading" title="Shared sessions" actions={
           <ProductButton
+            icon={RotateCw}
+            labels={['Refreshing...', 'Refresh']}
             type="button"
             data-testid="collab-refresh"
             data-action-state={isPending('refresh') ? 'pending' : 'idle'}
@@ -525,7 +530,6 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
             disabled={backend() === undefined}
             onClick={() => void refresh()}
           >
-            <Show when={isPending('refresh')}><span class="collab-spinner" aria-hidden="true" /></Show>
             {isPending('refresh') ? 'Refreshing...' : 'Refresh'}
           </ProductButton>
         } />
@@ -556,6 +560,8 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
                         : session.documentId}
                       secondary={<>{session.documentKind === 'board' ? 'Board - ' : ''}<code>{session.sessionId}</code> - Revision {session.revision}</>}
                       actions={<ProductButton
+                        icon={Users}
+                        labels={['Joining...', 'Join session']}
                         type="button"
                         variant="primary"
                         data-testid="collab-join"
@@ -564,7 +570,6 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
                         aria-disabled={isPending(key)}
                         onClick={() => join(session.sessionId, session.documentKind === 'board')}
                       >
-                        <Show when={isPending(key)}><span class="collab-spinner" aria-hidden="true" /></Show>
                         {isPending(key) ? 'Joining...' : 'Join session'}
                       </ProductButton>}
                     />

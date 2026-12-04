@@ -8,6 +8,7 @@ import {
   asNodeId,
   asPromptId,
   type NodeSchema,
+  type Signal,
   type WorkflowDocument,
 } from '@dinkster/core'
 import { render } from 'solid-js/web'
@@ -184,6 +185,8 @@ describe('workspace promotion queueing', () => {
 
   it.each(['promoted', 'edited', 'reopened'] as const)('applies a staged asset only to its unchanged continuation: %s', async (action) => {
     const { app, enableAuthority } = await workspaceApp(false)
+    const status = app.connection.status as Signal<ReturnType<typeof app.connection.status.get>>
+    status.set('connected')
     const schema: NodeSchema = { ...outputSchema, body: [{ kind: 'input', id: 'asset', optional: false,
       type: { kind: 'concrete', name: 'ASSET' },
       widget: { widgetType: 'ASSET', kind: 'file/binary', options: { accept: ['application/x-safetensors'] } },

@@ -176,6 +176,21 @@ describe('formula vector file', () => {
     }
   })
 
+  it('enumerates ordered group keys without treating an inactive group as empty', () => {
+    const scope = { names: new Map<string, FormulaNameKind>([['layers', 'group'], ['mode.layers', 'group'], ['count', 'int']]) }
+    const formula = Formula.parse('join(",", keys(layers))', scope)
+    expect(formula.evaluate({ groupKeys: new Map([['layers', ['layer9', 'layer2']]]) }))
+      .toEqual({ kind: 'value', value: 'layer9,layer2' })
+    expect(formula.evaluate({ groupKeys: new Map([['layers', []]]) }))
+      .toEqual({ kind: 'value', value: '' })
+    expect(formula.evaluate({ })).toEqual({ kind: 'unknown' })
+    expect(Formula.parse('keys(mode.layers)', scope).evaluate({ groupKeys: new Map([['mode.layers', ['blue', 'red']]]) }))
+      .toEqual({ kind: 'value', value: ['blue', 'red'] })
+    for (const text of ['keys(count)', 'keys(missing)', 'keys("layers")', 'keys([])']) {
+      expect(() => Formula.parse(text, scope)).toThrow('keys() takes the name of a group')
+    }
+    expect([...formula.uses().names]).toEqual(['layers'])
+  })
   it('preserves primitive kinds and lazy unknowns in mirror-only aliases', () => {
     const scope: FormulaScope = { names: new Map(), mirrorNames: new Map([['value', 'scalar'], ['items', 'list']]) }
     const scalar = Formula.parse('value', scope)
@@ -194,7 +209,7 @@ describe('formula vector file', () => {
     }
     expect(Formula.parse('42 if True else value', scope).evaluate({})).toEqual({ kind: 'value', value: 42n })
     expect(scalar.evaluate({})).toEqual({ kind: 'unknown' })
-    expect(() => Formula.parse('value', { names: new Map() })).toThrow(/unknown name value/)
+    expect(() => Formula.parse('value', { names: new Map() })).toThrow('unknown name "value"')
   })
 
   it('memoizes shared derived availability without reusing it for demanded reads', () => {

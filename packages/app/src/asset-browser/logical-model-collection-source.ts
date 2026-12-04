@@ -15,6 +15,26 @@ const digestLike = (value: string): boolean => /^(blake3:)?[0-9a-f]{64}$/i.test(
 export const logicalModelVariantName = (variant: LogicalModelVariant): string =>
   variant.localRef?.name ?? (digestLike(variant.variantId) ? shortDigest(variant.variantId) : variant.variantId)
 
+export function modelVersionName(
+  model: LogicalModel,
+  variant: LogicalModelVariant,
+  folders: (version: LogicalModelVariant) => string = (version) => [...new Set(version.providers.map((provider) => provider.label))].join(', '),
+  file = modelVersionFile(variant),
+): string {
+  const distinct = (name: (version: LogicalModelVariant) => string | undefined) => {
+    const value = name(variant)
+    return value && model.variants.every((other) => other === variant || name(other) !== value) ? value : undefined
+  }
+  return distinct((version) => version.precision) || distinct(folders) || file || logicalModelVariantName(variant)
+}
+
+export const modelVersionFile = (variant: LogicalModelVariant): string =>
+  variant.localRef?.virtualPath.replace(/^(?:mounts|model-files)\/[^/]+\//, '') || variant.localRef?.name || ''
+
+export const modelOtherNames = (aliases: readonly string[], variant: LogicalModelVariant, name: string, file: string): readonly string[] =>
+  [...new Set(aliases)].filter((alias) => !/^(?:mounts|model-files)\//.test(alias)
+    && alias !== name && alias !== file && alias !== variant.localRef?.name)
+
 export interface LogicalModelPickDetail {
   readonly modelName: string
   readonly aliases: readonly string[]

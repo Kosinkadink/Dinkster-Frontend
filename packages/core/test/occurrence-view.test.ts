@@ -151,4 +151,41 @@ describe('occurrenceDynamicView', () => {
     expect(inherited.dynamic.size).toBe(0)
   })
 
+  it('assigns counted member edits after every boundary value is projected', () => {
+    const schema: NodeSchema = { ...countOutputSchema, type: 'CountInput', isOutputNode: true,
+      body: [countOutputSchema.body[0]!, {
+        kind: 'group', id: 'items',
+        value: { kind: 'input', id: 'item', type: { kind: 'concrete', name: 'FLOAT' }, optional: false,
+          widget: { widgetType: 'FLOAT', options: {}, default: 0.25 } },
+        keys: { kind: 'numbered', prefix: 'item', start: 0, pad: 0 },
+        grows: { count: 'count' }, minMembers: 0, maxMembers: 8,
+      }] }
+    const resolver = (type: string) => type === schema.type ? schema : undefined
+    const doc = docOf({
+      g0: graph('g0', {
+        first: { id: 'first', type: '#sub', values: { amount: 3, 'rows.item2': 0.75 } },
+        second: { id: 'second', type: '#sub', values: { amount: 1 } },
+      }),
+      sub: graph('sub', { n: { id: 'n', type: schema.type, values: { count: 0 } } }, {
+        body: [
+          { kind: 'input', id: 'rows', binds: { kind: 'construct', node: 'n', port: 'items' } },
+          { kind: 'input', id: 'amount', binds: { kind: 'port', node: 'n', port: 'count' }, promoted: true },
+        ],
+      }),
+    })
+    const before = structuredClone(doc)
+    const first = occurrenceDynamicView(doc, resolver, ['first'])
+    expect(first.valueOwners.get('n')?.get('items.item1')).toEqual({ graphId: 'g0', nodeId: 'first', valueKey: 'rows.item1' })
+    expect(first.valueOwners.get('n')?.get('items.item2')).toEqual({ graphId: 'g0', nodeId: 'first', valueKey: 'rows.item2' })
+    const second = occurrenceDynamicView(doc, resolver, ['second'])
+    expect(second.valueOwners.get('n')?.get('items.item0')).toEqual({ graphId: 'g0', nodeId: 'second', valueKey: 'rows.item0' })
+    expect(second.valueOwners.get('n')?.has('items.item1')).toBe(false)
+    const result = compile({ document: doc, revision: 0, resolve: resolver, scope: { kind: 'full' }, connection: asConnectionId('counts'), schemaHash: 'counts' })
+    expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+    if (!result.ok) throw new Error('counted member compilation failed')
+    expect(result.artifact.prompt['first.n']!.inputs).toEqual({ count: 3, 'items.item0': 0.25, 'items.item1': 0.25, 'items.item2': 0.75 })
+    expect(result.artifact.prompt['second.n']!.inputs).toEqual({ count: 1, 'items.item0': 0.25 })
+    expect(doc).toEqual(before)
+  })
+
 })

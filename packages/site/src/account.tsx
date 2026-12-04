@@ -312,7 +312,10 @@ export function accountView(options: AccountViewOptions) {
         return <h2 class="dinkster-heading">{item.text}</h2>
       case 'section':
         return (
-          <ProductSection title={item.text ?? ''}>
+          <ProductSection
+            {...(item.id ? { id: item.id } : {})}
+            title={item.text ?? ''}
+          >
             {renderBlocks(() => item.blocks ?? [])}
           </ProductSection>
         )

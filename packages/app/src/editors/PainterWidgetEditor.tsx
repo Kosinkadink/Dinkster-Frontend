@@ -1,4 +1,5 @@
 import { canvasPaintTokens } from '@dinkster/canvas'
+import { Check, CircleX, Eraser, Images, X } from 'lucide-solid'
 import { defaultRenditionOf, RequestFailure } from '@dinkster/client'
 import { asNodeId, asPortId, buildRerouteIndex, companionSourcesOf, isAssetRefValue, occurrencesForView, portRefKey } from '@dinkster/core'
 import { ProductColorInput } from '@dinkster/ui'
@@ -11,6 +12,7 @@ import { ProductNumberInput } from '../ProductNumberInput.js'
 import { useAppMessage } from '../locale.js'
 import { failureMessage } from '../request-failure.js'
 import { activeProjectId } from '../projects.js'
+import { useSignal } from '../solid-adapter.js'
 import { UploadDestination } from '../UploadDestination.js'
 import { readUploadDestination, saveUploadDestination } from '../upload-destination.js'
 import { partRow, WidgetEditorController, type WidgetEditorImplementationProps, type WidgetEditorProps } from '../WidgetEditorController.js'
@@ -20,6 +22,7 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
   const message = useAppMessage()
   const ed = props.editor.ed
   const backend = props.editor.app.backendForTab(ed.tab)
+  const backends = useSignal(props.editor.app.backends)
   const project = activeProjectId()
   const [destination, setDestination] = createSignal(readUploadDestination(String(backend.id), project))
   const revision = ed.tab.store.revision
@@ -243,9 +246,9 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
       <ProductField controlId="painter-size" label={message('painterWidget.size')} layout="compact">
         <ProductNumberInput id="painter-size" value={size()} min={1} max={512} integer disabled={busy()} onCommit={(raw) => setSize(Math.max(1, Math.min(512, Number(raw) || 1)))} />
       </ProductField>
-      <ProductButton disabled={busy()} aria-pressed={erase()} onClick={() => setErase(!erase())}>{message('painterWidget.erase')}</ProductButton>
-      <ProductButton disabled={busy()} onClick={() => { canvas.getContext('2d')?.clearRect(0, 0, width, height); ready = baseReady; if (baseReady) setError(undefined) }}>{message('painterWidget.clear')}</ProductButton>
-      <ProductButton disabled={busy()} onClick={() => fileInput.click()}>{message('painterWidget.choose')}</ProductButton>
+      <ProductButton icon={Eraser} disabled={busy()} aria-pressed={erase()} onClick={() => setErase(!erase())}>{message('painterWidget.erase')}</ProductButton>
+      <ProductButton icon={CircleX} disabled={busy()} onClick={() => { canvas.getContext('2d')?.clearRect(0, 0, width, height); ready = baseReady; if (baseReady) setError(undefined) }}>{message('painterWidget.clear')}</ProductButton>
+      <ProductButton icon={Images} disabled={busy()} onClick={() => fileInput.click()}>{message('painterWidget.choose')}</ProductButton>
       <ProductFileInput ref={fileInput} accept="image/*" onChange={(event) => {
         const file = event.currentTarget.files?.[0]
         if (file) void pickFile(file)
@@ -259,12 +262,12 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
       onPointerUp={(event) => { if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId); point = undefined }}
       onPointerCancel={() => { point = undefined }} onLostPointerCapture={() => { point = undefined }} />
     </div>
-    <UploadDestination connection={backend.connection} machine={backend.label} value={destination()} disabled={busy()} onChange={setDestination} />
+    <UploadDestination connection={backend.connection} machine={backend.label} multipleMachines={backends().length > 1} value={destination()} disabled={busy()} onChange={setDestination} />
     <Show when={error()}>{(detail) => <ProductNotice tone="error">{detail()}</ProductNotice>}</Show>
     </div>
     <ProductActionFooter>
-      <ProductButton onClick={props.close}>{message('common.cancel')}</ProductButton>
-      <ProductButton variant="primary" disabled={busy()} loading={busy()} onClick={() => void apply()}>{message('common.apply')}</ProductButton>
+      <ProductButton icon={X} onClick={props.close}>{message('common.cancel')}</ProductButton>
+      <ProductButton icon={Check} variant="primary" disabled={busy()} loading={busy()} onClick={() => void apply()}>{message('common.apply')}</ProductButton>
     </ProductActionFooter>
   </div>
 }
@@ -272,5 +275,5 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
 export const PainterWidgetEditor: Component<WidgetEditorProps> = (props) => {
   const message = useAppMessage()
   return <WidgetEditorController {...props} implementation={PainterImplementation}
-    modal={{ type: 'PAINTER', help: <>{message('painterWidget.help')}</> }} />
+    modal={{ type: 'PAINTER', title: props.ed.label, help: <>{message('painterWidget.help')}</> }} />
 }

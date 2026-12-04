@@ -7,7 +7,21 @@
  */
 import { createEffect, createMemo, createSignal, createUniqueId, For, Match, on, onCleanup, onMount, Show, Switch } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
-import { AudioLines, Ellipsis, Eye, EyeOff, File, Image as ImageIcon, LayoutGrid, Server, Workflow } from 'lucide-solid'
+import ArrowLeft from 'lucide-solid/icons/arrow-left'
+import AudioLines from 'lucide-solid/icons/audio-lines'
+import Ellipsis from 'lucide-solid/icons/ellipsis'
+import Eye from 'lucide-solid/icons/eye'
+import EyeOff from 'lucide-solid/icons/eye-off'
+import File from 'lucide-solid/icons/file'
+import FolderOpen from 'lucide-solid/icons/folder-open'
+import ExternalLink from 'lucide-solid/icons/external-link'
+import LayoutTemplate from 'lucide-solid/icons/layout-template'
+import X from 'lucide-solid/icons/x'
+import Trash2 from 'lucide-solid/icons/trash-2'
+import ImageIcon from 'lucide-solid/icons/image'
+import LayoutGrid from 'lucide-solid/icons/layout-grid'
+import Server from 'lucide-solid/icons/server'
+import Workflow from 'lucide-solid/icons/workflow'
 import { activeLocale, asConnectionId, formatByteSize, loadDocument, type SchemaResolver, type WorkflowDocument } from '@dinkster/core'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import {
@@ -26,7 +40,6 @@ import {
   ProductBrandMark,
   ProductButton,
   ProductConfirmationDialog,
-  ProductDialog,
   ProductErrorBanner,
   ProductField,
   ProductIcon,
@@ -61,12 +74,14 @@ import { ActivityBarButton, IconBar, ShellTooltip, windowBarPlatform } from '../
 import { attachDomTooltips, TooltipController, type DomTooltipTarget } from '../tooltips.js'
 import { useSignal } from '../solid-adapter.js'
 import { DEFAULT_PROJECT_ID } from '../projects.js'
+import { readProjectInstallation } from '../shell-route.js'
 import '@dinkster/ui/styles.css'
 import './projects-page.css'
 import { byProjectTime, formatWhen, projectTime } from './project-facts.js'
 import { WorkflowPicture } from './workflow-picture.js'
 import { EngineLogDialog } from '../EngineRunControl.js'
 import { InstallationsView } from './InstallationsPage.js'
+import { RenameDialog } from './RenameDialog.js'
 import { failureMessage } from '../request-failure.js'
 import { templateCollectionSource, type TemplateCollectionRef } from '../collections.js'
 import { RemoteTemplateCatalog } from '../template-catalog.js'
@@ -75,6 +90,7 @@ import { registerAppSettings } from '../app-settings.js'
 import { ModalSurface } from '../ModalSurface.js'
 import { SettingsDialog, type SettingsViewState } from '../SettingsDialog.js'
 import { TemplatePicker, type ProjectTemplateCatalog, type ProjectTemplateChoice } from './TemplatePicker.js'
+import type { HomeRecovery } from '../home-recovery.js'
 
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
 
@@ -89,10 +105,14 @@ export interface PageInstallation {
 export interface ProjectsSource {
   /** Every project, deleted ones included. */
   listProjects(): Promise<readonly LibraryProject[]>
+  /** Recoverable unsaved workflows in this browser for the current person. */
+  unsavedWorkflows(projects: readonly string[]): Promise<ReadonlyMap<string, number>>
   registerProject(id: string, name: string, creation?: ProjectCreation): Promise<LibraryProject>
   renameProject(project: LibraryProject, name: string): Promise<LibraryProject>
   deleteProject(project: LibraryProject): Promise<LibraryProject>
   restoreProject(project: LibraryProject): Promise<LibraryProject>
+  projectInstallation(project: string): Promise<string | null>
+  selectInstallation(project: LibraryProject, root: string): Promise<LibraryProject>
   listWorkflows(project: string): Promise<readonly LibraryRecord[]>
   needs(project: string): Promise<ProjectNeeds>
   /** A saved workflow's document; undefined when its bytes cannot be read or loaded. */
@@ -122,6 +142,7 @@ export type EngineState = 'stopped' | 'starting' | 'ready' | 'failed'
 
 /** The part of the shell's navigation the page uses. */
 export interface ProjectsPageShell {
+  readonly recovery?: HomeRecovery
   readonly view: () =>
     | { readonly kind: 'projects'; readonly newProject: boolean; readonly installationRoot?: string }
     | { readonly kind: 'editor'; readonly projectId: string }
@@ -129,8 +150,10 @@ export interface ProjectsPageShell {
     | { readonly projectId: string; readonly line: string; readonly reason?: string; readonly failed?: string; readonly showLog?: boolean }
     | undefined
   readonly selectedProjectId: () => string | undefined
+  readonly editorProjectName: () => string | undefined
   openProject(projectId: string, installation?: PageInstallation, projectName?: string): void
   showProjects(options?: { readonly newProject?: boolean; readonly installationRoot?: string }): void
+  returnToEditor(): void
   cancelOpening(): void
 }
 
@@ -158,14 +181,6 @@ function writeFlag(key: string, value: boolean): void {
   }
 }
 
-function readChoice(key: string): string | undefined {
-  try {
-    return globalThis.localStorage?.getItem(key) ?? undefined
-  } catch {
-    return undefined
-  }
-}
-
 function folderName(root: string): string {
   return root.replace(/[\\/]+$/u, '').split(/[\\/]/u).pop() || root
 }
@@ -177,6 +192,12 @@ function processConnection(): DinksterConnection {
 /** The page's reads from the always-on process serving this page. */
 export function processSource(connection: DinksterConnection = processConnection()): ProjectsSource {
   return {
+    async unsavedWorkflows(projects) {
+      const person = (await connection.fetchPrincipals()).find((principal) => principal.self)
+      if (!person) return new Map()
+      const { projectUnsavedWorkflowCount } = await import('../app-state.js')
+      return new Map(projects.map((id) => [id, projectUnsavedWorkflowCount(id, person.principalId)]))
+    },
     async templates() {
       const runtime = await connection.fetchRuntimeSettings()
       if (runtime.features?.templates?.enabled !== true) return undefined
@@ -210,6 +231,17 @@ export function processSource(connection: DinksterConnection = processConnection
     renameProject: (project, name) => connection.renameProject(project.id, name, project.revision),
     deleteProject: (project) => connection.deleteProject(project.id, project.revision),
     restoreProject: (project) => connection.restoreProject(project.id, project.revision),
+    async projectInstallation(project) {
+      return (await readProjectInstallation(project))?.root ?? null
+    },
+    async selectInstallation(project, root) {
+      const response = await fetchRequest(`/supervisor/projects/${encodeURIComponent(project.id)}/installation`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ root, revision: project.revision }),
+      })
+      if (!response.ok) throw await requestFailure(response)
+      return connection.getProject(project.id)
+    },
     needs: (project) => connection.projectNeeds(project),
     async listWorkflows(project) {
       const records: LibraryRecord[] = []
@@ -253,12 +285,17 @@ export function processSource(connection: DinksterConnection = processConnection
           return response.json()
         }),
       ]) as [
-        { state?: EngineState; open?: { root: string; engine: string }; openFolder?: boolean; projectsFolder?: string },
-        { installations?: readonly { root: string }[] },
+        { state?: EngineState; open?: { root: string; engine: string; name?: string; installationId?: string }; openFolder?: boolean; projectsFolder?: string },
+        { installations?: readonly { root: string; name?: string; installationId?: string }[] },
       ]
-      const named = (root: string, engine = 'main'): PageInstallation => ({ root, engine, name: folderName(root) })
-      const all = (rows.installations ?? []).map((row) => named(row.root))
-      const open = status.open ? named(status.open.root, status.open.engine) : undefined
+      const named = (root: string, engine = 'main', name?: string): PageInstallation => ({
+        root, engine, name: name?.trim() || folderName(root),
+      })
+      const opened = status.open
+      const current = opened && rows.installations?.find((row) => row.root === opened.root
+        || (opened.installationId && row.installationId === opened.installationId))
+      const all = (rows.installations ?? []).map((row) => named(row.root, 'main', row.name))
+      const open = opened ? named(current?.root ?? opened.root, opened.engine, current?.name ?? opened.name) : undefined
       if (open && !all.some((row) => row.root === open.root)) all.unshift(open)
       return {
         all,
@@ -356,14 +393,11 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
     const detach = attachDomTooltips(frame, tooltips)
     const unsubscribe = tooltips.subscribe(() => setTooltip(tooltips.visible))
     let locale = settings.get<string>('dinkster.locale')
-    let theme = settings.get<string>('dinkster.theme')
     const publishAppearance = settings.changed.subscribe(() => {
       const nextLocale = settings.get<string>('dinkster.locale')
-      const nextTheme = settings.get<string>('dinkster.theme')
-      if (nextLocale === locale && nextTheme === theme) return
+      if (nextLocale === locale) return
       locale = nextLocale
-      theme = nextTheme
-      // Boot owns appearance, including the desktop's automatic language.
+      // Boot owns the desktop's automatic language.
       window.dispatchEvent(new StorageEvent('storage', { key: SETTINGS_STORAGE_KEY }))
     })
     const receiveStorage = (event: StorageEvent) => settings.refreshFromStorage(event.key)
@@ -399,7 +433,15 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
       <ProductWindowToolbar
         title={message('shell.applicationControls')}
         platform="linux"
-        brand={<Show when={!logoInLeftBar()}>{logo()}</Show>}
+        brand={<>
+          <Show when={!logoInLeftBar()}>{logo()}</Show>
+          <Show when={props.shell.editorProjectName()}>{(name) => (
+            <ProductButton data-tooltip-label={message('projects.action.returnToEditor')}
+              onClick={() => props.shell.returnToEditor()}>
+              <ProductIcon icon={ArrowLeft} />{name()}
+            </ProductButton>
+          )}</Show>
+        </>}
         search={<></>}
         actions={<></>}
       />
@@ -425,6 +467,12 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
           </For>
         </IconBar>
         <div class="projects-page-body dinkster-root">
+          <Show when={props.shell.recovery?.state() === 'failed' && !props.shell.recovery.bannerDismissed()}>
+            <ProductErrorBanner onDismiss={() => props.shell.recovery?.dismissBanner()}
+              action={<ProductTextButton label={message('common.tryAgain')} pending={props.shell.recovery?.retrying()} onClick={() => { void props.shell.recovery?.retry() }} />}>
+              {message('shell.status.notAnsweringSentence')}
+            </ProductErrorBanner>
+          </Show>
           <Switch>
             <Match when={place() === 'projects'}>
               <ProjectsView shell={props.shell} source={source} onCount={setCount} onEngine={setEngine} onSetupStatusChange={setSetupStatus} />
@@ -437,12 +485,17 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
       </div>
       <footer class="statusbar statusbar-state" aria-label={message('shell.applicationStatus')}>
         <div class="status-items">
-          <span class="status-item status-connection projects-page-status" data-state={engineDot(engine().state)}>
+          <span class="status-item status-connection projects-page-status"
+            data-recovery={props.shell.recovery?.state() !== 'ready' ? props.shell.recovery?.state() : undefined}
+            data-state={props.shell.recovery && props.shell.recovery.state() !== 'ready' ? props.shell.recovery.state() : engineDot(engine().state)}>
             <span class="status-connection-dot" aria-hidden="true" />
             <span class="status-connection-name">{message('projects.status.local')}</span>
-            <Show when={!openingLine() && setupStatus()}>{(status) => <span>{message(status() === 'setting-up' ? 'shell.status.settingUp' : 'shell.status.notSetUp')}</span>}</Show>
+            <Show when={(!props.shell.recovery || props.shell.recovery.state() === 'ready') && !openingLine() && setupStatus()}>{(status) => <span>{message(status() === 'setting-up' ? 'shell.status.settingUp' : 'shell.status.notSetUp')}</span>}</Show>
           </span>
-          <Show when={openingLine() || (!setupStatus() && engine().state)}><span class="status-item" data-testid="projects-engine-status">
+          <Show when={props.shell.recovery && props.shell.recovery.state() !== 'ready'}>
+            <span class="status-item" role="status">{message(props.shell.recovery?.state() === 'failed' ? 'shell.opening.notAnswering' : 'shell.status.restarting')}</span>
+          </Show>
+          <Show when={(!props.shell.recovery || props.shell.recovery.state() === 'ready') && (openingLine() || (!setupStatus() && engine().state))}><span class="status-item" data-testid="projects-engine-status">
             {openingLine() ?? (engine().notSetUp ? message('shell.status.notSetUp')
               : engine().state === 'ready' && engine().open
               ? message('projects.status.ready', { installation: engine().open!.name })
@@ -481,13 +534,17 @@ export function ProjectsView(props: {
 }) {
   const message = useAppMessage()
   const locale = useSignal(activeLocale)
+  const read = <T,>(work: () => Promise<T>): Promise<T> => props.shell.recovery?.read(work) ?? work()
   // A read that fails resolves to null, so one missing route leaves the rest of the page working.
   const readPage = async () => {
     const [projects, installations] = await Promise.all([
-      props.source.listProjects().then(byProjectTime, () => null),
-      props.source.installations().catch(() => null),
+      read(() => props.source.listProjects()).then(byProjectTime, () => null),
+      read(() => props.source.installations()).catch(() => null),
     ])
-    return { projects, installations }
+    const unsaved = installations?.engine === 'ready'
+      ? await props.source.unsavedWorkflows(projects?.map((project) => project.id) ?? []).catch(() => new Map<string, number>())
+      : new Map<string, number>()
+    return { projects, installations, unsaved }
   }
   const page = createPageLoad<Awaited<ReturnType<typeof readPage>>>()
   const rereadPage = () => page.load(readPage)
@@ -503,17 +560,27 @@ export function ProjectsView(props: {
   }
   const painted = () => page.value() !== undefined
   const projectHeading = createUniqueId()
-  const renameForm = createUniqueId()
   const folderChooser = createFolderChooser()
   void rereadPage()
+  createEffect(on(() => props.shell.recovery?.revision(), () => { void rereadPage() }, { defer: true }))
   const firstRun = () => installations()?.all.length === 0 || installations()?.settingUp === true
   onMount(() => {
     const reread = () => {
       void rereadPage()
     }
+    const storage = (event: StorageEvent) => {
+      if (event.key === null || /\.openTabs(?:Candidate\.|DocumentCandidate\.|$)/u.test(event.key)) reread()
+    }
     globalThis.addEventListener('focus', reread)
-    onCleanup(() => globalThis.removeEventListener('focus', reread))
+    globalThis.addEventListener('storage', storage)
+    onCleanup(() => {
+      globalThis.removeEventListener('focus', reread)
+      globalThis.removeEventListener('storage', storage)
+    })
   })
+  createEffect(on(() => props.shell.view().kind, (kind, previous) => {
+    if (kind === 'projects' && previous === 'editor') void rereadPage()
+  }))
   // The list holds deleted projects too; they show only under "Deleted projects".
   const live = () => projects()?.filter((project) => !project.deleted)
   const setupOnly = () => firstRun() && !projects()?.length
@@ -533,24 +600,26 @@ export function ProjectsView(props: {
   const [narrowDetail, setNarrowDetail] = createSignal(!!props.shell.selectedProjectId())
   const [bannerShown, setBannerShown] = createSignal(true)
   const [folderFailed, setFolderFailed] = createSignal<string>()
-  const [runsOnChoice, setRunsOnChoice] = createSignal(0)
+  const [installationChanging, setInstallationChanging] = createSignal(false)
+  const [installationError, setInstallationError] = createSignal<string>()
   const [hiddenChange, setHiddenChange] = createSignal(0)
   const [restoreFailed, setRestoreFailed] = createSignal<string>()
 
   const selected = createMemo(() => live()?.find((project) => project.id === (chosen() ?? props.shell.selectedProjectId())) ?? live()?.[0])
   const selectedId = () => selected()?.id
   const readDetail = async (project: LibraryProject) => {
-    const [workflows, outputs, usage, definitions, needs] = await Promise.all([
-      props.source.listWorkflows(project.id).catch(() => null),
-      props.source.listOutputs(project.id, OUTPUT_LIMIT).catch(() => null),
-      props.source.usage(project.id).catch(() => undefined),
-      props.source.definitions(project.id).catch(() => undefined),
-      props.source.needs(project.id).catch(() => { throw new Error(message('projects.detail.failed')) }),
+    const [workflows, outputs, usage, definitions, needs, installation] = await Promise.all([
+      read(() => props.source.listWorkflows(project.id)).catch(() => null),
+      read(() => props.source.listOutputs(project.id, OUTPUT_LIMIT)).catch(() => null),
+      read(() => props.source.usage(project.id)).catch(() => undefined),
+      read(() => props.source.definitions(project.id)).catch(() => undefined),
+      read(() => props.source.needs(project.id)).catch(() => { throw new Error(message('projects.detail.failed')) }),
+      read(() => props.source.projectInstallation(project.id)),
     ])
     const documents = new Map(await Promise.all((workflows ?? []).map(async (workflow) =>
-      [workflow.digest, await props.source.workflowDocument(workflow.digest).catch(() => undefined)] as const,
+      [workflow.digest, await read(() => props.source.workflowDocument(workflow.digest)).catch(() => undefined)] as const,
     )))
-    return { project, workflows, outputs, usage, definitions, documents, needs }
+    return { project, workflows, outputs, usage, definitions, documents, needs, installation }
   }
   const projectDetail = createPageLoad<Awaited<ReturnType<typeof readDetail>>>()
   const [detailArrival, setDetailArrival] = createSignal<'fade' | 'none'>('fade')
@@ -577,11 +646,18 @@ export function ProjectsView(props: {
   }
 
   const runsOn = (project: string): PageInstallation | undefined => {
-    runsOnChoice()
-    const found = installations()
-    if (!found) return undefined
-    const root = readChoice(pageKey(project, 'runsOn'))
-    return found.all.find((row) => row.root === root) ?? found.open ?? found.all[0]
+    const data = projectDetail.value()
+    if (data?.project.id !== project) return undefined
+    return installations()?.all.find((row) => row.root === data.installation)
+  }
+
+  const projectSubtitle = (project: LibraryProject) => {
+    const time = projectTime(project)
+    const opened = time === null ? message('projects.time.neverOpened') : message('projects.time.opened', { when: when(time) })
+    const count = page.value()?.unsaved.get(project.id) ?? 0
+    if (count === 0) return opened
+    const unsaved = message(count === 1 ? 'projects.unsaved.one' : 'projects.unsaved.many', { count })
+    return time === null ? unsaved : `${opened} - ${unsaved}`
   }
 
   const [entries, setEntries] = createStore<ProductProjectEntry[]>([])
@@ -590,11 +666,10 @@ export function ProjectsView(props: {
     if (!list) return
     const now = opening()
     setEntries(reconcile(list.map((project) => {
-      const time = projectTime(project)
       const entry: ProductProjectEntry = {
         id: project.id,
         name: project.name,
-        detail: time === null ? message('projects.time.neverOpened') : message('projects.time.opened', { when: when(time) }),
+        detail: projectSubtitle(project),
       }
       if (now?.projectId === project.id) {
         entry.state = now.failed !== undefined ? 'failed' : 'opening'
@@ -608,7 +683,6 @@ export function ProjectsView(props: {
   const [dialog, setDialog] = createSignal<'rename' | 'delete'>()
   const [dialogError, setDialogError] = createSignal<string>()
   const [busy, setBusy] = createSignal(false)
-  const [newName, setNewName] = createSignal('')
   const [logProject, setLogProject] = createSignal<string>()
   const closeDialog = () => {
     setDialog(undefined)
@@ -627,13 +701,21 @@ export function ProjectsView(props: {
       setBusy(false)
     }
   }
-  const rename = (project: LibraryProject) =>
-    act(async () => {
-      const renamed = await props.source.renameProject(project, newName().trim())
-      await setProjects((list) => list?.map((entry) => (entry.id === renamed.id ? renamed : entry)))
-    })
   const replace = (changed: LibraryProject) =>
     setProjects((list) => list && byProjectTime(list.map((entry) => (entry.id === changed.id ? changed : entry))))
+  const selectInstallation = async (project: LibraryProject, root: string) => {
+    if (installationChanging()) return
+    setInstallationChanging(true)
+    setInstallationError(undefined)
+    try {
+      await replace(await props.source.selectInstallation(project, root))
+    } catch (error) {
+      setInstallationError(failureMessage(error))
+      await rereadPage()
+    } finally {
+      setInstallationChanging(false)
+    }
+  }
   // After Delete the next project down is selected, or the one above when it was the last.
   const remove = (project: LibraryProject) =>
     act(async () => {
@@ -686,8 +768,10 @@ export function ProjectsView(props: {
         ? count > 0 ? message('projects.packs.atLeast', { count }) : message('projects.packs.unknown')
         : count > 0 ? message('projects.packs.needed', { count }) : message('projects.packs.none')
       return {
-        value: value + (added.size > 0 ? message('projects.packs.added', { count: added.size }) : ''),
-        unchecked: unchecked > 0 ? message(count > 0 ? 'projects.packs.uncheckedYet' : 'projects.packs.unchecked', { count: unchecked }) : '',
+        value: unchecked > 0 && count === 0 && added.size > 0
+          ? message('projects.packs.addedOnly', { count: added.size })
+          : value + (added.size > 0 ? message('projects.packs.added', { count: added.size }) : ''),
+        unchecked: unchecked > 0 ? message('projects.packs.uncheckedYet', { count: unchecked }) : '',
         names: [...required, ...added].sort().join('\n'),
       }
     })
@@ -698,7 +782,6 @@ export function ProjectsView(props: {
         <Show when={packs()?.unchecked}><span class="dinkster-project-fact-detail">{'. '}{packs()!.unchecked}</span></Show>
       </span></ProductPageAnswer>,
     }
-    const time = () => projectTime(project())
     const here = () => opening()?.projectId === project().id ? opening() : undefined
     const installation = () => runsOn(project().id)
     const unavailable = () => message(installations() === null ? 'projects.facts.unknownInstallation' : 'projects.open.noInstallation')
@@ -707,7 +790,7 @@ export function ProjectsView(props: {
         label: message('projects.facts.filesFolder'),
         value: <ProductPageAnswer page={page}><ProductPath value={(project().filesFolder ?? project().folder)!} /></ProductPageAnswer>,
         action: <Show when={installations()?.openFolder}>
-          <ProductTextButton label={message('projects.facts.showInFolder')} onClick={() => {
+          <ProductTextButton icon={ExternalLink} label={message('projects.facts.showInFolder')} onClick={() => {
             setFolderFailed(undefined)
             props.source.openFolder(project().id).catch(() => setFolderFailed(project().id))
           }} />
@@ -720,12 +803,9 @@ export function ProjectsView(props: {
           <Show when={installation()}><span class="dinkster-project-fact-detail">{' - '}{message('projects.facts.thisComputer')}</span></Show>
         </ProductPageAnswer>,
         action: <Show when={(installations()?.all.length ?? 0) > 1}>
-          <ProductMenu label={message('projects.facts.change')} items={(installations()?.all ?? []).map((row) => ({
+          <ProductMenu label={message('projects.facts.change')} disabled={installationChanging()} items={(installations()?.all ?? []).map((row) => ({
             label: row.name,
-            onSelect: () => {
-              writeChoice(pageKey(project().id, 'runsOn'), row.root)
-              setRunsOnChoice((n) => n + 1)
-            },
+            onSelect: () => { void selectInstallation(project(), row.root) },
           }))} />
         </Show>,
       },
@@ -742,7 +822,7 @@ export function ProjectsView(props: {
         <Show when={data()} fallback={<ProductProjectHeader title={project().name} />}>
         <ProductProjectHeader
           title={project().name}
-          subtitle={time() === null ? message('projects.time.neverOpened') : message('projects.time.opened', { when: when(time()!) })}
+          subtitle={projectSubtitle(project())}
           actions={
             <Show
               when={here() && here()!.failed === undefined}
@@ -756,7 +836,6 @@ export function ProjectsView(props: {
                       {
                         label: message('projects.menu.rename'),
                         onSelect: () => {
-                          setNewName(project().name)
                           setDialog('rename')
                         },
                       },
@@ -775,6 +854,8 @@ export function ProjectsView(props: {
                   />
                   <Show when={installation() && !firstRun()}>
                     <ProductButton
+                      icon={FolderOpen}
+                      labels={[message('projects.action.tryAgain'), message('projects.action.open'), message('projects.action.opening')]}
                       fill="solid"
                       data-testid="projects-open"
                       onClick={() => open(project())}
@@ -785,8 +866,8 @@ export function ProjectsView(props: {
                 </>
               }
             >
-              <ProductButton onClick={() => props.shell.cancelOpening()}>{message('projects.action.cancel')}</ProductButton>
-              <ProductButton fill="solid" pending>
+              <ProductButton icon={X} onClick={() => props.shell.cancelOpening()}>{message('projects.action.cancel')}</ProductButton>
+              <ProductButton icon={FolderOpen} labels={[message('projects.action.tryAgain'), message('projects.action.open'), message('projects.action.opening')]} fill="solid" pending>
                 {message('projects.action.opening')}
               </ProductButton>
             </Show>
@@ -849,7 +930,8 @@ export function ProjectsView(props: {
               fallback={
                 <ProductPanelMessage
                   tone={workflows() === null ? 'error' : undefined}
-                  message={message(workflows() === null ? 'projects.workflows.unreadable' : 'projects.workflows.empty')}
+                  message={message(workflows() === null ? 'projects.workflows.unreadable'
+                    : (page.value()?.unsaved.get(project().id) ?? 0) > 0 ? 'projects.workflows.noSaved' : 'projects.workflows.empty')}
                   action={workflows() === null ? <ProductTextButton label={message('projects.action.tryAgain')}
                     disabled={projectDetail.pending()} onClick={() => void projectDetail.load(() => readDetail(project()))} /> : undefined}
                 />
@@ -950,38 +1032,18 @@ export function ProjectsView(props: {
         </div>
       </ProductPageLoad>
         <Show when={dialog() === 'rename'}>
-          <ProductDialog title={message('projects.rename.title')} onDismiss={closeDialog} pending={busy()}
-            action={<ProductButton type="submit" form={renameForm} fill="solid" disabled={newName().trim() === '' || busy()}>{message('projects.rename.save')}</ProductButton>}>
-            <form
-              id={renameForm}
-              class="dinkster-stack"
-              onSubmit={(event) => {
-                event.preventDefault()
-                if (newName().trim() !== '') void rename(project())
-              }}
-            >
-              <ProductField
-                label={message('projects.new.name')}
-                {...(dialogError() === undefined ? {} : { error: dialogError()! })}
-              >
-                {(attributes) => (
-                  <ProductTextInput
-                    {...attributes}
-                    value={newName()}
-                    autofocus
-                    onInput={(event) => setNewName(event.currentTarget.value)}
-                  />
-                )}
-              </ProductField>
-            </form>
-          </ProductDialog>
+          <RenameDialog title={message('projects.rename.title')} name={project().name} onDismiss={closeDialog}
+            onSave={async (name) => {
+              const renamed = await props.source.renameProject(project(), name)
+              await setProjects((list) => list?.map((entry) => (entry.id === renamed.id ? renamed : entry)))
+            }} />
         </Show>
         <Show when={dialog() === 'delete'}>
           <ProductConfirmationDialog
             title={message('projects.delete.title', { project: project().name })}
             consequence={message('projects.delete.consequence')}
             error={dialogError()}
-            actionLabel={message('projects.delete.action')}
+            actionIcon={Trash2} actionLabel={message('projects.delete.action')}
             intent="remove"
             pending={busy()}
             onConfirm={() => void remove(project())}
@@ -1095,8 +1157,8 @@ export function ProjectsView(props: {
       setCreationAttempt(attempt)
       if (startWith.kind === 'project') setCopySource(startWith.project)
       const registered = await props.source.registerProject(attempt.id, trimmed, attempt.creation)
-      const project = registered.name === trimmed ? registered : await props.source.renameProject(registered, trimmed)
-      if (installationRoot) writeChoice(pageKey(project.id, 'runsOn'), installationRoot)
+      let project = registered.name === trimmed ? registered : await props.source.renameProject(registered, trimmed)
+      if (installationRoot) project = await props.source.selectInstallation(project, installationRoot)
       await setProjects((list) => byProjectTime([...(list ?? []).filter((entry) => entry.id !== project.id), project]))
       setChosen(project.id)
       setName('')
@@ -1172,7 +1234,7 @@ export function ProjectsView(props: {
           <Show when={startChoice() === 'workflow'}>
             <ProductField label={message('projects.new.workflowFile')} error={workflowError() ?? ''}>{(attributes) => <div class="dinkster-project-form-path">
               <span>{workflowFile()?.name ?? message('projects.new.noWorkflow')}</span>
-              <ProductButton {...attributes} disabled={creationLocked()} onClick={() => workflowInput.click()}>{message('projects.new.chooseWorkflow')}</ProductButton>
+              <ProductButton icon={File} {...attributes} disabled={creationLocked()} onClick={() => workflowInput.click()}>{message('projects.new.chooseWorkflow')}</ProductButton>
               <ProductFileInput ref={workflowInput} accept=".json,application/json" disabled={creationLocked()} onChange={(event) => {
                 const file = event.currentTarget.files?.[0]
                 event.currentTarget.value = ''
@@ -1189,13 +1251,13 @@ export function ProjectsView(props: {
           <span>{message('projects.new.template')}</span>
           <div class="dinkster-project-form-path" role="group" aria-label={message('projects.new.template')}>
             <span classList={{ 'dinkster-description': !templateChoice() }}>{templateChoice()?.name ?? message('projects.new.noTemplate')}</span>
-            <ProductTextButton label={message(templateChoice() ? 'projects.facts.change' : 'projects.new.choose')} disabled={creationLocked()}
+            <ProductTextButton icon={LayoutTemplate} label={message(templateChoice() ? 'projects.facts.change' : 'projects.new.choose')} disabled={creationLocked()}
               onClick={() => { void refreshTemplates().then((catalog) => { if (catalog && !creationLocked()) setPickingTemplate(true) }) }} />
           </div>
         </Show>
         <div class="dinkster-actions">
-          <ProductButton disabled={creating()} onClick={cancelCreation}>{message('projects.action.cancel')}</ProductButton>
-          <ProductButton type="submit" intent="add" fill="solid" disabled={name().trim() === '' || !filesFolder().trim() || !startingContents() || (startChoice() === 'template' && !templateCatalog()) || creating() || readingWorkflow() || choosingFolder()}>
+          <ProductButton icon={X} disabled={creating()} onClick={cancelCreation}>{message('projects.action.cancel')}</ProductButton>
+          <ProductButton icon={FolderOpen} type="submit" intent="add" fill="solid" disabled={name().trim() === '' || !filesFolder().trim() || !startingContents() || (startChoice() === 'template' && !templateCatalog()) || creating() || readingWorkflow() || choosingFolder()}>
             {message('projects.new.create')}
           </ProductButton>
         </div>
@@ -1218,6 +1280,7 @@ export function ProjectsView(props: {
   )
   return (
     <div class="projects-page-content" data-testid="projects-content">
+    <Show when={installationError()}>{(error) => <ProductErrorBanner onDismiss={() => setInstallationError(undefined)}>{error()}</ProductErrorBanner>}</Show>
     <Show when={!pickingTemplate() || !newProject()} fallback={
       <Show when={templateCatalog()}>{(catalog) => <TemplatePicker catalog={catalog()} initial={templateChoice()}
         drawing={(document, resolve) => <WorkflowPicture document={document} resolve={resolve} widgets={widgets} />}
@@ -1316,11 +1379,3 @@ const ENGINE_WORDS: Record<EngineState, string> = {
 /** The connection dot: grey with no engine, the editor's green when one is ready, warning otherwise. */
 const engineDot = (state: EngineState | undefined) =>
   state === 'ready' ? 'connected' : state === 'starting' || state === 'failed' ? state : 'no-engine'
-
-function writeChoice(key: string, value: string): void {
-  try {
-    globalThis.localStorage?.setItem(key, value)
-  } catch {
-    // Storage that refuses writes keeps the default installation.
-  }
-}

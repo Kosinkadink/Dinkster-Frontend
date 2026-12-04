@@ -18,6 +18,7 @@ export interface UnusableGraphicsCard {
   readonly reason: 'driver-too-old' | 'card-too-old' | 'detection-tool-missing' | 'detection-tool-failed' | 'no-published-build'
   readonly minimumDriver?: string
   readonly driver?: string | null
+  readonly driverSource?: 'kernel' | 'module'
   readonly tool?: string
 }
 
@@ -33,7 +34,7 @@ export interface SetupPlan {
   readonly buildDetails?: {
     readonly python: string
     readonly pytorch: string
-    readonly cuda: string | null
+    readonly graphicsLibrary: { readonly name: string; readonly version: string } | null
     readonly dinkster: string
   } | null
   readonly detectedCards: readonly {
@@ -41,6 +42,8 @@ export interface SetupPlan {
     readonly name: string
     readonly vendor?: 'nvidia' | 'amd' | 'intel'
     readonly driver: string | null
+    readonly driverSource?: 'kernel' | 'module'
+    readonly driverChecked?: boolean
     readonly computeCapability: string | null
     readonly memoryMiB: number | null
   }[] | null

@@ -1,5 +1,6 @@
 import { Show, type JSX } from 'solid-js'
-import { Search, X } from 'lucide-solid'
+import Search from 'lucide-solid/icons/search'
+import X from 'lucide-solid/icons/x'
 import { Icon } from './Icon.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 

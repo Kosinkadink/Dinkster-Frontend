@@ -18,6 +18,7 @@ import {
 import { useSignal } from './solid-adapter.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { ProductSelect } from '@dinkster/ui'
+import { ProductButton } from './ProductControls.js'
 
 interface RuntimeGlslState {
   readonly state: GlslShaderState
@@ -216,8 +217,8 @@ export function GlslEditor(props: {
         <header class="glsl-editor-header">
           <div><strong>GLSL Shader</strong><small>{request().nodeId} / {request().inputId}</small></div>
           <div>
-            <button onClick={() => props.app.closeGlslEditor(request())}>Cancel</button>
-            <button class="primary" disabled={applying() || currentTarget() === undefined} onClick={apply}>Apply</button>
+            <ProductButton size="compact" onClick={() => props.app.closeGlslEditor(request())}>Cancel</ProductButton>
+            <ProductButton size="compact" variant="primary" disabled={applying() || currentTarget() === undefined} onClick={apply}>Apply</ProductButton>
           </div>
         </header>
         <div class="glsl-editor-body">

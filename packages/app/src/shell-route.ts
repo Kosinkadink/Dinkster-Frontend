@@ -31,11 +31,13 @@ export interface InstallationFrontend {
 export interface ProjectInstallation {
   readonly root: string
   readonly engine: string
+  readonly name?: string
 }
 
 /** The always-on process's status fields the shell reads. */
 export interface HomeStatus {
   readonly role: 'home'
+  readonly homeId?: string
   readonly state: string
   readonly detail?: string
   readonly installationFrontend?: string
@@ -82,9 +84,9 @@ export function openPath(
 }
 
 /** The status of the always-on process serving this page, or undefined when none does. */
-export async function readHomeStatus(): Promise<HomeStatus | undefined> {
+export async function readHomeStatus(signal?: AbortSignal): Promise<HomeStatus | undefined> {
   try {
-    const response = await fetchRequest('/supervisor/status', { cache: 'no-store' })
+    const response = await fetchRequest('/supervisor/status', { cache: 'no-store', ...(signal ? { signal } : {}) })
     if (!response.ok) return undefined
     const status = (await response.json()) as { role?: unknown }
     return status.role === 'home' ? (status as HomeStatus) : undefined
@@ -100,4 +102,13 @@ export async function readInstallationFrontends(): Promise<ReadonlyMap<string, I
     installations: readonly { root: string; frontend: InstallationFrontend }[]
   }
   return new Map(body.installations.map((row) => [row.root, row.frontend]))
+}
+
+export async function readProjectInstallation(project: string): Promise<ProjectInstallation | undefined> {
+  const response = await fetchRequest(`/supervisor/projects/${encodeURIComponent(project)}/installation`, { cache: 'no-store' })
+  if (!response.ok) throw await requestFailure(response)
+  const { root } = await response.json() as { root: string | null }
+  if (root === null) return undefined
+  if (typeof root !== 'string' || !root) throw new Error('Malformed project installation')
+  return { root, engine: 'main' }
 }

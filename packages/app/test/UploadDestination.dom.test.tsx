@@ -22,7 +22,7 @@ describe('import destination', () => {
     expect(readUploadDestination('server-a', 'alpha', localStorage)).toEqual({ mount: '', folder: '', remember: true })
   })
 
-  it.each(['capture', null, undefined, 'revoked', 'readonly', 'outside-project', 'pending'])('shows only the advertised active writable standard import root (%s)', async (importMount) => {
+  it.each(['capture', null, undefined, 'revoked', 'readonly', 'outside-project', 'pending'])('warns when the standard import folder is not an active writable project member (%s)', async (importMount) => {
     const mount = (id: string, mode: 'read' | 'readwrite' = 'readwrite') => ({ id, mode, state: id === 'pending' ? 'pending' : 'ready', path: `/live/${id}` })
     const connection = {
       onMountsChanged: () => () => {},
@@ -33,14 +33,11 @@ describe('import destination', () => {
     document.body.append(root)
     const dispose = render(() => <UploadDestination connection={connection} machine="Studio machine" value={{ remember: false }} onChange={() => {}} />, root)
     try {
-      if (importMount === 'capture') await vi.waitFor(() => expect(root.textContent).toContain('Destination root: /live/capture'))
-      else await vi.waitFor(() => expect(root.textContent).toContain('standard import destination is unavailable or not advertised'))
+      root.querySelector<HTMLButtonElement>('[data-testid="upload-destination-mount"]')!.click()
+      await vi.waitFor(() => expect(document.querySelector('[data-option-id="capture"]')).not.toBeNull())
+      root.querySelector<HTMLButtonElement>('[data-testid="upload-destination-mount"]')!.click()
+      expect(root.textContent?.includes('The imports folder cannot be used. Choose another folder.')).toBe(importMount !== 'capture')
       expect(root.textContent).not.toContain('/configured/NOT-ACTIVE')
-      expect(root.textContent).not.toContain('Destination root: /live/imports')
-      expect(root.textContent).not.toContain('Destination root: /live/renders')
-      expect(root.textContent).not.toContain('Destination root: /live/readonly')
-      expect(root.textContent).not.toContain('Destination root: /live/outside-project')
-      expect(root.textContent).not.toContain('Destination root: /live/pending')
     } finally { dispose() }
   })
 
@@ -54,14 +51,15 @@ describe('import destination', () => {
       fetchMountLocations: async () => { await pending; return { mounts: [{ id: 'plates', path: '/configured/NOT-ACTIVE' }], activeMounts: [mount('plates'), { ...mount('pending'), state: 'pending' }, mount('other-project'), mount('readonly', 'read'), { ...mount('denied-live'), saveError: 'Cannot save here: Permission denied' }, mount('denied-pending')] } },
     }
     const [value, setValue] = createSignal<UploadDestinationChoice>({ mount: 'plates', folder: 'previous', remember: false })
+    const [multipleMachines, setMultipleMachines] = createSignal(false)
     const root = document.createElement('div')
     document.body.append(root)
-    const dispose = render(() => <UploadDestination connection={connection} machine="Studio machine" value={value()} onChange={setValue} />, root)
+    const dispose = render(() => <UploadDestination connection={connection} machine="Studio machine" multipleMachines={multipleMachines()} value={value()} onChange={setValue} />, root)
     try {
-      expect(root.textContent).not.toContain('is not an active writable folder')
+      expect(root.textContent).not.toContain('cannot be saved to from this project')
       loaded()
-      await vi.waitFor(() => expect(root.textContent).toContain('Only active writable project folders'))
-      expect(root.textContent).not.toContain('is not an active writable folder')
+      await vi.waitFor(() => expect(root.textContent).toContain('Some folder changes take effect after the engine restarts.'))
+      expect(root.textContent).not.toContain('cannot be saved to from this project')
       setValue({ remember: false })
       root.querySelector<HTMLButtonElement>('[data-testid="upload-destination-mount"]')!.click()
       expect([...document.querySelectorAll('[data-option-id]')].map((item) => item.getAttribute('data-option-id'))).toEqual(['', 'plates'])
@@ -72,9 +70,13 @@ describe('import destination', () => {
       root.querySelector<HTMLButtonElement>('[data-testid="upload-destination-remember"]')!.click()
       expect(value().remember).toBe(true)
       expect(localStorage.length).toBe(0)
-      expect(root.textContent).toContain('Studio machine')
+      expect(root.textContent).not.toContain('Studio machine')
+      setMultipleMachines(true)
+      expect(root.textContent).toContain('Imported on Studio machine')
+      setMultipleMachines(false)
+      expect(root.textContent).not.toContain('Studio machine')
       setValue({ mount: 'other-project', remember: false })
-      expect(root.textContent).toContain('Destination other-project is not an active writable folder')
+      expect(root.textContent).toContain('other-project cannot be saved to from this project. Choose another folder.')
     } finally { dispose() }
   })
 })

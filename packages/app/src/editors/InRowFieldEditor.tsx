@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, onMount, type Component, type JSX } from 'solid-js'
-import { effectiveWidgetDefault, jsonSameValue, numericStepConstraints, randomNumericValue, type IntegerWidgetValue, type Json } from '@dinkster/core'
+import { effectiveWidgetDefault, formatWidgetValue, jsonSameValue, numericStepConstraints, randomNumericValue, type IntegerWidgetValue, type Json } from '@dinkster/core'
 import { canvasPaintTokens } from '@dinkster/canvas'
 import { floatKind, intKind, numberFieldFacts } from '@dinkster/widgets'
 import { CanvasRowField, CanvasSeedModeIcon, CanvasSideLink, CanvasSideModes, CanvasSidePart, ProductSpinner, type CanvasSeedMode } from '@dinkster/ui'
@@ -64,7 +64,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
   })
 
   const typed = createMemo(() =>
-    numeric && draft() !== initialText && !emptied() ? resolveTypedNumber(draft(), spec, base(), unfixed) : undefined)
+    numeric && draft() !== initialText && !emptied() ? resolveTypedNumber(draft(), spec, base(), unfixed, message) : undefined)
   const note = (): string | undefined =>
     numeric && !unfixed && draft() === initialText ? storedNumberNote(spec, ed.initial as IntegerWidgetValue) : undefined
   const problemId = createUniqueId()
@@ -263,8 +263,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
     sideSize(),
   ))
 
-  // The side part's first line is a refusal or a failed check when there is
-  // one; otherwise what Enter would store. The "default" line is a link that
+  // The side part's first line reads the value Enter would use. The default is a link that
   // stores the default, as "Reset to default" does. On an automatic field it
   // reads "automatic (24)", or "automatic (not known)" while the value cannot
   // be worked out, and its link empties the field, which makes the value
@@ -290,8 +289,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
           </CanvasSideLink>
         </span>
       )
-  // While the field is empty: the warning when the default is used, or one
-  // plain line saying why a lookup's answer is not fresh.
+  // While the field is empty, explain a fallback or a lookup's retained answer.
   const automaticWarning = (): string | undefined => automatic?.().state === 'default' && emptied()
     ? message('automaticField.warning', { field: ed.label, value: automaticText()! })
     : undefined
@@ -315,7 +313,9 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
       ? numberFieldFacts(lookups?.spec ?? spec, lookups?.looked)
         .filter((fact) => fact.key !== 'default' || !optionalNumber || automatic !== undefined || lookups?.spec.default !== undefined)
         .map((fact) => ({
-          key: fact.key,
+          key: message(fact.key === 'default' ? 'fieldSide.fieldDefault' : `fieldSide.${fact.key}`),
+          transient: fact.key === 'range' ? lookups?.looked.min !== undefined || lookups?.looked.max !== undefined
+            : fact.key === 'step' && lookups?.looked.step !== undefined,
           value: fact.key === 'default' && defaultValue !== undefined
             ? defaultLink(fact.text)
             : fact.busy === true || fact.note !== undefined
@@ -332,11 +332,17 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
     const line = problem() ?? automaticWarning()
     const keptNote = line === undefined ? note() : undefined
     const lines = numeric ? 1 : draft().split(/\r\n|[\r\n]/u).length
-    const result = lines > 1 ? message('widgetSummary.lines', { count: lines })
-      : blocked === undefined && resolved?.kind === 'store' ? resolved.result : undefined
+    const result = numeric
+      ? blocked !== undefined
+        ? message(unfixed ? 'fieldSide.keepAutomatic' : 'fieldSide.keepNumber', { value: formatWidgetValue(base(), spec) })
+        : resolved?.kind === 'keep' ? resolved.result
+        : resolved?.kind === 'store'
+          ? resolved.result ?? `= ${formatWidgetValue(resolved.value, spec)}`
+          : `= ${formatWidgetValue(base(), spec)}`
+      : message('widgetSummary.lines', { count: lines })
     const representation = inRow.representation
     const noteLine = lookupNote()
-    if (facts.length === 0 && line === undefined && keptNote === undefined && result === undefined && inRow.help === undefined && inRow.controllerMode === undefined && representation === undefined && noteLine === undefined) return undefined
+    if (facts.length === 0 && line === undefined && keptNote === undefined && lines === 1 && inRow.help === undefined && inRow.controllerMode === undefined && representation === undefined && noteLine === undefined) return undefined
     return (
       <CanvasSidePart
         {...(representation === undefined ? {} : { representation: {
@@ -345,7 +351,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
           ...(representation.note === undefined ? {} : { note: representation.note }),
           onChoose: (id: string) => chooseRepresentation(representation, id),
         } })}
-        {...(inRow.controllerMode === undefined && noteLine === undefined ? {} : {
+        {...(inRow.controllerMode === undefined ? {} : {
           children: (
             <>
               {inRow.controllerMode === undefined ? null : (
@@ -356,11 +362,20 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
                   onNewSeed={newSeed}
                 />
               )}
-              {noteLine === undefined ? null : <p class="dinkster-canvas-side-note">{noteLine}</p>}
             </>
           ),
         })}
-        facts={facts}
+        messages={noteLine === undefined ? undefined : automatic?.().kept === 'stale'
+          ? <CanvasSidePart problem={noteLine} />
+          : <p class="dinkster-canvas-side-note">{noteLine}</p>}
+        facts={[
+          ...facts,
+          ...(inRow.retryAutomatic === undefined ? [] : [{
+            key: '',
+            hidden: !emptied() || automatic?.().kept !== 'stale' || automatic()?.call === undefined,
+            value: <CanvasSideLink onClick={() => inRow.retryAutomatic!()}>{message('common.tryAgain')}</CanvasSideLink>,
+          }]),
+        ]}
         {...(result === undefined ? {} : { result })}
         {...(line === undefined ? {} : { problem: line, problemId })}
         {...(keptNote === undefined ? {} : { note: keptNote })}
@@ -393,7 +408,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
     const marker = document.createElement('span')
     marker.className = 'dinkster-canvas-field-baseline'
     label.append(marker)
-    const scale = Math.max(1, placement().scale)
+    const scale = placement().rowScale
     const row = label.parentElement!.getBoundingClientRect()
     const fontSize = Number.parseFloat(getComputedStyle(label).fontSize)
     const baseline = row.top + row.height / 2 + fontSize * canvasPaintTokens.type.capHeight * scale / 2
@@ -421,8 +436,11 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
       <CanvasRowField
         look={inRow.look}
         rowWidth={placement().rowWidth}
+        rowScale={placement().rowScale}
         label={ed.label}
+        subgraphMark={inRow.subgraphMark === true}
         value={draft()}
+        initialValue={formatWidgetValue(unfixed ? automatic!().value : ed.initial, spec)}
         onInput={(value) => {
           setDraft(value)
           setInvalid(undefined)
@@ -442,9 +460,11 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
         {...(fill() === undefined ? {} : { fill: fill()! })}
         {...(inRow.controllerMode !== undefined ? { mark: <CanvasSeedModeIcon mode={mode()!} /> }
           : automatic !== undefined && emptied() ? { mark: <span>{message('automaticField.auto')}</span> } : {})}
-        zoomed={placement().scale > 1}
+        zoomed={placement().rowScale > 1}
         place={placement().place}
         sideTop={placement().sideTop}
+        {...(placement().sideLeft === undefined ? {} : { sideLeft: placement().sideLeft! })}
+        {...(placement().sideMaxWidth === undefined ? {} : { sideMaxWidth: placement().sideMaxWidth! })}
         {...(placement().sideMaxHeight === undefined ? {} : { sideMaxHeight: placement().sideMaxHeight! })}
         onSideSize={setSideSize}
         {...(side() === undefined ? {} : { side: side()! })}

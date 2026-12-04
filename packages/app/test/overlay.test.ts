@@ -16,11 +16,12 @@ import {
   asConnectionId,
   asPromptId,
   compile,
+  emptyBoard,
   type CompileArtifact,
   type ExecutionRef,
 } from '@dinkster/core'
 import { AppState, type Tab } from '../src/app-state.js'
-import { layoutGroups, repairEditorLayout, splitGroup } from '../src/editor-layout.js'
+import { layoutGroups, singleGroupLayout, splitGroup } from '../src/editor-layout.js'
 import { historicalRegistry, historicalSchemas } from './historical-schemas.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 
@@ -142,7 +143,7 @@ describe('tab run marks', () => {
 })
 
 describe('document tab actions', () => {
-  it('duplicates live and frozen workflows with independent lineages and no run history', async () => {
+  it.each([false, true])('duplicates workflows and replaces frozen tabs in place (split: %s)', async (split) => {
     const ref = run(basic, 100)
     app.store.apply({ kind: 'completed', execution: ref, timestamp: 101 })
     const copy = (await app.duplicateTab(basic.id))!
@@ -178,12 +179,17 @@ describe('document tab actions', () => {
     ] } })).ok).toBe(false)
     expect(frozen.store.doc).toBe(arranged)
     expect(app.isTabDirty(frozen.id)).toBe(false)
-    const before = app.tabs.get().map((tab) => tab.id)
-    const layout = repairEditorLayout(app.editorSplits.layout.get(), before)
-    app.editorSplits.layout.set(splitGroup(layout, layout.focusedGroupId, 'column', frozen.id))
+    app.settings.set('features.board.enabled', true)
+    const entry = app.boards.open(emptyBoard(), 'Board', app.backendForTab(basic).baseUrl)
+    const board = app.pages.open(`board:${entry.id}`)!
+    app.pages.setTabs([basic, board, ...app.pages.tabs().filter((tab) => tab !== basic && tab !== board)])
+    const before = app.pages.tabs().map((tab) => tab.id)
+    const layout = singleGroupLayout(before, frozen.id)
+    app.editorSplits.layout.set(split ? splitGroup(layout, layout.focusedGroupId, 'column', frozen.id) : layout)
     const groups = layoutGroups(app.editorSplits.layout.get().root)
     const replacement = (await app.duplicateTab(frozen.id, true))!
-    expect(app.tabs.get().map((tab) => tab.id)).toEqual(before.map((id) => id === frozen.id ? replacement.id : id))
+    expect(app.tabs.get().map((tab) => tab.id)).toEqual(before.filter((id) => id !== board.id).map((id) => id === frozen.id ? replacement.id : id))
+    expect(app.pages.tabs().map((tab) => tab.id)).toEqual(before.map((id) => id === frozen.id ? replacement.id : id))
     expect(layoutGroups(app.editorSplits.layout.get().root)).toEqual(groups.map((group) => ({
       ...group,
       tabIds: group.tabIds.map((id) => id === frozen.id ? replacement.id : id),
@@ -195,6 +201,9 @@ describe('document tab actions', () => {
     expect(app.executionForTab(replacement)).toBeUndefined()
     expect(await app.openExecutionView(ref)).toBe(true)
     expect(app.activeTab()!.store.doc).toEqual(basic.store.doc)
+    const beforeReopen = app.pages.tabs().map((tab) => tab.id)
+    await app.openDocument(basic.store.doc, 'Basic reopened')
+    expect(app.pages.tabs().map((tab) => tab.id)).toEqual(beforeReopen)
   })
 })
 

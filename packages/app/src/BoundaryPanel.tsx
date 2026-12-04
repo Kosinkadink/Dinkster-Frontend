@@ -8,11 +8,15 @@
  */
 
 import { createEffect, createMemo, createSignal as createSolidSignal, For, onCleanup, Show, type JSX } from 'solid-js'
-import { Plus, Trash2, TriangleAlert } from 'lucide-solid'
+import Plus from 'lucide-solid/icons/plus'
+import { Crosshair, Group } from 'lucide-solid'
+import Trash2 from 'lucide-solid/icons/trash-2'
+import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import { defaultTokens, typeColor } from '@dinkster/canvas'
 import {
   boundaryConditionScope,
   boundaryInnerInput,
+  boundaryButtons,
   boundaryItems,
   canonicalTypeIdOf,
   defaultBoundaryLabels,
@@ -50,6 +54,7 @@ import {
   BoundaryTree,
   ProductButton as UiButton,
   ProductCheckbox as UiCheckbox,
+  ProductField,
   ProductConfirmation,
   ProductIcon,
   ProductLink,
@@ -81,6 +86,7 @@ import { activateProblem } from './ProblemsPanel.js'
 import {
   currentGraphId,
   editedSubgraphDefinition,
+  isReadOnlyTab,
   occurrenceReferencesDefinition,
   pushGraph,
   viewInstancePath,
@@ -110,10 +116,11 @@ const formulaLiteral = (value: string | number | boolean): string =>
 /** The unbind parameters of one binding, or undefined when no unbind can remove it. */
 const unbindParams = (binding: BoundaryBinding): JsonObject | undefined => {
   if (binding.kind === 'widgetTap') return { node: binding.node, tap: binding.tap }
-  if (binding.kind !== 'port') return undefined
+  if (binding.kind !== 'port' && binding.kind !== 'construct') return undefined
   return {
     node: binding.node,
     port: binding.port,
+    ...(binding.kind === 'construct' ? { kind: 'construct' } : {}),
     ...(binding.viaReroute !== undefined ? { viaReroute: binding.viaReroute } : {}),
   }
 }
@@ -202,7 +209,7 @@ export function BoundaryPanel(props: { app: AppState }) {
     return { tab, parentGraphId, occurrenceNodeId, region: node.region }
   }
 
-  const frozen = (): boolean => activeTab()?.execution !== undefined
+  const frozen = (): boolean => isReadOnlyTab(activeTab())
 
   const resolver = () => {
     const ctx = context()
@@ -320,6 +327,11 @@ export function BoundaryPanel(props: { app: AppState }) {
   const selected = (): Row | undefined => {
     const key = selectedKey()
     return key === undefined ? undefined : rowById(key)
+  }
+  const selectedButton = () => boundaryButtons(context()?.def.boundary).find((entry) => entry.id === selectedKey())
+  const buttonName = (id: string): string => {
+    const row = scopeRowsOf(derivation()?.schema?.body ?? []).find((entry) => entry.kind === 'button' && entry.id === id)
+    return row?.kind === 'button' && typeof row.label === 'string' ? row.label : id
   }
   const selectedSection = (): BoundarySectionEntry | undefined => {
     const key = selectedKey()
@@ -457,6 +469,11 @@ export function BoundaryPanel(props: { app: AppState }) {
         })
         return [keep({ kind: 'line', id: lineKey(entry), rows: fields })]
       }
+      if (entry.kind === 'button') return [keep({ kind: 'row', id: entry.id, side: 'button',
+        label: buttonName(entry.id), color: typeColor(defaultTokens, '*'), target: innerNodeName(entry.node),
+        ...(boundaryDiags().some((diagnostic) => diagnostic.refs?.some((ref) => ref.portId === entry.id))
+          ? { problem: message('boundaryPanel.button.unavailable') } : {}),
+      })]
       const row = rowById(entry.id)
       if (row === undefined) return []
       if (row.item.binds.kind !== 'construct') return [keep(treeRow(row))]
@@ -658,15 +675,18 @@ export function BoundaryPanel(props: { app: AppState }) {
     focusEntry(next)
   }
 
-  // One inline notice at a time, keyed to the row (or the region) whose edit
-  // the command refused; cleared by any successful edit.
+  // Formula errors stay with their draft while other settings are edited.
   const [notice, setNotice] = createSolidSignal<{ key: string; text: string } | undefined>(undefined)
   const [drafts, setDrafts] = createSolidSignal<Record<string, string>>({})
   const [pending, setPending] = createSolidSignal<object | undefined>(undefined)
   const [confirmingRemove, setConfirmingRemove] = createSolidSignal<string | undefined>(undefined)
   let lifetime = {}
+  const editingTab = createMemo(activeTab, undefined, {
+    equals: (before, after) => before?.id === after?.id && before?.store === after?.store &&
+      before?.graphStack === after?.graphStack && before?.instancePath === after?.instancePath,
+  })
   createEffect(() => {
-    const tab = activeTab()
+    const tab = editingTab()
     const reset = () => {
       lifetime = {}
       setPending(undefined)
@@ -692,6 +712,16 @@ export function BoundaryPanel(props: { app: AppState }) {
     })
   }
 
+  const formulaSelection = createMemo(() => {
+    const ctx = context()
+    return ctx === undefined ? undefined : JSON.stringify([ctx.tab.id, ctx.def.id, selectedKey()])
+  })
+  createEffect(() => {
+    formulaSelection()
+    setDrafts((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !key.startsWith('show:'))))
+    setNotice((current) => current?.key.startsWith('show:') ? undefined : current)
+  })
+
   /** Dispatches one invocation against the shown tab; a refusal becomes the notice under `key`. */
   const run = async (invocation: { command: string; params: JsonObject }, key: string): Promise<boolean> => {
     const ctx = context()
@@ -703,7 +733,7 @@ export function BoundaryPanel(props: { app: AppState }) {
     try {
       const outcome = await props.app.dispatchTo(ctx.tab, invocation)
       if (lifetime !== owner || activeTab() !== ctx.tab || ctx.tab.store !== store) return false
-      if (outcome.ok) setNotice(undefined)
+      if (outcome.ok) setNotice((current) => current?.key.startsWith('show:') && current.key !== key ? current : undefined)
       else if (outcome.diagnostics[0]) setNotice({ key, text: outcome.diagnostics[0].message })
       return outcome.ok
     } finally {
@@ -724,6 +754,21 @@ export function BoundaryPanel(props: { app: AppState }) {
   }
 
   const rowKey = (row: Row): string => `item:${row.item.id}`
+
+  const commitVisible = async (row: Row, value: string): Promise<void> => {
+    if (editingDisabled()) return
+    const key = `show:${row.item.id}`
+    const formula = value.trim()
+    if (formula === (row.item.visible?.formula ?? '')) {
+      clearDraft(key)
+      setNotice((current) => current?.key === key ? undefined : current)
+      return
+    }
+    const owner = lifetime
+    setDrafts((current) => ({ ...current, [key]: value }))
+    const accepted = await dispatch('boundary.setVisible', { itemId: row.item.id, formula: formula || null }, key)
+    if (accepted && lifetime === owner && drafts()[key] === value) clearDraft(key)
+  }
 
   /** Commits a text setting from its draft; an unchanged value commits nothing. */
   const commitText = async (row: Row, field: 'name' | 'help', value: string): Promise<void> => {
@@ -867,7 +912,7 @@ export function BoundaryPanel(props: { app: AppState }) {
   }
 
   /** A row's problem in the panel's words; other derivation messages lose their graph-id prefix. */
-  const problemText = (d: Diagnostic): string => {
+  function problemText(d: Diagnostic): string {
     if (d.code === 'boundary.visibleBroken') return message('boundaryPanel.problem.visibleBroken')
     if (d.code === 'boundary.limitsOutside') return message('boundaryPanel.problem.limitsOutside')
     if (d.code === 'boundary.limitsNotNumber') return message('boundaryPanel.problem.limitsNotNumber')
@@ -898,7 +943,7 @@ export function BoundaryPanel(props: { app: AppState }) {
             <Show when={kind() === 'BOOLEAN'} fallback={
               <>
                 <span class="boundary-default-text">{value() === undefined ? '' : typeof value() === 'string' ? value() as string : JSON.stringify(value())}</span>
-                <ProductButton type="button" variant="ghost" size="compact" data-testid="boundary-default-show" onClick={() => showOnCanvas(row())}>
+                <ProductButton icon={Crosshair} type="button" variant="ghost" size="compact" data-testid="boundary-default-show" onClick={() => showOnCanvas(row())}>
                   {message('boundaryPanel.default.showOnCanvas')}
                 </ProductButton>
               </>
@@ -968,7 +1013,7 @@ export function BoundaryPanel(props: { app: AppState }) {
           <div role="group" class="region-role-controls" data-tooltip-session="region-output-role" aria-label={`Output ${itemName(row())} role`}>
             <For each={['gather', 'compact', 'flatten'] as const}>
               {(role) => (
-                <button
+                <ProductButton size="compact"
                   type="button"
                   class="boundary-button"
                   data-region-output={item().id}
@@ -984,12 +1029,12 @@ export function BoundaryPanel(props: { app: AppState }) {
                   onClick={() => regionDispatch('region.setOutputRole', { outputId: item().id, role })}
                 >
                   {role}
-                </button>
+                </ProductButton>
               )}
             </For>
             <For each={region().statePorts ?? []}>
               {(statePort) => (
-                <button
+                <ProductButton size="compact"
                   type="button"
                   class="boundary-button"
                   data-region-output={item().id}
@@ -1002,10 +1047,10 @@ export function BoundaryPanel(props: { app: AppState }) {
                   onClick={() => regionDispatch('region.setOutputRole', { outputId: item().id, role: 'state', statePort })}
                 >
                   state: {statePort}
-                </button>
+                </ProductButton>
               )}
             </For>
-            <button
+            <ProductButton size="compact"
               type="button"
               class="boundary-button"
               data-region-output={item().id}
@@ -1020,7 +1065,7 @@ export function BoundaryPanel(props: { app: AppState }) {
               })}
             >
               continuation
-            </button>
+            </ProductButton>
           </div>
         }
       >
@@ -1031,7 +1076,7 @@ export function BoundaryPanel(props: { app: AppState }) {
             ['broadcast', 'Capture'],
           ] as const}>
             {([role, label]) => (
-              <button
+              <ProductButton size="compact"
                 type="button"
                 class="boundary-button"
                 data-region-input={item().id}
@@ -1042,7 +1087,7 @@ export function BoundaryPanel(props: { app: AppState }) {
                 onClick={() => regionDispatch('region.setPortRole', { side: 'input', portId: item().id, role })}
               >
                 {label}
-              </button>
+              </ProductButton>
             )}
           </For>
         </div>
@@ -1136,18 +1181,16 @@ export function BoundaryPanel(props: { app: AppState }) {
             commit={(value) => void commitText(row(), 'name', value)}
           />
         </Setting>
-        <Show when={!construct()}>
-          <Setting label={message('boundaryPanel.help')} for={`boundary-help-${id()}`}>
-            <TextSetting
-              id={`boundary-help-${id()}`}
-              testId="boundary-help-input"
-              draftKey={`help:${id()}`}
-              stored={row().item.tooltip ?? ''}
-              placeholder={message('boundaryPanel.help.placeholder')}
-              commit={(value) => void commitText(row(), 'help', value)}
-            />
-          </Setting>
-        </Show>
+        <Setting label={message('boundaryPanel.help')} for={`boundary-help-${id()}`}>
+          <TextSetting
+            id={`boundary-help-${id()}`}
+            testId="boundary-help-input"
+            draftKey={`help:${id()}`}
+            stored={row().item.tooltip ?? ''}
+            placeholder={message('boundaryPanel.help.placeholder')}
+            commit={(value) => void commitText(row(), 'help', value)}
+          />
+        </Setting>
         <Setting label={row().side === 'outputs' ? message('boundaryPanel.from') : message('boundaryPanel.goesTo')}>
           <Show when={destination(row())} fallback={<span>{message('boundaryPanel.unbound')}</span>}>
             {(text) => (
@@ -1171,6 +1214,15 @@ export function BoundaryPanel(props: { app: AppState }) {
           <Setting label={message('boundaryPanel.default')}>
             <DefaultEditor row={row()} />
           </Setting>
+        </Show>
+        <Show when={row().side === 'inputs' && (isField(row()) || construct())}>
+          <UiCheckbox
+            label={message('boundaryPanel.wireDrawn')}
+            data-testid="boundary-wire-drawn"
+            checked={row().item.wireHidden !== true}
+            disabled={editingDisabled()}
+            onChange={(event) => void dispatch('boundary.setWireHidden', { itemId: id(), hidden: !event.currentTarget.checked }, rowKey(row()))}
+          />
         </Show>
         <Show when={range()}>
           {(inner) => (
@@ -1201,7 +1253,7 @@ export function BoundaryPanel(props: { app: AppState }) {
             </Setting>
           )}
         </Show>
-        <Show when={row().side === 'inputs' && !construct()}>
+        <Show when={row().side === 'inputs'}>
           <Setting label={message('boundaryPanel.show')}>
             <ProductSelect
               class="boundary-show-select"
@@ -1210,12 +1262,47 @@ export function BoundaryPanel(props: { app: AppState }) {
               options={show().choices}
               selectedId={row().item.visible?.formula ?? 'always'}
               disabled={editingDisabled()}
-              onSelect={(option) => void dispatch('boundary.setVisible', { itemId: id(), formula: option.value }, rowKey(row()))}
+              onSelect={(option) => void commitVisible(row(), option.value ?? '')}
             />
             <Show when={show().unnamed}>
               <span class="boundary-tree-quiet" data-testid="boundary-show-unnamed">{message('boundaryPanel.show.unnamed')}</span>
             </Show>
           </Setting>
+          <ProductField
+            label={message('boundaryPanel.show.editor')}
+            error={notice()?.key === `show:${id()}` ? notice()!.text : ''}
+          >
+            {(attributes) => (
+              <UiTextInput
+                {...attributes}
+                density="panel"
+                data-language="formula"
+                data-testid="boundary-show-formula"
+                placeholder={message('boundaryPanel.show.always')}
+                value={drafts()[`show:${id()}`] ?? row().item.visible?.formula ?? ''}
+                disabled={editingDisabled()}
+                onInput={(event) => {
+                  setDrafts((current) => ({ ...current, [`show:${id()}`]: event.currentTarget.value }))
+                  setNotice((current) => current?.key === `show:${id()}` ? undefined : current)
+                }}
+                onChange={(event) => void commitVisible(row(), event.currentTarget.value)}
+                onBlur={(event) => void commitVisible(row(), event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault()
+                    event.currentTarget.blur()
+                  } else if (event.key === 'Escape') {
+                    event.preventDefault()
+                    event.stopPropagation()
+                    clearDraft(`show:${id()}`)
+                    setNotice((current) => current?.key === `show:${id()}` ? undefined : current)
+                    event.currentTarget.value = row().item.visible?.formula ?? ''
+                    event.currentTarget.blur()
+                  }
+                }}
+              />
+            )}
+          </ProductField>
         </Show>
         <Show when={row().side === 'inputs' && !isField(row()) && specOf(row())?.kind === 'input'}>
           <Setting label={message('boundaryPanel.empty')}>
@@ -1259,7 +1346,7 @@ export function BoundaryPanel(props: { app: AppState }) {
             <div class="boundary-remove-confirm" role="group" data-testid="boundary-remove-confirm">
               <ProductConfirmation title={message('boundaryPanel.remove.question', { name: itemName(row()), subgraph: context()!.def.name })}
                 consequence={message('boundaryPanel.remove.consequence', { count: usedIn() })}
-                actionLabel={message('boundaryPanel.remove')} intent="remove" disabled={frozen()} pending={pending() !== undefined}
+                actionIcon={Trash2} actionLabel={message('boundaryPanel.remove')} intent="remove" disabled={frozen()} pending={pending() !== undefined}
                 error={notice()?.key === rowKey(row()) ? message('boundaryPanel.remove.failed', { name: itemName(row()), reason: notice()!.text }) : undefined}
                 onCancel={() => { setNotice(undefined); setConfirmingRemove(undefined) }} onConfirm={() => void remove(row())} />
             </div>
@@ -1369,7 +1456,7 @@ export function BoundaryPanel(props: { app: AppState }) {
           title={message('boundaryPanel.empty.title')}
           hint={message('boundaryPanel.empty.hint')}
           action={availableDefinitions().length > 0 ? <For each={availableDefinitions()}>
-            {(entry) => <ProductButton type="button" onClick={() => pushGraph(entry.tab, entry.def.id, entry.nodeId)}>
+            {(entry) => <ProductButton icon={Group} type="button" onClick={() => pushGraph(entry.tab, entry.def.id, entry.nodeId)}>
               {message('boundaryPanel.empty.open', { name: entry.def.name })}
             </ProductButton>}
           </For> : undefined}
@@ -1424,7 +1511,7 @@ export function BoundaryPanel(props: { app: AppState }) {
                   <span class="region-control-label">Binding</span>
                   <For each={['zip', 'cross', 'broadcast'] as const}>
                     {(binding) => (
-                      <button
+                      <ProductButton size="compact"
                         type="button"
                         class="boundary-button"
                         data-region-binding={binding}
@@ -1434,7 +1521,7 @@ export function BoundaryPanel(props: { app: AppState }) {
                         onClick={() => regionDispatch('region.setBinding', { binding })}
                       >
                         {binding}
-                      </button>
+                      </ProductButton>
                     )}
                   </For>
                 </div>
@@ -1499,12 +1586,34 @@ export function BoundaryPanel(props: { app: AppState }) {
           </Show>
           <div class="boundary-settings-area" data-testid="boundary-settings-area">
             <Show when={selected()} fallback={
-              <Show when={selectedSection()} fallback={
+              <Show when={selectedButton()} fallback={<Show when={selectedSection()} fallback={
                 <div class="boundary-tree-settings">
                   <p class="boundary-tree-quiet" data-testid="boundary-pick">{message('boundaryPanel.pick')}</p>
                 </div>
               }>
                 {(section) => <SectionSettings section={section()} />}
+              </Show>}>
+                {(button) => <div class="boundary-tree-settings">
+                  <strong>{buttonName(button().id)}</strong>
+                  <p class="boundary-tree-quiet">{message('boundaryPanel.button.description')}</p>
+                  <Show when={confirmingRemove() === button().id} fallback={
+                    <div class="dinkster-actions boundary-tree-actions">
+                      <UiButton type="button" density="panel" intent="remove" disabled={editingDisabled()}
+                        onClick={() => { if (usedIn() > 1) setConfirmingRemove(button().id); else void dispatch('boundary.hideButton', { itemId: button().id }, `button:${button().id}`) }}>
+                        <ProductIcon icon={Trash2} />{message('boundaryPanel.remove')}
+                      </UiButton>
+                    </div>
+                  }>
+                    <div class="boundary-remove-confirm" role="group">
+                      <ProductConfirmation title={message('boundaryPanel.remove.question', { name: buttonName(button().id), subgraph: context()!.def.name })}
+                        consequence={message('boundaryPanel.remove.consequence', { count: usedIn() })}
+                        actionIcon={Trash2} actionLabel={message('boundaryPanel.remove')} intent="remove" disabled={frozen()} pending={pending() !== undefined}
+                        error={notice()?.key === `button:${button().id}` ? message('boundaryPanel.remove.failed', { name: buttonName(button().id), reason: notice()!.text }) : undefined}
+                        onCancel={() => { setNotice(undefined); setConfirmingRemove(undefined) }}
+                        onConfirm={() => void dispatch('boundary.hideButton', { itemId: button().id }, `button:${button().id}`)} />
+                    </div>
+                  </Show>
+                </div>}
               </Show>
             }>
               {(row) => <Settings row={row()} />}

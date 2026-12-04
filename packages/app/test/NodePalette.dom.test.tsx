@@ -63,21 +63,21 @@ describe('NodePalette shared search', () => {
     const view = mount(() => [reroute, note, inputOnly, entry('image', 'Image node', 'Image', 'IMAGE', 'IMAGE')])
     const results = () => rows(view.root).map((row) => row.dataset.key).sort()
     try {
-      for (const [prefix, label, expected] of [
-        ['in', 'Takes', ['entry:image', 'entry:reroute', 'entry:sink']],
-        ['out', 'Gives', ['entry:image', 'entry:reroute']],
+      for (const [prefix, label, typedLabel, expected] of [
+        ['in', 'Inputs', 'Input: IMAGE', ['entry:image', 'entry:reroute', 'entry:sink']],
+        ['out', 'Outputs', 'Output: IMAGE', ['entry:image', 'entry:reroute']],
       ] as const) {
         view.search(`${prefix}:IMAGE`)
         expect(results()).toEqual(expected)
         view.search(`${prefix}:IMAGE `)
-        expect(button(view.root, `Remove ${label} IMAGE`)).toBeTruthy()
+        expect(button(view.root, `Remove ${typedLabel}`)).toBeTruthy()
         expect(results()).toEqual(expected)
-        button(view.root, `Remove ${label} IMAGE`).click()
+        button(view.root, `Remove ${typedLabel}`).click()
         button(view.root, label).click()
         await flush()
-        button(view.root, `${label} IMAGE`).click()
+        button(view.root, typedLabel).click()
         expect(results()).toEqual(expected)
-        button(view.root, `Remove ${label} IMAGE`).click()
+        button(view.root, `Remove ${typedLabel}`).click()
       }
     } finally { view.dispose() }
   })
@@ -91,7 +91,7 @@ describe('NodePalette shared search', () => {
       ['other-pack.SEGS', 'other-pack'], ['seg-pack.SEGS', 'seg-pack'], ['seg-pack.Mixed.Case', 'seg-pack'],
     ]), new Set(['other-pack', 'seg-pack'])) })
     try {
-      button(view.root, 'Gives').click()
+      button(view.root, 'Outputs').click()
       await flush()
       const labels = () => [...view.root.querySelectorAll('[role="menuitemcheckbox"]')].map(row => row.textContent)
       expect(labels()).toEqual(['Mixed.Case', 'SEGSother-pack', 'SEGSseg-pack'])
@@ -107,25 +107,63 @@ describe('NodePalette shared search', () => {
     } finally { view.dispose() }
   })
 
-  it('browses recent entries and categories, then owns keyboard selection without an incidental commit', async () => {
+  it('opens on recent nodes then names, and filters categories without committing a node', async () => {
     const commit = vi.fn()
     const alpha = entry('alpha', 'Alpha', 'Image/Loaders')
     const beta = entry('beta', 'Beta', 'Image/Transforms')
-    const view = mount(() => [alpha, beta], { recent: ['beta'], onCommit: commit })
+    const gamma = entry('gamma', 'Gamma', 'Audio')
+    const view = mount(() => [gamma, beta, alpha], { recent: ['missing', 'beta'], onCommit: commit })
     try {
       await flush()
       expect(document.activeElement).toBe(view.input)
-      expect(rows(view.root).map((row) => row.textContent)).toEqual(['BetaImage / Transforms', 'Image2'])
-      key(view.input, 'ArrowDown')
-      key(view.input, 'Enter')
+      expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:beta', 'entry:alpha', 'entry:gamma'])
+      expect(view.root.textContent).not.toContain('Node categories')
+      button(view.root, 'Category').click()
+      await flush()
+      button(view.root, 'Image (2)').click()
       expect(commit).not.toHaveBeenCalled()
-      expect(button(view.root, 'All categories')).toBeTruthy()
       expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:beta', 'entry:alpha'])
       key(view.input, 'ArrowDown')
       key(view.input, 'Enter')
       expect(commit).toHaveBeenCalledExactlyOnceWith(alpha)
-      button(view.root, 'All categories').click()
-      expect(rows(view.root).at(-1)?.dataset.key).toBe('category:Image')
+      button(view.root, 'Remove category: Image').click()
+      expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:beta', 'entry:alpha', 'entry:gamma'])
+    } finally { view.dispose() }
+  })
+
+  it('puts a declared list unpacker before recent and alphabetical nodes without overriding a typed search', async () => {
+    const alpha = entry('alpha', 'Alpha', 'Lists', 'list<IMAGE>')
+    const recent = entry('recent', 'Recent', 'Lists', 'list<IMAGE>')
+    const unpack: PaletteEntry = { ...entry('custom.unpack', 'Take apart'), schema: {
+      type: 'custom.unpack', displayName: 'Take apart', category: 'Lists', source: 'v3', isOutputNode: false,
+      editorRole: 'list-unpack', body: [
+        { kind: 'input', id: 'items', type: { kind: 'list', element: { kind: 'wildcard' } }, optional: false },
+      ],
+    } }
+    const commit = vi.fn()
+    const [entries, setEntries] = createSignal([alpha, recent, unpack])
+    const view = mount(entries, {
+      recent: ['recent'], onCommit: commit,
+      anchor: { x: 10, y: 10, worldX: 0, worldY: 0,
+        linkDrop: { seeking: 'in', anchorType: { kind: 'list', element: { kind: 'concrete', name: 'IMAGE' } } } as PaletteAnchor['linkDrop'] & {},
+      },
+    })
+    try {
+      await flush()
+      expect(rows(view.root).map(row => row.dataset.key)).toEqual(['entry:custom.unpack', 'entry:recent', 'entry:alpha'])
+      key(view.input, 'Enter')
+      expect(commit).toHaveBeenCalledExactlyOnceWith(unpack)
+      view.search('Alpha')
+      expect(rows(view.root).map(row => row.dataset.key)).toEqual(['entry:alpha'])
+      view.search('')
+      const { editorRole: _role, ...unmarked } = unpack.schema!
+      setEntries([alpha, recent, { ...unpack, schema: unmarked }])
+      await flush()
+      expect(rows(view.root).map(row => row.dataset.key)).toEqual(['entry:recent', 'entry:alpha', 'entry:custom.unpack'])
+      setEntries([alpha, recent, unpack, { ...unpack, type: 'other.unpack', name: 'Other unpacker',
+        schema: { ...unpack.schema!, type: 'other.unpack' } }])
+      await flush()
+      expect(rows(view.root)[0]?.dataset.key).toBe('entry:recent')
     } finally { view.dispose() }
   })
 
@@ -189,36 +227,41 @@ describe('NodePalette shared search', () => {
     ] } }
     const view = mount(() => [entry('image', 'Image node'), entry('text', 'Text node', 'Text', 'STRING', 'STRING'), entry('mixed', 'Mixed node', 'Text', 'STRING', 'LATENT'), multiInput])
     try {
+      const marked = () => [...rows(view.root)[0]!.querySelectorAll('.dinkster-search-row-title mark')].map((mark) => mark.textContent)
+      view.search('iamge node')
+      expect(marked()).toEqual(['Image', 'node'])
+      view.search('im no')
+      expect(marked()).toEqual(['Im', 'no'])
       view.search('node')
-      button(view.root, 'Takes').click()
+      button(view.root, 'Inputs').click()
       await flush()
-      button(view.root, 'Takes IMAGE').click()
+      button(view.root, 'Input: IMAGE').click()
       expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:both', 'entry:image'])
-      button(view.root, 'Gives').click()
+      button(view.root, 'Outputs').click()
       await flush()
-      button(view.root, 'Gives LATENT').click()
-      button(view.root, 'Takes').click()
+      button(view.root, 'Output: LATENT').click()
+      button(view.root, 'Inputs').click()
       await flush()
-      button(view.root, 'Takes STRING').click()
+      button(view.root, 'Input: STRING').click()
       const chips = () => [...view.root.querySelectorAll('.dinkster-search-chip')].map((chip) => chip.getAttribute('aria-label'))
-      expect(chips()).toEqual(['Takes IMAGE', 'Gives LATENT', 'Takes STRING'])
+      expect(chips()).toEqual(['Input: IMAGE', 'Output: LATENT', 'Input: STRING'])
       expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:both'])
       key(view.input, 'Backspace')
       expect(chips()).toHaveLength(3)
       view.search('')
       key(view.input, 'Backspace')
-      expect(chips()).toEqual(['Takes IMAGE', 'Gives LATENT'])
-      expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:image', 'entry:both'])
+      expect(chips()).toEqual(['Input: IMAGE', 'Output: LATENT'])
+      expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:both', 'entry:image'])
       view.search('in:STRING node')
       expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:both'])
-      button(view.root, 'Remove Takes IMAGE').click()
-      expect(chips()).toEqual(['Gives LATENT', 'Takes STRING'])
+      button(view.root, 'Remove Input: IMAGE').click()
+      expect(chips()).toEqual(['Output: LATENT', 'Input: STRING'])
       expect(document.activeElement).toBe(view.input)
       expect(view.input.value).toBe('node')
       expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:both', 'entry:mixed'])
-      const trigger = button(view.root, 'Gives')
+      const trigger = button(view.root, 'Outputs')
       expect(trigger.hasAttribute('title')).toBe(false)
-      expect(trigger.textContent).toContain('Gives')
+      expect(trigger.textContent).toContain('Outputs')
     } finally { view.dispose() }
   })
 
@@ -248,41 +291,41 @@ describe('NodePalette shared search', () => {
       expect(commit).toHaveBeenCalledExactlyOnceWith(corpus[0])
       expect(view.input.value).toBe('node in:iMaGe')
       edit('node in:iMaGe ')
-      expect(chips()).toEqual(['Takes IMAGE'])
+      expect(chips()).toEqual(['Input: IMAGE'])
       expect(view.input.value).toBe('node ')
       expect(view.input.selectionStart).toBe(5)
       expect(results()).toEqual(['entry:image'])
-      button(view.root, 'Remove Takes IMAGE').click()
+      button(view.root, 'Remove Input: IMAGE').click()
       expect(results().sort()).toEqual(['entry:image', 'entry:mixed', 'entry:text'])
-      button(view.root, 'Takes').click()
+      button(view.root, 'Inputs').click()
       await flush()
-      button(view.root, 'Takes IMAGE').click()
-      expect(chips()).toEqual(['Takes IMAGE'])
+      button(view.root, 'Input: IMAGE').click()
+      expect(chips()).toEqual(['Input: IMAGE'])
       expect(results()).toEqual(['entry:image'])
 
       edit('in:image node out:latent  tail', 9, 28)
-      expect(chips()).toEqual(['Takes IMAGE', 'Gives LATENT'])
+      expect(chips()).toEqual(['Input: IMAGE', 'Output: LATENT'])
       expect(view.input.value).toBe('node  tail')
       expect([view.input.selectionStart, view.input.selectionEnd]).toEqual([0, 8])
       edit('node in:IMAGE\tout:LATENT\t')
-      expect(chips()).toEqual(['Takes IMAGE', 'Gives LATENT'])
+      expect(chips()).toEqual(['Input: IMAGE', 'Output: LATENT'])
       expect(view.input.value).toBe('node ')
       expect(results()).toEqual(['entry:image'])
       edit('in: in:IM in:unknown kind:node ordinary ')
       expect(view.input.value).toBe('in: in:IM in:unknown kind:node ordinary ')
-      expect(chips()).toEqual(['Takes IMAGE', 'Gives LATENT'])
+      expect(chips()).toEqual(['Input: IMAGE', 'Output: LATENT'])
       edit('')
       key(view.input, 'ArrowLeft')
       key(view.input, 'ArrowRight')
-      expect(chips()).toEqual(['Takes IMAGE', 'Gives LATENT'])
+      expect(chips()).toEqual(['Input: IMAGE', 'Output: LATENT'])
       key(view.input, 'Backspace')
-      expect(chips()).toEqual(['Takes IMAGE'])
+      expect(chips()).toEqual(['Input: IMAGE'])
       expect(view.input.value).toBe('')
       key(view.input, 'Backspace')
       expect(chips()).toEqual([])
       edit('in:STRING out:LATENT ')
       expect(results()).toEqual(['entry:mixed'])
-      button(view.root, 'Remove Takes STRING').click()
+      button(view.root, 'Remove Input: STRING').click()
       expect(results()).toEqual(['entry:image', 'entry:mixed'])
       expect(document.activeElement).toBe(view.input)
     } finally { view.dispose() }
@@ -297,13 +340,14 @@ describe('NodePalette shared search', () => {
       fields: [{ text: 'Image blueprint', weight: 3 }] }
     const remote = { ...entry('remote', 'Remote node'), install: { kind: 'host', action: 'node.previewInstall', params: { type: 'remote', backendId: 'b', schemaKey: 'k' } } } as const satisfies PaletteEntry
     const view = mount(() => [image, entry('text', 'Text node', 'Text', 'STRING'), remote, blueprint], {
+      recent: ['image'],
       anchor: { x: 10, y: 10, worldX: 0, worldY: 0, linkDrop: { seeking: 'in', anchorType: { kind: 'concrete', name: 'IMAGE' } } as PaletteAnchor['linkDrop'] & {} },
       onCommit: commit, onRemoveLinkDrop: remove,
     })
     try {
       expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:image', 'entry:blueprint:p/b'])
       expect(rows(view.root)[0]!.textContent).toContain('into picture')
-      expect(view.root.querySelector('[aria-label="Takes IMAGE"]')).toBeTruthy()
+      expect(view.root.querySelector('[aria-label="Input: image (IMAGE)"]')).toBeTruthy()
       button(view.root, 'Remove connection constraint').click()
       expect(remove).toHaveBeenCalledOnce()
       expect(commit).not.toHaveBeenCalled()
@@ -359,14 +403,14 @@ describe('NodePalette shared search', () => {
       button(view.root, 'All').click()
       expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:u'])
       registerCatalog('de-DE', {
-        'palette.action.addNode': '[Add]', 'palette.filter.takes': '[Takes]', 'palette.search.addNodePlaceholder': '[Search]',
+        'palette.action.addNode': '[Add]', 'palette.filter.takes': '[Inputs]', 'palette.search.addNodePlaceholder': '[Search]',
         'palette.announcement.results': '[Results] {count} / {index}: {name}',
         'palette.announcement.noMatches': '[No matches] {query}',
       })
       setLocale('de-DE')
       expect(view.input.getAttribute('aria-label')).toBe('[Add]')
       expect(view.input.placeholder).toBe('[Search]')
-      expect(button(view.root, '[Takes]')).toBeTruthy()
+      expect(button(view.root, '[Inputs]')).toBeTruthy()
       view.search('Node')
       const announcement = () => view.root.querySelector('.dinkster-search-status[role="status"]')?.textContent
       expect(announcement()).toBe('[Results] 2 / 1: Node')
@@ -374,6 +418,12 @@ describe('NodePalette shared search', () => {
       expect(announcement()).toBe('[Results] 2 / 2: Another node')
       view.search('missing')
       expect(announcement()).toBe('[No matches] missing')
+      setLocale('zh')
+      expect(button(view.root, '\u8f93\u5165')).toBeTruthy()
+      expect(button(view.root, '\u8f93\u51fa')).toBeTruthy()
+      view.search('in:IMAGE out:LATENT ')
+      expect([...view.root.querySelectorAll('.dinkster-search-chip')].map((chip) => chip.getAttribute('aria-label')))
+        .toEqual(['\u8f93\u5165\uff1aIMAGE', '\u8f93\u51fa\uff1aLATENT'])
     } finally { view.dispose() }
   })
 

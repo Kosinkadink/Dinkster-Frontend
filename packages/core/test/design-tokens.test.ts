@@ -19,7 +19,7 @@ const contrast = (foreground: string, background: string): number => {
 describe('semantic design tokens', () => {
 
   it('keeps readable semantic text and meaning pairs', () => {
-    for (const theme of ['dark', 'light'] as const) {
+    for (const theme of ['dark'] as const) {
       const tokens = semanticTokensForTheme(theme)
       for (const surface of Object.values(tokens.surface)) {
         for (const color of [tokens.text.primary, tokens.text.secondary]) {
@@ -40,42 +40,6 @@ describe('semantic design tokens', () => {
   it('keeps meaning text readable on its fill in the dark theme', () => {
     for (const meaning of Object.values(semanticTokensForTheme('dark').meaning)) {
       expect(contrast(meaning.foreground, meaning.fill)).toBeGreaterThanOrEqual(4.5)
-    }
-  })
-
-  it('keeps light information notices and success toasts readable over their tinted host surfaces', () => {
-    const { meaning, surface } = semanticTokensForTheme('light')
-    for (const { foreground, quietBackground } of [
-      meaning.info,
-      meaning.success,
-    ]) {
-      const alpha = Number.parseInt(quietBackground.slice(7, 9), 16) / 255
-      for (const host of [
-        surface.frame,
-        surface.field,
-        surface.canvas,
-        surface.panel,
-        surface.inset,
-        surface.raised,
-        surface.quiet,
-        surface.fieldOpen,
-      ]) {
-        const background =
-          '#' +
-          [1, 3, 5]
-            .map((offset) => {
-              const tint = Number.parseInt(
-                quietBackground.slice(offset, offset + 2),
-                16,
-              )
-              const base = Number.parseInt(host.slice(offset, offset + 2), 16)
-              return Math.round(tint * alpha + base * (1 - alpha))
-                .toString(16)
-                .padStart(2, '0')
-            })
-            .join('')
-        expect(contrast(foreground, background)).toBeGreaterThanOrEqual(4.6)
-      }
     }
   })
 

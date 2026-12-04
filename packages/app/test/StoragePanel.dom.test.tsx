@@ -334,7 +334,7 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   expect(root.querySelector('[data-model-location="models"]')?.textContent).toContain('This folder cannot be reached')
   const warnings = (selector: string) => [...root.querySelector(selector)!.querySelectorAll('[data-kind="warning"]')]
   expect(warnings('[data-model-location="models"]')).toHaveLength(1)
-  expect(root.querySelector('[data-model-location="models"] .storage-folder-description code')?.textContent).toBe('/models')
+  expect(root.querySelector('[data-model-location="models"] .storage-folder-description code .dinkster-visually-hidden')?.textContent).toBe('/models')
   expect(warnings('[data-model-location="models"]')[0]?.querySelector('code')).toBeNull()
   expect(warnings('[data-model-location="portraits"]')).toHaveLength(0)
   const studioWarnings = warnings('[data-model-location="studio"]')
@@ -366,7 +366,7 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
     row.querySelector<HTMLButtonElement>('[aria-expanded="false"]')!.click()
     expect(row.textContent).not.toContain('No model kinds reported yet.')
   }
-  expect(root.querySelector('[data-mount-id="archive"] .storage-folder-description code')?.textContent).toBe('/offline/archive')
+  expect(root.querySelector('[data-mount-id="archive"] .storage-folder-description code .dinkster-visually-hidden')?.textContent).toBe('/offline/archive')
   expect(warnings('[data-mount-id="archive"]')[0]?.querySelector('code')).toBeNull()
   expect(app.logs.get().filter((entry) => entry.source === 'Storage').map((entry) => entry.message)).toEqual(mounts.filter((mount) => mount.state === 'failed').map((mount) => mount.error))
   expect(root.textContent).not.toContain('Permission denied:')
@@ -643,7 +643,6 @@ it('shows current model sizes without comparing unknown counts as bytes and keep
   const app = new AppState()
   const backend = app.addBackend('http://studio.test:8188', 'Studio', false, 'dinkster', false)!
   if (backend.protocol !== 'dinkster') throw new Error('Native backend missing')
-  app.settings.set('dinkster.theme', 'dark')
   const mounts: MountDescriptor[] = [
     { id: 'lora-a', mode: 'read', state: 'ready', kind: 'model/lora', entryCount: 2 },
     { id: 'lora-b', mode: 'read', state: 'ready', kind: 'model/lora', entryCount: 5 },
@@ -677,10 +676,6 @@ it('shows current model sizes without comparing unknown counts as bytes and keep
   const dark = colors()
   const darkPins = canvasTypePaintForTheme('dark').typeColors
   expect(dark).toEqual([darkPins.LATENT, darkPins.MODEL, darkPins.VAE, semanticTokensForTheme('dark').text.muted])
-  app.settings.set('dinkster.theme', 'light')
-  await vi.waitFor(() => expect(colors().every((color, index) => color !== dark[index])).toBe(true))
-  const lightPins = canvasTypePaintForTheme('light').typeColors
-  expect(colors()).toEqual([lightPins.LATENT, lightPins.MODEL, lightPins.VAE, semanticTokensForTheme('light').text.muted])
   expect(rows()).toEqual(['LoRAs', 'Checkpoints', 'VAEs', 'Other'])
   mounts[0] = { ...mounts[0]!, entryCount: 1 }
   mounts[1] = { ...mounts[1]!, entryCount: 1 }
@@ -884,7 +879,7 @@ it('selects the default save folder from a writable mount menu', async () => {
   expect(root.querySelector('[data-mount-id="renders"]')?.textContent).not.toContain('New saves go here')
 })
 
-it('moves only visible Mounts and disables movement at both ends and for a single Mount', async () => {
+it('moves only visible Mounts and omits movement at both ends and for a single Mount', async () => {
   let mounts: MountDescriptor[] = [
     { id: 'model-a', mode: 'read', state: 'ready', source: 'shared-models' },
     { id: 'alpha', mode: 'readwrite', state: 'ready' },
@@ -908,13 +903,13 @@ it('moves only visible Mounts and disables movement at both ends and for a singl
   const close = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
   await vi.waitFor(() => expect(order()).toEqual(['alpha', 'beta']))
   open('alpha')
-  expect(item('Move up').disabled).toBe(true)
+  expect(item('Move up')).toBeUndefined()
   expect(item('Move down').disabled).toBe(false)
   item('Move down').click()
   await vi.waitFor(() => expect(order()).toEqual(['beta', 'alpha']))
   expect(mounts.map((mount) => mount.id)).toEqual(['model-a', 'beta', 'model-b', 'alpha'])
   open('alpha')
-  expect(item('Move down').disabled).toBe(true)
+  expect(item('Move down')).toBeUndefined()
   expect(item('Move up').disabled).toBe(false)
   item('Move up').click()
   await vi.waitFor(() => expect(order()).toEqual(['alpha', 'beta']))
@@ -922,9 +917,8 @@ it('moves only visible Mounts and disables movement at both ends and for a singl
   changed()
   await vi.waitFor(() => expect(order()).toEqual(['alpha']))
   open('alpha')
-  expect(item('Move up').disabled).toBe(true)
-  expect(item('Move down').disabled).toBe(true)
-  item('Move down').click()
+  expect(item('Move up')).toBeUndefined()
+  expect(item('Move down')).toBeUndefined()
   expect(order()).toEqual(['alpha'])
   close()
 })

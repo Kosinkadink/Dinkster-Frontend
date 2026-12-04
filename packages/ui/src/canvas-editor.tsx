@@ -1,19 +1,19 @@
 import { For, Show, createEffect, createSignal, createUniqueId, onCleanup, onMount, splitProps, untrack, type ComponentProps, type JSX } from 'solid-js'
 import { Portal } from 'solid-js/web'
-import {
-  Camera,
-  Circle,
-  Play,
-  RotateCcw,
-  Square,
-  Trash2,
-  TriangleAlert,
-  type LucideIcon,
-} from 'lucide-solid'
+import type { LucideIcon } from 'lucide-solid'
+import Camera from 'lucide-solid/icons/camera'
+import Circle from 'lucide-solid/icons/circle'
+import Play from 'lucide-solid/icons/play'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import Square from 'lucide-solid/icons/square'
+import Trash2 from 'lucide-solid/icons/trash-2'
+import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import { CanvasClosedRow, CanvasRowField, CanvasSideLink, CanvasSidePart } from './canvas-field.js'
 import { CanvasRowList, canvasListBox, canvasListLayout } from './canvas-list.js'
-import { ProductButton, ProductIcon, ProductIconButton, ProductSpinner } from './controls.js'
+import { ProductButton, ProductFieldError, ProductIcon, ProductIconButton, ProductSpinner } from './controls.js'
 import { ProductProgress } from './messages.js'
+import { useFieldFocus } from './field-focus.js'
+import { useProductStrings } from './strings.js'
 
 /**
  * The controls of an editor shown in the node, laid over the space the
@@ -50,6 +50,7 @@ export function CanvasEditorPicture(props: {
   resizeLabel?: string
   children?: JSX.Element
 }) {
+  useFieldFocus()
   return (
     <div class="dinkster-canvas-editor-picture" ref={(element) => props.ref?.(element)}>
       {props.children}
@@ -139,7 +140,7 @@ export function CanvasFileCopy(props: { state: CanvasFileCopyState }) {
     onCleanup(() => observer.disconnect())
   })
   return <div class="dinkster-canvas-file-copy" data-phase={props.state.phase} role="status">
-    <div class="dinkster-canvas-file-copy-heading" ref={heading} title={description()}>
+    <div class="dinkster-canvas-file-copy-heading" ref={heading} data-tooltip-label={description()} data-tooltip-visible-label>
       <span class="dinkster-canvas-file-copy-label" data-hidden={hideDestination() ? 'true' : undefined}>
         <span class="dinkster-canvas-file-copy-prefix" data-measuring={shortLabel() !== undefined ? 'true' : undefined} ref={prefix}>{props.state.label}</span>
         <Show when={shortLabel()}>{(label) => <span>{label()}</span>}</Show>
@@ -168,13 +169,27 @@ export function CanvasEditorNote(props: {
 }) {
   const [open, setOpen] = createSignal(false)
   const [keyboard, setKeyboard] = createSignal(false)
+  const [hideSummary, setHideSummary] = createSignal(false)
   const id = createUniqueId()
   let link!: HTMLButtonElement
+  let note!: HTMLDivElement
+  let summary!: HTMLSpanElement
+  onMount(() => {
+    if (props.details === undefined) return
+    const observer = new ResizeObserver(() => {
+      const style = getComputedStyle(note)
+      const icon = note.querySelector<SVGElement>('.dinkster-canvas-editor-note-icon')!
+      const available = note.clientWidth - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight)
+      setHideSummary(summary.scrollWidth + icon.clientWidth + link.offsetWidth + Number.parseFloat(style.columnGap) * 2 > available)
+    })
+    for (const element of [note, summary, link]) observer.observe(element)
+    onCleanup(() => observer.disconnect())
+  })
   return (
-    <div class="dinkster-canvas-editor-note" data-tone={props.tone} data-wrap={props.wrap === true ? 'true' : undefined}>
+    <div ref={note} class="dinkster-canvas-editor-note" data-tone={props.tone} data-wrap={props.wrap === true ? 'true' : undefined}>
       <Show when={props.details} fallback={props.children}>{(details) => <>
         <TriangleAlert class="dinkster-canvas-editor-note-icon" aria-hidden="true" />
-        <span class="dinkster-canvas-editor-note-summary">{props.children}</span>
+        <span ref={summary} class="dinkster-canvas-editor-note-summary" data-hidden={hideSummary() ? 'true' : undefined}>{props.children}</span>
         <CanvasSideLink ref={(element) => { link = element }} expanded={open()} controls={open() ? id : undefined}
           onClick={(event) => { setKeyboard(event.detail === 0); setOpen(!open()) }}>{details().label}</CanvasSideLink>
         <Show when={open()}>
@@ -207,7 +222,6 @@ function CanvasEditorProblemNote(props: {
     const place = (): void => {
       const anchor = props.anchor
       const row = anchor.getBoundingClientRect()
-      const scale = row.width / anchor.offsetWidth
       let boundary = anchor.closest<HTMLElement>('.dinkster-canvas-example-stage')
       for (let parent = anchor.parentElement; boundary === null && parent; parent = parent.parentElement)
         boundary = parent.querySelector<HTMLElement>('canvas.graph-canvas')
@@ -217,12 +231,11 @@ function CanvasEditorProblemNote(props: {
       const top = Math.max(box?.top ?? 0, view?.offsetTop ?? 0)
       const right = Math.min(box?.right ?? window.innerWidth, (view?.offsetLeft ?? 0) + (view?.width ?? window.innerWidth))
       const bottom = Math.min(box?.bottom ?? window.innerHeight, (view?.offsetTop ?? 0) + (view?.height ?? window.innerHeight))
-      popup.style.scale = String(scale)
-      popup.style.maxWidth = `${Math.max(0, right - left) / scale}px`
-      popup.style.maxHeight = `${Math.max(0, bottom - top) / scale}px`
-      const width = popup.offsetWidth * scale
-      const height = popup.offsetHeight * scale
-      const gap = 8 * scale
+      popup.style.maxWidth = `${Math.max(0, right - left)}px`
+      popup.style.maxHeight = `${Math.max(0, bottom - top)}px`
+      const width = popup.offsetWidth
+      const height = popup.offsetHeight
+      const gap = 8
       const below = bottom - row.bottom
       const above = row.top - top
       const placeBelow = below >= height + gap || below >= above
@@ -230,7 +243,7 @@ function CanvasEditorProblemNote(props: {
       const y = Math.max(top, Math.min(placeBelow ? row.bottom + gap : row.top - height - gap, bottom - height))
       popup.style.left = `${x}px`
       popup.style.top = `${y}px`
-      point.style.left = `${Math.max(12, Math.min((row.left + row.width / 2 - x) / scale, popup.offsetWidth - 12))}px`
+      point.style.left = `${Math.max(12, Math.min(row.left + row.width / 2 - x, popup.offsetWidth - 12))}px`
       popup.dataset.place = placeBelow ? 'below' : 'above'
     }
     const outside = (event: Event): void => {
@@ -412,16 +425,32 @@ export function CanvasEditorNumber(props: {
   step?: number
   /** Digits after the point the value shows. */
   precision?: number
+  format?: (value: number | undefined, editing: boolean) => string
+  parse?: (text: string) => number | undefined
+  draggable?: boolean
+  invalidMessage?: string
   onChange?: (value: number) => void
 }) {
   const [open, setOpen] = createSignal(false)
   const [text, setText] = createSignal('')
   const [width, setWidth] = createSignal(0)
+  const [invalid, setInvalid] = createSignal(false)
+  const errorId = createUniqueId()
+  const error = () => invalid() ? props.invalidMessage : undefined
   let slot!: HTMLDivElement
-  const format = (value: number | undefined) => value === undefined ? '' : value.toFixed(props.precision ?? 0)
+  const format = (value: number | undefined, editing = false) => props.format ? props.format(value, editing) : value === undefined ? '' : value.toFixed(props.precision ?? 0)
+  const parse = (text: string) => props.parse ? props.parse(text) : Number(text)
   const clamp = (value: number) => Math.min(props.max ?? Infinity, Math.max(props.min ?? -Infinity, value))
   const store = (value: number) => {
     if (Number.isFinite(value)) props.onChange?.(clamp(value))
+  }
+  const finish = () => {
+    if (text() === format(props.value, true)) { setOpen(false); return }
+    const value = parse(text())
+    if (value === undefined || !Number.isFinite(value)) { setInvalid(true); return }
+    setInvalid(false)
+    store(value)
+    setOpen(false)
   }
   const stepped = (from: number, direction: -1 | 1, fast: boolean) =>
     clamp(from + direction * (props.step ?? 1) * (fast ? 10 : 1))
@@ -430,21 +459,24 @@ export function CanvasEditorNumber(props: {
   }
   // While open, a step changes the typed text; Enter or leaving stores it.
   const stepText = (direction: -1 | 1, fast: boolean) => {
-    const next = stepped(Number(text()), direction, fast)
-    if (Number.isFinite(next)) setText(format(next))
+    const next = stepped(parse(text()) ?? props.value ?? 0, direction, fast)
+    if (Number.isFinite(next)) setText(format(next, true))
   }
   const begin = () => {
     // The open field is the row's field grown by one pixel on every side.
     setWidth(slot.offsetWidth + 2)
-    setText(format(props.value))
+    setText(format(props.value, true))
     setOpen(true)
   }
   return (
     <div class="dinkster-canvas-editor-field-slot" ref={slot}
       onFocusOut={(event) => {
-        if (open() && !slot.contains(event.relatedTarget as Node | null)) { store(Number(text())); setOpen(false) }
+        if (open() && !slot.contains(event.relatedTarget as Node | null)) {
+          finish()
+        }
       }}>
-      <CanvasClosedRow label={props.label} value={format(props.value)} onOpen={begin} onStep={step} />
+      <CanvasClosedRow label={props.label} value={format(props.value)} onOpen={begin} onStep={step}
+        {...(props.draggable ? { onDrag: (steps: number) => store((props.value ?? 0) + steps * (props.step ?? 1)) } : {})} />
       <Show when={open()}>
         <CanvasRowField
           look="flat-title"
@@ -453,12 +485,16 @@ export function CanvasEditorNumber(props: {
           label={props.label}
           value={text()}
           inputLabel={props.label}
-          onInput={setText}
+          inputInvalid={!!error()}
+          inputDescribedBy={error() ? errorId : undefined}
+          onInput={(text) => { setText(text); setInvalid(false) }}
           onStep={stepText}
           inputRef={(element) => queueMicrotask(() => { element.focus(); element.select() })}
           onKeyDown={(event) => {
-            if (event.key === 'Enter') { store(Number(text())); setOpen(false) }
-            else if (event.key === 'Escape') setOpen(false)
+            if (event.key === 'Enter') {
+              finish()
+            }
+            else if (event.key === 'Escape') { setInvalid(false); setOpen(false) }
             else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
               event.preventDefault()
               stepText(event.key === 'ArrowUp' ? 1 : -1, event.shiftKey)
@@ -466,6 +502,7 @@ export function CanvasEditorNumber(props: {
           }}
         />
       </Show>
+      <Show when={error()}><ProductFieldError id={errorId}>{error()}</ProductFieldError></Show>
     </div>
   )
 }
@@ -480,7 +517,7 @@ export function CanvasEditorChoiceList(props: Omit<ComponentProps<typeof CanvasR
   const [headingSize, setHeadingSize] = createSignal({ width: 0, height: 0 }, {
     equals: (a, b) => a.width === b.width && a.height === b.height,
   })
-  const [position, setPosition] = createSignal({ x: 0, y: 0, width: 0, scale: 1, listPlace: 'below' as 'above' | 'below', listMaxHeight: 0 })
+  const [position, setPosition] = createSignal({ x: 0, y: 0, width: 0, panelWidth: 0, rowScale: 1, listPlace: 'below' as 'above' | 'below', listMaxHeight: 0 })
   let popup!: HTMLDivElement
   const close = (restore = true): void => {
     if (restore) (local.anchor.matches('button') ? local.anchor : local.anchor.querySelector('button'))?.focus()
@@ -488,8 +525,9 @@ export function CanvasEditorChoiceList(props: Omit<ComponentProps<typeof CanvasR
   }
   const place = (): void => {
     const anchor = local.anchor
-    const row = anchor.getBoundingClientRect()
-    const scale = row.width / anchor.offsetWidth
+    const boxOnScreen = anchor.getBoundingClientRect()
+    const rowScale = Math.max(1, boxOnScreen.width / anchor.offsetWidth)
+    const row = { x: boxOnScreen.x, y: boxOnScreen.y, width: anchor.offsetWidth * rowScale, height: anchor.offsetHeight * rowScale }
     let boundary = anchor.closest<HTMLElement>('.dinkster-canvas-example-stage')
     for (let parent = anchor.parentElement; boundary === null && parent; parent = parent.parentElement)
       boundary = parent.querySelector<HTMLElement>('canvas.graph-canvas')
@@ -500,14 +538,15 @@ export function CanvasEditorChoiceList(props: Omit<ComponentProps<typeof CanvasR
     const right = Math.min(box?.right ?? window.innerWidth, (view?.offsetLeft ?? 0) + (view?.width ?? window.innerWidth))
     const bottom = Math.min(box?.bottom ?? window.innerHeight, (view?.offsetTop ?? 0) + (view?.height ?? window.innerHeight))
     const bounds = { x: left, y: top, width: right - left, height: bottom - top }
-    const menu = canvasListBox(row, bounds, headingSize(), scale)
+    const menu = canvasListBox(row, bounds, { ...headingSize(), height: 0 }, rowScale)
     const width = menu.width
-    const filterHeight = (popup?.querySelector<HTMLElement>('.dinkster-canvas-field-row')?.offsetHeight ?? anchor.offsetHeight) * scale
+    const panelWidth = canvasListBox({ ...row, width: anchor.offsetWidth }, bounds, headingSize(), 1).width
+    const filterHeight = (popup?.querySelector<HTMLElement>('.dinkster-canvas-field-row')?.offsetHeight ?? anchor.offsetHeight) * rowScale
     const y = Math.max(top, Math.min(row.y, bottom - filterHeight))
     const layout = canvasListLayout({ x: row.x, y, width, height: filterHeight },
-      { x: left, y: top, width: right - left, height: bottom - top }, height() * scale, { width: 0, height: 0 }, 1, 0, 0)
-    const next = { x: menu.x, y, width: width / scale, scale,
-      listPlace: layout.listPlace, listMaxHeight: (layout.listMaxHeight ?? height() * scale) / scale }
+      { x: left, y: top, width: right - left, height: bottom - top }, height(), { width: 0, height: 0 }, 1, 0, 0)
+    const next = { x: menu.x, y, width, panelWidth, rowScale,
+      listPlace: layout.listPlace, listMaxHeight: layout.listMaxHeight ?? height() }
     setPosition((previous) => Object.keys(next).every((key) => previous[key as keyof typeof next] === next[key as keyof typeof next]) ? previous : next)
   }
   createEffect(() => { height(); headingSize(); queueMicrotask(place) })
@@ -516,7 +555,6 @@ export function CanvasEditorChoiceList(props: Omit<ComponentProps<typeof CanvasR
     if (popup) {
       popup.style.left = `${current.x}px`
       popup.style.top = `${current.y}px`
-      popup.style.scale = String(current.scale)
     }
   })
   onMount(() => {
@@ -544,8 +582,8 @@ export function CanvasEditorChoiceList(props: Omit<ComponentProps<typeof CanvasR
       document.removeEventListener('focusin', outside)
     })
   })
-  return <Portal><div ref={popup} class="dinkster-canvas-editor-choice-list">
-    <CanvasRowList {...list} rowWidth={position().width} place="right"
+  return <Portal mount={local.anchor.closest('dialog') ?? document.body}><div ref={popup} class="dinkster-canvas-editor-choice-list">
+    <CanvasRowList {...list} rowWidth={position().width} rowScale={position().rowScale} panelWidth={position().panelWidth} place="right"
       onHeadingSize={setHeadingSize}
       listPlace={position().listPlace} listMaxHeight={position().listMaxHeight} onListSize={setHeight}
       onPick={(index) => { close(); local.onPick?.(index) }}
@@ -632,6 +670,7 @@ export function CanvasEditorNumbers(props: {
   count: number
   onChange?: (value: readonly number[]) => void
 }) {
+  const strings = useProductStrings()
   const [open, setOpen] = createSignal(false)
   const [text, setText] = createSignal('')
   const [problem, setProblem] = createSignal<string>()
@@ -653,7 +692,7 @@ export function CanvasEditorNumbers(props: {
   const commit = () => {
     const numbers = parse(text())
     if (numbers === undefined) {
-      setProblem(`Type ${props.count} numbers separated by commas`)
+      setProblem(strings.fieldNumbers.replace('{count}', String(props.count)))
       return
     }
     props.onChange?.(numbers)
@@ -744,6 +783,7 @@ export function CanvasCurvePlot(props: {
   onAdd?: (point: CanvasCurvePoint) => void
   onDelete?: (index: number) => void
 }) {
+  useFieldFocus()
   const id = createUniqueId()
   const [pointerFocus, setPointerFocus] = createSignal(false)
   // The plot and its strips sit at one margin on every side; the border sits

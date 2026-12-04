@@ -8,7 +8,8 @@
     "./styles.css": "./dist/dinkster.css"
   },
   "scripts": {
-    "build": "node ../../scripts/check-design-system.mjs && tsx build.ts && vite build",
+    "build": "pnpm build:assets && vite build",
+    "build:assets": "node ../../scripts/check-design-system.mjs && tsx build.ts",
     "dev": "vite --host 127.0.0.1 --port 5276 --strictPort",
     "test:browser": "playwright test",
     "typecheck": "tsc --noEmit"

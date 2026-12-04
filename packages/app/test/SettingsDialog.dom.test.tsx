@@ -99,7 +99,7 @@ afterEach(() => {
 describe('SettingsDialog search', () => {
   it('omits unavailable pages and leaves a page when its engine disappears', async () => {
     const settings = isolatedSettings()
-    settings.register({ id: 'dinkster.theme', name: 'Theme', type: 'boolean', defaultValue: false })
+    settings.register({ id: 'dinkster.locale', name: 'Language', type: 'string', defaultValue: 'en' })
     const connection = new DinksterConnection({ id: asConnectionId('settings-engine'), baseUrl: '', clientId: 'settings-test' })
     const [running, setRunning] = createSignal(false)
     const root = document.createElement('div')
@@ -117,7 +117,7 @@ describe('SettingsDialog search', () => {
     await Promise.resolve()
     expect(root.querySelector('a[href="#storage"]')).toBeNull()
     expect(root.querySelector('a[href="#general"]')?.getAttribute('aria-current')).toBe('page')
-    expect(root.querySelector('[data-setting-id="dinkster.theme"]')).not.toBeNull()
+    expect(root.querySelector('[data-setting-id="dinkster.locale"]')).not.toBeNull()
     unmount()
   })
 
@@ -428,7 +428,7 @@ describe('SettingsDialog search', () => {
     expect(root.querySelector('dialog')?.textContent).toContain('Clearing run files...')
     expect(clearRequests).toBe(1)
     finish()
-    await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('The action could not be completed. Cleanup unavailable'))
+    await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('Cleanup unavailable'))
     expect(root.querySelector('[role="alert"]')?.closest('.dinkster-settings-section')).not.toBeNull()
     expect(clear()).toBeDefined()
     fail = false
@@ -807,7 +807,7 @@ describe('SettingsDialog search', () => {
     expect(settings.get('proof.count')).toBe(2)
     expect(control.getAttribute('aria-invalid')).toBe('true')
     expect(control.getAttribute('aria-describedby')).toBe('setting-proof.count-error')
-    expect(root.querySelector('[role="alert"]')?.textContent).toBe('Enter a finite number.')
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe('Enter a number.')
     setLocale('zh')
     expect(root.querySelector('[role="alert"]')?.textContent).toBe('\u8bf7\u8f93\u5165\u6709\u9650\u6570\u5b57\u3002')
 

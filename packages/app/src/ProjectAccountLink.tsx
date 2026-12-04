@@ -1,4 +1,7 @@
 import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
+import Save from 'lucide-solid/icons/save'
+import Trash2 from 'lucide-solid/icons/trash-2'
+import RotateCw from 'lucide-solid/icons/rotate-cw'
 import type { AccountProjectChoices, AccountStatus, DinksterConnection, LibraryProject } from '@dinkster/client'
 import { PageLoadError, ProductButton, ProductConfirmation, ProductDialog, ProductErrorBanner, ProductField, ProductLoading, ProductNotice, ProductPanelMessage, ProductSelect, ProductTextButton } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
@@ -92,7 +95,7 @@ export function ProjectAccountLink(props: {
   // The nested dialog must not trigger the Projects dialog's backdrop or shortcuts.
   return <div onPointerDown={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}><ProductDialog title={message('projectAccount.title')} pending={saving()} onDismiss={props.onClose}
     action={!loading() && !removing() && choices()?.projects.length
-      ? <ProductButton intent="add" fill="solid" pending={saving()} disabled={!changed() || !project()?.uid} onClick={() => { void save(selection()) }}>{message('projectAccount.save')}</ProductButton>
+      ? <ProductButton icon={Save} intent="add" fill="solid" pending={saving()} disabled={!changed() || !project()?.uid} onClick={() => { void save(selection()) }}>{message('projectAccount.save')}</ProductButton>
       : undefined}>
     <Show when={error() && !removing()}><ProductErrorBanner onDismiss={() => setError(false)}>{message('projectAccount.error')}</ProductErrorBanner></Show>
     <Show when={loadError()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
@@ -114,13 +117,13 @@ export function ProjectAccountLink(props: {
             </Show>
           </Show>
           <div class="dinkster-actions">
-            <Show when={record().accountProject}><ProductButton intent="remove" disabled={saving() || !record().uid} onClick={() => setRemoving(true)}>{message('projectAccount.unlink')}</ProductButton></Show>
+            <Show when={record().accountProject}><ProductButton icon={Trash2} intent="remove" disabled={saving() || !record().uid} onClick={() => setRemoving(true)}>{message('projectAccount.unlink')}</ProductButton></Show>
           </div>
         </>}>
-          <ProductConfirmation title={message('projectAccount.unlinkTitle', { name: record().name })} consequence={message('projectAccount.unlinkNotice')} error={error() ? message('projectAccount.error') : undefined} actionLabel={message('projectAccount.unlink')} intent="remove" pending={saving()} onCancel={() => { setError(false); setRemoving(false) }} onConfirm={() => { void save(null) }} />
+          <ProductConfirmation actionIcon={Trash2} title={message('projectAccount.unlinkTitle', { name: record().name })} consequence={message('projectAccount.unlinkNotice')} error={error() ? message('projectAccount.error') : undefined} actionLabel={message('projectAccount.unlink')} intent="remove" pending={saving()} onCancel={() => { setError(false); setRemoving(false) }} onConfirm={() => { void save(null) }} />
         </Show>
       </>}</Show>
-      <Show when={!loadError()}><div class="dinkster-actions"><ProductButton disabled={saving()} onClick={() => setReload((value) => value + 1)}>{message('projectAccount.refresh')}</ProductButton></div></Show>
+      <Show when={!loadError()}><div class="dinkster-actions"><ProductButton icon={RotateCw} disabled={saving()} onClick={() => setReload((value) => value + 1)}>{message('projectAccount.refresh')}</ProductButton></div></Show>
     </>}><ProductLoading label={message('projectAccount.loading')} /></Show>
   </ProductDialog></div>
 }

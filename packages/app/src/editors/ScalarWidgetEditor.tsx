@@ -3,6 +3,7 @@ import {
   createSignal,
   on,
   onCleanup,
+  onMount,
   Show,
   type Component,
 } from 'solid-js'
@@ -12,13 +13,17 @@ import {
   numericStepConstraints,
   type Json,
 } from '@dinkster/core'
+import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { canvasPaintTokens, defaultTokens } from '@dinkster/canvas'
-import { Check, X } from 'lucide-solid'
+import Check from 'lucide-solid/icons/check'
+import X from 'lucide-solid/icons/x'
 import { ProductFieldError, ProductShortcutText, useProductSpellcheck } from '@dinkster/ui'
 import { floatKind, floatSliderView, intKind } from '@dinkster/widgets'
 import { ProductSlider } from '../ProductSlider.js'
+import { ProductButton } from '../ProductControls.js'
 import { ColorWidgetEditor } from './ColorWidgetEditor.js'
 import { InRowFieldImplementation } from './InRowFieldEditor.js'
+import { rowPlacement, visibleCanvas } from './row-placement.js'
 import { createTextCompletions, type TextControl } from './text-completions.js'
 import {
   WidgetEditorController,
@@ -28,7 +33,7 @@ import {
 } from '../WidgetEditorController.js'
 import { ProductActionFooter, ProductField, productFieldIds } from '../ProductForm.js'
 import { Icon } from '../Icon.js'
-import { canvasBaselineRow, devicePixelSnap, domFirstBaseline, editorScreenAnchor } from '../widget-editor-position.js'
+import { canvasBaselineRow, devicePixelSnap, domFirstBaseline } from '../widget-editor-position.js'
 import { parseNumericCommit, parsePrimitiveListCommit, resolveTextCommit, widgetCommitError } from '../widget-commit.js'
 
 export function isInNodeTextEditor(ed: WidgetEditorState): boolean {
@@ -175,13 +180,15 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
   onCleanup(() => host.bindClickAway?.(undefined))
 
   if (isInNodeTextEditor(ed)) {
-    // The canvas draws at the viewport offset rounded to device pixels.
+    const bounds = visibleCanvas(host.boundary)
     const anchor = () => {
       const viewport = host.viewport()
       const ratio = window.devicePixelRatio || 1
-      return editorScreenAnchor(ed.rect, { ...viewport, x: Math.round(viewport.x * ratio) / ratio, y: Math.round(viewport.y * ratio) / ratio })
+      return rowPlacement({ rect: ed.rect, look: 'original', nodeTop: ed.rect.y, nodeBottom: ed.rect.y + ed.rect.height },
+        { ...viewport, x: Math.round(viewport.x * ratio) / ratio, y: Math.round(viewport.y * ratio) / ratio },
+        bounds(), { width: 0, height: 0 }).screen
     }
-    const scale = () => host.viewport().scale
+    const scale = () => Math.max(1, host.viewport().scale)
     const [snap, setSnap] = createSignal({ x: 0, y: 0 })
     const [lift, setLift] = createSignal({ label: 0, text: 0 })
     const box = defaultTokens.multilineText
@@ -189,8 +196,7 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
     let root: HTMLDivElement | undefined
     let label!: HTMLSpanElement
     let field!: HTMLTextAreaElement
-    // The label and the first line of text move onto the very rows the
-    // canvas painted them on, so opening the box moves no pixel of either.
+    // Match the canvas baseline while keeping zoomed-out text readable.
     const align = () => {
       if (root === undefined) return
       setSnap(devicePixelSnap(root))
@@ -222,7 +228,7 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
     // same way and following the scroll, in node units.
     const [scroll, setScroll] = createSignal<{ readonly top: number; readonly height: number } | undefined>(undefined)
     const measureScroll = (): void => {
-      const track = ed.rect.height - box.labelHeight
+      const track = anchor().height / scale() - box.labelHeight
       const visible = track - box.padding * 2
       const content = field.scrollHeight / scale() - box.padding * 2
       if (content <= visible + 0.5) {
@@ -233,7 +239,47 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
       const range = field.scrollHeight - field.clientHeight
       setScroll({ top: range > 0 ? field.scrollTop / range * (track - height) : 0, height })
     }
-    return <div ref={(el) => { root = el; queueMicrotask(align) }} class="widget-editor widget-editor-in-node" data-testid="widget-editor" data-editor-target="input" data-editor-mode="STRING" data-editor-surface="in-node" role="dialog" aria-label={`Edit ${ed.label} STRING`} style={{ left: `${anchor().x + snap().x}px`, top: `${anchor().y + snap().y}px`, width: `${anchor().width}px`, height: `${anchor().height}px`, 'border-radius': `${4 * scale()}px`, '--box-label': `${box.labelHeight * scale()}px`, '--box-padding': `${box.padding * scale()}px`, '--box-scrollbar-width': `${box.scrollbarWidth * scale()}px`, '--box-scrollbar-inset': `${box.scrollbarInset * scale()}px`, '--box-track-height': `${(ed.rect.height - box.labelHeight) * scale()}px`, '--box-thumb-top': `${(scroll()?.top ?? 0) * scale()}px`, '--box-thumb-height': `${(scroll()?.height ?? 0) * scale()}px`, '--box-edge-left': `${(ed.rect.width - edge.width) / 2 * scale()}px`, '--box-edge-top': `${(ed.rect.height + (ed.rowInsetY ?? 0) - edge.bottomOffset) * scale()}px`, '--box-edge-width': `${edge.width * scale()}px`, '--box-edge-height': `${edge.height * scale()}px`, '--box-edge-radius': `${edge.radius * scale()}px` }}>
+    const CommitError = (message: { text: string }) => {
+      let surface!: HTMLElement
+      const place = (): void => {
+        if (root === undefined || !surface.isConnected) return
+        const rect = root.getBoundingClientRect()
+        const bounds = host.boundary?.getBoundingClientRect() ?? new DOMRect(0, 0, window.innerWidth, window.innerHeight)
+        surface.style.maxWidth = `${Math.max(0, Math.min(rect.width, bounds.width - 16))}px`
+        surface.style.maxHeight = ''
+        const placed = placeFloatingSurface({
+          anchor: rect,
+          surface: surface.getBoundingClientRect(),
+          bounds,
+          direction: 'block',
+          margin: 8,
+          gap: 8,
+        })
+        surface.style.left = `${placed.left}px`
+        surface.style.top = `${placed.top}px`
+        surface.style.maxHeight = `${placed.maxHeight}px`
+      }
+      createEffect(on(() => host.viewport(), () => queueMicrotask(place)))
+      onMount(() => {
+        surface.showPopover()
+        const observer = new ResizeObserver(place)
+        observer.observe(surface)
+        observer.observe(root!)
+        if (host.boundary !== undefined) observer.observe(host.boundary)
+        window.addEventListener('resize', place)
+        window.addEventListener('scroll', place, true)
+        place()
+        onCleanup(() => {
+          observer.disconnect()
+          window.removeEventListener('resize', place)
+          window.removeEventListener('scroll', place, true)
+        })
+      })
+      return <aside ref={surface} popover="manual" class="app-tooltip">
+        <ProductFieldError testId="widget-commit-error">{message.text}</ProductFieldError>
+      </aside>
+    }
+    return <div ref={(el) => { root = el; queueMicrotask(align) }} class="widget-editor widget-editor-in-node" data-testid="widget-editor" data-editor-target="input" data-editor-mode="STRING" data-editor-surface="in-node" role="dialog" aria-label={`Edit ${ed.label} STRING`} style={{ left: `${anchor().x + snap().x}px`, top: `${anchor().y + snap().y}px`, width: `${anchor().width}px`, height: `${anchor().height}px`, 'border-radius': `${4 * scale()}px`, '--box-label': `${box.labelHeight * scale()}px`, '--box-padding': `${box.padding * scale()}px`, '--box-scrollbar-width': `${box.scrollbarWidth * scale()}px`, '--box-scrollbar-inset': `${box.scrollbarInset * scale()}px`, '--box-track-height': `${anchor().height - box.labelHeight * scale()}px`, '--box-thumb-top': `${(scroll()?.top ?? 0) * scale()}px`, '--box-thumb-height': `${(scroll()?.height ?? 0) * scale()}px`, '--box-edge-left': `${(anchor().width - edge.width * scale()) / 2}px`, '--box-edge-top': `${anchor().height + ((ed.rowInsetY ?? 0) - edge.bottomOffset) * scale()}px`, '--box-edge-width': `${edge.width * scale()}px`, '--box-edge-height': `${edge.height * scale()}px`, '--box-edge-radius': `${edge.radius * scale()}px` }}>
       <div class="widget-editor-in-node-surface"><span ref={label} class="widget-editor-in-node-label" style={{ width: '100%', height: `${box.labelHeight * scale()}px`, 'font-family': defaultTokens.fontFamily, 'font-size': `${defaultTokens.fontSize * scale()}px`, 'padding-left': `${6 * scale()}px`, position: 'relative', top: `${-lift().label}px` }}>{ed.label}</span>
         <textarea spellcheck={spellcheck()} aria-label={`Edit ${ed.label}`} aria-autocomplete="list" aria-controls={open() ? interaction.listboxId : undefined} aria-describedby={open() ? interaction.statusId : undefined} aria-expanded={open()} aria-activedescendant={interaction.activeOptionId(entries())} ref={(el) => { field = el; completions.anchor(el); queueMicrotask(() => { shown = el.value; placeCaret(el) }) }} value={String(ed.initial ?? '')} style={{ 'font-family': defaultTokens.fontFamily, 'font-size': `${box.fontSize * scale()}px`, 'line-height': `${box.lineHeight * scale()}px`, padding: `${box.padding * scale() - lift().text}px ${box.padding * scale()}px ${box.padding * scale() + lift().text}px ${box.textInset * scale()}px`, width: `calc(100% - ${box.scrollbarInset * scale()}px)`, 'align-self': 'flex-start', 'scrollbar-gutter': 'stable', '--multiline-scrollbar-width': `${box.scrollbarWidth * scale()}px` }} onInput={(event) => completionHandlers.input(event as InputEvent & { currentTarget: TextControl })} onClick={(event) => requestCompletions(event.currentTarget, '')} onKeyUp={(event) => { if (entries().length === 0 && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) requestCompletions(event.currentTarget, '') }} onBlur={(event) => commit(event.currentTarget)} onKeyDown={multilineKeyDown} />
         {/* Text scrolled into the padding is hidden, as the canvas clips it. */}
@@ -247,7 +293,7 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
         <Show when={ed.rowInsetY !== undefined}><span class="widget-editor-in-node-edge" /></Show>
         <Suggestions />
       </div>
-      <Show when={props.commitError()}>{(error) => <ProductFieldError testId="widget-commit-error">{error()}</ProductFieldError>}</Show>
+      <Show when={props.commitError()}>{(error) => <CommitError text={error()} />}</Show>
     </div>
   }
 
@@ -264,7 +310,7 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
     </ProductField>
     <Suggestions />
     <div class="widget-editor-meta" data-testid="widget-editor-meta"><Show when={numeric}><dl class="widget-numeric-constraints" data-testid="widget-numeric-constraints" aria-label="Numeric constraints"><dt>Minimum</dt><dd>{Number.isFinite(ed.spec!.options['min']) || isCanonicalUnsafeInteger(ed.spec!.options['min']) ? String(ed.spec!.options['min']) : 'unbounded'}</dd><dt>Maximum</dt><dd>{Number.isFinite(ed.spec!.options['max']) || isCanonicalUnsafeInteger(ed.spec!.options['max']) ? String(ed.spec!.options['max']) : 'unbounded'}</dd><dt>Step</dt><dd>{(Number.isFinite(ed.spec!.options['step']) && Number(ed.spec!.options['step']) > 0) || isCanonicalUnsafeInteger(ed.spec!.options['step']) ? String(ed.spec!.options['step']) : `${numericStepConstraints(ed.spec!).step} (default)`}</dd></dl></Show><Show when={ed.multiline}><ProductShortcutText text={ed.spec ? '`Ctrl+Enter` to commit' : 'JSON'} /></Show></div>
-    <ProductActionFooter><button type="button" data-testid="widget-editor-cancel" onPointerDown={(event) => event.preventDefault()} onClick={props.close}><Icon icon={X} /> Cancel</button><button type="button" class="primary" data-testid="widget-editor-commit" onPointerDown={(event) => event.preventDefault()} onClick={(event) => { const field = event.currentTarget.closest('.widget-editor')?.querySelector<TextControl>('input, textarea'); if (field) commit(field) }}><Icon icon={Check} /> Commit</button></ProductActionFooter>
+    <ProductActionFooter><ProductButton size="compact" data-testid="widget-editor-cancel" onPointerDown={(event) => event.preventDefault()} onClick={props.close}><Icon icon={X} /> Cancel</ProductButton><ProductButton size="compact" variant="accent" data-testid="widget-editor-commit" onPointerDown={(event) => event.preventDefault()} onClick={(event) => { const field = event.currentTarget.closest('.widget-editor')?.querySelector<TextControl>('input, textarea'); if (field) commit(field) }}><Icon icon={Check} /> Commit</ProductButton></ProductActionFooter>
   </div>
 }
 

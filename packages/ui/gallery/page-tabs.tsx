@@ -1,4 +1,4 @@
-import { Show, createEffect, createSignal, onCleanup } from 'solid-js'
+import { Show, createSignal, onCleanup } from 'solid-js'
 import { Images, LayoutTemplate } from 'lucide-solid'
 import { registerCatalog } from '@dinkster/core'
 import english from '../../app/src/locales/en.json'
@@ -33,16 +33,6 @@ export function PageTabsGallery() {
   const [enabled, setEnabled] = createSignal(true)
   const [note, setNote] = createSignal('Frame 12')
   const [saved, setSaved] = createSignal('Frame 12')
-  const [theme, setTheme] = createSignal<'dark' | 'light'>('dark')
-  const initialTheme = document.documentElement.dataset['theme']
-  createEffect(() => {
-    document.documentElement.dataset['theme'] = theme()
-  })
-  onCleanup(() => {
-    if (initialTheme === undefined)
-      delete document.documentElement.dataset['theme']
-    else document.documentElement.dataset['theme'] = initialTheme
-  })
   const host = createPageTabHost<WorkflowTabItem>({
     tabs,
     setTabs,
@@ -153,12 +143,6 @@ export function PageTabsGallery() {
           </ProductButton>
           <ProductButton fill="outline" onClick={() => host.open('board')}>
             Open Board
-          </ProductButton>
-          <ProductButton
-            fill="outline"
-            onClick={() => setTheme(theme() === 'dark' ? 'light' : 'dark')}
-          >
-            Change theme
           </ProductButton>
           <ProductCheckbox
             label="Templates enabled"

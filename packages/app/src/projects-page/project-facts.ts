@@ -1,4 +1,5 @@
 import type { LibraryProject } from '@dinkster/client'
+import { t } from '@dinkster/core'
 
 /** Last opening in milliseconds since the epoch, or null when never opened. */
 export function projectTime(project: Pick<LibraryProject, 'lastOpenedAt'>): number | null {
@@ -21,7 +22,7 @@ export function formatWhen(at: number, locale: string, now: number = Date.now())
   const age = now - at
   if (age < DAY * 7) {
     const relative = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' })
-    if (age < 60 * 1000) return relative.format(0, 'second')
+    if (age < 60 * 1000) return t('projects.time.justNow')
     if (age < 60 * 60 * 1000) return relative.format(-Math.floor(age / (60 * 1000)), 'minute')
     if (age < DAY) return relative.format(-Math.floor(age / (60 * 60 * 1000)), 'hour')
     return relative.format(-Math.floor(age / DAY), 'day')

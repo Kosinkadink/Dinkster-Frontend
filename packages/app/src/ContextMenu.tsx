@@ -276,7 +276,9 @@ export function ContextMenu(props: {
       // Layout coordinates exclude the parent's arrival scale and translation.
       const left = parentPanel.offsetLeft + parentPanel.clientLeft + parent.offsetLeft - parentPanel.scrollLeft
       const top = parentPanel.offsetTop + parentPanel.clientTop + parent.offsetTop - parentPanel.scrollTop
-      const parentRect = { left, top, right: left + parent.offsetWidth }
+      // Align the first child row, not the panel's border, before viewport clamping.
+      const inset = panel.clientTop + Number.parseFloat(getComputedStyle(panel).paddingTop)
+      const parentRect = { left, top: top - inset, right: left + parent.offsetWidth }
       const placed = placeSubmenuPanel(
         { width: panel.offsetWidth, height: intrinsicPanelHeight(panel) },
         parentRect,
@@ -310,7 +312,7 @@ export function ContextMenu(props: {
     schedulePosition()
     const reposition = (): void => schedulePosition()
     window.addEventListener('resize', reposition)
-    queueMicrotask(() => { if (!props.closing) focusRoot.focus() })
+    queueMicrotask(() => { if (!props.closing) focusRoot?.focus() })
     onCleanup(() => window.removeEventListener('resize', reposition))
   })
 
@@ -353,6 +355,7 @@ export function ContextMenu(props: {
   }
 
   return (
+    <Show when={rootEntries().length > 0}>
     <div
       class="context-menu-cascade"
       data-closing={props.closing ? '' : undefined}
@@ -487,5 +490,6 @@ export function ContextMenu(props: {
         }}
       </For>
     </div>
+    </Show>
   )
 }

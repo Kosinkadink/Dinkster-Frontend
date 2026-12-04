@@ -7,6 +7,8 @@
  * Controls that own Escape handle it before the body fallback.
  */
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import FolderOpen from 'lucide-solid/icons/folder-open'
 import { activeLocale, type MessageParams } from '@dinkster/core'
 import type { DinksterConnection, PackSettings } from '@dinkster/client'
 import type { AppCommand, CommandRegistry, KeybindingRegistry, SettingDefinition, SettingsRegistry } from './settings.js'
@@ -18,11 +20,13 @@ import { useSignal } from './solid-adapter.js'
 import { productFieldIds } from './ProductForm.js'
 import { ProductNumberInput } from './ProductNumberInput.js'
 import { LibraryStorageSettings } from './LibraryStorageSettings.js'
+import { MachineTrustSettings } from './MachineTrustSettings.js'
 import { createPageLoad, PageLoadError, ProductPageLoad, ProductButton, ProductTextButton, ProductShortcutBindings, ProductShortcutText, productShortcutKeys, ProductSwitch, ProductSelect, ProductTextInput, ProductSettingRow, ProductSettingsPage, ProductSettingsSection, ProductToast, ProductErrorBanner, ProductSearchText, productSearchMarks, type ProductSearchGroup } from '@dinkster/ui'
 import { AgentPermissionsPanel, readAgentPermissions } from './AgentPermissionsPanel.js'
 import { RuntimeSettingsPanel } from './RuntimeSettingsPanel.js'
 import type { Backend } from './app-state.js'
 import { failureMessage, pageLoadFailure } from './request-failure.js'
+import { DinksterPackGroup, isDinksterPack, packDisplayName } from './pack-display.js'
 
 export interface PackSettingsClient extends Pick<DinksterConnection, 'principalGeneration'> {
   fetchPackSettings(packId: string): Promise<PackSettings>
@@ -69,9 +73,19 @@ function PackSettingsPage(props: {
   })
   createEffect(() => { const owner = load(); void owner.page.load(owner.read) })
   return <ProductPageLoad page={load().page} read={load().read} loadingLabel={message('settingsDialog.pack.loading')}>
-    {(packs) => <div class="dinkster-stack"><For each={packs}>{(pack) => <ProductSettingsSection title={pack.displayName}>
-      <PackSettingsPanel load={pack} onCopyId={props.onCopyId} />
-    </ProductSettingsSection>}</For></div>}
+    {(packs) => {
+      const firstParty = () => packs.filter((pack) => isDinksterPack(pack.id))
+      const others = () => packs.filter((pack) => !isDinksterPack(pack.id))
+      const section = (pack: typeof packs[number]) => <ProductSettingsSection title={packDisplayName(pack.id, pack.displayName)}>
+        <PackSettingsPanel load={pack} onCopyId={props.onCopyId} />
+      </ProductSettingsSection>
+      return <div class="dinkster-stack">
+        <Show when={firstParty().length > 0}><DinksterPackGroup count={firstParty().length} open={others().length === 0}>
+          <For each={firstParty()}>{section}</For>
+        </DinksterPackGroup></Show>
+        <For each={others()}>{section}</For>
+      </div>
+    }}
   </ProductPageLoad>
 }
 
@@ -347,10 +361,15 @@ export function SettingsDialog(props: {
   readonly onRequestConsumed?: () => void
   readonly backends?: readonly Pick<Backend, 'protocol' | 'label' | 'connection'>[]
   readonly onOpenStorage?: () => void
+  readonly accountMachinesUrl?: string | undefined
   readonly storageConnection?: Pick<DinksterConnection, 'fetchLibraryStorage' | 'updateLibraryStorageLimit' | 'clearLibraryStorage' | 'fetchModelSettings' | 'updateModelSettings' | 'principalGeneration'> | undefined
   readonly packSettings?: {
     readonly client: PackSettingsClient
     readonly packs: () => readonly { readonly id: string; readonly displayName: string }[]
+  } | undefined
+  readonly machines?: {
+    readonly connection: Pick<DinksterConnection, 'fetchMachines' | 'setMachineTrust' | 'stopMachineTrust'>
+    readonly onTrusted: (machine: string) => void
   } | undefined
 }) {
   const message = useAppMessage()
@@ -366,11 +385,12 @@ export function SettingsDialog(props: {
   const shortcutGroups = createMemo(() => settingsCommandGroups(shortcutCommands()))
   const layoutIds = new Set(['shell.layout.left.width', 'shell.layout.right.width', 'shell.layout.bottom.height', 'shell.dock.layout', 'editor.splitLayout'])
   const groupLabel = (id: string) => id === 'automaticFixes' ? message('settingsDialog.category.automaticFixes') : message(`settingsPage.group.${id}`)
-  const groups = () => ['general', 'canvas', 'automaticFixes', 'runs', 'shortcuts', 'storage', 'packs', 'engine', 'experimental', 'advanced']
+  const groups = () => ['general', 'canvas', 'automaticFixes', 'runs', 'shortcuts', 'storage', 'packs', 'engine', 'machines', 'experimental', 'advanced']
     .filter((id) => {
       if (id === 'general') return true
       if (id === 'engine') return (props.backends?.length ?? 0) > 0
       if (id === 'storage') return props.storageConnection !== undefined
+      if (id === 'machines') return props.machines !== undefined
       if (id === 'shortcuts') return shortcutCommands().length > 0
       if (id === 'packs' && props.packSettings !== undefined) return true
       return definitions().some((definition) => location(definition).group === id)
@@ -382,7 +402,7 @@ export function SettingsDialog(props: {
     if (id.startsWith('canvas.')) return { group: 'canvas', section: id.startsWith('canvas.minimap.') ? 'minimap' : 'view' }
     if (id.startsWith('execution.')) return { group: 'runs', section: 'previews' }
     if (id.startsWith('features.')) return { group: 'experimental', section: 'features' }
-    if (id === 'dinkster.locale' || id === 'dinkster.theme') return { group: 'general', section: 'appearance' }
+    if (id === 'dinkster.locale') return { group: 'general', section: 'appearance' }
     if (id.startsWith('shell.') || id === 'tooltips.delayMs') return { group: 'general', section: 'workspace' }
     if (id === 'diagnostics.frameRate') return { group: 'advanced', section: 'diagnostics' }
     if (id === 'search.registryUrl' || id === 'templates.registryUrl') return { group: 'advanced', section: 'registries' }
@@ -404,6 +424,7 @@ export function SettingsDialog(props: {
   })
   createEffect(() => props.onViewChange?.({ group: group(), query: query() }))
   const [current, setCurrent] = createSignal('')
+  const [focusMachine, setFocusMachine] = createSignal<string>()
   const [capture, setCapture] = createSignal<{ readonly command: string; readonly index: number; readonly pending: string }>()
   const [toast, setToast] = createSignal<{ message: string }>()
   const [copyError, setCopyError] = createSignal('')
@@ -424,9 +445,10 @@ export function SettingsDialog(props: {
     if (!request) return
     setQuery('')
     setCapture(undefined)
-    const definition = definitions().find((entry) => entry.id === request.id)
+    const definition = request.category === 'machines' ? undefined : definitions().find((entry) => entry.id === request.id)
     setGroup(definition ? location(definition).group : request.category === 'keybindings' ? 'shortcuts' : request.category.startsWith('backend:') ? 'engine' : request.category.startsWith('pack:') ? 'packs' : request.category)
-    focus(request.id)
+    if (request.category === 'machines') setFocusMachine(request.id)
+    else focus(request.id)
     queueMicrotask(() => {
       if (props.request !== request) return
       props.onRequestConsumed?.()
@@ -581,15 +603,19 @@ export function SettingsDialog(props: {
         search={{ autofocus: props.autofocusSearch === true, label: message('settingsDialog.search.label'), placeholder: message('settingsDialog.search.placeholder'), get query() { return query() }, onQuery: (next) => { setQuery(next); setCurrent(''); setCapture(undefined) }, get groups() { return searchGroups() }, get current() { return current() }, onCurrent: setCurrent, onActivate: activate, onClose: closeSearch, inputRef: (input) => { searchInput = input }, empty: { title: message('settingsDialog.search.emptyTitle'), detail: message('settingsDialog.search.emptyBody') } }}>
         <For each={sections()}>{(section) => <ProductSettingsSection title={sectionLabel(group(), section)}>
           <For each={visible().filter((d) => location(d).section === section)}>{(d) => settingRow(d)}</For>
-          <Show when={group() === 'general' && section === 'workspace' && props.settings.list().some((d) => layoutIds.has(d.id))}><div class="dinkster-setting-row"><div class="dinkster-setting-copy"><label for="settings-reset-layout">{message('settingsPage.panelLayout')}</label></div><div class="dinkster-setting-control"><ProductButton id="settings-reset-layout" onClick={() => { for (const d of props.settings.list()) if (layoutIds.has(d.id)) props.settings.reset(d.id) }}>{message('settingsPage.resetLayout')}</ProductButton></div></div></Show>
+          <Show when={group() === 'general' && section === 'workspace' && props.settings.list().some((d) => layoutIds.has(d.id))}><div class="dinkster-setting-row"><div class="dinkster-setting-copy"><label for="settings-reset-layout">{message('settingsPage.panelLayout')}</label></div><div class="dinkster-setting-control"><ProductButton icon={RotateCcw} id="settings-reset-layout" onClick={() => { for (const d of props.settings.list()) if (layoutIds.has(d.id)) props.settings.reset(d.id) }}>{message('settingsPage.resetLayout')}</ProductButton></div></div></Show>
         </ProductSettingsSection>}</For>
         <Show when={group() === 'shortcuts'}><For each={shortcutGroups()}>{(area) => <ProductSettingsSection title={sectionLabel('shortcuts', area.id)}><For each={area.commands}>{(command) => keybindingRow(command)}</For></ProductSettingsSection>}</For></Show>
         <Show when={group() === 'storage'}>
-          <Show when={props.onOpenStorage}><p class="dinkster-settings-note">{message('storageSettings.mounts')} <ProductTextButton label={message('storageSettings.openStorage')} onClick={() => props.onOpenStorage?.()} /></p></Show>
+          <Show when={props.onOpenStorage}><p class="dinkster-settings-note">{message('storageSettings.mounts')} <ProductTextButton icon={FolderOpen} label={message('storageSettings.openStorage')} onClick={() => props.onOpenStorage?.()} /></p></Show>
           <Show when={props.storageConnection} keyed>{(connection) => <LibraryStorageSettings connection={connection} onCopyId={(id) => { void copyId(id) }} />}</Show>
         </Show>
         <Show when={group() === 'packs' && props.packSettings}>{(packSettings) => <PackSettingsPage client={packSettings().client} packs={packSettings().packs} onCopyId={(id) => { void copyId(id) }} />}</Show>
         <Show when={group() === 'engine'}><EngineSettingsPage backends={props.backends ?? []} onCopyId={(id) => { void copyId(id) }} /></Show>
+        <Show when={group() === 'machines' ? props.machines?.connection : undefined} keyed>{(connection) => <MachineTrustSettings connection={connection}
+          accountMachinesUrl={props.accountMachinesUrl}
+          focusMachine={focusMachine()} onFocused={() => setFocusMachine(undefined)} onTrusted={(machine) => props.machines?.onTrusted(machine)}
+          onCopyId={(id) => { void copyId(id) }} />}</Show>
       </ProductSettingsPage>
       <ProductToast notification={toast()} onDismiss={() => setToast(undefined)} />
     </div>

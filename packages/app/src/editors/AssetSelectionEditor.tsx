@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
 import { localCollectionSource, type Json } from '@dinkster/core'
+import { Check, File, RotateCw, X } from 'lucide-solid'
 import type { AssetSelectionOption, DinksterConnection } from '@dinkster/client'
 import { CollectionPanel } from '../CollectionPanel.js'
 import { ProductButton } from '../ProductControls.js'
@@ -86,11 +87,11 @@ export function AssetSelectionEditor(props: {
     </div>
     </Show>
     <ProductActionFooter>
-      <Show when={!error()}><ProductButton onClick={() => { void refresh() }}>Refresh</ProductButton></Show>
-      <Show when={!error() && props.browseFiles}><ProductButton onClick={() => props.browseFiles?.()}>Browse files</ProductButton></Show>
-      <ProductButton onClick={props.close}>Cancel</ProductButton>
+      <Show when={!error()}><ProductButton icon={RotateCw} onClick={() => { void refresh() }}>Refresh</ProductButton></Show>
+      <Show when={!error() && props.browseFiles}><ProductButton icon={File} onClick={() => props.browseFiles?.()}>Browse files</ProductButton></Show>
+      <ProductButton icon={X} onClick={props.close}>Cancel</ProductButton>
       <Show when={options() !== undefined}>
-      <ProductButton variant="primary" disabled={current() === undefined} onClick={() => {
+      <ProductButton icon={Check} variant="primary" disabled={current() === undefined} onClick={() => {
         const option = current()
         if (option !== undefined) props.commit(option.name)
       }}>Use selection</ProductButton>

@@ -1,7 +1,10 @@
 import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
-import { Check, Folder, Search, type LucideIcon } from 'lucide-solid'
+import type { LucideIcon } from 'lucide-solid'
+import Check from 'lucide-solid/icons/check'
+import Folder from 'lucide-solid/icons/folder'
+import Search from 'lucide-solid/icons/search'
 import type { DinksterConnection, LibraryProject, LibraryRecord } from '@dinkster/client'
-import { PageLoadError, ProductButton, ProductIcon, ProductList, ProductListRow, ProductPanelMessage, ProductTextButton, ProductTextInput } from '@dinkster/ui'
+import { PageLoadError, ProductButton, ProductIcon, ProductList, ProductListRow, ProductPanelMessage, ProductTextButton, ProductSearchInput } from '@dinkster/ui'
 import { ProductSelect } from './ProductSelect.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { formatCollectionDate } from './collections.js'
@@ -130,7 +133,7 @@ export function ProjectImportDialog(props: {
         onSelect={(option) => { setSelected(option.value); setQuery('') }} />
       <div class="project-import-search">
         <ProductIcon icon={Search} />
-        <ProductTextInput type="search" aria-label={props.kind.searchLabel} placeholder={props.kind.searchLabel} value={query()}
+        <ProductSearchInput clearLabel={message('common.clearSearch')} aria-label={props.kind.searchLabel} placeholder={props.kind.searchLabel} value={query()}
           onInput={(event) => setQuery(event.currentTarget.value)} />
       </div>
     </div>
@@ -146,7 +149,7 @@ export function ProjectImportDialog(props: {
                   <Show when={refused().has(record.id)}><span class="project-import-error" role="alert">{message('projectImport.copyFailed')}</span></Show>
                 </>}
                 action={<Show when={!added().has(record.id)} fallback={<span class="project-import-added"><ProductIcon icon={Check} />{message('projectImport.added')}</span>}>
-                  <ProductButton intent="add" pending={pending().has(record.id)} disabled={pending().has(record.id)} onClick={() => void add(record)}>{message('projectImport.add')}</ProductButton>
+                  <ProductButton icon={props.kind.icon} intent="add" pending={pending().has(record.id)} disabled={pending().has(record.id)} onClick={() => void add(record)}>{message('projectImport.add')}</ProductButton>
                 </Show>} />}</For>
             </ProductList>
           </Show>

@@ -1,0 +1,116 @@
+{
+  "schemaVersion": 2,
+  "nodeType": "dinkster.utilities.seed_node",
+  "version": 1,
+  "displayName": "Seed",
+  "category": "utilities",
+  "description": "",
+  "idempotent": true,
+  "interface": [],
+  "body": [
+    {
+      "kind": "input",
+      "id": "seed",
+      "type": {
+        "kind": "concrete",
+        "types": [
+          "INT"
+        ]
+      },
+      "required": true,
+      "widget": {
+        "type": "NUMBER",
+        "min": 0,
+        "max": "9223372036854775807"
+      },
+      "seed": true,
+      "afterRun": "fixed"
+    },
+    {
+      "kind": "output",
+      "id": "seed",
+      "type": {
+        "kind": "concrete",
+        "types": [
+          "INT"
+        ]
+      },
+      "mirror": {
+        "formula": "held"
+      }
+    }
+  ],
+  "searchTerms": [
+    "SeedNode"
+  ],
+  "replacements": [
+    {
+      "from": "SeedNode",
+      "cases": [
+        {
+          "to": "dinkster.utilities.seed_node",
+          "inputs": {
+            "seed": {
+              "kind": "copy",
+              "input": "seed"
+            }
+          },
+          "outputs": {
+            "seed": "seed"
+          }
+        }
+      ]
+    }
+  ],
+  "previewSection": false,
+  "mirrorBindings": {
+    "held": {
+      "input": "seed",
+      "shape": "scalar",
+      "members": false
+    }
+  },
+  "pack": "dinkster-utilities",
+  "executionArms": [
+    "native"
+  ],
+  "residentAffinity": {
+    "types": [
+      "AUDIO_ENCODER",
+      "BACKGROUND_REMOVAL",
+      "CLIP",
+      "CLIP_VISION",
+      "CONDITIONING",
+      "CONTROL_NET",
+      "DA3_MODEL",
+      "FACE_DETECTION_MODEL",
+      "GLIGEN",
+      "GUIDER",
+      "HOOKS",
+      "HOOK_KEYFRAMES",
+      "INTERP_MODEL",
+      "LATENT_OPERATION",
+      "LATENT_UPSCALE_MODEL",
+      "MODEL",
+      "MODEL_PATCH",
+      "MOGE_MODEL",
+      "NOISE",
+      "OPTICAL_FLOW",
+      "PHOTOMAKER",
+      "SAM3D_BODY_MODEL",
+      "SAMPLER",
+      "STYLE_MODEL",
+      "UPSCALE_MODEL",
+      "VAE"
+    ],
+    "routes": [
+      {
+        "process": "0",
+        "pack": "dinkster-utilities",
+        "worker": "local",
+        "unplaced": true
+      }
+    ]
+  },
+  "signature": "74a182a10f79edb67a32cb33b99186136f5e3770"
+}

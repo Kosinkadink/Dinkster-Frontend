@@ -121,6 +121,15 @@ test.describe('plain widget editors', () => {
 
 test.describe('asset and mount editors (mock dinkster backend)', () => {
   test.beforeEach(async ({ page }) => {
+    await page.routeWebSocket('ws://ui-audit.test/api/events?*', () => {})
+    const mounts = [
+      { id: 'input', mode: 'read', state: 'ready', path: '/fixture/input' },
+      { id: 'output', mode: 'readwrite', state: 'ready', path: '/fixture/output' },
+    ]
+    const entries = mounts.flatMap((mount) => [
+      { virtualPath: `mounts/${mount.id}/photos/sunset.png`, name: 'sunset.png', digest: IMAGE_DIGEST, size: 2048, mediaType: 'image/png', kind: 'media/image' },
+      { virtualPath: `mounts/${mount.id}/photos/moon.png`, name: 'moon.png', digest: SECOND_DIGEST, size: 3072, mediaType: 'image/png', kind: 'media/image' },
+    ])
     await page.route('/api/nodes*', (route) => route.fulfill({ json: {
       schemaVersion: 1, epoch: 1, dinkster: { version: 'ui-audit-fixture', schemaWire: 2 }, nodes: {},
     } }))
@@ -130,22 +139,36 @@ test.describe('asset and mount editors (mock dinkster backend)', () => {
     await page.route('**/api/mounts**', async (route) => {
       const url = new URL(route.request().url())
       if (url.pathname === '/api/mounts') {
-        await route.fulfill({ json: { mounts: [
-          { id: 'input', mode: 'read', state: 'ready' },
-          { id: 'output', mode: 'readwrite', state: 'ready' },
-        ] } })
+        await route.fulfill({ json: { mounts } })
         return
       }
-      if (url.pathname.match(/^\/api\/mounts\/[^/]+\/entries$/)) {
-        await route.fulfill({ json: { entries: [
-          { virtualPath: 'photos/sunset.png', name: 'sunset.png', digest: IMAGE_DIGEST, size: 2048, mediaType: 'image/png', kind: 'media/image' },
-          { virtualPath: 'photos/moon.png', name: 'moon.png', digest: SECOND_DIGEST, size: 3072, mediaType: 'image/png', kind: 'media/image' },
-        ], total: 2 } })
+      if (url.pathname === '/api/mounts/locations') {
+        const digest = url.searchParams.get('digest')
+        await route.fulfill({ json: digest === null ? { mounts, activeMounts: mounts } : {
+          locations: entries.filter((entry) => entry.digest === digest).map((entry) => ({
+            storage: 'mount', mount: entry.virtualPath.split('/')[1], virtualPath: entry.virtualPath,
+            path: `/fixture/${entry.virtualPath.slice('mounts/'.length)}`,
+          })),
+        } })
+        return
+      }
+      const mount = url.pathname.match(/^\/api\/mounts\/([^/]+)\/entries$/)?.[1]
+      if (mount !== undefined || url.pathname === '/api/mounts/entries') {
+        const ids = mount === undefined ? url.searchParams.getAll('mount') : [mount]
+        const kind = url.searchParams.get('kind')
+        const rows = entries.filter((entry) => (ids.length === 0 || ids.includes(entry.virtualPath.split('/')[1]!)) &&
+          (kind === null || entry.kind === kind))
+        await route.fulfill({ json: { entries: rows, total: rows.length } })
         return
       }
       await route.fulfill({ status: 404 })
     })
-    await page.route('**/api/assets/**', (route) => void route.fulfill({ contentType: 'image/png', body: Buffer.from('89504e470d0a1a0a', 'hex') }))
+    await page.route('**/api/assets/**', (route) => void route.fulfill(
+      new URL(route.request().url()).pathname.endsWith('/metadata') ? { status: 404 } : {
+        contentType: 'image/png',
+        body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'),
+      },
+    ))
     await page.goto('/')
     await waitForWorkspaceReady(page)
     await page.getByTestId('status-connection').click()
@@ -153,8 +176,10 @@ test.describe('asset and mount editors (mock dinkster backend)', () => {
     await page.getByTestId('backend-url-input').fill(MOCK)
     await page.getByTestId('backend-add').click()
     await selectProductOption(page, page.getByTestId('tab-target'), MOCK)
-    await expect.poll(() => page.evaluate((url) =>
-      window.__dinksterTest!.app.backends.get().find((backend) => backend.baseUrl === url)?.registry.get() !== undefined,
+    await expect.poll(() => page.evaluate((url) => {
+      const backend = window.__dinksterTest!.app.backends.get().find((backend) => backend.baseUrl === url)
+      return backend?.registry.get() !== undefined && backend.connection.status.get() === 'connected'
+    },
     MOCK)).toBe(true)
     await page.evaluate(async () => {
       window.__dinksterTest!.app.registerSchemas([{
@@ -191,6 +216,7 @@ test.describe('asset and mount editors (mock dinkster backend)', () => {
 
   test('ASSET editor with a populated browser passes the layout audit', async ({ page }) => {
     await openEditor(page, 'image')
+    await page.getByRole('button', { name: 'Browse folders', exact: true }).click()
     const asset = page.getByTestId('asset-editor')
     await expect(asset).toBeVisible()
     await expect(asset.getByTestId('collection-panel')).toBeVisible()
@@ -201,6 +227,7 @@ test.describe('asset and mount editors (mock dinkster backend)', () => {
 
   test('ASSET editor with a staged selection passes the layout audit', async ({ page }) => {
     await openEditor(page, 'image')
+    await page.getByRole('button', { name: 'Browse folders', exact: true }).click()
     const asset = page.getByTestId('asset-editor')
     await expect(asset.getByTestId('collection-panel')).toBeVisible()
     await asset.getByTestId('collection-entry').first().click()
@@ -218,8 +245,10 @@ test.describe('asset and mount editors (mock dinkster backend)', () => {
     // fixture) cover the whole canvas; close them to expose the node.
     await page.getByRole('button', { name: 'Close Primary dock panels' }).click()
     await setShellRegion(page, 'right', false)
+    await expect(page.getByTestId('graph-canvas')).toBeVisible()
     await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 }))
     await openEditor(page, 'image')
+    await page.getByRole('button', { name: 'Browse folders', exact: true }).click()
     const asset = page.getByTestId('asset-editor')
     await expect(asset.getByTestId('collection-panel')).toBeVisible()
     await asset.getByTestId('collection-entry').first().click()

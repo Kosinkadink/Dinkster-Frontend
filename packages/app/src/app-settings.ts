@@ -2,7 +2,6 @@ import { t } from '@dinkster/core'
 import { defaultTokens } from '@dinkster/canvas'
 import { registerAutomaticFixSettings } from './automatic-fixes.js'
 import { registerLocaleSetting } from './locale.js'
-import { registerThemeSetting } from './theme.js'
 import type { SettingsRegistry } from './settings.js'
 
 /** Preferences available before a project or engine is opened. */
@@ -31,7 +30,6 @@ export function registerAppSettings(settings: SettingsRegistry): void {
     step: 1,
   })
   registerLocaleSetting(settings)
-  registerThemeSetting(settings)
   settings.register({
     id: 'diagnostics.frameRate',
     get name() { return t('settings.diagnostics.frameRate.name') },

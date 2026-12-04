@@ -6,9 +6,9 @@
 
 import type { BoundaryItem, ConstructBoundaryBinding, DynamicPortState, GraphDef, Json, NodeData } from '../format/document.js'
 import type { NodeId } from '../ids.js'
-import { constructRowOf, innerMemberKey, interiorMembersOf, outerMemberKey, resolveBoundaryRoute } from '../schema/derive-boundary.js'
+import { constructRowOf, deriveBoundarySchema, innerMemberKey, interiorMembersOf, outerMemberKey, resolveBoundaryRoute } from '../schema/derive-boundary.js'
 import { elaborateInterface, elabInputsOf } from '../schema/elaborate.js'
-import type { NodeSchema } from '../schema/model.js'
+import { scopeRowsOf, type NodeSchema } from '../schema/model.js'
 import { boundaryItems } from '../format/document.js'
 
 /** Project schema-opted-in menus through promoted inputs without changing values. */
@@ -18,8 +18,13 @@ export function projectEditableOptions(
   resolveNode: (node: NodeData) => NodeSchema | undefined,
 ): ReadonlyMap<NodeId, Readonly<Record<string, DynamicPortState>>> {
   const projected = new Map<NodeId, Readonly<Record<string, DynamicPortState>>>()
+  if (!Object.values(instanceDynamic ?? {}).some((state) => state.options !== undefined)) return projected
   const claimed = new Map<NodeId, Set<string>>()
+  const schema = deriveBoundarySchema(child, () => undefined, undefined, resolveNode).schema
+  const unavailable = new Set(scopeRowsOf(schema?.body ?? []).flatMap((row) =>
+    (row.kind === 'input' || row.kind === 'output') && row.unavailable !== undefined ? [row.id] : []))
   for (const item of boundaryItems(child.boundary, 'inputs') ?? []) {
+    if (schema === undefined || unavailable.has(item.id)) continue
     if (item.promoted !== true || item.binds.kind !== 'port') continue
     const options = instanceDynamic?.[item.id]?.options
     if (options === undefined) continue
@@ -59,6 +64,14 @@ export type BoundaryMatch =
   | { readonly ok: true; readonly item: BoundaryItem }
   | { readonly ok: false; readonly code: 'missing' | 'ambiguous'; readonly message: string }
 
+/** Mixed constructs keep one input entry while exposing output descendants. */
+export function boundaryOutputCandidates(boundary: GraphDef['boundary']): readonly BoundaryItem[] {
+  return [
+    ...boundaryItems(boundary, 'outputs'),
+    ...boundaryItems(boundary, 'inputs').filter((item) => item.binds.kind === 'construct'),
+  ]
+}
+
 /**
  * Select THE boundary item an instance-side address refers to: the address
  * is exactly the item's id (the INSTANCE-side port is a plain static port
@@ -81,24 +94,6 @@ export function matchBoundaryItem(items: readonly BoundaryItem[], addr: Boundary
     code: 'ambiguous',
     message: `address '${addr.port}' matches ${candidates.length} boundary items (${candidates.map((c) => `'${c.id}'`).join(', ')}); boundary ids collide`,
   }
-}
-
-export interface CrossingProblem {
-  readonly code: string
-  readonly message: string
-}
-
-/**
- * Boundary output fan-out refusals for one child definition: an output has
- * exactly one source, so an output item carrying `alsoBinds` cannot lower.
- */
-export function boundaryOutputFanOutProblems(child: GraphDef): readonly CrossingProblem[] {
-  return (boundaryItems(child.boundary, 'outputs') ?? [])
-    .filter((item) => item.alsoBinds !== undefined)
-    .map((item) => ({
-      code: 'compile.boundary.forwardUnresolved',
-      message: `boundary output '${item.id}' of '${child.id}' cannot fan out`,
-    }))
 }
 
 /** Overlay authored port state at its flattened id, keeping the state beside it. */
@@ -197,6 +192,10 @@ export function projectConstructs(
   const dynamic = new Map<NodeId, Record<string, DynamicPortState>>()
   const values = new Map<NodeId, Record<string, Json>>()
   const owners = new Map<NodeId, Map<string, string>>()
+  const projectedConstructs: { target: NodeData; schema: NodeSchema; binding: ConstructBoundaryBinding; itemId: string }[] = []
+  const schema = deriveBoundarySchema(child, () => undefined, undefined, resolveNode).schema
+  const unavailable = new Set(scopeRowsOf(schema?.body ?? []).flatMap((row) =>
+    (row.kind === 'input' || row.kind === 'output') && row.unavailable !== undefined && !row.unavailable.inactive ? [row.id] : []))
   const dynamicOf = (node: NodeData): Record<string, DynamicPortState> => {
     let found = dynamic.get(node.id)
     if (!found) dynamic.set(node.id, (found = { ...(base.get(node.id) ?? node.dynamic) }))
@@ -217,6 +216,7 @@ export function projectConstructs(
     own(node, key, owner)
   }
   for (const item of [...(boundaryItems(child.boundary, 'inputs') ?? []), ...(boundaryItems(child.boundary, 'outputs') ?? [])]) {
+    if (schema === undefined || unavailable.has(item.id)) continue
     if (item.binds.kind === 'port' && item.promoted === true && Object.hasOwn(instance.values, item.id)) {
       // A field the subgraph node shows reaches its inner field before the
       // inner node's formulas read it, as a group count or a choice leader does.
@@ -277,18 +277,25 @@ export function projectConstructs(
       // Every row of the construct is the subgraph node's, stored there or
       // not: an edit inside writes it outside, never into the definition.
       if (row.kind !== 'group') own(target, binding.port, item.id)
+      projectedConstructs.push({ target, schema, binding, itemId: item.id })
+    }
+  }
+  const interfaces = new Map<NodeId, ReturnType<typeof elaborateInterface>>()
+  for (const { target, schema, binding, itemId } of projectedConstructs) {
+    let shown = interfaces.get(target.id)
+    if (shown === undefined) {
       const dynamicNow = dynamic.get(target.id) ?? base.get(target.id) ?? target.dynamic
-      const shown = elaborateInterface(schema, {
+      shown = elaborateInterface(schema, {
         values: values.get(target.id) ?? target.values,
         ...(dynamicNow !== undefined ? { dynamic: dynamicNow } : {}),
         ...(target.additionalInputs !== undefined ? { additionalInputs: target.additionalInputs } : {}),
       })
-      for (const key of [...elabInputsOf(shown).map((input) => input.address.port), ...shown.constructs]) {
-        const outer = outerOf(key)
-        if (outer !== undefined) own(target, key, outer)
-      }
+      interfaces.set(target.id, shown)
+    }
+    for (const key of [...elabInputsOf(shown).map((input) => input.address.port), ...shown.constructs]) {
+      const outer = outerConstructAddress(child, binding, itemId, key, resolveNode)
+      if (outer !== undefined) own(target, key, outer)
     }
   }
   return { dynamic, values, owners }
 }
-

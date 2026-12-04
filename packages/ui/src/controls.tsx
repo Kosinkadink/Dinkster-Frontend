@@ -11,7 +11,12 @@ import {
   useContext,
   type JSX,
 } from 'solid-js'
-import { CircleAlert, Clock, LoaderCircle, X, type LucideIcon } from 'lucide-solid'
+import { Icon as LucideBaseIcon, type IconNode, type LucideIcon } from 'lucide-solid'
+import { buttonIconNodes } from '@dinkster/canvas'
+import CircleAlert from 'lucide-solid/icons/circle-alert'
+import Clock from 'lucide-solid/icons/clock'
+import LoaderCircle from 'lucide-solid/icons/loader-circle'
+import X from 'lucide-solid/icons/x'
 import { Dynamic } from 'solid-js/web'
 import rules from '@dinkster/branding/rules' with { type: 'json' }
 import { useProductStrings } from './strings.js'
@@ -24,13 +29,15 @@ import googleMark from '../../../branding/providers/google-mark.svg?url'
 /** Reserve the widest translated state label without adding it to the accessible name. */
 export function ProductActionLabel(props: {
   readonly labels?: readonly string[] | undefined
+  readonly icon?: LucideIcon | undefined
   readonly children: JSX.Element
 }) {
+  const content = () => <><Show when={props.icon}>{(icon) => <ProductIcon icon={icon()} />}</Show>{props.children}</>
   return (
-    <Show when={props.labels?.length} fallback={props.children}>
-      <span class="dinkster-action-label">
+    <Show when={props.labels?.length} fallback={content()}>
+      <span class="dinkster-action-label" data-icon={props.icon ? '' : undefined}>
         <For each={props.labels}>{(label) => <span class="dinkster-action-label-reserve" data-label={label} aria-hidden="true" />}</For>
-        <span>{props.children}</span>
+        <span>{content()}</span>
       </span>
     </Show>
   )
@@ -47,6 +54,12 @@ type ButtonAttributes = Omit<
 /** Follows `icon`, so a control can swap its icon with its state, as Record becomes Stop. */
 export function ProductIcon(props: { icon: LucideIcon }) {
   return <Dynamic component={props.icon} class="dinkster-icon" aria-hidden="true" />
+}
+
+/** Resolve the same named icons used by declared canvas buttons. */
+export function declaredButtonIcon(name: string | undefined): LucideIcon | undefined {
+  const nodes = buttonIconNodes(name)
+  return nodes ? (props) => <LucideBaseIcon {...props} iconNode={nodes as IconNode} /> : undefined
 }
 
 export function ProductRunActivity(props: {
@@ -95,13 +108,18 @@ function Button(
     intent: ProductRole | undefined
     fill: ProductFill | 'quiet'
     pending?: boolean | undefined
+    icon?: LucideIcon | undefined
+    labels?: readonly string[] | undefined
     iconOnly?: boolean
   },
 ) {
+  useFieldFocus()
   const [local, button] = splitProps(props, [
     'intent',
     'fill',
     'pending',
+    'icon',
+    'labels',
     'iconOnly',
     'disabled',
     'onClick',
@@ -146,10 +164,12 @@ function Button(
         else if (handler) handler[0](handler[1], event)
       }}
     >
-      <Show when={local.pending}>
+      <Show when={local.pending && !local.icon}>
         <span class="dinkster-spinner" aria-hidden="true" />
       </Show>
-      {local.children}
+      <ProductActionLabel labels={local.labels} icon={local.icon}>
+        {local.children}
+      </ProductActionLabel>
     </button>
   )
 }
@@ -158,6 +178,8 @@ export function ProductButton(
   props: ButtonAttributes & {
     intent?: ProductRole
     fill?: ProductFill
+    icon?: LucideIcon | undefined
+    labels?: readonly string[] | undefined
     pending?: boolean
     /** panel: as tall as a list row, for the dense settings of a side panel. */
     density?: 'panel'
@@ -168,6 +190,9 @@ export function ProductButton(
     'fill',
     'pending',
     'density',
+    'icon',
+    'labels',
+    'children',
   ])
   return (
     <Button
@@ -176,7 +201,11 @@ export function ProductButton(
       intent={local.intent}
       fill={local.fill ?? 'outline'}
       pending={local.pending}
-    />
+      icon={local.icon}
+      labels={local.labels}
+    >
+      {local.children}
+    </Button>
   )
 }
 
@@ -313,20 +342,32 @@ export function ProductTextButton(
   props: Omit<ButtonAttributes, 'children'> & {
     label: string
     labels?: readonly string[] | undefined
-    icon?: LucideIcon
+    icon?: LucideIcon | undefined
     intent?: ProductRole
+    pending?: boolean | undefined
   },
 ) {
-  const [local, button] = splitProps(props, ['label', 'labels', 'icon', 'intent'])
+  useFieldFocus()
+  const [local, button] = splitProps(props, ['label', 'labels', 'icon', 'intent', 'pending', 'onClick'])
   return (
     <button
       {...button}
       type="button"
       class="dinkster-text-button"
       data-role={local.intent ?? 'neutral'}
+      aria-busy={local.pending ? 'true' : undefined}
+      aria-disabled={local.pending ? 'true' : button['aria-disabled']}
+      onClick={(event) => {
+        if (local.pending) { event.preventDefault(); return }
+        const handler = local.onClick
+        if (typeof handler === 'function') handler(event)
+        else if (handler) handler[0](handler[1], event)
+      }}
     >
-      <Show when={local.icon}>{(icon) => <ProductIcon icon={icon()} />}</Show>
-      <span><ProductActionLabel labels={local.labels}>{local.label}</ProductActionLabel></span>
+      <Show when={local.pending}><span class="dinkster-spinner" aria-hidden="true" /></Show>
+      <span><ProductActionLabel labels={local.labels} icon={local.icon}>
+        {local.label}
+      </ProductActionLabel></span>
     </button>
   )
 }
@@ -341,9 +382,10 @@ export function ProductSegmented(props: {
    * `disabled` is the reason an option cannot be chosen. The option keeps its
    * place, and the reason is its accessible description and its tooltip.
    */
-  options: readonly { value: string; label: string; disabled?: string | undefined }[]
+  options: readonly { value: string; label: string; icon?: LucideIcon; disabled?: string | undefined }[]
   onChange: (value: string) => void
 }) {
+  useFieldFocus()
   const name = createUniqueId()
   const [collapsed, setCollapsed] = createSignal(false)
   let container: HTMLDivElement | undefined
@@ -376,6 +418,7 @@ export function ProductSegmented(props: {
                   aria-describedby={option.disabled === undefined ? undefined : reasonId}
                   onChange={() => props.onChange(option.value)}
                 />
+                <Show when={option.icon}>{(icon) => <ProductIcon icon={icon()} />}</Show>
                 <span>{option.label}</span>
               </label>
               {/* Outside the label, so the reason never joins the option's name. */}
@@ -416,6 +459,7 @@ export function ProductTile(props: {
   tooltip?: string | undefined
   onClick: () => void
 }) {
+  useFieldFocus()
   return (
     <button
       type="button"
@@ -448,6 +492,7 @@ export function ProductTile(props: {
 export function ProductLink(
   props: Omit<JSX.AnchorHTMLAttributes<HTMLAnchorElement>, 'style' | 'class'>,
 ) {
+  useFieldFocus()
   return <a {...props} class="dinkster-link" />
 }
 
@@ -477,6 +522,32 @@ export function ProductTextInput(
   const [local, input] = splitProps(props, ['density'])
   return (
     <input {...input} spellcheck={false} data-density={local.density} class="dinkster-input" />
+  )
+}
+
+export function ProductSearchInput(
+  props: Omit<Parameters<typeof ProductTextInput>[0], 'type'> & {
+    clearLabel: string
+  },
+) {
+  const [local, input] = splitProps(props, ['clearLabel'])
+  return (
+    <span class="dinkster-search-entry">
+      <ProductTextInput {...input} type="search" placeholder={input.placeholder || ' '} />
+      <ProductIconButton
+        label={local.clearLabel}
+        icon={X}
+        onPointerDown={(event) => { if (event.button === 0) event.preventDefault() }}
+        onClick={(event) => {
+          const field = event.currentTarget.parentElement!.querySelector('input')!
+          if (field.matches(':disabled') || field.readOnly) return
+          field.focus()
+          field.value = ''
+          field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }))
+          field.dispatchEvent(new Event('search', { bubbles: true }))
+        }}
+      />
+    </span>
   )
 }
 
@@ -510,6 +581,7 @@ export function ProductCheckbox(
     'class' | 'style' | 'type'
   > & { label: string },
 ) {
+  useFieldFocus()
   const [local, input] = splitProps(props, ['label', 'children'])
   return (
     <label class="dinkster-choice">
@@ -527,18 +599,21 @@ export function ProductCheckbox(
 /** An on/off setting that changes the moment it is pressed. */
 export function ProductSwitch(props: {
   id?: string
+  testId?: string
   checked: boolean
   label: string
   'aria-describedby'?: string | undefined
   disabled?: boolean
   onChange: (next: boolean) => void
 }) {
+  useFieldFocus()
   return (
     <button
       id={props.id}
       type="button"
       role="switch"
       class="dinkster-switch"
+      data-testid={props.testId}
       aria-checked={props.checked}
       aria-label={props.label}
       aria-describedby={props['aria-describedby']}
@@ -560,6 +635,7 @@ export function ProductRadio(
     'class' | 'style' | 'type'
   > & { label: string },
 ) {
+  useFieldFocus()
   const [local, input] = splitProps(props, ['label', 'children'])
   return (
     <label class="dinkster-choice">

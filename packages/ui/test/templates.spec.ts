@@ -66,6 +66,7 @@ test('a group and the search narrow the tiles, and each group counts its templat
   const families = page.getByRole('listbox', { name: 'Model family' })
   await expect(makes.getByRole('option', { name: 'Video 2' })).toBeVisible()
   await expect(families.getByRole('option', { name: 'No models 3' })).toBeVisible()
+  const allCount = await tiles.getByRole('option').count()
 
   await makes.getByRole('option', { name: /Video/ }).click()
   await expect(tiles.getByRole('option')).toHaveText([/Text to video/, /Image to video/])
@@ -95,6 +96,11 @@ test('a group and the search narrow the tiles, and each group counts its templat
   await search.fill('zebra')
   await expect(tiles).toHaveCount(0)
   await expect(page.getByText('No template matches. Try other words or another group.')).toBeVisible()
+  await page.getByRole('button', { name: 'Clear template search' }).click()
+  await expect(search).toHaveValue('')
+  await expect(search).toBeFocused()
+  await expect(tiles.getByRole('option')).toHaveCount(allCount)
+  await expect(page.getByRole('button', { name: 'Clear template search' })).toBeHidden()
 })
 
 test('a tile shows what is left to download, then how far it is, and a template without a picture shows its workflow', async ({

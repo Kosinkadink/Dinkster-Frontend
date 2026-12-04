@@ -27,6 +27,7 @@ import {
 import { placeRow, rowPlacement, visibleCanvas } from './row-placement.js'
 import type { WidgetEditorImplementationProps } from '../WidgetEditorController.js'
 import { widgetCommitError } from '../widget-commit.js'
+import { useAppMessage } from '../locale.js'
 
 /** Where Alt+Down and Alt+Up move the keyboard, in order. */
 type Stop = CanvasColorControl | 'saved' | 'default' | 'text'
@@ -70,7 +71,7 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
     setLastValid(result.code)
     setHue(pickedColor(result.color, untrack(hue)).h)
   })
-  const draft = createMemo(() => colorFieldDraft(text(), storedCode ?? storedText, lastValid(), withOpacity))
+  const draft = createMemo(() => colorFieldDraft(text(), lastValid(), withOpacity))
   const point = createMemo((): CanvasColorPoint => pickedColor(parseColorText(draft().live)!, hue()))
 
   // The default first, then the colors stored in this workflow by use. They
@@ -115,19 +116,15 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
     setInvalid(undefined)
   }
 
-  // What leaving the field does now: close (nothing to store, or the text is
-  // not a color and the stored color stays), store, or stay open while a
-  // store is in flight or the value fails the check every value passes.
+  // Leaving stores the picker's color, including while text is incomplete.
+  // A pending or refused store keeps the editor open.
   const [invalid, setInvalid] = createSignal<string>()
   type Plan = { readonly kind: 'close' } | { readonly kind: 'blocked' } | { readonly kind: 'store'; readonly value: Json }
   const plan = (): Plan => {
     if (!live || props.commitPending()) return { kind: 'blocked' }
-    if (text() === storedText) return { kind: 'close' }
-    const result = resolveColorText(text(), withOpacity)
-    // Text that is not a color, or another spelling of the stored color,
-    // leaves the stored value as it is.
-    if (result.kind === 'invalid' || result.code === storedCode) return { kind: 'close' }
-    const value: Json = integer ? Number.parseInt(result.code.slice(1, 7), 16) : result.code
+    const code = draft().enter
+    if (code === storedCode) return { kind: 'close' }
+    const value: Json = integer ? Number.parseInt(code.slice(1, 7), 16) : code
     if (jsonSameValue(value, ed.initial ?? null)) return { kind: 'close' }
     const problem = widgetCommitError(host.app.widgetRegistryForTab(ed.tab).kind(spec.widgetType), value, spec)
     if (problem !== undefined) { setInvalid(problem); return { kind: 'blocked' } }
@@ -228,7 +225,8 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
   createEffect(() => placeRow(frame, placement()))
 
   const problemId = createUniqueId()
-  const problem = (): string | undefined => props.commitError() ?? invalid() ?? (draft().invalid ? 'Not a color.' : undefined)
+  const message = useAppMessage()
+  const problem = (): string | undefined => props.commitError() ?? invalid() ?? (draft().invalid ? message('fieldSide.notColor') : undefined)
   const side = createMemo(() => {
     const result = draft()
     const shown = problem()
@@ -255,13 +253,16 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
         {...(shown === undefined ? {} : { problem: shown, problemId })}
         pending={props.commitPending()}
         droppedOpacity={result.droppedOpacity}
-        enter={{ verb: result.invalid || result.enter === storedCode ? 'keeps' : 'stores', color: result.enter }}
-        {...(result.invalid ? { preview: result.live } : {})}
-        {...(showsSaved() ? { saved: storedCode!, onSaved: () => { choose(storedCode!); input?.focus() } } : {})}
+        picked={result.live}
+        {...(storedCode === undefined ? {} : { saved: storedCode, onSaved: () => { choose(storedCode); input?.focus() } })}
+        savedHidden={!showsSaved()}
         {...(defaultCode === undefined ? {} : { defaultColor: defaultCode, onDefault: () => { choose(defaultCode); input?.focus() } })}
         {...(inRow.help === undefined ? {} : { help: inRow.help })}
       >
-        {focused() === 'text' || focused() === 'saved' || focused() === 'default' ? undefined : <CanvasColorKeys control={focused() as CanvasColorControl} point={point()} />}
+        <CanvasColorKeys
+          {...(focused() === 'text' || focused() === 'saved' || focused() === 'default' ? {} : { control: focused() as CanvasColorControl })}
+          point={point()}
+        />
       </CanvasColorSide>
     )
   })
@@ -317,7 +318,10 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
       <CanvasRowField
         look={inRow.look}
         rowWidth={placement().rowWidth}
+        rowScale={placement().rowScale}
+        panelWidth={placement().panelWidth}
         label={ed.label}
+        subgraphMark={inRow.subgraphMark === true}
         mark={<CanvasColorSquare color={draft().live} />}
         value={text()}
         onInput={(value) => {
@@ -330,7 +334,7 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
           queueMicrotask(() => { element.focus(); element.select() })
         }}
         inputLabel={ed.label}
-        zoomed={placement().scale > 1}
+        zoomed={placement().rowScale > 1}
         place={placement().place}
         sideTop={placement().sideTop}
         {...(placement().sideMaxHeight === undefined ? {} : { sideMaxHeight: placement().sideMaxHeight! })}

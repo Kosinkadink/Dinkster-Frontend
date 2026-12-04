@@ -54,6 +54,21 @@ describe('problemBoxLines', () => {
     expect(panel.filter((entry) => entry.actions.includes('replace-secret'))).toHaveLength(1)
   })
 
+  it('offers Trust this machine on a machine refusal only when the engine says the person may', () => {
+    const rows = [{ key: 'credential', name: 'Image host', field: true, secret: true }]
+    const refusal = (action?: string): NodeProblemLine => ({
+      kind: 'error', row: 'credential',
+      diagnostic: diag('error', 'validation', 'validation.machine-not-trusted', 'RipperPC is not trusted to use the secret "image-host".', {
+        data: { inputId: 'credential', machine: 'RipperPC', ...(action === undefined ? {} : { action }) },
+      }),
+    })
+    expect(problemBoxLines([refusal('Trust this machine')], rows, (row) => row)[0]).toMatchObject({
+      row: 'credential', rowName: 'Image host', message: 'RipperPC is not trusted to use the secret "image-host".',
+      actions: ['trust-machine'],
+    })
+    expect(problemBoxLines([refusal()], rows, (row) => row)[0]).toMatchObject({ row: 'credential', rowName: 'Image host', actions: [] })
+  })
+
   it('names a solver row once while retaining its identity and field action', () => {
     const problem: NodeProblemLine = {
       kind: 'warning', row: 'width',

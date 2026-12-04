@@ -270,7 +270,7 @@ export const comboKind: WidgetKind<Json> = {
     // A list a lookup gave is help for editing: the stored choice is kept and
     // marked, and the run decides whether it is valid.
     if (spec.looked?.options !== undefined) {
-      return [diag('warning', 'schema', 'widget.COMBO.unknownOption', `'${String(value)}' is not in the list the pack gave for these inputs`)]
+      return [diag('warning', 'schema', 'widget.COMBO.unknownOption', `"${String(value)}" is not one of the choices.`)]
     }
     return spec.remote
       ? [diag('warning', 'schema', 'widget.COMBO.unknownOption', `'${String(value)}' is not in the last-known option snapshot (the remote list may have changed)`)]
@@ -772,6 +772,7 @@ export const buttonView: WidgetView<null> = {
       root: {
         kind: 'action', key: 'core.button',
         label: typeof options.display_name === 'string' ? options.display_name : 'Button',
+        ...(typeof options.icon === 'string' ? { icon: options.icon } : {}),
         command,
         payload: { value: data.value ?? null, target: data.target ?? null },
         disabled: options.disabled === true || typeof options.command !== 'string',
@@ -989,7 +990,7 @@ export const compositorView: WidgetView<Json> = {
   },
 }
 /** What an empty asset row asks for, from the asset's declared kind or accepted media. */
-function emptyAssetText(spec: WidgetSpec): string {
+export function emptyAssetText(spec: WidgetSpec): string {
   const accept = Array.isArray(spec.options['accept']) ? spec.options['accept'].filter((item): item is string => typeof item === 'string') : []
   const family = spec.kind?.startsWith('model/') === true ? 'model'
     : spec.kind?.startsWith('media/') === true ? spec.kind.slice('media/'.length)

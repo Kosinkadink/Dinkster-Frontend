@@ -25,10 +25,10 @@
  */
 
 import { diag, type Diagnostic, type DiagnosticRef } from '../diagnostics.js'
+import { boundaryItems, type DynamicPortState, type GraphDef, type Json, type NodeData } from '../format/document.js'
+import { outerConstructAddress, projectConstructs } from '../compile/crossing.js'
 import { t } from '../i18n/index.js'
 import { formatReadOnlyValue } from '../value-display.js'
-import type { DynamicPortState, GraphDef, Json, NodeData } from '../format/document.js'
-import { boundaryItems } from '../format/document.js'
 import { asPortId, isExactWidgetTapRef, isPortEndpoint, portAddressKey, type DynamicMemberId, type NodeId } from '../ids.js'
 import { Formula, FormulaRefused, UNKNOWN, type FormulaNameKind, type FormulaScope, type FormulaValue, type FormulaValues, type Unknown } from '../mirror/formula.js'
 import {
@@ -63,6 +63,7 @@ import type {
   OptionRow,
   OuterName,
   OuterScope,
+  OuterSource,
   OutputSpec,
   RecordField,
   SectionSpec,
@@ -71,9 +72,10 @@ import type {
   UseSpec,
   WidgetSpec,
 } from './model.js'
-import { canonicalTypeIdOf, isAssetWidgetInput, isFormulaSpec, isLookupSpec, scopeRowsOf } from './model.js'
+import { assetMultiSelect, canonicalTypeIdOf, isAssetWidgetInput, isFormulaSpec, isLookupSpec, scopeRowsOf } from './model.js'
 import { typeExprFromDinksterWire } from './dinkster-wire.js'
 import { recordFieldTypeFits } from './type-relations.js'
+import { recordTypeLabel } from './type-presentation.js'
 import { isAssetRefValue, primitiveWidgetFor, readWhenUnset, sentSpecOf, sentWhenUnset } from './widget-defaults.js'
 import { normalizeComboOption, normalizedComboOptions } from './combo-options.js'
 import { isCanonicalUnsafeInteger, numericStepConstraints, OFFSET_UNKNOWN } from './numeric-step.js'
@@ -222,6 +224,8 @@ export interface DynamicAncestor {
 export interface ElaboratedInput {
   readonly kind: 'input'
   readonly address: PortAddress
+  /** Formulas selecting the groups and choices that contain this port. */
+  readonly countConditions?: readonly ScopedFormula[]
   /**
    * The id the run receives (the flattened id). Absent on rows that never
    * reach the run: a member the document does not store, a choice's own
@@ -229,6 +233,8 @@ export interface ElaboratedInput {
    * options that are not chosen in a dormant census.
    */
   readonly apiName?: string
+  /** Under an option not chosen, including its nested constructs. */
+  readonly inactiveOption?: true
   /** Effective spec; `spec.id` is the flattened id. */
   readonly spec: InputSpec
   readonly origin: ElaboratedOrigin
@@ -252,6 +258,8 @@ export interface ElaboratedInput {
   readonly automaticContext?: FormulaContext
   /** A field that declares `automatic` and holds a fixed value: what it would work out to if emptied. */
   readonly automaticIfEmptied?: AutomaticState
+  /** Hidden dependencies requested only while this fixed field is open. */
+  readonly automaticIfEmptiedLookups?: readonly LookupSite[]
   /** Direct user value edits are blocked; wires and action writes are unchanged. */
   readonly readOnly?: true
   readonly disabled?: true
@@ -276,6 +284,8 @@ export interface ElaboratedInput {
    * each. The answers in use are already in `spec.widget`.
    */
   readonly looked?: Readonly<Partial<Record<LookedWidgetField, LookedState>>>
+  /** Hidden lookup sources read while working out this field's presentation. */
+  readonly lookupDependencies?: readonly LookupSite[]
   /** A declared numeric constraint has no usable answer yet; stored corrections must wait. */
   readonly numericConstraintsPending?: true
   /**
@@ -302,6 +312,8 @@ export interface WidgetParts {
 /** An editor row: a widget with no value of its own, drawn on its own line where it is written. */
 export interface ElaboratedEditor {
   readonly kind: 'editor'
+  /** Under an option not chosen; present only in a dormant census. */
+  readonly inactiveOption?: true
   /** Flattened layout id. */
   readonly id: string
   readonly widget: WidgetSpec
@@ -351,6 +363,8 @@ export interface ElaboratedOutput {
   readonly kind: 'output'
   readonly address: PortAddress
   readonly spec: OutputSpec
+  /** Formulas selecting the groups and choices that contain this port. */
+  readonly countConditions?: readonly ScopedFormula[]
   /** The declared scope of this output's presentation formula. */
   readonly mirrorContext?: FormulaContext
   /** The declared scope of this output's item-count formula. */
@@ -475,6 +489,8 @@ export type LookupAnswerState =
 export interface LookupCallSpec {
   readonly lookup: string
   readonly args: readonly Json[]
+  /** Native node declaration, retained when a boundary shows the call. */
+  readonly nodeType?: string
 }
 
 /**
@@ -552,6 +568,7 @@ export function lookupSitesOf(items: readonly ElaboratedItem[], openField?: stri
   const open = openField === undefined ? undefined
     : items.find((item): item is ElaboratedInput => item.kind === 'input' && valueKeyOf(item) === openField)
   if (open?.automaticIfEmptied?.call !== undefined) sites.push({ call: open.automaticIfEmptied.call, accepts: () => true })
+  sites.push(...(open?.automaticIfEmptiedLookups ?? []))
   return sites
 }
 
@@ -590,9 +607,25 @@ export const lineKeyOf = (item: ElaboratedItem): string | undefined =>
 
 export type ElaboratedItem = ElaboratedInput | ElaboratedOutput | ElaboratedSection | ElaboratedBox | ElaboratedGrowth | ElaboratedNote | ElaboratedButton | ElaboratedEditor
 
+/** A value read by another occurrence, with the lookup calls needed to know it. */
+export interface ElaboratedFormulaValue {
+  readonly value?: unknown
+  readonly groupKeys?: readonly string[]
+  readonly unknown?: true
+  readonly linked?: true
+  readonly pending?: true
+  readonly lookups?: readonly LookupSite[]
+}
+
 export interface ElaboratedInterface {
   /** Ordered as the body declares; view members with fixed names follow name order, others stored order. */
   readonly items: readonly ElaboratedItem[]
+  /** Active formula references, including pending lookup provenance and non-rendered state. */
+  readonly formulaValues: Readonly<Record<string, ElaboratedFormulaValue>>
+  /** Calls needed by formulas whose source fields are not shown on this node. */
+  readonly lookupDependencies?: readonly LookupSite[]
+  /** Lookup sources of a row's structural and presentation formulas, by flattened row id. */
+  readonly rowLookupDependencies?: Readonly<Record<string, readonly LookupSite[]>>
   /** Node menu labels worked out in the same scope as body labels. */
   readonly menu?: readonly { readonly id: string; readonly label: string }[]
   readonly chunkSafe?: Pick<NonNullable<NodeSchema['chunkSafe']>, 'inputs' | 'outputs'>
@@ -602,6 +635,8 @@ export interface ElaboratedInterface {
   readonly outputMembers?: Readonly<Record<string, readonly string[]>>
   /** Display-only member order; unresolved or over-cap counts have no entry. */
   readonly mirrorMembers?: Readonly<Record<string, readonly string[]>>
+  /** Membership dependencies for choices and groups, including empty groups. */
+  readonly countPathConditions?: Readonly<Record<string, readonly ScopedFormula[]>>
   /** The key of every choice and type choice that takes part in the run, by flattened id. */
   readonly choices?: Readonly<Record<string, string>>
   /**
@@ -672,14 +707,15 @@ export const valueKeyOf = (i: ElaboratedInput): string => i.address.port
  * A run refuses this input when it has no usable value and no wire
  * (`compile.input.missing`): it is required, reaches the run, and has no
  * value to be sent in its place, such as an asset field or a choice whose
- * options all come from the server. A cleared asset stores null, not a file.
+ * options all come from the server. Cleared assets store null or an empty file list.
  */
 export function missingInputValue(i: ElaboratedInput, value: unknown): boolean {
   const spec = i.spec
   if (i.apiName === undefined || spec.optional) return false
   if (i.origin.kind === 'member' && i.origin.ghost === true) return false
   if (spec.hidden === true && i.hiddenByScope !== true) return false
-  if (value !== undefined) return value === null && isAssetWidgetInput(spec) && spec.widget?.selection !== true
+  if (value !== undefined) return isAssetWidgetInput(spec) && spec.widget?.selection !== true &&
+    (value === null || (assetMultiSelect(spec.type) && Array.isArray(value) && value.length === 0))
   if (spec.automatic !== undefined || spec.widget?.automatic === true) return false
   return spec.widget === undefined || sentWhenUnset(sentSpecOf(spec, i.hiddenByScope)) === undefined
 }
@@ -729,6 +765,10 @@ export interface ElaborateOptions {
   readonly promoteGhosts?: boolean
   /** Read-only stored-value census: also the rows of options and variants that are not chosen. */
   readonly includeDormant?: boolean
+  /** A bounded dormant census of one input, retaining its enclosing scopes. */
+  readonly inputPort?: string
+  /** Settled execution semantics for dependencies outside a targeted census. */
+  readonly inputContext?: ElaboratedInterface
   /** Node identity for diagnostic anchors. */
   readonly nodeId?: NodeId
   /**
@@ -766,6 +806,8 @@ export interface ElaborateOptions {
   readonly incomingType?: (path: string) => string | undefined
   /** Workflow-known list counts only; estimates and opaque values stay unknown. */
   readonly listCountOf?: (path: string) => number | undefined
+  /** Read-only branch selection for structural boundary type checks, not stored state. */
+  readonly hypotheticalChoices?: Readonly<Record<string, string>>
 }
 
 /** What a formula sees in one scope of a node, and where each name it reads is stored. */
@@ -782,6 +824,13 @@ export interface FormulaContext {
   readonly paths: ReadonlyMap<string, string>
   /** The scope is a member the node shows but does not store. */
   readonly ghost?: true
+}
+
+export interface ScopedFormula {
+  readonly formula: string
+  readonly context: FormulaContext
+  /** The selected key a choice leader must reproduce. */
+  readonly value?: FormulaValue
 }
 
 // ---------------------------------------------------------------------------
@@ -818,6 +867,7 @@ export function materializeFramesOf(
 interface FormulaFrame {
   readonly prefix: string
   readonly rows: readonly OptionRow[]
+  readonly nodeType?: string
   readonly index?: number
   readonly key?: string
   /** Names of this scope under the options of its choice that are not chosen. */
@@ -835,8 +885,10 @@ interface Scope {
   readonly ghost: boolean
   /** Inside an option or variant that is not chosen (dormant census only). */
   readonly dormant: boolean
+  readonly inactiveOption?: true
   /** A parent count is unresolved or exceeds the visible member cap. */
   readonly mirrorUnavailable?: true
+  readonly countConditions?: readonly ScopedFormula[]
   readonly hidden: boolean
   readonly hiddenByDeclaration?: true
   readonly origin: ElaboratedOrigin
@@ -1000,8 +1052,9 @@ function settle(
   // count or a leader reads the values the previous pass worked out.
   let settled: ReadonlyMap<string, string | null> = new Map()
   let inUse: ReadonlyMap<string, Json | Unknown> = new Map()
+  let lookups: ReadonlyMap<string, ReadonlySet<LookupSite>> = new Map()
   for (let pass = 1; ; pass++) {
-    const result = elaboratePass(schema, node, connectivity, options, settled, inUse)
+    const result = elaboratePass(schema, node, connectivity, options, settled, inUse, lookups)
     const unsettled = [...result.early].filter((path) => (result.chosen.get(path) ?? null) !== (settled.get(path) ?? null))
     if (unsettled.length === 0 && (sameInUse(result.inUse, inUse) || pass === MAX_CHOICE_PASSES)) return result
     if (pass === MAX_CHOICE_PASSES) {
@@ -1016,6 +1069,7 @@ function settle(
     }
     settled = result.chosen
     inUse = result.inUse
+    lookups = result.lookups
   }
 }
 
@@ -1026,11 +1080,13 @@ function elaboratePass(
   options: ElaborateOptions,
   settled: ReadonlyMap<string, string | null>,
   previousInUse: ReadonlyMap<string, Json | Unknown>,
+  previousLookups: ReadonlyMap<string, ReadonlySet<LookupSite>>,
 ): {
   readonly elaborated: ElaboratedInterface
   readonly chosen: ReadonlyMap<string, string | null>
   readonly early: ReadonlySet<string>
   readonly inUse: ReadonlyMap<string, Json | Unknown>
+  readonly lookups: ReadonlyMap<string, ReadonlySet<LookupSite>>
   /** Rows this pass reported a problem on, and whether it hid any row. */
   readonly problems: ReadonlySet<string>
   readonly hid: boolean
@@ -1043,6 +1099,7 @@ function elaboratePass(
   const statePaths = new Set<string>()
   const outputMembers: Record<string, string[]> = {}
   const mirrorMembers: Record<string, string[]> = {}
+  const countPathConditions: Record<string, readonly ScopedFormula[]> = {}
   const choices: Record<string, string> = {}
   const unstoredChoices: Record<string, string> = {}
   const unstoredRecordSelections: Record<string, string> = {}
@@ -1053,6 +1110,8 @@ function elaboratePass(
   const emittedInputs = new Set<string>()
   /** What a formula reads for each emitted input with nothing stored, from the spec compile sends it by. */
   const unsetReads = new Map<string, unknown>()
+  const formulaDefaults = new Map<string, unknown>()
+  const formulaGroups = new Map<string, readonly string[]>()
   const emittedOutputs = new Set<string>()
   // A dormant census visits every option and variant, so a row they share, or
   // a row id two variants both declare, is emitted once per visit. Only rows
@@ -1078,6 +1137,7 @@ function elaboratePass(
   const unsettledKey = (path: string): string | null | undefined => {
     const selected = stateOf(path)?.selected
     if (selected !== undefined) return selected
+    if (options.inputContext?.choices?.[path] !== undefined) return options.inputContext.choices[path]
     early.add(path)
     return settled.get(path)
   }
@@ -1115,6 +1175,7 @@ function elaboratePass(
 
   const push = (item: ElaboratedItem): boolean => {
     if (halted) return false
+    if (options.inputPort !== undefined && (item.kind !== 'input' || item.address.port !== options.inputPort)) return true
     if (items.length >= budget.maxItems) {
       exhaust('elab.budget.items', `elaborated interface exceeds ${budget.maxItems} items; elaboration stopped`)
       return false
@@ -1159,6 +1220,18 @@ function elaboratePass(
   /** Fields that declare `automatic` and hold a fixed value, worked out for what emptying them would give. */
   const fixedSites = new Map<string, { readonly row: InputSpec; readonly scope: Scope }>()
   const outcomes = new Map<string, AutomaticState>()
+  const formulaLookups = new Map<string, ReadonlySet<LookupSite>>()
+  const lookupDependencies = new Set<LookupSite>()
+  const rowLookupDependencies: Record<string, readonly LookupSite[]> = Object.create(null)
+  let readingLookups: Set<LookupSite> | undefined
+  const useLookups = (sites: Iterable<LookupSite>): void => {
+    const target = readingLookups ?? lookupDependencies
+    for (const site of sites) target.add(site)
+  }
+  const lookupOrigin = (scope: Scope): { readonly nodeType?: string } => {
+    const nodeType = scope.formulaFrames.find((frame) => frame.nodeType !== undefined)?.nodeType
+    return nodeType === undefined ? {} : { nodeType }
+  }
   const working = new Set<string>()
   /** Set once the walk has found every site: formulas then work sites out as they read them. */
   let resolving = false
@@ -1174,7 +1247,13 @@ function elaboratePass(
    * Undefined for any other field.
    */
   const automaticInUse = (path: string): Json | Unknown | undefined => {
-    if (!resolving) return previousInUse.get(path)
+    const inherited = options.inputContext?.items.find((item) => item.kind === 'input' && item.address.port === path)
+    if (inherited?.kind === 'input' && inherited.automatic !== undefined)
+      return waiting(inherited.automatic) ? UNKNOWN : inherited.automatic.value
+    if (!resolving) {
+      useLookups(previousLookups.get(path) ?? [])
+      return previousInUse.get(path)
+    }
     if (!sites.has(path)) return undefined
     const outcome = automaticOutcome(path)
     if (outcome === undefined) return UNKNOWN
@@ -1185,11 +1264,17 @@ function elaboratePass(
 
   const automaticOutcome = (path: string): AutomaticState | undefined => {
     const known = outcomes.get(path)
-    if (known !== undefined) return known
+    if (known !== undefined) {
+      for (const site of formulaLookups.get(path) ?? []) readingLookups?.add(site)
+      return known
+    }
     if (working.has(path)) return undefined
     working.add(path)
     const outer = readWaiting
     const outerEmpty = readEmpty
+    const outerLookups = readingLookups
+    const dependencies = new Set<LookupSite>()
+    readingLookups = dependencies
     try {
       const outcome = workOutAutomatic(sites.get(path)!)
       outcomes.set(path, outcome)
@@ -1198,6 +1283,9 @@ function elaboratePass(
       working.delete(path)
       readWaiting = outer
       readEmpty = outerEmpty
+      formulaLookups.set(path, dependencies)
+      readingLookups = outerLookups
+      for (const site of dependencies) readingLookups?.add(site)
     }
   }
 
@@ -1244,7 +1332,8 @@ function elaboratePass(
           ? value.map((item) => (typeof item === 'bigint' ? Number(item) : item))
           : typeof value === 'bigint' ? Number(value) : value as Json)
       }
-      call = { lookup: automatic.lookup, args }
+      call = { lookup: automatic.lookup, args, ...lookupOrigin(scope) }
+      readingLookups?.add({ call, accepts: () => true })
       const held = options.lookupAnswers?.(call.lookup, call.args)
       // The last answer stands while a newer one loads, after a refresh
       // failed or while the budget is spent. With none, the field waits on
@@ -1308,7 +1397,7 @@ function elaboratePass(
       } else if (row.kind === 'section' || row.kind === 'row') {
         defaultsUnder(row.rows, prefix, found, shared)
       } else if (row.kind === 'input') {
-        found.set(prefix + row.id, readWhenUnset(row))
+        found.set(prefix + row.id, row.unavailable === undefined ? readWhenUnset(row) : undefined)
       } else if (row.kind === 'state') {
         found.set(prefix + row.id, row.default)
       } else if (row.kind === 'choice') {
@@ -1326,7 +1415,7 @@ function elaboratePass(
       } else if (row.kind === 'group') {
         const path = prefix + row.id
         for (const key of membersFor(path)) {
-          if (row.value !== undefined) found.set(`${path}.${key}`, row.value.kind === 'input' ? readWhenUnset(row.value) : undefined)
+          if (row.value !== undefined) found.set(`${path}.${key}`, row.value.kind === 'input' && row.value.unavailable === undefined ? readWhenUnset(row.value) : undefined)
           else defaultsUnder(row.member ?? [], `${path}.${key}.`, found)
         }
       }
@@ -1338,19 +1427,20 @@ function elaboratePass(
    * under options not chosen, and the names a forwarded construct fixes to a
    * definition's value instead of a row.
    */
+  const scopeNames = new WeakMap<readonly OptionRow[], ReturnType<typeof framesNamesOf>>()
   const namesAt = (scope: Scope): {
     readonly where: Map<string, string>
     readonly unknown: Set<string>
-    readonly fixed: Map<string, Extract<OuterName, { value: unknown }>>
+    readonly fixed: Map<string, Exclude<OuterName, { row: string }>>
   } => {
     const where = new Map<string, string>()
     const unknown = new Set<string>()
-    const fixed = new Map<string, Extract<OuterName, { value: unknown }>>()
+    const fixed = new Map<string, Exclude<OuterName, { row: string }>>()
     for (const frame of scope.formulaFrames) {
       if (frame.outer !== undefined) {
         // A name outside a forwarded construct: a row of this node, or the
         // definition's fixed value, or unknown when the inner scope cannot say.
-        for (const name of framesNamesOf([frame.rows]).names.keys()) {
+        for (const name of framesNamesOf([frame.rows], scopeNames).names.keys()) {
           const meaning = frame.outer[name]
           fixed.delete(name)
           if (meaning === undefined) unknown.add(name)
@@ -1366,7 +1456,7 @@ function elaboratePass(
       }
       const hidden = unchosen(frame.rows, frame.prefix)
       for (const name of frame.hidden ?? []) hidden.add(name)
-      for (const name of framesNamesOf([frame.rows]).names.keys()) {
+      for (const name of framesNamesOf([frame.rows], scopeNames).names.keys()) {
         where.set(name, frame.prefix + name)
         fixed.delete(name)
         if (hidden.has(name)) unknown.add(name)
@@ -1374,6 +1464,64 @@ function elaboratePass(
       }
     }
     return { where, unknown, fixed }
+  }
+
+  const sourceNodes = new WeakMap<OuterSource, { readonly node: NodeData; readonly connectivity: Connectivity }>()
+  const sourceValues = new WeakMap<OuterSource, ElaboratedInterface['formulaValues']>()
+  const sourceNode = (source: OuterSource): { readonly node: NodeData; readonly connectivity: Connectivity } => {
+    const cached = sourceNodes.get(source)
+    if (cached !== undefined) return cached
+    const parent = source.parent === undefined ? { node, connectivity } : sourceNode(source.parent)
+    const resolve = (inner: NodeData): NodeSchema | undefined =>
+      Object.hasOwn(source.schemas, inner.id) ? source.schemas[inner.id] : undefined
+    const projection = projectConstructs(source.graph, parent.node, resolve)
+    const inner = buildGraphConnectivity(source.graph)(source.node.id)
+    const connected = (port: string, side: 'inputs' | 'outputs'): boolean => {
+      const query = side === 'inputs' ? parent.connectivity.isInputConnected : parent.connectivity.isOutputConnected
+      for (const item of boundaryItems(source.graph.boundary, side) ?? []) {
+        for (const binding of [item.binds, ...(item.alsoBinds ?? [])]) {
+          if (!('node' in binding) || binding.node !== source.node.id) continue
+          const outer = binding.kind === 'construct' ? outerConstructAddress(source.graph, binding, item.id, port, resolve)
+            : binding.kind === 'port' && binding.port === port ? item.id : undefined
+          if (outer !== undefined && query(outer)) return true
+        }
+      }
+      return false
+    }
+    const projected = {
+      node: { ...source.node,
+        values: projection.values.get(source.node.id) ?? source.node.values,
+        ...(projection.dynamic.get(source.node.id) !== undefined ? { dynamic: projection.dynamic.get(source.node.id)! } : {}),
+      },
+      connectivity: {
+        isInputConnected: (port: string) => inner.isInputConnected(port) || connected(port, 'inputs'),
+        isOutputConnected: (port: string) => inner.isOutputConnected(port) || connected(port, 'outputs'),
+      },
+    }
+    sourceNodes.set(source, projected)
+    return projected
+  }
+  const fixedValue = (meaning: Exclude<OuterName, { row: string }>): ElaboratedFormulaValue | undefined => {
+    if ('value' in meaning) return meaning
+    let values = sourceValues.get(meaning.source)
+    if (values === undefined) {
+      const projected = sourceNode(meaning.source)
+      values = elaborateInterface(meaning.source.schemas[meaning.source.node.id]!, projected.node, projected.connectivity, {
+        promoteGhosts: false,
+        ...(options.lookupAnswers !== undefined ? { lookupAnswers: options.lookupAnswers } : {}),
+      }).formulaValues
+      sourceValues.set(meaning.source, values)
+    }
+    const value = Object.hasOwn(values, meaning.path) ? values[meaning.path] : undefined
+    return value === undefined ? undefined : { ...value, lookups: (value.lookups ?? []).map((site) => ({ ...site, call: {
+      ...site.call, nodeType: site.call.nodeType ?? meaning.source.node.type,
+    } })) }
+  }
+  const readFixedValue = (meaning: Exclude<OuterName, { row: string }>): ElaboratedFormulaValue | undefined => {
+    const value = fixedValue(meaning)
+    useLookups(value?.lookups ?? [])
+    if (value?.pending === true) readWaiting = true
+    return value
   }
 
   const partsAt = (widget: WidgetSpec, scope: Scope): WidgetParts | undefined => {
@@ -1387,9 +1535,9 @@ function elaboratePass(
     return { writes: resolve(widget.writes), reads: resolve(widget.reads) }
   }
 
-  /** The names a formula sees in `scope`, their values in the stored state, and where each is stored. */
-  const contextOf = (scope: Scope): FormulaContext => {
-    const names = framesNamesOf(scope.formulaFrames.map((frame) => frame.rows))
+  /** Exported contexts materialize group maps for callers that copy them; evaluation reads groups on demand. */
+  const contextOf = (scope: Scope, eagerGroups = true): FormulaContext => {
+    const names = framesNamesOf(scope.formulaFrames.map((frame) => frame.rows), scopeNames)
     const { where, unknown, fixed } = namesAt(scope)
     const defaults = new Map<string, unknown>()
     defaultsUnder(schema.body, '', defaults)
@@ -1398,15 +1546,21 @@ function elaboratePass(
       for (const row of scopeRowsOf(frame.rows)) {
         if (row.kind !== 'input' && row.kind !== 'state') continue
         const path = frame.prefix + row.id
-        if (!defaults.has(path)) defaults.set(path, row.kind === 'input' ? readWhenUnset(row) : row.default)
+        if (!defaults.has(path)) defaults.set(path, row.kind === 'input' ? (row.unavailable === undefined ? readWhenUnset(row) : undefined) : row.default)
       }
     }
     const member = [...scope.formulaFrames].reverse().find((frame) => frame.index !== undefined)
     const values = new LazyValues()
-    const wired = new Map<string, boolean>()
+    const wired = new LazyValues<boolean>()
     const linkedTypes = new LazyValues<string | null>()
     const facts = new LazyValues<FormulaValue>()
-    const sizes = new Map<string, number>()
+    const sizes = new LazyValues<number>()
+    const keys = new LazyValues<readonly string[]>()
+    const fixedValues = new LazyValues<{ readonly value: unknown; readonly linked?: true }>()
+    for (const [name, reference] of fixed) fixedValues.setLazy(name, () => {
+      const constant = readFixedValue(reference)
+      return constant === undefined ? undefined : { value: constant.value, ...(constant.linked === true ? { linked: true as const } : {}) }
+    })
     for (const name of names.inputs) facts.setLazy(`list_count(${name})`, () => {
       const path = where.get(name)
       if (path === undefined || unknown.has(name) || fixed.has(name)) return undefined
@@ -1415,7 +1569,8 @@ function elaboratePass(
     })
     const assetOf = (name: string) => {
       if (unknown.has(name)) return undefined
-      const constant = fixed.get(name)
+      const reference = fixed.get(name)
+      const constant = reference === undefined ? undefined : readFixedValue(reference)
       const path = where.get(name)
       const value = constant !== undefined ? (constant.linked === true ? undefined : constant.value)
         : path === undefined ? undefined : linked(path) ? options.incomingValue?.(path)
@@ -1440,16 +1595,33 @@ function elaboratePass(
     })
     for (const [name, kind] of names.names) {
       const path = where.get(name)!
-      const constant = fixed.get(name)
-      if (constant !== undefined) {
-        if (kind !== 'opaque' && kind !== 'group' && !kind.endsWith('[]')) values.set(name, formulaValueOf(constant.value, kind))
-        if (names.inputs.has(name)) wired.set(name, constant.linked === true)
+      const reference = fixed.get(name)
+      if (reference !== undefined) {
+        if (kind === 'group') {
+          if (eagerGroups) {
+            const members = readFixedValue(reference)?.groupKeys
+            if (members !== undefined) {
+              sizes.set(name, members.length)
+              keys.set(name, members)
+            }
+          } else {
+            sizes.setLazy(name, () => readFixedValue(reference)?.groupKeys?.length)
+            keys.setLazy(name, () => readFixedValue(reference)?.groupKeys)
+          }
+        }
+        if (kind !== 'opaque' && kind !== 'group' && !kind.endsWith('[]')) values.setLazy(name, () => {
+          const constant = readFixedValue(reference)
+          return constant === undefined || constant.unknown === true || constant.linked === true || constant.pending === true ? UNKNOWN : formulaValueOf(constant.value, kind)
+        })
+        if (names.inputs.has(name)) wired.setLazy(name, () => fixedValue(reference)?.linked === true)
       } else if (unknown.has(name)) {
         // A group's size with no entry in `sizes` reads unknown.
         if (kind !== 'opaque' && kind !== 'group') values.setLazy(name, () => UNKNOWN)
         if (names.inputs.has(name)) wired.set(name, false)
       } else if (kind === 'group') {
-        sizes.set(name, membersFor(path).length)
+        const members = membersFor(path)
+        sizes.set(name, members.length)
+        keys.set(name, members)
       } else if (kind.endsWith('[]')) {
         const dot = path.lastIndexOf('.')
         const group = path.slice(0, dot)
@@ -1484,10 +1656,11 @@ function elaboratePass(
         linkedTypes,
         facts,
         groupSizes: sizes,
+        groupKeys: keys,
         memberIndex: member?.index ?? null,
         memberKey: member?.key ?? null,
       },
-      fixed,
+      fixed: fixedValues,
       unknown,
       fileFactDigest: (name) => assetOf(name)?.digest,
       paths: where,
@@ -1496,7 +1669,7 @@ function elaboratePass(
   }
 
   const evaluate = (text: string, scope: Scope, onRead?: (path: string) => void): ReturnType<Formula['evaluate']> => {
-    const context = contextOf(scope)
+    const context = contextOf(scope, false)
     try {
       return Formula.parse(text, context.scope).evaluate(onRead === undefined ? context.values : {
         ...context.values,
@@ -1521,10 +1694,13 @@ function elaboratePass(
   const fileArgument = (argument: LookupSpec['args'][number], scope: Scope): { readonly value: Json | Unknown; readonly path?: string } | undefined => {
     if (typeof argument !== 'string') return undefined
     const name = argument
-    if (!framesNamesOf(scope.formulaFrames.map((frame) => frame.rows)).assets.has(name)) return undefined
+    if (!framesNamesOf(scope.formulaFrames.map((frame) => frame.rows), scopeNames).assets.has(name)) return undefined
     const { where, unknown, fixed } = namesAt(scope)
-    const constant = fixed.get(name)
-    if (constant !== undefined) return { value: constant.linked === true ? UNKNOWN : (constant.value ?? null) as Json }
+    const reference = fixed.get(name)
+    if (reference !== undefined) {
+      const constant = readFixedValue(reference)
+      return { value: constant === undefined || constant.unknown === true || constant.linked === true || constant.pending === true ? UNKNOWN : (constant.value ?? null) as Json }
+    }
     const path = where.get(name)
     if (path === undefined || unknown.has(name) || linked(path)) return { value: UNKNOWN, ...(path === undefined ? {} : { path }) }
     return { value: (Object.hasOwn(node.values, path) ? node.values[path] : null) ?? null, path }
@@ -1562,7 +1738,7 @@ function elaboratePass(
    * that is unknown or wired, by flattened id. Its text when none resolves.
    */
   const waitingFor = (text: string, scope: Scope): string => {
-    const names = framesNamesOf(scope.formulaFrames.map((frame) => frame.rows))
+    const names = framesNamesOf(scope.formulaFrames.map((frame) => frame.rows), scopeNames)
     const { where, unknown } = namesAt(scope)
     let reads: readonly string[] = []
     try {
@@ -1607,7 +1783,7 @@ function elaboratePass(
       if (outcome.kind === 'failed' || outcome.value === null) return { state: { state: 'unavailable', reason: 'invalid-arguments' } }
       args.push(jsonOf(outcome.value))
     }
-    const call: LookupCallSpec = { lookup: lookup.lookup, args }
+    const call: LookupCallSpec = { lookup: lookup.lookup, args, ...lookupOrigin(scope) }
     const held = options.lookupAnswers(call.lookup, call.args)
     if (held === undefined) return { state: { state: 'loading', call } }
     switch (held.state) {
@@ -1742,8 +1918,9 @@ function elaboratePass(
   const boxed = (scope: Scope): { readonly boxes?: readonly string[] } =>
     scope.boxes.length > 0 ? { boxes: scope.boxes } : {}
 
-  const common = (scope: Scope): Pick<ElaboratedInput, 'origin' | 'ancestry' | 'materialize' | 'boxes'> => ({
+  const common = (scope: Scope): Pick<ElaboratedInput, 'origin' | 'ancestry' | 'materialize' | 'boxes' | 'countConditions'> => ({
     origin: scope.origin,
+    ...(scope.countConditions === undefined ? {} : { countConditions: scope.countConditions }),
     ...(scope.ancestry.length > 0 ? { ancestry: scope.ancestry } : {}),
     ...(scope.frames !== undefined ? { materialize: scope.frames } : {}),
     ...boxed(scope),
@@ -1788,6 +1965,9 @@ function elaboratePass(
       exhaust('elab.projectedNamespaceCollision', `projected input namespace collision at '${path}'`)
       return
     }
+    const outerLookups = readingLookups
+    const dependencies = new Set<LookupSite>(readingLookups)
+    readingLookups = dependencies
     const own = labelOf(row.labelFormula ?? row.displayName, row.id, scope)
     const boxedLabel = label === undefined && scope.inMemberBox && scope.labelPrefix !== undefined
     let spec: InputSpec = {
@@ -1811,17 +1991,21 @@ function elaboratePass(
     if (spec.widget !== undefined) spec = { ...spec, widget: hintedWidget(spec.widget, lookupScope) }
     const parts = row.widget === undefined ? undefined : partsAt(row.widget, scope)
     // A field that is not sent is drawn and edited but never reaches the run.
-    const sent = !(scope.ghost || scope.dormant || row.sent === false)
+    const sent = !(scope.ghost || scope.dormant || row.sent === false || row.unavailable !== undefined)
     const hiddenByScope = scope.hidden && row.hidden !== true
     const readOnly = answer(row.readOnly, scope, 'boolean') === true
     const disabled = answer(row.disabled, scope, 'boolean') === true
     const disabledReason = disabled ? answer(row.disabledReason, scope, 'string') : undefined
     // A census also visits rows not chosen; they never replace a chosen row's entry.
     if (!scope.dormant || !unsetReads.has(path)) unsetReads.set(path, readWhenUnset(sent ? sentSpecOf(spec, hiddenByScope) : { ...spec, sent: false }))
+    if (!scope.ghost && !scope.dormant && scope.kept === undefined) formulaDefaults.set(path, unsetReads.get(path))
+    readingLookups = outerLookups
+    useLookups(dependencies)
     push({
       kind: 'input',
       address: { port: path },
       ...(sent ? { apiName: path } : {}),
+      ...(scope.inactiveOption ? { inactiveOption: true as const } : {}),
       spec,
       ...common(scope),
       ...(readOnly ? { readOnly: true as const } : {}),
@@ -1829,8 +2013,10 @@ function elaboratePass(
       ...(disabledReason ? { disabledReason } : {}),
       ...(parts !== undefined ? { parts } : {}),
       ...(scope.kept !== undefined ? { kept: scope.kept } : {}),
+      ...(row.unavailable !== undefined ? { kept: row.unavailable.message } : {}),
       ...(boxedLabel ? { ownLabel: own } : {}),
       ...(looked !== undefined && Object.keys(looked.states).length > 0 ? { looked: looked.states } : {}),
+      ...(dependencies.size ? { lookupDependencies: [...dependencies] } : {}),
       ...(looked?.numericConstraintsPending ? { numericConstraintsPending: true as const } : {}),
       ...(hiddenByScope ? { hiddenByScope: true as const } : {}),
       ...(scope.hiddenByDeclaration ? { hiddenByDeclaration: true as const } : {}),
@@ -1865,9 +2051,9 @@ function elaboratePass(
         ...(scope.typeMember !== undefined ? { type: scopeType(row.type, scope.typeMember) } : {}),
       },
       ...common(scope),
+      ...(scope.ghost || scope.dormant || row.unavailable !== undefined ? { wireable: false as const } : {}),
       ...(row.mirror !== undefined && !scope.mirrorUnavailable ? { mirrorContext: contextOf(scope) } : {}),
       ...(isFormulaSpec(row.listCount) && !scope.mirrorUnavailable ? { countContext: contextOf(scope) } : {}),
-      ...(scope.ghost || scope.dormant ? { wireable: false as const } : {}),
       ...(scope.kept !== undefined ? { kept: scope.kept } : {}),
       ...(boxedLabel ? { ownLabel: own } : {}),
     })
@@ -1906,17 +2092,54 @@ function elaboratePass(
 
   /** The formula scope of a construct a subgraph node shows whole: its inner node's. */
   const outerFrames = (outer: OuterScope): readonly FormulaFrame[] =>
-    outer.frames.map((frame) => ({ prefix: '', rows: frame.rows, outer: frame.names }))
+    outer.frames.map((frame) => ({ prefix: '', rows: frame.rows, outer: frame.names, ...(outer.nodeType !== undefined ? { nodeType: outer.nodeType } : {}) }))
 
   /** Inside a construct a subgraph node shows whole, whose defaults are the definition's values. */
   const shownWhole = (scope: Scope): boolean => scope.formulaFrames.some((frame) => frame.outer !== undefined)
 
   const one = (row: BodyRow, raw: Scope): void => {
+    const outer = readingLookups
+    const dependencies = new Set<LookupSite>(outer)
+    readingLookups = dependencies
+    try {
+      rowBody(row, raw)
+    } finally {
+      readingLookups = outer
+      for (const site of dependencies) lookupDependencies.add(site)
+      if (!raw.dormant && raw.kept === undefined && 'id' in row && dependencies.size > 0)
+        rowLookupDependencies[raw.prefix + row.id] = [...dependencies]
+    }
+  }
+
+  const rowBody = (row: BodyRow, raw: Scope): void => {
+    if (options.inputPort !== undefined && 'id' in row && row.kind !== 'section' && row.kind !== 'note' && row.kind !== 'button') {
+      const path = raw.prefix + row.id
+      if (options.inputPort !== path && !options.inputPort.startsWith(`${path}.`)) return
+    }
+    if ((row.kind === 'input' || row.kind === 'output') && row.unavailable !== undefined) {
+      const path = raw.prefix + row.id
+      const { code, message, inactive } = row.unavailable
+      if (inactive && !census && !connectivity.isInputConnected(path) && !connectivity.isOutputConnected(path)) return
+      problems.add(path)
+      diagnostics.push(diag(inactive ? 'info' : 'warning', 'schema', code, message, {
+        refs: [{ portId: path, direction: row.kind }],
+        ...(row.unavailable.source === undefined ? {} : { data: { boundarySource: row.unavailable.source } }),
+      }))
+      if (row.kind === 'input') {
+        // Inert rendering must not edit or evaluate the retained declaration.
+        emitInput({ kind: 'input', id: row.id, type: row.type, optional: true, sent: false,
+          unavailable: row.unavailable, ...(row.displayName !== undefined ? { displayName: row.displayName } : {}),
+        }, path, raw)
+      } else emitOutput(row, path, raw)
+      return
+    }
     const framed = 'outer' in row && row.outer !== undefined ? { ...raw, formulaFrames: outerFrames(row.outer) } : raw
     // A row hidden by its `visible` is still stored and sent to the run; a
     // row with a wire or a problem, or a box that holds one, shows anyway.
     const visible = 'visible' in row ? row.visible : undefined
-    const hides = visible !== undefined && !framed.hidden && answer(visible, framed, 'boolean') === false
+    const hides = !framed.hidden && ((visible !== undefined && answer(visible, framed, 'boolean') === false) ||
+      ('visibleWhen' in row && row.visibleWhen?.some((condition) =>
+        answer({ formula: condition.formula }, { ...framed, formulaFrames: outerFrames(condition.scope) }, 'boolean') === false)))
     if (hides) hid = true
     const scope = hides && !heldUnder(row, framed.prefix) ? { ...framed, hidden: true } : framed
     switch (row.kind) {
@@ -1928,6 +2151,7 @@ function elaboratePass(
         return
       case 'state':
         statePaths.add(scope.prefix + row.id)
+        if (!scope.ghost && !scope.dormant && scope.kept === undefined) formulaDefaults.set(scope.prefix + row.id, row.default)
         if (row.partOfRun) {
           emitInput({
             kind: 'input',
@@ -1959,10 +2183,11 @@ function elaboratePass(
         described(row, scope.prefix + row.id, scope)
         return
       case 'editor':
-        if (!scope.dormant && !scope.hidden) {
+        if ((!scope.dormant || census) && !scope.hidden) {
           push({
             kind: 'editor',
             id: scope.prefix + row.id,
+            ...(scope.dormant ? { inactiveOption: true as const } : {}),
             widget: row.widget,
             parts: partsAt(row.widget, scope) ?? { writes: {}, reads: {} },
             ...(row.visible !== undefined ? { visible: row.visible } : {}),
@@ -2106,6 +2331,10 @@ function elaboratePass(
   const groupBody = (row: GroupSpec, path: string, scope: Scope): number | undefined => {
     const limit = memberLimitOf(row)
     const grows = row.grows
+    const countConditions = typeof grows === 'object' && 'count' in grows
+      ? [...scope.countConditions ?? [], { formula: grows.count, context: contextOf(scope) }]
+      : scope.countConditions
+    if (countConditions !== undefined) countPathConditions[path] = countConditions
     let keys: string[]
     let storedCount: number
     let estimatedCount = false
@@ -2166,11 +2395,14 @@ function elaboratePass(
         default: return false
       }
     })
-    // Count-grown outputs also need a recorded member list: the worker
-    // projects the same output interface the host validated.
+    // The worker rechecks the interface without evaluating count formulas.
+    // Record every active group's keys, including output-only counted members.
     const countedOutputs = typeof grows === 'object' && 'count' in grows && holdsOutput
-    if (!scope.ghost && !scope.dormant && (countedOutputs || typeof grows === 'string' && storedCount > 0)) {
+    if (!scope.ghost && !scope.dormant && (countedOutputs || storedCount > 0)) {
       outputMembers[path] = [...keys]
+    }
+    if (!scope.ghost && !scope.dormant && scope.kept === undefined && typeof grows === 'string') {
+      formulaGroups.set(path, [...keys])
     }
 
     let seq = Math.max(stateOf(path)?.seq ?? 0, ...keys.map((key) => keyPosition(row.keys, key)! + 1))
@@ -2193,12 +2425,14 @@ function elaboratePass(
     const memberRows = (row.member ?? []).filter((item) => item.kind !== 'state' && item.kind !== 'editor').length
     /** Emit one member; returns whether it is in use (a stored value or a wire). */
     const member = (position: number, key: string, ghost: boolean, dormant = false): boolean => {
+      if (options.inputPort !== undefined && options.inputPort !== `${path}.${key}` && !options.inputPort.startsWith(`${path}.${key}.`)) return false
       membersVisited++
       const frames = ghost ? [...(scope.frames ?? []), frameFor(offered.slice(0, position - storedCount + 1))] : scope.frames
       const required = scope.required && (!row.optionalAfterMinimum || position < row.minMembers)
       const label = memberLabelOf(row, path, key, position, scope)
       const memberScope: Scope = {
         ...scope,
+        ...(countConditions === undefined ? {} : { countConditions }),
         required,
         ghost: scope.ghost || ghost,
         dormant: scope.dormant || dormant,
@@ -2360,7 +2594,10 @@ function elaboratePass(
     // Set when an option that is not chosen reads a stored key it does not
     // offer: that place reads as its start key and stores nothing.
     let startOfPlace = false
-    if (row.leader !== undefined) {
+    const hypothetical = options.hypotheticalChoices?.[path]
+    if (hypothetical !== undefined && keys.includes(hypothetical)) {
+      key = hypothetical
+    } else if (row.leader !== undefined) {
       const outcome = evaluate(row.leader, scope)
       if (outcome.kind === 'value' && typeof outcome.value === 'string' && keys.includes(outcome.value)) key = outcome.value
       else if (outcome.kind === 'value' && outcome.value === null && !row.required) key = undefined
@@ -2402,8 +2639,12 @@ function elaboratePass(
       // On a subgraph node that shows the choice whole, the default is the definition's pick.
       key = row.required ? row.default ?? keys[0] : shownWhole(scope) ? row.default : undefined
     }
+    if (row.leader !== undefined) scope = { ...scope,
+      countConditions: [...scope.countConditions ?? [], { formula: row.leader, context: contextOf(scope), value: key ?? null }] }
+    if (scope.countConditions !== undefined) countPathConditions[path] = scope.countConditions
     if (!startOfPlace) chosen.set(path, key ?? null)
     const inRun = !scope.ghost && !scope.dormant
+    if (inRun && scope.kept === undefined) formulaDefaults.set(path, key ?? null)
     if (key !== undefined && inRun) choices[path] = key
     if (key !== undefined && inRun && row.required && row.leader === undefined && storedKey === undefined) unstoredChoices[path] = key
     // A kept walk draws the wired rows of a choice, not its dropdown.
@@ -2447,6 +2688,7 @@ function elaboratePass(
         origin: { kind: 'selector', construct: path, ...(key !== undefined ? { selected: key } : {}) },
         ...(key !== undefined ? { derivedValue: key } : {}),
         ...(scope.kept !== undefined ? { kept: scope.kept } : {}),
+        ...(readingLookups?.size ? { lookupDependencies: [...readingLookups] } : {}),
         ...(scope.ancestry.length > 0 ? { ancestry: scope.ancestry } : {}),
         ...(scope.frames !== undefined ? { materialize: scope.frames } : {}),
         ...boxed(scope),
@@ -2470,6 +2712,7 @@ function elaboratePass(
         hidden: scope.hidden || row.hidden === true,
         ...(row.hidden === true ? { hiddenByDeclaration: true as const } : {}),
         dormant: scope.dormant || !active,
+        ...(!active ? { inactiveOption: true as const } : {}),
         origin: { kind: 'branch', construct: path, option: option.key },
         shared,
         boxes,
@@ -2634,6 +2877,7 @@ function elaboratePass(
           continue
         }
         let spec: InputSpec = { ...kind, id: entry.id }
+        const fallback = Object.hasOwn(row.entryDefaults ?? {}, entry.id) ? row.entryDefaults![entry.id] : entry.default
         if (kind.widget !== undefined) {
           const options: Record<string, unknown> = { ...kind.widget.options }
           for (const [field, value] of Object.entries(entry.fields)) options[field] = value
@@ -2642,11 +2886,11 @@ function elaboratePass(
             widget: {
               ...kind.widget,
               options,
-              ...(entry.default !== undefined ? { default: entry.default as Json } : {}),
+              ...(fallback !== undefined ? { default: fallback as Json } : {}),
             },
           }
-        } else if (entry.default !== undefined) {
-          spec = { ...spec, ext: { ...spec.ext, default: entry.default } }
+        } else if (fallback !== undefined) {
+          spec = { ...spec, ext: { ...spec.ext, default: fallback } }
         }
         emitInput(spec, entryPath, scope, entry.label)
       }
@@ -2719,7 +2963,7 @@ function elaboratePass(
 
   const suffix = census || halted ? undefined : Array.from(answer(schema.titleSuffix, topScope, 'string')?.replace(/\r\n|\r|\n/g, ' ').trim() ?? '').slice(0, 64).join('')
 
-  if (census && !halted) {
+  if (census && !halted && options.inputPort === undefined) {
     for (const key of Object.keys(node.dynamic ?? {})) {
       if (!readState.has(key)) report('elab.dynamic.unknownState', `'${key}' is no longer part of this node. What was stored for it is kept in the file.`, key, 'error', { construct: key })
     }
@@ -2820,7 +3064,7 @@ function elaboratePass(
           })
           const rows: NonNullable<ElaboratedInput['recordSelectionRows']>[number][] = []
           let record: TypeExpr = source
-          let recordName = source.name
+          let recordName = recordTypeLabel(source)
           let parent: Json = stored
           for (let depth = 0; record.kind === 'record'; depth++) {
             const prefix = path.slice(0, depth)
@@ -2950,13 +3194,23 @@ function elaboratePass(
   for (const [index, item] of items.entries()) {
     const fixed = item.kind === 'input' ? fixedSites.get(item.address.port) : undefined
     if (fixed !== undefined && item.kind === 'input') {
-      items[index] = { ...item, automaticIfEmptied: labelled(workOutAutomatic(fixed)) }
+      readingLookups = new Set()
+      const automaticIfEmptied = labelled(workOutAutomatic(fixed))
+      const dependencies = [...readingLookups].filter((site) => site.call !== automaticIfEmptied.call)
+      items[index] = { ...item, automaticIfEmptied,
+        ...(dependencies.length ? { automaticIfEmptiedLookups: dependencies } : {}),
+      }
+      readingLookups = undefined
       continue
     }
     const found = item.kind === 'input' ? outcomes.get(item.address.port) : undefined
     if (found === undefined || item.kind !== 'input') continue
     const outcome = labelled(found)
-    items[index] = { ...item, automatic: outcome, automaticContext: contextOf(sites.get(item.address.port)!.scope) }
+    const dependencies = [...(formulaLookups.get(item.address.port) ?? [])].filter((site) => site.call !== outcome.call)
+    items[index] = { ...item, automatic: outcome, automaticContext: contextOf(sites.get(item.address.port)!.scope),
+      ...(dependencies.length ? { lookupDependencies: [...(item.lookupDependencies ?? []), ...dependencies] } : {}),
+    }
+    useLookups(dependencies)
     if (outcome.state === 'default') {
       const shown = formatReadOnlyValue(outcome.value)
       diagnostics.push(diag('warning', 'schema', 'automatic.default',
@@ -2966,8 +3220,25 @@ function elaboratePass(
         }))
     }
   }
+  const formulaValues: Record<string, ElaboratedFormulaValue> = Object.create(null)
+  for (const [path, members] of formulaGroups) formulaValues[path] = { groupKeys: members }
+  for (const [path, fallback] of formulaDefaults) {
+    const wired = linked(path)
+    const stored = Object.hasOwn(node.values, path)
+    const automatic = stored ? undefined : automaticInUse(path)
+    const value = chosen.has(path) ? chosen.get(path) : stored ? node.values[path] : automatic ?? fallback
+    const lookups = formulaLookups.get(path)
+    formulaValues[path] = { ...(value === UNKNOWN ? { unknown: true as const } : { value }),
+      ...(wired ? { linked: true as const } : {}),
+      ...(!wired && automatic === UNKNOWN ? { pending: true as const } : {}),
+      ...(lookups?.size ? { lookups: [...lookups] } : {}),
+    }
+  }
   const elaborated: ElaboratedInterface = {
     items,
+    formulaValues,
+    ...(lookupDependencies.size ? { lookupDependencies: [...lookupDependencies] } : {}),
+    ...(Object.keys(rowLookupDependencies).length ? { rowLookupDependencies } : {}),
     ...(schema.menu === undefined ? {} : { menu: schema.menu.map((button) => ({ id: button.id, label: labelOf(button.label, button.id, topScope) })) }),
     submissionValues: [],
     ...(chunkSafe && covered ? { chunkSafe: {
@@ -2976,6 +3247,7 @@ function elaboratePass(
     } } : {}),
     ...(Object.keys(outputMembers).length > 0 ? { outputMembers } : {}),
     ...(Object.keys(mirrorMembers).length > 0 ? { mirrorMembers } : {}),
+    ...(Object.keys(countPathConditions).length > 0 ? { countPathConditions } : {}),
     ...(Object.keys(choices).length > 0 ? { choices } : {}),
     ...(Object.keys(unstoredChoices).length > 0 ? { unstoredChoices } : {}),
     ...(Object.keys(unstoredRecordSelections).length > 0 ? { unstoredRecordSelections } : {}),
@@ -2985,7 +3257,7 @@ function elaboratePass(
     ...(suffix ? { titleSuffix: suffix } : {}),
     diagnostics,
   }
-  return { elaborated, chosen, early, inUse, problems, hid }
+  return { elaborated, chosen, early, inUse, lookups: formulaLookups, problems, hid }
 }
 
 // ---------------------------------------------------------------------------

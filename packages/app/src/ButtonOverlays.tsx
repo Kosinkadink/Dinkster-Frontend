@@ -1,6 +1,8 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import Info from 'lucide-solid/icons/info'
 import TriangleAlert from 'lucide-solid/icons/triangle-alert'
+import X from 'lucide-solid/icons/x'
+import ExternalLink from 'lucide-solid/icons/external-link'
 import { formatWidgetValue, type AskRequest, type InputSpec, type IntegerWidgetValue, type Json, type WidgetKind, type WidgetSpec } from '@dinkster/core'
 import { CanvasRowFrame, CanvasSideActions, CanvasSideRow } from '@dinkster/ui'
 import { placeRow, rowPlacement, visibleCanvas, type RowBox } from './editors/row-placement.js'
@@ -59,7 +61,7 @@ export function ButtonBoxView(props: { readonly box: ButtonBox; readonly under: 
       </span>
       <span class="button-box-lines"><For each={props.box.message.split('\n')}>{(line) => <span>{line}</span>}</For></span>
       <Show when={props.onCancel}>
-        {(cancel) => <ProductButton size="compact" variant="ghost" class="button-box-cancel" onClick={() => cancel()()}>{message('common.cancel')}</ProductButton>}
+        {(cancel) => <ProductButton icon={X} size="compact" variant="ghost" class="button-box-cancel" onClick={() => cancel()()}>{message('common.cancel')}</ProductButton>}
       </Show>
     </div>
   )
@@ -86,8 +88,8 @@ export function ButtonLinkConfirm(props: {
         <span>{message('buttonLink.question')}</span>
         <code class="button-link-address">{props.url}</code>
         <ProductActionFooter>
-          <ProductButton size="compact" onClick={() => props.onAnswer(false)}>{message('common.cancel')}</ProductButton>
-          <ProductButton size="compact" variant="primary" onClick={() => props.onAnswer(true)}>{message('common.open')}</ProductButton>
+          <ProductButton icon={X} size="compact" onClick={() => props.onAnswer(false)}>{message('common.cancel')}</ProductButton>
+          <ProductButton icon={ExternalLink} size="compact" variant="primary" onClick={() => props.onAnswer(true)}>{message('common.open')}</ProductButton>
         </ProductActionFooter>
       </div>
     </div>

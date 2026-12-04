@@ -22,15 +22,13 @@
  * - entry.ref stays OPAQUE: only the host's pick handler consumes it.
  */
 
-import { batch, createEffect, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, type JSX } from 'solid-js'
+import { batch, createEffect, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, untrack, type JSX } from 'solid-js'
 import type { CollectionEntry, CollectionPage, CollectionPageRequest, CollectionSource } from '@dinkster/core'
 import { requestWithDeadline } from '@dinkster/client'
-import { createPageLoad, PageLoadError, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
-// Barrel import, NOT lucide-solid/icons/* deep imports: this module is
-// transitively imported by unit-tested code (WidgetEditor), and the deep
-// icon paths resolve to lucide's client-compiled ESM under vitest's node
-// resolution, which crashes on solid-js/web server stubs at module scope.
-import { Grid2X2, List, X } from 'lucide-solid'
+import { createPageLoad, PageLoadError, ProductDisclosure, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
+import Grid2X2 from 'lucide-solid/icons/grid-2x2'
+import List from 'lucide-solid/icons/list'
+import X from 'lucide-solid/icons/x'
 import { initialsOf, readCollectionViewMode, safeLocalStorage, writeCollectionViewMode, type CollectionViewMode } from './collections.js'
 import { Icon } from './Icon.js'
 import { useAppMessage } from './locale.js'
@@ -40,6 +38,7 @@ import { ProductEmptyState } from './ProductSurfaces.js'
 import { SearchInput } from './SearchSurface.js'
 import { CollectionImage } from './CollectionImage.js'
 import { pageLoadFailure } from './request-failure.js'
+import { DinksterPackGroup, isDinksterPack } from './pack-display.js'
 
 const PAGE_SIZE = 24
 const DEBOUNCE_MS = 120
@@ -114,6 +113,9 @@ export function CollectionPanel(props: {
   readonly defaultMode?: CollectionViewMode
   /** Hosts with a row-only contract omit the grid switch and stored view preference. */
   readonly listOnly?: boolean
+  readonly groupPacks?: boolean
+  /** A list heading and its controls appear only after entries arrive or a search is active. */
+  readonly populatedTitle?: string
   /** Replace row contents while retaining selection, paging, keyboard navigation and guarded actions. */
   readonly entryContent?: (entry: () => CollectionEntry, selected: () => boolean, actions: JSX.Element,
     scope: { readonly sourceId: () => string; readonly folder: () => string }) => JSX.Element
@@ -271,6 +273,11 @@ export function CollectionPanel(props: {
   const visibleChildren = (entry: CollectionEntry): readonly CollectionEntry[] =>
     (entry.children ?? []).filter((child) => !props.pick || props.pick.pickable(child) || props.pick.visible?.(child) === true)
 
+  const [packsExpanded, setPacksExpanded] = createSolidSignal<boolean>()
+  const firstPartyPacks = () => props.groupPacks ? visibleItems().filter((entry) => isDinksterPack(entry.id)) : []
+  const otherItems = () => props.groupPacks ? visibleItems().filter((entry) => !isDinksterPack(entry.id)) : visibleItems()
+  const packsOpen = () => query().trim() !== '' || (packsExpanded() ?? otherItems().length === 0)
+
   // A non-pickable parent with visible pickable/informational children is a
   // presentation group, not an option. Its children stay in the one list.
   const pickGroupChildren = (entry: CollectionEntry): readonly CollectionEntry[] | undefined => {
@@ -279,7 +286,7 @@ export function CollectionPanel(props: {
     return children.length > 0 ? children : undefined
   }
 
-  const navigableItems = (): readonly CollectionEntry[] => visibleItems().flatMap((entry) => [
+  const navigableItems = (): readonly CollectionEntry[] => [...(packsOpen() ? firstPartyPacks() : []), ...otherItems()].flatMap((entry) => [
     ...(pickGroupChildren(entry) ?? [entry]),
     ...(pickGroupChildren(entry) === undefined && expandedIds().has(entry.id) ? visibleChildren(entry) : []),
   ])
@@ -371,10 +378,22 @@ export function CollectionPanel(props: {
       ...(cur !== undefined ? { cursor: cur } : {}),
     }
     const scope = JSON.stringify([src.id, req.query, req.filters, req.folder, req.recursive, req.sort])
+    const refreshCount = !append && scope === loadedScope ? untrack(items).length : 0
     setLoading(true)
     setError(undefined)
     if (!append) setPageOwner(undefined)
-    void pageLoad.load(() => requestWithDeadline((signal) => src.page({ ...req, signal: AbortSignal.any([req.signal, signal]) })), { retainValue: scope === loadedScope })
+    void pageLoad.load(() => requestWithDeadline(async (signal) => {
+      const request = { ...req, signal: AbortSignal.any([req.signal, signal]) }
+      let page = await src.page(request)
+      const refreshed = [...page.items]
+      // Refresh the loaded range, not just its first page, so readers do not lose later rows.
+      while (page.cursor !== undefined && page.error === undefined && refreshed.length < refreshCount) {
+        request.signal.throwIfAborted()
+        page = await src.page({ ...request, cursor: page.cursor })
+        refreshed.push(...page.items)
+      }
+      return { ...page, items: refreshed }
+    }), { retainValue: scope === loadedScope })
       .then(() => {
         if (gen !== generation) return // a newer query/source superseded us
         if (pageLoad.error()) throw pageLoad.error()
@@ -404,7 +423,7 @@ export function CollectionPanel(props: {
         }
         if (focusedRowId !== undefined) {
           queueMicrotask(() => {
-            focusEntry(visibleItems().some((e) => e.id === focusedRowId) ? focusedRowId : rovingId())
+            focusEntry(visibleItems().some((e) => e.id === focusedRowId) ? focusedRowId : rovingId(), true, false)
           })
         }
       })
@@ -470,7 +489,7 @@ export function CollectionPanel(props: {
     })
   }
 
-  const focusEntry = (id: string | undefined, focus = true): void => {
+  const focusEntry = (id: string | undefined, focus = true, reveal = true): void => {
     if (id === undefined) return
     const entry = [...rootEl?.querySelectorAll<HTMLElement>('[data-entry]') ?? []]
       .find((element) => element.dataset.entry === id)
@@ -479,24 +498,14 @@ export function CollectionPanel(props: {
     while (viewport && rootEl?.contains(viewport) && !/^(auto|scroll)$/.test(getComputedStyle(viewport).overflowY))
       viewport = viewport.parentElement
     const scrolls = viewport !== null && rootEl?.contains(viewport) === true
-    if (focus) entry.focus({ preventScroll: scrolls })
-    if (viewport === null || !scrolls) return
+    if (focus) entry.focus({ preventScroll: !reveal || scrolls })
+    if (!reveal || viewport === null || !scrolls) return
     const entryRect = entry.getBoundingClientRect()
     const viewportRect = viewport.getBoundingClientRect()
     if (entryRect.bottom > viewportRect.bottom) viewport.scrollTop = Math.ceil(viewport.scrollTop + entryRect.bottom - viewportRect.bottom)
     else if (entryRect.top < viewportRect.top) viewport.scrollTop = Math.floor(viewport.scrollTop + entryRect.top - viewportRect.top)
   }
 
-  createEffect(() => {
-    if (!props.detailRail) return
-    selectedId()
-    loading()
-    const viewport = rootEl?.querySelector('.collection-items')
-    if (!viewport) return
-    const observer = new ResizeObserver(() => focusEntry(selectedId(), false))
-    observer.observe(viewport)
-    onCleanup(() => observer.disconnect())
-  })
   createEffect(() => {
     if (!props.detailRail) return
     const id = selectedId()
@@ -577,7 +586,7 @@ export function CollectionPanel(props: {
   const Thumb = (p: { entry: CollectionEntry }) => {
     const fallback = () => props.entryFallback?.(p.entry)
       ?? <span class="collection-initials" aria-hidden="true">{initialsOf(p.entry.title)}</span>
-    return <CollectionImage entry={p.entry} class="collection-thumb" alt="" fallback={fallback()} />
+    return <Show when={!props.groupPacks || !isDinksterPack(p.entry.id)}><CollectionImage entry={p.entry} class="collection-thumb" alt="" fallback={fallback()} /></Show>
   }
 
   const Details = (p: { entry: CollectionEntry }) => (
@@ -598,10 +607,12 @@ export function CollectionPanel(props: {
   const Actions = (p: { entry: CollectionEntry }) => (
     <div class="collection-actions" data-testid="collection-actions">
       <For each={p.entry.actions ?? []}>
-        {(a) => <button
+        {(a) => <ProductButton
           class="collection-action"
+          size="compact"
           data-testid="collection-action"
           data-action={a.id}
+          variant={a.id === 'delete' || a.id === 'remove' ? 'danger' : 'accent'}
           data-tone={a.id === 'delete' || a.id === 'remove' ? 'danger' : 'accent'}
           onClick={(e) => {
             e.stopPropagation()
@@ -609,7 +620,7 @@ export function CollectionPanel(props: {
           }}
         >
           {a.label}
-        </button>}
+        </ProductButton>}
       </For>
     </div>
   )
@@ -672,7 +683,7 @@ export function CollectionPanel(props: {
         {(render) => render()(() => p.entry, () => p.entry.id === selectedId(), <Actions entry={p.entry} />, { sourceId, folder })}
       </Show>
       <Show when={(p.entry.children ?? []).length > 0}>
-        <button
+        <ProductButton size="compact"
           type="button"
           class="collection-expand"
           data-testid="collection-expand"
@@ -685,7 +696,7 @@ export function CollectionPanel(props: {
           }}
         >
           {message(expandedIds().has(p.entry.id) ? 'collection.action.hideRuns' : 'collection.action.showRuns')}
-        </button>
+        </ProductButton>
       </Show>
       <Show when={props.entryContent === undefined && props.detailRail === undefined && p.entry.id === selectedId() && p.entry.description}>
         <p>{p.entry.description}</p>
@@ -860,19 +871,18 @@ export function CollectionPanel(props: {
         <Show when={activeFilters().length > 0}>
           <div class="collection-active-filters" data-testid="collection-active-filters" aria-label={message('collection.filter.active')}>
             <For each={activeFilters()}>{(filter) => (
-              <button type="button" class="collection-active-filter" aria-label={message('collection.action.removeFilter', { filter: filter.label })} onClick={() => clearFilter(filter.id)}>
+              <ProductButton size="compact" type="button" class="collection-active-filter" aria-label={message('collection.action.removeFilter', { filter: filter.label })} onClick={() => clearFilter(filter.id)}>
                 <span>{filter.label}: {filter.valueLabel}</span>
                 <Icon icon={X} />
-              </button>
+              </ProductButton>
             )}</For>
           </div>
         </Show>
         <Show when={props.navigation === undefined}><SourceControl /></Show>
         <Show when={(source()?.filters ?? []).length > 0}>
-          <details class="collection-filter-disclosure">
-            <summary>{message('collection.filter.title')}</summary>
+          <ProductDisclosure surface="collection-filters" title={message('collection.filter.title')}>
             <div class="collection-filter-controls"><FilterControls /></div>
-          </details>
+          </ProductDisclosure>
         </Show>
       </>
     : <><Show when={props.navigation === undefined}><SourceControl /></Show><FilterControls /><SearchControl /></>
@@ -893,23 +903,27 @@ export function CollectionPanel(props: {
       onKeyDown={keydown}
       onScroll={(event) => loadNearEnd(event.currentTarget)}
     >
+      <Show when={props.populatedTitle === undefined || items().length > 0 || query() !== ''}>
+      <Show when={!firstLoadFailed() && props.populatedTitle}>{(title) => <h3 class="run-section-title">{title()}</h3>}</Show>
       <div class="collection-toolbar">
         <Show when={!firstLoadFailed()} fallback={<Show when={props.navigation === undefined}><SourceControl /></Show>}>
         <Controls />
         <For each={(props.sourceActions ?? []).filter((a) => a.sourceId === sourceId())}>
           {(a) => (
-            <button
+            <ProductButton
               class="collection-source-action"
+              size="compact"
+              variant={a.id === 'clear' ? 'danger' : 'secondary'}
               data-testid="collection-source-action"
               data-action={a.id}
               disabled={loading() || disabledActions().includes(a.id)}
               onClick={() => props.onSourceAction?.(sourceId(), a.id, pageOwner())}
             >
               {a.label}
-            </button>
+            </ProductButton>
           )}
         </For>
-        <Show when={props.listOnly !== true && props.navigation === undefined}><button
+        <Show when={props.listOnly !== true && props.navigation === undefined}><ProductButton size="compact"
           class="collection-mode"
           data-testid="collection-mode"
           data-tooltip-label={message(mode() === 'list' ? 'collection.mode.grid' : 'collection.mode.list')}
@@ -919,10 +933,11 @@ export function CollectionPanel(props: {
           <Show when={mode() === 'list'} fallback={<Icon icon={List} />}>
             <Icon icon={Grid2X2} />
           </Show>
-        </button></Show>
+        </ProductButton></Show>
         {props.toolbarActions?.(sourceId())}
         </Show>
       </div>
+      </Show>
 
       {props.navigation?.({ selectedId: sourceId, select: switchSource, folder, navigate: navigateFolder, query, mode, setMode, firstLoadFailed })}
       <Show when={source()?.folders === true && props.navigation === undefined && !firstLoadFailed()}>
@@ -970,7 +985,12 @@ export function CollectionPanel(props: {
             aria-label={message('collection.result.ariaLabel', { source: source()?.label ?? message('collection.result.collectionFallback') })}
             aria-multiselectable={props.pick?.multi === true ? 'true' : undefined}
           >
-            <For each={visibleItems().map((entry) => JSON.stringify([sourceId(), entry.owner, entry.id]))}>
+            <Show when={firstPartyPacks().length > 0}>
+              <DinksterPackGroup count={firstPartyPacks().length} open={packsOpen()} onToggle={setPacksExpanded}>
+                <Show when={packsOpen()}><For each={firstPartyPacks()}>{(entry) => <Entry entry={entry} child />}</For></Show>
+              </DinksterPackGroup>
+            </Show>
+            <For each={otherItems().map((entry) => JSON.stringify([sourceId(), entry.owner, entry.id]))}>
               {(key) => {
                 const [, owner, id] = JSON.parse(key) as [string, string | null, string]
                 const entry = () => visibleItems().find((candidate) => candidate.id === id && (candidate.owner ?? null) === owner)!
@@ -1007,14 +1027,15 @@ export function CollectionPanel(props: {
           </span>
         </Show>
         <Show when={props.pagination !== 'scroll' && cursor() !== undefined}>
-          <button
+          <ProductButton
             class="collection-more"
+            size="compact"
             data-testid="collection-more"
             disabled={loading()}
             onClick={() => runPage(true)}
           >
             {message('collection.action.loadMore')}
-          </button>
+          </ProductButton>
         </Show>
       </div>
       </Show>

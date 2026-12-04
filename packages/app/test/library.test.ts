@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { BOARD_MEDIA_TYPE, asNodeId, asPortId, asPromptId, boundaryOf, compile, diag, documentResolver, emptyBoard, exposedKey, type DinksterNodesPayload, type JsonObject, type NodeSchema } from '@dinkster/core'
+import { BOARD_MEDIA_TYPE, asNodeId, asPortId, asPromptId, boundaryOf, compile, diag, documentResolver, emptyBoard, exposedKey, loadBoard, loadDocument, type DinksterNodesPayload, type JsonObject, type NodeSchema } from '@dinkster/core'
 import { buildDinksterRegistry, type HistoryRunRecord, type LibraryRecord } from '@dinkster/client'
 import {
   AppState,
@@ -21,7 +21,8 @@ import {
 } from '../src/app-state.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 import { buildParamRows } from '../src/app-view-rows.js'
-import { activeProjectId } from '../src/projects.js'
+import { boardContinuationSources } from '../src/collections.js'
+import { activeProjectId, scopedStorageKey } from '../src/projects.js'
 
 // AppState builds its WS url from the page origin; give the node test env one.
 ;(globalThis as { location?: unknown }).location = { protocol: 'http:', host: 'test' }
@@ -107,6 +108,398 @@ async function nativeSetup(): Promise<{ backend: Extract<Backend, { protocol: 'd
 }
 
 describe('Board card sources', () => {
+  it('runs changed section branches in dependency order, advances the same batch position and retains takes', async () => {
+    const { backend } = await nativeSetup()
+    const schema: NodeSchema = { type: 'SectionCard', displayName: 'Section card', category: 'test', source: 'v3', isOutputNode: true,
+      body: [
+        { kind: 'input', id: 'prompt', optional: false, type: { kind: 'concrete', name: 'STRING' },
+          widget: { widgetType: 'STRING', options: {}, default: 'original' } },
+        { kind: 'input', id: 'picture', optional: true, type: { kind: 'wildcard' },
+          widget: { widgetType: 'ASSET', options: {}, default: null } },
+        { kind: 'input', id: 'reference', optional: true, type: { kind: 'wildcard' },
+          widget: { widgetType: 'ASSET', options: {}, default: null } },
+      ] }
+    const registry = backend.registry.get()!
+    backend.registry.set({ ...registry, resolve: (type) => type === schema.type ? schema : registry.resolve(type) })
+    const input = (inputId: string) => ({ graphId: 'g0', nodeId: 'n0', inputId })
+    const picture = exposedKey(input('picture'))
+    const reference = exposedKey(input('reference'))
+    const source = { ...CHAIN_DOC, graphs: { g0: { ...CHAIN_DOC.graphs.g0, links: {}, nodes: {
+      n0: { id: 'n0', type: schema.type, values: { prompt: 'original' } },
+    } } }, ext: { 'dinkster.exposed': [input('prompt'), input('picture'), input('reference')] } }
+    vi.spyOn(backend.connection, 'getLibraryRecord').mockResolvedValue(record())
+    vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(JSON.stringify(source))
+    vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue(DIGEST)
+    vi.spyOn(backend.connection, 'getHistoryRun').mockResolvedValue({ state: 'completed' } as HistoryRunRecord)
+    vi.spyOn(backend.connection, 'checkAssetAvailability').mockImplementation(async (digests) => digests.map((digest) => ({ digest, status: 'available' })))
+    const asset = (index: number) => ({ digest: `blake3:${String(index).repeat(64)}`, name: `${index}.png`, mediaType: 'image/png', size: 10, virtualPath: `${index}.png` })
+    vi.spyOn(backend.connection, 'listLocalAssets').mockResolvedValue({ assets: [4, 5, 6].map((index) => ({ asset: asset(index) })) } as never)
+    const board = app.boards.open(emptyBoard(), 'Section', backend.baseUrl)
+    const rect = { x: 0, y: 0, width: 340, height: 188 }
+    const card = (id: string) => ({ id, kind: 'workflow' as const, name: id, sectionId: 'section', rect,
+      source: { kind: 'library' as const, recordId: 'r1' }, values: {} })
+    board.session.dispatch({ command: 'board.item.add', params: { items: [
+      { id: 'section', kind: 'section', name: 'Section', rect: { ...rect, width: 2000, height: 2000 } },
+      { ...card('consumer'), values: { [picture]: asset(3), [reference]: asset(1) }, continuedFrom: [
+        { itemId: 'old-third', inputKey: picture }, { itemId: 'old-1', inputKey: reference },
+      ] },
+      card('producer'), card('independent'),
+    ] } })
+    for (const id of ['producer', 'consumer', 'independent']) {
+      const outcome = board.session.dispatch({ command: 'board.run.add', params: { job: `old-${id}`, card: id,
+        values: { [exposedKey(input('prompt'))]: 'original', ...(id === 'consumer' ? { [picture]: asset(3), [reference]: asset(1) } : {}) },
+        items: id === 'producer' ? [1, 2, 3].map((index) => ({ id: index === 3 ? 'old-third' : `old-${index}`,
+          kind: 'picture' as const, rect, asset: { digest: asset(index).digest, name: asset(index).name, mediaType: 'image/png' } })) : [],
+      } })
+      expect(outcome.ok).toBe(true)
+    }
+    const submitted: { id: string; ref: { connection: typeof backend.id; prompt: ReturnType<typeof asPromptId> } }[] = []
+    vi.spyOn(backend.connection, 'submit').mockImplementation(async (artifact) => {
+      const origin = artifact.snapshot.ext!['dinkster.boardCard'] as JsonObject
+      const ref = { connection: backend.id, prompt: asPromptId(`section-${submitted.length}`) }
+      submitted.push({ id: origin['card'] as string, ref })
+      return { ok: true, execution: ref, jobRef: ref.prompt }
+    })
+    await app.queueBoardSection(board, 'section')
+    expect(submitted).toEqual([])
+    expect(app.toastNotifications.get().at(-1)?.message).toContain('Nothing changed')
+    board.session.dispatch({ command: 'board.card.input', params: { id: 'producer', input: input('prompt'), value: 'changed' } })
+    const run = app.queueBoardSection(board, 'section')
+    await vi.waitFor(() => expect(submitted.map((run) => run.id)).toEqual(['producer']))
+    expect(app.boardSectionCardStatus.get().get(app.boardCardKey(board, 'consumer'))).toBe('Queued')
+    expect(await app.queueBoardCard(board, 'consumer')).toBeUndefined()
+    expect(submitted.map((run) => run.id)).toEqual(['producer'])
+    app.store.hydrateArtifacts(submitted[0]!.ref, [4, 5, 6].map((index) => ({ ...asset(index), nodeId: 'n0' })))
+    app.store.apply({ kind: 'completed', execution: submitted[0]!.ref, timestamp: 1 })
+    await vi.waitFor(() => expect(submitted.map((run) => run.id)).toEqual(['producer', 'consumer']))
+    const consumer = board.session.doc.items['consumer']!
+    expect(consumer).toMatchObject({ values: { [picture]: asset(6), [reference]: asset(4) }, continuedFrom: [{
+      itemId: board.session.doc.runs!['section-0']!.items[2], inputKey: picture,
+    }, { itemId: board.session.doc.runs!['section-0']!.items[0], inputKey: reference }] })
+    expect(board.session.doc.items['old-third']).toBeDefined()
+    app.store.hydrateArtifacts(submitted[1]!.ref, [])
+    app.store.apply({ kind: 'completed', execution: submitted[1]!.ref, timestamp: 2 })
+    await run
+    expect(Object.keys(board.session.doc.runs!)).toHaveLength(5)
+    const failedRun = app.queueBoardSection(board, 'section', true)
+    await vi.waitFor(() => expect(submitted).toHaveLength(3))
+    app.store.hydrateArtifacts(submitted[2]!.ref, [])
+    app.store.apply({ kind: 'error', execution: submitted[2]!.ref, timestamp: 3,
+      detail: { exceptionType: 'Error', exceptionMessage: 'Producer failed', traceback: [] } })
+    await vi.waitFor(() => expect(submitted.map((run) => run.id)).toEqual(['producer', 'consumer', 'producer', 'independent']))
+    expect(app.boardSectionCardStatus.get().get(app.boardCardKey(board, 'consumer'))).toBe('Not run')
+    app.store.hydrateArtifacts(submitted[3]!.ref, [])
+    app.store.apply({ kind: 'completed', execution: submitted[3]!.ref, timestamp: 4 })
+    await failedRun
+    const retry = app.queueBoardSection(board, 'section')
+    await vi.waitFor(() => expect(submitted).toHaveLength(5))
+    expect(submitted[4]!.id).toBe('producer')
+    app.store.hydrateArtifacts(submitted[4]!.ref, [])
+    app.store.apply({ kind: 'error', execution: submitted[4]!.ref, timestamp: 5,
+      detail: { exceptionType: 'Error', exceptionMessage: 'Producer failed again', traceback: [] } })
+    await retry
+    expect(submitted).toHaveLength(5)
+    const stopped = app.queueBoardSection(board, 'section', true)
+    await vi.waitFor(() => expect(submitted).toHaveLength(6))
+    const cancel = vi.spyOn(app, 'cancelExecution').mockImplementation(async (ref) => {
+      app.store.hydrateArtifacts(ref, [])
+      app.store.apply({ kind: 'cancelled', execution: ref, timestamp: 6 })
+    })
+    await app.stopBoardSection(board, 'section')
+    await stopped
+    expect(cancel).toHaveBeenCalledWith(submitted[5]!.ref)
+    expect(submitted).toHaveLength(6)
+    expect(app.boardSectionRuns.get().size).toBe(0)
+    const restart = app.queueBoardSection(board, 'section')
+    await vi.waitFor(() => expect(submitted).toHaveLength(7))
+    expect(submitted[6]!.id).toBe('producer')
+    await app.stopBoardSection(board, 'section')
+    await restart
+    expect(board.session.doc.items['old-third']).toBeDefined()
+  })
+
+  it('resolves the exact selected file descriptor across catalog pages or authorized mounts without inventing fields', async () => {
+    const { backend } = await nativeSetup()
+    const { connection } = backend
+    const board = app.boards.open(emptyBoard(), 'Results', backend.baseUrl)
+    board.session.dispatch({ command: 'board.item.add', params: { items: [
+      { id: 'picture', kind: 'picture', asset: { digest: DIGEST, name: 'Old name.png', mediaType: 'image/png' },
+        rect: { x: 20, y: 30, width: 240, height: 150 } },
+    ] } })
+    const unchanged = board.session.doc
+    const ref = { digest: DIGEST, name: 'Renamed.png', size: 217, mediaType: 'image/png', virtualPath: 'pictures/Renamed.png' }
+    const available = vi.spyOn(connection, 'checkAssetAvailability').mockResolvedValue([{ digest: DIGEST, status: 'available' }])
+    const catalog = vi.spyOn(connection, 'listLocalAssets').mockImplementation(async (request) => request.cursor === undefined
+      ? { assets: [{ asset: { ...ref, digest: DIGEST2, name: 'Old name.png' }, aliases: [], observations: [] }], cursor: 'next' }
+      : { assets: [{ asset: ref, aliases: ['Old name.png'], observations: [] }] })
+    const guess = vi.spyOn(connection, 'guessAssets').mockResolvedValue([])
+    expect(await app.boards.resolveMediaAsset(board.id, 'picture')).toEqual(ref)
+    expect(guess).not.toHaveBeenCalled()
+
+    catalog.mockResolvedValue({ assets: [] })
+    const mounted = { ...ref, size: 935, virtualPath: 'mounted/Renamed.png', held: true, confidence: 'digest' as const }
+    const incomplete = { digest: DIGEST, name: ref.name, mediaType: ref.mediaType, virtualPath: mounted.virtualPath,
+      held: true, confidence: 'digest' as const }
+    guess.mockResolvedValue([{ query: 'Old name.png', candidates: [
+      { ...mounted, digest: DIGEST2 }, { ...mounted, held: false }, incomplete, mounted,
+    ] }])
+    expect(await app.boards.resolveMediaAsset(board.id, 'picture')).toEqual({ ...ref, size: 935, virtualPath: 'mounted/Renamed.png' })
+    expect(guess).toHaveBeenCalledWith(['Old name.png'], { 'Old name.png': DIGEST })
+    guess.mockResolvedValue([{ query: 'Old name.png', candidates: [{ ...mounted, held: false }, incomplete] }])
+    expect(await app.boards.resolveMediaAsset(board.id, 'picture')).toBeUndefined()
+    available.mockResolvedValueOnce([{ digest: DIGEST, status: 'missing' }])
+    expect(await app.boards.resolveMediaAsset(board.id, 'picture')).toBeUndefined()
+    expect(board.session.doc).toBe(unchanged)
+
+    let wanted = true
+    catalog.mockImplementationOnce(async () => {
+      wanted = false
+      return { assets: [{ asset: ref, aliases: [], observations: [] }] }
+    })
+    await expect(app.boards.resolveMediaAsset(board.id, 'picture', () => wanted)).rejects.toThrow('Board changed')
+    expect(board.session.doc).toBe(unchanged)
+  })
+
+  it.each(['workflow', 'saved-blueprint', 'pack-blueprint'] as const)('continues into a new %s card without running or changing the source', async (kind) => {
+    const { backend, tab } = await nativeSetup()
+    const { connection, baseUrl } = backend
+    const registry = backend.registry.get()!
+    const originalSchema = registry.resolve('std.math.add_ints')!
+    const schema: NodeSchema = { ...originalSchema, body: originalSchema.body.map((input) => input.kind !== 'input' ? input : {
+      ...input, type: kind === 'pack-blueprint' && input.id === 'b'
+        ? { kind: 'list', element: { kind: 'asset', element: { kind: 'concrete', name: 'IMAGE' } } }
+        : { kind: 'concrete', name: 'ASSET' },
+      widget: { widgetType: 'ASSET', kind: 'media/image', options: { accept: ['image/*'] }, default: null },
+    }) }
+    backend.registry.set({ ...registry, resolve: (type) => type === schema.type ? schema : registry.resolve(type) })
+    const selected = { digest: DIGEST, name: 'Selected.png', mediaType: 'image/png', size: 137, virtualPath: 'results/Selected.png' }
+    const saved = { digest: DIGEST2, name: 'Saved.png', mediaType: 'image/png', size: 251, virtualPath: 'Saved.png' }
+    const source = { ...CHAIN_DOC, graphs: { g0: { ...CHAIN_DOC.graphs.g0,
+      nodes: { n0: { id: 'n0', type: schema.type, values: { a: saved, b: null } } }, links: {},
+      ...(kind === 'workflow' ? {} : { boundary: boundaryOf([
+        { id: 'first', binds: { kind: 'port', node: asNodeId('n0'), port: asPortId('b') }, promoted: true },
+        { id: 'second', binds: { kind: 'port', node: asNodeId('n0'), port: asPortId('a') }, promoted: true },
+      ], []) }),
+    } }, ext: { 'dinkster.exposed': [
+      { graphId: 'g0', nodeId: 'n0', inputId: 'b' }, { graphId: 'g0', nodeId: 'n0', inputId: 'a' },
+    ] } }
+    const bytes = JSON.stringify(source)
+    vi.spyOn(connection, 'getLibraryRecord').mockResolvedValue(record({ labels: [kind === 'workflow' ? 'workflow' : 'blueprint'] }))
+    vi.spyOn(connection, 'fetchAssetText').mockResolvedValue(bytes)
+    vi.spyOn(connection, 'fetchBlueprintBody').mockResolvedValue(loadDocument(source).document)
+    vi.spyOn(connection, 'checkAssetAvailability').mockResolvedValue([{ digest: DIGEST, status: 'available' }])
+    const submit = vi.spyOn(connection, 'submit')
+    const board = app.boards.open(emptyBoard(), 'Continue with', baseUrl)
+    board.session.dispatch({ command: 'board.item.add', params: { items: [
+      { id: 'picture', kind: 'picture', asset: { digest: selected.digest, name: selected.name, mediaType: selected.mediaType }, rect: { x: 40, y: 80, width: 280, height: 175 } },
+      { id: 'obstacle', kind: 'note', text: 'Stay here', rect: { x: 400, y: 90, width: 100, height: 50 } },
+      { id: 'second-obstacle', kind: 'note', text: 'Stay here too', rect: { x: 800, y: 80, width: 100, height: 150 } },
+      { id: 'section', kind: 'section', name: 'Results', rect: { x: 300, y: 60, width: 1200, height: 300 } },
+    ] } })
+    const selection = { project: activeProjectId(), baseUrl, kind: kind === 'workflow' ? 'workflow' as const : 'blueprint' as const,
+      source: kind === 'pack-blueprint'
+        ? { kind: 'pack' as const, packId: 'test.pack', blueprintId: 'two-pictures', digest: `sha256:${'a'.repeat(64)}` }
+        : { kind: 'library' as const, recordId: 'r1' }, name: 'Two pictures' }
+    const existing = await app.boards.placeCard(board.id, selection, { x: -500, y: -500 })
+    const before = board.session.doc
+    const originalTab = tab.store.doc
+    const id = await app.boards.placeCard(board.id, selection, { x: 0, y: 0 }, () => true,
+      { itemId: 'picture', asset: selected, resolve: backend.registry.get()!.resolve })
+    const document = await app.boards.loadCard(board.id, id, backend.registry.get()!.resolve)
+    const rows = buildParamRows(document, documentResolver(document, backend.registry.get()!.resolve))
+    const firstValue = kind === 'pack-blueprint' ? [selected] : selected
+    const inputKey = exposedKey({ graphId: kind === 'workflow' ? 'g0' : 'board-root', nodeId: 'n0', inputId: kind === 'workflow' ? 'b' : 'first' })
+    expect(rows.map((row) => row.kind === 'live' && row.value)).toEqual([firstValue, saved])
+    expect(board.session.doc.items[id]).toMatchObject({ rect: { x: 924, y: 80, width: 340, height: 188 }, sectionId: 'section',
+      values: { [inputKey]: firstValue }, continuedFrom: [{ itemId: 'picture', inputKey }] })
+    expect(board.session.doc.items[existing]).toEqual(before.items[existing])
+    for (const item of before.order) expect(board.session.doc.items[item]).toEqual(before.items[item])
+    expect(loadBoard(JSON.parse(JSON.stringify(board.session.doc))).document).toEqual(board.session.doc)
+    expect(board.session.undo()).toBe(true)
+    expect(board.session.doc).toEqual(before)
+    expect(board.session.redo()).toBe(true)
+    expect(board.session.doc.items[id]).toBeDefined()
+    expect(submit).not.toHaveBeenCalled()
+    expect(tab.store.doc).toBe(originalTab)
+    expect(JSON.parse(bytes)).toEqual(source)
+
+    vi.spyOn(connection, 'listLocalAssets').mockResolvedValue({ assets: [{ asset: selected, aliases: [], observations: [] }] })
+    const resolve = backend.registry.get()!.resolve
+    const existingBefore = board.session.doc
+    await app.boards.wireResult(board.id, 'picture', existing, inputKey, resolve)
+    expect(board.session.doc.items[existing]).toMatchObject({ values: { [inputKey]: firstValue },
+      continuedFrom: [{ itemId: 'picture', inputKey }] })
+    expect(board.session.undo()).toBe(true)
+    expect(board.session.doc).toEqual(existingBefore)
+    expect(board.session.redo()).toBe(true)
+    const wired = board.session.doc
+    const secondInput = rows[1]!.entry
+    const secondKey = exposedKey(secondInput)
+    await app.boards.wireResult(board.id, 'picture', existing, secondKey, resolve)
+    expect(board.session.doc.items[existing]).toMatchObject({ values: { [inputKey]: firstValue, [secondKey]: selected },
+      continuedFrom: [{ itemId: 'picture', inputKey }, { itemId: 'picture', inputKey: secondKey }] })
+    const cleared = board.session.dispatch({ command: 'board.card.input', params: { id: existing, input: secondInput, value: null } })
+    expect(cleared.ok).toBe(true)
+    expect(board.session.doc.items[existing]).toMatchObject({ continuedFrom: [{ itemId: 'picture', inputKey }] })
+    expect(board.session.undo()).toBe(true)
+    expect(board.session.undo()).toBe(true)
+    expect(board.session.doc).toEqual(wired)
+    expect(tab.store.doc).toBe(originalTab)
+
+    await expect(app.boards.cardAcceptsMedia(board.id, selection.kind, selection.source, selected,
+      backend.registry.get()!.resolve)).resolves.toBe(true)
+    if (kind === 'workflow') {
+      const unchanged = board.session.doc
+      const records = [record(), record({ id: 'hidden', digest: DIGEST2, modified: 100 }),
+        ...Array.from({ length: 10 }, (_, index) => record({ id: `workflow-${index}`, name: `Picture ${index}`, modified: 20 - index })),
+        record({ id: 'blueprint', name: 'Saved blueprint', labels: ['blueprint'], modified: 30 })]
+      vi.spyOn(connection, 'listLibrary').mockImplementation(async (request) => {
+        expect(request).toMatchObject({ project: activeProjectId(), scope: LIBRARY_SCOPE })
+        return request.cursor === undefined ? { records: records.slice(0, 2), cursor: 'remaining' } : { records: records.slice(2) }
+      })
+      vi.spyOn(connection, 'getLibraryRecord').mockImplementation(async (recordId) => records.find((item) => item.id === recordId))
+      const blueprint = { ...source, graphs: { g0: { ...source.graphs.g0, boundary: boundaryOf([
+        { id: 'picture', binds: { kind: 'port', node: asNodeId('n0'), port: asPortId('b') }, promoted: true },
+      ], []) } } }
+      vi.spyOn(connection, 'fetchAssetText').mockImplementation(async (digest) => digest === DIGEST2
+        ? JSON.stringify(CHAIN_DOC) : JSON.stringify(blueprint))
+      const withPack = backend.registry.get()!
+      backend.registry.set({ ...withPack, packs: new Map([...withPack.packs ?? [], ['picture.tools', {
+        displayName: 'Picture tools', blueprints: [{ id: 'picture', name: 'Pack picture', digest: `sha256:${'c'.repeat(64)}` }],
+      }]]) })
+      vi.spyOn(connection, 'fetchBlueprintBody').mockResolvedValue(loadDocument(blueprint).document)
+      let wanted = true
+      const catalogue = await boardContinuationSources(app, board, activeProjectId(), selected, () => wanted)
+      expect(catalogue.errors).toEqual([])
+      expect(catalogue.recent.map((item) => item.title)).toEqual([
+        'Saved Flow', 'Saved blueprint', 'Picture 0', 'Picture 1', 'Picture 2', 'Picture 3', 'Picture 4', 'Picture 5',
+      ])
+      expect(catalogue.recent[0]!.id).toBe(id)
+      expect((await catalogue.workflows.page({ query: 'Picture 9', limit: 1 })).items.map((item) => item.id)).toEqual(['workflow-9'])
+      const page = await catalogue.workflows.page({ query: '', limit: 2 })
+      expect(page.total).toBe(11)
+      expect(page.cursor).toBeDefined()
+      const allBlueprints = await catalogue.blueprints.page({ query: '', limit: 20 })
+      expect(allBlueprints.items.map((item) => item.title).sort()).toEqual(['Pack picture', 'Saved blueprint'])
+      const incompatibleCatalogue = await boardContinuationSources(app, board, activeProjectId(), { ...selected, mediaType: 'video/mp4' })
+      expect(incompatibleCatalogue.recent).toEqual([])
+      expect((await incompatibleCatalogue.workflows.page({ query: '', limit: 20 })).total).toBe(0)
+      expect((await incompatibleCatalogue.blueprints.page({ query: '', limit: 20 })).total).toBe(0)
+      expect(board.session.doc).toBe(unchanged)
+      expect(submit).not.toHaveBeenCalled()
+      wanted = false
+      await expect(async () => catalogue.workflows.page({ query: '', limit: 2 })).rejects.toThrow('Board changed')
+      backend.registry.set(withPack)
+      vi.spyOn(connection, 'getLibraryRecord').mockResolvedValue(record())
+      vi.spyOn(connection, 'fetchAssetText').mockResolvedValue(bytes)
+    }
+
+    const settled = board.session.doc
+    const incompatible = (type: string): NodeSchema | undefined => type !== schema.type ? registry.resolve(type) : {
+      ...schema, body: schema.body.map((input) => input.kind !== 'input' ? input : {
+        ...input, widget: { ...input.widget!, kind: 'media/video', options: { accept: ['video/*'] } },
+      }),
+    }
+    await expect(app.boards.placeCard(board.id, selection, { x: 0, y: 0 }, () => true,
+      { itemId: 'picture', asset: selected, resolve: incompatible })).rejects.toThrow('no compatible exposed input')
+    expect(board.session.doc).toEqual(settled)
+    if (kind === 'workflow') {
+      const pngOnly = (type: string): NodeSchema | undefined => type !== schema.type ? registry.resolve(type) : {
+        ...schema, body: schema.body.map((input) => input.kind !== 'input' ? input : {
+          ...input, widget: { ...input.widget!, options: { accept: ['image/png'] } },
+        }),
+      }
+      await expect(app.boards.placeCard(board.id, selection, { x: 0, y: 0 }, () => true,
+        { itemId: 'picture', asset: { ...selected, mediaType: 'image/jpeg', name: 'Canonical.jpg' }, resolve: pngOnly }))
+        .rejects.toThrow('no compatible exposed input')
+      expect(board.session.doc).toEqual(settled)
+    }
+    vi.spyOn(connection, 'checkAssetAvailability').mockResolvedValueOnce([{ digest: DIGEST, status: 'missing' }])
+    await expect(app.boards.placeCard(board.id, selection, { x: 0, y: 0 }, () => true,
+      { itemId: 'picture', asset: selected, resolve: backend.registry.get()!.resolve })).rejects.toThrow('file is unavailable')
+    expect(board.session.doc).toEqual(settled)
+    let reopened = board
+    vi.spyOn(connection, 'checkAssetAvailability').mockImplementationOnce(async () => {
+      app.boards.close(board.id)
+      reopened = app.boards.open(settled, 'Reopened', baseUrl)
+      return [{ digest: DIGEST, status: 'available' }]
+    })
+    await expect(app.boards.placeCard(board.id, selection, { x: 0, y: 0 }, () => true,
+      { itemId: 'picture', asset: selected, resolve: backend.registry.get()!.resolve })).rejects.toThrow('Board changed')
+    expect(reopened.session.doc).toEqual(settled)
+    expect(reopened.session.canUndo).toBe(false)
+    expect(app.executionsForBoardCard(reopened, id)).toEqual([])
+  })
+
+  it('opens a pack Blueprint without a run or editable copy, then copies it without changing the card or source', async () => {
+    const { backend, tab: live } = await nativeSetup()
+    const blueprint = { ...live.store.doc, graphs: { ...live.store.doc.graphs, g0: { ...live.store.doc.graphs.g0!, boundary: boundaryOf([
+      { id: 'amount', binds: { kind: 'port', node: asNodeId('n0'), port: asPortId('a') }, promoted: true },
+    ], []) } } }
+    const original = JSON.stringify(blueprint)
+    vi.spyOn(backend.connection, 'fetchBlueprintBody').mockResolvedValue(blueprint)
+    const submit = vi.spyOn(backend.connection, 'submit')
+    const board = app.boards.open(emptyBoard(), 'Blueprints', backend.baseUrl)
+    const id = await app.boards.placeCard(board.id, { project: activeProjectId(), baseUrl: backend.baseUrl,
+      kind: 'blueprint', source: { kind: 'pack', packId: 'math', blueprintId: 'addition', digest: 'sha256:' + 'a'.repeat(64) },
+      name: 'Addition' }, { x: 50, y: 70 })
+    const card = JSON.stringify(board.session.doc)
+    const artifact = app.compileTab(live)
+    if (!artifact?.ok) throw new Error('Fixture did not compile')
+    app.registerRun(live, { connection: backend.id, prompt: asPromptId('same-lineage-run') }, artifact.artifact)
+    const runs = app.executionList()
+    const before = app.tabs.get().length
+
+    expect(await app.openBoardBlueprint(board, id)).toBe(true)
+    const opened = app.activeTab()!
+    expect(app.tabs.get()).toHaveLength(before + 1)
+    expect(opened.title).toBe('Addition')
+    expect(opened.id).not.toBe(live.id)
+    expect(opened.execution).toBeUndefined()
+    expect(opened.store.doc).toEqual(blueprint)
+    expect(app.executionForTab(opened)).toBeUndefined()
+    expect(app.executionsForTab(opened)).toEqual([])
+    expect(app.isTabDirty(opened.id)).toBe(false)
+    expect(app.liveTabFor(blueprint.lineage)).toBe(live)
+    const registry = app.registryForTab(opened)
+    backend.registry.set({ ...backend.registry.get()!, hash: 'later-registry' })
+    expect(app.registryForTab(opened)).toBe(registry)
+    app.flushPersistTabs(true)
+    const persisted = JSON.parse(localStorage.getItem(scopedStorageKey('dinkster.openTabs'))!) as { tabs: { title: string }[] }
+    expect(persisted.tabs.map((tab) => tab.title)).toEqual(['Untitled', 'Chain'])
+    const edit = { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n0', inputId: 'a', value: 31 } }
+    expect((await app.dispatchEditTo(opened, edit)).ok).toBe(false)
+    app.renameTab(opened.id, 'Changed')
+    expect(app.activeTab()!.title).toBe('Addition')
+    expect(await app.saveWorkflow(opened.id)).toBe(false)
+    expect(await app.exportWorkflow(opened.id)).toBe(false)
+    await app.queue(opened)
+    expect(submit).not.toHaveBeenCalled()
+    expect(app.executionList()).toEqual(runs)
+
+    const copy = (await app.duplicateTab(opened.id, true))!
+    expect(copy.title).toBe('Addition copy')
+    expect(copy.store.doc.lineage).not.toBe(blueprint.lineage)
+    expect(copy.execution).toBeUndefined()
+    expect(copy.readOnlyDocument).toBeUndefined()
+    expect(app.tabs.get().some((tab) => tab.id === opened.id)).toBe(false)
+    expect((await app.dispatchEditTo(copy, edit)).ok).toBe(true)
+    expect(copy.store.doc.graphs.g0!.nodes.n0!.values.a).toBe(31)
+    expect(JSON.stringify(blueprint)).toBe(original)
+    expect(JSON.stringify(board.session.doc)).toBe(card)
+    expect(live.store.doc.graphs.g0!.nodes.n0!.values.a).toBe(3)
+    expect(submit).not.toHaveBeenCalled()
+
+    let finish!: (document: typeof blueprint) => void
+    vi.mocked(backend.connection.fetchBlueprintBody).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    const pending = app.openBoardBlueprint(board, id)
+    app.boards.close(board.id)
+    finish(blueprint)
+    await expect(pending).rejects.toThrow('Board changed while loading the card')
+    expect(app.activeTab()).toBe(copy)
+    expect(app.tabs.get().some((tab) => tab.readOnlyDocument !== undefined)).toBe(false)
+  })
+
   it('opens a new recorded Board run frozen in another browser without trusting a changed source or compile proof', async () => {
     const { backend } = await nativeSetup()
     vi.spyOn(backend.connection, 'getLibraryRecord').mockResolvedValue(record())
@@ -165,8 +558,24 @@ describe('Board card sources', () => {
 
   it('delivers only a card run\'s recorded saved files, including partial saves, without replaying removed results', async () => {
     const { backend } = await nativeSetup()
+    const registry = backend.registry.get()!
+    const destination: NodeSchema = { type: 'test.destination', displayName: 'Destination', category: 'test', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'mount', optional: false, type: { kind: 'concrete', name: 'STRING' },
+          widget: { widgetType: 'STRING', options: {}, default: 'output' } },
+        { kind: 'input', id: 'name', optional: false, type: { kind: 'concrete', name: 'STRING' },
+          widget: { widgetType: 'STRING', options: {}, default: 'Saved take' } },
+        { kind: 'editor', id: 'target', widget: { widgetType: 'SAVE_TARGET', options: {}, writes: { mount: 'mount', name: 'name' } } },
+      ] }
+    backend.registry.set({ ...registry, resolve: (type) => type === destination.type ? destination : registry.resolve(type) })
     vi.spyOn(backend.connection, 'getLibraryRecord').mockResolvedValue(record())
-    vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(JSON.stringify(CHAIN_DOC))
+    vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(JSON.stringify({ ...CHAIN_DOC,
+      graphs: { g0: { ...CHAIN_DOC.graphs.g0, nodes: { ...CHAIN_DOC.graphs.g0.nodes,
+        destination: { id: 'destination', type: destination.type, values: {} },
+      } } },
+      ext: { 'dinkster.exposed': [{ graphId: 'g0', nodeId: 'n0', inputId: 'a' },
+        { graphId: 'g0', nodeId: 'destination', inputId: 'target' }] },
+    }))
     vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue(DIGEST)
     let available = true
     vi.spyOn(backend.connection, 'checkAssetAvailability').mockImplementation(async (digests) =>
@@ -178,8 +587,11 @@ describe('Board card sources', () => {
     const card = await app.boards.placeCard(board.id, { project: activeProjectId(), baseUrl: backend.baseUrl,
       kind: 'workflow', source: { kind: 'library', recordId: 'r1' }, name: 'Rain' }, { x: 17, y: 29 })
     const point = { x: 410, y: 29 }
+    const inputKey = exposedKey({ graphId: 'g0', nodeId: 'n0', inputId: 'a' })
     for (const status of ['completed', 'error', 'cancelled'] as const) {
+      board.session.dispatch({ command: 'board.card.inputs', params: { id: card, values: { [inputKey]: 17 + count } } })
       const ref = (await app.queueBoardCard(board, card))!
+      board.session.dispatch({ command: 'board.card.inputs', params: { id: card, values: { [inputKey]: -100 } } })
       const execution = app.store.get(ref)!
       const held = app.boardResultPlaces(board, execution)
       const cardRect = board.session.doc.items[card]!.rect
@@ -222,7 +634,21 @@ describe('Board card sources', () => {
       expect(board.session.doc.items[ids[0]!]!.rect).toEqual(held[0])
       expect(board.session.doc.items[ids[0]!]).toMatchObject({ asset: { digest: DIGEST,
         origin: { job: `native-${count}`, node: 'save-video' } } })
-      expect(board.session.doc.runs?.[`native-${count}`]).toEqual({ card, items: ids })
+      const take = board.session.doc.runs![`native-${count}`]!
+      const expectedValues = { [inputKey]: 16 + count,
+        [exposedKey({ graphId: 'g0', nodeId: 'destination', inputId: 'mount' })]: 'output',
+        [exposedKey({ graphId: 'g0', nodeId: 'destination', inputId: 'name' })]: 'Saved take',
+      }
+      expect(take).toMatchObject({ card, items: ids, values: expectedValues })
+      const reloaded = loadBoard(JSON.parse(JSON.stringify(board.session.doc))).document!
+      expect(reloaded.runs![`native-${count}`]!.values).toEqual(expectedValues)
+      const beforeRestore = board.session.doc
+      board.session.dispatch({ command: 'board.card.inputs', params: { id: card, values: take.values! } })
+      const restored = await app.boards.loadCard(board.id, card, backend.registry.get()!.resolve)
+      expect(restored.graphs['g0']!.nodes['n0']!.values['a']).toBe(16 + count)
+      expect(restored.graphs['g0']!.nodes['destination']!.values).toEqual({ mount: 'output', name: 'Saved take' })
+      expect(board.session.undo()).toBe(true)
+      expect(board.session.doc).toEqual(beforeRestore)
       expect(app.store.get(ref)!.status).toBe(status)
       board.session.dispatch({ command: 'board.item.remove', params: { ids } })
       expect(await app.placeBoardCardResults(board, ref, point)).toEqual([])
@@ -232,7 +658,7 @@ describe('Board card sources', () => {
     app.store.apply({ kind: 'completed', execution: empty, timestamp: 4 })
     app.store.hydrateArtifacts(empty, [])
     expect(await app.placeBoardCardResults(board, empty, point)).toEqual([])
-    expect(board.session.doc.runs?.['native-4']).toEqual({ card, items: [] })
+    expect(board.session.doc.runs?.['native-4']).toMatchObject({ card, items: [], values: { [inputKey]: -100 } })
     const snapshot = board.session.doc
     app.boards.close(board.id)
     const reopened = app.boards.open(snapshot, 'Reopened', backend.baseUrl)
@@ -858,6 +1284,55 @@ describe('Board Library persistence', () => {
 })
 
 describe('saveWorkflow', () => {
+  it.each(['workflow', 'board'] as const)('keeps distinct %s names across saved records, open drafts, gaps and refused writes', async (kind) => {
+    const { backend } = await nativeSetup()
+    app.backends.set([backend])
+    for (const tab of app.tabs.get()) app.closeTab(tab.id)
+    const base = kind === 'workflow' ? 'Untitled' : 'Untitled board'
+    const mediaType = kind === 'workflow' ? WORKFLOW_MEDIA_TYPE : BOARD_MEDIA_TYPE
+    const records = [record({ id: 'base', name: base, mediaType }),
+      record({ id: 'third', name: `${base} 3`, mediaType })]
+    vi.spyOn(backend.connection, 'listLibrary').mockImplementation(async ({ cursor }) => cursor === undefined
+      ? { records: records.slice(0, 1), cursor: 'rest' } : { records: records.slice(1) })
+    vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue(DIGEST)
+    vi.spyOn(backend.connection, 'createLibraryRecord').mockImplementation(async (args) => {
+      const saved = record({ ...args, id: `saved-${records.length}` })
+      records.push(saved)
+      return saved
+    })
+    const names: string[] = []
+    const ids: string[] = []
+    for (let index = 0; index < 5; index++) {
+      const created = kind === 'workflow' ? await app.createWorkflow() : await app.boards.create(backend.baseUrl)
+      names.push(created.title)
+      ids.push(created.id)
+    }
+    expect(names).toEqual([`${base} 2`, `${base} 4`, `${base} 5`, `${base} 6`, `${base} 7`])
+    const rename = (id: string, title: string) => app.renameTab(kind === 'workflow' ? id : `page:board:${id}`, title)
+    expect(await rename(ids[0]!, `${base} 5`)).toBe(kind === 'workflow'
+      ? 'A workflow with this name already exists.' : 'A board with this name already exists.')
+    expect(await rename(ids[0]!, base)).toBe(kind === 'workflow'
+      ? 'A workflow with this name already exists.' : 'A board with this name already exists.')
+    const simultaneous = await Promise.all([rename(ids[0]!, 'Shared title'), rename(ids[1]!, 'Shared title')])
+    expect(simultaneous.filter((problem) => problem === undefined)).toHaveLength(1)
+    expect(simultaneous.filter((problem) => problem !== undefined)).toEqual([kind === 'workflow'
+      ? 'A workflow with this name already exists.' : 'A board with this name already exists.'])
+    await rename(ids[0]!, names[0]!)
+    await rename(ids[1]!, names[1]!)
+    for (const id of ids) {
+      if (kind === 'workflow') expect(await app.saveWorkflow(id)).toBe(true)
+      else await app.boards.save(id)
+    }
+    expect(records.slice(2).map((saved) => saved.name)).toEqual(names)
+    expect(records.slice(0, 2).map((saved) => saved.name)).toEqual([base, `${base} 3`])
+    for (const id of ids) {
+      if (kind === 'workflow') app.closeTab(id)
+      else app.boards.close(id)
+    }
+    const next = kind === 'workflow' ? await app.createWorkflow() : await app.boards.create(backend.baseUrl)
+    expect(next.title).toBe(`${base} 8`)
+  })
+
   it.each(['available', 'denied', 'edited', 'timed out'] as const)('saves an early snapshot with optional location lookup %s', async (outcome) => {
     const { backend } = (await nativeSetup())
     const source: NodeSchema = { type: 'test.asset-location', displayName: 'Asset location', category: 'test', source: 'v3', isOutputNode: false,
@@ -985,7 +1460,7 @@ describe('saveWorkflow', () => {
       .mockResolvedValue({ ok: true, record: record({ name: 'New name', revision: 2 }) })
     const saving = app.saveWorkflow(tab.id)
     await uploadStarted(upload)
-    app.renameTab(tab.id, '  New name  ')
+    await app.renameTab(tab.id, '  New name  ')
     expect(app.activeTab()?.title).toBe('New name')
     expect(app.activeTab()?.store).toBe(tab.store)
     expect(patch).not.toHaveBeenCalled()

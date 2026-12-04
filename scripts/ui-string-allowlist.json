@@ -198,14 +198,12 @@
     "text:Name",
     "text:Next",
     "text:Next",
-    "text:Next grid page",
     "text:No execution images are available.",
     "text:Node",
     "text:Output ID",
     "text:Preview color:",
     "text:Previous",
     "text:Previous",
-    "text:Previous grid page",
     "text:Resolution",
     "text:Runtime node",
     "text:Side by side",
@@ -218,18 +216,6 @@
     "text:of",
     "text:of",
     "text:x"
-  ],
-  "ExecutionActivityCard.tsx": [
-    "attribute:aria-label:Loop iteration progress",
-    "text:- item",
-    "text:Blocked:",
-    "text:Following latest",
-    "text:Partial run",
-    "text:Pinned to canvas",
-    "text:Snapshot unavailable - submitted by another client",
-    "text:Workflow progress",
-    "text:agent",
-    "text:error"
   ],
   "GlslEditor.tsx": [
     "attribute:aria-label:Fragment shader source",
@@ -353,21 +339,15 @@
     "attribute:aria-label:Video preview",
     "attribute:aria-label:Video preview controls",
     "attribute:data-tooltip-label:Next frame",
-    "attribute:data-tooltip-label:Play preview from its playback time, not the indexed inspection frame",
     "attribute:data-tooltip-label:Previous frame",
-    "attribute:data-tooltip-label:Reported FPS; not used to convert time and frame index",
     "attribute:label:Download preview",
     "attribute:label:Next frame",
     "attribute:label:Previous frame",
-    "text:Frame stepping starts at 0 after playback or time seek.",
     "text:Loading video...",
     "text:Next",
     "text:Preview color:",
     "text:Previous",
-    "text:Thumbnails:",
-    "text:fps",
-    "text:s",
-    "text:s"
+    "text:Thumbnails:"
   ],
   "WidgetEditorController.tsx": [
     "attribute:aria-label:Edit output descriptors"

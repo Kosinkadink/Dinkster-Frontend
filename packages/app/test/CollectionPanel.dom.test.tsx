@@ -23,6 +23,46 @@ afterEach(() => {
 })
 
 describe('CollectionPanel folder navigation', () => {
+  it('shows finished-list controls only with entries, retaining search for no matches', async () => {
+    const [tick, refresh] = createSignal(0)
+    let records: CollectionEntry[] = []
+    const source: CollectionSource = {
+      id: 'runs', label: 'Runs',
+      page: async ({ query }) => ({ items: records.filter((entry) => entry.title.includes(query)) }),
+    }
+    const root = document.createElement('div'); document.body.append(root)
+    const dispose = render(() => <CollectionPanel sources={[source]} listOnly populatedTitle="Finished"
+      refreshTick={tick} sourceActions={[{ sourceId: 'runs', id: 'clear', label: 'Clear finished' }]}
+      renderState={(state) => state.kind === 'empty' ? <p>No runs yet</p> : undefined} />, root)
+    try {
+      await vi.waitFor(() => expect(root.textContent).toContain('No runs yet'))
+      expect(root.querySelector('h3')).toBeNull()
+      expect(root.querySelector('[data-testid="collection-search"]')).toBeNull()
+      expect(root.querySelector('[data-testid="collection-source-action"]')).toBeNull()
+      records = [file('gradient')]
+      refresh(1)
+      await vi.waitFor(() => expect(root.querySelector('[data-entry="gradient"]')).not.toBeNull())
+      expect(root.querySelector('h3')?.textContent).toBe('Finished')
+      expect(root.querySelector('[data-testid="collection-source-action"]')?.textContent).toBe('Clear finished')
+      const search = root.querySelector<HTMLInputElement>('[data-testid="collection-search"]')!
+      search.value = 'missing'
+      search.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      await vi.waitFor(() => expect(root.querySelector('[data-collection-state="no-match"]')).not.toBeNull())
+      expect(root.querySelector('[data-testid="collection-search"]')).toBe(search)
+      expect(root.querySelector('h3')?.textContent).toBe('Finished')
+      expect(root.textContent).not.toContain('No runs yet')
+      search.value = ''
+      search.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      await vi.waitFor(() => expect(root.querySelector('[data-entry="gradient"]')).not.toBeNull())
+      records = []
+      refresh(2)
+      await vi.waitFor(() => expect(root.textContent).toContain('No runs yet'))
+      expect(root.querySelector('h3')).toBeNull()
+      expect(root.querySelector('[data-testid="collection-search"]')).toBeNull()
+      expect(root.querySelector('[data-testid="collection-source-action"]')).toBeNull()
+    } finally { dispose() }
+  })
+
   it('filters from its canvas row without picking old results during a pending search', async () => {
     const root = document.createElement('div'); document.body.append(root)
     const picked = vi.fn()
@@ -375,7 +415,7 @@ describe('CollectionPanel folder navigation', () => {
     />, root)
     await vi.waitFor(() => expect(root.querySelector('[data-entry="RAW-group"]')).not.toBeNull())
 
-    const filters = root.querySelector<HTMLDetailsElement>('.collection-filter-disclosure')!
+    const filters = root.querySelector<HTMLDetailsElement>('[data-surface="collection-filters"]')!
     filters.open = true
     filters.dispatchEvent(new Event('toggle'))
     const group = root.querySelector<HTMLElement>('[data-entry="RAW-group"]')!
@@ -454,7 +494,7 @@ describe('CollectionPanel folder navigation', () => {
     expect(search.getAttribute('aria-label')).toBe('Search assets')
     expect(search.getAttribute('aria-controls')).toMatch(/^collection-results-/)
     expect(root.querySelector('.collection-toolbar input, .collection-toolbar button')).toBe(search)
-    expect(root.querySelector<HTMLDetailsElement>('.collection-filter-disclosure')?.open).toBe(false)
+    expect(root.querySelector<HTMLDetailsElement>('[data-surface="collection-filters"]')?.open).toBe(false)
     const filter = root.querySelector<HTMLButtonElement>('.collection-active-filter')!
     expect(filter.textContent).toContain('Kind: Images')
     filter.click()

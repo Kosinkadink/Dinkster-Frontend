@@ -325,7 +325,7 @@ describe('mid-flight owner loss', () => {
     const template = { ...structuredClone(tab.store.doc), lineage: asLineageId('page-template') }
     app.pages.register({ id: 'templates', title: 'Templates', icon: LayoutTemplate, component: () => undefined })
     const page = app.pages.open('templates')!
-    const neighbour = app.createWorkflow()
+    const neighbour = await app.createWorkflow()
     app.activeTabId.set(page.id)
     const before = app.pages.tabs().map((tab) => tab.id)
     vi.spyOn(a.connection, 'fetchTemplateBody').mockResolvedValue(template)

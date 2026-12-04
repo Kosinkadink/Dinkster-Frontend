@@ -6,7 +6,7 @@ import { formatByteSize } from './collections.js'
 import { assetGuessCandidateToRef } from './dialog-requests.js'
 import { useAppMessage } from './locale.js'
 import { ModalSurface } from './ModalSurface.js'
-import { ProductRadio } from './ProductControls.js'
+import { ProductButton, ProductRadio } from './ProductControls.js'
 import { ProductActionFooter, ProductNotice } from './ProductForm.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { useSignal } from './solid-adapter.js'
@@ -125,8 +125,8 @@ export function ImportAssetResolutionDialog(props: { app: AppState }) {
         }}</For>
       </div>
       <ProductActionFooter status={<span role="status" aria-live="polite" data-testid="import-assets-selection-status">{selectionStatus()}</span>}>
-        <button type="button" data-testid="import-assets-cancel" onClick={cancel}>{message('importAssetResolution.action.skip')}</button>
-        <button type="button" class="primary" data-testid="import-assets-accept" disabled={busy()} onClick={accept}>{message('importAssetResolution.action.accept')}</button>
+        <ProductButton size="compact" data-testid="import-assets-cancel" onClick={cancel}>{message('importAssetResolution.action.skip')}</ProductButton>
+        <ProductButton size="compact" variant="accent" data-testid="import-assets-accept" disabled={busy()} onClick={accept}>{message('importAssetResolution.action.accept')}</ProductButton>
       </ProductActionFooter>
     </div>
   </ModalSurface></Show>

@@ -5,14 +5,18 @@
  */
 
 import { ProblemBox, type ProblemBoxViewLine } from '@dinkster/ui'
+import X from 'lucide-solid/icons/x'
+import Download from 'lucide-solid/icons/download'
+import FolderOpen from 'lucide-solid/icons/folder-open'
 import { useAppMessage } from './locale.js'
 import type { ProblemBoxAction, ProblemBoxLine } from './problem-box.js'
-import { problemFixLabel, problemFixLabels } from './problem-fixes.js'
+import { problemFixIcon, problemFixLabel, problemFixLabels } from './problem-fixes.js'
 
 export function problemBoxViewLines(lines: readonly ProblemBoxLine[], message: ReturnType<typeof useAppMessage>): readonly ProblemBoxViewLine[] {
   const actionLabel = (action: ProblemBoxAction): string => action === 'set-secret'
     ? message('problems.action.setSecret')
     : action === 'replace-secret' ? message('problems.action.replaceSecret')
+    : action === 'trust-machine' ? message('problems.action.trustMachine')
     : action === 'edit-field' ? message('problemBox.editField')
     : action === 'review-model' ? message('problems.action.reviewModel')
     : action === 'model-management' ? message('problems.action.modelManagement')
@@ -26,17 +30,26 @@ export function problemBoxViewLines(lines: readonly ProblemBoxLine[], message: R
     kind: line.kind,
     ...(line.row === undefined ? {} : { row: line.row }),
     ...(line.rowName === undefined ? {} : { rowName: line.rowName }),
-    message: line.problem?.diagnostic.code === 'compile.input.missing' && line.rowName !== undefined
+    message: line.problem?.diagnostic.code === 'validation.list-into-scalar' || line.problem?.diagnostic.code === 'solve.listIntoScalar'
+      ? message('problemBox.listIntoSingle')
+      : line.problem?.diagnostic.code === 'validation.scalar-into-list' || line.problem?.diagnostic.code === 'solve.scalarIntoList'
+      ? message('problemBox.singleIntoList')
+      : line.problem?.diagnostic.code === 'compile.input.missing' && line.rowName !== undefined
       ? line.problem.diagnostic.hiddenRequiredField !== undefined
         ? message('problemBox.requiredHidden')
         : message('problemBox.required', { label: line.rowName.charAt(0).toUpperCase() + line.rowName.slice(1) })
+      : line.rowName !== undefined && line.problem?.diagnostic.code === 'node.rule.failed' &&
+        line.message === message('problemBox.indexOutsideListFull')
+      ? message('problemBox.indexOutsideList')
       : line.message,
     ...(line.problem?.diagnostic.accessibleDescription === undefined ? {} : { accessibleDescription: line.problem.diagnostic.accessibleDescription }),
     actions: line.fix === undefined
-      ? line.actions.map((action) => ({ id: action, label: actionLabel(action) }))
+      ? line.actions.map((action) => ({ id: action, label: actionLabel(action),
+        icon: action === 'dismiss-run' ? X : action === 'review-model' ? Download : action === 'model-storage' ? FolderOpen : undefined }))
       : [{
         id: line.fix.state === 'stale' ? 'check-problem-fix' : 'apply-problem-fix',
         label: problemFixLabel(line.fix, message),
+        icon: problemFixIcon(line.fix),
         labels: problemFixLabels(line.fix, message),
         disabled: line.fix.state === 'storing',
       }],

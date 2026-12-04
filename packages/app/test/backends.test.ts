@@ -141,6 +141,40 @@ afterEach(() => {
 
 describe('default backend', () => {
 
+  it('keeps catalog failure causes and version details through to the editor and Problems', async () => {
+    let answer = () => Response.json({ schemaVersion: 1, dinkster: { version: '0.0.18', schemaWire: 1 }, nodes: {} })
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const path = new URL(String(input), 'http://test').pathname
+      return path === '/api/nodes' ? answer() : path === '/api/extensions/snapshot' ? new Response('{') : Response.json({})
+    })
+    const backend = app.backends.get()[0]!
+    await app.refreshBackendSchemas(backend)
+    const detail = 'schema wire version mismatch: this build decodes 2; the server encodes 1; engine version 0.0.18'
+    expect(backend.registry.get()).toBeUndefined()
+    expect(backend.schemaState.get()).toEqual(expect.objectContaining({ status: 'error', reason: 'older', message: detail }))
+    expect(app.problems.get()).toContainEqual(expect.objectContaining({ code: 'schema.fetchFailed', message: expect.stringContaining(detail) }))
+    const cases = [
+      { reason: 'newer', answer: () => Response.json({ schemaVersion: 1, dinkster: { version: '0.0.19', schemaWire: 3 }, nodes: {} }) },
+      { reason: 'incompatible', answer: () => Response.json({ schemaVersion: 1, nodes: {} }) },
+      { reason: 'incompatible', answer: () => Response.json({ schemaVersion: 1, dinkster: { version: '0.0.20', schemaWire: '3' }, nodes: {} }) },
+      { reason: 'access', answer: () => new Response(null, { status: 401 }) },
+      { reason: 'access', answer: () => new Response(null, { status: 403 }) },
+      { reason: 'server', answer: () => new Response(null, { status: 502 }) },
+      { reason: 'unanswered', answer: () => { throw new TypeError('fetch failed') } },
+      { reason: 'unreadable', answer: () => new Response('{') },
+      { reason: 'packs', answer: () => Response.json({ schemaVersion: 1, dinkster: { version: '0.0.18', schemaWire: 2 }, nodes: {}, extensionSnapshotDigest: `sha256:${'a'.repeat(64)}` }) },
+    ]
+    for (const failure of cases) {
+      answer = failure.answer
+      await app.refreshBackendSchemas(backend)
+      const state = backend.schemaState.get()
+      expect(state).toMatchObject({ status: 'error', reason: failure.reason })
+      if (state.status !== 'error') throw new Error('Expected failed catalog read')
+      expect(app.problems.get()).toContainEqual(expect.objectContaining({ code: 'schema.fetchFailed', message: expect.stringContaining(state.message) }))
+      expect(backend.registry.get()).toBeUndefined()
+    }
+  })
+
   it('retires a catalog read when account discovery changes its principal and still reports current failures', async () => {
     let finishCatalog!: (response: Response) => void
     let failCatalog = false
@@ -922,13 +956,18 @@ describe('execution output routing', () => {
       vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
         requests.push(String(url))
         transportSignal = init?.signal
-        return { ok: true, status: 200, arrayBuffer: () => {
-          bodyStarted()
-          return new Promise<ArrayBuffer>((resolve, reject) => {
-            finish = () => resolve(new Uint8Array([1, 7, 3]).buffer)
-            transportSignal?.addEventListener('abort', () => reject(transportSignal!.reason), { once: true })
-          })
-        } } as Response
+        return new Response(new ReadableStream<Uint8Array>({
+          start(controller) {
+            bodyStarted()
+            finish = () => {
+              if (!transportSignal?.aborted) {
+                controller.enqueue(new Uint8Array([1, 7, 3]))
+                controller.close()
+              }
+            }
+            transportSignal?.addEventListener('abort', () => controller.error(transportSignal!.reason), { once: true })
+          },
+        }))
       })
       const abort = new AbortController()
       const pending = app.readFile3dAssetForExecution(ref, local

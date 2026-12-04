@@ -145,6 +145,7 @@ function FilePreviewCard(props: { example: FileExample; theme: 'dark' | 'light';
     const loader = createPreviewLoader({
       assetUrlForExecution: (_ref, digest) => digest,
       assetUrlForInput: (digest) => digest === `blake3:${'b'.repeat(64)}` ? videoUrl : pictureUrl,
+      inputVideoAvailable: async (digest) => digest === `blake3:${'b'.repeat(64)}`,
       onDecoded: () => draw(),
     })
     const draw = () => {

@@ -193,10 +193,10 @@ export function containRect(rect: PreviewRect, preview: NodePreview): PreviewRec
   return { x: rect.x + (rect.width - w) / 2, y: rect.y + (rect.height - h) / 2, width: w, height: h }
 }
 
-/** Fit the search's node drawing to its width; its height follows the node. */
-export function searchNodePreviewViewport(node: { readonly width: number; readonly height: number }, width: number) {
+/** Fit the drawing without changing the search preview's surrounding text. */
+export function searchNodePreviewViewport(node: { readonly width: number; readonly height: number }, width: number, height = Infinity) {
   const { inset, maxScale } = canvasPaintTokens.preview.search
-  const scale = Math.min(maxScale, Math.max(1, width - inset * 2) / node.width)
+  const scale = Math.min(maxScale, Math.max(1, width - inset * 2) / node.width, Math.max(1, height - inset * 2) / node.height)
   return {
     width,
     height: Math.ceil(node.height * scale + inset * 2),

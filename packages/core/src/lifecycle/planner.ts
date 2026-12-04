@@ -33,12 +33,11 @@ import {
 import { canonicalJson, sha256Hex } from '../compile/hash.js'
 import { occurrenceGraphDepth, subgraphDefIdOf } from '../invariants.js'
 import { constructRowOf, deriveBoundarySchema, resolveBoundaryRoute, type SchemaResolver } from '../schema/derive-boundary.js'
-import type { NodeSchema } from '../schema/model.js'
+import { scopeRowsOf, type NodeSchema } from '../schema/model.js'
 import { DEFAULT_ELAB_BUDGET, elaborateInterface, EMPTY_CONNECTIVITY, valueKeyOf } from '../schema/elaborate.js'
-import { effectiveWidgetDefault } from '../schema/widget-defaults.js'
 import { decodeModePanelConfig, MODE_PANEL_TYPE } from '../surfaces/mode-panel.js'
-import { innerConstructAddress, matchBoundaryItem, projectConstructs } from '../compile/crossing.js'
-import { rerouteInputTargets } from '../reroute.js'
+import { boundaryOutputCandidates, innerConstructAddress, matchBoundaryItem, projectConstructs } from '../compile/crossing.js'
+import { rerouteInputTargets, rerouteOutputSource } from '../reroute.js'
 import { boundaryItems } from '../format/document.js'
 import { belongsToGroup, initialGroupMembership } from '../group-membership.js'
 
@@ -163,8 +162,16 @@ export function walkFlattenStoredState(
   const census = elaborateInterface(schema, node, EMPTY_CONNECTIVITY, { promoteGhosts: false, includeDormant: true })
   const error = census.diagnostics.find((entry) => entry.severity === 'error')
   if (error !== undefined) return fail(`${node.type}: ${error.message}`)
-  // A row's boundary route is its top-level row: the first segment of its flattened id.
-  const routeOf = (side: 'input' | 'output', key: string): string => JSON.stringify([side, key.split('.', 1)[0]])
+  const constructs = new Set(census.constructs)
+  const wholeRows = new Set(scopeRowsOf(schema.body).filter((row) =>
+    row.kind === 'group' || row.kind === 'choice' || row.kind === 'typeChoice' || row.kind === 'described').map((row) => row.id))
+  // A whole mixed construct owns both directions under its one boundary row.
+  const routeOf = (side: 'input' | 'output', key: string): string => {
+    const root = key.split('.', 1)[0]!
+    const direct = JSON.stringify([side, root])
+    if (routeIds?.has(direct) || !wholeRows.has(root)) return direct
+    return JSON.stringify([side === 'input' ? 'output' : 'input', root])
+  }
   const allowedValues = new Set<string>()
   const allowedControllers = new Set<string>()
   const allowedPorts = new Map<string, 'input' | 'output'>()
@@ -177,7 +184,6 @@ export function walkFlattenStoredState(
     } else if (item.kind === 'output') allowedPorts.set(item.address.port, 'output')
   }
   if (allowedPorts.size > DEFAULT_ELAB_BUDGET.maxItems) return fail(`${node.type}: schema descriptors exceed the ${DEFAULT_ELAB_BUDGET.maxItems}-item budget`)
-  const constructs = new Set(census.constructs)
   for (const key of valueKeys) {
     if (!allowedValues.has(key)) return fail(`${node.type}: stored value '${key}' has no schema-owned input`)
     if (routeIds !== undefined && !routeIds.has(routeOf('input', key))) return fail(`${node.type}: stored value '${key}' has no unique boundary route`)
@@ -255,7 +261,7 @@ export function classifyFlattenBoundaryRoute(
   resolveSchema: SchemaResolver,
   expectedSide?: 'input' | 'output',
 ): FlattenRouteKind {
-  const routes = [item.binds, ...(item.alsoBinds ?? [])].flatMap((binding) => flattenBindingTargets(body, binding)).map((binding) => {
+  const routes = [item.binds, ...(item.alsoBinds ?? [])].flatMap((binding) => flattenBindingTargets(body, binding, expectedSide)).map((binding) => {
     if (!isNodeBoundaryBinding(binding)) return 'unresolved'
     const node = body.nodes[binding.node]
     return classifyFlattenBindingRoute(binding, node === undefined ? undefined : resolveSchema(node.type), expectedSide, node)
@@ -263,7 +269,11 @@ export function classifyFlattenBoundaryRoute(
   return routes.includes('unresolved') ? 'unresolved' : routes[0] ?? 'unresolved'
 }
 
-function flattenBindingTargets(body: GraphDef, binding: BoundaryBinding): readonly BoundaryBinding[] {
+function flattenBindingTargets(body: GraphDef, binding: BoundaryBinding, side: 'input' | 'output' = 'input'): readonly BoundaryBinding[] {
+  if (side === 'output' && binding.viaReroute !== undefined) {
+    const source = rerouteOutputSource(body, binding.viaReroute)
+    return source === undefined ? [] : ['tap' in source ? { kind: 'widgetTap', ...source } : { kind: 'port', ...source }]
+  }
   if (binding.kind !== 'port' || binding.viaReroute === undefined) return [binding]
   return (rerouteInputTargets(body, binding.viaReroute) ?? []).map((target) => ({ kind: 'port', ...target }))
 }
@@ -354,6 +364,8 @@ function planFlattenState(
   }
 
   const occurrenceSchema = deriveBoundarySchema(body, resolveSchema)
+  const boundaryError = occurrenceSchema.diagnostics.find((diagnostic) => diagnostic.severity === 'error')
+  if (boundaryError !== undefined) fail('subgraph.lifecycle.boundaryUnresolved', boundaryError.message)
 
   for (const [{ side, item }, routePlan] of items.map((item, index) => [item, boundaryPlan[index]!] as const)) {
     const stateRoute: {
@@ -371,7 +383,7 @@ function planFlattenState(
       fail('subgraph.flatten.stateUnresolved', `boundary '${item.id}' has no unique schema interpretation`, side, item.id)
       continue
     }
-    for (const binding of [item.binds, ...(item.alsoBinds ?? [])].flatMap((binding) => flattenBindingTargets(body, binding))) {
+    for (const binding of [item.binds, ...(item.alsoBinds ?? [])].flatMap((binding) => flattenBindingTargets(body, binding, side))) {
       if (!isNodeBoundaryBinding(binding)) continue
       const original = body.nodes[binding.node]
       const schema = original === undefined ? undefined : resolveSchema(original.type)
@@ -445,11 +457,6 @@ function planFlattenState(
       continue
     }
     const primaryKey = primaryBinding.port as string
-    const value = Object.hasOwn(occurrence.values, item.id)
-      ? occurrence.values[item.id]
-      : Object.hasOwn(primaryState.values, primaryKey)
-        ? primaryState.values[primaryKey]
-        : primarySlot.widget === undefined ? undefined : effectiveWidgetDefault(primarySlot.widget) as Json | undefined
     const controller = Object.hasOwn(occurrence.controllers ?? {}, item.id)
       ? occurrence.controllers![item.id]
       : Object.hasOwn(primaryState.controllers ?? {}, primaryKey)
@@ -463,8 +470,7 @@ function planFlattenState(
       }
       const targetKey = binding.port as string
       const targetValues = { ...target.values }
-      delete targetValues[targetKey]
-      if (value !== undefined) targetValues[targetKey] = value
+      if (Object.hasOwn(occurrence.values, item.id)) targetValues[targetKey] = occurrence.values[item.id]!
       const targetControllers = { ...(target.controllers ?? {}) }
       delete targetControllers[targetKey]
       if (controller !== undefined) targetControllers[targetKey] = controller
@@ -477,7 +483,7 @@ function planFlattenState(
   const enclosingRewrites: FlattenEnclosingBindingRewrite[] = []
   const enclosingSides = [
     { side: 'input' as const, parentItems: boundaryItems(parent.boundary, 'inputs') ?? [], childItems: boundaryItems(body.boundary, 'inputs') ?? [] },
-    { side: 'output' as const, parentItems: boundaryItems(parent.boundary, 'outputs') ?? [], childItems: boundaryItems(body.boundary, 'outputs') ?? [] },
+    { side: 'output' as const, parentItems: boundaryItems(parent.boundary, 'outputs') ?? [], childItems: boundaryOutputCandidates(body.boundary) },
   ]
   for (const { side, parentItems, childItems } of enclosingSides) {
     for (const [itemIndex, parentItem] of parentItems.entries()) {
@@ -494,8 +500,10 @@ function planFlattenState(
           continue
         }
         const childItem = childMatch.item
-        const route = boundaryPlan.find((entry) => entry.side === side && entry.id === childItem.id)
-        const childBindings = route === undefined ? [] : [childItem.binds, ...(childItem.alsoBinds ?? [])]
+        const authoredSide = boundaryItems(body.boundary, 'inputs').includes(childItem) ? 'input' : 'output'
+        const route = boundaryPlan.find((entry) => entry.side === authoredSide && entry.id === childItem.id)
+        const childBindings = route === undefined ? [] : [childItem.binds,
+          ...(side === 'output' && authoredSide === 'input' ? [] : childItem.alsoBinds ?? [])]
         // Under a construct shown whole, the enclosing row binds the matching inner row.
         const after = childBindings.flatMap((child): BoundaryBinding[] => {
           if (child.kind !== 'construct') return [child]
@@ -1545,9 +1553,12 @@ export function checkProspectiveFlattenDag(
 
 export type FlattenShellRefusal =
   | 'subgraph.flatten.modeUnsupported'
+  | 'subgraph.flatten.repeatUnsupported'
   | 'subgraph.flatten.regionUnsupported'
 
 export function flattenShellRefusal(node: Pick<NodeData, 'mode' | 'region'>): FlattenShellRefusal | undefined {
+  const kind: string | undefined = node.region?.kind
+  if (kind === 'repeat') return 'subgraph.flatten.repeatUnsupported'
   if (node.region !== undefined) return 'subgraph.flatten.regionUnsupported'
   // A muted subgraph node flattens to muted nodes; a bypassed one has no plain equivalent.
   if (node.mode === 'bypassed') return 'subgraph.flatten.modeUnsupported'
@@ -1565,7 +1576,9 @@ export function flattenShellRefusalDiagnostic(
     'error',
     'command',
     code,
-    node.region !== undefined ? 'A subgraph with a region cannot be flattened.' : 'A bypassed subgraph cannot be flattened.',
+    code === 'subgraph.flatten.repeatUnsupported'
+      ? 'A repeating subgraph cannot be flattened.'
+      : node.region !== undefined ? 'A subgraph with a region cannot be flattened.' : 'A bypassed subgraph cannot be flattened.',
     {
       refs: [{ graphId, nodeId }],
       anchor: { occurrence: { instancePath: instancePath.map(asNodeId), node: asNodeId(nodeId) } },

@@ -3,7 +3,7 @@
  * geometry used together by drawing, layout and hit testing.
  */
 
-import { CANVAS_ATTACHED_MAX_WIDTH, canvasSemanticTokens, DIM_FILL_SHARE, semanticDesignTokens, semanticTokensForTheme, canonicalTypeIdOf, IMAGE_OPACITY_MAX, parseAssetTypeId, parseListTypeId, parseStreamTypeId, productMotion, productMotionProgress, typeExprFromTypeId, typeAtomDisplayLabel, typeDisplayAliases, t, type NodeRunState, type TypeExpr, type TypeDisplayNames } from '@dinkster/core'
+import { activeLocale, CANVAS_ATTACHED_MAX_WIDTH, canvasSemanticTokens, DIM_FILL_SHARE, semanticDesignTokens, semanticTokensForTheme, canonicalTypeIdOf, IMAGE_OPACITY_MAX, parseAssetTypeId, parseListTypeId, parseStreamTypeId, productMotion, productMotionProgress, recordTypeLabel, typeExprFromTypeId, typeAtomDisplayLabel, typeDisplayAliases, t, type NodeRunState, type TypeExpr, type TypeDisplayNames } from '@dinkster/core'
 
 export { typeDisplayAliases } from '@dinkster/core'
 
@@ -149,7 +149,7 @@ export const canvasPaintTokens = {
       glyphScale: 1.6,
       glyphNudge: 0.5,
       textGap: canvasSemanticTokens.space[4] + 2,
-      hoverInset: 2,
+      retryUnderline: { offset: 7, stroke: 1, dash: [1, 2] },
     },
     widgetLabelPadding: canvasSemanticTokens.space[12],
     widgetValueMinWidth: 90,
@@ -460,6 +460,7 @@ export const canvasPaintTokens = {
     multilineLeadingNumerator: 4,
     multilineLeadingDenominator: 3,
     semiboldWeight: 600,
+    titleEditorLeading: 1.4,
     /** Noto Sans capital height in ems; a pin's name centers its capitals on the pin. */
     capHeight: 0.714,
     smallMinSize: 9,
@@ -589,21 +590,13 @@ export const canvasPaintTokens = {
     valueSwatch: { size: 10, radius: 2, gap: 6, checkerCell: 3, edge: 1 },
     /** A folded editor's small picture before its value, such as the stored frame. */
     valueThumbnail: { size: 16, radius: 2, gap: 6, fileNameGap: 4, entryGap: 8 },
-    minLabelWidth: 44,
-    minValueWidth: 56,
     labelValueGap: 5,
-    labelWidthBias: 1.5,
     textPadding: 2,
     verticalInset: 2,
     radius: canvasSemanticTokens.space[4],
     labelWidthPadding: canvasSemanticTokens.space[12],
     labelClipPadding: canvasSemanticTokens.space[8],
     labelInset: 6,
-    colorValueReserve: 32,
-    structuredValueRatio: 0.55,
-    valueWidthPadding: canvasSemanticTokens.space[16],
-    swatchReserve: canvasSemanticTokens.space[16],
-    toggleReserve: canvasSemanticTokens.space[12],
     /** An automatic value's dot, drawn before "auto" when the default is used. */
     automaticDot: { radius: 3, gap: canvasSemanticTokens.space[4] },
     /** Room between a word about a value ("auto", "inactive") and the value: the open field's room between auto and its hint. */
@@ -648,7 +641,6 @@ export const canvasPaintTokens = {
     problemHighlightOpacity: 0.18,
     /** Outline of the field a held wire would take. */
     dropStroke: 2,
-    connectedControllerOpacity: 0.5,
     connectedGlyphOpacity: 0.35,
     stepperStroke: 1.5,
     /** Moves a 1 px line onto a pixel row's center. */
@@ -708,6 +700,8 @@ export const canvasPaintTokens = {
     titleInset: 2,
     titleHeight: 1.4,
     titleWidthRatio: 0.55,
+    iconSize: 12,
+    iconPadding: 3,
     /** Groups: a faint fill and a thin outline in the group's color. */
     groupRadius: 2.5,
     groupStroke: 0.75,
@@ -954,10 +948,12 @@ export interface DesignTokens {
     readonly boxCount: string
     /** The dot on a closed box that holds a value that is not its default. */
     readonly boxChanged: string
-    /** A button's face at rest, under the pointer and held down. */
+    /** Enabled buttons use the shared neutral fill on their node surface. */
+    readonly buttonFill: string
+    readonly buttonFillHover: string
+    readonly buttonFillPressed: string
+    /** The existing disabled button face. */
     readonly buttonFace: string
-    readonly buttonHover: string
-    readonly buttonPressed: string
     /** The lit top edge of a button that is not pressed. */
     readonly buttonLitEdge: string
     /** The dark line under a button that is not pressed. */
@@ -1197,9 +1193,10 @@ export function canvasColorsForTheme(theme: 'dark' | 'light'): DesignTokens['col
     boxHover: theme === 'dark' ? '#22262B' : tokens.surface.raised,
     boxCount: tokens.text.muted,
     boxChanged: tokens.meaning.accent.border,
+    buttonFill: tokens.action.neutralBg,
+    buttonFillHover: tokens.action.neutralHover,
+    buttonFillPressed: tokens.action.neutralPressed,
     buttonFace: tokens.button.face,
-    buttonHover: tokens.button.faceHover,
-    buttonPressed: tokens.button.facePressed,
     buttonLitEdge: tokens.button.litEdge,
     buttonShade: tokens.button.shade,
   }
@@ -1254,25 +1251,26 @@ export interface PresentedType {
 }
 
 /** Display label for a TypeExpr without changing its semantic identity. */
-const typeExprLabelWith = (type: TypeExpr, atom: (id: string) => string): string => {
+const typeExprLabelWith = (type: TypeExpr, atom: (id: string) => string, record: (type: Extract<TypeExpr, { kind: 'record' }>) => string = (type) => type.name, join: (items: string[]) => string = (items) => items.join(' | ')): string => {
+  const format = (item: TypeExpr): string => typeExprLabelWith(item, atom, record, join)
   switch (type.kind) {
     case 'concrete': {
       const parsed = typeExprFromTypeId(type.name)
-      return parsed.kind === 'concrete' ? atom(type.name) : typeExprLabelWith(parsed, atom)
+      return parsed.kind === 'concrete' ? atom(type.name) : format(parsed)
     }
-    case 'record': return type.name
+    case 'record': return record(type)
     case 'record_field': return 'Record field'
-    case 'union': return type.names.map((name) => typeExprLabelWith(typeExprFromTypeId(name), atom)).join(' | ')
+    case 'union': return join(type.names.map((name) => format(typeExprFromTypeId(name))))
     case 'wildcard': return 'Any'
-    case 'tuple': return `tuple<${type.elements.map((element, index) => `${index}: ${typeExprLabelWith(element, atom)}`).join(', ')}>`
-    case 'tuple_element': return `${type.element === undefined ? type.input : typeExprLabelWith(type.element, atom)}[${type.index}]`
+    case 'tuple': return `tuple<${type.elements.map((element, index) => `${index}: ${format(element)}`).join(', ')}>`
+    case 'tuple_element': return `${type.element === undefined ? type.input : format(type.element)}[${type.index}]`
     case 'variable':
       return type.allowedTypes !== undefined && type.allowedTypes.length > 0
-        ? type.allowedTypes.map((allowed) => typeExprLabelWith(allowed, atom)).join(' | ')
+        ? join(type.allowedTypes.map(format))
         : type.templateId
-    case 'list': return `list<${typeExprLabelWith(type.element, atom)}>`
-    case 'asset': return `asset<${typeExprLabelWith(type.element, atom)}>`
-    case 'stream': return `stream<${typeExprLabelWith(type.element, atom)}>`
+    case 'list': return `list<${format(type.element)}>`
+    case 'asset': return `asset<${format(type.element)}>`
+    case 'stream': return `stream<${format(type.element)}>`
   }
 }
 
@@ -1311,15 +1309,16 @@ export function presentedType(
     return {
       label: type.templateId,
       color: tokens.colors.linkDefault,
-      tooltip: t('canvas.hover.type.match', { variable: type.templateId }),
+      tooltip: `${t('canvas.hover.type.any')}\n${t('canvas.hover.type.match')}`,
     }
   }
-  const label = typeExprLabelWith(type, (id) => typeAtomDisplayLabel(id, tokens.typeDisplayNames))
+  const label = typeExprLabelWith(type, (id) => typeAtomDisplayLabel(id, tokens.typeDisplayNames), recordTypeLabel)
   return {
     ...(canonicalName !== undefined ? { canonicalName } : {}),
     label,
     color: canonicalName === undefined ? tokens.colors.linkDefault : typeColor(tokens, canonicalName),
-    tooltip: label,
+    tooltip: typeExprLabelWith(type, (id) => typeAtomDisplayLabel(id, tokens.typeDisplayNames), recordTypeLabel,
+      (items) => new Intl.ListFormat(activeLocale.get().tag.startsWith('zh') ? activeLocale.get().tag : 'en-GB', { type: 'disjunction' }).format(items)),
   }
 }
 

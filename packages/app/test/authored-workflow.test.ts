@@ -399,6 +399,46 @@ describe('authored workflows on a native backend', () => {
 })
 
 describe('unresolved-type reporting', () => {
+  it('reports an unreadable declaration only when the workflow uses it, without exposing the parser error', async () => {
+    const backend = app.backends.get()[0]!
+    const nodes = nativePayload.nodes as Record<string, object>
+    const payload = { ...nativePayload, packs: { toolkit: { displayName: 'Drawing tools' } }, nodes: { ...nodes, Broken: {
+      schemaVersion: 2, displayName: 'Draw', pack: 'toolkit',
+      body: [{ kind: 'input', id: 'value', type: { kind: 'concrete', types: ['INT'] }, unknownDeclarationField: true }],
+    } } }
+    const registry = buildDinksterRegistry(backend.id, payload)
+    expect(registry.resolve('Broken')).toBeUndefined()
+    expect(registry.diagnostics).toContainEqual(expect.objectContaining({
+      severity: 'error', data: expect.objectContaining({ nodeType: 'Broken' }),
+    }))
+    backend.registry.set(registry)
+    await app.openDocument(docJson('EmptyImage'), 'Available')
+    expect(app.problems.get().filter((entry) => entry.origin === 'schema')).toEqual([])
+    const document = { ...docJson('Broken', 3) as WorkflowDocument, environment: {
+      packs: { toolkit: {} }, nodes: { Broken: { pack: 'toolkit', signature: 'saved' } },
+    } }
+    await app.openDocument(document, 'Unreadable')
+    const tab = app.activeTab()!
+    const message = 'Dinkster cannot read this node. Update Dinkster to use it. It comes from Drawing tools.'
+    const problems = app.problems.get().filter((entry) => entry.owner === tab.id)
+    expect(problems).toHaveLength(3)
+    expect(problems.map((entry) => entry.refs?.[0]?.nodeId).sort()).toEqual(['n0', 'n1', 'n2'])
+    expect(problems.every((entry) => entry.severity === 'error' && entry.code === 'schema.unreadableNode' && entry.message === message)).toBe(true)
+    await app.queue(tab, { kind: 'partial', targets: [{ instancePath: [], node: asNodeId('n1') }] })
+    expect(app.queueRefusal.get()).toBe(tab)
+    expect(app.problems.get().filter((entry) => entry.owner === tab.id && entry.severity === 'error' && entry.code === 'schema.unreadableNode')).toHaveLength(3)
+    expect(app.problems.get().filter((entry) => entry.owner === tab.id)).toContainEqual(expect.objectContaining({
+      severity: 'error', code: 'schema.unreadableNode', message,
+      refs: [{ graphId: 'g0', nodeId: 'n1' }],
+    }))
+    expect(tab.store.doc).toEqual(document)
+    expect(app.problems.get().some((entry) => entry.message.includes('unknownDeclarationField') || entry.code === 'schema.parse.threw')).toBe(false)
+    backend.registry.set(buildDinksterRegistry(backend.id, { ...nativePayload, nodes: { ...nodes,
+      Broken: { schemaVersion: 2, body: [{ kind: 'input', id: 'value', type: { kind: 'concrete', types: ['INT'] } }] },
+    } }))
+    expect(app.problems.get().filter((entry) => entry.owner === tab.id && entry.origin === 'schema')).toEqual([])
+  })
+
   it('reports schema arrival without rewriting unresolved documents', async () => {
     expect((await app.openDocument(docJson('NoSuchNode'), 'Missing'))).toEqual([])
     const tab = app.activeTab()!

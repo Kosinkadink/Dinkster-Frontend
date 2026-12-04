@@ -164,9 +164,27 @@ try {
   }, mount);
   result.context = context;
   assert.deepEqual(context.policy, policy);
-  const input = page.getByTestId("board-media-files");
-  await expect(input).toBeAttached();
+  await page.evaluate(() => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.hidden = true;
+    input.dataset.boardTransferDrop = "";
+    document.body.append(input);
+  });
+  const input = page.locator("input[data-board-transfer-drop]");
   await input.setInputFiles(file);
+  await input.evaluate((input) => {
+    const transfer = new DataTransfer();
+    for (const file of input.files) transfer.items.add(file);
+    const board = document.querySelector(".dinkster-board");
+    const bounds = board.getBoundingClientRect();
+    board.dispatchEvent(new DragEvent("drop", {
+      bubbles: true, cancelable: true, dataTransfer: transfer,
+      clientX: bounds.left + bounds.width / 2,
+      clientY: bounds.top + bounds.height / 2,
+    }));
+    input.remove();
+  });
   const dialog = page.getByTestId("board-import-dialog");
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText(basename(file));

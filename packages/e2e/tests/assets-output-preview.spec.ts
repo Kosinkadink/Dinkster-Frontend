@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { expect } from '../visual.js'
-import { inspectRun, nativeTest as test, mockProjectPacks, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { executionDetails, nativeTest as test, mockProjectPacks, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 const proofDir = resolve(import.meta.dirname, '../../../.amp/in/artifacts/native-output-preview')
 const longIdentityName = `middle-${'complete-identity-'.repeat(6)}.png`
@@ -120,7 +120,7 @@ test('saved output captions name files and reveal full paths without repeating t
       const visibleName = name.locator('[aria-hidden="true"]').last()
       await expect(visibleName).not.toContainText('mounts/')
       if (paths[0] === short) await expect(visibleName).toHaveText('pass-through_00001_.png')
-      else await expect(visibleName).toHaveText(/^important-start-.*\.\.\..*-important-finish\.png$/)
+      else await expect(visibleName).toHaveText(/^\.\.\..*-important-finish\.png$/)
       await name.focus()
       await page.keyboard.press('Shift+Tab')
       await page.keyboard.press('Tab')
@@ -217,8 +217,7 @@ test('rail viewer and canvas paging remain ordered, accessible, ephemeral, and r
   await expect(thumbnails.nth(0)).toHaveAttribute('aria-label', /Image 1 of 3, node save, output images, descriptor 1, first.png/)
   await expect(thumbnails.nth(1)).toHaveAttribute('aria-label', /Image 2 of 3, node save, output images, descriptor 2, middle-/)
   await expect(thumbnails.nth(1)).toHaveAccessibleName(new RegExp(longIdentityName))
-  await inspectRun(page.getByTestId('execution-row'))
-  await expect(page.getByTestId('runs-panel').getByLabel('Execution provenance')).toContainText('output-preview-run-1')
+  await executionDetails(page.getByTestId('execution-row'))
   await page.screenshot({ path: `${proofDir}/01-rail-grid-1920.png`, animations: 'disabled' })
   await page.getByTestId('runs-panel').screenshot({ path: `${proofDir}/01a-output-panel-complete.png`, animations: 'disabled' })
   await thumbnails.nth(2).scrollIntoViewIfNeeded()
@@ -231,7 +230,7 @@ test('rail viewer and canvas paging remain ordered, accessible, ephemeral, and r
   await page.screenshot({ path: `${proofDir}/02-viewer-single-middle-1920.png`, animations: 'disabled' })
   await page.getByRole('button', { name: 'Show all images' }).click()
   await expect(page.getByTestId('output-viewer-grid').getByRole('button')).toHaveCount(3)
-  await expect(page.getByTestId('output-viewer-grid')).toContainText('Unavailable')
+  await expect(page.getByTestId('output-viewer-grid').getByRole('img', { name: 'Image unavailable' })).toBeVisible()
   await page.screenshot({ path: `${proofDir}/03-viewer-grid-1920.png`, animations: 'disabled' })
   await page.getByTestId('output-viewer-grid').getByRole('button', { name: /Image 1 of 3, node save, output images, descriptor 1, first.png/ }).click()
   await page.getByTestId('output-viewer').getByRole('button', { name: '100%' }).click()
@@ -255,7 +254,7 @@ test('rail viewer and canvas paging remain ordered, accessible, ephemeral, and r
   })).toBe(true)
   await page.screenshot({ path: `${proofDir}/04c-viewer-css-zoom-200.png`, animations: 'disabled' })
   await page.locator('.output-viewer-details').evaluate((element) => { element.scrollTop = element.scrollHeight })
-  await expect(page.locator('.output-viewer-details').getByText('Available', { exact: true })).toBeInViewport()
+  await expect(page.locator('.output-viewer-details').getByText('PNG', { exact: true })).toBeInViewport()
   await page.screenshot({ path: `${proofDir}/04c2-viewer-css-zoom-200-tail.png`, animations: 'disabled' })
   await page.keyboard.press('Escape')
   await page.evaluate(() => { document.documentElement.style.zoom = '' })
@@ -306,7 +305,12 @@ test('rail viewer and canvas paging remain ordered, accessible, ephemeral, and r
   await page.keyboard.press('Escape')
   await expect(pager.getByRole('button', { name: /Open image 3 of 3/ })).toBeFocused()
 
-  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.5 }))
+  await page.evaluate(() => {
+    const { app, renderer } = window.__dinksterTest!
+    app.settings.set('canvas.detailMode', 'fixed')
+    app.settings.set('canvas.detailMinPercent', 30)
+    renderer!.setViewport({ x: 0, y: 0, scale: 0.2 })
+  })
   await expect(page.getByTestId('node-output-pager')).toHaveCount(0)
   await page.screenshot({ path: `${proofDir}/09-low-zoom-simplification-1920.png`, animations: 'disabled' })
   await page.setViewportSize({ width: 1366, height: 768 })
@@ -344,7 +348,7 @@ test('rail viewer and canvas paging remain ordered, accessible, ephemeral, and r
     })
   }, imageOutput(['first.png']))
   await expect(page.getByTestId('output-viewer')).toHaveCount(1)
-  await expect(page.getByTestId('output-viewer-position')).toHaveText('1 / 1')
+  await expect(page.getByTestId('output-viewer-position')).toHaveCount(0)
   await expect(pager.getByRole('button', { name: /Previous image/ })).toHaveCount(0)
   await expect(pager.getByRole('button', { name: /Next image/ })).toHaveCount(0)
   await expect(pager.getByRole('button', { name: 'Open image 1 of 1 for Save Image', exact: true })).toBeVisible()
@@ -366,7 +370,7 @@ test('rail viewer and canvas paging remain ordered, accessible, ephemeral, and r
   await page.screenshot({ path: `${proofDir}/13-no-execution-1366.png`, animations: 'disabled' })
 })
 
-test('output inspection distinguishes lifecycle, asset identity, errors, and unavailable owners', async ({ page }) => {
+test('run outputs distinguish lifecycle, errors, and unavailable owners', async ({ page }) => {
   // Rows sit under Running, Queued and Finished, newest first in each.
   const section = { queued: 'runs-queued', running: 'runs-running' } as const
   let row = page.getByTestId('execution-row').first()
@@ -437,16 +441,16 @@ test('output inspection distinguishes lifecycle, asset identity, errors, and una
   }
   let state = row.locator('.runs-output-thumbnails > [data-state]')
   await installState('queued')
-  await expect(state).toHaveText('Waiting for image outputs')
-  await expect(state).toHaveAttribute('title', 'The execution is queued.')
+  await expect(state).toHaveCount(0)
   await page.screenshot({ path: `${proofDir}/20-state-queued.png`, animations: 'disabled' })
 
   await installState('running')
-  await expect(state).toHaveAttribute('title', 'The execution is running.')
+  await expect(state).toHaveCount(0)
   await page.screenshot({ path: `${proofDir}/21-state-running.png`, animations: 'disabled' })
 
   await installState('loading')
-  await expect(state).toHaveText('Loading retained outputs')
+  await expect(state).toHaveText('Loading outputs')
+  await expect(state).not.toHaveAttribute('data-tooltip-label')
   await page.screenshot({ path: `${proofDir}/22-state-loading.png`, animations: 'disabled' })
 
   // A chosen finished run without pictures shows no strip line; a failed one says why on its reason line.
@@ -458,36 +462,31 @@ test('output inspection distinguishes lifecycle, asset identity, errors, and una
   await installState('error')
   await expect(row.locator('.run-chosen-reason')).toContainText('Exact output proof failure.')
   await expect(state).toHaveCount(0)
-  await inspectRun(row)
+  await executionDetails(row)
   await expect(row).toContainText('Exact output proof failure')
   await page.screenshot({ path: `${proofDir}/24-state-error.png`, animations: 'disabled' })
 
   await installState('asset')
-  await inspectRun(row)
+  await executionDetails(row)
   await expect(row.locator('.output-thumbnail')).toHaveCount(1)
-  const facts = row.locator('.output-facts')
-  await expect(facts).toContainText(`blake3:${'a'.repeat(5)}...${'a'.repeat(8)}`)
-  await expect(facts.locator('.asset-digest-value code')).toHaveAttribute('title', `blake3:${'a'.repeat(64)}`)
-  await expect(facts).toContainText('Content-addressed asset')
-  await expect(facts).toContainText('image/png')
+  await expect(row.locator('.output-thumbnail')).toHaveAccessibleName(/asset-complete-identity-/)
+  await expect.poll(() => row.locator('.output-thumbnail img').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(960)
   await page.screenshot({ path: `${proofDir}/25-state-asset-long-identity.png`, animations: 'disabled' })
 
   await installState('disconnected-owner')
   const disconnected = page.getByRole('list', { name: 'Configured disconnected owner', exact: true }).getByTestId('execution-row')
   const disconnectedState = disconnected.locator('.runs-output-thumbnails > [data-state]')
-  await expect(disconnectedState).toHaveText('Output backend unavailable')
-  await expect(disconnectedState).toHaveAttribute('title', /removed or disconnected/)
-  await inspectRun(disconnected)
+  await expect(disconnectedState).toHaveText('Could not load outputs: the backend is not connected')
+  await expect(disconnectedState).not.toHaveAttribute('data-tooltip-label')
+  await executionDetails(disconnected)
   await expect(disconnected).toContainText('Configured disconnected owner')
   await disconnected.scrollIntoViewIfNeeded()
   await page.screenshot({ path: `${proofDir}/26-state-disconnected-owner.png`, animations: 'disabled' })
 
   await installState('removed-owner')
   const removed = page.getByRole('list', { name: /removed backend executions/ }).getByTestId('execution-row')
-  await inspectRun(removed)
-  await expect(removed).toContainText('http://127.0.0.1:5382/removed-output-owner')
-  await expect(removed).toContainText('removed or disconnected')
-  await expect(removed.locator('.output-facts')).toContainText('retained/owner/path')
+  await executionDetails(removed)
+  await expect(removed.locator('.output-thumbnail')).toHaveAccessibleName(/first.png/)
   await removed.scrollIntoViewIfNeeded()
   await page.screenshot({ path: `${proofDir}/27-state-removed-owner.png`, animations: 'disabled' })
 })

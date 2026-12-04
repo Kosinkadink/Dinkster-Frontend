@@ -179,8 +179,6 @@ export interface PreviewLoader {
   resolveFrame?(key: string, payload: Blob | ArrayBuffer): CanvasImageSource | undefined
   /** True after a content-addressed asset decode failed definitively. */
   unavailable?(source: PreviewSource): boolean
-  /** Record a definitive host media-element failure for this exact source URL. */
-  markUnavailable?(source: PreviewSource): void
   dispose?(): void
 }
 
@@ -489,7 +487,7 @@ export function deriveNodePreviewSurface(args: {
   const decoded = args.loader.resolve(source)
   const batch = source.imageBatch
   const refusal = source.refusal
-  const batchShape = batch?.imageAt(0).descriptor?.meta?.['shape'] as readonly number[] | undefined
+  const batchShape = batch?.imageAt(Math.max(0, Math.min(args.outputIndex?.(args.outputKey) ?? 0, batch.count - 1))).descriptor?.meta?.['shape'] as readonly number[] | undefined
   if (refusal !== undefined) executedOutput = { key: args.outputKey, images: [], count: 1, index: 0, mediaKind: 'image', refusal }
   if (batch !== undefined) {
     executedOutput = {
@@ -542,6 +540,8 @@ export function createPreviewLoader(deps: {
   assetUrlForExecution: (ref: ExecutionState['ref'], digest: string) => string
   /** Current editable tab's native asset URL; undefined on non-native tabs. */
   assetUrlForInput: (digest: string) => string | undefined
+  /** Check local video presence before loading bytes; without a check, video inputs stay unavailable. */
+  inputVideoAvailable?: (digest: string, signal?: AbortSignal) => Promise<boolean>
   readFile3dAsset?: (execution: ExecutionState['ref'], asset: Readonly<Record<string, Json>>, signal?: AbortSignal) => Promise<ArrayBuffer | undefined>
   /** A finished async decode: re-assemble the preview map. */
   onDecoded: () => void
@@ -607,13 +607,15 @@ export function createPreviewLoader(deps: {
     video.muted = true
     let timer: ReturnType<typeof setTimeout> | undefined
     let abort: (() => void) | undefined
+    let frameCallback: number | undefined
     try {
       await new Promise<void>((resolve, reject) => {
         abort = () => reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'))
         timer = setTimeout(() => reject(new Error('Video frame unavailable')), MEDIA_VALIDATION_BUDGET_MS)
         signal?.addEventListener('abort', abort, { once: true })
         video.onerror = () => reject(new Error('Video frame unavailable'))
-        video.onloadeddata = () => resolve()
+        // Metadata-only preloading can report loadeddata without a drawable frame.
+        frameCallback = video.requestVideoFrameCallback(() => resolve())
         video.src = src
         video.load()
         if (signal?.aborted) abort()
@@ -630,8 +632,8 @@ export function createPreviewLoader(deps: {
     } finally {
       clearTimeout(timer)
       if (abort !== undefined) signal?.removeEventListener('abort', abort)
+      if (frameCallback !== undefined) video.cancelVideoFrameCallback(frameCallback)
       video.onerror = null
-      video.onloadeddata = null
       video.removeAttribute('src')
       video.load()
     }
@@ -966,9 +968,13 @@ export function createPreviewLoader(deps: {
         load: (signal) => {
           const decode = async (): Promise<NodePreview> => {
             signal?.throwIfAborted()
+            if (mediaKind === 'video' && !await deps.inputVideoAvailable?.(digest, signal)) {
+              return { kind: 'video', status: 'unavailable' }
+            }
+            signal?.throwIfAborted()
             const bytes = await (deps.fetchRecordedOutput ?? fetch)(url, signal === undefined ? undefined : { signal }).then((response) => {
               if (!response.ok) throw new Error(`Input asset request failed (${response.status})`)
-              return response.arrayBuffer()
+              return response.blob()
             })
             signal?.throwIfAborted()
             const src = URL.createObjectURL(new Blob([bytes], { type: mediaType }))
@@ -1064,22 +1070,31 @@ export function createPreviewLoader(deps: {
             if (imageBatches.size >= PREVIEW_CACHE_MAX) imageBatches.delete(imageBatches.keys().next().value!)
             imageBatches.set(baseKey, {
               count: batch.count,
-              imageAt: (index) => ({
-                key: `${baseKey}:${batch.descriptor.fingerprint}:${JSON.stringify(batch.rendition.version)}:batch:${index}`,
-                runtimeId: batch.query.nodeId, outputId: batch.query.outputId, descriptorIndex: 0,
-                url: '', kind: 'rendition', mediaType,
-                descriptor: batch.descriptor, listPath: batch.query.element ?? [], batchIndex: index,
-                load: async (signal) => {
-                  const result = await values.rendition(batch.query, batch.rendition.kind, {
-                    batch: index, signal, descriptor: batch.descriptor,
-                    ...(batch.rendition.version !== undefined ? { rendererVersion: batch.rendition.version } : {}),
-                  })
-                  if (result.available && (result.mime !== 'image/png' || result.bytes.byteLength > 64 * 1024 * 1024)) {
-                    return { available: false, status: 406, reason: 'preview-budget', error: 'Expected a PNG preview no larger than 64 MB' }
-                  }
-                  return result
-                },
-              }),
+              imageAt: (index) => {
+                let item = batch
+                let batchIndex = index
+                for (const entry of batch.items ?? [batch]) {
+                  if (batchIndex < entry.count) { item = entry; break }
+                  batchIndex -= entry.count
+                }
+                return {
+                  key: `${baseKey}:${JSON.stringify(item.query.element)}:${item.descriptor.fingerprint}:${JSON.stringify(item.rendition.version)}:batch:${batchIndex}`,
+                  runtimeId: item.query.nodeId, outputId: item.query.outputId, descriptorIndex: 0,
+                  url: '', kind: 'rendition', mediaType,
+                  descriptor: item.descriptor, listPath: item.query.element ?? [], batchIndex,
+                  load: async (signal) => {
+                    const result = await values.rendition(item.query, item.rendition.kind, {
+                      ...(item.rendition.parameters?.includes('batch') ? { batch: batchIndex } : {}),
+                      signal, descriptor: item.descriptor,
+                      ...(item.rendition.version !== undefined ? { rendererVersion: item.rendition.version } : {}),
+                    })
+                    if (result.available && (result.mime !== 'image/png' || result.bytes.byteLength > 64 * 1024 * 1024)) {
+                      return { available: false, status: 406, reason: 'preview-budget', error: 'Expected a PNG preview no larger than 64 MB' }
+                    }
+                    return result
+                  },
+                }
+              },
             })
           }
           const videoInspection = await videoInspectionFor(result, values, candidates, deps.validateMediaRendition, signal)
@@ -1171,13 +1186,6 @@ export function createPreviewLoader(deps: {
     },
     unavailable(source) {
       return source.refusal !== undefined || ((source.declaredIntent === true || source.imageBatch !== undefined) && peekMisses.has(source.key)) || imageMisses.has(source.failureKey ?? source.key)
-    },
-    markUnavailable(source) {
-      if (!isUrlBackedSourceKey(source.key)) return
-      evict(source.key)
-      if (imageMisses.size >= IMAGE_MISS_MAX) imageMisses.clear()
-      imageMisses.add(source.failureKey ?? source.key)
-      deps.onDecoded()
     },
     dispose() {
       disposed = true

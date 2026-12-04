@@ -30,7 +30,7 @@
  */
 
 import { asPromptId, type ConnectionId, type ExecutionRef } from '../ids.js'
-import type { RuntimeErrorDetail, RuntimeErrorHint } from '../diagnostics.js'
+import { diag, type RuntimeErrorDetail, type RuntimeErrorHint } from '../diagnostics.js'
 import type { Json } from '../format/document.js'
 import { isValueDiagnostic, type EventNormalizer, type NodeActivity, type NodeExpansion, type NodeOutputSummary, type NodeProgress, type NormalizedEvent, type OnMalformedEvent, type ValueDiagnostic } from './contract.js'
 import { COMPOSITOR_STATE_PREVIEW_CHANNEL, COMPOSITOR_STATE_PREVIEW_STREAM, compositorStateOf } from '../compositor.js'
@@ -754,6 +754,22 @@ export class DinksterNormalizer implements EventNormalizer {
         const error = rec(msg['error'])
         const detail = errorDetail(error)
         const failedNode = str(error?.['nodeId'])
+        const diagnostics = error?.['kind'] === 'validation' && Array.isArray(error['diagnostics'])
+          ? error['diagnostics'].flatMap((raw: unknown) => {
+            const entry = rec(raw)
+            const code = str(entry?.['code'])
+            const message = str(entry?.['message'])
+            if (code === undefined || message === undefined) return []
+            const runtimeId = str(entry?.['nodeId'])
+            const inputId = str(entry?.['inputId'])
+            return [diag(entry?.['severity'] === 'warning' ? 'warning' : 'error', 'validation', `validation.${code}`, message, {
+              anchor: { execution },
+              data: {
+                ...(runtimeId === undefined ? {} : { runtimeId }),
+                ...(inputId === undefined ? {} : { inputId }),
+              },
+            })]
+          }) : []
         const events: NormalizedEvent[] = []
         if (failedNode !== undefined) {
           // Fail-policy absences and validation errors carry the node on the
@@ -766,6 +782,7 @@ export class DinksterNormalizer implements EventNormalizer {
           timestamp,
           ...(failedNode !== undefined ? { runtimeNodeId: failedNode } : {}),
           detail,
+          ...(diagnostics.length === 0 ? {} : { diagnostics }),
         })
         return events
       }

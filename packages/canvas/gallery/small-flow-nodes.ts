@@ -725,8 +725,8 @@ export function smallFlowNodesGallery(
     cards.push({
       caption:
         count === 2
-          ? 'Set count changed 3 to 2. Item 2 still has a wire, so its label, pin and wire stay dimmed and give nothing. An unwired later output is removed. No new wire starts on the dimmed pin; removing its last wire removes the row.'
-          : 'Unpack with a hand-set count of 3 has Item 0, Item 1 and Item 2. Item 2 is wired to Has value. Growing back from 2 restores this same output with its original wire; undo also restores the previous count in one step. No run adds or removes outputs.',
+          ? 'Set count changed 3 to 2. Item 2 and its wire are removed together. Undo restores the count and wire in one step. Growing back to 3 by hand restores Item 2 without its wire. No run adds or removes outputs.'
+          : 'Unpack with a hand-set count of 3 has Item 0, Item 1 and Item 2. Item 2 is wired to Has value. Lowering the count removes that output and its wire in one step; undo restores both. No run adds or removes outputs.',
       scene: scene({
         root: {
           nodes: {
@@ -736,7 +736,7 @@ export function smallFlowNodesGallery(
           },
           links: [
             ['list', 'list', 'unpack', 'list'],
-            ['unpack', 'items.2', 'has', 'value'],
+            ...(count === 3 ? [['unpack', 'items.2', 'has', 'value'] as const] : []),
           ],
         },
       }),

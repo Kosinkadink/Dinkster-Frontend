@@ -10,6 +10,7 @@ import {
   onMount,
 } from 'solid-js'
 import {
+  ArrowLeft,
   AudioLines,
   BookOpen,
   Database,
@@ -917,7 +918,12 @@ export function ProjectsGallery() {
               ? 'linux'
               : (platform() as 'darwin' | 'win32' | 'linux')
           }
-          brand={<Show when={!logoInBar()}>{logoMenu()}</Show>}
+          brand={<>
+            <Show when={!logoInBar()}>{logoMenu()}</Show>
+            <ProductButton onClick={() => setActivity('Returned to Bookshop diorama')}>
+              <ProductIcon icon={ArrowLeft} />Bookshop diorama
+            </ProductButton>
+          </>}
           search={
             <ProductWindowAction
               label={english['command.search.open']}

@@ -59,10 +59,33 @@ export function ProductPageLoad<T>(props: {
   inert?: boolean
   /** Known headings and facts stay mounted outside the arriving answer. */
   known?: JSX.Element
+  /** Pagination is replaced by its failure below the retained answer. */
+  more?: JSX.Element
   children: JSX.Element | ((value: T) => JSX.Element)
 }) {
   const strings = useProductStrings()
   const knownContent = children(() => props.known)
+  const moreContent = children(() => props.more)
+  const hasMore = () => props.page.value() !== undefined && !!moreContent()
+  const Failure = () => (
+    <Show when={props.page.error()} keyed>
+      {(error) => (
+        <ProductPanelMessage
+          tone="error"
+          message={error.message}
+          action={
+            !(error instanceof PageLoadError) || error.retryable ? (
+              <ProductTextButton
+                label={strings.tryAgain}
+                disabled={props.page.pending()}
+                onClick={() => void props.page.load(props.read)}
+              />
+            ) : undefined
+          }
+        />
+      )}
+    </Show>
+  )
   let host!: HTMLDivElement
   let known: HTMLDivElement | undefined
   let loading: HTMLDivElement | undefined
@@ -133,18 +156,17 @@ export function ProductPageLoad<T>(props: {
         </div>
       </Show>
       <div class="dinkster-page-load-content">
-        <Show when={props.page.error()} keyed>
-          {(error) => (
-            <ProductPanelMessage tone="error" message={error.message}
-              action={!(error instanceof PageLoadError) || error.retryable ?
-                <ProductTextButton label={strings.tryAgain} disabled={props.page.pending()}
-                  onClick={() => void props.page.load(props.read)} />
-              : undefined} />
-          )}
+        <Show when={!hasMore()}>
+          <Failure />
         </Show>
         <ProductPageAnswer page={props.page} arrival={props.arrival ?? 'rise'}>
           {props.children}
         </ProductPageAnswer>
+        <Show when={hasMore()}>
+          <Show when={!props.page.error()} fallback={<Failure />}>
+            {moreContent()}
+          </Show>
+        </Show>
       </div>
     </div>
   )

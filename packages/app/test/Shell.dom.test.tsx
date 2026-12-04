@@ -26,6 +26,7 @@ function mount(home: HomeStatus = { role: 'home', state: 'stopped' }) {
       return Response.json({ installations: Object.entries(installations).map(([root, frontend]) => ({ root, frontend })) })
     }
     if (path === '/supervisor/status') return Response.json(status)
+    if (/^\/supervisor\/projects\/[^/]+\/installation$/.test(path)) return Response.json({ root: status.open?.root ?? '/same' })
     if (path === '/supervisor/engine') {
       const target = JSON.parse(String(init?.body)) as { root: string; engine: string }
       opened.push(target)
@@ -179,20 +180,29 @@ describe('the one app shell', () => {
     expect(location.search).toBe('')
     expect(view.disposed).toEqual([])
 
+    const editor = view.root.querySelector('[data-testid="app-shell-editor"] main')!
     view.shell.openProject('film')
-    await vi.waitFor(() => expect(view.editors).toEqual(['film', 'film']))
-    expect(view.disposed).toEqual(['film'])
-    await vi.waitFor(() => expect(view.recorded).toEqual(['film', 'film']))
+    await vi.waitFor(() => expect(view.page()).toBeNull())
+    expect(view.root.querySelector('[data-testid="app-shell-editor"] main')).toBe(editor)
+    expect(view.disposed).toEqual([])
+    expect(view.recorded).toEqual(['film'])
+    view.shell.showProjects()
+    await vi.waitFor(() => expect(view.page()).not.toBeNull())
+    view.shell.returnToEditor()
+    expect(view.shell.view()).toEqual({ kind: 'editor', projectId: 'film' })
+    expect(view.shell.opening()).toBeUndefined()
+    await vi.waitFor(() => expect(view.page()).toBeNull())
+    expect(view.root.querySelector('[data-testid="app-shell-editor"] main')).toBe(editor)
     view.shell.showProjects()
     await vi.waitFor(() => expect(view.page()).not.toBeNull())
 
     // Another project on the open installation replaces the editor without a page load.
     view.shell.openProject('teapot')
-    await vi.waitFor(() => expect(view.editors).toEqual(['film', 'film', 'teapot']))
-    expect(view.disposed).toEqual(['film', 'film'])
+    await vi.waitFor(() => expect(view.editors).toEqual(['film', 'teapot']))
+    expect(view.disposed).toEqual(['film'])
     expect(view.opened).toHaveLength(1)
     expect(view.navigated).toEqual([])
-    await vi.waitFor(() => expect(view.recorded).toEqual(['film', 'film', 'teapot']))
+    await vi.waitFor(() => expect(view.recorded).toEqual(['film', 'teapot']))
   })
 
   it('keeps the top bar and icon bar on screen while switching projects, as a copy nothing can reach', async () => {
@@ -262,9 +272,8 @@ describe('the one app shell', () => {
     await new Promise((resolve) => setTimeout(resolve, 600))
     expect(view.navigated).toEqual([])
 
-    document.documentElement.dataset['theme'] = 'light'
     view.become({ state: 'ready', installationFrontend: 'http://127.0.0.1:3637' })
-    await vi.waitFor(() => expect(view.navigated).toEqual(['http://127.0.0.1:3637/?dinksterProject=bookshop&dinksterTheme=light']))
+    await vi.waitFor(() => expect(view.navigated).toEqual(['http://127.0.0.1:3637/?dinksterProject=bookshop']))
     expect(view.root.querySelector('[data-testid="app-shell-cover"]')?.classList.contains('app-shell-covered')).toBe(true)
     expect(view.editors).toEqual([])
     expect(view.recorded).toEqual(['bookshop'])
@@ -304,7 +313,7 @@ describe('the one app shell', () => {
   it('lands a reload of an editor whose installation needs its own frontend on the page, opening', async () => {
     history.replaceState(null, '', '/?dinksterProject=bookshop')
     const view = mount({ role: 'home', state: 'ready', open: { root: '/older', engine: 'main' }, installationFrontend: 'http://127.0.0.1:3637' })
-    await vi.waitFor(() => expect(view.navigated).toEqual(['http://127.0.0.1:3637/?dinksterProject=bookshop&dinksterTheme=dark']))
+    await vi.waitFor(() => expect(view.navigated).toEqual(['http://127.0.0.1:3637/?dinksterProject=bookshop']))
     expect(view.editors).toEqual([])
     expect(view.opened).toEqual([])
   })

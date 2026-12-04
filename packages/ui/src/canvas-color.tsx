@@ -10,6 +10,7 @@ import {
   type JSX,
 } from 'solid-js'
 import {
+  CanvasSideAlternatives,
   CanvasSideLink,
   CanvasSidePart,
   canvasSideLayout,
@@ -19,6 +20,7 @@ import {
   type CanvasSideRepresentationProps,
   type CanvasSideSize,
 } from './canvas-field.js'
+import { useProductStrings } from './strings.js'
 
 /** A color with opacity: a `#rrggbbaa` code short of fully opaque. */
 const hasOpacity = (code: string): boolean =>
@@ -445,9 +447,16 @@ export function CanvasColorPicker(props: {
   )
 }
 
-/** One line of a color field's side part, such as "Enter stores" and a color. */
+/** One line of a color field's side part. */
 export function CanvasColorLine(props: { children: JSX.Element }) {
   return <p class="dinkster-canvas-color-line">{props.children}</p>
+}
+
+/** Keeps a color's swatch and code together wherever a translation places it. */
+function ColorMessage(props: { message: string; color: string }) {
+  return <For each={props.message.split('{color}')}>
+    {(part, index) => <>{index() > 0 ? <CanvasColorCode color={props.color} /> : null}{part}</>}
+  </For>
 }
 
 /**
@@ -455,14 +464,15 @@ export function CanvasColorLine(props: { children: JSX.Element }) {
  * when the field drops its opacity, the color the field uses instead.
  */
 export function CanvasColorArriving(props: { arriving: string; used: string }) {
+  const strings = useProductStrings()
   return (
     <>
       <CanvasColorLine>
-        The wire brings <CanvasColorCode color={props.arriving} />.
+        <ColorMessage message={strings.fieldWireColor} color={props.arriving} />
       </CanvasColorLine>
       <Show when={props.used !== props.arriving}>
         <CanvasColorLine>
-          This field does not use opacity, so <CanvasColorCode color={props.used} /> is used.
+          <ColorMessage message={strings.fieldUsedColor} color={props.used} />
         </CanvasColorLine>
       </Show>
     </>
@@ -470,27 +480,28 @@ export function CanvasColorArriving(props: { arriving: string; used: string }) {
 }
 
 /** What the keyboard does on the picker control it is on, for the side part. */
-export function CanvasColorKeys(props: { control: CanvasColorControl; point: CanvasColorPoint }) {
+export function CanvasColorKeys(props: { control?: CanvasColorControl; point: CanvasColorPoint }) {
+  const strings = useProductStrings()
   const percent = (value: number) => Math.round(value * 100)
   return (
     <Switch>
       <Match when={props.control === 'square'}>
         <CanvasColorLine>
-          Saturation {percent(props.point.s)}%, value {percent(props.point.v)}%
+          {strings.fieldSaturationValue.replace('{saturation}', String(percent(props.point.s))).replace('{value}', String(percent(props.point.v)))}
         </CanvasColorLine>
-        <CanvasColorLine>Arrows change the square. Enter goes back to the text.</CanvasColorLine>
+        <CanvasColorLine>{strings.fieldSquareKeys}</CanvasColorLine>
       </Match>
       <Match when={props.control === 'hue'}>
-        <CanvasColorLine>Hue {Math.round(props.point.h)} degrees</CanvasColorLine>
-        <CanvasColorLine>Arrows change the hue. Enter goes back to the text.</CanvasColorLine>
+        <CanvasColorLine>{strings.fieldHue.replace('{hue}', String(Math.round(props.point.h)))}</CanvasColorLine>
+        <CanvasColorLine>{strings.fieldHueKeys}</CanvasColorLine>
       </Match>
       <Match when={props.control === 'opacity'}>
-        <CanvasColorLine>Opacity {percent(props.point.a / 255)}%</CanvasColorLine>
-        <CanvasColorLine>Arrows change the opacity. Enter goes back to the text.</CanvasColorLine>
+        <CanvasColorLine>{strings.fieldOpacity.replace('{opacity}', String(percent(props.point.a / 255)))}</CanvasColorLine>
+        <CanvasColorLine>{strings.fieldOpacityKeys}</CanvasColorLine>
       </Match>
       <Match when={props.control === 'swatches'}>
         <CanvasColorLine>
-          Left and Right choose a swatch. Enter puts it in the field.
+          {strings.fieldSwatchKeys}
         </CanvasColorLine>
       </Match>
     </Switch>
@@ -498,10 +509,9 @@ export function CanvasColorKeys(props: { control: CanvasColorControl; point: Can
 }
 
 /**
- * An open color field's side part: a refusal or "Not a color." first, then
- * what leaving the field does with its color, the saved color while the
- * draft differs from it and the default, each a link that puts its color in
- * the field, and the field's help.
+ * An open color field's reading and value controls, followed by changing
+ * messages and picker help. A saved-color control arriving later follows the
+ * default control, with its space reserved even while hidden.
  */
 export function CanvasColorSide(props: {
   problem?: string
@@ -510,12 +520,11 @@ export function CanvasColorSide(props: {
   pending?: boolean
   /** The text had an opacity this field does not keep. */
   droppedOpacity?: boolean
-  /** What Enter, Tab or a click elsewhere does: store this color, or keep the stored one. */
-  enter?: { readonly verb: 'stores' | 'keeps'; readonly color: string }
-  /** The last valid color, which the preview holds while the text is not a color. */
-  preview?: string
+  /** The color the picker holds and leaving the field stores. */
+  picked: string
   /** The stored color, shown while the draft differs from it, as a link that puts it back in the field. */
   saved?: string
+  savedHidden?: boolean
   onSaved?: () => void
   defaultColor?: string
   onDefault?: () => void
@@ -524,31 +533,22 @@ export function CanvasColorSide(props: {
   /** Lines about the picker control the keyboard is on. */
   children?: JSX.Element
 }) {
+  const strings = useProductStrings()
   return (
     <CanvasSidePart
       {...(props.problem === undefined ? {} : { problem: props.problem })}
       {...(props.problemId === undefined ? {} : { problemId: props.problemId })}
       {...(props.representation === undefined ? {} : { representation: props.representation })}
       facts={[
-        ...(props.saved === undefined
-          ? []
-          : [
-              {
-                key: 'saved',
-                value: (
-                  <span data-color-link="saved">
-                    <CanvasSideLink onClick={() => props.onSaved?.()}>
-                      <CanvasColorCode color={props.saved} />
-                    </CanvasSideLink>
-                  </span>
-                ),
-              },
-            ]),
+        {
+          key: <CanvasSideAlternatives alternatives={[strings.fieldPicked, strings.fieldDefault, strings.fieldSaved]}>{strings.fieldPicked}</CanvasSideAlternatives>,
+          value: <CanvasColorCode color={props.picked} />,
+        },
         ...(props.defaultColor === undefined
           ? []
           : [
               {
-                key: 'default',
+                key: <CanvasSideAlternatives alternatives={[strings.fieldPicked, strings.fieldDefault, strings.fieldSaved]}>{strings.fieldDefault}</CanvasSideAlternatives>,
                 value: (
                   <span data-color-link="default">
                     <CanvasSideLink onClick={() => props.onDefault?.()}>
@@ -558,34 +558,36 @@ export function CanvasColorSide(props: {
                 ),
               },
             ]),
+        ...(props.saved === undefined
+          ? []
+          : [
+              {
+                key: <CanvasSideAlternatives alternatives={[strings.fieldPicked, strings.fieldDefault, strings.fieldSaved]}>{strings.fieldSaved}</CanvasSideAlternatives>,
+                hidden: props.savedHidden === true,
+                value: (
+                  <span data-color-link="saved">
+                    <CanvasSideLink onClick={() => props.onSaved?.()}>
+                      <CanvasColorCode color={props.saved} />
+                    </CanvasSideLink>
+                  </span>
+                ),
+              },
+            ]),
       ]}
       {...(props.help === undefined ? {} : { help: props.help })}
-    >
-      <Show when={props.pending}>
-        <CanvasColorLine>
-          <span class="dinkster-spinner" aria-hidden="true" />
-          Storing the color
-        </CanvasColorLine>
-      </Show>
-      <Show when={props.droppedOpacity}>
-        <CanvasColorLine>This field does not use opacity.</CanvasColorLine>
-      </Show>
-      <Show when={props.enter}>
-        {(enter) => (
+      messages={<>
+        <Show when={props.pending}>
           <CanvasColorLine>
-            Enter {enter().verb} <CanvasColorCode color={enter().color} />
+            <span class="dinkster-spinner" aria-hidden="true" />
+            {strings.fieldColorStoring}
           </CanvasColorLine>
-        )}
-      </Show>
-      <Show when={props.preview}>
-        {(preview) => (
-          <CanvasColorLine>
-            Preview holds <CanvasColorCode color={preview()} />
-          </CanvasColorLine>
-        )}
-      </Show>
-      {props.children}
-    </CanvasSidePart>
+        </Show>
+        <Show when={props.droppedOpacity}>
+          <CanvasColorLine>{strings.fieldNoOpacity}</CanvasColorLine>
+        </Show>
+        {props.children}
+      </>}
+    />
   )
 }
 

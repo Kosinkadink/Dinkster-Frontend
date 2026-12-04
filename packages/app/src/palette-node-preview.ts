@@ -99,7 +99,8 @@ export function paintSchemaPreview(canvas: HTMLCanvasElement, schema: NodeSchema
   const availableWidth = Math.max(1, (canvas.parentElement?.clientWidth ?? layout.width + paint.availableWidthPadding) - paint.availableWidthPadding)
   const scale = Math.min(1, availableWidth / layout.width, paint.maxHeight / layout.height)
   const view = maximize
-    ? searchNodePreviewViewport(layout, canvas.parentElement?.clientWidth ?? layout.width)
+    ? searchNodePreviewViewport(layout, canvas.parentElement?.clientWidth ?? layout.width,
+      canvas.parentElement === null ? Infinity : parseFloat(getComputedStyle(canvas.parentElement).maxHeight) || Infinity)
     : {
       width: Math.max(1, Math.ceil(layout.width * scale + paint.inset * 2)),
       height: Math.max(1, Math.ceil(layout.height * scale + paint.inset * 2)),

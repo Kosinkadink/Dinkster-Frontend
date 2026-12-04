@@ -1,10 +1,13 @@
 import { Show, createSignal, type JSX } from 'solid-js'
 import { Plus, Trash2, TriangleAlert } from 'lucide-solid'
 import { defaultTokens, typeColor } from '@dinkster/canvas'
+import { ProductSelect } from '../../app/src/ProductSelect.js'
 import {
   BoundaryTree,
   ProductButton,
   ProductCheckbox,
+  ProductConfirmationDialog,
+  ProductField,
   ProductIcon,
   ProductLink,
   ProductTextInput,
@@ -50,6 +53,7 @@ const detailPass = (
 ): readonly BoundaryTreeEntry[] => [
   input('image', 'image', 'IMAGE', 'Blend'),
   input('mask', 'mask', 'MASK', 'Blend'),
+  { kind: 'row', id: 'increase', side: 'button', label: 'Increase', color: color('*'), target: 'Blend' },
   output('result', 'result', 'IMAGE', 'Blend'),
   {
     kind: 'section',
@@ -221,7 +225,7 @@ function Example(props: {
   )
 }
 
-const fieldSettings = () => (
+const fieldSettings = (invalid = false) => (
   <>
     <div class="boundary-tree-settings-head">
       <span class="boundary-tree-panel-title">strength</span>
@@ -236,6 +240,20 @@ const fieldSettings = () => (
     <Setting label="Default">
       <ProductTextInput density="panel" value="0.45" aria-label="Default" />
     </Setting>
+    <Setting label="Show">
+      <ProductSelect
+        class="boundary-show-select"
+        ariaLabel="Show"
+        selectedId="condition"
+        options={[
+          { id: 'always', label: 'Always', value: '' },
+          { id: 'condition', label: 'When mask is plugged in', value: 'linked(mask)' },
+        ]}
+      />
+    </Setting>
+    <ProductField label="Formula" error={invalid ? 'This condition cannot be used: unknown name "missing".' : ''}>
+      {(attributes) => <ProductTextInput {...attributes} density="panel" data-language="formula" placeholder="Always" value={invalid ? 'missing > 0' : 'linked(mask)'} />}
+    </ProductField>
   </>
 )
 
@@ -317,8 +335,21 @@ const lineDrag: BoundaryTreeDrag = {
 
 /** The Boundary panel's ordered tree, drawn by the component the panel uses. */
 export function BoundaryTreeGallery() {
+  const [promotionOpen, setPromotionOpen] = createSignal(false)
   return (
     <div class="boundary-tree-examples">
+      <figure class="boundary-tree-example">
+        <figcaption><strong>Show on Portrait fix</strong><span>Review each subgraph on the way up before adding the row.</span></figcaption>
+          <ProductButton intent="add" onClick={() => setPromotionOpen(true)}>Review showing strength</ProductButton>
+          <Show when={promotionOpen()}>
+            <ProductConfirmationDialog title={'Show "strength" on Portrait fix'} intent="add"
+              consequence="The row is added to each subgraph on the way up. A subgraph used in several places gets it in every place. Only this path is wired. Undo takes all of it back in one step."
+              actionLabel="Show on Portrait fix" items={[
+                { name: 'Detail pass', detail: 'used in 2 places', outcome: 'Already has it' },
+                { name: 'Portrait fix', detail: 'used in 3 places', outcome: 'Gets the row' },
+              ]} onConfirm={() => setPromotionOpen(false)} onCancel={() => setPromotionOpen(false)} />
+          </Show>
+      </figure>
       <Example
         caption="One ordered tree, a field on a shared line selected"
         note="Rows, sections, lines of fields and whole constructs in the order the subgraph node draws them. An output keeps its own line, with its label at the right end; every grip is at the left."
@@ -330,6 +361,12 @@ export function BoundaryTreeGallery() {
           selected="strength"
           settings={fieldSettings()}
         />
+      </Example>
+      <Example
+        caption="An invalid Show formula"
+        note="The error stays under its field. The saved condition is unchanged; Escape or selecting another row cancels the draft."
+      >
+        <Panel title="Detail pass" uses="used in 2 places" entries={detailPass()} selected="strength" settings={fieldSettings(true)} />
       </Example>
       <Example
         caption="An output with Force its own row"

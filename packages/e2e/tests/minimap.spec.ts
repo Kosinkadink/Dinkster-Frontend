@@ -5,11 +5,12 @@
  * viewport (and only the viewport: the document never changes), and the
  * overview keeps painting on a frozen historical tab.
  */
-import { expect, test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, nativeTest, test, waitForWorkspaceReady, type Page } from './fixtures.js'
 
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page, seedWorkflows }) => {
   await page.goto('/')
   await waitForWorkspaceReady(page)
+  if (!seedWorkflows) return
   expect(await page.evaluate(() => {
     const app = window.__dinksterTest!.app
     const document = structuredClone(app.activeTab()!.store.doc)
@@ -415,8 +416,13 @@ test('the zoom menu is keyboard reachable, truthful, and preserves the document'
   expect(await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc))).toBe(documentBefore)
 })
 
-test('corner menus dismiss on outside pointerdown and global Escape', async ({ page }) => {
+nativeTest('corner menus toggle on their button and dismiss on outside pointerdown and global Escape', async ({ page }) => {
   for (const trigger of [page.getByTestId('minimap-settings'), page.getByTestId('canvas-zoom-level')]) {
+    await trigger.click()
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    await trigger.click()
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+
     await trigger.click()
     await expect(trigger).toHaveAttribute('aria-expanded', 'true')
     const backdrop = (await page.getByTestId('canvas-popover-backdrop').boundingBox())!
@@ -443,4 +449,95 @@ test('overview keeps painting on a frozen historical tab', async ({ page }) => {
   await expect(page.getByTestId('frozen-banner')).toBeVisible({ timeout: 10_000 })
 
   expect(await paintedPixels(page)).toBeGreaterThan(50)
+})
+
+nativeTest('Board minimap shares visibility and size with workflows and navigates without editing', async ({ page }) => {
+  await page.getByTestId('minimap-toggle').click()
+  const workflowId = await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    const id = app.activeTabId.get()
+    app.settings.set('features.board.enabled', true)
+    app.settings.set('canvas.minimap.size', 'medium')
+    app.commands.get('board.new')!.run()
+    const entry = app.boards.entries.get().at(-1)!
+    const result = entry.session.dispatch({ command: 'board.item.add', params: { items: [
+      { id: 'left', kind: 'note', text: 'Left', rect: { x: -200, y: 30, width: 260, height: 120 } },
+      { id: 'right', kind: 'note', text: 'Right', rect: { x: 900, y: 400, width: 300, height: 180 } },
+    ] } })
+    if (!result.ok) throw new Error('Could not place Board notes')
+    return id
+  })
+  const board = page.getByRole('region', { name: 'Board', exact: true })
+  const minimap = board.getByTestId('minimap')
+  await expect(minimap).toBeHidden()
+  await board.getByTestId('minimap-toggle').click()
+  await expect(minimap).toBeVisible()
+  await expect(minimap).toHaveCSS('width', '196px')
+  const documentBefore = await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.boards.entries.get().at(-1)!.session.doc))
+  const note = board.locator('[data-board-item="left"]')
+  const before = (await note.boundingBox())!
+  const box = (await minimap.boundingBox())!
+  await page.mouse.move(box.x + 20, box.y + box.height / 2)
+  await page.mouse.down()
+  const pressed = (await note.boundingBox())!
+  await page.mouse.move(box.x + box.width - 20, box.y + box.height / 2, { steps: 6 })
+  await page.mouse.up()
+  await expect.poll(async () => (await note.boundingBox())!.x).toBeLessThan(pressed.x)
+  expect(pressed.x).not.toBe(before.x)
+  await minimap.hover()
+  await page.mouse.wheel(0, -100)
+  await expect(board.getByTestId('canvas-zoom-level')).not.toHaveText('100%')
+  expect(await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.boards.entries.get().at(-1)!.session.doc))).toBe(documentBefore)
+  await board.getByTestId('minimap-toggle').click()
+  await page.evaluate((id) => window.__dinksterTest!.app.activeTabId.set(id), workflowId)
+  await expect(page.getByTestId('minimap')).toBeHidden()
+  await page.getByTestId('minimap-toggle').click()
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    app.pages.open(`board:${app.boards.entries.get().at(-1)!.id}`)
+  })
+  await expect(minimap).toBeVisible()
+})
+
+nativeTest('Board minimap keeps icons fixed-size, omits them below the fit boundary and outlines sections', async ({ page }) => {
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    app.settings.set('features.board.enabled', true)
+    app.settings.set('canvas.minimap.size', 'small')
+    app.commands.get('board.new')!.run()
+    const entry = app.boards.entries.get().at(-1)!
+    entry.session.dispatch({ command: 'board.item.add', params: { items: [
+      { id: 'section', kind: 'section', name: 'Study', rect: { x: 0, y: 0, width: 400, height: 240 } },
+      { id: 'note', kind: 'note', text: 'Study note', rect: { x: 100, y: 70, width: 160, height: 100 } },
+    ] } })
+  })
+  const board = page.getByRole('region', { name: 'Board', exact: true })
+  const minimap = board.getByTestId('minimap')
+  await board.getByTestId('canvas-fit-view').click()
+  const centerPixels = () => minimap.evaluate((canvas: HTMLCanvasElement) => {
+    const dpr = canvas.width / canvas.clientWidth
+    return [...canvas.getContext('2d')!.getImageData(67 * dpr, 40 * dpr, 16 * dpr, 16 * dpr).data]
+  })
+  const colors = (pixels: number[]) => new Set(Array.from({ length: pixels.length / 4 }, (_, i) => pixels.slice(i * 4, i * 4 + 3).join(','))).size
+  await expect.poll(async () => colors(await centerPixels())).toBeGreaterThan(2)
+  const large = await centerPixels()
+  const resize = (height: number) => page.evaluate((height) => {
+    window.__dinksterTest!.app.boards.entries.get().at(-1)!.session.dispatch({
+      command: 'board.item.resize', params: { id: 'note', rect: { x: 120, y: 120 - height / 2, width: 120, height } },
+    })
+  }, height)
+  // Fit remains 1:4 because the section bounds stay unchanged. Both boxes
+  // center on the same pixel; an 18 px box fits, a 17.75 px box does not.
+  await resize(72)
+  await expect.poll(centerPixels).toEqual(large)
+  await resize(71)
+  await expect.poll(async () => colors(await centerPixels())).toBe(1)
+  const section = await minimap.evaluate((canvas: HTMLCanvasElement) => {
+    const ctx = canvas.getContext('2d')!
+    const dpr = canvas.width / canvas.clientWidth
+    const pixel = (x: number) => [...ctx.getImageData(x * dpr, 48 * dpr, 1, 1).data]
+    return { outside: pixel(26), edge: pixel(30), inside: pixel(34) }
+  })
+  expect(section.inside).toEqual(section.outside)
+  expect(section.edge).not.toEqual(section.inside)
 })

@@ -79,6 +79,7 @@
 .app-view-rename { flex: 1; min-width: 0; }
 .app-view-row-tools { display: flex; gap: 2px; }
 .app-view-widget-preview { display: block; width: 100%; }
+.app-view-markdown { min-width: 0; overflow-wrap: anywhere; }
 .app-view-widget-action { width: 100%; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; }
 .app-view-color { justify-content: flex-start; }
 .app-view-readonly { margin: 0; color: var(--dinkster-text-secondary); display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -291,15 +292,8 @@
   align-self: center;
   margin: 8px;
   padding: 5px 10px;
-  color: var(--dinkster-text-primary);
-  border: 1px solid var(--dinkster-border-subtle);
   border-radius: 4px;
-  background: var(--dinkster-surface-raised);
-  text-decoration: none;
 }
-.app-preview-download:where(:hover:not(:disabled)) { border-color: var(--dinkster-border-hover); }
-.app-preview-download:hover { background: var(--dinkster-interaction-hover); }
-.app-preview-download:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 1px; }
 .app-preview-text {
   box-sizing: border-box;
   width: 100%;

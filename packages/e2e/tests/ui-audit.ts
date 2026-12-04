@@ -72,7 +72,13 @@ export function auditLayout(page: Page, rootSelector: string): Promise<LayoutFin
 
     const interactive = Array.from(root.querySelectorAll('button, select, input, textarea, [role=option], [role=listbox]'))
     const visible: { el: Element; raw: DOMRect; clipped: DOMRect }[] = []
-    for (const el of interactive) {
+    for (const control of interactive) {
+      const controlStyle = getComputedStyle(control)
+      // Clipped native inputs use their visible labels as the hit target.
+      const label = control instanceof HTMLInputElement &&
+        (controlStyle.clip !== 'auto' || controlStyle.clipPath !== 'none') && control.clientWidth <= 1 && control.clientHeight <= 1
+        ? control.labels?.[0] : undefined
+      const el = label !== undefined && root.contains(label) ? label : control
       const style = getComputedStyle(el)
       if (style.display === 'none' || style.visibility === 'hidden') continue
       const raw = el.getBoundingClientRect()
@@ -91,10 +97,21 @@ export function auditLayout(page: Page, rootSelector: string): Promise<LayoutFin
       if (raw.height < 16) findings.push({ element: describe(el), finding: `control is ${Math.round(raw.height)}px tall (minimum 16px)` })
       // And single-line controls must not be stretched into blocks. Options
       // (tiles) and textareas are legitimately tall.
-      const tag = el.tagName.toLowerCase()
-      const singleLine = tag === 'select' || tag === 'button' || (tag === 'input' && (el as HTMLInputElement).type !== 'file')
+      const tag = control.tagName.toLowerCase()
+      const singleLine = tag === 'select' || tag === 'button' || (tag === 'input' && (control as HTMLInputElement).type !== 'file')
       if (role !== 'option' && singleLine && raw.height > 48) {
-        findings.push({ element: describe(el), finding: `control stretched to ${Math.round(raw.height)}px tall (maximum 48px)` })
+        const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+        const rects: DOMRect[] = []
+        while (text.nextNode()) {
+          const node = text.currentNode
+          if (!node.textContent?.trim() || getComputedStyle(node.parentElement!).visibility === 'hidden') continue
+          const range = document.createRange()
+          range.selectNodeContents(node)
+          rects.push(...Array.from(range.getClientRects()).filter((rect) => rect.width > 0 && rect.height > 0))
+        }
+        rects.sort((a, b) => a.top - b.top)
+        const multiline = rects.length > 0 && rects.some((rect) => rect.top >= rects[0]!.bottom)
+        if (!multiline) findings.push({ element: describe(el), finding: `control stretched to ${Math.round(raw.height)}px tall (maximum 48px)` })
       }
     }
 

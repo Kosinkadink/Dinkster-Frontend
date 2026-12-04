@@ -3,8 +3,11 @@
  * contract; these tests double as its first consumer alongside the canvas.
  */
 import { describe, expect, it } from 'vitest'
-import { createHostUiProviderContextV1, decodeHostUiContributionV1, effectiveWidgetDefault, formatWidgetValue, resolveWidgetRepresentation, widgetRepresentationChoices, type PreviewRenderer, type SceneBuilder, type WidgetSpec } from '@dinkster/core'
+import { createHostUiProviderContextV1, decodeHostUiContributionV1, effectiveWidgetDefault, formatWidgetValue, registerCatalog, resolveWidgetRepresentation, widgetRepresentationChoices, type PreviewRenderer, type SceneBuilder, type WidgetSpec } from '@dinkster/core'
 import { colorFieldDraft, createWidgetRegistry, formatCompactFloat, hexToHsv, hsvToHex, hsvToRgb, pickedColor, pickedRgba, registerCoreWidgets, resolveColorText, rgbToHsv, numberFieldFacts, widgetRegistrationDoors, workflowSwatches } from '../src/index.js'
+import english from '../../app/src/locales/en.json'
+
+registerCatalog('en', english)
 
 const spec = (widgetType: string, options: Record<string, unknown> = {}, dflt?: unknown): WidgetSpec => ({
   widgetType,
@@ -139,9 +142,9 @@ describe('typed color text', () => {
     expect(resolveColorText('#3366cc', false)).toMatchObject({ kind: 'color', code: '#3366cc', droppedOpacity: false })
   })
 
-  it('holds the last valid color while the text is not a color, and keeps the stored one for Enter', () => {
-    expect(colorFieldDraft('cc6x', '#3366cc', '#cc6633', false)).toEqual({ invalid: true, enter: '#3366cc', droppedOpacity: false, live: '#cc6633' })
-    expect(colorFieldDraft('teal', '#3366cc', '#cc6633', false)).toEqual({ invalid: false, enter: '#008080', droppedOpacity: false, live: '#008080' })
+  it('holds the last valid color while the text is not a color, and stores it on Enter', () => {
+    expect(colorFieldDraft('cc6x', '#cc6633', false)).toEqual({ invalid: true, enter: '#cc6633', droppedOpacity: false, live: '#cc6633' })
+    expect(colorFieldDraft('teal', '#cc6633', false)).toEqual({ invalid: false, enter: '#008080', droppedOpacity: false, live: '#008080' })
   })
 
   it('keeps a grey, white or black at the hue the edit was at, and the RGB of a fully clear color', () => {

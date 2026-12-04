@@ -138,7 +138,7 @@ test('video painting opens its editor by click and keyboard while a connected ro
       await expect(page.getByTestId('widget-editor')).toHaveCount(0)
     }
     await expect(row('connected Video').getByRole('button')).toHaveCount(0)
-    await expect(row('connected Video').getByTestId('app-view-readonly')).toContainText('Driven by a link')
+    await expect(row('connected Video').getByTestId('app-view-readonly')).toContainText('Set by a wire')
     expect(await stored(page, 'Video')).toBeUndefined()
   }
 })

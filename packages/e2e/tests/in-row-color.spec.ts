@@ -78,30 +78,43 @@ test('typed colors: the code is selected, half-typed text holds the last color, 
     })
     expect(inside, control).toBe(true)
   }
-  // Text that is not a color keeps the last valid color in the preview, and
-  // leaving keeps the stored color.
+  // Text that is not a color keeps the picked color. An unchanged pick
+  // closes without writing the stored value again.
   await page.keyboard.type('#12')
   await expect(side(page)).toContainText('Not a color.')
-  await expect(side(page)).toContainText('Preview holds #336699')
+  await expect(side(page)).toContainText(/Picked\s*#336699/)
+  await expect(side(page)).not.toContainText(/Enter keeps|Enter stores|Preview holds/)
   await expect(field(page)).toHaveAttribute('aria-invalid', 'true')
   const before = await revision(page)
   await page.keyboard.press('Enter')
   await expect(field(page)).toHaveCount(0)
   expect(await value(page, 'fill')).toBe('#336699')
   expect(await revision(page)).toBe(before)
+  // Invalid text retains a different picked color, and Enter stores that
+  // color as one undoable edit rather than reverting to the saved one.
+  await open(page, 'fill')
+  await field(page).fill('#cc6633')
+  await field(page).fill('not-a-color')
+  await expect(side(page)).toContainText('Not a color.')
+  await expect(side(page)).toContainText(/Picked\s*#cc6633/)
+  await page.keyboard.press('Enter')
+  await expect(field(page)).toHaveCount(0)
+  expect(await value(page, 'fill')).toBe('#cc6633')
+  await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.undo())
+  expect(await value(page, 'fill')).toBe('#336699')
   // A CSS name is stored as its code; one undo restores the color.
   await open(page, 'fill')
   // The saved color is listed beside the field only once the draft differs from it.
-  await expect(side(page)).not.toContainText('saved')
+  await expect(page.locator('[data-color-link="saved"]')).toBeHidden()
   await page.keyboard.type('Tomato')
-  await expect(side(page)).toContainText('Enter stores #ff6347')
-  await expect(side(page)).toContainText(/saved\s*#336699/)
+  await expect(side(page)).toContainText(/Picked\s*#ff6347/)
+  await expect(side(page)).toContainText(/Saved\s*#336699/)
   // The saved color is a link that puts it back in the field, storing nothing.
   const kept = await revision(page)
   await page.locator('[data-color-link="saved"] .dinkster-canvas-side-link').click()
   await expect(field(page)).toBeFocused()
   await expect(field(page)).toHaveValue('#336699')
-  await expect(side(page)).not.toContainText('saved')
+  await expect(page.locator('[data-color-link="saved"]')).toBeHidden()
   expect(await revision(page)).toBe(kept)
   await page.keyboard.press('Control+a')
   await page.keyboard.type('Tomato')
@@ -113,7 +126,7 @@ test('typed colors: the code is selected, half-typed text holds the last color, 
   // Another spelling of the stored color writes nothing.
   await open(page, 'fill')
   await page.keyboard.type('rgb(51, 102, 153)')
-  await expect(side(page)).toContainText('Enter keeps #336699')
+  await expect(side(page)).toContainText(/Picked\s*#336699/)
   const unchanged = await revision(page)
   await page.keyboard.press('Enter')
   await expect(field(page)).toHaveCount(0)
@@ -154,15 +167,20 @@ test('picker and swatches change only the draft; Escape keeps the stored color, 
 test('the keyboard: Alt+Down walks the picker, Enter returns to the text, Tab stores and moves, Ctrl+Enter stores and runs', async ({ page }) => {
   await openPaint(page)
   await open(page, 'fill')
+  const defaultLink = side(page).locator('[data-color-link="default"] button')
+  const fixed = await defaultLink.boundingBox()
   await page.keyboard.press('Alt+ArrowDown')
   await expect(page.getByTestId('color-picker-square')).toBeFocused()
   await expect(side(page)).toContainText('Arrows change the square.')
+  await expect.poll(() => defaultLink.boundingBox()).toEqual(fixed)
   await page.keyboard.press('Shift+ArrowLeft')
   await expect(field(page)).not.toHaveValue('#336699')
   await page.keyboard.press('Alt+ArrowDown')
   await expect(page.getByTestId('color-picker-hue')).toBeFocused()
+  await expect.poll(() => defaultLink.boundingBox()).toEqual(fixed)
   await page.keyboard.press('Alt+ArrowDown')
   await expect(page.getByTestId('color-picker-swatches')).toBeFocused()
+  await expect.poll(() => defaultLink.boundingBox()).toEqual(fixed)
   await page.keyboard.press('ArrowRight')
   await page.keyboard.press('Enter')
   await expect(field(page)).toBeFocused()
@@ -212,7 +230,7 @@ test('opacity: a field that declares it keeps it, another drops it with a note; 
   await open(page, 'fill')
   await page.keyboard.type('#11223344')
   await expect(side(page)).toContainText('This field does not use opacity.')
-  await expect(side(page)).toContainText('Enter stores #112233')
+  await expect(side(page)).toContainText(/Picked\s*#112233/)
   await page.keyboard.press('Enter')
   await expect.poll(() => value(page, 'fill')).toBe('#112233')
   // An integer color has no steppers: a click where a number's minus would
@@ -227,6 +245,50 @@ test('opacity: a field that declares it keeps it, another drops it with a note; 
   await page.keyboard.press('Enter')
   await expect.poll(() => value(page, 'code')).toBe(0xab1203)
   await expect(editor(page)).toHaveCount(0)
+
+  // Close the code row's Display controls before moving another row under them.
+  await page.keyboard.press('Escape')
+  await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((item) => item.id === 'n1')!
+    const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === 'tint')!
+    const canvas = document.querySelector('[data-testid=graph-canvas]')!
+    renderer.setViewport({ x: 200, y: canvas.clientHeight - 40 - (node.y + row.y + row.height / 2) * 0.7, scale: 0.7 })
+  })
+  await open(page, 'tint')
+  await expect(side(page)).toHaveAttribute('data-place', 'above-field')
+  const defaultLink = side(page).locator('[data-color-link="default"] button')
+  const fixed = await defaultLink.boundingBox()
+  await field(page).fill('#12345678')
+  await expect(side(page).locator('[data-color-link="saved"]')).toBeVisible()
+  await expect.poll(() => defaultLink.boundingBox()).toEqual(fixed)
+  const savedLink = side(page).locator('[data-color-link="saved"] button')
+  const savedFixed = await savedLink.boundingBox()
+  const reading = side(page).locator('.dinkster-canvas-side-fact').first()
+  const opening = (await side(page).boundingBox())!
+  for (const control of ['square', 'hue', 'opacity', 'swatches']) {
+    await page.keyboard.press('Alt+ArrowDown')
+    await expect(page.getByTestId(`color-picker-${control}`)).toBeFocused()
+    await expect.poll(() => defaultLink.boundingBox()).toEqual(fixed)
+    await expect.poll(() => savedLink.boundingBox()).toEqual(savedFixed)
+    const expanded = (await side(page).boundingBox())!
+    expect(expanded.width).toBe(opening.width)
+    expect(expanded.y + expanded.height).toBe(opening.y + opening.height)
+    const help = (await side(page).locator('.dinkster-canvas-side-messages').boundingBox())!
+    expect(help.y + help.height).toBeLessThanOrEqual((await reading.boundingBox())!.y)
+  }
+  await page.keyboard.press('Enter')
+  await expect(field(page)).toBeFocused()
+  await expect.poll(() => side(page).boundingBox()).toEqual(opening)
+  for (const key of ['default', 'saved']) {
+    const link = side(page).locator(`[data-color-link="${key}"] button`)
+    expect(await link.evaluate((button) => {
+      const code = button.querySelector('.dinkster-canvas-color-code')!.getBoundingClientRect()
+      const bounds = button.getBoundingClientRect()
+      return code.left >= bounds.left && code.right <= bounds.right && code.top >= bounds.top && code.bottom <= bounds.bottom
+    })).toBe(true)
+  }
+  await page.keyboard.press('Escape')
 })
 
 test('a wired color whose opacity the field drops: the row paints the color used, and a click explains it without opening a field', async ({ page }) => {
@@ -275,10 +337,12 @@ test('a wired color whose opacity the field drops: the row paints the color used
   await expect(note).toBeVisible()
   await page.mouse.click(fill.x, fill.y)
   await expect(note).toHaveCount(0)
-  // A wired color with nothing to say opens nothing.
+  // A color that keeps opacity uses the shared arriving/stored-value note.
   const tint = await rowPoint(page, 'n1', 'tint')
   await page.mouse.click(tint.x, tint.y)
-  await expect(note).toHaveCount(0)
+  await expect(note).toContainText('The wire brings #3366cc80.')
+  await expect(note).toContainText('Stored #000000, used again when the wire is removed.')
+  await expect(note).not.toContainText('This field does not use opacity')
   await expect(field(page)).toHaveCount(0)
   expect(await value(page, 'fill')).toBe('#000000')
 })

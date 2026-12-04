@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { documentNodeResolver, documentPrimitiveResolver } from '../src/compile/compile.js'
+import { compile, documentNodeResolver, documentPrimitiveResolver, documentResolver } from '../src/compile/compile.js'
 import { coreCommandRegistry } from '../src/commands/core-commands.js'
+import type { CommandInvocation } from '../src/commands/contract.js'
 import { DocumentStore } from '../src/commands/store.js'
+import { lifecycleCanonicalHash, lifecycleFlattenFingerprint, planFlattenBoundaryRoutes } from '../src/lifecycle/planner.js'
+import { planFlattenOccurrenceTopology } from '../src/compile/effective-topology.js'
 import type { MenuActionItem, MenuContext, MenuItem } from '../src/menus/contract.js'
 import { resetMenuContributions } from '../src/menus/reset-items.js'
 import { primitiveForField } from '../src/primitive.js'
 import type { NodeData, WorkflowDocument } from '../src/format/document.js'
 import { inputsOf, type InputSpec, type NodeSchema, type TypeExpr, type WidgetSpec } from '../src/schema/model.js'
+import { loadDocument } from '../src/format/migrate.js'
 
 const INT: TypeExpr = { kind: 'concrete', name: 'INT' }
 const COMBO: TypeExpr = { kind: 'concrete', name: 'COMBO' }
@@ -170,6 +174,288 @@ describe('a primitive works out its value widget', () => {
   it('lets a Choice that feeds nothing be typed in as text', () => {
     const doc = docOf({ choice: { type: 'Choice' } }, [])
     expect(effectiveOf(doc, 'choice')?.spec?.widgetType).toBe('STRING')
+  })
+
+  it('keeps renamed known-value limits and literal delivery independent through one and two boundaries', () => {
+    for (const depth of [1, 2]) {
+      const field = depth === 1 ? 'amount' : 'quantity'
+      const low = depth === 1 ? 'low' : 'floor'
+      const boundary = (node: string, names: readonly string[], ports: readonly string[]) => ({ body: [
+        ...names.map((id, index) => ({ kind: 'input', id, promoted: true,
+          binds: { kind: 'port', node, port: ports[index] } })),
+        { kind: 'output', id: 'number', binds: { kind: 'port', node, port: node === 'prim' ? 'INT' : 'number' } },
+      ] })
+      const source = docOf({
+        first: { type: depth === 1 ? '#detail' : '#portrait', values: { [field]: 6, [low]: 5 } },
+        second: { type: depth === 1 ? '#detail' : '#portrait', values: { [field]: 2, [low]: 1 } },
+        a: { type: 'Steps' }, b: { type: 'Count' }, extra: { type: 'Count' },
+        lower: { type: 'Int', values: { value: 4 } }, runtime: { type: 'Counter' },
+      }, [['first', 'number', 'a', 'steps'], ['second', 'number', 'b', 'count']])
+      const graph = (id: string, node: string, type: string, exposed: ReturnType<typeof boundary>) => ({
+        id, name: id, nodes: { [node]: { id: node, type, values: {} } },
+        links: {}, nets: {}, reroutes: {}, nextOrdinal: 10, boundary: exposed,
+      })
+      const document = { ...source, graphs: { ...source.graphs,
+        detail: graph('detail', 'prim', 'Int', boundary('prim', ['amount', 'low', 'high'], ['value', 'minimum', 'maximum'])),
+        ...(depth === 2 ? { portrait: graph('portrait', 'detail', '#detail',
+          boundary('detail', ['quantity', 'floor', 'ceiling'], ['amount', 'low', 'high'])) } : {}),
+      } } as unknown as WorkflowDocument
+      const store = new DocumentStore(document, coreCommandRegistry())
+      const effective = (current: WorkflowDocument, nodeId: string) =>
+        documentPrimitiveResolver(current, resolve)('g0', current.graphs.g0!.nodes[nodeId]!, [])
+      const delivered = (current: WorkflowDocument) => {
+        const result = compile({ document: current, revision: 1, resolve, scope: { kind: 'full' },
+          connection: 'boundary-limits' as never, schemaHash: 'primitive' })
+        expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+        if (!result.ok) throw new Error(JSON.stringify(result.diagnostics))
+        return [result.artifact.prompt.a!.inputs.steps, result.artifact.prompt.b!.inputs.count]
+      }
+      const plain = docOf({ first: { type: 'Int', values: { value: 6, minimum: 5 } },
+        second: { type: 'Int', values: { value: 2, minimum: 1 } }, a: { type: 'Steps' }, b: { type: 'Count' },
+      }, [['first', 'INT', 'a', 'steps'], ['second', 'INT', 'b', 'count']])
+      expect(delivered(plain)).toEqual([6, 2])
+      expect(delivered(store.doc), `boundary/primitive/${depth === 1 ? 'one-level' : 'two-levels'} plain reference`).toEqual([6, 2])
+      expect(effective(plain, 'first')?.spec).toEqual(effective(store.doc, 'first')?.spec)
+      expect(effective(plain, 'second')?.spec).toEqual(effective(store.doc, 'second')?.spec)
+
+      const fallback = JSON.parse(JSON.stringify(document)) as WorkflowDocument
+      const outerNode = fallback.graphs.g0!.nodes.first!
+      const innerNode = fallback.graphs.detail!.nodes.prim!
+      const middleNode = depth === 2 ? fallback.graphs.portrait!.nodes.detail! : undefined
+      const withoutOuter = { ...fallback, graphs: { ...fallback.graphs,
+        g0: { ...fallback.graphs.g0!, nodes: { ...fallback.graphs.g0!.nodes, first: { ...outerNode, values: {} } } },
+        detail: { ...fallback.graphs.detail!, nodes: { prim: { ...innerNode, values: { value: 5 } } } },
+        ...(middleNode === undefined ? {} : { portrait: { ...fallback.graphs.portrait!, nodes: { detail: { ...middleNode, values: { amount: 7 } } } } }),
+      } } as WorkflowDocument
+      expect(delivered(withoutOuter), `boundary/primitive/two-instances inherited depth ${depth}`).toEqual([depth === 1 ? 5 : 7, 2])
+      const fallbackStore = new DocumentStore(withoutOuter, coreCommandRegistry())
+      expect(fallbackStore.dispatch({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'first', inputId: field, value: 9 } }).ok).toBe(true)
+      expect(delivered(fallbackStore.doc)).toEqual([9, 2])
+      expect(fallbackStore.undo()).toBe(true)
+      expect(delivered(fallbackStore.doc)).toEqual([depth === 1 ? 5 : 7, 2])
+      expect(fallbackStore.redo()).toBe(true)
+      expect(delivered(loadDocument(JSON.parse(JSON.stringify(fallbackStore.doc))).document!)).toEqual([9, 2])
+      if (middleNode !== undefined) {
+        const withoutMiddle = { ...withoutOuter, graphs: { ...withoutOuter.graphs,
+          portrait: { ...withoutOuter.graphs.portrait!, nodes: { detail: { ...middleNode, values: {} } } },
+        } } as WorkflowDocument
+        expect(delivered(withoutMiddle), 'boundary/primitive/two-levels inner stored fallback').toEqual([5, 2])
+      }
+      const defaultOnly = { ...withoutOuter, graphs: { ...withoutOuter.graphs,
+        detail: { ...withoutOuter.graphs.detail!, nodes: { prim: { ...innerNode, values: {} } } },
+        ...(middleNode === undefined ? {} : { portrait: { ...withoutOuter.graphs.portrait!, nodes: { detail: { ...middleNode, values: {} } } } }),
+      } } as WorkflowDocument
+      const plainDefault = docOf({ first: { type: 'Int' }, second: { type: 'Int', values: { value: 2 } },
+        a: { type: 'Steps' }, b: { type: 'Count' },
+      }, [['first', 'INT', 'a', 'steps'], ['second', 'INT', 'b', 'count']])
+      expect(delivered(plainDefault)).toEqual([4, 2])
+      expect(delivered(defaultOnly), `boundary/primitive/${depth === 1 ? 'one-level' : 'two-levels'} receiving default`).toEqual([4, 2])
+      const outputGraphId = depth === 1 ? 'detail' : 'portrait'
+      const outputGraph = document.graphs[outputGraphId]!
+      const secondSource = new DocumentStore({ ...document, graphs: { ...document.graphs,
+        [outputGraphId]: { ...outputGraph, nodes: { ...outputGraph.nodes, other: { id: 'other', type: 'Int', values: { value: 11 } } } },
+      } } as WorkflowDocument, coreCommandRegistry())
+      const beforeSecondSource = secondSource.doc
+      for (const command of ['boundary.addBinding', 'boundary.addItem']) {
+        const duplicateSource = secondSource.dispatch({ command, params: {
+          graphId: outputGraphId, side: 'outputs', itemId: 'number', node: 'other', port: 'INT',
+        } })
+        expect(duplicateSource.ok, `boundary/primitive/fan-out duplicate output source depth ${depth} via ${command}`).toBe(false)
+        expect(duplicateSource.diagnostics.map((entry) => entry.code)).toContain(command === 'boundary.addBinding' ? 'boundary.itemMissing' : 'boundary.duplicateId')
+        expect(secondSource.doc).toBe(beforeSecondSource)
+        expect(secondSource.undo()).toBe(false)
+      }
+      expect(effective(store.doc, 'first')?.spec?.options).toMatchObject({ min: 5, max: 8 })
+      expect(effective(store.doc, 'first')?.derived.has('max')).toBe(true)
+      expect(effective(store.doc, 'first')?.derived.has('min')).toBe(false)
+      expect(effective(store.doc, 'second')?.spec?.options).toMatchObject({ min: 1, max: 12 })
+      expect(effective(store.doc, 'second')?.derived.has('max')).toBe(true)
+      for (const [nodeId, min, max] of [['first', 5, 8], ['second', 1, 12]] as const) {
+        const drawn = documentNodeResolver(store.doc, resolve, documentPrimitiveResolver(store.doc, resolve))(
+          'g0', store.doc.graphs.g0!.nodes[nodeId]!, [])!
+        expect(inputsOf(drawn).find((row) => row.id === field)!.widget?.options).toMatchObject({ min, max })
+      }
+      const outcome = store.dispatch({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'first', inputId: low, value: 3 } })
+      expect(outcome.ok, JSON.stringify(outcome.diagnostics)).toBe(true)
+      expect(effective(store.doc, 'first')?.spec?.options).toMatchObject({ min: 3, max: 8 })
+      expect(effective(store.doc, 'second')?.spec?.options).toMatchObject({ min: 1, max: 12 })
+      expect(store.undo()).toBe(true)
+      expect(effective(store.doc, 'first')?.spec?.options).toMatchObject({ min: 5, max: 8 })
+      expect(store.redo()).toBe(true)
+      const reopened = loadDocument(JSON.parse(JSON.stringify(store.doc))).document!
+      expect(effective(reopened, 'first')?.spec?.options).toMatchObject({ min: 3, max: 8 })
+      expect(effective(reopened, 'second')?.spec?.options).toMatchObject({ min: 1, max: 12 })
+      const run = compile({ document: reopened, revision: 1, resolve, scope: { kind: 'full' },
+        connection: 'boundary-limits' as never, schemaHash: 'primitive' })
+      expect(run.ok).toBe(true)
+      if (!run.ok) throw new Error(JSON.stringify(run.diagnostics))
+      expect(run.artifact.prompt.a!.inputs.steps).toBe(6)
+      expect(run.artifact.prompt.b!.inputs.count).toBe(2)
+
+      const detached = new DocumentStore(reopened, coreCommandRegistry())
+      expect(detached.dispatch({ command: 'occurrence.localize', params: { graphId: 'g0', nodeId: 'first' } }).ok).toBe(true)
+      const copyId = detached.doc.graphs.g0!.nodes.first!.type.slice(1)
+      expect(copyId).not.toBe(depth === 1 ? 'detail' : 'portrait')
+      expect(detached.dispatch({ command: 'node.setValue', params: {
+        graphId: copyId, nodeId: depth === 1 ? 'prim' : 'detail', inputId: depth === 1 ? 'maximum' : 'high', value: 7,
+      } }).ok).toBe(true)
+      expect(effective(detached.doc, 'first')?.spec?.options).toMatchObject({ min: 3, max: 7 })
+      expect(effective(detached.doc, 'second')?.spec?.options).toMatchObject({ min: 1, max: 12 })
+      const detachedRun = compile({ document: detached.doc, revision: 2, resolve, scope: { kind: 'full' },
+        connection: 'boundary-limits' as never, schemaHash: 'primitive' })
+      expect(detachedRun.ok).toBe(true)
+      if (!detachedRun.ok) throw new Error(JSON.stringify(detachedRun.diagnostics))
+      expect(detachedRun.artifact.prompt.a!.inputs.steps).toBe(6)
+      expect(detachedRun.artifact.prompt.b!.inputs.count).toBe(2)
+      expect(detached.doc.graphs[depth === 1 ? 'detail' : 'portrait']).toEqual(reopened.graphs[depth === 1 ? 'detail' : 'portrait'])
+      expect(detached.undo()).toBe(true)
+      expect(detached.undo()).toBe(true)
+      expect(detached.doc.graphs.g0!.nodes.first!.type).toBe(reopened.graphs.g0!.nodes.first!.type)
+      expect(detached.redo()).toBe(true)
+      expect(detached.redo()).toBe(true)
+      const detachedReload = loadDocument(JSON.parse(JSON.stringify(detached.doc))).document!
+      expect(effective(detachedReload, 'first')?.spec?.options).toMatchObject({ min: 3, max: 7 })
+      expect(effective(detachedReload, 'second')?.spec?.options).toMatchObject({ min: 1, max: 12 })
+
+      for (const mode of ['active', 'muted', 'bypassed'] as const) {
+        const flattened = new DocumentStore(reopened, coreCommandRegistry(), 200, undefined, () => ({
+          kind: 'initial', schemaResolverFor: (doc) => documentResolver(doc, resolve),
+        }))
+        if (mode !== 'active') expect(flattened.dispatch({ command: 'node.setMode', params: { graphId: 'g0', nodeIds: ['first'], mode } }).ok).toBe(true)
+        const initial = flattened.doc
+        const root = initial.graphs.g0!
+        const node = root.nodes.first!
+        const body = initial.graphs[node.type.slice(1)]!
+        const resolver = documentResolver(initial, resolve)
+        const plan = planFlattenBoundaryRoutes(body, resolver, node, root)
+        const topology = planFlattenOccurrenceTopology(initial, resolver, { instancePath: [], node: node.id })
+        const topologyParams = topology.plan === undefined ? {} : {
+          occurrenceTopologyPlan: topology.plan, occurrenceTopologyPlanDigest: lifecycleCanonicalHash(topology.plan),
+        }
+        const outcome = flattened.dispatch({ command: 'subgraph.flatten', params: {
+          graphId: 'g0', instancePath: [], nodeId: 'first', placementCenter: { x: 100, y: 100 },
+          resolvedGeometry: {
+            occurrence: { id: 'first', kind: 'node', x: 0, y: 0, width: 200, height: 200 },
+            body: Object.keys(body.nodes).map((id) => ({ id, kind: 'node', x: 0, y: 0, width: 200, height: 200 })),
+          },
+          boundaryPlan: plan.boundaryPlan, statePlan: plan.statePlan, schemaSnapshot: plan.schemaSnapshot,
+          schemaPlanDigest: plan.schemaPlanDigest, ...topologyParams,
+          selectionFingerprint: lifecycleFlattenFingerprint(initial, 'g0', 'first', {
+            boundaryPlan: plan.boundaryPlan, statePlan: plan.statePlan, schemaPlanDigest: plan.schemaPlanDigest, ...topologyParams,
+          }),
+        } } as unknown as CommandInvocation)
+        if (mode === 'bypassed') {
+          expect(outcome.ok).toBe(false)
+          expect(outcome.diagnostics.map((entry) => entry.code)).toContain('subgraph.flatten.modeUnsupported')
+          expect(flattened.doc).toBe(initial)
+          continue
+        }
+        expect(outcome.ok, `boundary/primitive/flatten-detach ${mode} depth ${depth}: ${JSON.stringify(outcome.diagnostics)}`).toBe(true)
+        const projected = compile({ document: flattened.doc, revision: 3, resolve, scope: { kind: 'full' },
+          connection: 'boundary-limits' as never, schemaHash: 'primitive' })
+        expect(projected.ok, JSON.stringify(!projected.ok && projected.diagnostics)).toBe(true)
+        if (!projected.ok) throw new Error(JSON.stringify(projected.diagnostics))
+        expect(projected.artifact.prompt.a!.inputs.steps).toBe(mode === 'active' ? 6 : 4)
+        expect(projected.artifact.prompt.b!.inputs.count).toBe(2)
+        expect(flattened.undo()).toBe(true)
+        expect(flattened.doc.graphs.g0!.nodes.first!.type).toBe(node.type)
+        expect(flattened.redo()).toBe(true)
+        const reloaded = compile({ document: loadDocument(JSON.parse(JSON.stringify(flattened.doc))).document!, revision: 4,
+          resolve, scope: { kind: 'full' }, connection: 'boundary-limits' as never, schemaHash: 'primitive' })
+        expect(reloaded.ok, JSON.stringify(!reloaded.ok && reloaded.diagnostics)).toBe(true)
+        if (!reloaded.ok) throw new Error(JSON.stringify(reloaded.diagnostics))
+        expect(reloaded.artifact.prompt.a!.inputs.steps).toBe(mode === 'active' ? 6 : 4)
+        expect(reloaded.artifact.prompt.b!.inputs.count).toBe(2)
+      }
+
+      const connect = (from: string, port: string, to: string, inputId: string) => {
+        const outcome = store.dispatch({ command: 'link.connect', params: { graphId: 'g0',
+          from: { node: from, port }, to: { node: to, port: inputId },
+        } })
+        expect(outcome.ok, JSON.stringify(outcome.diagnostics)).toBe(true)
+      }
+      connect('lower', 'INT', 'first', low)
+      expect(effective(store.doc, 'first')?.spec?.options, `boundary/primitive/linked-outside literal depth ${depth}`).toMatchObject({ min: 4, max: 8 })
+      expect(effective(store.doc, 'first')?.derived.has('min')).toBe(false)
+      expect(effective(store.doc, 'second')?.spec?.options).toMatchObject({ min: 1, max: 12 })
+      expect(store.undo()).toBe(true)
+      expect(effective(store.doc, 'first')?.spec?.options).toMatchObject({ min: 3, max: 8 })
+      expect(store.redo()).toBe(true)
+      connect('runtime', 'INT', 'first', low)
+      expect(effective(store.doc, 'first')?.spec?.options, `boundary/primitive/linked-outside runtime depth ${depth}`).toMatchObject({ min: 0, max: 8 })
+      expect(effective(store.doc, 'first')?.derived.has('min')).toBe(true)
+      connect('first', 'number', 'extra', 'count')
+      expect(effective(store.doc, 'first')?.spec?.options, `boundary/primitive/fan-out depth ${depth}`).toMatchObject({ min: 4, max: 8, step: 2 })
+      expect(effective(store.doc, 'second')?.spec?.options).toMatchObject({ min: 1, max: 12 })
+      const fanout = loadDocument(JSON.parse(JSON.stringify(store.doc))).document!
+      expect(effective(fanout, 'first')?.spec?.options).toMatchObject({ min: 4, max: 8, step: 2 })
+      const shared = compile({ document: fanout, revision: 2, resolve, scope: { kind: 'full' },
+        connection: 'boundary-limits' as never, schemaHash: 'primitive' })
+      expect(shared.ok, JSON.stringify(!shared.ok && shared.diagnostics)).toBe(true)
+      if (!shared.ok) throw new Error(JSON.stringify(shared.diagnostics))
+      expect(shared.artifact.prompt.a!.inputs.steps).toBe(6)
+      expect(shared.artifact.prompt.extra!.inputs.count).toBe(6)
+      expect(shared.artifact.prompt.b!.inputs.count).toBe(2)
+      expect(store.undo()).toBe(true)
+      expect(effective(store.doc, 'first')?.spec?.options).toMatchObject({ min: 0, max: 8 })
+      expect(store.redo()).toBe(true)
+      expect(effective(store.doc, 'first')?.spec?.options).toMatchObject({ min: 4, max: 8, step: 2 })
+    }
+  })
+
+  it('preserves inner explicit limits unless an exposed field overrides them', () => {
+    for (const [depth, exposed, narrowed] of [
+      [1, false, false], [2, false, false], [1, true, false], [2, true, false],
+      [1, false, true], [2, false, true], [1, true, true], [2, true, true],
+    ] as const) {
+      const graph = (id: string, node: string, type: string, value: string, target: string, output: string, values = {}) => ({
+        id, name: id, nodes: { [node]: { id: node, type, values } }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 10,
+        boundary: { body: [
+          { kind: 'input', id: value, promoted: true, binds: { kind: 'port', node, port: target },
+            ...(narrowed && node === 'prim' ? { limits: { min: 6, max: 6 } } : {}) },
+          ...(exposed ? [{ kind: 'input', id: 'low', promoted: true, binds: { kind: 'port', node, port: node === 'prim' ? 'minimum' : 'low' } }] : []),
+          { kind: 'output', id: 'number', binds: { kind: 'port', node, port: output } },
+        ] },
+      })
+      const field = depth === 1 ? 'amount' : 'quantity'
+      const source = docOf({ first: { type: depth === 1 ? '#detail' : '#portrait', values: { [field]: 6, ...(exposed ? { low: 3 } : {}) } },
+        a: { type: 'Steps' } }, [['first', 'number', 'a', 'steps']])
+      const doc = { ...source, graphs: { ...source.graphs,
+        detail: graph('detail', 'prim', 'Int', 'amount', 'value', 'INT', { value: 6, minimum: 5, maximum: 7, step: 2, default: 6 }),
+        ...(depth === 2 ? { portrait: graph('portrait', 'detail', '#detail', 'quantity', 'amount', 'number') } : {}),
+      } } as unknown as WorkflowDocument
+      const primitive = documentPrimitiveResolver(doc, resolve)
+      const effective = primitive('g0', doc.graphs.g0!.nodes.first!, [])!
+      const expected = { options: { min: narrowed ? 6 : exposed ? 3 : 5, max: narrowed ? 6 : 7, step: 2 }, default: 6 }
+      expect(effective.spec).toMatchObject(expected)
+      expect([...effective.derived]).toEqual([])
+      const drawn = documentNodeResolver(doc, resolve, primitive)('g0', doc.graphs.g0!.nodes.first!, [])!
+      expect(inputsOf(drawn).find((row) => row.id === field)!.widget).toMatchObject(expected)
+    }
+  })
+
+  it('draws a renamed general Primitive as the consumer widget through both boundary depths', () => {
+    for (const depth of [1, 2]) {
+      const graph = (id: string, node: string, type: string, input: string, target: string, output: string) => ({
+        id, name: id, nodes: { [node]: { id: node, type, values: {} } }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 10,
+        boundary: { body: [
+          { kind: 'input', id: input, promoted: true, binds: { kind: 'port', node, port: target } },
+          { kind: 'output', id: 'number', binds: { kind: 'port', node, port: output } },
+        ] },
+      })
+      const field = depth === 1 ? 'amount' : 'quantity'
+      const source = docOf({ first: { type: depth === 1 ? '#detail' : '#portrait', values: { [field]: '#00ff00' } },
+        t: { type: 'Tint' } }, [['first', 'number', 't', 'tint']])
+      const doc = { ...source, graphs: { ...source.graphs,
+        detail: graph('detail', 'prim', 'Primitive', 'amount', 'value', 'value'),
+        ...(depth === 2 ? { portrait: graph('portrait', 'detail', '#detail', 'quantity', 'amount', 'number') } : {}),
+      } } as unknown as WorkflowDocument
+      const effective = effectiveOf(doc, 'first')!
+      expect(effective.spec).toMatchObject({ widgetType: 'COLOR', default: '#ff0000' })
+      expect(effective.label).toBe('tint')
+      const drawn = documentNodeResolver(doc, resolve, documentPrimitiveResolver(doc, resolve))('g0', doc.graphs.g0!.nodes.first!, [])!
+      expect(inputsOf(drawn).find((row) => row.id === field)!.widget).toMatchObject({ widgetType: 'COLOR', default: '#ff0000' })
+    }
   })
 })
 

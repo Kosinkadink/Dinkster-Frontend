@@ -86,10 +86,19 @@ export interface BoardCardItem {
   readonly controllers?: Readonly<Record<string, ControllerMode>>
   /** Only new, never manually resized cards may refit when their controls change. */
   readonly autoSize?: boolean
+  readonly continuedFrom?: readonly { readonly itemId: string; readonly inputKey: string }[]
 }
 
 export type BoardItem = (BoardMediaItem | BoardNoteItem | BoardSectionItem | BoardCardItem) & {
   readonly sectionId?: string
+}
+
+export type BoardTake = {
+  readonly card: string
+  readonly items: readonly string[]
+  /** Resolved exposed values at submission, shared by every result of this run. */
+  readonly values?: JsonObject
+  readonly names?: Readonly<Record<string, string>>
 }
 
 export interface BoardDocument {
@@ -99,7 +108,7 @@ export interface BoardDocument {
   readonly items: Readonly<Record<string, BoardItem>>
   readonly order: readonly string[]
   /** Delivered runs outlive removed cards/results, so replay never restores dismissed media. */
-  readonly runs?: Readonly<Record<string, { readonly card: string; readonly items: readonly string[] }>>
+  readonly runs?: Readonly<Record<string, BoardTake>>
 }
 
 export const emptyBoard = (): BoardDocument =>
@@ -231,7 +240,7 @@ export function readBoardItem(id: string, value: Json | undefined): BoardItem | 
   if (sectionId !== undefined && (typeof sectionId !== 'string' || !ITEM_ID.test(sectionId))) return fail('item.section', `${where}: sectionId must be an item id`)
   const membership = sectionId === undefined ? {} : { sectionId: sectionId as string }
   const kind = value['kind']
-  const content = kind === 'workflow' || kind === 'blueprint' ? ['name', 'source', 'values', 'controllers', 'autoSize'] : [kind === 'note' ? 'text' : kind === 'section' ? 'name' : 'asset']
+  const content = kind === 'workflow' || kind === 'blueprint' ? ['name', 'source', 'values', 'controllers', 'autoSize', 'continuedFrom'] : [kind === 'note' ? 'text' : kind === 'section' ? 'name' : 'asset']
   if (Object.keys(value).some((key) => !['id', 'kind', 'rect', 'sectionId', ...content].includes(key))) return fail('item.invalid', `${where}: item contains unsupported fields`)
   const rect = readRect(value['rect'], where)
   if ('severity' in rect) return rect
@@ -244,6 +253,15 @@ export function readBoardItem(id: string, value: Json | undefined): BoardItem | 
     if (!isObject(values)) return fail('item.invalid', `${where}: card values must be an object`)
     const autoSize = value['autoSize']
     if (autoSize !== undefined && typeof autoSize !== 'boolean') return fail('item.invalid', `${where}: card autoSize must be a boolean`)
+    const stored = value['continuedFrom']
+    const continuedFrom = stored === undefined ? undefined : Array.isArray(stored) ? stored : [stored]
+    if (continuedFrom !== undefined && (continuedFrom.some((reference) => !isObject(reference) ||
+      Object.keys(reference).length !== 2 ||
+      typeof reference['itemId'] !== 'string' || !ITEM_ID.test(reference['itemId']) ||
+      typeof reference['inputKey'] !== 'string' || reference['inputKey'] === '') ||
+      new Set(continuedFrom.map((reference) => (reference as { inputKey: string }).inputKey)).size !== continuedFrom.length)) {
+      return fail('item.invalid', `${where}: card continuation reference is invalid`)
+    }
     const controllers = value['controllers']
     if (controllers !== undefined && (!isObject(controllers) || Object.values(controllers).some((mode) =>
       typeof mode !== 'string' || !['fixed', 'increment', 'decrement', 'randomize'].includes(mode)))) {
@@ -251,6 +269,7 @@ export function readBoardItem(id: string, value: Json | undefined): BoardItem | 
     }
     return { id, kind, rect, name, source, values, ...membership,
       ...(autoSize === undefined ? {} : { autoSize }),
+      ...(continuedFrom === undefined ? {} : { continuedFrom: continuedFrom as NonNullable<BoardCardItem['continuedFrom']> }),
       ...(controllers === undefined ? {} : { controllers: controllers as Readonly<Record<string, ControllerMode>> }) }
   }
   if (typeof kind === 'string' && isBoardMediaKind(kind)) {
@@ -302,7 +321,10 @@ export function loadBoard(input: unknown): BoardLoadResult {
     if (!isObject(runs)) return { diagnostics: [fail('runs.invalid', 'runs must be an object')] }
     for (const [job, run] of Object.entries(runs)) {
       if (!text(job, 2048) || job.length === 0 || !isObject(run) ||
-        Object.keys(run).length !== 2 || typeof run['card'] !== 'string' || !ITEM_ID.test(run['card']) ||
+        Object.keys(run).some((key) => !['card', 'items', 'values', 'names'].includes(key)) ||
+        (run['values'] !== undefined && !isObject(run['values'])) ||
+        (run['names'] !== undefined && (!isObject(run['names']) || !Object.values(run['names']).every((name) => typeof name === 'string'))) ||
+        typeof run['card'] !== 'string' || !ITEM_ID.test(run['card']) ||
         !Array.isArray(run['items']) || run['items'].length > BOARD_MAX_ITEMS ||
         new Set(run['items']).size !== run['items'].length ||
         !run['items'].every((id) => typeof id === 'string' && ITEM_ID.test(id))) {
@@ -334,7 +356,7 @@ export function loadBoard(input: unknown): BoardLoadResult {
     }
   }
   const document: BoardDocument = { format: BOARD_FORMAT, formatVersion: BOARD_FORMAT_VERSION, lineage, items: parsed, order: order as string[],
-    ...(runs === undefined ? {} : { runs: runs as NonNullable<BoardDocument['runs']> }),
+    ...(runs === undefined ? {} : { runs: runs as unknown as NonNullable<BoardDocument['runs']> }),
   }
   const frozen = ownJson(document)
   if (!frozen.ok) return { diagnostics: [fail('json.invalid', frozen.reason)] }

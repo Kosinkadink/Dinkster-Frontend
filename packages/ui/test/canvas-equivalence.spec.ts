@@ -95,7 +95,7 @@ for (const dpr of [1, 1.25, 2]) {
     test.afterAll(async () => {
       await page?.close()
     })
-    for (const theme of ['dark', 'light'] as const) {
+    for (const theme of ['dark'] as const) {
       for (const [fixture] of canvasGalleryPages) {
         if (fixture === 'minimap') continue
         test(`${fixture}: retained history matches fresh redraws in ${theme} theme`, async () => {

@@ -248,7 +248,7 @@ test('native trim derives its widget, requests lazy source selectors, preserves 
   await page.getByRole('img', { name: 'Selected source frame' }).evaluate((image) => (image as HTMLImageElement).decode())
   await page.getByTestId('widget-modal-surface').screenshot({ path: info.outputPath('trim-source-preview.png') })
   await page.getByRole('button', { name: 'Load bounded source preview' }).click()
-  await expect(page.getByTestId('video-edit-editor')).toContainText('406 unavailable-rendition: Bounded encoder unavailable')
+  await expect(page.getByTestId('video-edit-editor')).toContainText('Video preview unavailable. Bounded encoder unavailable')
   await page.getByTestId('video-edit-apply').click()
   expect(await valuesOf(page)).toEqual({ video_edit: { ...imported, trim: { start_time: 2, duration: 0, extra: true } }, strict_duration: true })
   await retainRoundTrip(page, info, 'trim-edited', beforeState, { video_edit: { ...imported, trim: { start_time: 2, duration: 0, extra: true } }, strict_duration: true }, ['trim'])
@@ -285,7 +285,7 @@ test('native crop source-pixel geometry, pointer handles, presets, and App edito
   await page.getByTestId('views-switcher').click()
   await page.getByRole('menuitemradio', { name: 'App', exact: true }).click()
   await expect(page.getByTestId('views-switcher')).toHaveAttribute('aria-label', 'View: App')
-  await page.getByRole('button', { name: 'Edit Video edit video' }).click()
+  await page.getByRole('button', { name: 'Edit Video edit', exact: true }).click()
   await expect(page.getByRole('dialog', { name: /Edit Video edit/ })).toBeVisible()
   await page.getByTestId('widget-modal-surface').screenshot({ path: info.outputPath('app-video-editor.png') })
   await page.getByTestId('video-crop-width').fill('0')
@@ -349,12 +349,12 @@ test('execution snapshots refuse VIDEO_EDIT writes and changing editor views', a
     const execution = [...app.store.executions.get().values()].find((item) => item.ref.prompt === 'video-editor-run')!
     return app.openExecutionView(execution.ref)
   })).toBe(true)
-  await expect(page.getByTestId('views-switcher')).toBeDisabled()
+  await expect(page.getByTestId('views-switcher')).toHaveCount(0)
   expect(await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     return (await app.dispatchTo(app.activeTab()!, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'edit', inputId: 'trim', value: {} } })).ok
   })).toBe(false)
-  await expect(page.getByRole('button', { name: 'Edit Video edit video' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Edit Video edit', exact: true })).toHaveCount(0)
   await expect(page.getByTestId('video-edit-editor')).toHaveCount(0)
   expect(await valuesOf(page)).toEqual({ video_edit: imported, strict_duration: false })
 })

@@ -66,6 +66,7 @@ import {
   type MaterializeFrame,
   type EffectiveLinkIdentity,
   type LinkEndpoint,
+  type ListCountFact,
   type LookupCallSpec,
   type OccurrenceLinkEndpoint,
   type TypeExpr,
@@ -77,7 +78,7 @@ import { subgraphMarkRect } from './registry-painter.js'
 import { hitTestToolbox, insideToolbox, type ToolboxButtonRect } from './toolbox.js'
 import { hitTest, hitTestRerouteRevealZone, hoveredNodeAt, minimizeArrowRect, pinPosition, previewEdgeShown, PIN_HIT_RADIUS, type Hit, type HitOptions, type ResizeHandle } from './hit.js'
 import { canvasPaintTokens, IN_NODE_EDITORS, type DesignTokens } from './tokens.js'
-import { BOUNDARY_ADD_SLOT, clampTextBoxLines, memberSpans, multilineWidgetHeight, projectPictureHeight, projectTextBoxLines, type LayoutRow, type MemberGrip, type PinLayout } from './layout.js'
+import { BOUNDARY_ADD_SLOT, clampTextBoxLines, memberSpans, multilineWidgetHeight, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, type LayoutRow, type MemberGrip, type PinLayout } from './layout.js'
 import { PointerTrace, type PointerTraceEntry, type PointerTraceReason } from './pointer-trace.js'
 import { touchNavViewport } from './touch-nav.js'
 import { wheelNavigationViewport, type WheelNavigationMode } from './zoom.js'
@@ -270,7 +271,7 @@ interface WidgetTapEndpointJson extends JsonObject {
   readonly tap: string
 }
 
-type BoundaryEndpointJson = PortEndpointJson | WidgetTapEndpointJson
+type BoundaryEndpointJson = (PortEndpointJson | WidgetTapEndpointJson) & { readonly viaReroute?: string }
 
 /** Unknown catalog relations retain the solver's advisory compatibility. */
 const linkTypesCompatible = (scene: Scene, from: TypeExpr, to: TypeExpr, acceptsList = false): boolean => {
@@ -299,6 +300,7 @@ export interface LinkDropContext {
   readonly seeking: 'in' | 'out'
   readonly anchorType: TypeExpr
   readonly anchorTypeName?: string
+  readonly listCountFact?: ListCountFact
   /** Fixed endpoint's world position - lets the host keep the dropped
    * noodle rendered (via setPaletteGhost) while its palette is open. */
   readonly anchorX: number
@@ -316,6 +318,8 @@ export interface LinkDoubleClickContext {
   readonly position: { readonly x: number; readonly y: number }
   readonly fromType: TypeExpr
   readonly toType: TypeExpr
+  readonly typeName?: string
+  readonly listCountFact?: ListCountFact
   readonly fixedFrom: JsonObject
   readonly fixedInto: JsonObject
 }
@@ -336,6 +340,8 @@ function linkMenuContext(link: SceneLink, position: { x: number; y: number }): L
     position: { x: snap(position.x), y: snap(position.y) },
     fromType: link.fromType ?? { kind: 'wildcard' },
     toType: link.toType ?? { kind: 'wildcard' },
+    ...(link.typeName === undefined ? {} : { typeName: link.typeName }),
+    ...(link.listCountFact === undefined ? {} : { listCountFact: link.listCountFact }),
     fixedFrom: endpoint(link.from),
     fixedInto: endpoint(link.to),
   }
@@ -483,6 +489,8 @@ export interface InteractionHost {
     readonly materialize: readonly MaterializeStep[]
     readonly input: { readonly x: number; readonly y: number; readonly nodeTop: number; readonly nodeBottom: number }
   }): void
+  /** A fresh wire released on a pin whose type does not fit; no edit is made. */
+  onLinkDropTypeMismatch?(from: TypeExpr, to: TypeExpr): void
   /** Double-click on an ordinary link; the host chooses reroute vs node splice. */
   onLinkDoubleClick?(context: LinkDoubleClickContext, screenX: number, screenY: number): void
   /**
@@ -507,6 +515,8 @@ export interface InteractionHost {
   onToolboxHover?(button: ToolboxButtonRect | undefined): void
   /** Semantic target under the idle pointer, with client-space anchor. */
   onHoverTarget?(target: CanvasHoverTarget | undefined): void
+  /** A motionless wire-body click after selection. */
+  onLinkClick?(link: SceneLink, clientX: number, clientY: number): void
   /**
    * Live drag offsets while a move gesture is in progress, undefined when it
    * ends (commit or cancel). Fires only on change; presence egress rides it.
@@ -2011,7 +2021,7 @@ export class InteractionController {
         this.notifySelection()
         this.gesture = {
           kind: 'link-press',
-          ...(hit.link.boundary !== true ? { linkId: hit.link.id } : {}),
+          linkId: hit.link.id,
           midpoint: hit.midpoint,
           modified: e.ctrlKey || e.metaKey || e.shiftKey || e.altKey,
           moved: false,
@@ -2326,8 +2336,7 @@ export class InteractionController {
    * into inner inputs (existing item = fan-out via boundary.addBinding,
    * blank slot = boundary.addItem); Outputs-side pins consume inner outputs
    * (existing item = re-point via boundary.setBinding, blank slot =
-   * boundary.addItem). Inputs bind to real input ports; outputs bind to real
-   * output ports or widget-output taps, never reroutes.
+   * boundary.addItem). Reroute attachments retain a real pin as schema authority.
    */
   private beginBoundaryLinkGesture(scene: Scene, hit: Extract<Hit, { kind: 'boundary-pin' }>, shift = false): Gesture {
     if (hit.regionIndex) {
@@ -2396,6 +2405,8 @@ export class InteractionController {
           }
         } else if (bound.from.kind === 'widgetTap') {
           boundaryPrev = { node: bound.from.node, tap: bound.from.input }
+        } else if (bound.from.kind === 'reroute') {
+          boundaryPrev = this.rerouteOutputEndpoint(scene, bound.from.reroute)
         }
       }
     }
@@ -2407,7 +2418,7 @@ export class InteractionController {
       ...(canonicalTypeIdOf(hit.type) !== undefined ? { anchorTypeName: canonicalTypeIdOf(hit.type)! } : {}),
       boundarySource: { side, ...(item !== undefined ? { item } : {}) },
       ...(boundaryPrev !== undefined ? { boundaryPrev } : {}),
-      dropTargets: this.innerPinTargets(scene, hit.type, seeking),
+      dropTargets: this.innerPinTargets(scene, hit.type, seeking, true),
       moved: false,
     }
   }
@@ -2466,7 +2477,7 @@ export class InteractionController {
    * Node pins of `direction` compatible with `type`. Input boundaries land on
    * real inputs; output boundaries may also land on widget-output taps.
    */
-  private innerPinTargets(scene: Scene, type: TypeExpr, direction: 'in' | 'out'): Set<string> {
+  private innerPinTargets(scene: Scene, type: TypeExpr, direction: 'in' | 'out', includeReroutes = false): Set<string> {
     const keys = new Set<string>()
     for (const node of scene.nodes) {
       for (const pin of node.layout.pins) {
@@ -2475,7 +2486,53 @@ export class InteractionController {
         if (ok) keys.add(dropTargetKey(node.id, pin.portId, pin.direction, pin.widgetTap === true))
       }
     }
+    if (includeReroutes) for (const reroute of scene.reroutes) {
+      const endpoint = direction === 'out'
+        ? this.rerouteOutputEndpoint(scene, reroute.id)
+        : this.rerouteInputEndpoint(scene, reroute.id, keys)
+      if (endpoint !== undefined) keys.add(rerouteTargetKey(reroute.id))
+    }
     return keys
+  }
+
+  private rerouteInputEndpoint(scene: Scene, reroute: string, targets?: ReadonlySet<string>): BoundaryEndpointJson | undefined {
+    const visited = new Set<string>()
+    const pending = [reroute]
+    let endpoint: PortEndpointJson | undefined
+    const pins: PinLayout[] = []
+    while (pending.length > 0) {
+      const id = pending.pop()!
+      if (visited.has(id)) continue
+      visited.add(id)
+      const links = scene.links.filter((link) => link.from.kind === 'reroute' && link.from.reroute === id)
+      if (links.length === 0) return undefined
+      for (const link of links) {
+        if (link.to.kind === 'reroute') pending.push(link.to.reroute)
+        else if (link.to.kind === 'port' && (targets === undefined || targets.has(dropTargetKey(link.to.node, link.to.port, 'in')))) {
+          const to = link.to
+          const pin = scene.nodes.find((node) => node.id === to.node)?.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === to.port)
+          if (pin === undefined) return undefined
+          pins.push(pin)
+          endpoint ??= { node: link.to.node, port: link.to.port }
+        } else return undefined
+      }
+    }
+    if (pins.some((pin) => !linkTypesCompatible(scene, pins[0]!.type, pin.type, pin.acceptsList))) return undefined
+    return endpoint === undefined ? undefined : { ...endpoint, viaReroute: reroute }
+  }
+
+  private rerouteOutputEndpoint(scene: Scene, reroute: string): BoundaryEndpointJson | undefined {
+    const visited = new Set<string>()
+    let id = reroute
+    while (!visited.has(id)) {
+      visited.add(id)
+      const from = scene.links.find((link) => link.to.kind === 'reroute' && link.to.reroute === id)?.from
+      if (from?.kind === 'port') return { node: from.node, port: from.port, viaReroute: reroute }
+      if (from?.kind === 'widgetTap') return { node: from.node, tap: from.input, viaReroute: reroute }
+      if (from?.kind !== 'reroute') return undefined
+      id = from.reroute
+    }
+    return undefined
   }
 
   /**
@@ -2594,7 +2651,9 @@ export class InteractionController {
       anchorType,
       ...(reroute.typeName ? { anchorTypeName: reroute.typeName } : {}),
       fromReroute: reroute.id,
-      dropTargets: this.compatibleTargets(scene, anchorType, 'in', '', reroute.id),
+      dropTargets: this.rerouteOutputEndpoint(scene, reroute.id) === undefined
+        ? this.compatibleTargets(scene, anchorType, 'in', '', reroute.id)
+        : this.withBoundaryTargets(scene, this.compatibleTargets(scene, anchorType, 'in', '', reroute.id), anchorType, 'in'),
       moved: false,
     }
   }
@@ -3094,8 +3153,16 @@ export class InteractionController {
     const tokens = this.renderer.getDesignTokens()
     const display = this.renderer.widgetPaintState(hit.node, hit.row, hit.bnode?.fields?.wired[hit.row.valueKey])
     const arriving = display.companion !== undefined && !drawsPassedValueAsEditor(hit.row, display.companion, tokens)
-    const rect = subgraphMarkRect(hit.row, hit.width, tokens.rowHeight, tokens, arriving, isNumberRow(hit.row))
+    const rect = subgraphMarkRect(hit.row, hit.width, tokens.rowHeight, tokens, arriving, isNumberRow(hit.row),
+      this.renderer.widgetRowStepperZone(hit.node, hit.row, hit.bnode?.fields?.wired[hit.row.valueKey]))
     return hit.localX >= rect.x && hit.localX <= rect.x + rect.size && hit.localY >= rect.y && hit.localY <= rect.y + rect.size
+  }
+
+  private sectionMarkContains(hit: Extract<Hit, { kind: 'section' }>, wx: number, wy: number): boolean {
+    if (hit.row.subgraphMark === undefined) return false
+    const rect = sectionSubgraphMarkRect(hit.row, hit.node.layout.width, this.renderer.getDesignTokens(), (text) => this.renderer.measureWidgetText(text))
+    return wx >= hit.node.x + rect.x && wx <= hit.node.x + rect.x + rect.size &&
+      wy >= hit.node.y + rect.y && wy <= hit.node.y + rect.y + rect.size
   }
 
   /**
@@ -3252,6 +3319,7 @@ export class InteractionController {
       && this.controllerChipContains(hit)
     const wiredPanelMark = this.wiredPanelFieldAt(hit, w.x, w.y)
     const subgraphMark = hit?.kind === 'widget' && this.subgraphMarkContains(hit) ? hit.row.subgraphMark
+      : hit?.kind === 'section' && this.sectionMarkContains(hit, w.x, w.y) ? hit.row.subgraphMark
       : wiredPanelMark?.row.subgraphMark
     const note = !overview && hit?.kind === 'body' ? hit.node.layout.rows.find((row): row is Extract<LayoutRow, { kind: 'note' }> =>
       row.kind === 'note' && row.text !== '' &&
@@ -3268,7 +3336,7 @@ export class InteractionController {
       : note
         ? { kind: 'note', row: note, x: clientX, y: clientY }
       : hit && (hit.kind === 'pin' || hit.kind === 'widgetTap' || hit.kind === 'widget' && !hit.row.inert || hit.kind === 'button' || hit.kind === 'memberRemove' || hit.kind === 'header' || hit.kind === 'reroute' ||
-        hit.kind === 'link' && (hit.link.mismatch === true || hit.link.fromType?.kind === 'record'))
+        hit.kind === 'link')
         ? { kind: hit.kind, hit, x: clientX, y: clientY } as CanvasHoverTarget
         : undefined)
   }
@@ -3613,10 +3681,12 @@ export class InteractionController {
         if (!g.moved && g.keepSelection !== true) this.setSelection([])
         return
       case 'link-press':
-        if (!g.moved && !g.modified && g.midpoint && g.linkId !== undefined) {
+        if (!g.moved && g.linkId !== undefined) {
           const link = scene.links.find((candidate) => candidate.id === g.linkId)
-          if (link !== undefined && link.boundary !== true && link.hidden !== true && link.netId === undefined)
+          if (link === undefined) return
+          if (!g.modified && g.midpoint && link.boundary !== true && link.hidden !== true && link.netId === undefined)
             this.host.onLinkDoubleClick?.(linkMenuContext(link, w), clientX, clientY)
+          else this.host.onLinkClick?.(link, clientX, clientY)
         }
         return
       case 'marquee': {
@@ -3669,6 +3739,7 @@ export class InteractionController {
             this.host.onSubgraphMarkActivate?.(g.hit.row.subgraphMark!.item)
             return
           }
+          if (g.hit.row.readOnly && g.hit.row.familyOwner !== undefined) return
           const bindingOk = (link: SceneLink) => g.hit.row.selector === undefined || link.boundary !== true
           const connected = Object.hasOwn(g.hit.bnode?.fields?.wired ?? {}, g.hit.row.valueKey) || scene.links.some(
             (link) => bindingOk(link) && link.to.kind === 'port' && link.to.node === g.hit.node.id && link.to.port === g.hit.row.inputId,
@@ -3691,8 +3762,8 @@ export class InteractionController {
             return
           }
           const numeric = isNumberRow(row)
-          const stepperZone = this.renderer.getDesignTokens().rowGeometry.stepperZone
-          const direction = g.hit.localX <= stepperZone
+          const stepperZone = this.renderer.widgetRowStepperZone(g.hit.node, row, g.hit.bnode?.fields?.wired[row.valueKey])
+          const direction = stepperZone === 0 ? 0 : g.hit.localX <= stepperZone
             ? -1
             : g.hit.localX >= g.hit.width - stepperZone ? 1 : 0
           if (numeric && row.derivedValue === undefined && !row.ghost && direction !== 0) {
@@ -3751,11 +3822,15 @@ export class InteractionController {
       case 'section':
         this.pushOverlay()
         if (!g.moved) {
+          if (this.sectionMarkContains(g.hit, w.x, w.y)) {
+            this.host.onSubgraphMarkActivate?.(g.hit.row.subgraphMark!.item)
+            return
+          }
           this.host.dispatch({
             command: 'view.setSectionCollapsed',
             params: {
               graphId: scene.graphId,
-              nodeId: g.hit.node.id,
+              ...(g.hit.bnode !== undefined ? { inputsPanel: true } : { nodeId: g.hit.node.id }),
               sectionId: g.hit.row.sectionId,
               collapsed: !g.hit.row.collapsed,
             },
@@ -3776,11 +3851,11 @@ export class InteractionController {
           this.host.dispatch({
             command: 'dynamic.moveMember',
             params: {
-              graphId: scene.graphId,
-              nodeId: g.hit.node.id,
-              construct: g.hit.grip.construct,
-              member: g.hit.grip.member,
-              index: g.index,
+              graphId: g.hit.grip.owner?.graphId ?? scene.graphId,
+              nodeId: g.hit.grip.owner?.nodeId ?? g.hit.node.id,
+              construct: g.hit.grip.owner?.construct ?? g.hit.grip.construct,
+              member: g.hit.grip.ownerMember ?? g.hit.grip.member,
+              index: Math.max(0, g.index - (g.hit.grip.ownerOffset ?? 0)),
             },
           })
         }
@@ -3794,8 +3869,8 @@ export class InteractionController {
           this.host.dispatch({
             command: 'dynamic.materialize',
             params: {
-              graphId: scene.graphId,
-              nodeId: g.hit.node.id,
+              graphId: g.hit.row.editOwner?.graphId ?? scene.graphId,
+              nodeId: g.hit.row.editOwner?.nodeId ?? g.hit.node.id,
               frames: g.hit.row.frames.map((f) => ({ ...f, members: [...f.members] })),
             },
           })
@@ -3807,7 +3882,7 @@ export class InteractionController {
         return
       case 'memberRemove':
         this.pushOverlay()
-        if (!g.moved && g.hit.remove.disabledReason === undefined) this.host.onMemberRemove?.(g.hit)
+        if (!g.moved) this.host.onMemberRemove?.(g.hit)
         return
       case 'node': {
         if (!g.moved) {
@@ -4140,15 +4215,7 @@ export class InteractionController {
         return
       }
       if (g.fromReroute !== undefined && hit.kind === 'boundary-pin' && hit.bnode.side === 'outputs' && hit.item === BOUNDARY_ADD_SLOT) {
-        let source: SceneLinkEnd | undefined = { kind: 'reroute', reroute: g.fromReroute }
-        const visited = new Set<string>()
-        while (source?.kind === 'reroute') {
-          const id: string = source.reroute
-          if (visited.has(id)) { source = undefined; break }
-          visited.add(id)
-          source = scene.links.find((link) => link.to.kind === 'reroute' && link.to.reroute === id)?.from
-        }
-        this.host.onLinkDropRefused?.(source === undefined ? 'wire.rerouteUnfed' : 'wire.rerouteThroughOutputs', pin)
+        this.host.onLinkDropRefused?.('wire.rerouteUnfed', pin)
         return
       }
       const direction = hit.kind === 'widgetTap' ? 'out' : hit.kind === 'pin' || hit.kind === 'boundary-pin' ? hit.direction : undefined
@@ -4194,12 +4261,19 @@ export class InteractionController {
     const dispatch = (invocation: CommandInvocation) => this.host.dispatch(invocation, pin)
     const dispatchOccurrence = (intention: OccurrenceLinkIntention) => this.host.dispatchOccurrenceMutation?.(intention, pin)
     const graphId = scene.graphId
+    if (g.moved && g.fromReroute !== undefined && hit.kind === 'boundary-pin' && hit.bnode.side === 'outputs' &&
+        this.rerouteOutputEndpoint(scene, g.fromReroute) === undefined) {
+      this.host.onLinkDropRefused?.('wire.rerouteUnfed', {
+        x: hit.x, y: hit.y, nodeTop: hit.bnode.y, nodeBottom: hit.bnode.y + hit.bnode.layout.height,
+      })
+      return
+    }
     const sameEnd = (a: PortEndpointJson, b: PortEndpointJson): boolean =>
       a.node === b.node && a.port === b.port
     const endParams = (end: BoundaryEndpointJson): JsonObject =>
       'tap' in end
-        ? { node: end.node, tap: end.tap }
-        : { node: end.node, port: end.port }
+        ? { node: end.node, tap: end.tap, ...(end.viaReroute !== undefined ? { viaReroute: end.viaReroute } : {}) }
+        : { node: end.node, port: end.port, ...(end.viaReroute !== undefined ? { viaReroute: end.viaReroute } : {}) }
 
     // Shift fan-out move: a legal drop re-sources every grabbed link in one
     // link.rewireSource transaction. A committed empty-canvas drop disconnects
@@ -4306,6 +4380,7 @@ export class InteractionController {
     // destination compacts in the same transaction when no reference remains.
     if (g.boundaryRewire !== undefined) {
       const br = g.boundaryRewire
+      if (hit.kind === 'reroute') return
       if (pinLegal && hit.direction === 'in') {
         const end = pinEndpoint(hit.node.id, hit.pin)
         if (sameEnd(end, br.prev)) return
@@ -4394,10 +4469,13 @@ export class InteractionController {
     // Fresh drag FROM a boundary pseudo-node pin: exposure edits on drop.
     if (g.boundarySource !== undefined) {
       const bs = g.boundarySource
-      if ((pinLegal && hit.direction === g.seeking) || (bs.side === 'outputs' && tapLegal)) {
-        const end: BoundaryEndpointJson = tapLegal
+      const rerouteEnd = !rerouteLegal ? undefined : bs.side === 'outputs'
+        ? this.rerouteOutputEndpoint(scene, hit.reroute.id)
+        : this.rerouteInputEndpoint(scene, hit.reroute.id)
+      const end: BoundaryEndpointJson | undefined = rerouteEnd ?? (bs.side === 'outputs' && tapLegal
           ? { node: hit.node.id, tap: hit.input }
-          : pinEndpoint(hit.node.id, hit.pin)
+          : pinLegal ? pinEndpoint(hit.node.id, hit.pin) : undefined)
+      if (end !== undefined) {
         const op: CommandInvocation =
           bs.side === 'inputs'
             ? bs.item === undefined
@@ -4409,7 +4487,22 @@ export class InteractionController {
                   command: 'boundary.setBinding',
                   params: { graphId, side: 'outputs', itemId: bs.item, ...endParams(end) },
                 } as CommandInvocation)
-        dispatch(composeBatch(graphId, [dropMaterialize], [op]))
+        const removeDrivers: CommandInvocation[] = []
+        if (bs.side === 'inputs' && end.viaReroute !== undefined) {
+          for (const link of scene.links) {
+            if (link.to.kind !== 'reroute' || link.to.reroute !== end.viaReroute) continue
+            if (link.from.kind === 'boundary') {
+              if (link.from.item === bs.item) return
+              const binding = link.boundaryBinding
+              if (binding?.kind !== 'port') return
+              removeDrivers.push({ command: 'boundary.unbind', params: {
+                graphId, side: 'inputs', itemId: link.from.item, node: binding.node, port: binding.port,
+                ...(binding.viaReroute === undefined ? {} : { viaReroute: binding.viaReroute }),
+              } } as CommandInvocation)
+            } else removeDrivers.push({ command: 'link.disconnect', params: { graphId, linkId: link.id } } as CommandInvocation)
+          }
+        }
+        dispatch(composeBatch(graphId, [dropMaterialize], [...removeDrivers, op]))
       } else if (g.moved && bs.side === 'outputs' && bs.item !== undefined && g.boundaryPrev !== undefined) {
         // Dragged an exposed output off into space: un-expose it.
         dispatch(
@@ -4433,8 +4526,9 @@ export class InteractionController {
             ? ({ command: 'boundary.addItem', params: { graphId, side: 'inputs', ...endParams(g.intoPort) } } as CommandInvocation)
             : ({ command: 'boundary.addBinding', params: { graphId, itemId: hit.item, ...endParams(g.intoPort) } } as CommandInvocation)
         dispatch(composeBatch(graphId, [g.fixedMaterialize], [op]))
-      } else if (hit.bnode.side === 'outputs' && g.seeking === 'in' && (g.fromPort !== undefined || g.fromTap !== undefined)) {
-        const source = g.fromPort ?? g.fromTap!
+      } else if (hit.bnode.side === 'outputs' && g.seeking === 'in') {
+        const source = g.fromPort ?? g.fromTap ?? (g.fromReroute === undefined ? undefined : this.rerouteOutputEndpoint(scene, g.fromReroute))
+        if (source === undefined) return
         const op: CommandInvocation =
           hit.item === BOUNDARY_ADD_SLOT
             ? ({ command: 'boundary.addItem', params: { graphId, side: 'outputs', ...endParams(source) } } as CommandInvocation)
@@ -5315,7 +5409,7 @@ export class InteractionController {
     hit: Hit | undefined,
     titleControl: { readonly minimize?: string; readonly badge?: { readonly nodeId: string; readonly badgeId: string } } = {},
   ): void {
-    if (this.host.frozen?.()) hit = undefined
+    if (this.host.frozen?.() && hit?.kind !== 'button' && hit?.kind !== 'growth') hit = undefined
     const pin = hit?.kind === 'pin' || hit?.kind === 'widgetTap' ? hit : undefined
     const widget = hit?.kind === 'widget' ? hit : undefined
     const boxNode = hit?.kind === 'section' ? hit.node.id : undefined

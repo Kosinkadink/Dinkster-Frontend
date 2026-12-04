@@ -36,6 +36,7 @@ import {
   companionSourcesOf,
   upstreamRecipesEqual,
   type CompanionTapValueResolver,
+  type CompanionOccurrence,
   type CompanionSourceMap,
   type CompileArtifact,
   type GraphDef,
@@ -105,7 +106,7 @@ export interface RecordedProducerDisplayArgs {
    * mapping). Undefined = the view's instance path is unknown: producer
    * lookups abstain entirely.
    */
-  readonly runtimeIdsOf?: ((nodeId: string) => readonly string[]) | undefined
+  readonly runtimeIdsOf?: ((nodeId: string, instancePath?: readonly string[]) => readonly string[]) | undefined
   /**
    * Live-tab exactness oracle (liveExactnessFor): a producer value shows
    * exact (not stale) only when EVERY occurrence that recorded it passes.
@@ -128,9 +129,10 @@ export function recordedProducerDisplay(
   nodeId: string,
   outputId: string,
   requireComplete = false,
+  instancePath?: readonly string[],
 ): CompanionDisplay | undefined {
   if (args.runtimeIdsOf === undefined) return undefined
-  const runtimeIds = args.runtimeIdsOf(nodeId)
+  const runtimeIds = args.runtimeIdsOf(nodeId, instancePath)
   const recorded = new Set<string | number | boolean>()
   const contributors: string[] = []
   for (const runtimeId of runtimeIds) {
@@ -155,6 +157,7 @@ export function recordedProducerDisplay(
 
 export function deriveCompanions(args: RecordedProducerDisplayArgs & {
   readonly def: GraphDef | undefined
+  readonly occurrence?: CompanionOccurrence | undefined
   /** Effective schema default for an unstored widget-tap source. */
   readonly tapValueOf?: CompanionTapValueResolver | undefined
   /** Node schemas carrying exact primitive output-to-input identity declarations. */
@@ -169,7 +172,7 @@ export function deriveCompanions(args: RecordedProducerDisplayArgs & {
   readonly estimates?: MirrorEstimateMap | undefined
 }): CompanionDerivation {
   const sources = args.def
-    ? companionSourcesOf(args.def, undefined, args.tapValueOf, args.resolveSchema)
+    ? companionSourcesOf(args.def, undefined, args.tapValueOf, args.resolveSchema, args.occurrence)
     : new Map()
   const companions: Record<string, Record<string, CompanionDisplay>> = {}
   for (const [nodeId, ports] of sources) {
@@ -178,10 +181,10 @@ export function deriveCompanions(args: RecordedProducerDisplayArgs & {
       if (source.kind === 'literal') {
         display = { value: source.value }
       } else {
-        const estimate = args.frozen
+        const estimate = args.frozen || (source.instancePath !== undefined && JSON.stringify(source.instancePath) !== JSON.stringify(args.occurrence?.instancePath))
           ? undefined
           : args.estimates?.get(source.node)?.outputs[source.output]
-        display = recordedProducerDisplay(args, source.node, source.output)
+        display = recordedProducerDisplay(args, source.node, source.output, false, source.instancePath)
         if (display?.stale === true && estimate !== undefined) {
           display = { value: estimate, state: 'estimate' }
         }

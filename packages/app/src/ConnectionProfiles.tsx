@@ -1,4 +1,6 @@
 import { createSignal, For, onCleanup, onMount, Show } from 'solid-js'
+import X from 'lucide-solid/icons/x'
+import Save from 'lucide-solid/icons/save'
 import type { MessageParams } from '@dinkster/core'
 import {
   CONNECTION_PROFILES_KEY, createConnectionProfile, listConnectionProfiles,
@@ -114,6 +116,7 @@ export function ConnectionCredentialControls(props: {
   readonly url: string
   readonly name: string
   readonly onClose: () => void
+  readonly onSaved: () => void
 }) {
   const message = useAppMessage()
   const [token, setToken] = createSignal('')
@@ -125,6 +128,7 @@ export function ConnectionCredentialControls(props: {
     if (await props.connections.saveToken(props.url, props.name, token().trim(), profileId)) {
       setToken('')
       props.onClose()
+      props.onSaved()
     }
   }
   return <>
@@ -138,9 +142,9 @@ export function ConnectionCredentialControls(props: {
       <label>{message('connectionProfiles.label.accessTokenFor', { name: props.name })}
         <ProductTextInput data-testid="profile-token-editor-input" type="password" autocomplete="off" value={token()} onInput={(event) => setToken(event.currentTarget.value)} />
       </label>
-      <div class="dinkster-actions">
-        <ProductButton data-testid="profile-token-save" type="submit" fill="solid" disabled={!token().trim() || props.connections.busy()}>{message('connectionProfiles.action.saveToken')}</ProductButton>
-        <ProductTextButton label={message('common.cancel')} disabled={props.connections.busy()} onClick={props.onClose} />
+      <div class="dinkster-actions" data-layout="when-dirty">
+        <ProductButton icon={X} disabled={props.connections.busy()} onClick={props.onClose}>{message('common.cancel')}</ProductButton>
+        <ProductButton icon={Save} data-testid="profile-token-save" type="submit" fill="solid" disabled={!token().trim() || props.connections.busy()}>{message('connectionProfiles.action.saveToken')}</ProductButton>
       </div>
     </form>
   </>

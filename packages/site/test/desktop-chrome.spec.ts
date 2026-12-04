@@ -38,7 +38,7 @@ test('portable Desktop chrome keeps host identity inside a shared toolbar', asyn
   await page.addScriptTag({ content: installer })
   const bar = page.locator('header')
   for (const platform of ['win32', 'linux', 'darwin'] as const) {
-    for (const theme of ['dark', 'light'] as const) {
+    for (const theme of ['dark'] as const) {
       for (const width of [1200, 1100, 390]) {
         const compact =
           width -
@@ -177,7 +177,7 @@ test('portable Desktop chrome shows reactive host service metadata without optio
     content: await readFile(new URL(artifact.installer, distribution), 'utf8'),
   })
   const bar = page.locator('header')
-  for (const theme of ['dark', 'light'] as const) {
+  for (const theme of ['dark'] as const) {
     await page.evaluate((theme) => {
       window.DinksterDesktopChrome.install({
         title: 'Host toolbar',
@@ -299,7 +299,7 @@ for (const existing of [false, true]) {
     await page.addStyleTag({ content: artifact.css })
     await page.addScriptTag({ content: installer })
     for (const platform of ['win32', 'linux', 'darwin'] as const) {
-      for (const theme of ['dark', 'light'] as const) {
+      for (const theme of ['dark'] as const) {
         for (const width of [1100, 390]) {
           await page.setViewportSize({ width, height: 700 })
           await page.evaluate(

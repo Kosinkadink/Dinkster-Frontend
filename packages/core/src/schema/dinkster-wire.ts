@@ -1505,6 +1505,9 @@ function wireType(value: unknown, where: string): TypeExpr {
       return { kind: 'tuple', elements: type['elements'].map((element, index) => wireType(element, `${where}.elements[${index}]`)) }
     }
     case 'record': {
+      if (type['displayName'] !== undefined && typeof type['displayName'] !== 'string') {
+        throw new Error(`${where}.displayName must be a string`)
+      }
       if (type['templateId'] !== undefined && (typeof type['templateId'] !== 'string' || type['templateId'] === '')) {
         throw new Error(`${where}.templateId must be a non-empty string`)
       }
@@ -1519,6 +1522,9 @@ function wireType(value: unknown, where: string): TypeExpr {
         const field = wireObject(raw, at)
         const id = wireSegment(field['id'], `${at}.id`)
         const name = wireSegment(field['name'], `${at}.name`)
+        if (field['displayName'] !== undefined && typeof field['displayName'] !== 'string') {
+          throw new Error(`${at}.displayName must be a string`)
+        }
         if (ids.has(id) || names.has(name)) throw new Error(`${at} has a duplicate field identity or name`)
         ids.add(id)
         names.add(name)
@@ -1526,9 +1532,11 @@ function wireType(value: unknown, where: string): TypeExpr {
         if (canonicalTypeIdOf(fieldType) === undefined) throw new Error(`${at}.type must be a declared concrete type`)
         if (field['default'] !== undefined) wireJson(field['default'], `${at}.default`)
         return { id, name, type: fieldType, optional: wireBoolean(field['optional'], `${at}.optional`, false),
+          ...(field['displayName'] !== undefined ? { displayName: field['displayName'] as string } : {}),
           ...(field['default'] !== undefined && field['default'] !== null ? { default: field['default'] as Json } : {}) }
       })
       return { kind: 'record', name: types[0]!, fields,
+        ...(type['displayName'] !== undefined ? { displayName: type['displayName'] as string } : {}),
         ...(type['templateId'] !== undefined ? { templateId: type['templateId'] as string } : {}) }
     }
     case 'record_field':
@@ -1625,20 +1633,34 @@ function wireSteps(value: unknown, where: string): readonly StepSpec[] {
   })
 }
 
-function wireRule(value: unknown, where: string): RuleSpec {
+function wireRule(value: unknown, where: string, diags: Diagnostic[]): RuleSpec {
   const data = wireObject(value, where)
-  rejectUnknownFields(data, ['check', 'message', 'fix', 'fixLabel', 'severity'], where)
+  const unknown = Object.keys(data).filter(key => !['check', 'message', 'fix', 'fixLabel', 'severity', 'automaticFix'].includes(key))
+  for (const key of unknown) {
+    diags.push(diag('warning', 'schema', 'schema.rule.unknownField', `${where}: unknown field '${key}'; keeping the rule manual`))
+  }
   const fix = wireSteps(data['fix'] ?? [], `${where}.fix`)
   const fixLabel = fix.length > 0 ? wireString(data['fixLabel'], `${where}.fixLabel`) : undefined
   if (fixLabel !== undefined && fixLabel.trim() === '') throw new Error(`${where}.fixLabel must label the fix`)
   const severity = data['severity']
   if (severity !== undefined && severity !== 'error' && severity !== 'warning') throw new Error(`${where}.severity must be error or warning`)
+  const automatic = data['automaticFix']
+  const localSets = fix.length > 0 && fix.every(step => {
+    const value = step['value']
+    return step.step === 'set' && typeof step['field'] === 'string' && typeof value === 'object' && value !== null &&
+      !Array.isArray(value) && !('lookup' in value) && ('value' in value || 'formula' in value)
+  })
+  const automaticFix = automatic === 'itemOutsideList' && localSets && unknown.length === 0 ? automatic : undefined
+  if (automatic !== undefined && automaticFix === undefined) {
+    diags.push(diag('warning', 'schema', 'schema.rule.automaticFix', `${where}: unsupported automatic fix; keeping the fix manual`))
+  }
   return {
     check: wireFormula(data['check'], `${where}.check`),
     message: wireString(data['message'], `${where}.message`),
     fix,
     ...(fixLabel === undefined ? {} : { fixLabel }),
     ...(severity === undefined ? {} : { severity }),
+    ...(automaticFix === undefined ? {} : { automaticFix }),
   }
 }
 
@@ -1658,7 +1680,7 @@ const COMMON_FIELDS = ['label', 'tooltip', 'visible'] as const
 
 const INPUT_FIELDS = [
   'kind', 'id', 'type', 'required', 'default', 'onAbsent', 'widget', 'tooltip', 'label', 'pinFirst', 'pin',
-  'afterRun', 'onEdit', 'hidden', 'lazy', 'acceptsStorage', 'acceptsStream', 'acceptsList', 'sourceFilename',
+  'afterRun', 'onEdit', 'hidden', 'lazy', 'acceptsStorage', 'acceptsStream', 'acceptsList', 'sourceFilename', 'seed',
   'alphaPolicy', 'maskPolarity', 'maskSemantic', 'visible', 'automatic', 'sent', 'readOnly', 'disabled', 'disabledReason', 'secret', 'listCountOf',
 ]
 
@@ -1713,6 +1735,10 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
     diags,
     wireType(entry['type'], `${where}.type`),
   )
+  const seed = wireBoolean(entry['seed'], `${where}.seed`, false)
+  if (seed && (decoded.type.kind !== 'concrete' || decoded.type.name !== 'INT')) {
+    throw new Error(`${where}.seed requires a concrete INT input`)
+  }
   const secret = wireBoolean(entry['secret'], `${where}.secret`, false)
   if (secret) {
     if (decoded.type.kind !== 'concrete' || decoded.type.name !== 'STRING' || pin || !sent || lazy
@@ -1753,6 +1779,7 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
     ...(!sent ? { sent: false as const } : {}),
     ...(hidden ? { hidden: true } : {}),
     ...(lazy ? { lazy: true } : {}),
+    ...(seed ? { seed: true as const } : {}),
     ...(onEdit.length > 0 ? { onEdit } : {}),
     ...(entry['readOnly'] !== undefined ? { readOnly: wireFormulated<boolean>(entry['readOnly'], `${where}.readOnly`, 'boolean') } : {}),
     ...(entry['disabled'] !== undefined ? { disabled: wireFormulated<boolean>(entry['disabled'], `${where}.disabled`, 'boolean') } : {}),
@@ -2149,7 +2176,7 @@ function decodeBodySchema(nodeType: string, wire: DinksterWireSchema, diags: Dia
   const derived = wire.derived === undefined ? {} : Object.fromEntries(
     Object.entries(wireObject(wire.derived, 'derived')).map(([name, text]) => [wireRowId(name, `derived.${name}`), wireString(text, `derived.${name}`)]),
   )
-  const validate = wire.validate === undefined ? [] : wireList(wire.validate, 'validate').map((rule, index) => wireRule(rule, `validate[${index}]`))
+  const validate = wire.validate === undefined ? [] : wireList(wire.validate, 'validate').map((rule, index) => wireRule(rule, `validate[${index}]`, diags))
   const menu = wire.menu === undefined ? [] : decodeRows(nodeType, wire.menu, 'menu', diags).map((row, index) => {
     if (row.kind !== 'button') throw new Error(`menu[${index}] is a Button`)
     return row
@@ -2693,6 +2720,7 @@ export function parseDinksterNodes(payload: DinksterNodesPayload): {
             'schema',
             'schema.dinkster.wireVersion',
             `${type}: unsupported schema wire version ${String(wire.schemaVersion)}`,
+            { data: { nodeType: type } },
           ),
         )
         continue
@@ -2704,15 +2732,18 @@ export function parseDinksterNodes(payload: DinksterNodesPayload): {
             'schema',
             'schema.dinkster.wireVersion',
             `${type}: schema wire version ${String(wire.schemaVersion)} does not match payload version ${String(wireVersion)}`,
+            { data: { nodeType: type } },
           ),
         )
         continue
       }
       const { schema, diagnostics: d } = parseDinksterSchema(type, wire)
-      diagnostics.push(...d)
+      diagnostics.push(...d.map((diagnostic) => ({ ...diagnostic, data: { ...diagnostic.data, nodeType: type } })))
       if (schema) schemas.set(type, schema)
     } catch (e) {
-      diagnostics.push(diag('error', 'schema', 'schema.parse.threw', `${type}: schema parse threw: ${e instanceof Error ? e.message : String(e)}`))
+      diagnostics.push(diag('error', 'schema', 'schema.parse.threw', `${type}: schema parse threw: ${e instanceof Error ? e.message : String(e)}`, {
+        data: { nodeType: type },
+      }))
     }
   }
   return { schemas, diagnostics }
@@ -2950,7 +2981,8 @@ export function uploadLimitsFromDinksterWire(payload: DinksterNodesPayload): Rea
   if (limits === null) return null
   if (typeof limits !== 'object' || limits === null || Array.isArray(limits)) return undefined
   const entries = Object.entries(limits)
-  if (!['generic', 'media/image', 'media/audio', 'media/video', 'media/model3d', 'data/latent'].every((kind) => Object.hasOwn(limits, kind))
+  const partial = (header as { uploadLimitsPartial?: unknown }).uploadLimitsPartial === true
+  if ((!partial && !['generic', 'media/image', 'media/audio', 'media/video', 'media/model3d', 'data/latent'].every((kind) => Object.hasOwn(limits, kind)))
     || entries.some(([, value]) => typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0)) return undefined
   return Object.fromEntries(entries) as Readonly<Record<string, number>>
 }

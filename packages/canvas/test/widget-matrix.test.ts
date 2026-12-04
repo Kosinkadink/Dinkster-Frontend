@@ -52,6 +52,7 @@ function controllerFor(scene: Scene, activate: (hit: unknown, x: number, y: numb
     getOverlay: () => ({}), setOverlay: () => {}, onSceneReplaced: () => () => {}, getBadges: () => ({}),
     getToolboxLayout: () => undefined,
     getDesignTokens: () => defaultTokens,
+    widgetRowStepperZone: () => defaultTokens.rowGeometry.stepperZone,
   } as never, { dispatch: () => ({ ok: true }), onWidgetActivate: activate })
   const click = (x: number, y: number) => {
     const event = { clientX: x, clientY: y, button: 0, pointerId: 1, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, preventDefault: () => {} }

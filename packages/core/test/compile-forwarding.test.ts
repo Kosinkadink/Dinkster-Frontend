@@ -154,6 +154,67 @@ const okPrompt = (doc: WorkflowDocument) => {
 // Focused lowering behavior
 // ---------------------------------------------------------------------------
 
+describe('unavailable boundary routes', () => {
+  const choice = schemaOf('Choice', [{ kind: 'choice', id: 'mode', required: true, default: 'on', shared: [], options: [
+    { key: 'on', rows: [input('in', { optional: true }), output('out'), group('images', 'image', input('image', { optional: true }))] },
+    { key: 'off', rows: [] },
+  ] }])
+  const choiceResolve = (type: string) => type === 'Choice' ? choice : resolve(type)
+
+  it('refuses a used broken fan-out regardless of the inactive target position', () => {
+    for (const kind of ['port', 'construct']) {
+      const valid = { kind, node: 'valid', port: kind === 'port' ? 'in' : 'images' }
+      const missing = { kind, node: 'gone', port: kind === 'port' ? 'in' : 'images' }
+      const inactive = { kind, node: 'choice', port: kind === 'port' ? 'mode.in' : 'mode.images' }
+      for (const [binds, ...alsoBinds] of [[valid, missing, inactive], [valid, inactive, missing], [inactive, valid, missing]]) {
+        const doc = docOf({
+          g0: { nodes: { source: { type: 'Src' }, sub: { type: '#sub' } }, links: [[['source', 'out'], ['sub', 'in']]] },
+          sub: { nodes: { valid: { type: kind === 'port' ? 'OptSink' : 'Batch' }, choice: { type: 'Choice', dynamic: { mode: { selected: 'off' } } } },
+            boundary: { inputs: [{ id: 'in', binds, alsoBinds }] } },
+        })
+        const derived = documentResolver(doc, choiceResolve)('#sub')!
+        const rows = elabInputsOf(elaborateInterface(derived, { values: {} }))
+        expect(rows[0]!.spec.unavailable?.code).toBe('boundary.danglingNode')
+        const result = compile({ ...inputOf(doc), resolve: choiceResolve, graphFeatures: ['absentInput'] })
+        expect(result.ok).toBe(false)
+        expect(!result.ok && result.diagnostics.some((d) => d.severity === 'error' && d.code === 'boundary.danglingNode')).toBe(true)
+      }
+    }
+    for (const kind of ['port', 'construct']) {
+      const valid = { kind, node: 'valid', port: kind === 'port' ? 'in' : 'images' }
+      const inactive = { kind, node: 'choice', port: kind === 'port' ? 'mode.in' : 'mode.images' }
+      const wrongShape = { kind: 'construct', node: 'other', port: 'weights' }
+      const cases = kind === 'port'
+        ? [[valid, valid, inactive], [inactive, valid, valid]]
+        : [[valid, wrongShape, inactive], [inactive, valid, wrongShape]]
+      const code = kind === 'port' ? 'boundary.duplicateBind' : 'boundary.constructShapeMismatch'
+      for (const [binds, ...alsoBinds] of cases) {
+        const doc = docOf({
+          g0: { nodes: { source: { type: 'Src' }, sub: { type: '#sub' } }, links: [[['source', 'out'], ['sub', 'in']]] },
+          sub: { nodes: { valid: { type: kind === 'port' ? 'OptSink' : 'Batch' }, other: { type: 'Weigh' }, choice: { type: 'Choice', dynamic: { mode: { selected: 'off' } } } },
+            boundary: { inputs: [{ id: 'in', binds, alsoBinds }] } },
+        })
+        const result = compile({ ...inputOf(doc), resolve: choiceResolve, graphFeatures: ['absentInput'] })
+        expect(result.ok).toBe(false)
+        expect(!result.ok && result.diagnostics.some((d) => d.severity === 'error' && d.code === code)).toBe(true)
+      }
+    }
+  })
+
+  it('preserves an inactive output explanation through a bypassed relay', () => {
+    const doc = docOf({
+      g0: { nodes: { sub: { type: '#sub' }, relay: { type: 'FallbackRelay', mode: 'bypassed' }, sink: { type: 'OptSink' } },
+        links: [[['sub', 'out'], ['relay', 'fallback']], [['relay', 'out'], ['sink', 'in']]] },
+      sub: { nodes: { choice: { type: 'Choice', dynamic: { mode: { selected: 'off' } } } },
+        boundary: { outputs: [{ id: 'out', binds: { kind: 'port', node: 'choice', port: 'mode.out' } }] } },
+    })
+    const result = compile({ ...inputOf(doc), resolve: choiceResolve, graphFeatures: ['absentInput'] })
+    expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+    if (!result.ok) return
+    expect(result.artifact.prompt.sink!.inputs.in).toEqual({ $absent: { reason: expect.stringContaining('not a row of the chosen option') } })
+  })
+})
+
 describe('widget output boundary lowering', () => {
   const leaf = (value: number): GraphSpec => ({
     nodes: { n: { type: 'IntValue', values: { value } } },
@@ -647,35 +708,6 @@ describe('whole constructs shown on a subgraph node', () => {
     expect(prompt['first.d.n']!.inputs).toEqual({ layers: description('base', 'glow'), 'layers.base': 0.25, 'layers.glow': 0.7 })
     // Nothing stored outside: the middle definition's description and value.
     expect(prompt['second.d.n']!.inputs).toEqual({ layers: description('base'), 'layers.base': 0.25 })
-  })
-
-  it('a wire to a retained counted output gives nothing through the boundary as on the plain node', () => {
-    const sinkInput = (doc: WorkflowDocument) => {
-      const result = compile({ ...inputOf(doc), resolve: (type: string) => constructSchemas[type],
-        graphFeatures: ['regions', 'absentInput'] })
-      expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
-      if (!result.ok) throw new Error('unreachable')
-      return result.artifact.dinksterGraph?.nodes.k
-    }
-    const plain = sinkInput(docOf({
-      g0: { nodes: { n: { type: 'CountSplit', values: { n: 1 } }, k: { type: 'Sink' } }, links: [[['n', 'outs.o2'], ['k', 'in']]] },
-    }))
-    const shown = sinkInput(docOf({
-      g0: {
-        nodes: { s: { type: '#split', values: { count: 1 } }, k: { type: 'Sink' } },
-        links: [[['s', 'outs.o2'], ['k', 'in']]],
-      },
-      split: {
-        nodes: { n: { type: 'CountSplit', values: { n: 3 } } },
-        boundary: {
-          inputs: [{ id: 'count', promoted: true, binds: { kind: 'port', node: 'n', port: 'n' } }],
-          outputs: [{ id: 'outs', binds: { kind: 'construct', node: 'n', port: 'outs' } }],
-        },
-      },
-    }))
-    for (const sink of [plain, shown]) expect(sink).toMatchObject({
-      inputs: { in: { $absent: { reason: expect.any(String) } } },
-    })
   })
 
   it('a subgraph node that stores no pick for an optional choice runs the definition\'s pick, through two levels', () => {

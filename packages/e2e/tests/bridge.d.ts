@@ -337,9 +337,14 @@ interface DinksterTestBridge {
       changed: { subscribe(listener: () => void): () => void }
     }
     commands: {
-      get(id: string): { id: string } | undefined
+      get(id: string): { id: string; run(): void | Promise<void> } | undefined
       register(command: { id: string; label: string; run(payload?: import('@dinkster/core').Json): void; enabled?: () => boolean }): () => void
     }
+    boards: {
+      entries: { get(): readonly { id: string; session: import('@dinkster/core').BoardSession }[] }
+      open(document: import('@dinkster/core').BoardDocument, title: string | undefined, baseUrl: string): { id: string }
+    }
+    pages: { open(id: string): void }
     searchRegistry: Pick<import('@dinkster/core').SearchRegistry, 'register'>
     menuRegistry: import('@dinkster/core').MenuRegistry
     flushPersistTabs(forceStage?: boolean): void
@@ -348,8 +353,8 @@ interface DinksterTestBridge {
     confirmStartupOwnership(): Promise<void>
     enableWorkspaceAuthority(): Promise<void>
     activeTab(): DinksterBridgeTab | undefined
-    createWorkflow(): DinksterBridgeTab
-    renameTab(id: string, title: string): void
+    createWorkflow(): Promise<DinksterBridgeTab>
+    renameTab(id: string, title: string): Promise<string | undefined>
     executionForTab(tab: DinksterBridgeTab): import('@dinkster/client').ExecutionState | undefined
     executionsForTab(tab: DinksterBridgeTab): readonly import('@dinkster/client').ExecutionState[]
     createRegion(tab: DinksterBridgeTab, graphId: string, position: { x: number; y: number }, kind: 'map' | 'fold' | 'while'):
@@ -496,6 +501,7 @@ interface DinksterTestBridge {
         baseUrl: string
         protocol: 'v1' | 'dinkster'
         scopedClient: Pick<import('@dinkster/client').RefreshableScopedClient, 'remoteChoices'>
+        lookups: Pick<import('@dinkster/client').LookupClient, 'request'>
         connection: Pick<import('@dinkster/client').DinksterConnection,
           'fetchMountSettings' | 'fetchMountLocations' | 'fetchModelSettings' | 'retryMount'> & {
           status: { get(): string }

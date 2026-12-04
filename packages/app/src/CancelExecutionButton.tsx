@@ -1,5 +1,6 @@
 import { Show } from 'solid-js'
 import { executionKey } from '@dinkster/core'
+import Square from 'lucide-solid/icons/square'
 import type { ExecutionState } from '@dinkster/client'
 import type { AppState } from './app-state.js'
 import { ProductButton } from './ProductControls.js'
@@ -22,6 +23,8 @@ export function CancelExecutionButton(props: {
   return (
     <Show when={canCancelExecution(props.execution)}>
       <ProductButton
+        icon={Square}
+        labels={[message('execution.cancel.pending'), message('execution.cancel.action')]}
         type="button"
         variant="danger"
         size="compact"

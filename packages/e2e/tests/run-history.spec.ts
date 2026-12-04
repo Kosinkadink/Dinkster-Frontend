@@ -174,7 +174,6 @@ test('a durable stamped record: click selects, the open action reopens the produ
   await chosenRunMenu(page, entry, 'Details')
   const details = entry.getByTestId('chosen-run-details')
   await expect(details).toContainText(/\d+ nodes ran, \d+ from cache/)
-  await expect(details).toContainText('State')
   await expect(details).not.toContainText(jobId)
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
   await chosenRunMenu(page, entry, 'Copy details')
@@ -203,49 +202,12 @@ test('a durable stamped record: click selects, the open action reopens the produ
   expect(after.type).toBe('dev.image.gradient')
 })
 
-test('a run\'s details name the workflow it was queued under, in both scopes, and say when none was recorded', async ({ page }) => {
-  const jobId = await queueAndComplete(page)
-  await expect.poll(async () => (await durableRecords()).some((record) => record.jobId === jobId)).toBe(true)
-  // Renaming the workflow afterwards leaves the run under the name it was queued with.
-  await page.evaluate(() => {
-    const app = window.__dinksterTest!.app
-    app.renameTab(app.activeTabId.get(), 'Renamed afterwards')
-  })
-  const workflowLine = (details: Locator) => details.locator('div').filter({ has: page.getByText('Workflow', { exact: true }) })
-
-  await openRailPanel(page, 'Runs')
-  await chooseRunScope(page, 'workflow')
-  const row = page.getByTestId('runs-panel').getByTestId('execution-row').first()
-  await expect(row.getByRole('button', { name: /^More for / })).toBeVisible()
-  await chosenRunMenu(page, row, 'Details')
-  await expect(workflowLine(row.getByTestId('chosen-run-details'))).toHaveText('WorkflowRun History')
-
-  await chooseRunScope(page, 'all')
-  const entry = entryFor(page, jobId)
-  await entry.click()
-  await chosenRunMenu(page, entry, 'Details')
-  await expect(workflowLine(entry.getByTestId('chosen-run-details'))).toHaveText('WorkflowRun History')
-
-  // A record kept before names were stored has none, and its details say so.
-  await page.route('**/api/history?*', async (route) => {
-    const response = await route.fetch()
-    const body = await response.json() as { records: Record<string, unknown>[] }
-    await route.fulfill({ response, json: { ...body, records: body.records.map(({ workflowName: _name, ...record }) => record) } })
-  })
-  await chooseRunScope(page, 'workflow')
-  await chooseRunScope(page, 'all')
-  const unnamed = entryFor(page, jobId)
-  await unnamed.click()
-  await chosenRunMenu(page, unnamed, 'Details')
-  await expect(workflowLine(unnamed.getByTestId('chosen-run-details'))).toHaveText('WorkflowNot recorded')
-})
-
 test('a run\'s row is named after the workflow it was queued under, through a rename and a reload, and keeps its state when none was recorded', async ({ page }) => {
   const jobId = await queueAndComplete(page)
   await expect.poll(async () => (await durableRecords()).some((record) => record.jobId === jobId)).toBe(true)
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app
-    app.renameTab(app.activeTabId.get(), 'Renamed afterwards')
+    return app.renameTab(app.activeTabId.get(), 'Renamed afterwards')
   })
 
   await openRailPanel(page, 'Runs')
@@ -320,7 +282,7 @@ test('two cached runs collapse into one expandable no-op history row', async ({ 
     // A chosen stored row's Details count what ran and what came from cache.
     await child.click()
     await chosenRunMenu(page, child, 'Details')
-    await expect(child.getByTestId('chosen-run-details')).toContainText(/0 ran, [1-9]\d* from cache/)
+    await expect(child.getByTestId('chosen-run-details')).toContainText(/0 nodes ran, [1-9]\d* from cache/)
   }
 })
 
@@ -332,7 +294,7 @@ test('Delete record and Clear finished act immediately and preserve assets and p
   const clear = runs.getByTestId('collection-source-action')
   await expect(runs.getByTestId('collection-empty')).toHaveAttribute('data-collection-state', 'empty')
   await page.screenshot({ path: info.outputPath('empty-history.png') })
-  await expect(clear).toBeDisabled()
+  await expect(clear).toHaveCount(0)
   const jobId = await queueAndComplete(page)
   const entry = entryFor(page, jobId)
   await expect(entry).toHaveCount(1)
@@ -402,7 +364,7 @@ test('Delete record and Clear finished act immediately and preserve assets and p
   await expect(clear).toBeDisabled()
   await search.fill('')
   await expect(runs.getByTestId('collection-empty')).toHaveAttribute('data-collection-state', 'empty')
-  await expect(clear).toBeDisabled()
+  await expect(clear).toHaveCount(0)
   expect(new Uint8Array(await (await fetch(assetUrl)).arrayBuffer())).toEqual(assetBytes)
   expect(new Uint8Array(await (await fetch(`${NATIVE_BACKEND}/api/assets/${encodeURIComponent(savedFile.asset.digest)}?scope=local`)).arrayBuffer())).toEqual(savedBytes)
   expect(await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc))).toBe(workflow)
@@ -425,7 +387,7 @@ test('a delete failure lands in Problems and keeps the record', async ({ page })
   await chosenRunMenu(page, entry, 'Delete record')
   await expect(entry.locator('.dinkster-confirmation')).toHaveCount(0)
   await expect(entry).toHaveAttribute('aria-selected', 'true')
-  await expect(page.getByTestId('problems-panel')).toContainText('history.deleteFailed')
+  await expect(page.getByTestId('problems-panel')).toContainText('The run record could not be deleted.')
   await expect(entry).toHaveCount(1)
   await chooseRunScope(page, 'workflow')
   await expect(page.getByTestId('runs-panel').getByTestId('execution-row')).toHaveCount(1)
@@ -490,12 +452,23 @@ test('runs lingering through a backend switch can never clear the incoming backe
 })
 
 test('with a page tab in front Runs shows all workflows, and the earlier choice returns on the workflow tab', async ({ page }) => {
-  await queueAndComplete(page)
+  const jobId = await queueAndComplete(page)
+  await page.evaluate(() => (window.__dinksterTest!.app.commands.get('workflow.new') as { id: string; run(): void }).run())
   await openRailPanel(page, 'Runs')
   const scope = page.getByTestId('runs-scope')
   const thisWorkflow = scope.getByRole('radio', { name: 'This workflow', exact: true })
   await chooseRunScope(page, 'workflow')
+  await expect(page.getByTestId('runs-panel')).toContainText('No runs for this workflow')
   const workflowTab = await page.evaluate(() => window.__dinksterTest!.app.activeTabId.get())
+  const boardTab = await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    app.settings.set('features.board.enabled', true)
+    ;(app.commands.get('board.new') as { id: string; run(): void }).run()
+    return app.activeTabId.get()
+  })
+  await expect(page.locator('.board-page-canvas')).toBeVisible()
+  await expect(scope).toHaveCount(0)
+  await expect(entryFor(page, jobId)).toBeVisible()
   const pageTab = await page.evaluate(() => {
     const pages = (window.__dinksterTest!.app as unknown as { pages: {
       register(page: unknown): unknown; open(id: string): { id: string } | undefined } }).pages
@@ -504,20 +477,20 @@ test('with a page tab in front Runs shows all workflows, and the earlier choice 
   })
   const showTab = (id: string) => page.evaluate((id) => window.__dinksterTest!.app.activeTabId.set(id), id)
 
-  // A page is not a workflow: All workflows shows, and This workflow stays in place but cannot be chosen.
-  await expect(scope).toHaveAttribute('data-selected-id', 'all')
+  await expect(scope).toHaveCount(0)
+  await expect(entryFor(page, jobId)).toBeVisible()
   await expect(page.getByTestId('runs-panel').getByText('No runs for this workflow')).toHaveCount(0)
-  await expect(thisWorkflow).toBeDisabled()
-  await expect(thisWorkflow).toHaveAccessibleDescription('A page is in front, not a workflow.')
-  await expect(scope.locator('.dinkster-segment').first()).toHaveAttribute('data-tooltip-label', 'A page is in front, not a workflow.')
 
   // Back on the workflow, its earlier choice returns; a choice of All workflows also survives the page.
   await showTab(workflowTab)
   await expect(scope).toHaveAttribute('data-selected-id', 'workflow')
   await expect(thisWorkflow).toBeEnabled()
   await chooseRunScope(page, 'all')
+  await showTab(boardTab)
+  await expect(scope).toHaveCount(0)
+  await expect(entryFor(page, jobId)).toBeVisible()
   await showTab(pageTab)
-  await expect(scope).toHaveAttribute('data-selected-id', 'all')
+  await expect(scope).toHaveCount(0)
   await showTab(workflowTab)
   await expect(scope).toHaveAttribute('data-selected-id', 'all')
 })

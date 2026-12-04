@@ -1,4 +1,5 @@
 import { For, Show } from 'solid-js'
+import type { LucideIcon } from 'lucide-solid'
 import { ProductButton, ProductSegmented } from './controls.js'
 import { ProductContextMenu } from './menu.js'
 import { ProblemLines, type ProblemBoxViewLine } from './problem-box.js'
@@ -21,7 +22,7 @@ export function ProductProblems(props: {
   readonly showOnCanvasLabel: string
   readonly copyDetailsLabel: string
   readonly blocks: readonly ProductProblemBlock[]
-  readonly fixAll?: { readonly label: string; readonly run: () => void } | undefined
+  readonly fixAll?: { readonly label: string; readonly icon?: LucideIcon | undefined; readonly run: () => void } | undefined
   readonly onScopeChange: (scope: 'workflow' | 'selection') => void
   readonly onActivate: (block: ProductProblemBlock) => void
   readonly onCopyDetails: (block: ProductProblemBlock) => void
@@ -33,7 +34,7 @@ export function ProductProblems(props: {
         { value: 'workflow', label: props.workflowLabel },
         { value: 'selection', label: props.selectionLabel },
       ]} onChange={(value) => props.onScopeChange(value as 'workflow' | 'selection')} />
-      <Show when={props.fixAll}>{(action) => <ProductButton fill="outline" onClick={action().run}>{action().label}</ProductButton>}</Show>
+      <Show when={props.fixAll}>{(action) => <ProductButton icon={action().icon} fill="outline" onClick={action().run}>{action().label}</ProductButton>}</Show>
     </div>
     <Show when={props.blocks.length > 0} fallback={<Show when={props.emptyLabel}><ProductPanelMessage message={props.emptyLabel} /></Show>}>
       <For each={props.blocks.map((block) => block.key)}>{(key) => {
@@ -45,7 +46,7 @@ export function ProductProblems(props: {
             { label: props.showOnCanvasLabel, onSelect: () => props.onActivate(block()) },
             { label: props.copyDetailsLabel, onSelect: () => props.onCopyDetails(block()) },
           ]}>
-          <div class="dinkster-problem-block">
+          <div class="dinkster-problem-block" data-key={key}>
             <div class="dinkster-problem-block-heading"><strong>{block().title}</strong><Show when={block().context}>{(context) => <span>{context()}</span>}</Show></div>
             <ProblemLines lines={block().lines} onAction={(line, action) => props.onAction(block(), line, action)} />
           </div>

@@ -117,6 +117,7 @@ describe('ProductModelList', () => {
     }
     try {
       expect(handle).toBeDefined()
+      expect(button(root, 'FLUX.1 dev').textContent).toContain('2 of 4 installed')
       handle!.focusFirst()
       expect(document.activeElement).toBe(button(root, 'FLUX.1 dev'))
       button(root, 'FLUX.1 dev').click()
@@ -208,7 +209,7 @@ describe('ProductModelList', () => {
     try {
       expect(root.textContent).not.toContain('flux-dev-fp8.safetensors')
       expect(button(root, 'FLUX.1 dev').textContent).toContain(
-        '1 here, 1 to download',
+        'Diffusion model - 1 of 2 installed',
       )
       button(root, 'FLUX.1 dev').click()
       expect(chosen).toEqual([])

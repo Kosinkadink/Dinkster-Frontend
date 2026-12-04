@@ -18,7 +18,7 @@ import { ProductTabs, type ProductTab } from './ProductTabs.js'
 import type { ShellRegion } from './shell-layout.js'
 import type { PanelDragModel, PanelDragTabFit } from './panel-drag.js'
 import { useAppMessage } from './locale.js'
-import { createProductMenuPresence, ProductTooltip, type VisibleTooltip } from '@dinkster/ui'
+import { createProductMenuPresence, ProductResizeHandle, ProductTooltip, type VisibleTooltip } from '@dinkster/ui'
 
 export function ShellTooltip(props: { readonly tip: VisibleTooltip }) {
   const message = useAppMessage()
@@ -791,6 +791,7 @@ export function FloatingPanelHost(props: {
   readonly onOpenWindow?: (() => void) | undefined
 }) {
   const message = useAppMessage()
+  let panelElement!: HTMLElement
   const [position, setPosition] = createSignal({
     x: Math.max(8, Math.min(window.innerWidth - 368, window.innerWidth - 720 + props.index * 28)),
     y: Math.max(8, Math.min(window.innerHeight - 448, 204 + props.index * 28)),
@@ -857,6 +858,7 @@ export function FloatingPanelHost(props: {
   }
   return (
     <section
+      ref={panelElement}
       class="floating-panel-window"
       classList={{ 'floating-panel-menu-open': placementMenu() !== undefined }}
       data-testid="floating-panel"
@@ -875,6 +877,7 @@ export function FloatingPanelHost(props: {
       <div class="floating-panel-content">
         {props.panel.component({ placement: 'floating', requestClose: props.onDock })}
       </div>
+      <ProductResizeHandle target={() => panelElement} label={message('common.resize', { label: props.panel.title })} />
       <Show when={menuPresence.value()} keyed>{(menu) => (
         <ContextMenu
           menu={{ x: menu.x, y: menu.y, worldX: 0, worldY: 0, get groups() { return placementMenuGroups() } }}

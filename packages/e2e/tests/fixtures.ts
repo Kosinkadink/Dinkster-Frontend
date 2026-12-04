@@ -124,33 +124,22 @@ export async function unfoldNodeEditor(page: Page, nodeId: string, inputId: stri
   return editor
 }
 
-/**
- * Opens a run's inspection and returns it: a finished chosen run's "Inspect
- * run" from its menu, or a running or queued run's Details fold.
- */
-export async function inspectRun(row: Locator): Promise<Locator> {
+/** Opens a finished run's Details menu action or a pending run's Details fold. */
+export async function executionDetails(row: Locator): Promise<Locator> {
   const chosen = row.getByTestId('chosen-run')
-  const fold = row.locator('details.runs-details')
-  // A running or queued row shows its outputs once its name is pressed.
+  const fold = row.locator('details[data-surface="runs"]')
   if (await chosen.count() === 0 && await fold.count() === 0) await row.locator('.run-row-name').click()
-  // A chosen run whose menu sits on its title line can have no box of its own, so presence is the check.
   await expect(chosen.or(fold).first()).toBeAttached()
   if (await chosen.count() > 0) {
-    const inspection = row.getByTestId('run-inspection')
-    if (await inspection.count() === 0) {
+    const details = row.getByTestId('run-details')
+    if (await details.count() === 0) {
       await row.getByRole('button', { name: /^More for / }).click()
-      await row.page().getByRole('menuitem', { name: 'Inspect run', exact: true }).click()
+      await row.page().getByRole('menuitem', { name: 'Details', exact: true }).click()
     }
-    await expect(inspection).toBeVisible()
-    return inspection
+    await expect(details).toBeVisible()
+    return details
   }
   if (!await fold.evaluate((element) => (element as HTMLDetailsElement).open)) await fold.locator('summary').click()
-  return fold
-}
-
-/** A run's activity card, inside its inspection; it stays found when the run finishes. */
-export async function executionDetails(row: Locator): Promise<Locator> {
-  await inspectRun(row)
   return row.getByTestId('run-details')
 }
 

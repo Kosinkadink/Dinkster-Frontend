@@ -391,9 +391,7 @@ describe('pairing', () => {
     }
     const leastLayout = layoutWith(['file0'])
     const least = leastLayout.rows.find((row) => row.kind === 'button')!
-    expect(least).toMatchObject({ remove: {
-      construct: 'files', member: 'file0', disabledReason: 'The group already has its fewest members.',
-    } })
+    expect(least.remove).toBeUndefined()
     expect(least.kind === 'button' && leastLayout.width - least.crossInset! - canvasPaintTokens.node.box.cross.size - least.inset - least.width!).toBeCloseTo(4)
     const offered = layoutWith([]).rows
     expect(offered.some((row) => row.kind === 'button')).toBe(false)
@@ -1369,7 +1367,7 @@ describe('sections', () => {
     expect(layout().rows.find((r) => r.kind === 'section')).not.toHaveProperty('hiddenPorts')
   })
 
-  it.each(['button', 'filled', 'link'] as const)('gives stored %s-grown members crosses, dimmed at the minimum, but none on offered members', (grows) => {
+  it.each(['button', 'filled', 'link'] as const)('gives stored %s-grown members crosses above the minimum, but none on offered members', (grows) => {
     const group: NodeSchema['body'][number] = {
       kind: 'group',
       id: 'prompts',
@@ -1396,11 +1394,9 @@ describe('sections', () => {
       // The cross stands as far inside the outline as before the field's end.
       expect(member.cross! - member.outlineRight).toBe(cross.fieldGap)
       expect(member.right - (member.cross! + cross.size)).toBe(cross.fieldGap)
-      expect(member.remove!.disabledReason).toBeUndefined()
     }
     expect(members.filter((m) => m.remove === undefined).map((m) => m.id)).toEqual(grows === 'button' ? [] : ['prompts.prompt3'])
-    expect(fields(['prompt0']).filter((m) => m.remove !== undefined).map((m) => m.remove!.disabledReason))
-      .toEqual(['The group already has its fewest members.'])
+    expect(fields(['prompt0']).filter((m) => m.remove !== undefined)).toEqual([])
     expect(fields(['prompt0', 'prompt1'], { ...defaultTokens, memberRemoveCross: false }).every((field) => field.cross === undefined && field.right === field.inset)).toBe(true)
   })
 

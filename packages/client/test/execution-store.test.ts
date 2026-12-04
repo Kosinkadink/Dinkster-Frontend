@@ -750,9 +750,41 @@ describe('recorded stream replay', () => {
     expect(state.endedAt).toBeDefined()
   })
 
-  it('validation_error: rejected before execution - store sees no execution', () => {
+  it('retains admission refusal codes and consumer inputs without claiming node execution', () => {
     const { store } = replay('validation_error')
     expect(store.executions.get().size).toBe(0)
+    const connection = asConnectionId('validation')
+    const ref = { connection, prompt: asPromptId('refused') }
+    const normalizer = new DinksterNormalizer(connection)
+    const artifact = {
+      prompt: {},
+      provenance: {
+        toSource: { consumer: 'nested.target' },
+        inputSources: { consumer: { first: { node: 'target', port: 'left' }, second: { node: 'target', port: 'right' } } },
+      },
+    } as never
+    for (const earlyRegistration of [false, true]) {
+      const queued = new ExecutionStore()
+      if (earlyRegistration) queued.register(ref, artifact)
+      for (const event of normalizer.normalize({ type: 'job_state', jobId: 'refused', state: 'failed', error: {
+        kind: 'validation', diagnostics: [
+          { code: 'list-into-scalar', severity: 'error', nodeId: 'consumer', inputId: 'first', message: 'Engine list refusal' },
+          { code: 'scalar-into-list', severity: 'error', nodeId: 'consumer', inputId: 'second', message: 'Engine single refusal' },
+        ],
+      } })) queued.apply(event)
+      if (!earlyRegistration) queued.register(ref, artifact)
+      expect(queued.get(ref)).toMatchObject({
+        status: 'error', nodes: { consumer: { state: 'error' } },
+        errors: [
+          { code: 'validation.list-into-scalar', origin: 'validation', message: 'Engine list refusal',
+            anchor: { execution: ref, occurrence: { instancePath: ['nested'], node: 'target' }, port: { node: 'target', port: 'left' } } },
+          { code: 'validation.scalar-into-list', origin: 'validation', message: 'Engine single refusal',
+            anchor: { execution: ref, occurrence: { instancePath: ['nested'], node: 'target' }, port: { node: 'target', port: 'right' } } },
+        ],
+      })
+      expect(queued.get(ref)?.startedAt).toBeUndefined()
+      normalizer.reset()
+    }
   })
 
   it('register after events (fast/cached run) merges, never clobbers state', () => {

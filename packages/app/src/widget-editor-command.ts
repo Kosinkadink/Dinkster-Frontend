@@ -47,10 +47,10 @@ export function widgetInputValueCommand(
   }
   // A choice shown whole on a subgraph node is picked on that node.
   if (owner?.valueKey !== undefined) {
-    return {
+    return withMaterializeFrames(owner.graphId, owner.nodeId, target.materialize, {
       command: 'dynamic.selectOption',
       params: { graphId: owner.graphId, nodeId: owner.nodeId, construct: owner.valueKey, option: String(value) },
-    }
+    })
   }
   return withMaterializeFrames(graphId, target.nodeId, target.materialize, {
     command: 'dynamic.selectOption',

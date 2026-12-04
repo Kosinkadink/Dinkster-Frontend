@@ -10,6 +10,7 @@ import {
   effectiveWidgetDefault,
   formatWidgetValue,
   numericStepConstraints,
+  t,
   widgetRepresentationChoices,
   type Json,
   type NodeSchema,
@@ -557,7 +558,7 @@ export function RowEditingExample(props: {
   const side = createMemo(() => {
     const target = openRow()
     if (!target) return undefined
-    const { row, help, facts } = target
+    const { node, row, help, numeric, facts } = target
     const looks =
       props.example.representation === undefined
         ? undefined
@@ -589,7 +590,8 @@ export function RowEditingExample(props: {
         <CanvasSidePart
           {...representation}
           facts={
-            defaultText == null ? [] : [{ key: 'default', value: defaultText }]
+            defaultText == null ? [] : [{ key: 'default', value: defaultText,
+              unbounded: row.spec.element !== undefined || !['INT', 'FLOAT', 'COLOR', 'BOOLEAN'].includes(row.spec.widgetType) }]
           }
           {...(help !== undefined ? { help: help! } : {})}
         />
@@ -605,7 +607,8 @@ export function RowEditingExample(props: {
     return (
       <CanvasSidePart
         {...representation}
-        {...(props.example.textLines ? { result: '3 lines' } : {})}
+        {...(props.example.textLines ? { result: '3 lines' }
+          : numeric ? { result: `= ${formatWidgetValue(node.node.values[row.valueKey], row.spec)}` } : {})}
         {...(row.controllerMode !== undefined
           ? {
               children: (
@@ -619,7 +622,7 @@ export function RowEditingExample(props: {
             }
           : {})}
         facts={facts.map((fact) => ({
-          key: fact.key,
+          key: t(fact.key === 'default' ? 'fieldSide.fieldDefault' : `fieldSide.${fact.key}`),
           value:
             fact.key === 'default' ? (
               <CanvasSideLink onClick={() => undefined}>
@@ -676,7 +679,7 @@ export function RowEditingExample(props: {
     const zoom = Math.max(1, props.example.scale)
     const sideBottom = Math.max(
       current.screen.height,
-      (current.sideTop + (current.sideMaxHeight ?? sideSize().height)) * zoom,
+      (current.sideTop + Math.min(current.sideMaxHeight ?? Infinity, sideSize().height)) * zoom,
     )
     stage.style.height = `${Math.max(canvas.clientHeight, current.screen.y + sideBottom + MARGIN) + (props.example.listRoom ?? 0)}px`
   })
@@ -714,7 +717,9 @@ export function RowEditingExample(props: {
                 : {})}
               rowWidth={current().width}
               label={current().row.label}
+              subgraphMark={current().row.subgraphMark !== undefined}
               value={fieldText(current().value)}
+              initialValue={formatWidgetValue(current().value, current().row.spec)}
               onInput={() => undefined}
               inputLabel={current().row.label}
               {...(props.example.textLines

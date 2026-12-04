@@ -187,7 +187,7 @@ describe('RuntimeSettingsPanel', () => {
     const { root } = mount({ categories: { granted: categories, available: categories }, settings: {
       'dtype-policy': section({ diffusion: 'auto', textEncoder: 'float16', vae: 'float32' }, { mutability: 'on-worker-restart' }),
       jobs: section({ maxRunningJobs: 2 }),
-      'fp8-matmul': section(false, { writable: false }),
+      'fp8-matmul': section(false, { writable: false, default: true }),
       'engine-policy': section({ preview: 'latent2rgb' }, { writable: false }),
       logging: section({ level: 'info', overrides: {} }, { writable: false }),
     } }, update, true)
@@ -205,7 +205,9 @@ describe('RuntimeSettingsPanel', () => {
     expect(root.querySelector('[role="alert"]')?.textContent).toBe('Only two jobs are allowed')
     expect(root.querySelector('[role="switch"]')).toBeNull()
     const locked = root.querySelector('output')!.closest('section')!
-    expect(locked.textContent).toContain('latent2rgb')
+    expect(root.textContent).not.toContain('engine-policy')
+    expect(root.textContent).not.toContain('latent2rgb')
+    expect(locked.querySelector('[aria-disabled="true"]')).toBeNull()
     expect(locked.querySelectorAll('.dinkster-settings-note')).toHaveLength(1)
     expect(locked.textContent).toContain('This engine does not allow changing these settings from here.')
     expect([...locked.querySelectorAll('output')].map((item) => item.textContent)).toContain('Info')

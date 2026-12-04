@@ -27,9 +27,81 @@ async function choosePage(page: Page, id: string) {
   await expect(link).toHaveAttribute('aria-current', 'page')
 }
 
-/** Opens a page by its own link; the light theme is reached by `theme=light`. */
-const openPage = (page: Page, id: string, theme: 'dark' | 'light' = 'dark') =>
-  page.goto(`/?page=${id}${theme === 'light' ? '&theme=light' : ''}#canvas`)
+/** Opens a page by its own link. */
+const openPage = (page: Page, id: string, _theme: 'dark' = 'dark') =>
+  page.goto(`/?page=${id}#canvas`)
+
+test('Field names use the unused room before their drawn values', async ({ page }) => {
+  const bundle = await build({
+    configFile: false,
+    logLevel: 'error',
+    plugins: [solid()],
+    build: { write: false, lib: {
+      entry: fileURLToPath(new URL('./fixtures/row-labels.tsx', import.meta.url)),
+      name: 'rowLabelsFixture', formats: ['iife'],
+    } },
+  })
+  const output = Array.isArray(bundle) ? bundle[0] : bundle
+  if (!output || !('output' in output)) throw new Error('Missing row-label fixture bundle')
+  const script = output.output.find((item) => item.type === 'chunk')
+  if (!script) throw new Error('Missing row-label fixture script')
+  await openPage(page, 'row-states')
+  await page.evaluate(() => document.fonts.ready)
+  await page.addScriptTag({ content: script.code })
+  const { samples, policies, idle, edits } = await page.evaluate(() => (window as typeof window & {
+    rowLabelsFixture: typeof import('./fixtures/row-labels.jsx')
+  }).rowLabelsFixture.mount())
+  const strength = samples.find((sample) => sample.width === 153 && sample.kind === 'Number' && sample.label === 'strength' && sample.value === 0.75)!
+  expect(strength.draws.map((draw) => draw.text)).toContain('strength')
+  expect(strength.draws.map((draw) => draw.text)).toContain('0.75')
+  for (const sample of samples) {
+    const name = sample.draws.find((draw) => draw.align === 'left')!
+    const value = sample.draws.find((draw) => draw.align === 'right')!
+    expect(value.left - name.right, `${sample.kind}, ${sample.width}, ${sample.label}`).toBeGreaterThanOrEqual(5)
+    if (name.text.endsWith('...')) expect(name.text.slice(0, -3).replace(/\s/g, '').length).toBeGreaterThanOrEqual(3)
+  }
+  for (const sample of [...samples, ...policies]) {
+    for (const draw of sample.draws) expect(draw.text).not.toMatch(/\s\.\.\./)
+  }
+  for (const sample of policies.filter((sample) => sample.width === 220)) {
+    const name = sample.draws.find((draw) => draw.align === 'left')!.text
+    expect(name === sample.label).toBe(sample.label.length <= 6)
+  }
+  const wholeValue = policies.find((sample) => sample.label === 'choice' && sample.width === 130)!
+  expect(wholeValue.draws.find((draw) => draw.align === 'right')!.text).toBe('abcdefghijk')
+  expect(wholeValue.draws.find((draw) => draw.align === 'left')!.text).not.toBe('choice')
+  const noRoom = policies.find((sample) => sample.label === 'choice' && sample.width === 95)!
+  expect(noRoom.draws.find((draw) => draw.align === 'left')!.text).not.toBe('choice')
+  for (const sample of policies.filter((sample) => sample.label === 'populated')) {
+    expect(sample.draws.map((draw) => draw.text)).toContain('populated')
+    const value = sample.width === 168 ? Array.isArray(sample.value) ? '3 selected' : '3 lines'
+      : Array.isArray(sample.value) ? 'DPM++ 2M SDE, Euler, DPM++ 2M' : '# Heading (3 lines)'
+    expect(sample.draws.find((draw) => draw.align === 'right')!.text).toBe(value)
+  }
+  const files = (width: number) => policies.find((sample) => sample.label === 'files' && sample.width === width)!.draws.map((draw) => draw.text)
+  expect(files(150)).toContain('5 assets')
+  expect(files(300)).toEqual(expect.arrayContaining(['files', 'a.png', 'clip.webm +3']))
+  expect(files(600)).toEqual(expect.arrayContaining(['files', 'a.png', 'clip.webm', 'c.png', 'd.png', 'e.png']))
+  expect(edits[0]).toBe(idle)
+  for (let index = 1; index < 7; index++) expect(edits[index]!.length).toBeLessThanOrEqual(edits[index - 1]!.length)
+  expect(edits[6]).toBe(edits[3])
+  expect(edits[7]).toBe(edits[0])
+  expect(edits[3]!.length).toBeLessThan(edits[0]!.length)
+  await page.evaluate(() => (window as typeof window & {
+    rowLabelsFixture: typeof import('./fixtures/row-labels.jsx')
+  }).rowLabelsFixture.mountTyping())
+  const input = page.getByRole('textbox', { name: 'Drag name' })
+  const label = page.locator('.dinkster-canvas-field-label')
+  await expect(label).toHaveText(idle)
+  const typed: string[] = []
+  for (const value of ['10', '100', '1000', '999', '1000', '1']) {
+    await input.fill(value)
+    typed.push((await label.textContent())!)
+  }
+  expect(typed[5]).toBe(typed[2])
+  expect(typed[2]!.length).toBeLessThan(idle.length)
+  for (let index = 1; index < typed.length; index++) expect(typed[index]!.length).toBeLessThanOrEqual(typed[index - 1]!.length)
+})
 
 test('import wording follows phase changes without resizing the node', async ({ page }) => {
   const bundle = await build({
@@ -62,7 +134,7 @@ test('import wording follows phase changes without resizing the node', async ({ 
     await state('waiting')
     await expect(page.getByText('Waiting', { exact: true })).toBeVisible()
     await expect(page.getByRole('progressbar')).toHaveAccessibleName('Waiting for another file')
-    await expect(page.locator('[title="Waiting for another file"]')).toBeVisible()
+    await expect(page.locator('[data-tooltip-label="Waiting for another file"]')).toBeVisible()
     await state('checking')
     await expect(page.getByText('Checking the file', { exact: true })).toBeVisible()
   }
@@ -86,6 +158,13 @@ test('copy amounts and Stop stay readable without widening the node', async ({ p
     const stop = card.getByRole('button', { name: 'Stop', exact: true })
     await expect(amount).toBeVisible()
     await expect(stop).toBeVisible()
+    const heading = card.locator('.dinkster-canvas-file-copy-heading')
+    await expect(heading).not.toHaveAttribute('title')
+    await heading.hover()
+    const help = page.getByRole('tooltip')
+    await expect(help).toContainText('Copying to input, 210 of 512 MB')
+    await page.keyboard.press('Escape')
+    await expect(help).toHaveCount(0)
     expect(await amount.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
     const amountBox = (await amount.boundingBox())!
     const stopBox = (await stop.boundingBox())!
@@ -389,7 +468,7 @@ test('Save target shared fold-out distinguishes rest, typing and a reopened wire
     reducedMotion: 'reduce',
   })
   try {
-    for (const theme of ['dark', 'light'] as const) {
+    for (const theme of ['dark'] as const) {
       await openPage(page, 'save-target-box', theme)
       const section = page
         .getByRole('heading', { name: 'Shared fold-out editor', exact: true })
@@ -851,7 +930,7 @@ test('Step curves draw exact horizontal holds and vertical jumps without a histo
 }) => {
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
-  for (const theme of ['dark', 'light'] as const) {
+  for (const theme of ['dark'] as const) {
     await page.setViewportSize({ width: 1280, height: 1000 })
     await openPage(page, 'in-node-editors', theme)
     const canvas = page.getByTestId('in-node-editor-hook-keyframes-curve')
@@ -1182,7 +1261,7 @@ test('Open rows use a quiet outline and preserve keyboard focus and side-part co
   expect(await key.evaluate((element) => getComputedStyle(element).color)).toBe(
     await palette('--dinkster-text-secondary'),
   )
-  for (const theme of ['dark', 'light'] as const) {
+  for (const theme of ['dark'] as const) {
     await openPage(page, 'row-editing', theme)
     await cardsReady(page, 'row-editing', theme)
     for (const id of ['number-right', 'text-right', 'focus-number']) {
@@ -1281,7 +1360,7 @@ test('Problems blocks keep repairs separate from canvas navigation and expose de
   await expect(page.getByTestId('problems-mixed-compact').getByRole('button', { name: 'Fix all', exact: true })).toHaveCount(0)
 })
 
-for (const theme of ['dark', 'light'] as const) {
+for (const theme of ['dark'] as const) {
   test(`Solver problems name their node once on each surface, ${theme}`, async ({
     page,
   }) => {
@@ -1298,7 +1377,13 @@ for (const theme of ['dark', 'light'] as const) {
       [
         'type-list-error',
         'Blur image',
-        'Image needs one image, but Load images sends a list of images.',
+        'This input takes one value and a list is wired to it.',
+        'error',
+      ],
+      [
+        'type-list-needed',
+        'Combine images',
+        'This input takes a list and one value is wired to it.',
         'error',
       ],
       [
@@ -1469,6 +1554,18 @@ for (const theme of ['dark', 'light'] as const) {
       }) => {
         const errors: string[] = []
         page.on('pageerror', (error) => errors.push(error.message))
+        if (id === 'row-file-previews') {
+          // Cellular connections can reduce auto preloading to metadata without decoding a frame.
+          const session = await page.context().newCDPSession(page)
+          await session.send('Network.enable')
+          await session.send('Network.emulateNetworkConditions', {
+            offline: false,
+            latency: 1,
+            downloadThroughput: 10_000_000,
+            uploadThroughput: 10_000_000,
+            connectionType: 'cellular3g',
+          })
+        }
         await page.setViewportSize({ width: 1440, height: 1000 })
         await openPage(page, id, theme)
         await expect(

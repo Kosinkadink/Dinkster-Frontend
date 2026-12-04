@@ -56,7 +56,7 @@ export function partialExecutionButtons(
     id,
     icon,
     label,
-    ...(reason !== undefined ? { disabled: true, reason } : {}),
+    ...(reason !== undefined ? { reason } : {}),
   })
   return [
     button('core.queueUpToHere', 'play-to', t('canvas.hover.toolbox.upTo'), availability.upTo),

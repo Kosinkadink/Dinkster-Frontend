@@ -19,6 +19,7 @@ import {
   semanticDesignTokens,
   type AutomaticState,
   type CommandInvocation,
+  type CommandOutcome,
   type EditorSizing,
   type HostUiProviderV1,
   type Json,
@@ -31,7 +32,9 @@ import {
   type WidgetSpec,
 } from '@dinkster/core'
 import { defaultTokens, typeColor, type DynamicEditOwner } from '@dinkster/canvas'
+import { ProductResizeHandle } from '@dinkster/ui'
 import type { AppState, Tab } from './app-state.js'
+import { isReadOnlyTab } from './editors.js'
 import { RequestFailure } from '@dinkster/client'
 import { failureMessage } from './request-failure.js'
 import { ModalSurface } from './ModalSurface.js'
@@ -131,8 +134,8 @@ export interface WidgetEditorState {
   readonly spec: WidgetSpec | undefined
   /** Resolved row view, including a user-selected presentation override. */
   readonly viewId?: string
-  /** Declared row contract when an unavailable kind uses the raw editor. */
-  readonly anchorSpec?: WidgetSpec
+  /** Row contract for raw fallback, or the anticipated contract of an options edit. */
+  anchorSpec?: WidgetSpec
   /**
    * The input's declared schema TypeExpr (widget rows carry it; value
    * sources declare none). ASSET editors gate multi-select on it per the
@@ -164,6 +167,8 @@ export interface WidgetEditorState {
     readonly help?: string
     /** Deeper record choices edit the root selection and have no default of their own. */
     readonly recordSelectionDepth?: number
+    /** The mark shown before a promoted field's name on its node row. */
+    readonly subgraphMark?: boolean
     /** The raw stored value when the field opened (null when none was stored). */
     readonly storedAtOpen: Json
     readonly optional?: true
@@ -178,10 +183,12 @@ export interface WidgetEditorState {
      * automatic.
      */
     readonly automatic?: () => AutomaticState
+    /** Ask the current automatic lookup again without storing a value. */
+    readonly retryAutomatic?: () => void
     /** Where a click opened a text row, in client coordinates. */
     readonly caret?: { readonly x: number; readonly y: number }
-    /** The editor now shows a popover instead of the row, so the canvas draws the row again. */
-    readonly handOff?: () => void
+    /** Draw the row while its editor shows a popover; false restores the in-row editor. */
+    readonly handOff?: (popover?: boolean) => void
     /** The row's fields worked out by a declared lookup; absent when it declares none. */
     readonly lookups?: RowLookups
   }
@@ -207,6 +214,8 @@ export interface WidgetEditorState {
 
 export interface WidgetEditorProps {
   app: AppState
+  /** An exposed host may store an editor's writes as private card overrides. */
+  dispatchEdit?: (invocation: CommandInvocation) => CommandOutcome | Promise<CommandOutcome>
   /** Visible host region that floating child surfaces must not leave. */
   boundary?: HTMLElement
   /** Plain value: the host's keyed Show remounts this component per open. */
@@ -301,12 +310,13 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
       gap: 0,
     })
     el.style.position = useViewport ? 'fixed' : ''
-    el.style.maxWidth = `${placement.maxWidth}px`
-    el.style.maxHeight = `${placement.maxHeight}px`
+    el.style.maxWidth = `${Math.min(placement.maxWidth, ed.hostUi?.sizing?.max?.width ?? Infinity)}px`
+    el.style.maxHeight = `${Math.min(placement.maxHeight, ed.hostUi?.sizing?.max?.height ?? Infinity)}px`
     el.style.left = `${placement.left}px`
     el.style.top = `${placement.top}px`
   }
   const bindPopover = (el: HTMLDivElement): void => {
+    popoverResize?.disconnect()
     popoverEl = el
     window.addEventListener('resize', clampPopover)
     if (typeof ResizeObserver !== 'undefined') {
@@ -339,12 +349,12 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
   const [commitPending, setCommitPending] = createSignal(false)
   const [commitError, setCommitError] = createSignal<string>()
   const commitCommand = async (invocation: CommandInvocation, closeOnAccept = true): Promise<boolean> => {
-    if (!live || commitPending() || ed.tab.execution) return false
+    if (!live || commitPending() || isReadOnlyTab(ed.tab)) return false
     const store = ed.tab.store
     setCommitPending(true)
     setCommitError(undefined)
     try {
-      const outcome = await props.app.dispatchEditTo(ed.tab, invocation)
+      const outcome = await (props.dispatchEdit?.(invocation) ?? props.app.dispatchEditTo(ed.tab, invocation))
       if (!live || ed.tab.store !== store) return false
       if (!outcome.ok) {
         setCommitError(outcome.diagnostics[0]?.message ?? message('widgetEditor.commitRefused'))
@@ -432,7 +442,8 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
       ...popoverStyle,
       width: `${width}px`,
       height: `${height}px`,
-      ...(sizing.resizable === true ? { resize: 'both' as const } : {}),
+      'min-width': `${sizing.min?.width ?? 0}px`,
+      'min-height': `${sizing.min?.height ?? 0}px`,
     }
   }
   const bindHostUiPopover = (el: HTMLDivElement): void => {
@@ -467,6 +478,9 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
           errorText="Unable to render extension widget editor."
         />
       </div>
+      <Show when={ed.hostUi?.sizing?.resizable === true}>
+        <ProductResizeHandle target={() => popoverEl!} label={message('common.resize', { label: ed.label })} />
+      </Show>
     </div>
   )
   const EditorContent = () => props.implementation !== undefined ? (

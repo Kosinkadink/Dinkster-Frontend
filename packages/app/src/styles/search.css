@@ -82,6 +82,7 @@
   box-shadow: none;
 }
 .search-input-shell[data-variant='toolbar'] .search-input { min-height: calc(var(--dinkster-control-compact-height) - 2px); font-size: inherit; }
+.search-input-shell[data-variant='toolbar'] .search-input-clear { height: calc(var(--dinkster-control-compact-height) - 2px); }
 
 .search-result-preview {
   min-width: 0;

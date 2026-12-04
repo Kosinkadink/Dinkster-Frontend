@@ -64,19 +64,23 @@ export function createTextCompletions(host: WidgetEditorProps, isLive: () => boo
 
   const completionContext = (): TextWidgetEditorContext | undefined => {
     if (!text || ed.spec === undefined || ed.target.kind !== 'input') return undefined
-    const node = ed.tab.store.doc.graphs[ed.graphId]?.nodes[ed.target.nodeId]
+    const owner = ed.target.familyOwner
+    const graphId = owner?.graphId ?? ed.graphId
+    const nodeId = owner?.nodeId ?? ed.target.nodeId
+    const inputId = owner?.valueKey ?? ed.target.valueKey
+    const node = ed.tab.store.doc.graphs[graphId]?.nodes[nodeId]
     if (node === undefined) return undefined
     let spec = ed.spec
     const schema = host.app.registryForTab(ed.tab)?.resolve(node.type)
     if (schema?.mirror?.kind === 'expression' && isMathExpressionGrammar(schema.mirror.grammarVersion) &&
-      ed.target.valueKey === 'expression' && spec.textCompletions !== undefined) {
+      inputId === 'expression' && spec.textCompletions !== undefined) {
       const names = new Set(elabInputsOf(elaborateInterface(schema, node, undefined, { promoteGhosts: false }))
         .flatMap((input) => input.apiName === undefined ? [] : [input.apiName.split('.').at(-1)]))
       spec = { ...spec, textCompletions: { items: spec.textCompletions.items.filter((item) =>
         !/^[a-z]$/.test(item.value) || names.has(item.value)) } }
     }
     return {
-      graphId: ed.graphId, nodeId: ed.target.nodeId, inputId: ed.target.valueKey, nodeType: node.type, spec,
+      graphId, nodeId, inputId, nodeType: node.type, spec,
     }
   }
   const closeCompletions = (): void => {

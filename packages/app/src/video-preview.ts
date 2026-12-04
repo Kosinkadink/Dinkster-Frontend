@@ -12,7 +12,6 @@ export interface VideoInspection {
   readonly fps?: number
   readonly frameCount?: number
   readonly frameCountKind?: string
-  readonly notice?: string
   readonly index: number
   readonly count: number
   readonly canSelectFrame: boolean
@@ -81,7 +80,6 @@ export async function videoInspectionFor(
       ? Math.min(defaultCount, limit) : undefined
     return {
       ...videoTiming(result.video?.descriptor.meta),
-      ...(result.video?.notice === undefined ? {} : { notice: result.video.notice }),
       index, count,
       canSelectFrame: capability('frame') !== undefined,
       ...(thumbnailCount === undefined ? {} : { thumbnailCount }),

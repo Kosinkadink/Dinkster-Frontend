@@ -14,6 +14,55 @@ afterEach(() => {
 })
 
 describe('App View queue button component', () => {
+  it('offers adding a queue button only when the active workflow has a target', async () => {
+    const app = prepareWorkflowApp(new AppState())
+    app.settings.set('features.appView.enabled', true)
+    app.registerSchemas([{
+      type: 'QueueOutput', displayName: 'Queue output', category: 'test', source: 'v3', isOutputNode: true, body: [],
+    }])
+    const workflow = {
+      format: 'dinkster-workflow' as const, formatVersion: 1 as const, lineage: 'queue-palette-empty', root: 'root',
+      graphs: {
+        root: { id: 'root', name: 'Workflow', links: {}, nets: {}, reroutes: {}, nextOrdinal: 1, nodes: {} },
+      },
+      view: { graphs: { root: { nodes: {} } } },
+    }
+    await app.openDocument(workflow, 'Empty workflow')
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(() => <AppView app={app} />, root)
+    ;(root.querySelector('[data-testid="app-view-arrange-toggle"]') as HTMLButtonElement).click()
+    await Promise.resolve()
+    expect(root.querySelector('[data-testid="app-layout-add-text"]')).not.toBeNull()
+    expect(root.querySelector('[data-testid="app-layout-add-group"]')).not.toBeNull()
+    expect(root.querySelector('[data-testid="app-layout-add-queue"]')).toBeNull()
+
+    await app.openDocument({
+      ...workflow, lineage: 'queue-palette-target',
+      graphs: {
+        root: { ...workflow.graphs.root, nextOrdinal: 2, nodes: {
+          target: { id: 'target', type: 'QueueOutput', values: {} },
+        } },
+      },
+    }, 'Workflow with target')
+    await Promise.resolve()
+    ;(root.querySelector('[data-testid="app-view-arrange-toggle"]') as HTMLButtonElement).click()
+    await Promise.resolve()
+    const addQueue = root.querySelector<HTMLButtonElement>('[data-testid="app-layout-add-queue"]')!
+    expect(addQueue).not.toBeNull()
+    expect(addQueue.disabled).toBe(false)
+    addQueue.click()
+    await Promise.resolve()
+    expect(root.querySelector('[data-testid="app-layout-queue-button"]')?.textContent).toContain('Run')
+    expect(app.activeTab()!.store.doc.ext?.['dinkster.appLayout']).toMatchObject({
+      desktop: { items: expect.arrayContaining([
+        expect.objectContaining({ kind: 'queue', targets: [{ graphId: 'root', nodeId: 'target' }] }),
+      ]) },
+    })
+    dispose()
+    app.dispose()
+  })
+
   it('replaces the full-run fallback with named partial actions and an accessible target picker', async () => {
     const app = prepareWorkflowApp(new AppState())
     app.settings.set('features.appView.enabled', true)

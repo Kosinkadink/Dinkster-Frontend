@@ -1,6 +1,36 @@
 /** Geometry shared by widget painting and interaction for after-generate chips. */
 
-import { canvasPaintTokens, type RowGeometry } from './tokens.js'
+import { formatWidgetValue, isNumberWidget, t as translate, type Json } from '@dinkster/core'
+import type { LayoutRow } from './layout.js'
+import { measureWidth, rowLabelFloor } from './text-fit.js'
+import { canvasPaintTokens, type DesignTokens, type RowGeometry } from './tokens.js'
+
+/** Automatic numbers keep their readout before the name and edge controls. */
+export function automaticNumberLayout(
+  row: Extract<LayoutRow, { kind: 'widget' }>,
+  value: Json | undefined,
+  width: number,
+  tokens: DesignTokens,
+  ctx: CanvasRenderingContext2D,
+): { readonly stepperZone: number } | undefined {
+  if (value !== undefined || row.automatic === undefined || row.kept !== undefined
+    || !isNumberWidget(row.spec)
+    || (row.viewId !== 'core.number' && row.viewId !== 'core.slider')) return undefined
+  const paint = canvasPaintTokens.widget
+  const marks = (row.readOnly ? paint.readOnlyMark.size + paint.readOnlyMark.gap : 0)
+    + (row.subgraphMark === undefined ? 0 : paint.subgraphMark.size + paint.subgraphMark.gap)
+  const dot = row.automatic.state === 'default' ? paint.automaticDot.radius * 2 + paint.automaticDot.gap : 0
+  const mode = row.controllerMode !== undefined && tokens.widgetEditing === 'in-row'
+    ? paint.modeIconLead + paint.modeIconSize + paint.modeIconGap : 0
+  const readout = Math.ceil(measureWidth(ctx, formatWidgetValue(row.automatic.value, row.spec)))
+    + measureWidth(ctx, translate('automaticField.auto')) + paint.valueWordGap + dot + mode + paint.textPadding * 2
+  const labelFloor = marks + rowLabelFloor(ctx, row.label) + tokens.rowGeometry.stepperLabelInset + paint.labelValueGap
+  const fieldRight = row.controllerMode !== undefined && tokens.widgetEditing !== 'in-row'
+    ? controllerChipTextRight(width, tokens.rowHeight, tokens.rowGeometry) : undefined
+  const stepperZone = labelFloor + readout <= (fieldRight ?? width - tokens.rowGeometry.stepperZone) - tokens.rowGeometry.stepperZone
+    ? tokens.rowGeometry.stepperZone : 0
+  return { stepperZone }
+}
 
 /** Half-extent shared by the numeric and combo edge glyphs. */
 export const EDGE_ACTION_GLYPH_HALF = canvasPaintTokens.controller.glyphHalf

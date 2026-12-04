@@ -125,6 +125,7 @@ function canvasViewControlsFixture(appViewEnabled = true, lens = { id: 'standard
   const [activeView, setActiveView] = createSignal<string>(GRAPH_EDITOR_KIND)
   const [viewMenuOpen, setViewMenuOpen] = createSignal(false)
   const [lensMenuOpen, setLensMenuOpen] = createSignal(false)
+  const [disabled, setDisabled] = createSignal(false)
   const selectView = vi.fn((kind: string) => {
     setActiveView(kind)
     setViewMenuOpen(false)
@@ -136,7 +137,7 @@ function canvasViewControlsFixture(appViewEnabled = true, lens = { id: 'standard
   const dispose = render(() => (
     <CanvasViewControls
       drilled={false}
-      disabled={false}
+      disabled={disabled()}
       activeView={activeView()}
       appViewEnabled={appViewEnabled}
       activeLens={lens}
@@ -154,7 +155,7 @@ function canvasViewControlsFixture(appViewEnabled = true, lens = { id: 'standard
       onSetAllNetsDisplay={setAllNetsDisplay}
     />
   ), root)
-  return { root, selectView, selectLens, setAllNetsDisplay, setViewMenuOpen, setLensMenuOpen, dispose }
+  return { root, selectView, selectLens, setAllNetsDisplay, setViewMenuOpen, setLensMenuOpen, setDisabled, dispose }
 }
 
 describe('icon bar', () => {
@@ -195,6 +196,29 @@ describe('icon bar', () => {
 })
 
 describe('canvas view controls', () => {
+  it('hides unavailable view controls and their open menu without changing the lens control', () => {
+    const { root, setDisabled, setViewMenuOpen, setLensMenuOpen, dispose } = canvasViewControlsFixture()
+    const lens = root.querySelector('[data-testid="lens-switcher"]')!
+    setViewMenuOpen(true)
+    expect(root.querySelector('.view-menu')).not.toBeNull()
+    setDisabled(true)
+    expect(root.querySelector('[data-testid="views-switcher"]')).toBeNull()
+    expect(root.querySelector('.view-menu')).toBeNull()
+    expect(root.querySelector('.canvas-chrome-divider')).toBeNull()
+    expect(root.querySelector('[data-testid="lens-switcher"]')).toBe(lens)
+    click(lens)
+    expect(root.querySelector('.lens-menu')?.textContent).toContain('Lenses')
+    setLensMenuOpen(false)
+    setViewMenuOpen(false)
+    setDisabled(false)
+    const view = root.querySelector<HTMLButtonElement>('[data-testid="views-switcher"]')!
+    expect(view.disabled).toBe(false)
+    expect(root.querySelector('.canvas-chrome-divider')).not.toBeNull()
+    click(view)
+    expect(root.querySelector('[data-testid="net-display-all-tags"]')).not.toBeNull()
+    dispose()
+  })
+
   it('omits App View when its feature is disabled without hiding graph controls', () => {
     const { root, setViewMenuOpen, dispose } = canvasViewControlsFixture(false)
     setViewMenuOpen(true)
@@ -475,19 +499,18 @@ describe('Dinkster app menu', () => {
     dispose()
   })
 
-  it('exposes disabled Save semantics without dispatching it', async () => {
+  it('omits unavailable Save without dispatching it', async () => {
     const { root, save, dispose } = menuFixture(true)
     click(root.querySelector('[data-testid="dinkster-menu-button"]')!)
     await new Promise<void>((resolve) => queueMicrotask(resolve))
-    const saveItem = root.querySelector('[data-item-id="workflow.save"]')!
-    expect(saveItem.getAttribute('aria-disabled')).toBe('true')
+    expect(root.querySelector('[data-item-id="workflow.save"]')).toBeNull()
     root.querySelector('[data-testid="context-menu"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
     root.querySelector('[data-testid="context-menu"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     expect(save).not.toHaveBeenCalled()
     dispose()
   })
 
-  it('does not dispatch a disabled command row by mouse', () => {
+  it('does not open an application menu containing only unavailable commands', () => {
     const commands = new CommandRegistry()
     const settings = new SettingsRegistry(undefined)
     const keybindings = new KeybindingRegistry(settings)
@@ -500,16 +523,16 @@ describe('Dinkster app menu', () => {
       <DinksterAppMenu commands={commands} keybindings={keybindings} />
     ), root)
     click(root.querySelector('[data-testid="dinkster-menu-button"]')!)
-    const item = root.querySelector('[data-item-id="edit.undo"]')!
-    expect(item.getAttribute('aria-disabled')).toBe('true')
-    item.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    expect(root.querySelector('[data-item-id="edit.undo"]')).toBeNull()
+    expect(root.querySelector('[role="menu"]')).toBeNull()
+    expect(root.querySelector('[data-testid="dinkster-menu-button"]')?.getAttribute('aria-expanded')).toBe('false')
     expect(undo).not.toHaveBeenCalled()
     dispose()
   })
 
   it('tracks undo and redo availability from the active document history', async () => {
     const app = prepareWorkflowApp(new AppState())
-    const tab = app.createWorkflow()
+    const tab = await app.createWorkflow()
     const root = document.createElement('div')
     document.body.append(root)
     const dispose = render(() => (
@@ -521,8 +544,8 @@ describe('Dinkster app menu', () => {
     ), root)
 
     click(root.querySelector('[data-testid="dinkster-menu-button"]')!)
-    expect(root.querySelector('[data-item-id="edit.undo"]')?.getAttribute('aria-disabled')).toBe('true')
-    expect(root.querySelector('[data-item-id="edit.redo"]')?.getAttribute('aria-disabled')).toBe('true')
+    expect(root.querySelector('[data-item-id="edit.undo"]')).toBeNull()
+    expect(root.querySelector('[data-item-id="edit.redo"]')).toBeNull()
     click(root.querySelector('[data-testid="dinkster-menu-button"]')!)
 
     expect((await app.dispatchTo(tab, {
@@ -539,9 +562,9 @@ describe('Dinkster app menu', () => {
     dispose()
   })
 
-  it('disables canvas commands without a bridge and keeps fit enabled with an empty selection', () => {
+  it('omits canvas commands without a bridge and keeps fit available with an empty selection', async () => {
     const app = prepareWorkflowApp(new AppState())
-    app.createWorkflow()
+    await app.createWorkflow()
     const fitSelection = vi.fn()
     const root = document.createElement('div')
     document.body.append(root)
@@ -554,8 +577,8 @@ describe('Dinkster app menu', () => {
     ), root)
 
     click(root.querySelector('[data-testid="dinkster-menu-button"]')!)
-    expect(root.querySelector('[data-item-id="edit.selectAll"]')?.getAttribute('aria-disabled')).toBe('true')
-    expect(root.querySelector('[data-item-id="view.fitSelection"]')?.getAttribute('aria-disabled')).toBe('true')
+    expect(root.querySelector('[data-item-id="edit.selectAll"]')).toBeNull()
+    expect(root.querySelector('[data-item-id="view.fitSelection"]')).toBeNull()
     app.canvasBridge.set({
       selectedNodes: () => [],
       groupMembers: () => undefined,
@@ -580,6 +603,31 @@ describe('Dinkster app menu', () => {
 })
 
 describe('canvas context menu availability', () => {
+  it('omits unavailable actions and empty submenus without leaving empty sections or menus', () => {
+    const action = (id: string, disabled = false) => ({ id, label: id, disabled, action: { kind: 'host' as const, action: id } })
+    const [groups, setGroups] = createSignal<readonly ResolvedMenuGroup[]>([
+      { group: 'empty-first', items: [action('unavailable-first', true)] },
+      { group: 'first', items: [action('first')] },
+      { group: 'empty-middle', items: [{ id: 'empty-parent', label: 'Empty parent', children: [action('unavailable-child', true)] }] },
+      { group: 'last', items: [{ id: 'parent', label: 'Parent', children: [action('unavailable-nested', true), action('available-nested')] }] },
+      { group: 'empty-last', items: [action('unavailable-last', true)] },
+    ])
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(() => <ContextMenu
+      menu={{ x: 10, y: 20, worldX: 10, worldY: 20, get groups() { return groups() } }}
+      onInvoke={() => undefined} onClose={() => undefined}
+    />, root)
+    expect([...root.querySelectorAll('[data-item-id]')].map((item) => item.getAttribute('data-item-id'))).toEqual(['first', 'parent'])
+    expect(root.querySelectorAll('[role="separator"]')).toHaveLength(1)
+    root.querySelector('[data-item-id="parent"]')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    expect(root.querySelector('[data-item-id="unavailable-nested"]')).toBeNull()
+    expect(root.querySelector('[data-item-id="available-nested"]')).not.toBeNull()
+    setGroups([{ group: 'empty', items: [action('unavailable', true)] }])
+    expect(root.querySelector('[role="menu"]')).toBeNull()
+    dispose()
+  })
+
   it.each([
     ['en', 'Clear unused slots', 'Clear unused slots on 2 nodes'],
     ['zh', '\u6e05\u9664\u672a\u4f7f\u7528\u7684\u63d2\u69fd', '\u6e05\u9664 2 \u4e2a\u8282\u70b9\u4e0a\u672a\u4f7f\u7528\u7684\u63d2\u69fd'],
@@ -618,7 +666,7 @@ describe('canvas context menu availability', () => {
     }
   })
 
-  it('marks create empty subgraph aria-disabled and refuses invocation for a frozen tab', () => {
+  it('omits create empty subgraph for a frozen tab', () => {
     const registry = createMenuRegistry()
     for (const contribution of coreMenuContributions()) registry.register(contribution)
     const doc = {
@@ -644,9 +692,7 @@ describe('canvas context menu availability', () => {
         onClose={() => undefined}
       />
     ), root)
-    const item = root.querySelector('[data-item-id="core.canvas.createSubgraph"]')!
-    expect(item.getAttribute('aria-disabled')).toBe('true')
-    item.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    expect(root.querySelector('[data-item-id="core.canvas.createSubgraph"]')).toBeNull()
     expect(onInvoke).not.toHaveBeenCalled()
     expect(root.querySelector('[data-testid="context-menu"]')).not.toBeNull()
     dispose()
@@ -1918,7 +1964,84 @@ describe('DockZoneHost', () => {
   })
 })
 
-describe('left rail tooltip hover session', () => {
+describe('tooltip hover sessions', () => {
+  it('swaps strip previews immediately and remembers only a visible, undismissed session during return grace', () => {
+    vi.useFakeTimers()
+    const root = document.createElement('div')
+    const strip = document.createElement('div')
+    strip.dataset['tooltipSession'] = 'tabs'
+    strip.setAttribute('data-tooltip-session-return', '')
+    const first = document.createElement('button')
+    first.dataset['tooltipLabel'] = 'Workflow'
+    const second = document.createElement('button')
+    second.dataset['tooltipLabel'] = 'Board'
+    const outside = document.createElement('button')
+    outside.dataset['tooltipLabel'] = 'Other help'
+    strip.append(first, second)
+    root.append(strip, outside)
+    document.body.append(root)
+    const controller = new TooltipController(() => 500)
+    controller.register({ id: 'dom', resolve: (target) => ({ lines: [(target as { label: string }).label] }) })
+    const detach = attachDomTooltips(root, controller)
+    const move = (from: HTMLElement, to: HTMLElement) => {
+      from.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: to }))
+      to.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, relatedTarget: from }))
+    }
+    try {
+      move(document.body, first)
+      vi.advanceTimersByTime(250)
+      move(first, second)
+      vi.advanceTimersByTime(249)
+      expect(controller.visible).toBeUndefined()
+      vi.advanceTimersByTime(1)
+      expect(controller.visible?.lines).toEqual(['Board'])
+      move(second, first)
+      expect(controller.visible?.lines).toEqual(['Workflow'])
+      move(first, document.body)
+      expect(controller.visible).toBeUndefined()
+      vi.advanceTimersByTime(DOM_TOOLTIP_SESSION_GRACE_MS - 1)
+      move(document.body, second)
+      expect(controller.visible?.lines).toEqual(['Board'])
+      move(second, document.body)
+      vi.advanceTimersByTime(DOM_TOOLTIP_SESSION_GRACE_MS)
+      move(document.body, first)
+      expect(controller.visible).toBeUndefined()
+      vi.advanceTimersByTime(499)
+      expect(controller.visible).toBeUndefined()
+      vi.advanceTimersByTime(1)
+      expect(controller.visible?.lines).toEqual(['Workflow'])
+
+      // Empty strip space must not prevent immediate hiding at its outer edge.
+      move(first, strip)
+      move(strip, document.body)
+      expect(controller.visible).toBeUndefined()
+      move(document.body, first)
+      expect(controller.visible?.lines).toEqual(['Workflow'])
+      move(first, outside)
+      expect(controller.visible).toBeUndefined()
+      move(outside, second)
+      expect(controller.visible).toBeUndefined()
+      move(second, document.body)
+      move(document.body, first)
+      expect(controller.visible).toBeUndefined()
+      vi.advanceTimersByTime(500)
+      expect(controller.visible?.lines).toEqual(['Workflow'])
+
+      for (const dismiss of [
+        () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })),
+        () => first.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })),
+      ]) {
+        move(first, document.body)
+        dismiss()
+        move(document.body, second)
+        expect(controller.visible).toBeUndefined()
+        vi.advanceTimersByTime(500)
+        expect(controller.visible?.lines).toEqual(['Board'])
+        move(second, first)
+      }
+    } finally { detach() }
+  })
+
   it('keeps keyboard help when the pointer leaves an unrelated canvas without a session', () => {
     const root = document.createElement('div')
     const target = document.createElement('button')

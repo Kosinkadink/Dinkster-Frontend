@@ -39,20 +39,19 @@ test('a dropped image wire offers compatible installed nodes and blueprints and 
   await page.clock.install()
   const search = page.getByTestId('node-search-wire')
   await expect(search.getByRole('listbox').getByRole('option')).toHaveText([
-    'Image Batch to Listinto batch', 'Image Statsinto image',
-    'Blend Imagesinto first', 'Invert Imageinto image', 'Save Image (PGM)into image',
-    'Upscale image 2xinto image', 'Rerouteinto value',
+    'Image Statsinto image', 'Blend Imagesinto first', 'Image Batch to Listinto batch',
+    'Invert Imageinto image', 'Rerouteinto value', 'Save Image (PGM)into image', 'Upscale image 2xinto image',
   ])
   await expect(search.getByRole('option').locator('.dinkster-search-row-icon > svg')).toHaveCount(7)
   const dot = search.locator('.dinkster-search-chip .dinkster-search-chip-dot')
   await expect(dot).toBeVisible()
   await expect(dot.locator('circle')).toHaveAttribute('fill', '#64B5F6')
-  const chip = search.getByRole('group', { name: 'Takes image', exact: true })
+  const chip = search.getByRole('group', { name: 'Input: image', exact: true })
   await expect(chip).not.toHaveAttribute('title')
   await expect(chip).toHaveText('image')
   await chip.hover()
   await page.clock.fastForward(1000)
-  await expect(page.getByRole('tooltip')).toHaveText('Takes image')
+  await expect(page.getByRole('tooltip')).toHaveText('Input: image')
   await page.keyboard.press('Escape')
   await expect(page.getByRole('tooltip')).toHaveCount(0)
   expect(await chip.evaluate((element) => {
@@ -63,7 +62,7 @@ test('a dropped image wire offers compatible installed nodes and blueprints and 
   const field = search.getByRole('combobox', { name: 'Search nodes', exact: true })
   await field.focus()
   await field.press('Enter')
-  await expect(page.getByTestId('node-search-wire-chosen')).toHaveText('Place Image Batch to List connected into batch')
+  await expect(page.getByTestId('node-search-wire-chosen')).toHaveText('Place Image Stats connected into image')
   await search.getByRole('tab', { name: 'Blueprints', exact: true }).click()
   await expect(search.getByRole('listbox').getByRole('option')).toHaveText(['Upscale image 2xinto image'])
   await search.getByRole('tab', { name: 'All', exact: true }).click()
@@ -80,16 +79,17 @@ test('recent entries, categories, type menus and installation actions stay on th
   await expect(before.getByRole('group', { name: 'Recent', exact: true }).getByRole('option')).toHaveText([
     'Gradient Imagedev / image', 'Image Statsdev / image',
   ])
-  await before.getByRole('group', { name: 'Categories', exact: true }).getByRole('option', { name: 'Notes 1', exact: true }).click()
+  await before.getByRole('button', { name: 'Category', exact: true }).click()
+  await before.getByRole('menuitemcheckbox', { name: 'Notes (1)', exact: true }).click()
   await expect(before.getByRole('listbox').getByRole('option')).toHaveText(['Number to Textdev / image'])
-  await page.getByRole('button', { name: 'All categories', exact: true }).click()
-  await expect(before.getByRole('group', { name: 'Categories', exact: true })).toBeVisible()
+  await before.getByRole('button', { name: 'Remove category: Notes', exact: true }).click()
+  await expect(before.getByRole('group', { name: 'Recent', exact: true })).toBeVisible()
 
   const typed = page.getByTestId('node-search-typed')
   await typed.scrollIntoViewIfNeeded()
   // Deliver the outside scroll event before opening a menu that dismisses on scroll.
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
-  for (const direction of ['Takes', 'Gives'] as const) {
+  for (const direction of ['Inputs', 'Outputs'] as const) {
     const trigger = typed.getByRole('button', { name: direction, exact: true })
     await expect(trigger).not.toHaveAttribute('title')
     await expect(trigger).toHaveText(direction)
@@ -109,30 +109,30 @@ test('recent entries, categories, type menus and installation actions stay on th
       }
     }))
     for (const position of positions) {
-      expect(position.side).toBe(direction === 'Takes' ? 'before' : 'after')
+      expect(position.side).toBe(direction === 'Inputs' ? 'before' : 'after')
       expect(position.gap).toBeGreaterThanOrEqual(8)
       expect(position.minimumGap).toBe('8px')
     }
-    await expect(typed.getByRole('menuitemcheckbox', { name: `${direction} image`, exact: true }).locator('circle')).toHaveAttribute('fill', '#64B5F6')
-    await expect(typed.getByRole('menuitemcheckbox', { name: `${direction} Any type`, exact: true })).toHaveCount(0)
+    await expect(typed.getByRole('menuitemcheckbox', { name: `${direction === 'Inputs' ? 'Input:' : 'Output:'} image`, exact: true }).locator('circle')).toHaveAttribute('fill', '#64B5F6')
+    await expect(typed.getByRole('menuitemcheckbox', { name: `${direction === 'Inputs' ? 'Input:' : 'Output:'} Any type`, exact: true })).toHaveCount(0)
     await page.keyboard.press('Escape')
   }
-  await typed.getByRole('button', { name: 'Gives', exact: true }).click()
-  await typed.getByRole('menuitemcheckbox', { name: 'Gives string', exact: true }).click()
+  await typed.getByRole('button', { name: 'Outputs', exact: true }).click()
+  await typed.getByRole('menuitemcheckbox', { name: 'Output: string', exact: true }).click()
   await expect(typed.getByRole('listbox').getByRole('option')).toHaveText(['Image Statsdev / image'])
-  await typed.getByRole('button', { name: 'Gives', exact: true }).click()
-  await expect(typed.getByRole('menuitemcheckbox', { name: 'Gives string', exact: true })).toBeChecked()
-  await typed.getByRole('menuitemcheckbox', { name: 'Gives string', exact: true }).click()
+  await typed.getByRole('button', { name: 'Outputs', exact: true }).click()
+  await expect(typed.getByRole('menuitemcheckbox', { name: 'Output: string', exact: true })).toBeChecked()
+  await typed.getByRole('menuitemcheckbox', { name: 'Output: string', exact: true }).click()
   await typed.getByRole('option', { name: /Upscale Image with Model.*Not installed/ }).click()
   await expect(page.getByTestId('node-search-typed-chosen')).toHaveText('Install Upscale Image with Model')
 
-  const takes = typed.getByRole('button', { name: 'Takes', exact: true })
+  const takes = typed.getByRole('button', { name: 'Inputs', exact: true })
   await takes.click()
-  await typed.getByRole('menuitemcheckbox', { name: 'Takes image', exact: true }).click()
+  await typed.getByRole('menuitemcheckbox', { name: 'Input: image', exact: true }).click()
   await expect(typed.getByRole('option', { name: /Gradient Image/ })).toHaveCount(0)
   await expect(typed.getByRole('option', { name: /Blend Images/ })).toBeVisible()
   await takes.press('ArrowDown')
-  await expect(typed.getByRole('menuitemcheckbox', { name: 'Takes image', exact: true })).toBeChecked()
+  await expect(typed.getByRole('menuitemcheckbox', { name: 'Input: image', exact: true })).toBeChecked()
   await page.keyboard.press('Escape')
   await expect(typed.getByRole('menu')).toHaveCount(0)
   await expect(takes).toBeFocused()
@@ -141,7 +141,7 @@ test('recent entries, categories, type menus and installation actions stay on th
 test('type menus open on the first click and align their right edge inside wide and narrow searches', async ({ page }) => {
   for (const width of [1280, 600, 390, 360, 240]) {
     await page.setViewportSize({ width, height: 1000 })
-    for (const direction of ['Takes', 'Gives']) {
+    for (const direction of ['Inputs', 'Outputs']) {
       await page.goto('/#node-search')
       await page.reload()
       const search = page.getByTestId('node-search-typed')
@@ -157,7 +157,7 @@ test('type menus open on the first click and align their right edge inside wide 
       expect(bounds.x + bounds.width).toBeCloseTo(Math.min(width - 8, Math.max(8 + bounds.width, anchor.x + anchor.width)), 1)
       const searchBounds = (await search.boundingBox())!
       expect(bounds.x + bounds.width).toBeLessThanOrEqual(searchBounds.x + searchBounds.width)
-      if (direction === 'Gives') {
+      if (direction === 'Outputs') {
         const dots = await menu.locator('.dinkster-search-chip-dot').evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().right))
         expect(dots).toHaveLength(5)
         expect(Math.max(...dots) - Math.min(...dots)).toBeLessThan(0.5)
@@ -171,24 +171,24 @@ test('type menus open on the first click and align their right edge inside wide 
 test('list filters keep plain names, directional pin shapes and whole-list input admission', async ({ page }) => {
   await page.goto('/#node-search')
   const search = page.getByTestId('node-search-typed')
-  for (const direction of ['Takes', 'Gives']) {
+  for (const direction of ['Inputs', 'Outputs']) {
     await search.scrollIntoViewIfNeeded()
     await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
     await search.getByRole('button', { name: direction, exact: true }).click()
     const menu = search.getByRole('menu')
     await expect(menu.getByRole('menuitemcheckbox')).toHaveText(['image', 'image list', 'image file', 'int', 'string'])
-    await expect(menu.getByRole('menuitemcheckbox', { name: `${direction} image list`, exact: true }).locator('.dinkster-search-chip-dot')).toHaveAttribute('data-shape', 'diamond')
-    await expect(menu.getByRole('menuitemcheckbox', { name: `${direction} image`, exact: true }).locator('.dinkster-search-chip-dot')).toHaveAttribute('data-shape', 'circle')
-    await menu.getByRole('menuitemcheckbox', { name: `${direction} image list`, exact: true }).click()
-    await expect(search.getByRole('listbox').getByRole('option')).toHaveText(direction === 'Takes'
+    await expect(menu.getByRole('menuitemcheckbox', { name: `${direction === 'Inputs' ? 'Input:' : 'Output:'} image list`, exact: true }).locator('.dinkster-search-chip-dot')).toHaveAttribute('data-shape', 'diamond')
+    await expect(menu.getByRole('menuitemcheckbox', { name: `${direction === 'Inputs' ? 'Input:' : 'Output:'} image`, exact: true }).locator('.dinkster-search-chip-dot')).toHaveAttribute('data-shape', 'circle')
+    await menu.getByRole('menuitemcheckbox', { name: `${direction === 'Inputs' ? 'Input:' : 'Output:'} image list`, exact: true }).click()
+    await expect(search.getByRole('listbox').getByRole('option')).toHaveText(direction === 'Inputs'
       ? ['Image List to Batchdev / image', 'Image Statsdev / image']
       : ['Image Batch to Listdev / image'])
-    await search.getByRole('button', { name: `Remove ${direction} image list`, exact: true }).click()
+    await search.getByRole('button', { name: `Remove ${direction === 'Inputs' ? 'Input:' : 'Output:'} image list`, exact: true }).click()
   }
   const wire = page.getByTestId('node-search-list-wire')
-  await expect(wire.getByRole('group', { name: 'Takes image list', exact: true })).toHaveText('image list')
+  await expect(wire.getByRole('group', { name: 'Input: image list', exact: true })).toHaveText('image list')
   await expect(wire.locator('.dinkster-search-chip .dinkster-search-chip-dot')).toHaveAttribute('data-shape', 'diamond')
-  await expect(wire.getByRole('option')).toHaveText(['Image List to Batchinto images', 'Image Statsinto image'])
+  await expect(wire.getByRole('option')).toHaveText(['Image Statsinto image', 'Image List to Batchinto images'])
 })
 
 test('picked requirements keep order, require all types and support individual or empty-query Backspace removal', async ({ page }, testInfo) => {
@@ -198,21 +198,21 @@ test('picked requirements keep order, require all types and support individual o
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
   const choose = async (direction: string, type: string) => {
     await search.getByRole('button', { name: direction, exact: true }).click()
-    const filter = search.getByRole('textbox', { name: direction === 'Takes' ? 'Filter input types' : 'Filter output types', exact: true })
+    const filter = search.getByRole('textbox', { name: direction === 'Inputs' ? 'Filter input types' : 'Filter output types', exact: true })
     await expect(filter).toBeFocused()
     await expect(filter).toHaveValue('')
     await filter.fill(type.toUpperCase())
-    await expect(search.getByRole('menuitemcheckbox', { name: `${direction} ${type}`, exact: true })).toBeVisible()
+    await expect(search.getByRole('menuitemcheckbox', { name: `${direction === 'Inputs' ? 'Input:' : 'Output:'} ${type}`, exact: true })).toBeVisible()
     await filter.press('Enter')
     await expect(search.getByRole('menu')).toHaveCount(0)
     await expect(search.getByRole('combobox')).toBeFocused()
   }
-  await choose('Gives', 'string')
-  await choose('Takes', 'image list')
+  await choose('Outputs', 'string')
+  await choose('Inputs', 'image list')
   const chips = search.locator('.dinkster-search-field > [role="group"]')
   await expect(chips).toHaveText(['string', 'image list'])
-  await expect(chips.nth(0)).toHaveAccessibleName('Gives string')
-  await expect(chips.nth(1)).toHaveAccessibleName('Takes image list')
+  await expect(chips.nth(0)).toHaveAccessibleName('Output: string')
+  await expect(chips.nth(1)).toHaveAccessibleName('Input: image list')
   await expect(search.getByRole('option')).toHaveText(['Image Statsdev / image'])
   const field = search.getByRole('combobox')
   await expect(field).toHaveValue('image')
@@ -221,10 +221,10 @@ test('picked requirements keep order, require all types and support individual o
   await field.press('Backspace')
   await expect(chips).toHaveCount(2)
   await search.screenshot({ path: testInfo.outputPath('requirements-two-chips-dark.png') })
-  await search.getByRole('button', { name: 'Takes', exact: true }).click()
-  await expect(search.getByRole('menuitemcheckbox', { name: 'Takes image list', exact: true })).toBeChecked()
-  await expect(search.getByRole('menuitemcheckbox', { name: 'Takes int', exact: true })).toBeVisible()
-  const diamond = search.getByRole('menuitemcheckbox', { name: 'Takes image list', exact: true }).locator('.dinkster-search-chip-dot')
+  await search.getByRole('button', { name: 'Inputs', exact: true }).click()
+  await expect(search.getByRole('menuitemcheckbox', { name: 'Input: image list', exact: true })).toBeChecked()
+  await expect(search.getByRole('menuitemcheckbox', { name: 'Input: int', exact: true })).toBeVisible()
+  const diamond = search.getByRole('menuitemcheckbox', { name: 'Input: image list', exact: true }).locator('.dinkster-search-chip-dot')
   await expect(diamond).toHaveCSS('width', '13.75px')
   await expect(chips.nth(1).locator('.dinkster-search-chip-dot')).toHaveCSS('width', '13.75px')
   await search.screenshot({ path: testInfo.outputPath('requirements-list-menu-dark.png') })
@@ -232,24 +232,24 @@ test('picked requirements keep order, require all types and support individual o
   await field.fill('')
   await field.press('Backspace')
   await expect(chips).toHaveCount(1)
-  await expect(chips).toHaveAccessibleName('Gives string')
+  await expect(chips).toHaveAccessibleName('Output: string')
   await expect(field).toBeFocused()
-  await choose('Takes', 'image')
-  await search.getByRole('button', { name: 'Remove Gives string', exact: true }).click()
-  await expect(chips).toHaveAccessibleName('Takes image')
+  await choose('Inputs', 'image')
+  await search.getByRole('button', { name: 'Remove Output: string', exact: true }).click()
+  await expect(chips).toHaveAccessibleName('Input: image')
   await expect(field).toBeFocused()
-  await choose('Takes', 'image')
+  await choose('Inputs', 'image')
   await expect(chips).toHaveCount(0)
-  await choose('Gives', 'image')
-  await choose('Gives', 'string')
+  await choose('Outputs', 'image')
+  await choose('Outputs', 'string')
   await expect(search.getByRole('option')).toHaveCount(0)
-  await choose('Gives', 'image')
+  await choose('Outputs', 'image')
   await expect(search.getByRole('option')).toHaveText(['Image Statsdev / image', 'Number to Textdev / image'])
-  await choose('Gives', 'string')
-  await choose('Takes', 'image file')
+  await choose('Outputs', 'string')
+  await choose('Inputs', 'image file')
   await expect(search.getByRole('option', { name: /Blend Images/ })).toBeVisible()
-  await choose('Gives', 'image list')
-  await choose('Takes', 'int')
+  await choose('Outputs', 'image list')
+  await choose('Inputs', 'int')
   await expect(chips).toHaveText(['image file', 'image list', 'int'])
   await expect(search.getByRole('option')).toHaveCount(0)
   for (const width of [600, 360, 240]) {
@@ -326,7 +326,7 @@ test('custom menu content keeps string names, separate descriptions and selectio
       const target = key === 'ArrowDown' ? plain : described
       await expect(target).toBeFocused()
       await expect(target).toBeInViewport({ ratio: 1 })
-      await expect(menu.getByRole('menuitem', { name: 'Unavailable image type', exact: true })).toBeDisabled()
+      await expect(menu.getByRole('menuitem', { name: 'Unavailable image type', exact: true })).toHaveCount(0)
       expect(await page.evaluate(() => [window.scrollX, window.scrollY])).toEqual(scroll)
       await page.keyboard.press('Escape')
       await expect(trigger).toBeFocused()

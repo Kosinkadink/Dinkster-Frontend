@@ -99,7 +99,6 @@ test('closed save destinations retain their written prefix and one ellipsis for 
   await openTargets(page)
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
-    app.settings.set('dinkster.theme', 'dark')
     app.registerSchemas([{
       type: 'MappedSave', displayName: 'Save image', category: 'test', source: 'v3', isOutputNode: true,
       body: [
@@ -192,7 +191,6 @@ test('a closed mapped destination hover reads the full open-row destination befo
   await openTargets(page)
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
-    app.settings.set('dinkster.theme', 'dark')
     app.registerSchemas([{
       type: 'MappedSave', displayName: 'Save image', category: 'test', source: 'v3', isOutputNode: true,
       body: [

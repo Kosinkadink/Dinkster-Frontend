@@ -15,6 +15,8 @@ export interface SchemaRegistry {
   readonly schemas: ReadonlyMap<string, NodeSchema>
   readonly diagnostics: readonly Diagnostic[]
   readonly resolve: SchemaResolver
+  /** Readable identity retained when a catalog declaration cannot be decoded. */
+  readonly unreadableNodes?: ReadonlyMap<string, { readonly displayName?: string; readonly pack?: string }>
   /**
    * Pack presentation table (Dinkster native only; ComfyUI V1 has no pack
    * provenance). Keys are the pack ids NodeSchema.pack refers to.
@@ -65,7 +67,7 @@ export interface SchemaRegistry {
   readonly composing?: true
 }
 
-export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>
+export type FetchLike = (url: string, init?: RequestInit & { readonly expectedStatuses?: readonly number[] }) => Promise<Response>
 
 export type SubmitResult =
   | {

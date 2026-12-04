@@ -35,7 +35,6 @@ const groups = [
 
 const settings: readonly Setting[] = [
   { id: 'dinkster.locale', label: 'Language', group: 'general', section: 'Appearance', value: 'Automatic', options: ['Automatic', 'English', 'Chinese'] },
-  { id: 'dinkster.theme', label: 'Theme', group: 'general', section: 'Appearance', value: 'Dark', options: ['Dark', 'Light'] },
   { id: 'shell.activityBar.visible', label: 'Activity bar visible', group: 'general', section: 'Workspace', value: true },
   { id: 'tooltips.delayMs', label: 'Tooltip delay', group: 'general', section: 'Workspace', value: 500, unit: 'ms' },
   { id: 'shell.layout.left.width', label: 'Left panel size', group: 'general', section: 'Workspace', value: 380, unit: 'px' },

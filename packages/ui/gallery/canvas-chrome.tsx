@@ -223,7 +223,7 @@ function ViewExampleCard(props: { readonly example: ViewExample }) {
 }
 
 const runs = [
-  { id: 'ready', canQueue: true, caption: 'Run keeps its green outline; the runs list beside it takes the subtle outline of the canvas bars.' },
+  { id: 'ready', canQueue: true, caption: 'Run has a dim green fill; the runs list beside it takes the subtle outline of the canvas bars.' },
   { id: 'off', canQueue: false, caption: 'With nothing to run, only Run goes quiet: muted text, no fill. The runs list still works and keeps its look.' },
 ] as const
 

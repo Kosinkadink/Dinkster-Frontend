@@ -35,9 +35,11 @@ caption = "A demo"
     expect(host.querySelector('a')?.getAttribute('href')).toBe('https://example.com')
     expect(host.querySelectorAll('a')).toHaveLength(1)
     expect(host.querySelector('img')).toMatchObject({ alt: 'Diagram' })
-    expect(host.querySelector('video')?.controls).toBe(true)
+    expect(host.querySelector('video')?.controls).toBe(false)
     expect(host.querySelector('video')?.autoplay).toBe(false)
     expect(host.querySelector('video')?.getAttribute('src')).toBe('/asset/video')
+    expect(host.querySelector('video')?.getAttribute('poster')).toBe('/asset/poster')
+    expect(host.querySelector('[aria-label="Play video"]')).not.toBeNull()
     expect(host.querySelector('figcaption')?.textContent).toBe('A demo')
   })
 

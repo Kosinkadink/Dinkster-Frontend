@@ -1100,6 +1100,32 @@ describe('formulas', () => {
 })
 
 describe('automatic values', () => {
+  it('does not use an unavailable input default for another row visibility or lookup', () => {
+    const leaf = intInput('leaf', {
+      unavailable: { code: 'boundary.branchInactive', message: 'Inactive option', inactive: true },
+      widget: { widgetType: 'INT', options: {}, default: 37 },
+    })
+    const observer = intInput('observer', { automatic: { lookup: 'captionFor', args: ['leaf'] } })
+    const visible = intInput('visible', { visible: { formula: 'leaf == 37' } })
+    const inspect = (source: InputSpec, values: Record<string, number> = {}) => {
+      const result = elaborateInterface(schemaOf([source, observer, visible]), { values })
+      return {
+        calls: lookupSitesOf(result.items).map((site) => site.call),
+        hidden: elabInputsOf(result).find((row) => row.spec.id === 'visible')?.spec.hidden === true,
+      }
+    }
+    expect(inspect(leaf)).toEqual({ calls: [], hidden: true })
+    expect(inspect(leaf, { leaf: 19 })).toEqual({
+      calls: [{ lookup: 'captionFor', args: [19] }], hidden: true,
+    })
+    const unsent = intInput('leaf', {
+      sent: false, widget: { widgetType: 'INT', options: {}, default: 37 },
+    })
+    expect(inspect(unsent)).toEqual({
+      calls: [{ lookup: 'captionFor', args: [37] }], hidden: false,
+    })
+  })
+
   const rate = intInput('rate', { widget: { widgetType: 'INT', options: {}, default: 48 } })
   const fps = intInput('fps', {
     automatic: { lookup: 'video.rate_of', args: ['rate'] },
@@ -1375,6 +1401,23 @@ describe('formula properties', () => {
   // `pick` holds `under` only while option a is chosen, so a formula outside reads it as unknown under b.
   const pick = { kind: 'choice', id: 'pick', options: [{ key: 'a', rows: [field('under')] }, { key: 'b', rows: [] }] }
 
+  it('uses current group key order for combo options and leaves an inactive group unknown', () => {
+    const group = { kind: 'group', id: 'layers', grows: 'button', keys: { named: ['red', 'blue', 'gold'] }, value: field('name') }
+    const body = [group,
+      { kind: 'choice', id: 'mode', options: [{ key: 'on', rows: [group] }, { key: 'off', rows: [] }] },
+      field('selection', { type: { kind: 'concrete', types: ['COMBO'] }, widget: { type: 'COMBO', options: { formula: 'keys(layers)' } } }),
+      { kind: 'note', id: 'order', text: { formula: 'join(",", keys(mode.layers))' }, unknown: 'unknown' },
+    ]
+    const run = (members: string[], selected: string) => elaborate(body, { selection: 'blue' }, EMPTY_CONNECTIVITY, {
+      layers: { members }, 'mode.layers': { members: ['blue', 'gold'] }, mode: { selected },
+    })
+    const options = (result: ReturnType<typeof run>) => elabInputsOf(result).find((input) => input.spec.id === 'selection')!.spec.widget!.options['options']
+    expect(options(run(['gold', 'red'], 'on'))).toEqual(['gold', 'red'])
+    expect(options(run(['red', 'gold'], 'on'))).toEqual(['red', 'gold'])
+    expect(options(run([], 'off'))).toEqual([])
+    expect(run(['gold'], 'on').items.find((item) => item.kind === 'note')).toMatchObject({ text: 'blue,gold' })
+    expect(run(['gold'], 'off').items.find((item) => item.kind === 'note')).toMatchObject({ text: 'unknown', unknown: true })
+  })
   it('uses text formula fallbacks without turning missing hints into row names', () => {
     const text = { kind: 'concrete', types: ['STRING'] }
     const run = (formula: string, fallback?: string, connected = false) => {
