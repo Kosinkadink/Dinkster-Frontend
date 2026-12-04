@@ -386,6 +386,29 @@ describe('fetchPeekRendition', () => {
     expect(calls).toEqual(['peek:root', 'peek:0'])
   })
 
+  it('steps a list of lists over every inner item, outer items first, and states its shape', async () => {
+    // Two outer lists holding one and three masks: four items in all.
+    const lengths: Record<string, number> = { root: 2, '0': 1, '1': 3 }
+    const peeks: string[] = []
+    const values: PeekValues = {
+      peek: async (query) => {
+        const at = query.element?.join(',') ?? 'root'
+        peeks.push(at)
+        return lengths[at] !== undefined
+          ? { available: true, descriptor: { typeId: 'list<list<MASK>>', fingerprint: at, length: lengths[at] }, renditions: [] }
+          : { available: true, descriptor: { typeId: 'MASK', fingerprint: at }, renditions: [{ kind: 'png', mime: 'image/png', default: true }] }
+      },
+      rendition: async (query) => ({ available: true, bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).buffer, mime: 'image/png', kind: 'png', fingerprint: query.element!.join(',') }),
+    }
+    const shown = async (index: number) => {
+      const result = await fetchPeekRendition(values, 'job', [{ node: 'n', output: 'masks' }], undefined, { batchIndex: index })
+      return { count: result.count, nesting: result.nesting, item: peeks.at(-1) }
+    }
+    await expect(shown(0)).resolves.toMatchObject({ count: 4, nesting: { levels: [[2, 2], [1, 3]], typeId: 'MASK' } })
+    await expect(shown(1)).resolves.toMatchObject({ count: 4, item: '1,0' })
+    await expect(shown(3)).resolves.toMatchObject({ count: 4, item: '1,2' })
+  })
+
   it('skips unsupported MIME and falls back to the next renderable candidate', async () => {
     const values = fakeValues({
       peek: { 'a.out': hit([{ kind: 'raw', mime: 'application/octet-stream', default: true }]), 'b.out': hit([{ kind: 'video', mime: 'video/webm', default: true }]) },

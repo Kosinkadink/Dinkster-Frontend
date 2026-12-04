@@ -84,6 +84,20 @@ const scalarText = (value: unknown): string =>
   typeof value === 'boolean' ? t(value ? 'preview.value.on' : 'preview.value.off') : String(value ?? '')
 const counted = (key: string, count: number): string => t(key, { count, amount: String(count) })
 
+/**
+ * The shape of a list of lists of pictures or masks, outermost first: "1 list
+ * of 2 masks", "2 lists of 1 to 3 images".
+ */
+export function nestedListFacts(nesting: { readonly levels: readonly (readonly [number, number])[]; readonly typeId: string }): string | undefined {
+  const noun = MEDIA_NOUN[baseTypeOf(nesting.typeId)]
+  if (noun !== 'image' && noun !== 'mask') return undefined
+  const amount = ([low, high]: readonly [number, number]) => ({ count: high, amount: low === high ? String(high) : `${low}-${high}` })
+  const levels = nesting.levels
+  let phrase = t(`preview.value.count.${noun}`, amount(levels.at(-1)!))
+  for (let level = levels.length - 2; level >= 0; level--) phrase = t('preview.value.lists', { ...amount(levels[level]!), inner: phrase })
+  return phrase
+}
+
 /** What a value preview shows and the facts line on its caption row. */
 export interface ValueView {
   readonly content: NodeValueContent

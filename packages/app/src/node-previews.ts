@@ -27,7 +27,7 @@ import { declaredPreviewCandidates, fetchPeekRendition, ImageBatchUnsupportedErr
 import { executedImageInventory, type ExecutedImage, type ExecutedImageBatch } from './executed-image-inventory.js'
 import { videoInspectionFor } from './video-preview.js'
 import { audioPreview } from './audio-preview.js'
-import { anyKindPreviewOutput, drawnAsMedia, loadValuePreview, valueViewOf } from './value-preview.js'
+import { anyKindPreviewOutput, drawnAsMedia, loadValuePreview, nestedListFacts, valueViewOf } from './value-preview.js'
 import { file3dViewOptions, loadFile3dPreview } from './file3d-preview.js'
 import type { Model3dLoadOptions } from './model3d-viewer.js'
 
@@ -132,6 +132,8 @@ export interface PreviewSource {
   /** Exact schema output the imagery is attributed to, where known. */
   readonly outputId?: string | undefined
   readonly imageBatch?: ExecutedImageBatch | undefined
+  /** Items of a list of pictures or masks, nested lists counted through, once one has been read. */
+  readonly listCount?: number | undefined
   readonly refusal?: string | undefined
   readonly cancellationKey?: string
   load(signal?: AbortSignal): Promise<NodePreview>
@@ -543,19 +545,27 @@ export function deriveNodePreviewSurface(args: {
       key: args.outputKey, images: [], batch, count: batch.count,
       index: Math.max(0, Math.min(args.outputIndex?.(args.outputKey) ?? 0, batch.count - 1)), mediaKind: 'image',
     }
+  } else if (executedOutput === undefined && source.listCount !== undefined) {
+    executedOutput = {
+      key: args.outputKey, images: [], count: source.listCount,
+      index: Math.max(0, Math.min(args.outputIndex?.(args.outputKey) ?? 0, source.listCount - 1)), mediaKind: 'image',
+    }
   }
+  const listPage = batch === undefined && source.listCount !== undefined ? { count: source.listCount, index: executedOutput!.index } : undefined
   const base = decoded !== undefined
     ? selectedAsset !== undefined
       ? { ...decoded, count: selectedAsset.count }
       : source.output !== undefined
         ? { ...decoded, count: source.output.count, index: source.output.index }
-        : batch !== undefined ? { ...decoded, count: batch.count, index: executedOutput!.index } : decoded
+        : batch !== undefined ? { ...decoded, count: batch.count, index: executedOutput!.index }
+          : listPage !== undefined ? { ...decoded, ...listPage } : decoded
     : {
         status: args.loader.unavailable?.(source) === true ? 'unavailable' as const : 'loading' as const,
         ...(source.mediaKind === undefined ? {} : { kind: source.mediaKind }),
         ...(source.output === undefined ? {} : { count: source.output.count, index: source.output.index }),
         ...(selectedAsset === undefined ? {} : { count: selectedAsset.count }),
         ...(batch === undefined || batchShape === undefined ? {} : { count: batch.count, index: executedOutput!.index, width: batchShape[2]!, height: batchShape[1]! }),
+        ...(listPage ?? {}),
       }
   // A live frame that belongs to a ring animates: the canvas cycles the
   // ring's decoded slots at fps while its running-node frame loop runs.
@@ -606,6 +616,7 @@ export function createPreviewLoader(deps: {
   const peekMisses = new Set<string>()
   const imageMisses = new Set<string>()
   const imageBatches = new Map<string, ExecutedImageBatch>()
+  const listCounts = new Map<string, number>()
   const imageRefusals = new Map<string, string>()
   const peekAttribution = new WeakMap<NodePreview, { readonly runtimeId: string; readonly outputId: string }>()
   const requests = new Map<string, { readonly key: string; readonly controller: AbortController }>()
@@ -855,7 +866,9 @@ export function createPreviewLoader(deps: {
     if (result.mime.startsWith('image/')) {
       try {
         const decoded = await decodeFrame(result.bytes)
-        return { ...decoded, mime: result.mime, src, download, ...metadata }
+        const shape = result.nesting === undefined ? undefined : nestedListFacts(result.nesting)
+        return { ...decoded, mime: result.mime, src, download, ...metadata,
+          ...(shape === undefined ? {} : { caption: `${shape}, ${decoded.width} x ${decoded.height}` }) }
       } catch (error) {
         URL.revokeObjectURL(src)
         throw error
@@ -1063,6 +1076,7 @@ export function createPreviewLoader(deps: {
           return preview === undefined ? undefined : peekAttribution.get(preview)?.outputId
         },
         get imageBatch() { return imageBatches.get(baseKey) },
+        get listCount() { return listCounts.get(baseKey) },
         get refusal() { return imageRefusals.get(baseKey) },
         ...(declaredIntent ? { declaredIntent: true as const } : {}),
         ...(candidates.find((candidate) => candidate.mediaKind !== undefined)?.mediaKind !== undefined
@@ -1165,6 +1179,10 @@ export function createPreviewLoader(deps: {
           const videoInspection = await videoInspectionFor(result, values, candidates, deps.validateMediaRendition, signal)
           signal?.throwIfAborted()
           const preview = await decodeRendition(result)
+          if (videoInspection === undefined && result.video === undefined && batch === undefined && (result.count ?? 0) > 1 && !disposed) {
+            if (listCounts.size >= PREVIEW_CACHE_MAX) listCounts.delete(listCounts.keys().next().value!)
+            listCounts.set(baseKey, result.count!)
+          }
           const decoded = videoInspection === undefined ? preview : { ...preview, kind: 'video' as const, videoInspection }
           peekAttribution.set(decoded, { runtimeId: result.node, outputId: result.output })
           return decoded
@@ -1257,6 +1275,7 @@ export function createPreviewLoader(deps: {
       for (const request of requests.values()) request.controller.abort()
       requests.clear()
       imageBatches.clear()
+      listCounts.clear()
       imageRefusals.clear()
       for (const old of cache.values()) release(old)
       cache.clear()

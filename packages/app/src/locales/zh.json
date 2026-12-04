@@ -3560,5 +3560,8 @@
   "preview.value.listOf.mask": "{amount} 个遮罩的列表",
   "preview.value.listOf.audio": "{amount} 段音频的列表",
   "preview.value.listOf.video": "{amount} 个视频的列表",
-  "preview.value.copy": "复制为文本"
+  "preview.value.copy": "复制为文本",
+  "preview.value.count.image": "{amount} 张图像",
+  "preview.value.count.mask": "{amount} 个遮罩",
+  "preview.value.lists": "{amount} 个列表，每个含 {inner}"
 }

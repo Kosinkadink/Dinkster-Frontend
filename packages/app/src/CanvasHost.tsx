@@ -7585,7 +7585,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           : preview.compact === true
             ? output?.refusal === undefined ? undefined : preview
             : heading ? preview : splitPreviewRect(preview, defaultTokens.previewCaptionHeight).media
-        const size = content !== undefined && content.status === undefined && Number.isFinite(content.width) && (content.width ?? 0) > 0 &&
+        const size = content?.caption !== undefined && content.status === undefined ? content.caption
+          : content !== undefined && content.status === undefined && Number.isFinite(content.width) && (content.width ?? 0) > 0 &&
           Number.isFinite(content.height) && (content.height ?? 0) > 0
           ? `${Math.round(content.width!)} x ${Math.round(content.height!)}`
           : undefined
