@@ -272,12 +272,9 @@ export function StorageFolders(props: {
   const parentOf = (location: ModelSettingsState['locations'][number]) => location.kind ? models()?.locations
     .find((row) => !row.kind && normalizedPath(location.path).startsWith(`${normalizedPath(row.path)}/`) &&
       !normalizedPath(location.path).slice(normalizedPath(row.path).length + 1).includes('/')) : undefined
-  const usedModels = () => models()?.locations.filter((row) => row.enabled && !parentOf(row)) ?? []
-  const unusedModels = () => models()?.locations.filter((row) => !row.enabled && !parentOf(row)) ?? []
   const folders = () => selected().filter((row) => !modelIds().has(row.id) && row.source !== 'shared-models')
   const replacements = (id: string) => folders().filter((row) => row.mode === 'readwrite' && !row.saveError && row.id !== id && row.state !== 'failed')
-  const unusedFolders = () => all().filter((row) => !modelIds().has(row.id) && row.source !== 'shared-models' && !selected().some((chosen) => chosen.id === row.id))
-  const unusedCount = () => unusedModels().length + unusedFolders().length
+  const unusedCount = () => unusedPlaces().length
   const path = (mount: MountDescriptor) => all().find((row) => row.id === mount.id)?.path ?? mount.path
   const disabled = () => busy() || settings()?.mountChangesAllowed !== true
   const removal = (id: string) => page.value()?.removal?.folders.find((folder) => folder.id === id)
@@ -288,7 +285,8 @@ export function StorageFolders(props: {
     const folder = removal(id)
     const trackingOnly = !folder?.createdByProject
     const reason = folder && (trackingOnly ? folder.usedBy.length ? message('storagePanel.delete.usedBy', { projects: folder.usedBy.map((project) => `"${project.name}"`).join(', ') }) : undefined : removalBlocked(folder))
-    return folder && (!trackingOnly || unused) ? [{ label: message(trackingOnly ? 'storagePanel.forget.action' : 'storagePanel.delete.action'), icon: Trash2, intent: 'remove',
+    return folder && (!trackingOnly || unused) ? [{ label: message(trackingOnly ? 'storagePanel.forget.action' : 'storagePanel.delete.action'),
+      ...(trackingOnly ? { intent: 'neutral' as const } : { icon: Trash2, intent: 'remove' as const }),
       disabled: disabled(), ...(reason ? { disabledReason: reason } : {}),
       onSelect: () => setDeleting({ folder, name, trackingOnly, ...(location ? { location } : {}) }) }] : []
   }
@@ -460,8 +458,12 @@ export function StorageFolders(props: {
   const bySize = (places: readonly Place[]) => places.map((place) => ({ place, bytes: placeBytes(place) }))
     .sort((left, right) => (right.bytes ?? -1) - (left.bytes ?? -1))
     .map((row) => row.place)
-  const usedPlaces = createMemo(() => bySize(placesOf(usedModels(), folders())))
-  const unusedPlaces = createMemo(() => bySize(placesOf(unusedModels(), unusedFolders())))
+  const places = createMemo(() => placesOf(models()?.locations.filter((row) => !parentOf(row)) ?? [],
+    [...selected(), ...all().filter((row) => !selected().some((chosen) => chosen.id === row.id))]
+      .filter((row) => !modelIds().has(row.id) && row.source !== 'shared-models')))
+  const placeUsed = (place: Place) => place.location?.enabled || selected().some((row) => row.id === place.mount?.id)
+  const usedPlaces = createMemo(() => bySize(places().filter(placeUsed)))
+  const unusedPlaces = createMemo(() => bySize(places().filter((place) => !placeUsed(place))))
   const placeColor = (index: number) => canvasTypePaintForTheme(props.theme ?? 'dark').typeColors[placePalette[index % placePalette.length]!]!
   const placeTotal = () => {
     const places = usedPlaces()
@@ -612,7 +614,7 @@ export function StorageFolders(props: {
     const modelItems = (): MenuEntry[] => [
       ...(mount && used ? [{ label: message('storagePanel.openAssets'), onSelect: () => props.onOpenAssets(mount.id) }] : []),
       { label: message('modelSettings.edit'), disabled: busy() || models()?.changesAllowed !== true, onSelect: () => { setEditModel(location.id); setEditing('model') } },
-      ...(!location.enabled ? [{ label: message('storagePanel.use'), intent: 'add' as const, disabled: disabled(), onSelect: () => { void perform(async () => {
+      ...(!used ? [{ label: message('storagePanel.use'), intent: 'add' as const, disabled: disabled(), onSelect: () => { void perform(async () => {
         await props.connection.setModelLocationEnabled(location.id, true)
         if (mount && !used) await props.connection.updateProjectFolders([...selected().map((row) => row.id), mount.id], settings()?.outputMount ?? null)
       }) } }] : []),
@@ -704,11 +706,11 @@ export function StorageFolders(props: {
       id: place.location!.id, name: placeName(place), pinned: place.location!.id === download, size: placeBytes(place),
       detail: <>{placeFacts(place)}<Show when={place.location!.id === download}><span class="storage-folder-role"><ProductIcon icon={Download} />{message('storagePanel.downloads')}</span></Show></>,
     }))
-    const order = usedModels().map((location) => location.id)
+    const order = models()?.locations.map((location) => location.id) ?? []
     rows.sort((left, right) => order.indexOf(left.id) - order.indexOf(right.id))
     return [...rows.filter((row) => row.pinned), ...rows.filter((row) => !row.pinned)]
   })
-  const otherOrder = createMemo(() => placesOf(usedModels(), folders()).filter((place) => !place.location).map((place): OrderRow => ({
+  const otherOrder = createMemo(() => places().filter((place) => placeUsed(place) && !place.location).map((place): OrderRow => ({
     id: place.mount!.id, name: placeName(place), detail: placeFacts(place), size: placeBytes(place),
   })))
   const orderPage = () => <>

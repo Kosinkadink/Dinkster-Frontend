@@ -194,6 +194,35 @@ it('lists a model folder and a mount on the same folder as one place, biggest fi
   expect(items.filter((item) => item === 'Stop using')).toHaveLength(1)
 })
 
+it.each([[true, false], [false, true], [true, true], [false, false]])('lists a paired folder once when model use is %s and ordinary use is %s', async (modelUsed, folderUsed) => {
+  const mount = { id: 'ordinary', path: '/library/paired', mode: 'readwrite', state: 'ready', entryCount: 0 }
+  const location = { id: 'paired', path: '/library/paired', mode: 'readwrite', visibility: 'opt-in', kind: 'model/lora' }
+  const connection = new DinksterConnection({ id: asConnectionId('paired-use'), baseUrl: 'http://paired.test', clientId: 'browser',
+    fetchFn: async (url) => {
+      const path = new URL(url).pathname
+      if (path === '/api/mounts') return Response.json({ mounts: folderUsed ? [mount] : [], mountChangesAllowed: true })
+      if (path === '/api/mounts/locations') return Response.json({ mounts: [mount] })
+      if (path === '/api/models/settings') return Response.json({ settings: { version: 1, locations: [location], downloadLocation: null },
+        locations: [{ ...location, enabled: modelUsed, active: true, mounts: [] }], changesAllowed: true,
+        revision: 'models', project: 'default', restartRequired: false, pendingRemovals: [] })
+      if (path.endsWith('/removal')) return Response.json({ folders: [], revision: 0 })
+      throw new Error(`Unexpected request: ${path}`)
+    } })
+  const root = document.createElement('div'); document.body.append(root)
+  disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
+  await vi.waitFor(() => expect(root.querySelector('[data-model-location="paired"]')).not.toBeNull())
+  for (const details of root.querySelectorAll('details')) details.open = true
+  expect(root.querySelectorAll('[data-mount-id="ordinary"]')).toHaveLength(1)
+  expect(root.querySelectorAll('[data-model-location="paired"]')).toHaveLength(1)
+  expect(root.querySelector('[data-model-location="paired"]')?.getAttribute('data-mount-id')).toBe('ordinary')
+  const used = modelUsed || folderUsed
+  expect(root.querySelector('ul[aria-label="Places"] [data-model-location="paired"]') !== null).toBe(used)
+  root.querySelector<HTMLButtonElement>('[data-model-location="paired"] [aria-haspopup="menu"]')!.click()
+  const labels = [...root.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)
+  expect(labels.includes('Use in this project')).toBe(!used)
+  expect(labels.includes('Stop using')).toBe(used)
+})
+
 it('restarts the Storage engine and keeps its notice until refreshed folder changes are active', async () => {
   const app = new AppState()
   const active = app.backends.get()[0]!

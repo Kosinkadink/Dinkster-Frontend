@@ -56,7 +56,9 @@ export function DeleteFolderDialog(props: {
         count: folder().files ?? 0, bytes: formatByteSize(folder().bytes ?? 0),
       }) : message('storagePanel.delete.checking')}</span>
     </span>}
-    actionIcon={Trash2} actionLabel={message(props.trackingOnly ? 'storagePanel.forget.action' : 'storagePanel.delete.action')} intent="remove"
+    actionIcon={props.trackingOnly ? undefined : Trash2} actionLabel={message(props.trackingOnly ? 'storagePanel.forget.action' : 'storagePanel.delete.action')}
+    actionFill={props.trackingOnly ? 'outline' : 'solid'}
+    intent={props.trackingOnly ? 'neutral' : 'remove'}
     disabled={disabled()} pending={pending()} error={error() ?? blocked()}
     onConfirm={() => void remove()} onCancel={props.onCancel}>
     <Show when={!page.value()}>
