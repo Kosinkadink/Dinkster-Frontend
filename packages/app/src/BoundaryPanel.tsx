@@ -131,6 +131,7 @@ export function BoundaryPanel(props: { app: AppState }) {
   const tabTargets = useSignal(props.app.tabTargets)
   const canvasSelection = useSignal(props.app.canvasSelection)
   const focus = useSignal(props.app.boundaryFocus)
+  const removal = useSignal(props.app.boundaryRemoval)
 
   const activeTab = (): Tab | undefined => tabs().find((t) => t.id === activeTabId())
 
@@ -172,8 +173,8 @@ export function BoundaryPanel(props: { app: AppState }) {
     docTick()
     const tab = activeTab()
     if (!tab) return undefined
-    const request = focus()
-    const requestedDef = request?.tabId === tab.id && request.remove === true ? tab.store.doc.graphs[request.graphId] : undefined
+    const request = removal()
+    const requestedDef = request?.tabId === tab.id ? tab.store.doc.graphs[request.graphId] : undefined
     if (requestedDef?.boundary) return { tab, def: requestedDef }
     const def = editedSubgraphDefinition(tab)
     return def ? { tab, def } : selectedOccurrence(tab)
@@ -325,7 +326,7 @@ export function BoundaryPanel(props: { app: AppState }) {
   /** The key of the tree entry selected in this definition: an item id, or `section:<id>`. */
   const selectedKey = (): string | undefined => {
     const ctx = context()
-    const current = focus()
+    const current = removal() ?? focus()
     return ctx && current && current.tabId === ctx.tab.id && current.graphId === ctx.def.id ? current.item : undefined
   }
   const selected = (): Row | undefined => {
@@ -347,6 +348,8 @@ export function BoundaryPanel(props: { app: AppState }) {
   const selectKey = (key: string): void => {
     const ctx = context()
     if (!ctx || key.startsWith('line:')) return
+    props.app.boundaryRemoval.set(undefined)
+    setConfirmingRemove(undefined)
     props.app.boundaryFocus.set({ tabId: ctx.tab.id, graphId: ctx.def.id, item: key })
   }
 
@@ -701,12 +704,16 @@ export function BoundaryPanel(props: { app: AppState }) {
       setConfirmingRemove(undefined)
     }
     reset()
-    const unsubStack = tab?.graphStack.subscribe(reset)
-    const unsubPath = tab?.instancePath.subscribe(reset)
+    const cancel = () => {
+      reset()
+      if (props.app.boundaryRemoval.get()?.tabId === tab?.id) props.app.boundaryRemoval.set(undefined)
+    }
+    const unsubStack = tab?.graphStack.subscribe(cancel)
+    const unsubPath = tab?.instancePath.subscribe(cancel)
     onCleanup(() => {
       unsubStack?.()
       unsubPath?.()
-      reset()
+      cancel()
     })
   })
   const editingDisabled = () => frozen() || pending() !== undefined
@@ -813,8 +820,7 @@ export function BoundaryPanel(props: { app: AppState }) {
 
   const finishRemove = (): void => {
     setConfirmingRemove(undefined)
-    const current = props.app.boundaryFocus.get()
-    if (current?.remove) props.app.boundaryFocus.set({ tabId: current.tabId, graphId: current.graphId, item: current.item })
+    props.app.boundaryRemoval.set(undefined)
   }
 
   const remove = async (row: Row): Promise<void> => {
@@ -827,8 +833,8 @@ export function BoundaryPanel(props: { app: AppState }) {
     if (accepted) finishRemove()
   }
 
-  createEffect(on(focus, (request) => {
-    if (!request?.remove || request.tabId !== activeTab()?.id || editingDisabled()) return
+  createEffect(on(removal, (request) => {
+    if (!request || request.tabId !== activeTab()?.id || editingDisabled()) return
     const row = rowById(request.item)
     if (!row) return
     if (usedIn() > 1) setConfirmingRemove(row.item.id)

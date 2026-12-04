@@ -927,7 +927,7 @@ export function App(props: {
   })
 
   const activeTab = () => props.projectOpening ? undefined : windowTabs().find((t): t is Tab => !isPageTab(t) && t.id === activeTabId())
-  const boundaryFocus = useSignal(app.boundaryFocus)
+  const boundaryRemoval = useSignal(app.boundaryRemoval)
   const [boundaryStateTick, setBoundaryStateTick] = createSolidSignal(0)
   createEffect(() => {
     const tab = activeTab()
@@ -2178,7 +2178,7 @@ export function App(props: {
         boundaryStateTick()
         const tab = activeTab()
         return tab !== undefined && (currentGraphId(tab) !== tab.store.doc.root ||
-          boundaryFocus()?.tabId === tab.id && boundaryFocus()?.remove === true)
+          boundaryRemoval()?.tabId === tab.id)
       },
       component: () => <BoundaryPanel app={app} />,
     }),

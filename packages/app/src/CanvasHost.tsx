@@ -5398,7 +5398,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (refuseFrozenEdit() || !params || typeof params !== 'object' || Array.isArray(params)) return
         const { graphId, item } = params as JsonObject
         if (typeof graphId !== 'string' || typeof item !== 'string') return
-        props.app.boundaryFocus.set({ tabId: m.tab.id, graphId, item, remove: true })
+        props.app.boundaryFocus.set({ tabId: m.tab.id, graphId, item })
+        props.app.boundaryRemoval.set({ tabId: m.tab.id, graphId, item })
         const zone = panelDockZone(props.app.panels, props.app.dock, 'boundary')
         if (zone !== undefined) setPanelOpen(props.app.panels, props.app.dock, 'boundary', zone, true)
       },

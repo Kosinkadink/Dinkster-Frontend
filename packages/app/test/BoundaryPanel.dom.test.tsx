@@ -504,13 +504,13 @@ describe('BoundaryPanel rows and settings', () => {
     unmount()
   })
 
-  it('removes a row in one batch, extra bindings first and the primary last, after a confirmation', async () => {
+  it('removes a complete row after confirmation and restores its fan-out with one Undo', async () => {
     const { app, tab, root, unmount } = await mountPanel()
-    const dispatch = vi.spyOn(app, 'dispatchTo')
+    const before = tab.store.doc
     select(root, 'image')
     expect(root.querySelector('[data-testid="boundary-show-on-canvas"]')?.textContent).toBe('image on Blend, and 1 more')
     root.querySelector<HTMLButtonElement>('[data-testid="boundary-remove"]')!.click()
-    expect(dispatch).not.toHaveBeenCalled()
+    expect(tab.store.doc).toEqual(before)
     expect(root.querySelector('[data-testid="boundary-remove-confirm"] h2')?.textContent).toBe('Remove "image" from Soften?')
     expect(root.querySelector('[data-testid="boundary-remove-confirm"]')?.textContent).toContain('The row is removed in 2 places; the nodes inside stay unchanged.')
     const buttons = [...root.querySelectorAll<HTMLButtonElement>('[data-testid="boundary-remove-confirm"] button')]
@@ -518,14 +518,11 @@ describe('BoundaryPanel rows and settings', () => {
     expect(document.activeElement).toBe(buttons.find((button) => button.textContent === 'Cancel'))
     buttons.find((button) => button.textContent === 'Remove row')!.click()
     await idle(root)
-    expect(dispatch).toHaveBeenLastCalledWith(tab, { command: 'batch', params: { invocations: [
-      { command: 'boundary.unbind', params: { graphId: 'sub', side: 'inputs', itemId: 'image', node: 'n2', port: 'image' } },
-      { command: 'boundary.unbind', params: { graphId: 'sub', side: 'inputs', itemId: 'image', node: 'n1', port: 'image' } },
-    ] } })
     expect(itemOf(app, 'image')).toBeUndefined()
     expect(settings(root)).toBeNull()
     expect(tab.store.undo()).toBe(true)
     expect(itemOf(app, 'image')).toMatchObject({ binds: { node: 'n1' }, alsoBinds: [{ node: 'n2' }] })
+    expect(tab.store.doc).toEqual(before)
     expect(tab.store.dispatch({ command: 'node.remove', params: { graphId: 'g0', nodeIds: ['occ2'] } }).ok).toBe(true)
     select(root, 'mask')
     root.querySelector<HTMLButtonElement>('[data-testid="boundary-remove"]')!.click()
