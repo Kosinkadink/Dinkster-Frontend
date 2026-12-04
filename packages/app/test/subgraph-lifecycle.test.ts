@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { asConnectionId, checkDocument, compile, diag, DocumentStore, elaborateInterface, elabInputsOf, loadDocument, messagePlainText, occurrenceDynamicView, parseDinksterSchema, planClipboardPaste, serializeSelection, documentResolver, documentNodeResolver, runPress, coreCommandRegistry, createLocalSession, type ActionHost, type CommandOutcome, type Diagnostic, type Json, type NodeSchema, type WorkflowDocument, boundaryOf, boundaryItems } from '@dinkster/core'
-import { buildScene, defaultTokens, type WidgetMeasure } from '@dinkster/canvas'
+import { buildScene, defaultTokens, outputRowKey, type WidgetMeasure } from '@dinkster/canvas'
 import { extractSubgraphInvocationThroughBridge, flattenSubgraphThroughBridge } from '../src/CanvasHost.js'
 import { buildParamRows } from '../src/app-view-rows.js'
 import { activateProblem } from '../src/ProblemsPanel.js'
 import { compilerProblemMessage, deriveProblemProjection, groupNodeProblems } from '../src/problem-display.js'
+import { deriveSceneOverlays } from '../src/scene-overlays.js'
 import '../src/locale.js'
 import { commitExtract, extractInvocation, flattenInvocation, hasExtractSelection, isFlattenSelection, repeatRoomInvocation } from '../src/subgraph-lifecycle.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
@@ -2325,10 +2326,27 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
     expect(rootGroups1).toHaveLength(1)
     expect(rootGroups1[0]?.nodeId).toBe('first')
     expect(rootGroups1[0]?.places).toBeUndefined()
-    // Unwired peer occurrence falls back to the single unavailable row instead of inventing members.
+    // Unwired peer occurrence falls back to the single unavailable row without
+    // inventing members or collapsing onto the pin-only input row above it.
     const second1 = rootScene1.nodes.find((n) => n.id === 'second')!
-    expect(second1.layout.pins.some((p) => p.direction === 'out' && p.portId === 'outputs')).toBe(true)
+    const secondCountPin = second1.layout.pins.find((p) => p.direction === 'in' && p.portId === 'count')
+    const secondOutputsPin = second1.layout.pins.find((p) => p.direction === 'out' && p.portId === 'outputs')
+    expect(secondOutputsPin).toBeDefined()
+    expect(secondCountPin).toBeDefined()
+    expect(secondOutputsPin!.y).toBeGreaterThan(secondCountPin!.y)
     expect(second1.layout.pins.some((p) => p.portId.startsWith('outputs.'))).toBe(false)
+    const rootProjection1 = deriveProblemProjection({
+      document: sample1Store.doc, graphId: 'root', instancePath: [], diagnostics: rootScene1.diagnostics,
+    })
+    const rootOverlays1 = deriveSceneOverlays({
+      scene: rootScene1, exec: undefined, def: sample1Store.doc.graphs.root, instancePath: [], frozen: false,
+      exactProducer: undefined, resolveSchema: resolveBoundarySample, previewRendererFor: () => undefined,
+      loader: { sourceFor: () => undefined, peekSource: () => undefined, resolve: () => undefined },
+      values: undefined, nodeProblems: rootProjection1.nodes, rowProblems: rootProjection1.rows,
+      doc: sample1Store.doc, graphId: 'root',
+    })
+    expect(rootOverlays1.rowProblems['first']).toEqual({ [outputRowKey('outputs.o0')]: 'warning' })
+    expect(rootOverlays1.rowProblems['second']).toBeUndefined()
 
     // Open-in-place frame and entered view keep the wire and emit no occurrence.topology.routeMissing.
     const opened1: WorkflowDocument = {
@@ -2468,6 +2486,17 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
     })
     expect(listProjection.rows['u1']).toEqual({ 'inputs.input1': 'warning', 'inputs.input2': 'warning', 'inputs.input3': 'warning' })
     expect(listProjection.rows['u2']).toEqual({
+      'inputs.input1': 'warning', 'inputs.input2': 'warning', 'inputs.input3': 'warning', 'inputs.input4': 'warning',
+    })
+    const listOverlays = deriveSceneOverlays({
+      scene: listScene, exec: undefined, def: listStore.doc.graphs.root, instancePath: [], frozen: false,
+      exactProducer: undefined, resolveSchema: resolveList, previewRendererFor: () => undefined,
+      loader: { sourceFor: () => undefined, peekSource: () => undefined, resolve: () => undefined },
+      values: undefined, nodeProblems: listProjection.nodes, rowProblems: listProjection.rows,
+      doc: listStore.doc, graphId: 'root',
+    })
+    expect(listOverlays.rowProblems['u1']).toEqual({ 'inputs.input1': 'warning', 'inputs.input2': 'warning', 'inputs.input3': 'warning' })
+    expect(listOverlays.rowProblems['u2']).toEqual({
       'inputs.input1': 'warning', 'inputs.input2': 'warning', 'inputs.input3': 'warning', 'inputs.input4': 'warning',
     })
 

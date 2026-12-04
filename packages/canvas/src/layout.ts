@@ -1325,6 +1325,8 @@ export function layoutNode(
     boxes: readonly string[]
     input?: PortSlot
     output?: PortSlot & { index: number }
+    /** Do not pair an output onto this pin-only input line (e.g. unavailable construct fallback). */
+    noPair?: true
     removable?: true
     remove?: MemberRemoval
     reorder?: PendingGrip
@@ -1693,10 +1695,11 @@ export function layoutNode(
       if (schema.source === 'subgraph') {
         // A subgraph node's outputs keep the place the author gave them: an
         // output shares the line of the pin-only input directly above it in
-        // the same box.
+        // the same box, unless either side stands in for a forwarded construct.
         const above = pending.at(-1)
         if (above?.kind === 'ports' && above.input !== undefined &&
-          above.output === undefined && chainKey(above.boxes) === chainKey(chain)) above.output = slot
+          above.output === undefined && above.noPair !== true &&
+          spec.unavailable?.construct !== true && chainKey(above.boxes) === chainKey(chain)) above.output = slot
         else pending.push({ kind: 'ports', boxes: chain, output: slot })
         continue
       }
@@ -1757,6 +1760,7 @@ export function layoutNode(
           ...(spec.optional ? { optional: true } : {}),
           ...annotate(item),
         },
+        ...(spec.unavailable?.construct === true ? { noPair: true as const } : {}),
         ...(removable(item, chain) ? { removable: true as const } : {}),
         ...rowRemoval(item, chain),
         ...withGrip(rowGrip(item, chain)),
