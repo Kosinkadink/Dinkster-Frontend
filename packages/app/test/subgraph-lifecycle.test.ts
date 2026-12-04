@@ -77,6 +77,15 @@ describe('subgraph lifecycle app plans', () => {
       expect(tab.store.doc.view.graphs.root!.nodes).toEqual(initial)
       expect(tab.store.redo()).toBe(true)
       expect(tab.store.doc.view.graphs.root!.nodes).toEqual(opened)
+      const envelope = serializeSelection(tab.store.doc, 'root', { nodes: ['frame'], reroutes: [] })!
+      const pasted = planClipboardPaste(tab.store.doc, 'root', envelope, { x: 1600, y: 800 }, tab.store.allocationActor)!
+      expect((await app.dispatchTo(tab, pasted.invocation)).ok).toBe(true)
+      await dispatch('view.setSubgraphFrame', { graphId: 'root', nodeId: pasted.nodeIds[0]!, open: false })
+      expect(tab.store.doc.view.graphs.root!.nodes.right!.position).toEqual(opened.right!.position)
+      expect(tab.store.doc.view.graphs.root!.nodes.bottom!.position).toEqual(opened.bottom!.position)
+      expect(tab.store.undo()).toBe(true)
+      expect(tab.store.undo()).toBe(true)
+      await dispatch('selection.move', { graphId: 'root', nodes: { bottom: { ...opened.bottom!.position! } } })
       // Returning a deliberately moved node to its displaced position still keeps the user's placement.
       await dispatch('selection.move', { graphId: 'root', nodes: { right: { x: 1100, y: 300 } } })
       await dispatch('node.move', { graphId: 'root', positions: { right: { x: 920, y: 300 } } })
