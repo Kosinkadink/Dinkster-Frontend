@@ -1073,7 +1073,7 @@ describe('type choice MatchType binding', () => {
     dynamic: { source: { selected } },
   })
 
-  it('uses an unselected choice to bound its output, and an output wire to narrow both pins', () => {
+  it('starts on its first kind and does not let an output wire change it', () => {
     const pass = schemaOf('Pass', [schemas.MatchedSlot!.body[0]!, output('out', T('T'))])
     const catalog = Object.assign((type: string) => type === 'Pass' ? pass : resolve(type), {
       typeAcceptance: () => ({ atoms: {}, assetDecoders: [], batchMerges: [] }),
@@ -1082,12 +1082,12 @@ describe('type choice MatchType binding', () => {
     const empty = solveGraphTypes(defOf({ nodes }), catalog)
     const wired = solveGraphTypes(defOf({ nodes, links: { wire: { from: ['pass', 'out'], to: ['sink', 'in'] } } }), catalog)
     for (const [side, port] of [['input', 'source'], ['output', 'out']] as const) {
-      expect(empty.portTypeOf(n('pass'), side, port)).toEqual(T('T', ['IMAGE', 'MASK']))
+      expect(empty.portTypeOf(n('pass'), side, port)).toEqual({ kind: 'concrete', name: 'IMAGE' })
       expect(wired.portTypeOf(n('pass'), side, port)).toEqual({ kind: 'concrete', name: 'IMAGE' })
     }
   })
 
-  it('preserves scalar or list outputs and defaults an unplugged image choice to one image', () => {
+  it('preserves scalar or list outputs and keeps the current kind on unplug', () => {
     const parsed = parseDinksterSchema('ShapePass', {
       schemaVersion: 2,
       nodeType: 'ShapePass',
@@ -1126,8 +1126,10 @@ describe('type choice MatchType binding', () => {
     }
     for (const dynamic of [undefined, { source: { selected: 'many' } }]) {
       const unplugged = solveGraphTypes(defOf({ nodes: { pass: { type: 'ShapePass', ...(dynamic === undefined ? {} : { dynamic }) } } }), localResolve)
-      expect(unplugged.portTypeOf(n('pass'), 'input', 'source')).toEqual({ kind: 'concrete', name: 'IMAGE' })
-      expect(unplugged.portTypeOf(n('pass'), 'output', 'out')).toEqual({ kind: 'concrete', name: 'IMAGE' })
+      const expected = dynamic === undefined ? { kind: 'concrete', name: 'IMAGE' }
+        : { kind: 'list', element: { kind: 'concrete', name: 'IMAGE' } }
+      expect(unplugged.portTypeOf(n('pass'), 'input', 'source')).toEqual(expected)
+      expect(unplugged.portTypeOf(n('pass'), 'output', 'out')).toEqual(expected)
     }
   })
 
@@ -1163,7 +1165,8 @@ describe('type choice MatchType binding', () => {
       expect(solved.resolutionOf(n('matched'), 'T')).toEqual({ kind: 'resolved', name: 'MASK' })
       expect(solved.portTypeOf(n('matched'), 'output', 'out')).toEqual({ kind: 'concrete', name: 'MASK' })
     }
-    expect(solveGraphTypes(imageDriven, resolve).linkVerdicts.get('l0' as never)).toBe('mismatch')
+    expect(solveGraphTypes(imageDriven, resolve).inputIsInactive(n('matched'), 'source')).toBe(true)
+    expect(solveGraphTypes(imageDriven, resolve).diagnostics).toEqual([])
     expect(JSON.stringify(imageDriven)).toBe(before)
   })
 
@@ -1267,11 +1270,11 @@ describe('type choice specialization staleness', () => {
     }))).toEqual([])
   })
 
-  it('does not warn when the connected slot has no selected variant', () => {
+  it('checks the starting kind when an older document has not stored it yet', () => {
     expect(staleWarnings(defOf({
       nodes: { src: { type: 'LatentSrc' }, slot: slotNode(false) },
       links: { l0: { from: ['src', 'out'], to: ['slot', 'model'] } },
-    }))).toEqual([])
+    }))).toHaveLength(1)
   })
 })
 

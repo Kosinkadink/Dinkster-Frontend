@@ -133,6 +133,8 @@ export interface SolveResult {
   portTypeOf(node: NodeId, side: 'input' | 'output', port: string, namespaceVariables?: boolean): TypeExpr | undefined
   /** Outer shape delivered by wires, before any consumer-side list adaptation. */
   incomingCardinalityOf(node: NodeId, port: string): 'list' | 'scalar' | 'unknown'
+  /** A retained wire does not drive an input set up for another declared kind. */
+  inputIsInactive(node: NodeId, port: string): boolean
   /** Exact list length; unknown and non-list ports return undefined, not zero. */
   listCountOf(node: NodeId, side: 'input' | 'output', port: string): number | undefined
   /** Exact joining contribution: a scalar contributes one, a list its length. */
@@ -358,7 +360,9 @@ export function solveGraphTypes(
     node: NodeId
     ref: PortRef
     selectedType: TypeExpr
+    variants: readonly { readonly key: string; readonly type: TypeExpr }[]
   }[] = []
+  const inactiveInputs = new Set<string>()
   const optionalOutputs = new Map<NodeId, Set<string>>()
   const failInputs = new Map<NodeId, Set<string>>()
   const wholeListInputs = new Map<NodeId, Set<string>>()
@@ -386,6 +390,7 @@ export function solveGraphTypes(
     countInputs.set(node.id, new Map([...elabInputsOf(e)].filter(item => item.apiName !== undefined && item.kept === undefined).map(item => [item.address.port, item])))
     countOutputs.set(node.id, new Map([...elabOutputsOf(e)].filter(item => item.wireable !== false && item.kept === undefined).map(item => [item.address.port, item])))
     dormantInputs.set(node.id, (port) => {
+      if (elabInputsOf(e).some((item) => item.address.port === port && item.apiName !== undefined)) return false
       const census = elaborateInterface(schema, node, connectivityOf(node.id), { ...options, includeDormant: true, inputPort: port, inputContext: e })
       return elabInputsOf(census).some((item) => item.address.port === port && item.inactiveOption === true)
     })
@@ -432,6 +437,7 @@ export function solveGraphTypes(
             node: node.id,
             ref,
             selectedType: variant.type,
+            variants: item.origin.variants!,
           })
           if (item.origin.typeTemplateId !== undefined) {
             slotBindings.push({
@@ -656,6 +662,13 @@ export function solveGraphTypes(
     const fromType = fileRow === undefined ? typeAt(from, fromSide)
       : fileTapOutput(fileRow, typeAt(to, 'input'), resolve)?.type ?? typeAt(from, fromSide)
     const toType = admittedTypeAt(fromType, to, typeAt(to, 'input'))
+    const slot = specializedSlots.find((slot) => slot.node === to.node && slot.ref.port === to.port)
+    if (dormantInputs.get(to.node)?.(to.port) || slot !== undefined && fromType !== undefined &&
+        !typesCompatible(fromType, slot.selectedType) && slot.variants.some((variant) => typesCompatible(fromType, variant.type))) {
+      inactiveInputs.add(JSON.stringify([to.node, to.port]))
+      setVerdict(source, 'ok')
+      return
+    }
     if (fromType !== undefined && toType !== undefined && (hasTuple(fromType) || hasVariable(fromType)))
       dependentEdges.push({ fromType, toType, from, to, source })
     if (fromType === undefined || toType === undefined) {
@@ -1295,6 +1308,7 @@ export function solveGraphTypes(
       if (declared === undefined) continue
       const solved = substitute(declared, trace.ref.node)
       if (!isKnown(solved) || typesCompatible(solved, slot.selectedType)) continue
+      if (inactiveInputs.has(JSON.stringify([slot.node, slot.ref.port]))) continue
       if (diagnostics.some((diagnostic) => diagnostic.severity === 'error' &&
           diagnostic.anchor?.port?.node === slot.ref.node && diagnostic.anchor.port.port === slot.ref.port &&
           diagnostic.data?.['sourceNode'] === trace.ref.node && diagnostic.data['sourcePort'] === trace.ref.port)) continue
@@ -1523,6 +1537,7 @@ export function solveGraphTypes(
     resolutionOf: (node, templateId) => vars.resolutionOf(varKeyOf(node, templateId)),
     portTypeOf,
     incomingCardinalityOf,
+    inputIsInactive: (node, port) => inactiveInputs.has(JSON.stringify([node, port])),
     itemCountOf: countOf,
     listCountOf: (node, side, port) => isListPort(node, side, port) ? countOf(node, side, port) : undefined,
     fanTypeOf: (item, namespaceVariables) => {

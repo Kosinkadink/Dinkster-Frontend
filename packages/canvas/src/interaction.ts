@@ -3696,11 +3696,12 @@ export class InteractionController {
       }
       if (crossed === undefined) return false
       const list = direction === 'in' ? targetAcceptsList : acceptsList
+      if (pin?.dynamicSlot !== undefined) {
+        return pin.dynamicSlot.variants.some((variant) => linkTypesCompatible(scene, crossed, variant.type))
+      }
       if (linkTypesCompatible(scene, crossed, direction === 'in' ? targetType : type, list)) return true
       if (!target || !pin) return false
-      if (pin.dynamicSlot !== undefined) {
-        if (!freshConnect || !from || !('port' in from) || autoSpecialization(crossed, pin.dynamicSlot.variants, undefined) === undefined) return false
-      } else if (pin.matchVariable === undefined) return false
+      if (pin.matchVariable === undefined) return false
       const inherited = freshConnect && origin?.source === undefined && target.source === undefined &&
         this.enteredInputBinding(scene, target.id, pin.portId) !== undefined
       const replacement = replacementInputType(target, pin.portId, inherited)

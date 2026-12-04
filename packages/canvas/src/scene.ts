@@ -2139,6 +2139,7 @@ export function buildScene(input: BuildSceneInput): Scene {
     netId?: string
     netName?: string
     mismatch?: boolean
+    inactive?: boolean
     diagnostics?: readonly Diagnostic[]
     effectiveIdentity?: EffectiveLinkIdentity
     hidden?: true
@@ -2156,6 +2157,7 @@ export function buildScene(input: BuildSceneInput): Scene {
       from: link.from.endpoint,
       to: link.to.endpoint,
       mismatch: solverId !== undefined && solvedTypes.linkVerdicts.get(solverId) === 'mismatch',
+      inactive: isPortEndpoint(link.to.endpoint) && solvedTypes.inputIsInactive(link.to.endpoint.node, link.to.endpoint.port),
       diagnostics: solverDiagnostics.filter((diagnostic) =>
         diagnostic.anchor?.link === id ||
         diagnostic.code === 'solve.varConflict' &&
@@ -2184,6 +2186,7 @@ export function buildScene(input: BuildSceneInput): Scene {
           netName: net.name,
           ...(collapsedNets.has(net.id) ? { hidden: true as const } : {}),
           mismatch: solvedTypes.netSinkVerdicts.get(netSinkKey(net.id, i)) === 'mismatch',
+          inactive: solvedTypes.inputIsInactive(sink.node, sink.port),
           diagnostics: solvedTypes.diagnostics.filter((diagnostic) =>
             diagnostic.anchor?.net === net.id ||
             diagnostic.anchor?.port !== undefined && samePortRef(diagnostic.anchor.port, sink) ||
@@ -2276,7 +2279,7 @@ export function buildScene(input: BuildSceneInput): Scene {
       ...(typeName !== undefined ? { typeName } : {}),
       ...(types.every((type) => tracedMaybeAbsent(c.from, type)) ? { maybeAbsent: true as const } : {}),
       ...(types.every((type) => tracedSourceMuted(c.from, type)) ? { sourceMuted: true as const } : {}),
-      ...(from.kept === true ? { dimmed: true as const } : {}),
+      ...(from.kept === true || to.kept === true || c.inactive === true ? { dimmed: true as const, drivesValue: false as const } : {}),
       ...(c.mismatch === true ? {
         mismatch: true as const,
         mismatchKind: c.diagnostics?.some(diagnosticBlocksExecution) ? 'error' as const : 'warning' as const,

@@ -137,7 +137,6 @@ import {
   subgraphDefIdOf,
   diag,
   occurrenceDynamicView,
-  definitionPick,
   occurrencesForView,
   autoConnectTarget,
   canonicalJson,
@@ -3642,25 +3641,28 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       )
       return pin === undefined ? undefined : { pin, frame: node?.source?.frameId }
     }
-    const specializeFreshConnect = (invocation: CommandInvocation): CommandInvocation => {
+    const selectConnectedKind = (invocation: CommandInvocation): CommandInvocation => {
       const params = invocation.params as JsonObject
       const invocations = invocation.command === 'batch' && Array.isArray(params['invocations'])
         ? params['invocations'] as JsonObject[]
         : [invocation as unknown as JsonObject]
-      const connectIndex = invocations.findIndex((entry) => entry['command'] === 'link.connect')
+      const connectIndex = invocations.findIndex((entry) => entry['command'] === 'link.connect' || entry['command'] === 'link.rewire')
       if (connectIndex < 0) return invocation
       const connect = invocations[connectIndex]!
       const connectParams = connect['params'] as JsonObject
       const to = connectParams['to'] as JsonObject
-      const producer = endpointPin(connectParams['from'], 'out')
+      const oldLink = connect['command'] === 'link.rewire'
+        ? renderer.getScene().links.find((link) => link.id === connectParams['linkId'])
+        : undefined
+      const from = oldLink?.from.kind === 'port' ? oldLink.from : connectParams['from']
+      const producer = endpointPin(from, 'out')
       const target = endpointPin(to, 'in')
       const slot = target?.pin.dynamicSlot
       if (!producer || !slot) return invocation
       // A wire across a frame belongs to the use. Its solved type must not
       // become a stored selection on the shared body node.
       if (target.frame !== undefined && target.frame !== producer.frame) return invocation
-      const occupied = renderer.getScene().links.some(({ to: sink, drivesValue }) => drivesValue !== false && sink.kind === 'port' && sink.node === to['node'] && sink.port === to['port'])
-      const variant = autoSpecialization(producer.pin.type, slot.variants, occupied ? undefined : slot.selected)
+      const variant = autoSpecialization(oldLink?.fromType ?? producer.pin.type, slot.variants, slot.selected)
       if (variant === undefined || variant === slot.selected) return invocation
       const specialization = {
         command: 'dynamic.specializeSlot',
@@ -3671,8 +3673,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           variant,
         },
       }
-      // Rewires intentionally never enter this seam: removing their old edge
-      // can invalidate the displayed solved type, so the advisory stays stale.
       return {
         command: 'batch',
         params: { invocations: [...invocations.slice(0, connectIndex + 1), specialization, ...invocations.slice(connectIndex + 1)] },
@@ -4380,7 +4380,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       dispatch: (invocation) => {
         const tab = activeTab()
         if (!tab) return { ok: false }
-        return dispatchGesture(tab, specializeFreshConnect(invocation))
+        return dispatchGesture(tab, selectConnectedKind(invocation))
       },
       wheelNavigationMode: () => props.app.settings.get<WheelNavigationMode>('canvas.scrollBehavior'),
       smoothWheelZoom: () => props.app.settings.get<boolean>('canvas.smoothWheelZoom'),
@@ -4892,15 +4892,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }
         if (hit.kind === 'pin' && hit.direction === 'in' && hit.pin.dynamicSlot !== undefined) {
           const slot = hit.pin.dynamicSlot
-          // A subgraph node that clears its variant runs the one its
-          // definition picks inside; until a stored "none" exists, clearing
-          // is not offered there, so nobody clears and gets that variant.
-          const shellType = tab.store.doc.graphs[currentGraphId(tab)]?.nodes[hit.node.id]?.type
-          const defId = shellType === undefined ? undefined : subgraphDefIdOf(shellType)
-          const reg = props.app.registryForTab(tab)
-          const definitionPicks = defId !== undefined && reg !== undefined &&
-            definitionPick(tab.store.doc, defId, slot.construct, reg.resolve) !== undefined
-          const specialize = (variant: string | null): CommandInvocation => ({
+          const selectKind = (variant: string): CommandInvocation => ({
             command: 'dynamic.specializeSlot',
             params: {
               graphId: currentGraphId(tab),
@@ -4914,16 +4906,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             items: [
               ...slot.variants.map((variant) => ({
                 id: `core.slot.specialize.${variant.key}`,
-                label: `Specialize slot: ${variant.key}`,
+                label: `Set up for ${typeProblemWords(variant.type, 'name', (registry() ?? keptRegistry())?.typeDisplayNames).toLowerCase()}`,
                 checked: slot.selected === variant.key,
-                action: { kind: 'command' as const, invocation: specialize(variant.key) },
+                action: { kind: 'command' as const, invocation: selectKind(variant.key) },
               })),
-              {
-                id: 'core.slot.specialize.clear',
-                label: 'Clear specialization',
-                disabled: slot.selected === undefined || definitionPicks,
-                action: { kind: 'command' as const, invocation: specialize(null) },
-              },
             ],
           })
         }

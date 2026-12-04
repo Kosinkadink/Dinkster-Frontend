@@ -66,14 +66,6 @@ async function specialize(page: Page, key: 'image' | 'latent'): Promise<void> {
     .find((node) => node.id === 'slot')?.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === 'slot') as { dynamicSlot?: { selected?: string } } | undefined)?.dynamicSlot?.selected)).toBe(key)
 }
 
-async function clearSpecialization(page: Page): Promise<void> {
-  const input = await pinPoint(page, 'slot', 'slot')
-  await page.mouse.click(input.x, input.y, { button: 'right' })
-  await page.locator('[data-item-id="core.slot.specialize.clear"]').click()
-  await expect.poll(async () => selectedVariant(await activeDoc(page))).toBeUndefined()
-  await expect.poll(() => visibleWidgetIds(page)).toEqual([])
-}
-
 async function visibleWidgetIds(page: Page): Promise<string[]> {
   return page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
     .find((item) => item.id === 'slot')!.layout.rows
@@ -112,9 +104,9 @@ test.beforeEach(async ({ page }) => {
     })
     window.__dinksterTest!.app.registerSchemas([
       {
-        type: 'DynamicSlotE2E', displayName: 'Dynamic Slot', category: 'test', source: 'v3', isOutputNode: false,
+        type: 'DynamicSlotE2E', displayName: 'Media setup', category: 'test', source: 'v3', isOutputNode: false,
         body: [{
-          kind: 'typeChoice', id: 'slot', rows: [], required: false,
+          kind: 'typeChoice', id: 'slot', displayName: 'Source', rows: [], required: false,
           variants: [
             { key: 'image', type: concrete('IMAGE'), rows: [widget('strength', 'FLOAT', 1)] },
             { key: 'latent', type: concrete('LATENT'), rows: [widget('samples', 'INT', 20)] },
@@ -141,12 +133,12 @@ test.beforeEach(async ({ page }) => {
         image: { position: { x: 80, y: 100 } }, generic: { position: { x: 80, y: 350 } },
         slot: { position: { x: 500, y: 180 } },
       } } } },
-    }, 'Dynamic Slot E2E')
+    }, 'Media setup')
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   })
 })
 
-test('concrete fresh connect auto-specializes atomically and one undo restores the base form', async ({ page }) => {
+test('concrete fresh connect selects its kind atomically and one undo restores the starting form', async ({ page }) => {
   await connect(page)
   expect(await visibleWidgetIds(page)).toContain('slot.strength')
   let doc = await activeDoc(page)
@@ -158,7 +150,7 @@ test('concrete fresh connect auto-specializes atomically and one undo restores t
   doc = await activeDoc(page)
   expect(selectedVariant(doc)).toBeUndefined()
   expect(Object.keys(doc.graphs.g0!.links)).toHaveLength(0)
-  expect(await visibleWidgetIds(page)).toEqual([])
+  expect(await visibleWidgetIds(page)).toEqual(['slot.strength'])
 })
 
 test('fresh wall bindings select the image variant like ordinary wires and undo as one shared edit', async ({ page }) => {
@@ -239,12 +231,12 @@ test('fresh wall bindings select the image variant like ordinary wires and undo 
   }
 })
 
-test('generic producer connects without selecting a variant', async ({ page }) => {
+test('generic producer connects without changing the starting kind', async ({ page }) => {
   await connect(page, 'generic')
   const doc = await activeDoc(page)
   expect(Object.keys(doc.graphs.g0!.links)).toHaveLength(1)
   expect(selectedVariant(doc)).toBeUndefined()
-  expect(await visibleWidgetIds(page)).toEqual([])
+  expect(await visibleWidgetIds(page)).toEqual(['slot.strength'])
 })
 
 test('fresh pointer wiring uses the image-list output rather than its same-named asset widget tap', async ({ page }) => {
@@ -302,12 +294,12 @@ test('manual specialization switches variants and preserves branch-local values'
   expect((await activeDoc(page)).graphs.g0!.nodes.slot!.values['slot.strength']).toBe(2.75)
 })
 
-test('disconnect hides dependents and reconnect restores selection and value', async ({ page }) => {
+test('disconnect keeps rows and reconnect preserves the current kind and value', async ({ page }) => {
   await connect(page, 'generic')
   await specialize(page, 'image')
   await setStrength(page, '3.5')
   await disconnect(page)
-  expect(await visibleWidgetIds(page)).toEqual([])
+  expect(await visibleWidgetIds(page)).toEqual(['slot.strength'])
   let doc = await activeDoc(page)
   expect(selectedVariant(doc)).toBe('image')
   expect(doc.graphs.g0!.nodes.slot!.values['slot.strength']).toBe(3.5)
@@ -318,28 +310,18 @@ test('disconnect hides dependents and reconnect restores selection and value', a
   expect(doc.graphs.g0!.nodes.slot!.values['slot.strength']).toBe(3.5)
 })
 
-test('clear specialization returns a connected slot to its base form', async ({ page }) => {
-  await connect(page, 'generic')
-  await specialize(page, 'image')
-  await clearSpecialization(page)
-  const doc = await activeDoc(page)
-  expect(Object.keys(doc.graphs.g0!.links)).toHaveLength(1)
-  expect(selectedVariant(doc)).toBeUndefined()
-  expect(await visibleWidgetIds(page)).toEqual([])
-})
-
-test('a stale specialization is marked in the Problems panel and clears when resolved', async ({ page }) => {
-  const problems = page.getByTestId('problems-panel')
-  // IMAGE producer + persisted 'latent' choice: the solver advisory must be
-  // user-visible, not just a core diagnostic.
+test('a manual kind makes an existing wire inactive and the next matching wire flips it back', async ({ page }) => {
   await connect(page, 'image')
   await specialize(page, 'latent')
-  await page.getByRole('tab', { name: /^Problems/ }).click()
-  await expect(problems).toContainText('slot needs latent data, but Image Producer sends an image.')
-  const slotRowMark = () => page.evaluate(() => window.__dinksterTest!.renderer!.getRowMarks()['slot']?.['slot'])
-  await expect.poll(slotRowMark).toBe('error')
-  // Derived, not logged: fixing the choice removes the entry on the next build.
-  await specialize(page, 'image')
-  await expect(problems).not.toContainText('slot needs latent data, but Image Producer sends an image.')
-  await expect.poll(slotRowMark).toBeUndefined()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links[0]?.drivesValue)).toBe(false)
+  expect(Object.keys((await activeDoc(page)).graphs.g0!.links)).toHaveLength(1)
+  await connect(page, 'image')
+  await expect.poll(async () => selectedVariant(await activeDoc(page))).toBe('image')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links[0]?.drivesValue)).not.toBe(false)
+  const input = await pinPoint(page, 'slot', 'slot')
+  await page.mouse.click(input.x, input.y, { button: 'right' })
+  const choices = page.locator('[data-item-id^="core.slot.specialize."]')
+  await expect(choices).toHaveText(['Set up for image', 'Set up for latent data'])
+  await page.keyboard.press('Escape')
+  await expect(choices).toHaveCount(0)
 })
