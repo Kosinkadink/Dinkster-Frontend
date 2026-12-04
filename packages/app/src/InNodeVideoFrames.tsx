@@ -21,7 +21,7 @@ interface FramePicture {
 /** File pictures use the same upstream edits and frame indices as execution. */
 export async function openVideoFramesPicture(app: AppState, tab: Tab, at: {
   graphId: string; nodeId: string; parts: WidgetParts; edit: Extract<MediaEdit, { kind: 'frames' }>
-}, signal: AbortSignal): Promise<FramePicture | undefined> {
+}, signal: AbortSignal): Promise<FramePicture | string | undefined> {
   const inputId = at.parts.reads['video']
   const graph = tab.store.doc.graphs[at.graphId]
   const resolve = app.registryForTab(tab)?.resolve
@@ -41,7 +41,8 @@ export async function openVideoFramesPicture(app: AppState, tab: Tab, at: {
     if (!facts?.width || !facts.height || !facts.fps) return undefined
     const media = applyMediaEdits({ ...facts, width: facts.width, height: facts.height,
       ...(facts.frames === undefined ? {} : { frameCount: facts.frames }) }, [...chosen.edits, at.edit])
-    if (typeof media === 'string' || !media.frames?.length) return undefined
+    if (typeof media === 'string') return media
+    if (!media.frames?.length) return undefined
     const video = document.createElement('video')
     video.muted = true
     video.preload = 'auto'
@@ -80,7 +81,8 @@ export async function openVideoFramesPicture(app: AppState, tab: Tab, at: {
   const info = peek.renditions.find((entry) => entry.kind === 'frame' && entry.mime === 'image/png')
   if (!facts.width || !facts.height || !info) return undefined
   const media = applyMediaEdits({ ...facts, width: facts.width, height: facts.height }, [at.edit])
-  if (typeof media === 'string' || !media.frames?.length) return undefined
+  if (typeof media === 'string') return media
+  if (!media.frames?.length) return undefined
   return { count: media.frames.length, width: media.width, height: media.height, frame: async (index) => {
     const result = await values.rendition(query, info.kind, { signal, descriptor: peek.descriptor,
       frame: media.frames![index]!, ...(info.version === undefined ? {} : { rendererVersion: info.version }) })
@@ -90,7 +92,7 @@ export async function openVideoFramesPicture(app: AppState, tab: Tab, at: {
 }
 
 export function VideoFramesSpace(props: {
-  readonly picture: FramePicture | undefined
+  readonly picture: FramePicture | string | undefined
   readonly measured?: (height: number) => void
 }) {
   const message = useAppMessage()
@@ -104,7 +106,7 @@ export function VideoFramesSpace(props: {
   createEffect(() => {
     const picture = props.picture, selected = index(), generation = ++request
     canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height)
-    if (!picture) { setLoading(false); return }
+    if (!picture || typeof picture === 'string') { setLoading(false); return }
     setLoading(true)
     void picture.frame(selected).then((image) => {
       if (generation !== request) { image?.close(); return }
@@ -118,15 +120,15 @@ export function VideoFramesSpace(props: {
   })
   return <>
     <CanvasEditorPicture resizeLabel={message('inNodeEditor.pictureHeight')} loading={loading()}
-      {...(!props.picture || failed() ? { message: message(failed() ? 'inNodeFrames.unavailable' : 'inNodeEditor.notKnown') } : {})}>
+      {...(typeof props.picture === 'string' ? { message: props.picture } : !props.picture || failed() ? { message: message(failed() ? 'inNodeFrames.unavailable' : 'inNodeEditor.notKnown') } : {})}>
       <canvas ref={canvas} class="node-video-frames" role="img" aria-label={message('inNodeFrames.picture')} />
     </CanvasEditorPicture>
     <CanvasEditorControls measured={props.measured}><CanvasEditorLine>
       <CanvasEditorButtons buttons={[
-        { label: message('inNodeFrames.previous'), icon: ChevronLeft, iconOnly: true, disabled: loading() || !props.picture || index() === 0, onClick: () => setIndex(index() - 1) },
-        { label: message('inNodeFrames.next'), icon: ChevronRight, iconOnly: true, disabled: loading() || !props.picture || index() >= props.picture.count - 1, onClick: () => setIndex(index() + 1) },
+        { label: message('inNodeFrames.previous'), icon: ChevronLeft, iconOnly: true, disabled: loading() || !props.picture || typeof props.picture === 'string' || index() === 0, onClick: () => setIndex(index() - 1) },
+        { label: message('inNodeFrames.next'), icon: ChevronRight, iconOnly: true, disabled: loading() || !props.picture || typeof props.picture === 'string' || index() >= props.picture.count - 1, onClick: () => setIndex(index() + 1) },
       ]} />
-      <CanvasEditorNote>{props.picture ? `${index() + 1} / ${props.picture.count}` : '- / -'}</CanvasEditorNote>
+      <CanvasEditorNote>{props.picture && typeof props.picture !== 'string' ? `${index() + 1} / ${props.picture.count}` : '- / -'}</CanvasEditorNote>
     </CanvasEditorLine></CanvasEditorControls>
   </>
 }
