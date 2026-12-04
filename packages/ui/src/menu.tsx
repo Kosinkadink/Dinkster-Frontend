@@ -512,7 +512,7 @@ function Menu(props: {
                             : description() || item().labelContent !== undefined ? item().label : undefined
                         })()}
                         class="dinkster-menu-item"
-                        data-tooltip-label={item().disabledReason ?? (props.project ? item().label : undefined)}
+                        data-tooltip-label={props.project && !description() ? item().label : undefined}
                         data-active={props.filter && activeItem()?.id === `${descriptionId}-item` ? '' : undefined}
                         data-description={description() ? '' : undefined}
                         data-description-mono={item().descriptionMono ? '' : undefined}

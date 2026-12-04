@@ -3245,7 +3245,7 @@
   "projects.delete.workflow.many": "{count} workflows",
   "projects.delete.board.one": "1 board",
   "projects.delete.board.many": "{count} boards",
-  "projects.delete.keptFiles": "No files are removed. Its {folders, plural, one {# folder stays} other {# folders stay}} in Storage with {files, plural, one {# file, which remains} other {# files, which remain}} in Assets.",
+  "projects.delete.keptFiles": "No files are removed. Its {folders, plural, one {# folder stays} other {# folders stay}} in Storage{files, plural, =0 {.} one { with # file, which remains in Assets.} other { with # files, which remain in Assets.}}",
   "projects.delete.keptUnknownFiles": "No files are removed. Its {folders, plural, one {# folder stays} other {# folders stay}} in Storage, and its files remain in Assets.",
   "projects.delete.alsoFiles": "Also delete its folders and files",
   "projects.delete.noFiles": "No files are removed.",

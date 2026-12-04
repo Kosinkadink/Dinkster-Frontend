@@ -3240,7 +3240,7 @@
   "projects.delete.workflow.many": "{count} 个工作流",
   "projects.delete.board.one": "1 个画板",
   "projects.delete.board.many": "{count} 个画板",
-  "projects.delete.keptFiles": "不会删除任何文件。其 {folders} 个文件夹及其中的 {files} 个文件保留在存储中，仍可在资产中使用。",
+  "projects.delete.keptFiles": "不会删除任何文件。其 {folders} 个文件夹保留在存储中{files, plural, =0 {。} other {，其中的 # 个文件仍可在资产中使用。}}",
   "projects.delete.keptUnknownFiles": "不会删除任何文件。其 {folders} 个文件夹保留在存储中，文件仍可在资产中使用。",
   "projects.delete.alsoFiles": "同时删除其文件夹和文件",
   "projects.delete.noFiles": "不会删除任何文件。",
