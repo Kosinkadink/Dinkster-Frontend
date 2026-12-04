@@ -5,7 +5,7 @@
  * lineage id, NEVER "the active tab".
  */
 
-import { BlueprintIcon } from '@dinkster/ui'
+import { BlueprintIcon, invalidatePageReads } from '@dinkster/ui'
 import { desktopSaveBridge } from './desktop-bridge.js'
 import { DUPLICATE_BOARD_NAME, DUPLICATE_WORKFLOW_NAME, lowestFreeName, savedDocumentNames } from './document-names.js'
 import type { HomeRecovery } from './home-recovery.js'
@@ -38,6 +38,7 @@ import {
   boardMediaKindOf,
   canonicalJson,
   canonicalTypeIdOf,
+  regionOutputMetadataOf,
   automaticValuesOfJob,
   companionSourcesOf,
   compile,
@@ -186,7 +187,7 @@ import {
 } from '@dinkster/core'
 import { lookupAnswersOf, recordRunAnswers } from './lookup-demand.js'
 import { FileFacts } from './file-facts.js'
-import { videoInputFacts } from './video-frames.js'
+import { pictureDescriptorFacts, videoInputFacts } from './video-frames.js'
 import { videoTiming } from './video-preview.js'
 import { editorInputSource } from './in-node-editor-source.js'
 import {
@@ -516,10 +517,12 @@ const decodeWorkspaceOutputSummary = (value: unknown): NodeOutputSummary | undef
   const inline = value['value']
   if (inline !== undefined &&
     typeof inline !== 'string' && typeof inline !== 'boolean' && !workspaceNumber(inline)) return undefined
+  const meta = value['typeId'] === 'REGION' ? regionOutputMetadataOf(value['meta']) : undefined
   return {
     typeId: value['typeId'],
     ...(length === undefined ? {} : { length }),
     ...(inline === undefined ? {} : { value: inline }),
+    ...(meta === undefined ? {} : { meta }),
   }
 }
 
@@ -3689,12 +3692,15 @@ export class AppState {
         const tab = this.activeTab()
         if (tab === undefined || isReadOnlyTab(tab)) return undefined
         const backend = this.backendForTab(tab)
+        const client = backend.scopedClient
+        const authority = client.remoteChoiceAuthority()
         return {
-          id: JSON.stringify([tab.id, backend.id]),
+          id: JSON.stringify([tab.id, backend.id, authority]),
           source: {
-            choices: (route, options) => backend.scopedClient.remoteChoices(route, options),
+            choices: (route, options) => client.remoteChoices(route, options),
           },
-          isCurrent: () => this.activeTabId.get() === tab.id && this.backendForTab(tab) === backend,
+          isCurrent: () => this.activeTabId.get() === tab.id && this.backendForTab(tab) === backend &&
+            backend.scopedClient === client && client.remoteChoiceAuthority() === authority,
         }
       },
     })
@@ -5592,6 +5598,7 @@ export class AppState {
       const disposeLookupChanges = connection.onLookupsChanged((functions) => lookups.invalidate(functions))
       // A mount's scan commits as a mount ping; a local file a lookup waited on may be checked now.
       const disposeLookupFiles = connection.onMountsChanged(() => {
+        invalidatePageReads(connection)
         fileFacts.reset()
         this.problemFixes.invalidateMounts(nativeBackend)
         lookups.filesChanged()
@@ -5603,6 +5610,7 @@ export class AppState {
         this.backendsTick.update((value) => value + 1)
       })
       const disposeLibraryChanges = connection.onLibraryChanged(() => {
+        invalidatePageReads(connection)
         for (const tab of this.tabs.get()) {
           if (isReadOnlyTab(tab) || this.backendForTab(tab) !== nativeBackend) continue
           this.workflowAssetChecks.get(tab.store)?.controller.abort()
@@ -7434,7 +7442,7 @@ export class AppState {
     const alone = this.editCompanions.size > 0 ? tab.store.prepareDispatch?.(invocation) : undefined
     const after = alone === undefined ? tab.store.doc : alone.ok ? alone.document : undefined
     const companions = after === undefined ? [] : [...this.editCompanions].flatMap((companion) => companion(tab, invocation, after) ?? [])
-    if (companions.length > 0) invocation = { command: 'batch', params: { invocations: [
+    if (companions.length > 0) invocation = { ...invocation, command: 'batch', params: { invocations: [
       ...(invocation.command === 'batch' ? (invocation.params as JsonObject)['invocations'] as readonly Json[]
         : [{ command: invocation.command, params: invocation.params } as unknown as Json]),
       ...companions.map((companion) => ({ command: companion.command, params: companion.params }) as unknown as Json),
@@ -7454,7 +7462,7 @@ export class AppState {
       return runSteps(store, parts, host, {
         onEdit: true, noWait: true,
         lead: invocation.command === 'batch' ? (invocation.params as JsonObject)['invocations'] as unknown as readonly CommandInvocation[] : [invocation],
-        dispatch: (invocation) => this.dispatchCorrectedEditTo(tab, invocation, reportFailure),
+        dispatch: (batch) => this.dispatchCorrectedEditTo(tab, { ...batch, ...(invocation.historyGroup === undefined ? {} : { historyGroup: invocation.historyGroup }) }, reportFailure),
         unchanged: (document) => tab.store === store && document === prepared.currentDocument,
         stillCurrent: () => this.tabs.get().includes(tab) && tab.store === store,
         onStored: (record, document) => { stored = { ok: true, doc: document, ...record, diagnostics: [] } },
@@ -7502,6 +7510,7 @@ export class AppState {
     return this.applyProblemFixes(tab, fixes, true, {
       lead: invocation.command === 'batch'
         ? (invocation.params as JsonObject).invocations as unknown as readonly CommandInvocation[] : [invocation],
+      dispatch: (batch) => this.dispatchTo(tab, { ...batch, ...(invocation.historyGroup === undefined ? {} : { historyGroup: invocation.historyGroup }) }, reportFailure),
       unchanged: (document) => tab.store === store && document === prepared.currentDocument,
       onStored: (record, document) => { stored = { ok: true, doc: document, ...record, diagnostics: [] } },
     }).then((outcome): CommandOutcome => {
@@ -7846,6 +7855,7 @@ export class AppState {
     const key = `share:${tab.id}`
     if (this.collabPending.has(key)) return 'this tab is already being shared'
     this.collabPending.add(key)
+    invalidatePageReads(backend.connection)
     try {
       // The snapshot is the document at THIS revision; adoption re-verifies
       // both (expect below) so edits/closure during the awaits can never be
@@ -7872,6 +7882,7 @@ export class AppState {
     } catch (e) {
       return failureMessage(e, 'The workflow could not be shared.')
     } finally {
+      invalidatePageReads(backend.connection)
       this.collabPending.delete(key)
     }
   }
@@ -7941,10 +7952,14 @@ export class AppState {
   async endCollabSession(tabId: string): Promise<string | undefined> {
     const entry = this.collabTabs.get().get(tabId)
     if (entry === undefined) return 'this tab is not in a shared session'
+    const connection = this.backends.get().find((backend) => backend.baseUrl === entry.baseUrl)?.connection
+    if (connection) invalidatePageReads(connection)
     try {
       await this.collabTransport.end(entry.baseUrl, entry.descriptor.sessionId)
     } catch (e) {
       return failureMessage(e, 'The shared session could not be ended.')
+    } finally {
+      if (connection) invalidatePageReads(connection)
     }
     // Only downgrade the membership DELETE targeted: if the tab left and
     // joined another session while the DELETE was in flight, this stale
@@ -8145,6 +8160,8 @@ export class AppState {
       if (pendingDropped) this.persistCollabMemberships()
       return
     }
+    const connection = this.backends.get().find((backend) => backend.baseUrl === entry.baseUrl)?.connection
+    if (connection) invalidatePageReads(connection)
     // Membership leaves the map BEFORE the session closes: closing flips
     // the status signal, and the remote-closure watcher (adoptCollabSession)
     // falls back local only while the membership is still current - removal
@@ -10080,10 +10097,12 @@ export class AppState {
           continue
         }
         const descriptor = peek.descriptor
+        const meta = descriptor.typeId === 'REGION' ? regionOutputMetadataOf(descriptor.meta) : undefined
         const summary: NodeOutputSummary = {
           typeId: descriptor.typeId,
           ...(descriptor.length === undefined ? {} : { length: descriptor.length }),
           ...(descriptor.value === undefined ? {} : { value: descriptor.value }),
+          ...(meta === undefined ? {} : { meta }),
         }
         nodes[nodeId] = {
           ...progress,
@@ -10358,7 +10377,7 @@ export class AppState {
   }
 
   /** Held media facts; reading never starts a request or decodes a picture. */
-  inputFactsForTab(tab: Tab, graphId: string, nodeId: string, path: string): ReturnType<NonNullable<ElaborateOptions['fileFacts']>> {
+  inputFactsForTab(tab: Tab, graphId: string, nodeId: string, path: string): ReturnType<NonNullable<ElaborateOptions['inputFacts']>> {
     const graph = tab.store.doc.graphs[graphId]
     const resolve = this.registryForTab(tab)?.resolve
     if (!graph || !resolve) return undefined
@@ -10366,7 +10385,8 @@ export class AppState {
     const chosen = videoInputFacts(graph, resolve, backend.fileFacts.read, nodeId, path)
     if (chosen) return chosen
     const execution = this.executionForTab(tab)
-    if (execution?.status !== 'completed') return undefined
+    if (execution?.status !== 'completed' || !execution.artifact) return undefined
+    const recorded = execution.artifact
     const source = editorInputSource(this, tab, { graphId, nodeId, inputId: path }, undefined, () => {
       const registry = this.registryForTab(tab)
       if (!registry) return undefined
@@ -10374,15 +10394,21 @@ export class AppState {
       const extensions = this.extensionRevision.get()
       const cached = this.videoFactCompiles.get(tab)
       if (cached?.document === tab.store.doc && cached.registry === registry && cached.connection === backend.id &&
-          cached.generation === generation && cached.extensions === extensions) return cached.result
-      const input = this.compileInputForTab(tab, { kind: 'full' })
+          cached.generation === generation && cached.extensions === extensions && cached.recorded === recorded) return cached.result
+      const input = this.compileInputForTab(tab, recorded.scope)
       // Compare upstream recipes without asking these same incoming facts recursively.
-      const result = input && compile({ ...input, inputFacts: () => undefined })
-      this.videoFactCompiles.set(tab, { document: tab.store.doc, registry, connection: backend.id, generation, extensions, result })
+      const compiled = input && compile({ ...input, inputFacts: () => undefined })
+      // Legacy prompt recipes omit native region bodies, so their held facts
+      // require an unchanged semantic document as well as equal prompt recipes.
+      const result = compiled?.ok && recorded.dinksterGraph && compiled.artifact.semanticHash !== recorded.semanticHash
+        ? undefined : compiled
+      this.videoFactCompiles.set(tab, { document: tab.store.doc, registry, connection: backend.id, generation, extensions, recorded, result })
       return result
     })
     if (source?.kind !== 'producer') return undefined
     const descriptor = execution.outputs[source.query.nodeId]?.[source.query.outputId]
+    const picture = pictureDescriptorFacts(descriptor)
+    if (picture) return picture
     if (!workspaceRecord(descriptor) || descriptor['typeId'] !== 'VIDEO' || !workspaceRecord(descriptor['meta'])) return undefined
     const facts = videoTiming(descriptor['meta'])
     const { frameCount, frameCountKind: _kind, ...numeric } = facts
@@ -10391,6 +10417,7 @@ export class AppState {
 
   private readonly videoFactCompiles = new WeakMap<Tab, {
     document: WorkflowDocument; registry: SchemaRegistry; connection: ConnectionId; generation: number; extensions: number
+    recorded: CompileArtifact
     result: CompileResult | undefined
   }>()
 

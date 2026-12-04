@@ -15,15 +15,16 @@ import { assetCollectionSource, assetEntryPickable, assetItemOf } from '../asset
 import { AssetCard, AssetRow, assetFacts, createAssetPreview } from '../asset-browser/asset-tiles.js'
 import { AssetPlaceMenu, AssetViewSwitch, assetPlaceLabel, assetSort } from '../asset-browser/control-bar.js'
 import { committableAssetRef, mediaKindForAccept } from '../asset-browser/helpers.js'
-import { mountAssetSource, mountAssetSources } from '../asset-browser/mountAssetSource.js'
+import { mountAssetSource } from '../asset-browser/mountAssetSource.js'
+import { createAssetSourceDiscovery } from '../asset-browser/asset-source-discovery.js'
 import { AssetModifiedTime } from '../asset-browser/presentation.js'
-import type { AssetSourceAdapter } from '../asset-browser/types.js'
 import { activeProjectId } from '../projects.js'
 import { useAppMessage, useModelKindLabel } from '../locale.js'
 import type { Backend } from '../app-state.js'
 import type { WidgetEditorImplementationProps, WidgetEditorState } from '../WidgetEditorController.js'
 import { placeRow, type RowPlacement } from './row-placement.js'
 import { AssetQuickModels } from './AssetQuickModels.js'
+import { failureMessage } from '../request-failure.js'
 
 /** A source-selection field that can also hold a file, such as a VAE that may instead come from the checkpoint. */
 export function assetSelectionHoldsFile(kind: string | undefined, type: TypeExpr | undefined): boolean {
@@ -96,7 +97,8 @@ export const AssetQuickList: Component<AssetQuickListProps> = (props) => {
     return typeof initial === 'object' && initial !== null && 'digest' in initial && 'virtualPath' in initial &&
       initial.digest === ref?.digest && initial.virtualPath === ref?.virtualPath
   }
-  const [adapters, setAdapters] = createSignal<readonly AssetSourceAdapter[]>()
+  const discovery = createAssetSourceDiscovery(() => backend.connection, () => kind, () => modelKind === undefined)
+  const adapters = discovery.sources
   const [error, setError] = createSignal<string>()
   const [query, setQuery] = createSignal('')
   const [input, setInput] = createSignal<HTMLInputElement>()
@@ -106,13 +108,7 @@ export const AssetQuickList: Component<AssetQuickListProps> = (props) => {
   let frame!: HTMLDivElement
   let chooser!: HTMLInputElement
   let lastButton: HTMLButtonElement | undefined
-  if (modelKind === undefined) {
-    void mountAssetSources(backend.connection, kind).then((sources) => {
-      if (current()) setAdapters(sources)
-    }).catch((reason: unknown) => {
-      if (current()) { setAdapters([]); setError(reason instanceof Error ? reason.message : String(reason)) }
-    })
-  }
+  createEffect(() => { const failure = discovery.page.error(); if (failure) setError(failureMessage(failure, message('panel.assetsLoadFailed'))) })
   // The held file may lie beyond the loaded pages, so the Grid caption looks it up by name.
   const stored = ed.initial
   const storedName = typeof stored === 'object' && stored !== null && 'virtualPath' in stored && typeof stored.virtualPath === 'string'
@@ -168,7 +164,7 @@ export const AssetQuickList: Component<AssetQuickListProps> = (props) => {
         <Show when={error()}>{(value) => <ProductNotice tone="error">{value()}</ProductNotice>}</Show>
         <Show when={modelKind === undefined} fallback={<AssetQuickModels connection={backend.connection} kind={modelKind!} query={query}
           initial={ed.initial} onPick={commit} />}>
-          <Show when={adapters() !== undefined} fallback={<p role="status">{message('assets.quickList.loading')}</p>}>
+          <Show when={adapters() !== undefined} fallback={<Show when={discovery.page.loading()}><p role="status">{message('assets.quickList.loading')}</p></Show>}>
             <Show when={sources().length > 0} fallback={<p>{message('assets.quickList.empty')}</p>}>
               <CollectionPanel sources={sources()} initialSourceId="all-mounts"
                 search={{ query, input }} recursive sort={assetSort()} pageSize={24} pagination="scroll" hideCount

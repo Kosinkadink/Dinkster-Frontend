@@ -8,24 +8,40 @@ const source: MediaPictureSource = { src: '/chosen.png', video: false,
   media: { width: 800, height: 400, box: { x: 0, y: 0, width: 800, height: 400 }, fps: 24, frames: undefined },
   duration: 6, count: 144, sourceFps: 24 }
 const root = () => { const element = document.createElement('div'); document.body.append(element); return element }
-const drag = (element: Element, handle: string, from: [number, number], to: [number, number]) => {
+const drag = (element: Element, handle: string, from: [number, number], to: [number, number], held?: () => void, cancelled = false) => {
   const svg = element.querySelector(handle)!.closest('svg')!
   svg.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 500 } as DOMRect)
   svg.setPointerCapture = () => {}
   element.querySelector(handle)!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1, clientX: from[0], clientY: from[1] }))
   svg.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 1, clientX: to[0], clientY: to[1] }))
-  svg.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }))
+  held?.()
+  svg.dispatchEvent(new PointerEvent(cancelled ? 'pointercancel' : 'pointerup', { bubbles: true, pointerId: 1 }))
 }
 
-it('writes the four crop edges in percent only when the corner drag ends', () => {
+it('previews crop numbers during a drag and writes them only on drop, clearing a cancelled preview', () => {
   const values = { left: 10, top: 20, right: 30, bottom: 10, multiple_of: 1, unit: 'percent' }
   let written: unknown
+  let preview: unknown
+  let commits = 0
   const element = root()
   dispose = render(() => <CropSpace source={source} field={(part) => values[part as keyof typeof values]}
-    choice={() => 'edges'} fixed={() => false} commit={(value) => { written = value }} />, element)
+    choice={() => 'edges'} fixed={() => false} preview={(value) => { preview = value }}
+    commit={(value) => { written = value; commits++ }} />, element)
   expect(written).toBeUndefined()
-  drag(element, '[data-edge="se"]', [700, 450], [853, 351])
+  expect(element.textContent).toContain('keeps 480 x 280')
+  const held = () => {
+    expect(preview).toEqual({ left: 10, top: 20, right: 14.7, bottom: 29.8 })
+    expect(element.textContent).toContain('keeps 602 x 201')
+    expect(written).toBeUndefined()
+  }
+  drag(element, '[data-edge="se"]', [700, 450], [853, 351], held, true)
+  expect(preview).toBeUndefined()
+  expect(element.textContent).toContain('keeps 480 x 280')
+  expect(commits).toBe(0)
+  drag(element, '[data-edge="se"]', [700, 450], [853, 351], held)
   expect(written).toEqual({ left: 10, top: 20, right: 14.7, bottom: 29.8 })
+  expect(preview).toBeUndefined()
+  expect(commits).toBe(1)
 })
 
 it('writes a trim duration, not its end time, and zero when the end reaches the source end', () => {

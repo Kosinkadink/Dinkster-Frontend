@@ -71,7 +71,6 @@ const BACKEND_SERIAL_SPECS = [
   'audio-recording-live.spec.ts',
   'recording-3d-editors-live.spec.ts',
   'painter-live.spec.ts',
-  'bounding-box-live.spec.ts',
   'image-compare-live.spec.ts',
   'camera-angle-live.spec.ts',
   'save-target-live.spec.ts',
@@ -85,6 +84,7 @@ const BACKEND_SERIAL_SPECS = [
   'output-mount-live.spec.ts',
   'browser-mount-live.spec.ts',
   'local-assets-live.spec.ts',
+  'crop-input-live.spec.ts',
 ]
 
 const NATIVE_STARTUP_SPECS = ['startup-discovery.spec.ts', 'project-last-workflow.spec.ts']

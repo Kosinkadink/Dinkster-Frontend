@@ -3387,17 +3387,8 @@ export class CanvasRenderer {
           ctx.lineTo(node.x + o.dx + pin.innerX, y)
           ctx.stroke()
         }
-        if (node.regionKind === 'repeat') paintTypedPin(ctx, t, pin.type, x, y, scale,
-          pin.repeatControl !== undefined ? false : count ? !connected : true, pin.direction)
-        else {
-          ctx.beginPath()
-          ctx.arc(x, y, t.pinRadius, 0, Math.PI * 2)
-          ctx.fillStyle = tintHex(t.colors.canvasBackground, t.colors.nodeBody, Math.min(1, (sceneNode.frame.depth + 1) / 3))
-          ctx.fill()
-          ctx.strokeStyle = pinColorOf(t, pin.type)
-          ctx.lineWidth = canvasPaintTokens.pin.outlineStroke
-          ctx.stroke()
-        }
+        paintTypedPin(ctx, t, pin.type, x, y, scale,
+          pin.repeatControl !== undefined ? false : count ? !connected : true, pin.direction, t.pinRadius, pin.acceptsList)
         if (pin.innerX !== undefined) {
           const innerX = node.x + o.dx + pin.innerX
           paintTypedPin(ctx, t, pin.innerType ?? pin.type, innerX, y, scale, true,
@@ -5130,9 +5121,10 @@ export class CanvasRenderer {
       }
       const panel = l.preview.compact === true ? undefined : splitPreviewRect(rect, t.previewCaptionHeight, preview.savedCaptionHeight)
       const folded = l.preview.folded === true
-      const statusLabel = preview.statusMessage ?? (preview.status === 'failed'
-        ? 'failed'
-        : preview.status === 'unavailable' ? 'unavailable' : 'loading...')
+      const statusLabel = preview.statusMessage ?? (preview.reservePanel === true && preview.status === undefined
+        ? node.audioPreview === true ? 'no sound yet' : 'no picture yet'
+        : preview.status === 'failed' ? 'failed'
+          : preview.status === 'unavailable' ? 'unavailable' : 'loading...')
       if (panel !== undefined) {
         const mediaRect = panel.media
         ctx.fillStyle = t.colors.widgetBackground

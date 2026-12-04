@@ -18,7 +18,8 @@
 import { createSignal, onCleanup, onMount, Show, type Accessor, type JSX } from 'solid-js'
 import { asConnectionId } from '@dinkster/core'
 import { DinksterConnection, RequestFailure, requestFetch, requestFailure, requestFailureReason } from '@dinkster/client'
-import { activeProjectId } from './projects.js'
+import { activeProjectId, clearProjectBrowserState } from './projects.js'
+import { ProductToast } from '@dinkster/ui'
 import {
   openPath,
   readHomeStatus,
@@ -62,6 +63,9 @@ export interface ShellNavigation {
   readonly selectedProjectId: Accessor<string | undefined>
   readonly editorProjectName: Accessor<string | undefined>
   setEditorProjectName(name: string | undefined): void
+  readonly unsavedBoards: (projectId: string) => number
+  setEditorUnsavedBoards(count: number): void
+  projectDeleted(projectId: string, notify?: boolean): Promise<void>
   /** Reuse the current editor; otherwise read its saved installation from Home when absent. */
   openProject(projectId: string, installation?: ShellInstallation, projectName?: string): void
   showProjects(options?: { readonly newProject?: boolean; readonly installationRoot?: string }): void
@@ -115,6 +119,8 @@ export function Shell(props: {
   const [opening, setOpening] = createSignal<ProjectOpening>()
   const [editorProject, setEditorProject] = createSignal<string>()
   const [editorProjectName, setEditorProjectName] = createSignal<string>()
+  const [editorUnsavedBoards, setEditorUnsavedBoards] = createSignal(0)
+  const [notification, setNotification] = createSignal<{ readonly message: string; readonly tone: 'info' }>()
   let editorHost!: HTMLDivElement
   let heldHost!: HTMLDivElement
   let coverElement!: HTMLDivElement
@@ -408,6 +414,21 @@ export function Shell(props: {
     selectedProjectId: () => opening()?.projectId ?? editorProject() ?? (view().kind === 'editor' ? activeProjectId() : undefined),
     editorProjectName: () => editorProject() === undefined ? undefined : editorProjectName(),
     setEditorProjectName,
+    unsavedBoards: (projectId) => editorProject() === projectId ? editorUnsavedBoards() : 0,
+    setEditorUnsavedBoards,
+    projectDeleted: async (projectId, notify = false) => {
+      const current = view()
+      if (editorProject() === projectId || opening()?.projectId === projectId || current.kind === 'editor' && current.projectId === projectId) {
+        navigation.showProjects()
+        disposeEditor?.()
+        disposeEditor = undefined
+        setEditorProject(undefined)
+        setEditorProjectName(undefined)
+        await mounting.catch(() => undefined)
+      }
+      clearProjectBrowserState(projectId)
+      if (notify) setNotification({ message: message('projects.delete.elsewhere'), tone: 'info' })
+    },
     openProject: (projectId, installation, projectName) => void open(projectId, installation, projectName),
     returnToEditor: () => {
       const projectId = editorProject()
@@ -492,6 +513,7 @@ export function Shell(props: {
         </div>
       </Show>
       <div class="app-shell-cover" ref={coverElement} classList={{ 'app-shell-covered': covered() }} data-testid="app-shell-cover" />
+      <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
     </div>
   )
 }

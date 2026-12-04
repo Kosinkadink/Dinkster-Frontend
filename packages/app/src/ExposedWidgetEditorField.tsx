@@ -3,7 +3,7 @@ import { Portal } from 'solid-js/web'
 import { buildGraphConnectivity, defaultValuesOf, effectiveWidgetDefault, elaborateInterface, elabInputsOf, valueKeyOf, type CommandInvocation, type CommandOutcome, type Json, type JsonObject } from '@dinkster/core'
 import { isCurveValue } from '@dinkster/widgets'
 import type { PreviewData } from '@dinkster/client'
-import { CanvasEditorSpace, ProductDialog, ProductErrorBanner, ProductPanelMessage, ProductSecretDialog, useProductStrings } from '@dinkster/ui'
+import { CanvasEditorSpace, ProductDialog, ProductSecretDialog } from '@dinkster/ui'
 import { viewInstancePath, type AppState, type Backend, type Tab } from './app-state.js'
 import { appViewWidgetPresentation, parameterValueCommand, type ParamRow } from './app-view-rows.js'
 import { AppWidgetPreview } from './AppWidgetPreview.js'
@@ -18,7 +18,8 @@ import { useAppMessage } from './locale.js'
 import { HostUiProviderHost } from './host-ui.js'
 import { ImageCompareSpace } from './InNodeImageCompareSpace.js'
 import { imageCompareFrames, IMAGE_COMPARE_SIDES, readImageCompareInput, type ImageCompareSide } from './image-compare-frames.js'
-import { fetchSavePlaces } from './storage-places.js'
+import { savePlacesRead } from './storage-places.js'
+import { secretNamesRead } from './secret-names.js'
 
 export const exposedInlineEditor = (kind: string | undefined): boolean =>
   kind === 'AUDIO_RECORD' || kind === 'WEBCAM' || kind === 'IMAGECOMPARE' || kind === 'BUTTON'
@@ -277,19 +278,13 @@ function ExposedSecretEditor(props: {
   readonly close: () => void
   readonly onSaved: () => void
 }) {
-  const strings = useProductStrings()
   const backend = props.app.backendForTab(props.owner.tab)
   const generation = backend.connection.principalGeneration.get()
   const name = typeof props.row.value === 'string' ? props.row.value : ''
-  const [available, setAvailable] = createSignal<{ names: readonly string[]; canManageDeployment: boolean }>()
-  const [failed, setFailed] = createSignal(false)
   let live = true
   onCleanup(() => { live = false })
   const current = () => live && props.owner.current() && backend.connection.principalGeneration.get() === generation
   const requireCurrent = () => { if (!current()) throw new Error('Secret context changed') }
-  void backend.connection.fetchSecretNames().then((names) => {
-    if (current()) setAvailable(names)
-  }).catch(() => { if (current()) setFailed(true) })
   const chooseName = async (chosen: string) => {
     requireCurrent()
     if (chosen === name) return
@@ -297,12 +292,8 @@ function ExposedSecretEditor(props: {
     const outcome = await (props.owner.dispatchEdit?.(command) ?? props.app.dispatchEditTo(props.owner.tab, command))
     if (!outcome.ok) throw new Error('Cannot choose this secret')
   }
-  return <Show when={available()} keyed fallback={<ProductDialog title={strings.setSecretTitle} onDismiss={props.close}>
-    <Show when={failed()} fallback={<ProductPanelMessage tone="loading" message={strings.loading} />}>
-      <ProductErrorBanner onDismiss={props.close}>{strings.secretAccessFailed}</ProductErrorBanner>
-    </Show>
-  </ProductDialog>}>{(names) => <ProductSecretDialog name={name} names={names.names}
-    contextKey={`${props.owner.tab.id}:${backend.id}:${generation}`} canManageDeployment={names.canManageDeployment}
+  return <ProductSecretDialog name={name} readNames={secretNamesRead(backend.connection)}
+    contextKey={`${props.owner.tab.id}:${backend.id}:${generation}`}
     onRead={async (chosen) => { requireCurrent(); return backend.connection.fetchSecretPresence(chosen) }}
     onUse={async (chosen) => {
       requireCurrent()
@@ -316,7 +307,7 @@ function ExposedSecretEditor(props: {
       if (chosen === name && current()) props.app.store.resolveSecretErrors(backend.id, chosen)
     }}
     onRemove={async (chosen) => { requireCurrent(); await backend.connection.removeSecret(chosen) }}
-    onCancel={props.close} onSaved={props.onSaved} />}</Show>
+    onCancel={props.close} onSaved={props.onSaved} />
 }
 
 function ExposedEditorSpace(props: {
@@ -362,6 +353,7 @@ function ExposedEditorSpace(props: {
   }
   const [mountRevision, setMountRevision] = createSignal(0)
   if (native !== undefined) onCleanup(native.onMountsChanged(() => setMountRevision((version) => version + 1)))
+  if (native !== undefined) onCleanup(native.principalGeneration.subscribe(() => setMountRevision((version) => version + 1)))
   const fields = (): Parameters<typeof CameraAngleSpace>[0]['fields'] => {
     const schema = props.app.registryForTab(props.owner.tab)?.resolve(node().type)
     const defaults = schema === undefined ? {} : defaultValuesOf(schema)
@@ -380,7 +372,7 @@ function ExposedEditorSpace(props: {
       <Switch>
         <Match when={view() === 'core.saveTarget'}>
           <SaveTargetSpace value={props.row.value} parts={saveTargetParts()} wired={props.row.linked}
-            fetchMounts={(() => { mountRevision(); return native === undefined ? undefined : () => fetchSavePlaces(native) })()}
+            fetchMounts={(() => { mountRevision(); return native === undefined ? undefined : savePlacesRead(native) })()}
             queue={() => undefined} commit={async (value) => {
               const parts = saveTargetParts()
               if (parts === undefined) return (await dispatch(parameterValueCommand(props.row, value)))?.ok === true

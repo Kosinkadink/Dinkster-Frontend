@@ -55,7 +55,7 @@ export function AssetQuickModels(props: {
     </div>
     <Show when={failure()} keyed>{(error) => <ProductPanelMessage tone="error" message={error.message} />}</Show>
     <div class="asset-quick-model-rows">
-      <Show when={!models.loading()} fallback={<ProductLoading label={message('library.models.loading')} />}>
+      <Show when={!models.loading()} fallback={<Show when={models.page.loading()}><ProductLoading label={message('library.models.loading')} /></Show>}>
         <Show when={lines().length > 0} fallback={<Show when={!models.loadFailed()}>
           <ProductEmptyState title={message(props.query() === '' ? 'library.models.empty' : 'library.models.noMatch')} />
         </Show>}>

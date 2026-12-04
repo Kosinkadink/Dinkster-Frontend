@@ -477,11 +477,13 @@ test.describe('native asset uploads', () => {
       data: validPng(), headers: { 'Content-Type': 'image/png' },
     })
     expect(uploaded.ok(), await uploaded.text()).toBe(true)
+    const { asset } = await uploaded.json() as { asset: AssetValue }
     await targetNativeBackend(page)
     const before = await value(page)
     await openAsset(page)
     const editor = page.getByTestId('asset-editor')
-    await expect(editor.getByRole('option', { name: /sunset\.png/ })).toBeVisible()
+    const row = editor.getByRole('option', { name: asset.name })
+    await expect(row).toBeVisible()
     let releaseHeld: (() => void) | undefined
     const held = new Promise<void>((resolve) => { releaseHeld = resolve })
     await page.route('**/api/assets/media*', async (route) => {
@@ -500,20 +502,20 @@ test.describe('native asset uploads', () => {
     await expect(editor).toContainText('Uploading')
     // Clicking a pickable row mid-batch must NOT stage, and Apply is
     // disabled, so nothing can commit while the POST is held.
-    await editor.getByRole('option', { name: /sunset\.png/ }).click()
+    await row.click()
     await expect(editor).toBeVisible()
     await expect(editor).toContainText('Uploading')
-    await expect(editor.getByTestId('asset-selection-summary')).not.toContainText('sunset.png')
+    await expect(editor.getByTestId('asset-selection-summary')).not.toContainText(asset.name)
     await expect(editor.getByTestId('asset-apply')).toBeDisabled()
     expect(await value(page)).toEqual(before)
     // Settle the batch; picking works again and commits normally.
     releaseHeld!()
     await expect(editor.getByTestId('asset-error')).toHaveText('The engine reported an error.')
     await expect(editor.getByTestId('asset-upload-trigger')).toBeEnabled()
-    await editor.getByRole('option', { name: /sunset\.png/ }).click()
+    await row.click()
     await editor.getByTestId('asset-apply').click()
     await expect(editor).not.toBeVisible()
-    expect((await value(page)) as { name?: string } | null).toMatchObject({ name: 'sunset.png' })
+    expect(await value(page)).toEqual(asset)
   })
 })
 

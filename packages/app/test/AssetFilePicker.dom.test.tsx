@@ -13,6 +13,7 @@ it('previews selected sounds without autoplay and stops on selection changes and
     id: 'test', protocol: 'dinkster', baseUrl: 'http://localhost',
     connection: {
       status: createSignal('connected'),
+      principalGeneration: createSignal(0),
       listMounts: async () => [{ id: 'sounds', kind: 'media/audio', state: 'ready' }],
       listMountEntries: async () => ({ entries: [first, second] }),
       fetchAssetBlob: async () => new Blob(['sound']),
@@ -91,6 +92,7 @@ it('draws a stored 3D file as a 3D file when the chooser reopens', async () => {
     id: 'test', protocol: 'dinkster', baseUrl: 'http://localhost',
     connection: {
       status: createSignal('connected'),
+      principalGeneration: createSignal(0),
       listMounts: async () => [{ id: 'inputs', kind: 'media/model3d', state: 'ready' }],
       listMountEntries: async () => ({ entries: [] }),
       fetchAssetBlob: async () => new Blob(['model']),

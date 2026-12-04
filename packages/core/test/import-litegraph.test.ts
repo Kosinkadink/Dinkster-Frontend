@@ -13,9 +13,9 @@ import { compile, documentPrimitiveResolver } from '../src/compile/compile.js'
 import { coreCommandRegistry } from '../src/commands/core-commands.js'
 import { DocumentStore } from '../src/commands/store.js'
 import type { Diagnostic } from '../src/diagnostics.js'
-import type { JsonObject } from '../src/format/document.js'
+import type { Json, JsonObject } from '../src/format/document.js'
 import { boundaryItems } from '../src/format/document.js'
-import { importLitegraph, resolveImportedNodePacks, type ComfyNodeUpgradeTable, type ComfyTranslation } from '../src/format/import-litegraph.js'
+import { importLitegraph, resolveImportedAssetLiterals, resolveImportedNodePacks, type ComfyNodeUpgradeTable, type ComfyTranslation } from '../src/format/import-litegraph.js'
 import { loadDocument } from '../src/format/migrate.js'
 import { asConnectionId, asNodeId } from '../src/ids.js'
 import { checkDocument } from '../src/invariants.js'
@@ -105,6 +105,53 @@ it('preserves bounding-box canvas edits, stored upstream state and connections t
       [{ node: 'n91', port: 'elements' }, { node: 'n4', port: 'source' }],
     ])
     expect(compile({ document, revision: 0, resolve, scope: { kind: 'full' }, connection: asConnectionId('canvas-import'), schemaHash: 'canvas' }).ok).toBe(true)
+  }
+})
+
+it('imports GGUF loaders with bound files, source settings and downstream links', () => {
+  const catalog = parseDinksterNodes(readJson('fixtures/dinkster-gguf-loaders-wire2.json') as DinksterNodesPayload)
+  const resolve = (type: string) => catalog.schemas.get(type)
+  const translations = [...catalog.schemas.values()].flatMap((schema) =>
+    (schema.replacements ?? []).map((rule) => ({ rule, schema, interfaces: [...catalog.schemas.values()] })))
+  const cases: readonly [string, string, readonly Json[], JsonObject][] = [
+    ['UnetLoaderGGUF', 'unet_loader', ['nested/flux.gguf'],
+      { unet_name: 'nested/flux.gguf', weight_dtype: 'default', dequant_dtype: 'automatic', patch_dtype: 'automatic', patch_on_device: false }],
+    ['UnetLoaderGGUFAdvanced', 'unet_loader', ['nested/flux.gguf', 'float32', 'bfloat16', true],
+      { unet_name: 'nested/flux.gguf', weight_dtype: 'default', dequant_dtype: 'float32', patch_dtype: 'bfloat16', patch_on_device: true }],
+    ['UnetLoaderGGUFAdvanced', 'unet_loader', ['nested/flux.gguf'],
+      { unet_name: 'nested/flux.gguf', weight_dtype: 'default', dequant_dtype: 'default', patch_dtype: 'default', patch_on_device: false }],
+    ['CLIPLoaderGGUF', 'clip_loader', ['nested/umt5.gguf', 'wan'],
+      { clip_name: 'nested/umt5.gguf', type: 'wan', device: 'default' }],
+    ['DualCLIPLoaderGGUF', 'dual_clip_loader', ['first/clip.safetensors', 'second/t5.gguf', 'flux'],
+      { clip_name1: 'first/clip.safetensors', clip_name2: 'second/t5.gguf', type: 'flux', device: 'default' }],
+    ['TripleCLIPLoaderGGUF', 'triple_clip_loader', ['first/clip.safetensors', 'second/t5.gguf', 'third/clip.gguf'],
+      { clip_name1: 'first/clip.safetensors', clip_name2: 'second/t5.gguf', clip_name3: 'third/clip.gguf' }],
+    ['QuadrupleCLIPLoaderGGUF', 'quadruple_clip_loader', ['first/clip.safetensors', 'second/t5.gguf', 'third/clip.gguf', 'fourth/llama.gguf'],
+      { clip_name1: 'first/clip.safetensors', clip_name2: 'second/t5.gguf', clip_name3: 'third/clip.gguf', clip_name4: 'fourth/llama.gguf' }],
+  ]
+  for (const [source, target, widgets, expected] of cases) {
+    const output = source.startsWith('Unet') ? 'MODEL' : 'CLIP'
+    const imported = importLitegraph({ nodes: [
+      { id: 7, type: source, widgets_values: [...widgets], outputs: [{ name: output, type: output, links: [19] }] },
+      { id: 23, type: 'PreviewAny', inputs: [{ name: 'source', type: '*', link: 19 }] },
+    ], links: [[19, 7, 0, 23, 0, output]] }, resolve, undefined, translations, catalog.schemas.values())
+    expect(errorsOf(imported.diagnostics)).toEqual([])
+    const document = imported.document!
+    expect(document.graphs.g0!.nodes.n7).toMatchObject({ type: `dinkster.models.${target}`, values: expected })
+    expect(document.graphs.g0!.nodes.n7!.values).toEqual(expected)
+    const assets = new Map(Object.values(expected).filter((value): value is string =>
+      typeof value === 'string' && value.includes('/')).map((name, index) => [name, {
+      digest: `blake3:${String(index + 1).padStart(64, '0')}`, name, size: 17 + index,
+      mediaType: 'application/octet-stream', virtualPath: `mounts/models/${name}`,
+    }]))
+    const bound = resolveImportedAssetLiterals(document, resolve, (name) => assets.get(name))
+    expect(bound.unresolved).toEqual([])
+    expect(bound.document.graphs.g0!.nodes.n7!.values).toEqual(Object.fromEntries(
+      Object.entries(expected).map(([key, value]) => [key, typeof value === 'string' ? assets.get(value) ?? value : value])))
+    expect(Object.values(bound.document.graphs.g0!.links).map((link) => [link.from, link.to])).toEqual([
+      [{ node: 'n7', port: output }, { node: 'n23', port: 'source' }],
+    ])
+    expect(compile({ document: bound.document, revision: 0, resolve, scope: { kind: 'full' }, connection: asConnectionId('gguf-import'), schemaHash: 'gguf' }).ok).toBe(true)
   }
 })
 

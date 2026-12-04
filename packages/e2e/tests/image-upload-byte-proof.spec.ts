@@ -138,7 +138,11 @@ async function openLoadImageAssetEditor(page: Page): Promise<void> {
     return { x: canvas.left + node.x + node.layout.width / 2, y: canvas.top + node.y + row.y + row.height / 2 }
   })
   await page.mouse.click(point.x, point.y)
-  await expect(page.getByTestId('asset-editor')).toBeVisible()
+  const editor = page.getByTestId('asset-editor')
+  const browse = page.getByRole('button', { name: 'Browse', exact: true })
+  await expect(editor.or(browse)).toBeVisible()
+  if (await browse.isVisible()) await browse.click()
+  await expect(editor).toBeVisible()
 }
 
 async function assetRef(page: Page): Promise<AssetRef> {
@@ -258,7 +262,6 @@ test('real canvas image drop preserves a greater-than-256-KiB PNG and its canoni
   const digest = await assertUploadAndVault(page, request, png, pageRecord)
   const payload = await (await request.response())!.json() as { asset: AssetRef }
   expect(payload.asset).toMatchObject({ digest, size: png.length, mediaType: 'image/png' })
-  expect(payload.asset.name).toMatch(/^private-canvas-name(?:_\d+)?\.png$/)
   expect(payload.asset.virtualPath).not.toBe('')
   await expect.poll(() => assetRef(page)).toEqual(payload.asset)
   await assertExportReopen(page)

@@ -3,6 +3,7 @@
 import { createSignal, Show } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createSignal as createCoreSignal } from '@dinkster/core'
 import {
   createTextWidgetEditorExtensionRegistry,
   LiveEmbeddingAndLoraInventoryProvider,
@@ -15,6 +16,7 @@ import { WidgetEditor, type WidgetEditorState } from '../src/WidgetEditor.js'
 afterEach(() => {
   document.body.replaceChildren()
   vi.restoreAllMocks()
+  vi.useRealTimers()
 })
 
 const completion = (
@@ -48,6 +50,7 @@ function mountEditor(
     return { ok: true, diagnostics: [] }
   })
   const app = {
+    backendsTick: createCoreSignal(0),
     backendForTab: () => ({ protocol: 'v1' }),
     registryForTab: () => undefined,
     commands: { get: () => undefined },
@@ -92,7 +95,7 @@ function mountEditor(
     await Promise.resolve()
     await new Promise<void>((resolve) => queueMicrotask(resolve))
   }
-  return { root, textarea, input, key, flush, store, dispatchEditTo, disposers, unmount }
+  return { root, textarea, input, key, flush, store, dispatchEditTo, disposers, unmount, app }
 }
 
 const staticExtension = (items: readonly TextCompletion[]): TextWidgetEditorExtension => ({
@@ -124,6 +127,7 @@ describe('multiline text suggestion surface', () => {
   })
 
   it('loads live embedding inventory without a static extension and applies its exact replacement', async () => {
+    vi.useFakeTimers()
     let resolve!: (names: readonly string[]) => void
     const choices = vi.fn(() => new Promise<readonly string[]>((done) => { resolve = done }))
     const inventory = new LiveEmbeddingAndLoraInventoryProvider({
@@ -132,15 +136,31 @@ describe('multiline text suggestion surface', () => {
     const mounted = mountEditor([], inventory)
 
     mounted.input('prefix embedding:ca suffix', 19)
+    expect(document.querySelector('[data-testid="suggestion-surface"]')).toBeNull()
+    await vi.advanceTimersByTimeAsync(199)
+    expect(document.querySelector('[data-testid="suggestion-surface"]')).toBeNull()
+    await vi.advanceTimersByTimeAsync(1)
     expect(document.querySelector('[role="status"]')?.textContent).toContain('Loading suggestions...')
     expect(choices).toHaveBeenCalledWith('/api/choices/comfy.files.embeddings', {
       signal: expect.any(AbortSignal),
     })
     resolve(['castle', 'cats'])
-    await mounted.flush()
+    await vi.advanceTimersByTimeAsync(299)
+    expect(document.querySelectorAll('[data-testid="suggestion-option"]')).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(1)
 
     expect(document.querySelectorAll('[data-testid="suggestion-option"]')).toHaveLength(2)
     expect(document.querySelector('[data-testid="suggestion-option"]')?.textContent).toContain('embedding:castle')
+    const castle = document.querySelector('[data-testid="suggestion-option"]')
+    mounted.input('prefix embedding:ca suffix', 19)
+    expect(document.querySelector('[data-testid="suggestion-option"]')).toBe(castle)
+    resolve(['camera', 'castle', 'cats'])
+    await vi.advanceTimersByTimeAsync(0)
+    expect([...document.querySelectorAll('[data-testid="suggestion-option"]')].find((row) => row.textContent?.includes('embedding:castle'))).toBe(castle)
+    mounted.key('Escape')
+    mounted.input('prefix embedding:ca suffix', 19)
+    expect(document.querySelectorAll('[data-testid="suggestion-option"]')).toHaveLength(3)
+    mounted.key('ArrowDown')
     mounted.key('Enter')
     expect(mounted.textarea.value).toBe('prefix embedding:castle suffix')
     expect(mounted.textarea.selectionStart).toBe(23)
@@ -163,6 +183,8 @@ describe('multiline text suggestion surface', () => {
     await mounted.flush()
     expect(document.querySelector('[data-testid="suggestion-option"]')).not.toBeNull()
     current = false
+    mounted.app.backendsTick.update((tick) => tick + 1)
+    expect(document.querySelector('[data-testid="suggestion-surface"]')).toBeNull()
     mounted.key('Enter')
     expect(mounted.textarea.value).toBe('embedding:ca')
     expect(document.querySelector('[data-testid="suggestion-surface"]')).toBeNull()
@@ -221,7 +243,7 @@ describe('multiline text suggestion surface', () => {
     const mounted = mountEditor([], inventory)
 
     mounted.input('embedding:ca')
-    expect(document.querySelector('[role="status"]')?.textContent).toContain('Loading suggestions...')
+    expect(document.querySelector('[data-testid="suggestion-surface"]')).toBeNull()
     mounted.input('ordinary text')
     expect(signal.aborted).toBe(true)
     expect(document.querySelector('[data-testid="suggestion-surface"]')).toBeNull()

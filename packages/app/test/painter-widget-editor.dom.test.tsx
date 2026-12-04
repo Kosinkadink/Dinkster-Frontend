@@ -67,7 +67,7 @@ it.each(['live', 'refused', 'closed', 'edited', 'disconnected', 'disposed'] as c
     }} viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={() => {}} />, root)
     try {
       if (scenario === 'refused') {
-        await vi.waitFor(() => expect(root.querySelector('[role="alert"]')).not.toBeNull())
+        await vi.waitFor(() => expect([...root.querySelectorAll('[role="alert"]')].map((alert) => alert.textContent).join(' ')).toContain('Run the connected image source'))
         return
       }
       await vi.waitFor(() => expect(decode).toHaveBeenCalledOnce())
@@ -110,6 +110,7 @@ it.each(['apply', 'local', 'failure', 'cancel', 'retarget', 'closed'] as const)(
   const pending = new Promise<void>((resolve) => { finish = resolve })
   let requested = false
   const connection = {
+    principalGeneration: createSignal(0),
     fetchMountSettings: async () => ({ mounts: [] }),
     fetchMountLocations: async () => ({ activeMounts: [] }),
     onMountsChanged: () => () => {},

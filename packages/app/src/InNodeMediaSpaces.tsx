@@ -1,12 +1,14 @@
 import type { Json } from '@dinkster/core'
 import { CANVAS_CROP_REACH, CanvasCropOverlay, CanvasEditorControls, CanvasEditorPicture, CanvasMediaPicture, CanvasMediaPlayback, CanvasMediaSummary, CanvasTrimStrip, type CanvasCropBox } from '@dinkster/ui'
-import { Show, createEffect, createMemo, createSignal } from 'solid-js'
+import { Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 import { cropBox, roundHalfUp, type EditedMedia, type MediaEdit } from './media-before-run.js'
 import { useAppMessage } from './locale.js'
 
 export interface MediaPictureSource {
   readonly src: string
   readonly video: boolean
+  /** A video frame rendition is an image, but retains video crop rounding. */
+  readonly still?: boolean
   readonly media: EditedMedia
   readonly sourceFps?: number | undefined
   readonly duration?: number | undefined
@@ -21,6 +23,7 @@ export interface MediaSpaceProps {
   readonly fixed: (part: string) => boolean
   readonly wireColor?: (part: string) => string | undefined
   readonly commit: (values: Readonly<Record<string, number>>) => void
+  readonly preview?: ((values: Readonly<Record<string, number>> | undefined) => void) | undefined
   readonly measured?: ((height: number) => void) | undefined
 }
 
@@ -30,6 +33,7 @@ const EDGES = ['left', 'top', 'right', 'bottom'] as const
 
 export function CropSpace(props: MediaSpaceProps) {
   const message = useAppMessage()
+  const preview = props.preview
   const [draft, setDraft] = createSignal<CanvasCropBox>()
   const [failed, setFailed] = createSignal(false)
   createEffect(() => { props.source?.src; props.regions; setFailed(false); setDraft(undefined) })
@@ -38,13 +42,25 @@ export function CropSpace(props: MediaSpaceProps) {
   const parts = () => props.choice('set_by') === 'rectangle' ? RECTANGLE : EDGES
   const known = () => ['rectangle', 'edges'].includes(props.choice('set_by') ?? 'edges')
   const edit = (): Extract<MediaEdit, { kind: 'crop' }> | undefined => {
-    const numbers = parts().map((part) => number(props.field(part)))
+    const numbers = parts().map((part) => number(draftValues()?.[part] ?? props.field(part)))
     const multipleOf = number(props.field('multiple_of'))
     if (!known() || numbers.some((value) => value === undefined) || multipleOf === undefined) return undefined
     return { kind: 'crop', setBy: props.choice('set_by') === 'rectangle' ? 'rectangle' : 'edges',
       unit: props.field('unit') === 'percent' ? 'percent' : 'pixels',
       numbers: numbers as [number, number, number, number], multipleOf }
   }
+  const fixed = () => !props.source || !known() || parts().some(props.fixed)
+  const draftValues = createMemo(() => {
+    const moved = draft()
+    if (!moved || fixed()) return undefined
+    const dimensions = size(), percent = props.field('unit') === 'percent'
+    const across = percent ? 100 : dimensions.width, down = percent ? 100 : dimensions.height
+    const values = props.choice('set_by') === 'rectangle'
+      ? [moved.x * across, moved.y * down, moved.width * across, moved.height * down]
+      : [moved.x * across, moved.y * down, (1 - moved.x - moved.width) * across, (1 - moved.y - moved.height) * down]
+    const step = percent ? 0.1 : 1
+    return Object.fromEntries(parts().map((part, index) => [part, Number((roundHalfUp(values[index]! / step) * step).toFixed(1))]))
+  })
   const kept = createMemo(() => {
     const current = edit(), dimensions = size()
     const region = props.regions?.[0]
@@ -56,7 +72,8 @@ export function CropSpace(props: MediaSpaceProps) {
     return typeof box !== 'object' ? undefined : { x: box.x / dimensions.width, y: box.y / dimensions.height,
       width: box.width / dimensions.width, height: box.height / dimensions.height }
   }
-  const fixed = () => !props.source || !known() || parts().some(props.fixed)
+  createEffect(() => preview?.(draftValues()))
+  onCleanup(() => preview?.(undefined))
   const note = () => {
     const box = kept(), dimensions = size()
     if (typeof box === 'string') return box
@@ -67,26 +84,19 @@ export function CropSpace(props: MediaSpaceProps) {
   return <>
     <CanvasEditorPicture resizeLabel={message('inNodeEditor.pictureHeight')}
       {...(!props.source || failed() ? { message: message(failed() ? 'inNodeMedia.unavailable' : 'inNodeMedia.noPicture') } : {})}>
-      <Show when={props.source}>{(source) => <CanvasMediaPicture src={source().src} video={source().video} inset={CANVAS_CROP_REACH}
+      <Show when={props.source}>{(source) => <CanvasMediaPicture src={source().src} video={source().video && !source().still} inset={CANVAS_CROP_REACH} checker
         sourceBox={source().media.box} frames={source().media.frames} sourceFps={source().sourceFps} fps={source().media.fps}
         onError={() => setFailed(true)}>
         <Show when={draft() ?? normalized()}>{(box) => <CanvasCropOverlay box={box()} label={message('cropWidget.open')} disabled={fixed()}
           onMove={setDraft} onEnd={(cancelled) => {
-            const moved = draft()
+            const values = draftValues()
             setDraft(undefined)
-            if (!moved || cancelled || fixed()) return
-            const dimensions = size(), percent = props.field('unit') === 'percent'
-            const across = percent ? 100 : dimensions.width, down = percent ? 100 : dimensions.height
-            const values = props.choice('set_by') === 'rectangle'
-              ? [moved.x * across, moved.y * down, moved.width * across, moved.height * down]
-              : [moved.x * across, moved.y * down, (1 - moved.x - moved.width) * across, (1 - moved.y - moved.height) * down]
-            const step = percent ? 0.1 : 1
-            props.commit(Object.fromEntries(parts().map((part, index) => [part, Number((roundHalfUp(values[index]! / step) * step).toFixed(1))])))
+            if (values && !cancelled && !fixed()) props.commit(values)
           }} />}</Show>
       </CanvasMediaPicture>}</Show>
     </CanvasEditorPicture>
     <CanvasEditorControls measured={props.measured}>
-      <Show when={props.source}><CanvasMediaSummary incoming={message('inNodeCrop.incoming', size())} kept={note()} /></Show>
+      <CanvasMediaSummary incoming={props.source ? message('inNodeCrop.incoming', size()) : ''} kept={note()} />
     </CanvasEditorControls>
   </>
 }

@@ -54,7 +54,7 @@
 
 import { diag, type Diagnostic } from '../diagnostics.js'
 import { messageName, messageParts, messagePlainText, names, type MessageName, type MessageParts } from '../message-names.js'
-import type { GraphDef, LinkData, NodeData } from '../format/document.js'
+import { boundaryItems, type GraphDef, type LinkData, type NodeData } from '../format/document.js'
 import { asPortId, isPortEndpoint, portRefKey, type LinkId, type NodeId, type PortRef } from '../ids.js'
 import { buildRerouteIndex, traceEndpointAll } from '../reroute.js'
 import { admittedInputType, assetCoercible, atomNamesOf, catalogAdmittedTypeIds, catalogTypesCompatible, coercionTargetsOf, containsRecord, recordConnectionProblem, typesCompatible } from './type-relations.js'
@@ -124,9 +124,11 @@ export interface SolveResult {
    * (resolved -> concrete, ambiguous -> union, otherwise the declared
    * expression). Undefined when the node/port is not elaborated.
    */
-  portTypeOf(node: NodeId, side: 'input' | 'output', port: string): TypeExpr | undefined
+  portTypeOf(node: NodeId, side: 'input' | 'output', port: string, namespaceVariables?: boolean): TypeExpr | undefined
   /** Type delivered by a projected input after this graph's constraints. */
   projectedInputTypeOf(index: number): TypeExpr | undefined
+  /** Domain shared by the undriven branches of a boundary input. */
+  fanTypeOf(item: string, namespaceVariables: boolean): TypeExpr | undefined
   /** Verdicts for consumer-delivering links (structural feeds absent). */
   readonly linkVerdicts: ReadonlyMap<LinkId, EdgeVerdict>
   /** Verdicts per named-net sink, keyed by netSinkKey(). */
@@ -208,11 +210,11 @@ class VarStore {
     return rec
   }
 
-  constrain(key: VarKey, atoms: readonly string[], source: EdgeSource, producer?: TypeExpr): void {
+  constrain(key: VarKey, atoms: readonly string[], source?: EdgeSource, producer?: TypeExpr): void {
     const root = this.find(key)
     root.domain = intersect(root.domain, atoms)
     root.constrained = true
-    root.sources.push(source)
+    if (source !== undefined) root.sources.push(source)
     const id = producer === undefined ? undefined : canonicalTypeIdOf(producer)
     if (id !== undefined && containsRecord(producer!) && atoms.includes(id)) root.recordTypes.set(id, producer!)
   }
@@ -282,6 +284,10 @@ export interface SolveOptions extends ElaborateOptions {
   readonly resolveNode?: (node: NodeData) => NodeSchema | undefined
   /** Optional occurrence-aware connectivity used by scene projections. */
   readonly connectivityOf?: (nodeId: NodeId) => Connectivity
+  /** Leave a matched slot's choice to its caller, retaining all other constraints. */
+  readonly unboundSlot?: (node: NodeId, port: string) => boolean
+  /** A solved wall pin constrains its inner match variables without supplying a value. */
+  readonly boundaryTypes?: readonly { readonly node: NodeId; readonly port: string; readonly side: 'input' | 'output'; readonly type: TypeExpr }[]
   /** Producer types projected through a parent occurrence input. */
   readonly projectedInputs?: readonly {
     readonly type: TypeExpr
@@ -332,6 +338,7 @@ export function solveGraphTypes(
   const connectivityOf = options.connectivityOf ?? buildGraphConnectivity(def)
   const portTypes = new Map<NodeId, PortTypes>()
   const declaredPortTypes = new Map<NodeId, PortTypes>()
+  const unselectedChoices = new Set<VarKey>()
   const specializedSlots: {
     node: NodeId
     ref: PortRef
@@ -386,7 +393,11 @@ export function solveGraphTypes(
         if (!set) wholeListInputs.set(node.id, (set = new Set()))
         set.add(key)
       }
-      if (item.origin.kind === 'slot' && item.origin.selected !== undefined) {
+      if (item.origin.kind === 'slot' && (item.origin.selected === undefined || options.unboundSlot?.(node.id, key)) &&
+          item.origin.typeTemplateId !== undefined && item.origin.variants !== undefined) {
+        unselectedChoices.add(varKeyOf(node.id, item.origin.typeTemplateId))
+        inputs.set(key, { kind: 'variable', templateId: item.origin.typeTemplateId, allowedTypes: item.origin.variants.map(({ type }) => type) })
+      } else if (item.origin.kind === 'slot' && item.origin.selected !== undefined) {
         const selected = item.origin.selected
         const variant = item.origin.variants?.find(
           (candidate) => candidate.key === selected,
@@ -516,23 +527,41 @@ export function solveGraphTypes(
     return (side === 'input' ? entry.inputs : entry.outputs).get(key)
   }
 
-  const substitute = (type: TypeExpr, node: NodeId, variableKeys?: ReadonlyMap<string, VarKey>): TypeExpr => {
-    if (type.kind === 'tuple') return { ...type, elements: type.elements.map((element) => substitute(element, node, variableKeys)) }
+  const outward: { key: VarKey; atoms: readonly string[]; type: TypeExpr }[] = []
+  const constrainBoundary = (node: NodeId, inner: TypeExpr | undefined, outer: TypeExpr): void => {
+    if (inner?.kind === 'variable') {
+      const key = varKeyOf(node, inner.templateId)
+      const atoms = atomNamesOf(outer)
+      if (atoms !== undefined && vars.resolutionOf(key).kind !== 'resolved') outward.push({ key, atoms, type: outer })
+    } else if ((inner?.kind === 'list' || inner?.kind === 'asset' || inner?.kind === 'stream') && inner.kind === outer.kind) {
+      constrainBoundary(node, inner.element, outer.element)
+    } else if (inner?.kind === 'tuple' && outer.kind === 'tuple' && inner.elements.length === outer.elements.length) {
+      inner.elements.forEach((element, i) => constrainBoundary(node, element, outer.elements[i]!))
+    }
+  }
+  const substitute = (type: TypeExpr, node: NodeId, variableKeys?: ReadonlyMap<string, VarKey>, namespaceVariables = false): TypeExpr => {
+    if (namespaceVariables && type.kind === 'record' && type.templateId !== undefined) return { ...type, templateId: `${node}:${type.templateId}` }
+    if (type.kind === 'tuple') return { ...type, elements: type.elements.map((element) => substitute(element, node, variableKeys, namespaceVariables)) }
     if (type.kind === 'tuple_element' && type.element !== undefined) {
-      const element = substitute(type.element, node, variableKeys)
+      const element = substitute(type.element, node, variableKeys, namespaceVariables)
       if (element.kind === 'tuple' && typeof type.index === 'number') {
         return element.elements[type.index < 0 ? element.elements.length + type.index : type.index] ?? { ...type, element }
       }
       return { ...type, element }
     }
-    if (type.kind === 'list' || type.kind === 'asset' || type.kind === 'stream') return { ...type, element: substitute(type.element, node, variableKeys) }
+    if (type.kind === 'list' || type.kind === 'asset' || type.kind === 'stream') return { ...type, element: substitute(type.element, node, variableKeys, namespaceVariables) }
     if (type.kind !== 'variable') return type
     const key = variableKeys === undefined ? varKeyOf(node, type.templateId) : variableKeys.get(type.templateId)
     if (key === undefined) return type
     const resolution = vars.resolutionOf(key)
     if (resolution.kind === 'resolved') return vars.find(key).recordTypes.get(resolution.name) ?? (resolution.name === '*' ? { kind: 'wildcard' } : typeExprFromTypeId(resolution.name))
+    if (namespaceVariables) {
+      const { owner, domain, recordTypes } = vars.find(key)
+      const templateId = owner.kind === 'node' ? `${owner.node}:${owner.templateId}` : `${owner.to.node}:${owner.to.port}`
+      return { ...type, templateId, ...(domain?.size ? { allowedTypes: [...domain].map((name) => recordTypes.get(name) ?? typeExprFromTypeId(name)) } : {}) }
+    }
     if (resolution.kind === 'ambiguous') return { kind: 'union', names: resolution.names }
-    if (variableKeys !== undefined && resolution.kind === 'unconstrained') {
+    if ((variableKeys !== undefined || unselectedChoices.has(key)) && resolution.kind === 'unconstrained') {
       const root = vars.find(key)
       if (root.domain !== undefined) {
         return { ...type, allowedTypes: [...root.domain].map((name) => root.recordTypes.get(name) ?? typeExprFromTypeId(name)) }
@@ -946,9 +975,24 @@ export function solveGraphTypes(
       constrain(net.source, sink, { kind: 'net', id: net.id, sinkIndex: i })
     })
   }
+  // Undriven sinks of a shared input accept the same future value. Sinks
+  // with an effective driver already participate through that real edge.
+  const projections = [...(options.projectedInputs ?? [])]
+  const fans = new Map<string, number>()
+  for (const item of boundaryItems(def.boundary, 'inputs')) {
+    if (item.binds.kind !== 'port' || !item.alsoBinds?.length) continue
+    const variableSource = Symbol(item.id)
+    for (const binding of [item.binds, ...item.alsoBinds]) {
+      if (binding.kind !== 'port' || connectivityOf(binding.node).isInputConnected(binding.port)) continue
+      const to = { node: binding.node, port: asPortId(binding.port) }
+      if (typeAt(to, 'input') === undefined) continue
+      fans.set(item.id, projections.length)
+      projections.push({ to, type: { kind: 'variable', templateId: item.id }, variableSource })
+    }
+  }
   const projectedVariablesBySource = new Map<symbol, Map<string, VarKey>>()
   const projectedVariablesByIndex = new Map<number, Map<string, VarKey>>()
-  for (const [index, projected] of (options.projectedInputs ?? []).entries()) {
+  for (const [index, projected] of projections.entries()) {
     const toType = admittedTypeAt(
       projected.type,
       projected.to,
@@ -1012,9 +1056,26 @@ export function solveGraphTypes(
   }
   // Unfed generic sources can still infer a display type from their consumers.
   for (const edge of dependentEdges) {
+    if (typeAcceptance !== undefined && edge.fromType.kind === 'variable') {
+      const key = varKeyOf(edge.from.node, edge.fromType.templateId)
+      const domain = atomNamesOf(substitute(edge.fromType, edge.from.node))
+      if (domain !== undefined && vars.resolutionOf(key).kind === 'unconstrained') {
+        const sink = substitute(edge.toType, edge.to.node)
+        const allowed = domain.filter((name) => catalogTypesCompatible(typeExprFromTypeId(name), sink, typeAcceptance) !== false)
+        if (allowed.length < domain.length) outward.push({ key, atoms: allowed, type: edge.fromType })
+      }
+    }
     if (typeAcceptance !== undefined && edge.signature === undefined && hasVariable(edge.fromType))
       unify(edge.fromType, edge.toType, edge.from, edge.to, edge.source)
   }
+  // Keep a known producer's type even if its consumer decodes it (for
+  // example asset<IMAGE> into IMAGE). Only unresolved variables need the
+  // outward constraint. Snapshot them before applying any consumer so two
+  // consumers constrain the same variable independently of edge order.
+  for (const pin of options.boundaryTypes ?? []) {
+    constrainBoundary(pin.node, typeAt({ node: pin.node, port: asPortId(pin.port) }, pin.side), pin.type)
+  }
+  for (const { key, atoms, type } of outward) vars.constrain(key, atoms, undefined, type)
   for (const [node, ports] of portTypes) {
     for (const [port, type] of ports.outputs) {
       const resolved = substitute(type, node)
@@ -1226,10 +1287,16 @@ export function solveGraphTypes(
 
   return {
     resolutionOf: (node, templateId) => vars.resolutionOf(varKeyOf(node, templateId)),
-    portTypeOf: (node, side, port) => {
+    portTypeOf: (node, side, port, namespaceVariables) => {
       const entry = portTypes.get(node)
       const declared = entry ? (side === 'input' ? entry.inputs : entry.outputs).get(port) : undefined
-      return declared === undefined ? undefined : substitute(declared, node)
+      return declared === undefined ? undefined : substitute(declared, node, undefined, namespaceVariables)
+    },
+    fanTypeOf: (item, namespaceVariables) => {
+      const index = fans.get(item)
+      if (index === undefined) return undefined
+      const projected = projections[index]!
+      return substitute(projected.type, projected.to.node, projectedVariablesByIndex.get(index), namespaceVariables)
     },
     projectedInputTypeOf: (index) => {
       const projected = options.projectedInputs?.[index]

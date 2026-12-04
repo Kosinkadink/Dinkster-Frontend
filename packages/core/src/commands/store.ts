@@ -517,6 +517,7 @@ export class DocumentStore implements DocumentStoreContract {
       command: invocation.command,
       params: ownedParams.value,
       ...(invocation.actor !== undefined ? { actor: invocation.actor } : {}),
+      ...(invocation.historyGroup === undefined ? {} : { historyGroup: Object.freeze({ ...invocation.historyGroup }) }),
     })
 
     const tx = createTransactionBuilder(this.doc, ownedInvocation.actor)
@@ -612,8 +613,16 @@ export class DocumentStore implements DocumentStoreContract {
     const currentHistory = freezeHistory(this.historySnapshot())
     const undo = [...currentHistory.undo]
     const recordHistory = this.commands.get(ownedInvocation.command)?.history !== 'omit'
+    const group = ownedInvocation.historyGroup
+    const owner = group?.continuation === true ? undo.findIndex((record) => record.historyGroup === group.id) : -1
+    if (group?.continuation === true && owner < 0) return {
+      ok: false, diagnostics: [diag('error', 'command', 'history.owner.missing', 'The edit being completed is no longer in Undo')],
+    }
     if (recordHistory && outcome.forward.length > 0) {
-      undo.push({ forward: outcome.forward, inverse: outcome.inverse })
+      const record = { forward: outcome.forward, inverse: outcome.inverse,
+        ...(group === undefined ? {} : { historyGroup: group.id }) }
+      if (owner >= 0) undo[owner] = { ...undo[owner]!, forward: [...undo[owner]!.forward, ...record.forward], inverse: [...record.inverse, ...undo[owner]!.inverse] }
+      else undo.push(record)
       if (undo.length > this.maxUndo) undo.shift()
     }
     const history = freezeHistory({
@@ -661,9 +670,15 @@ export class DocumentStore implements DocumentStoreContract {
       forward,
       inverse,
       timestamp: Date.now(),
+      ...(ownedInvocation.historyGroup === undefined ? {} : { historyGroup: ownedInvocation.historyGroup.id }),
     })
     if (this.commands.get(ownedInvocation.command)?.history !== 'omit') {
-      this.undoStack.push(record)
+      const owner = ownedInvocation.historyGroup?.continuation === true
+        ? this.undoStack.findIndex((item) => item.historyGroup === record.historyGroup) : -1
+      if (owner >= 0) {
+        const previous = this.undoStack[owner]!
+        this.undoStack[owner] = Object.freeze({ ...previous, forward: [...previous.forward, ...forward], inverse: [...inverse, ...previous.inverse] })
+      } else this.undoStack.push(record)
       if (this.undoStack.length > this.maxUndo) this.undoStack.shift()
       this.redoStack.length = 0
     }
@@ -754,7 +769,8 @@ export class DocumentStore implements DocumentStoreContract {
    */
   historySnapshot(): HistorySnapshot {
     const detach = (records: readonly TransactionRecord[]): HistorySnapshotRecord[] =>
-      records.map((record) => ({ forward: record.forward, inverse: record.inverse }))
+      records.map((record) => ({ forward: record.forward, inverse: record.inverse,
+        ...(record.historyGroup === undefined ? {} : { historyGroup: record.historyGroup }) }))
     return { revision: this.revision, undo: detach(this.undoStack), redo: detach(this.redoStack) }
   }
 }
@@ -763,6 +779,7 @@ export class DocumentStore implements DocumentStoreContract {
 export interface HistorySnapshotRecord {
   readonly forward: readonly PatchOp[]
   readonly inverse: readonly PatchOp[]
+  readonly historyGroup?: string
 }
 
 /** Undo/redo history detached from a store or session, oldest record first. */

@@ -14,7 +14,11 @@ import {
 } from './controls.js'
 import { ProductDialog } from './messages.js'
 import { ProductLoading } from './layout.js'
-import { createPageLoad } from './page-load.js'
+import {
+  createPageLoad,
+  invalidatePageReads,
+  type PageReadKey,
+} from './page-load.js'
 import { ProductPathInput } from './projects.js'
 import { ProductSelect } from './select.js'
 import { useProductStrings } from './strings.js'
@@ -33,6 +37,7 @@ export interface ProductFolderListing {
 }
 
 export interface ProductFolderSource {
+  readonly readIdentity?: () => PageReadKey
   /** Initial opening resolves to the nearest existing, accessible folder. */
   open(
     path: string,
@@ -63,6 +68,7 @@ export function ProductFolderDialog(props: {
   const [creating, setCreating] = createSignal(false)
   const [error, setError] = createSignal<string>()
   const [newName, setNewName] = createSignal<string>()
+  const [skipOpeningFade, setSkipOpeningFade] = createSignal(false)
   let list!: HTMLDivElement
   let nameField: HTMLInputElement | undefined
   let generation = 0
@@ -87,27 +93,49 @@ export function ProductFolderDialog(props: {
     setError(undefined)
     setNewName(undefined)
     try {
-      let next: ProductFolderListing
-      if (nearest) {
-        await opening.load(() =>
-          props.source.open(path, true, controller.signal),
-        )
-        if (request !== generation) return
-        if (opening.error()) throw opening.error()
-        next = opening.value()!
-      } else {
-        next = await props.source.open(path, false, controller.signal)
+      const identity = props.source.readIdentity?.() ?? {
+        owner: props.source,
+        key: '',
       }
+      const pending = opening.load(
+        () => props.source.open(path, nearest, controller.signal),
+        {
+          loading: listing() === undefined,
+          cache: {
+            owner: identity.owner,
+            key: JSON.stringify([
+              'folder-listing',
+              identity.key,
+              path,
+              nearest,
+            ]),
+          },
+        },
+      )
+      if (nearest) setSkipOpeningFade(opening.kept())
+      const cached = opening.value()
+      if (cached) {
+        setListing(cached)
+        setDraft(cached.path)
+        setBusy(false)
+      }
+      await pending
       if (request !== generation) return
+      if (opening.error()) throw opening.error()
+      const next = opening.value()!
+      if (listing()?.path !== next.path) setDraft(next.path)
       setListing(next)
-      setDraft(next.path)
-      if (focusList)
+      if (
+        focusList &&
+        (list.contains(document.activeElement) ||
+          document.activeElement === document.body)
+      )
         queueMicrotask(() =>
           (list.querySelector<HTMLButtonElement>('button') ?? list).focus(),
         )
     } catch (failure) {
       if (request !== generation) return
-      setDraft(path)
+      if (!opening.kept()) setDraft(path)
       setError(
         failure instanceof ProductFolderError && failure.reason === 'not-found'
           ? strings.folderMissing
@@ -127,10 +155,12 @@ export function ProductFolderDialog(props: {
     const name = newName()?.trim()
     if (busy() || !current || !name) return
     const request = ++generation
+    read?.abort()
     setBusy(true)
     setCreating(true)
     setError(undefined)
     try {
+      invalidatePageReads(props.source.readIdentity?.().owner ?? props.source)
       const next = await props.source.create(current.path, name)
       if (request !== generation) return
       setListing(next)
@@ -253,7 +283,11 @@ export function ProductFolderDialog(props: {
           <div
             ref={list}
             class="dinkster-folder-list dinkster-page-load-answer"
-            data-arrival={opening.value() || opening.error() ? 'fade' : 'none'}
+            data-arrival={
+              !skipOpeningFade() && (listing() || opening.error())
+                ? 'fade'
+                : 'none'
+            }
             role="group"
             aria-label={strings.folderContents}
             tabIndex={0}
@@ -264,7 +298,7 @@ export function ProductFolderDialog(props: {
                   ?.focus()
             }}
           >
-            <Show when={opening.loading()}>
+            <Show when={opening.loading() && !listing()}>
               <div class="dinkster-page-load-loading">
                 <ProductLoading label={strings.loading} />
               </div>

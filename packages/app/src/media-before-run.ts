@@ -394,14 +394,30 @@ export function applyMediaEdits(facts: { readonly width: number; readonly height
         before = Array.from({ length: sampled }, (_, index) => before[Math.min(before.length - 1, Math.floor(index * rate / edit.fps))] as number)
         fps = edit.fps
       }
-      const window = before.slice(edit.start, edit.count > 0 ? edit.start + edit.count : undefined)
+      const count = edit.pick.kind === 'every-nth' ? edit.count * Math.max(1, Math.floor(edit.pick.nth)) : edit.count
+      const window = before.slice(edit.start, count > 0 ? edit.start + count : undefined)
       const picked = pickFrames(window.length, edit.pick)
       base = picked.map((index) => window[index] as number)
       fps = edit.pick.kind === 'every-nth' ? fps! / Math.max(1, Math.floor(edit.pick.nth)) : window.length > 0 ? fps! * picked.length / window.length : fps
       baseDuration = fps !== undefined && fps > 0 ? ratio(BigInt(base.length) * pictureRate(fps)[1], pictureRate(fps)[0]) : undefined
       held = undefined
       changed = true
-      size = { width: edit.width > 0 ? edit.width : size.width, height: edit.height > 0 ? edit.height : size.height }
+      if ((edit.width > 0 && edit.width !== size.width) || (edit.height > 0 && edit.height !== size.height)) {
+        const width = edit.width || Math.max(2, roundHalfEven(size.width * edit.height / size.height / 2) * 2)
+        const height = edit.height || Math.max(2, roundHalfEven(size.height * edit.width / size.width / 2) * 2)
+        if (edit.width > 0 && edit.height > 0) {
+          const ratio = Math.max(width / size.width, height / size.height)
+          const resizedWidth = Math.max(2, Math.ceil(size.width * ratio / 2) * 2)
+          const resizedHeight = Math.max(2, Math.ceil(size.height * ratio / 2) * 2)
+          box = {
+            x: box.x + Math.floor((resizedWidth - width) / 2) * box.width / resizedWidth,
+            y: box.y + Math.floor((resizedHeight - height) / 2) * box.height / resizedHeight,
+            width: width * box.width / resizedWidth,
+            height: height * box.height / resizedHeight,
+          }
+        }
+        size = { width, height }
+      }
       if (base.length === 0) return 'the edits keep no frames'
     }
   }

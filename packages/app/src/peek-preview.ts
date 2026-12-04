@@ -27,8 +27,8 @@
 
 import { defaultRenditionOf } from '@dinkster/client'
 import type { RenditionInfo, RenditionResult, ValuePeekResult, ValueQuery, ValueDescriptor, ValuePeekOptions, RenditionOptions } from '@dinkster/client'
-import { parseAssetTypeId, outputsOf } from '@dinkster/core'
-import type { CompanionSourceMap, NodeProgress, NodeSchema, TypeExpr } from '@dinkster/core'
+import { parseAssetTypeId, elaborateInterface, elabOutputsOf } from '@dinkster/core'
+import type { CompanionSourceMap, ElaboratedInterface, NodeProgress, NodeSchema, TypeExpr } from '@dinkster/core'
 import { isModel3dMime } from './model3d-mime.js'
 import { isFile3dType } from './file3d-preview.js'
 
@@ -58,12 +58,16 @@ const mediaKindOfType = (type: TypeExpr): 'image' | 'video' | 'audio' | 'model3d
 export function declaredPreviewCandidates(
   schema: NodeSchema | undefined,
   runtimeIds: readonly string[],
+  elaborated?: ElaboratedInterface,
 ): readonly PeekCandidate[] {
   if (schema === undefined) return []
-  const outputs = outputsOf(schema).filter((item) => item.preview === true)
+  const activeOutputs = elabOutputsOf(elaborated ?? elaborateInterface(schema, { values: {} }))
+    .filter((item) => item.kept === undefined && item.wireable !== false)
+    .map((item) => item.spec)
+  const outputs = activeOutputs.filter((item) => item.preview === true)
   return runtimeIds.flatMap((node) => outputs.map((output) => {
     const mediaKind = mediaKindOfType(output.type)
-    const metadataOutput = (name: string): string | undefined => outputsOf(schema).find((item) =>
+    const metadataOutput = (name: string): string | undefined => activeOutputs.find((item) =>
       item.type.kind === 'concrete' && item.type.name === name)?.id
     const cameraOutput = mediaKind === 'model3d' ? metadataOutput('LOAD3D_CAMERA') : undefined
     const modelsOutput = mediaKind === 'model3d' ? metadataOutput('LOAD3D_MODEL_INFO') : undefined

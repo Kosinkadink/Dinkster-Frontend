@@ -1,4 +1,4 @@
-import { Show, createEffect, createMemo, createSignal, createUniqueId, onCleanup } from 'solid-js'
+import { Show, createEffect, createMemo, createSignal, createUniqueId, mapArray, onCleanup } from 'solid-js'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 import Save from 'lucide-solid/icons/save'
 import Trash2 from 'lucide-solid/icons/trash-2'
@@ -6,13 +6,14 @@ import { ProductButton, ProductField, ProductTextInput } from './controls.js'
 import { ProductSelect } from './select.js'
 import { ProductConfirmation, ProductDialog, ProductErrorBanner } from './messages.js'
 import { useProductStrings } from './strings.js'
+import { createPageLoad, PageLoadError, type PageRead } from './page-load.js'
+import { ProductPageLoad } from './page-load-content.js'
 
 /** Mount only while open. contextKey identifies both account and machine. */
 export function ProductSecretDialog(props: {
   name: string
-  names: readonly string[]
+  readNames: PageRead<{ names: readonly string[]; canManageDeployment: boolean }>
   contextKey: string
-  canManageDeployment: boolean
   onRead: (name: string) => Promise<{ set: boolean; source: 'account' | 'deployment' | null; fallback: boolean }>
   /** Return a safe engine refusal reason; thrown exceptions are never displayed. */
   onSave: (value: string, scope: 'account' | 'deployment', name: string) => Promise<void | string>
@@ -22,6 +23,15 @@ export function ProductSecretDialog(props: {
   onCancel: () => void
 }) {
   const strings = useProductStrings()
+  const available = createPageLoad<{ names: readonly string[]; canManageDeployment: boolean }>()
+  const readNames = createMemo(() => {
+    const read = props.readNames
+    return Object.assign(async () => {
+      try { return await read() } catch { throw new PageLoadError(strings.secretAccessFailed) }
+    }, read.retained === undefined ? {} : { retained: read.retained })
+  })
+  createMemo(() => { void available.load(readNames()) })
+  const nameOptions = mapArray(() => available.value()?.names ?? [], (name) => ({ value: name, label: name }))
   const formId = createUniqueId()
   const [name, setName] = createSignal(props.name)
   const [nameEdited, setNameEdited] = createSignal(false)
@@ -36,12 +46,12 @@ export function ProductSecretDialog(props: {
   const validName = () => name().length <= 128 && /^[A-Za-z_]/.test(name()) && !/[^A-Za-z0-9_.-]/.test(name())
   const nameError = () => !validName() && (nameEdited() || name() !== '') ? strings.secretNameInvalid : undefined
   const useSaved = () => value().length === 0 && presence()?.set === true && name() !== props.name
-  const canSave = () => validName() && (value().length > 0 || useSaved())
+  const canSave = () => !available.pending() && available.error() === undefined && validName() && (value().length > 0 || useSaved())
   const clear = () => {
     setValue('')
     if (input) input.value = ''
   }
-  const context = createMemo(() => [props.contextKey, props.name, props.canManageDeployment] as const,
+  const context = createMemo(() => [props.contextKey, props.name, available.value()?.canManageDeployment] as const,
     undefined, { equals: (before, after) => before.every((value, index) => value === after[index]) })
   createEffect(() => {
     context()
@@ -55,6 +65,7 @@ export function ProductSecretDialog(props: {
     setFailure(undefined)
   })
   createEffect(() => {
+    context()
     const chosen = name()
     setPresence(undefined)
     if (!validName()) return
@@ -94,7 +105,7 @@ export function ProductSecretDialog(props: {
     }
   }
   const remove = async () => {
-    if (pending() || presence()?.source !== 'account') return
+    if (pending() || available.pending() || available.error() !== undefined || presence()?.source !== 'account') return
     const attempt = generation
     setPending(true)
     setFailure(undefined)
@@ -109,15 +120,16 @@ export function ProductSecretDialog(props: {
   }
   return (
     <ProductDialog title={removing() ? strings.removeSecretTitle.replace('{name}', name()) : strings.setSecretTitle} onDismiss={cancel} pending={pending()} size="confirmation"
-      secondaryAction={removing() || presence()?.source !== 'account' || scope() !== 'account' ? undefined :
-        <ProductButton icon={Trash2} data-remove-on-hover disabled={pending()} onClick={() => {
+      secondaryAction={available.value() === undefined || removing() || presence()?.source !== 'account' || scope() !== 'account' ? undefined :
+        <ProductButton icon={Trash2} data-remove-on-hover disabled={pending() || available.pending() || available.error() !== undefined} onClick={() => {
           clear()
           setFailure(undefined)
           setRemoving(true)
         }}>{strings.secretRemove}</ProductButton>}
-      action={removing() ? undefined : <ProductButton icon={!pending() && failure() !== undefined ? RotateCw : Save} labels={[strings.secretSaving, strings.tryAgain, strings.secretUse, strings.secretSave]} type="submit" form={formId} fill="solid" disabled={!canSave()} pending={pending()}>
+      action={available.value() === undefined || removing() ? undefined : <ProductButton icon={!pending() && failure() !== undefined ? RotateCw : Save} labels={[strings.secretSaving, strings.tryAgain, strings.secretUse, strings.secretSave]} type="submit" form={formId} fill="solid" disabled={!canSave()} pending={pending()}>
         {pending() ? strings.secretSaving : failure() !== undefined ? strings.tryAgain : useSaved() ? strings.secretUse : strings.secretSave}
       </ProductButton>}>
+      <ProductPageLoad page={available} read={readNames()} loadingLabel={strings.loading}>
       <Show when={removing()} fallback={<form id={formId} class="dinkster-stack" autocomplete="off" noValidate onSubmit={save} aria-busy={pending()}>
         <Show when={failure()}>
           <ProductErrorBanner onDismiss={() => setFailure(undefined)}>{failure()}</ProductErrorBanner>
@@ -125,10 +137,10 @@ export function ProductSecretDialog(props: {
         <ProductField label={strings.secretName} {...(nameError() === undefined ? {} : { error: nameError()! })}>
           {(attributes) => <ProductSelect {...attributes} editable autofocus={props.name === ''}
             value={name()} disabled={pending()} placeholder={strings.secretNamePlaceholder}
-            options={props.names.map((value) => ({ value, label: value }))}
+            options={nameOptions()}
             onChange={(value) => { setNameEdited(true); setName(value); setFailure(undefined) }} />}
         </ProductField>
-        <Show when={props.canManageDeployment}>
+        <Show when={available.value()?.canManageDeployment}>
           <ProductField label={strings.secretScope}>
             {(attributes) => <ProductSelect {...attributes} value={scope()} disabled={pending()}
               options={[
@@ -149,6 +161,7 @@ export function ProductSecretDialog(props: {
           onCancel={() => { if (!pending()) { setFailure(undefined); setRemoving(false) } }}
           onConfirm={() => { void remove() }} />
       </Show>
+      </ProductPageLoad>
     </ProductDialog>
   )
 }
