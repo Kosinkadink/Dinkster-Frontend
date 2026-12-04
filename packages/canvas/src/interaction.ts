@@ -3657,8 +3657,8 @@ export class InteractionController {
           pin.repeatControl === undefined && !target.node.region?.statePorts?.includes(pin.portId) && crossed !== undefined) {
         const declared = target.elaborated === undefined ? pin.type
           : elabInputsOf(target.elaborated).find((input) => input.address.port === pin.portId)?.spec.type ?? pin.type
-        const inner = pin.innerType ?? (target.node.region?.elementPorts?.includes(pin.portId) && declared.kind === 'list'
-          ? declared.element : declared)
+        const inner = target.node.region?.elementPorts?.includes(pin.portId) && declared.kind === 'list'
+          ? declared.element : declared
         return linkTypesCompatible(scene, crossed.kind === 'list' ? crossed.element : crossed, inner, targetAcceptsList)
       }
       if (target?.source !== undefined && origin?.source?.frameId !== target.source.frameId &&
