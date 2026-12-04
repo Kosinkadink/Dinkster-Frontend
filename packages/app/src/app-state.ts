@@ -11050,9 +11050,9 @@ export class AppState {
     if (!graph || !resolve) return undefined
     const backend = this.backendForTab(tab)
     const chosen = videoInputFacts(graph, resolve, backend.fileFacts.read, nodeId, path)
-    if (chosen) return chosen
+    if (chosen && !chosen.pending?.length) return chosen
     const execution = this.executionForTab(tab)
-    if (execution?.status !== 'completed' || !execution.artifact) return undefined
+    if (execution?.status !== 'completed' || !execution.artifact) return chosen
     const recorded = execution.artifact
     const source = editorInputSource(this, tab, { graphId, nodeId, inputId: path }, undefined, () => {
       const registry = this.registryForTab(tab)
@@ -11076,11 +11076,11 @@ export class AppState {
       this.videoFactCompiles.set(tab, { document: tab.store.doc, registry, connection: backend.id, generation, extensions, recorded, result })
       return result
     })
-    if (source?.kind !== 'producer') return undefined
+    if (source?.kind !== 'producer') return chosen
     const descriptor = execution.outputs[source.query.nodeId]?.[source.query.outputId]
     const picture = pictureDescriptorFacts(descriptor)
     if (picture) return picture
-    if (!workspaceRecord(descriptor) || descriptor['typeId'] !== 'VIDEO' || !workspaceRecord(descriptor['meta'])) return undefined
+    if (!workspaceRecord(descriptor) || descriptor['typeId'] !== 'VIDEO' || !workspaceRecord(descriptor['meta'])) return chosen
     const facts = videoTiming(descriptor['meta'])
     const { frameCount, frameCountKind: _kind, ...numeric } = facts
     return { ...numeric, ...(frameCount === undefined ? {} : { frames: frameCount }) }
