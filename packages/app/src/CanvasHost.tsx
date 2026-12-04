@@ -78,10 +78,12 @@ import {
   type BoundaryExposureSource,
   type ButtonPaint,
   type ButtonPaintMap,
+  type NodeBadge,
   BUTTON_CANCEL_ZONE,
   outputRowKey,
   problemBoxPlacement,
 } from '@dinkster/canvas'
+import { resultBadge } from './data-lens.js'
 import { buttonKey, createButtonPresses, type ButtonBox, type ButtonPlace, type ButtonState } from './button-presses.js'
 import { ButtonAskForm, ButtonBoxView, ButtonLinkConfirm, type ScreenRect } from './ButtonOverlays.js'
 import { canvasMeasures } from './canvas-measures.js'
@@ -4525,7 +4527,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       },
       onBadgeClick: (node, badge, rect) => {
         const tab = activeTab()
-        if (!tab) return
+        if (!tab || badge.id === 'core.result') return
         if (badge.id === 'core.repeat') {
           if (!isReadOnlyTab(tab)) void dispatchGesture(tab, repeatInvocation(node))
           return
@@ -4701,7 +4703,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           props.tooltips?.show(
             tooltipTarget,
             { x: target.x + 12, y: target.y + 14, above: target.y - 14 },
-            activeLens().detailedPinTooltips === true && target.kind === 'pin',
+            false,
             immediateHeader,
             tooltipOwner,
           )
@@ -4721,6 +4723,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         } else if (badgeId === 'core.subgraph') {
           const info = subgraphInfoFor(nodeId)
           if (info) tooltip = { title: message('canvas.hover.badge.subgraph', { name: info.name }), summary: message('canvas.hover.badge.open'), detail: [message('canvas.hover.badge.nodes', { count: info.nodeCount, amount: String(info.nodeCount) })] }
+        } else if (badgeId === 'core.result') {
+          const runs = target.hit.badge.count
+          tooltip = { summary: target.hit.badge.glyph, detail: runs === undefined ? [] : [message('canvas.results.runs', { count: runs, amount: String(runs) })] }
         } else if (badgeId === 'core.deprecated') {
           const info = deprecationInfoFor(nodeId)
           if (info) tooltip = {
@@ -4787,11 +4792,21 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         // fixed anchor to drop point, oriented by what the drag was seeking.
         controller.setPaletteGhost(linkDropPaletteGhost(context, worldX, worldY))
       },
-      onLinkDropTypeMismatch: (from, to) => {
+      onLinkDropTypeMismatch: (from, to, target, port) => {
         if (refuseFrozenEdit()) return
-        const names = (registry() ?? keptRegistry())?.typeDisplayNames
+        const schemas = registry() ?? keptRegistry()
+        const names = schemas?.typeDisplayNames
+        const row = target?.elaborated && elabInputsOf(target.elaborated).find((input) => input.address.port === port)
+        const defId = subgraphDefIdOf(target?.node.type ?? '')
+        const def = defId === undefined ? undefined : activeTab()?.store.doc.graphs[defId]
+        const item = boundaryItems(def?.boundary, 'inputs').find((input) => input.id === port)
+        const receiver = def && item && !item.alsoBinds?.length && (item.binds.kind === 'construct' || item.binds.kind === 'port')
+          ? def.nodes[item.binds.node] : target?.node
+        const title = row?.origin.kind === 'slot' && receiver ? receiver.title ?? schemas?.resolve(receiver.type)?.displayName : undefined
+        const expected = typeProblemWords(to, 'value', names)
+        const actual = typeProblemWords(from, 'value', names)
         reportGestureRefusal([diag('warning', 'schema', 'solve.linkMismatch',
-          `Expected ${typeProblemWords(to, 'value', names)}; got ${typeProblemWords(from, 'value', names)}.`)])
+          title ? `${title} needs ${expected} here; ${actual} cannot be used.` : `Expected ${expected}; got ${actual}.`)])
       },
       onContextMenu: (hit, worldX, worldY) => {
         const tab = activeTab()
@@ -6882,12 +6897,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
       // Resolve capabilities once; the renderer receives functions, never a
       // lens id. Runtime data is bound here without making the renderer know
-      // about executions or the data lens.
+      // about executions or the Results lens.
       const lens = props.app.lensRegistry.resolve(props.app.lensFor(tab.id))
       const context = {
-        typeDisplayNames: (registry() ?? keptRegistry())?.typeDisplayNames,
         execNodes: exec?.nodes,
-        activities: exec?.activities,
         runtimeIdsOf: model.ownRuntimeIds,
         frozen,
         exactProducer,
@@ -6976,7 +6989,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         ...previewExposureA11yTargets,
       ].map((item) => ({ ...item, id: JSON.stringify([tab.id, tab.store.doc.lineage, gid, viewedPath, item.id]) })))
       renderer.setLensCapabilities({
-        ...(lens.typeAdornments ? { typeAdornments: true } : {}),
         ...(lens.nodeBodyContent
           ? { nodeBodyContent: (node) => lens.nodeBodyContent!(node, context) }
           : {}),
@@ -6998,7 +7010,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         badges: model.badges,
         onResult: (id, error) => props.app.reportNodeDecorationResult(id, error),
       })
-      renderer.setBadges({ ...decorations.badges, ...Object.fromEntries(scene.nodes.filter((node) => node.isSubgraph &&
+      const badges: Record<string, readonly NodeBadge[]> = { ...decorations.badges, ...Object.fromEntries(scene.nodes.filter((node) => node.isSubgraph &&
         (node.frame !== undefined || node.regionKind === 'repeat')).map((node) => [node.id, [
         ...(decorations.badges[node.id] ?? []),
         ...(node.frame !== undefined ? [{ id: 'core.closeSubgraphFrame', glyph: 'Close', icon: 'panel-top-close' as const,
@@ -7007,7 +7019,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           color: defaultTokens.colors.label,
           ...(node.frame !== undefined ? { pressed: node.regionKind === 'repeat' } : { interactive: false as const }),
         },
-      ]])) })
+      ]])) }
+      if (lens.nodeResult !== undefined) {
+        for (const node of scene.nodes) {
+          const result = lens.nodeResult(node, context)
+          if (result !== undefined) badges[node.id] = [...(badges[node.id] ?? []), resultBadge(result, renderer.getDesignTokens())]
+        }
+      }
+      renderer.setBadges(badges)
       renderer.setNodeDecorations(decorations.presentation)
       renderer.setRowMarks(model.rowProblems)
       const nodeOutputTexts = lens.id === 'standard' ? model.outputTexts : {}
@@ -9720,7 +9739,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           if (!graph || !resolve || !inputId || backend.protocol !== 'dinkster') return
           const source = mediaBeforeRun(graph, resolve, { nodeId: at.target.nodeId, inputId })
           const owner = pictureOwner()!
-          const runtime = !source && at.current.row.viewId === 'core.crop' ? props.app.executionForTab(at.tab) : undefined
+          const generated = at.current.row.viewId !== 'core.trim'
+          const runtime = !source && generated ? props.app.executionForTab(at.tab) : undefined
           const identity = JSON.stringify([owner, backend.id, source, runtime?.key, runtime?.status,
             runtime ? at.tab.store.revision : undefined])
           const key = JSON.stringify([identity, backend.fileFacts.generation.get()])
@@ -9732,7 +9752,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           if (identity !== pictureIdentity) setPictureSource(undefined)
           pictureIdentity = identity
           if (!source) {
-            if (at.current.row.viewId === 'core.crop') {
+            if (generated) {
               void openEditorPicture(props.app, at.tab, { ...at.target, inputId }, pictureAbort.signal).then((picture) => {
                 if (request === pictureRequest && picture) setPictureSource({ ...picture, owner })
               }).catch(() => { /* An expired input leaves the picture unknown. */ })

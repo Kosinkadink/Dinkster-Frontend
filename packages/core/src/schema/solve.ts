@@ -1227,7 +1227,15 @@ export function solveGraphTypes(
     const side = incoming !== undefined || firstSlotBinding !== undefined || outgoing === undefined ? 'input' : 'output'
     let message: string | MessageParts
     const hasWords = (...types: readonly TypeExpr[]): boolean => types.every((type) => typeHasProblemWords(type, resolve.typeDisplayNames))
-    if (firstSlotBinding !== undefined) {
+    const fan = firstProjected && firstProjected.index >= (options.projectedInputs?.length ?? 0) ? projections[firstProjected.index]?.variableSource : undefined
+    if (fan !== undefined && edges.length === 2 && edges.every(({ source }) => source.kind === 'projectedInput' && projections[source.index]?.variableSource === fan) &&
+        !typesCompatible(edges[0]!.toType, edges[1]!.toType)) {
+      const sinks = edges.map(({ to, toType }) => {
+        const named = toType.kind === 'union' && toType.names.find((name) => name.toLowerCase() === rowLabel(to, 'input')?.toLowerCase())
+        return words(named ? typeExprFromTypeId(named) : toType)
+      })
+      message = `This input feeds both ${sinks[0]} and ${sinks[1]}; no single type fits both.`
+    } else if (firstSlotBinding !== undefined) {
       const selected = specializedSlots.find((slot) => slot.ref.node === target.node && slot.ref.port === target.port)!.selectedType
       const origin = incoming === undefined ? undefined : incoming.source.kind === 'projectedInput' ? messageParts('the outer input') : sourceName(incoming.from, incoming.fromSide)
       const needing = declared === undefined ? rowName(target, 'input') : rowName({ node: ownerNode, port: asPortId(declared[0]) }, 'input')
@@ -1285,6 +1293,9 @@ export function solveGraphTypes(
       if (declared === undefined) continue
       const solved = substitute(declared, trace.ref.node)
       if (!isKnown(solved) || typesCompatible(solved, slot.selectedType)) continue
+      if (diagnostics.some((diagnostic) => diagnostic.severity === 'error' &&
+          diagnostic.anchor?.port?.node === slot.ref.node && diagnostic.anchor.port.port === slot.ref.port &&
+          diagnostic.data?.['sourceNode'] === trace.ref.node && diagnostic.data['sourcePort'] === trace.ref.port)) continue
       diagnostics.push(problem('warning', 'solve.slot.staleSpecialization', slot.ref, 'input', sameNameRefusal(slot.selectedType, solved) ?? (typeHasProblemWords(slot.selectedType, resolve.typeDisplayNames) && typeHasProblemWords(solved, resolve.typeDisplayNames)
         ? names`${rowName(slot.ref, 'input')} is set to ${words(slot.selectedType, 'name')}, but ${sourceName(trace.ref)} sends ${words(solved)}.`
         : names`${rowName(slot.ref, 'input')} is set to a type ${sourceName(trace.ref)} does not send.`), {

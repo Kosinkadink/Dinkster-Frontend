@@ -1010,12 +1010,7 @@ paint ownership. A measured hex-value label is text, not a paint color.
 ### Extension descriptors
 
 Extensions never receive canvas, DOM, CSS, theme, app-store, socket, network,
-or full-scene handles. The Types lens uses renderer-owned retained text
-descriptors instead of a raw paint callback. Its link-midpoint and node-output
-anchors have stable ids, semantic text/font roles, conservative local bounds,
-the fixed `over-scene` phase, retained scene ordering, host culling/clipping,
-a 512-code-unit text limit, an 8,192-visible-descriptor frame limit, and zero
-authored path segments or hit regions.
+or full-scene handles.
 
 Future adornments use retained typed descriptors containing a namespaced
 stable id, semantic token roles, an anchor, conservative bounds, one fixed
