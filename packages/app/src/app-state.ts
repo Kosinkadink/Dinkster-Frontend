@@ -325,7 +325,7 @@ import {
   type PersistedExecutionResult,
 } from './execution-result-persistence.js'
 import { COLLAB_SCOPE, httpCollabTransport, stableActorId, type CollabTransport } from './collab.js'
-import { BoardWorkspace, boardTakeValues, type BoardEntry } from './board-workspace.js'
+import { BoardWorkspace, boardTakeValues, type BoardEntry, type BoardRecovery } from './board-workspace.js'
 import { boardSectionCards } from './board-section.js'
 import { inspectBoardMediaMetadata } from './board-media.js'
 import { buildParamRows } from './app-view-rows.js'
@@ -1958,6 +1958,8 @@ function tabViewStateForDocument(state: TabViewState | undefined, doc: unknown):
 interface PersistedTabs {
   readonly v: 1
   readonly active: string
+  readonly boards?: readonly { readonly id: string; readonly revision: number; readonly snapshot?: unknown }[]
+  readonly boardLayout?: { readonly revision: number; readonly order: readonly string[]; readonly active: string }
   readonly workspaceRevision?: number
   readonly workspaceOperationWatermarks?: Readonly<Record<string, number>>
   readonly documentCandidateStages?: Readonly<Record<string, string>>
@@ -1985,6 +1987,12 @@ function parsePersistedTabs(raw: string | null): PersistedTabs | undefined {
     return {
       v: 1,
       active: typeof parsed.active === 'string' ? parsed.active : '',
+      ...(Array.isArray(parsed.boards) ? { boards: parsed.boards.filter((board) =>
+        board !== null && typeof board === 'object' && typeof board.id === 'string' &&
+        Number.isSafeInteger(board.revision) && board.revision >= 0) } : {}),
+      ...(parsed.boardLayout && Number.isSafeInteger(parsed.boardLayout.revision) &&
+        Array.isArray(parsed.boardLayout.order) && parsed.boardLayout.order.every((id) => typeof id === 'string') &&
+        typeof parsed.boardLayout.active === 'string' ? { boardLayout: parsed.boardLayout } : {}),
       ...(Number.isSafeInteger(parsed.workspaceRevision) && parsed.workspaceRevision! >= 0
         ? { workspaceRevision: parsed.workspaceRevision }
         : {}),
@@ -2079,6 +2087,14 @@ function mergePersistedTabs(
     if (!workspace || (state.workspaceRevision ?? 0) >= (workspace.workspaceRevision ?? 0)) workspace = state
   }
   if (!workspace) return undefined
+  const boards = new Map<string, NonNullable<PersistedTabs['boards']>[number]>()
+  let boardLayout: PersistedTabs['boardLayout']
+  for (const state of states) {
+    for (const board of state.boards ?? []) {
+      if (board.revision >= (boards.get(board.id)?.revision ?? -1)) boards.set(board.id, board)
+    }
+    if (state.boardLayout && state.boardLayout.revision >= (boardLayout?.revision ?? -1)) boardLayout = state.boardLayout
+  }
   const documents = new Map<string, PersistedTabs['tabs'][number]>()
   const savedWorkflows = new Map<string, PersistedTabs['tabs'][number]>()
   const viewStates = new Map<string, TabViewState>()
@@ -2128,6 +2144,8 @@ function mergePersistedTabs(
   }
   return {
     ...workspace,
+    ...(boards.size === 0 ? {} : { boards: [...boards.values()] }),
+    ...(boardLayout === undefined ? {} : { boardLayout }),
     ...(Object.keys(documentCandidateStages).length > 0 ? { documentCandidateStages } : {}),
     tabs: workspace.tabs.map((tab) => {
       const id = persistedTabId(tab)
@@ -3425,9 +3443,10 @@ export class AppState {
   private readonly pendingExecutionEvents = new Map<string, Promise<void>>()
   private readonly receiveWorkspaceEvent = (event: MessageEvent<unknown>): void => this.receiveWorkspaceExecution(event.data)
   private readonly handleBeforeUnload = (event: BeforeUnloadEvent): void => {
-    if (!this.pages.tabs().some((tab) => isPageTab(tab)
-      ? this.pages.descriptor(tab.pageId)?.dirty?.() === true
-      : this.isTabDirty(tab.id))) return
+    this.flushPersistTabs(true)
+    if (!this.tabs.get().some((tab) => this.pendingEditsFor(tab).length > 0) &&
+      !this.boards.entries.get().some((entry) => entry.shared !== undefined && this.boards.isDirty(entry.id)) &&
+      !this.problems.get().some((problem) => problem.owner === this.recoveryStorageProblemsOwner)) return
     event.preventDefault()
     event.returnValue = ''
   }
@@ -3907,6 +3926,22 @@ export class AppState {
     }
     const active = persisted !== undefined && tabs.some((t) => t.id === persisted.active) ? persisted.active : (tabs[0]?.id ?? '')
     this.activeTabId.set(active)
+    for (const board of persisted?.boards ?? []) {
+      this.boardRecovery.set(board.id, board)
+      if (board.snapshot !== undefined) {
+        const entry = this.boards.restoreRecovery(board.snapshot)
+        if (entry) this.pages.open(`board:${entry.id}`, undefined, false)
+      }
+    }
+    this.lastBoardRecovery = new Map(this.boards.recovery().map((snapshot) => [snapshot.document.lineage, snapshot]))
+    this.boardRecoveryLayout = persisted?.boardLayout
+    if (persisted?.boardLayout) {
+      const order = persisted.boardLayout.order
+      const all = this.pages.tabs()
+      this.pages.setTabs([...order.flatMap((id) => all.find((tab) => tab.id === id) ?? []),
+        ...all.filter((tab) => !order.includes(tab.id))])
+      if (all.some((tab) => tab.id === persisted.boardLayout!.active)) this.activeTabId.set(persisted.boardLayout.active)
+    }
     // Seed tabs open before schemas arrive; defer schema-dependent processing.
     for (const tab of tabs) {
       this.schemaDiagnosticsPending.add(tab.id)
@@ -3947,6 +3982,9 @@ export class AppState {
       this.syncWorkspaceTabs()
     })
     this.watchTabDocuments()
+    const stopBoardRecovery = this.boards.changed.subscribe(() => this.schedulePersistTabs())
+    const stopPageRecovery = this.pages.changed.subscribe(() => this.schedulePersistTabs())
+    this.unsubscribeBoardRecovery = () => { stopBoardRecovery(); stopPageRecovery() }
     this.schedulePersistTabs() // seed/restored state lands in storage too
     // The debounce is lossy at teardown: an edit made within 400ms of the
     // page going away would never reach storage. pagehide is the last
@@ -3994,6 +4032,8 @@ export class AppState {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.flushPersistTabs(true)
+    this.unsubscribeBoardRecovery()
     this.unsubscribeBoardResults()
     this.unsubscribeRequestFailures()
     this.uninstallBoardPages()
@@ -4022,7 +4062,6 @@ export class AppState {
     this.extensionWorlds.clear()
     this.selectedExtensionWorld = undefined
     this.workspaceAuthorityDesired = false
-    this.flushPersistTabs(true)
     this.workflowPersistenceCodec.dispose()
     this.workflowProblemWorker.dispose()
     this.workflowCommandWorker.dispose()
@@ -5008,6 +5047,33 @@ export class AppState {
   }
 
   private readonly tabViewFlushers = new Set<() => void>()
+  private readonly boardRecovery = new Map<string, NonNullable<PersistedTabs['boards']>[number]>()
+  private lastBoardRecovery = new Map<string, BoardRecovery>()
+  private boardRecoveryLayout: PersistedTabs['boardLayout']
+  private readonly unsubscribeBoardRecovery: () => void
+
+  private captureBoardRecovery(): void {
+    const current = new Map(this.boards.recovery().map((snapshot) => [snapshot.document.lineage, snapshot]))
+    const revision = Math.max(Date.now(), ...[...this.boardRecovery.values()].map((board) => board.revision + 1),
+      (this.boardRecoveryLayout?.revision ?? 0) + 1)
+    for (const [id, snapshot] of current) {
+      const previous = this.lastBoardRecovery.get(id)
+      if (previous?.document !== snapshot.document || previous.title !== snapshot.title ||
+        previous.baseUrl !== snapshot.baseUrl || previous.saved?.record !== snapshot.saved?.record ||
+        previous.saved?.snapshot !== snapshot.saved?.snapshot) this.boardRecovery.set(id, { id, revision, snapshot })
+    }
+    // A close must survive older window snapshots without reintroducing the Board.
+    for (const id of this.lastBoardRecovery.keys()) {
+      if (!current.has(id)) this.boardRecovery.set(id, { id, revision })
+    }
+    this.lastBoardRecovery = current
+    if (this.boardRecovery.size > 0) {
+      const order = this.pages.tabs().filter((tab) => !isPageTab(tab) || tab.pageId.startsWith('board:')).map((tab) => tab.id)
+      const active = this.activeTabId.get()
+      if (this.boardRecoveryLayout?.active !== active ||
+        JSON.stringify(this.boardRecoveryLayout.order) !== JSON.stringify(order)) this.boardRecoveryLayout = { revision, order, active }
+    }
+  }
 
   /** Mounted views must publish their pending camera state before storage flushes. */
   registerTabViewFlusher(flush: () => void): () => void {
@@ -5033,8 +5099,11 @@ export class AppState {
       if (!this.disposed) this.schedulePersistTabs()
       return
     }
+    this.captureBoardRecovery()
     const state: PersistedTabs = {
       v: 1,
+      boards: [...this.boardRecovery.values()],
+      ...(this.boardRecoveryLayout === undefined ? {} : { boardLayout: this.boardRecoveryLayout }),
       active: this.workspaceAuthorityEnabled ? this.workspaceActiveBaseline
         : this.tabs.get().some((tab) => tab.id === this.activeTabId.get()) ? this.activeTabId.get() : this.tabs.get()[0]?.id ?? '',
       workspaceRevision: this.workspacePersistedRevision,
@@ -5098,8 +5167,12 @@ export class AppState {
       () => [...this.workspaceAcknowledgedOperations].map(([opId, revision]) => ({ opId, revision })),
       (key, value, _documents) => {
         try {
-          globalThis.localStorage?.setItem(key, persistenceJson(value))
-          return Promise.resolve(globalThis.localStorage?.getItem(key) ?? undefined)
+          const serialized = persistenceJson(value)
+          globalThis.localStorage?.setItem(key, serialized)
+          const stored = globalThis.localStorage?.getItem(key) ?? undefined
+          // The complete recovery source protects this refresh before canonical cleanup runs.
+          if (value === state && stored === serialized) this.clearProblems(this.recoveryStorageProblemsOwner)
+          return Promise.resolve(stored)
         } catch (error) {
           if (!this.disposed && (error instanceof Error) &&
             (error.name === 'QuotaExceededError' || error.name === 'SecurityError')) {
