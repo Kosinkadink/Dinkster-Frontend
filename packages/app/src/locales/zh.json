@@ -3634,6 +3634,8 @@
   "preview.value.lists": "{amount} 个列表，每个含 {inner}",
   "preview.value.regions": "{amount} 个区域",
   "preview.value.regionsOn": "{size} 上的 {amount} 个区域",
+  "preview.value.pointsOn": "{size} 上的 {amount} 个点",
+  "preview.value.pointsPicture": "点",
   "preview.value.regionsPicture": "区域",
   "preview.value.regionsFrame": "帧",
   "preview.value.score": "得分 {score}"

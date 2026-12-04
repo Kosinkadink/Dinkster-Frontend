@@ -420,7 +420,7 @@ export function deriveNodePreviewSurface(args: {
       const names = args.typeDisplayNames
       // Preview hands its background picture on as "drawn" for kinds drawn on a picture.
       const drawnId = exec.artifact?.provenance.outputAliases?.[runtimeId]?.['drawn'] ?? 'drawn'
-      const background = typeId === 'REGION' && exec.nodes[runtimeId]?.outputs?.[drawnId] !== undefined
+      const background = (typeId === 'REGION' || typeId === 'POINTS') && exec.nodes[runtimeId]?.outputs?.[drawnId] !== undefined
         ? { jobId: exec.ref.prompt, nodeId: runtimeId, outputId: drawnId } : undefined
       const source: PreviewSource = {
         key: `value:${JSON.stringify([exec.key, runtimeId, outputId])}`,

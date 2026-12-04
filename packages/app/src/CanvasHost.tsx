@@ -77,6 +77,7 @@ import {
   type WidgetMeasure,
   type NodePreview,
   type NodeValueContent,
+  type NodeValueRegion,
   type OccurrenceLinkIntention,
   type OccurrenceMutationPlanner,
   type BoundaryExposureSource,
@@ -1306,7 +1307,7 @@ export function NodeValueOverlay(props: {
                 <div class="node-value-message">{facts().message}</div>
               </div>
             }</Match>
-            <Match when={content().kind === 'regions' && content() as Extract<NodeValueContent, { kind: 'regions' }>}>{(drawn) =>
+            <Match when={(content().kind === 'regions' || content().kind === 'points') && content() as Extract<NodeValueContent, { kind: 'regions' | 'points' }>}>{(drawn) =>
               <NodeRegionsValue content={drawn()} />
             }</Match>
             <Match when={content().kind === 'message' && content() as Extract<NodeValueContent, { kind: 'message' }>}>{(note) =>
@@ -1325,10 +1326,13 @@ export function NodeValueOverlay(props: {
 const FRAME_RATE_MAX = 240
 
 /** Regions on their picture, one frame at a time, with one line per region under them. */
-function NodeRegionsValue(props: { readonly content: Extract<NodeValueContent, { kind: 'regions' }> }) {
+function NodeRegionsValue(props: { readonly content: Extract<NodeValueContent, { kind: 'regions' | 'points' }> }) {
   const message = useAppMessage()
   const [index, setIndex] = createSolidSignal(0)
-  const regions = () => props.content.frames[Math.min(index(), props.content.frames.length - 1)] ?? []
+  const shown = () => props.content.frames[Math.min(index(), props.content.frames.length - 1)] ?? []
+  const regions = () => props.content.kind === 'regions' ? shown() as readonly NodeValueRegion[] : []
+  const points = () => props.content.kind === 'points' ? shown() as readonly ({ x: number; y: number } | undefined)[] : undefined
+  const kindName = () => props.content.kind === 'regions' ? 'REGION' : 'POINTS'
   // Masks become pictures only for the frame shown, so a long clip stays cheap.
   const drawnRegions = createMemo(() => regions().map((region) => {
     const mask = region.mask === undefined ? undefined : regionMaskPicture(region.mask)
@@ -1352,8 +1356,9 @@ function NodeRegionsValue(props: { readonly content: Extract<NodeValueContent, {
   return (
     <div class="node-value-regions" data-testid="value-regions">
       <div class="node-value-regions-picture">
-        <CanvasRegionsPicture frame={props.content.frame} regions={drawnRegions()} background={background()}
-          color={presentedType(defaultTokens, { kind: 'concrete', name: 'REGION' }).color} label={message('preview.value.regionsPicture')} />
+        <CanvasRegionsPicture frame={props.content.frame} regions={drawnRegions()} points={points()} background={background()}
+          color={presentedType(defaultTokens, { kind: 'concrete', name: kindName() }).color}
+          label={message(props.content.kind === 'regions' ? 'preview.value.regionsPicture' : 'preview.value.pointsPicture')} />
       </div>
       <Show when={props.content.frames.length > 1}>
         <div class="node-value-regions-frames">

@@ -223,6 +223,33 @@ export function regionsViewOf(
   return { content, caption }
 }
 
+/**
+ * The view of a POINTS value from its 'points' rendition: numbered dots per
+ * frame in the picture size they were made for, on `background` when given.
+ * Undefined when the record is not points.
+ */
+export function pointsViewOf(record: unknown, background?: Parameters<typeof regionsViewOf>[1]): ValueView | undefined {
+  if (!isRecord(record) || !Array.isArray(record['frames'])) return undefined
+  const { width, height } = record
+  if (typeof width !== 'number' || typeof height !== 'number' || width <= 0 || height <= 0) return undefined
+  const frames: ({ x: number; y: number } | undefined)[][] = []
+  for (const items of record['frames'] as unknown[]) {
+    if (!Array.isArray(items)) return undefined
+    const frame: ({ x: number; y: number } | undefined)[] = []
+    for (const item of items) {
+      if (!isRecord(item) || typeof item['x'] !== 'number' || typeof item['y'] !== 'number') return undefined
+      frame.push(item['visible'] === false ? undefined : { x: item['x'], y: item['y'] })
+    }
+    frames.push(frame)
+  }
+  const count = Math.max(0, ...frames.map((frame) => frame.length))
+  const caption = t('preview.value.pointsOn', { count, amount: String(count), size: `${width} x ${height}` })
+  const content: NodeValueContent = count === 0 && background === undefined
+    ? { kind: 'message', message: t('preview.value.nothing'), empty: true }
+    : { kind: 'points', frame: { width, height }, frames, ...(background === undefined ? {} : { background: background.picture }) }
+  return { content, caption }
+}
+
 /** Regions drawn in the node they come from, known before a run. */
 export function heldRegionsPreview(record: Json, background?: Parameters<typeof regionsViewOf>[1]): NodePreview | undefined {
   const view = regionsViewOf(record, background)
@@ -289,10 +316,12 @@ export async function loadValuePreview(
     const text = await fetchText('json')
     if (text !== undefined) full.json = JSON.parse(text) as unknown
   }
-  if (descriptor.typeId === 'REGION') {
-    const text = await fetchText('regions')
+  if (descriptor.typeId === 'REGION' || descriptor.typeId === 'POINTS') {
+    const regions = descriptor.typeId === 'REGION'
+    const text = await fetchText(regions ? 'regions' : 'points')
     const pictures = text === undefined || background === undefined ? undefined : await backgroundPictures(values, background, signal)
-    const view = text === undefined ? undefined : regionsViewOf(JSON.parse(text) as unknown, pictures)
+    const record = text === undefined ? undefined : JSON.parse(text) as unknown
+    const view = record === undefined ? undefined : regions ? regionsViewOf(record, pictures) : pointsViewOf(record, pictures)
     if (view !== undefined) return { kind: 'value', value: view.content, ...(view.caption === undefined ? {} : { caption: view.caption }) }
   }
   const view = valueViewOf(descriptor, names, full)

@@ -56,6 +56,13 @@ export type NodeValueContent =
   | { readonly kind: 'regions'; readonly frame: { readonly width: number; readonly height: number };
     readonly frames: readonly (readonly NodeValueRegion[])[];
     readonly background?: (index: number, signal: AbortSignal) => Promise<string | undefined> }
+  /**
+   * Points drawn as numbered dots, one frame at a time, the same way as
+   * regions. A point hidden in a frame is undefined there and keeps its number.
+   */
+  | { readonly kind: 'points'; readonly frame: { readonly width: number; readonly height: number };
+    readonly frames: readonly (readonly ({ readonly x: number; readonly y: number } | undefined)[])[];
+    readonly background?: (index: number, signal: AbortSignal) => Promise<string | undefined> }
 
 /** One region as a value preview draws it, in the pixels of the picture it was made for. */
 export interface NodeValueRegion {

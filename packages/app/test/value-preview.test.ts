@@ -6,7 +6,7 @@
 import { registerCatalog } from '@dinkster/core'
 import { beforeAll, describe, expect, it } from 'vitest'
 import english from '../src/locales/en.json'
-import { drawnAsMedia, regionsViewOf, valueViewOf } from '../src/value-preview.js'
+import { drawnAsMedia, pointsViewOf, regionsViewOf, valueViewOf } from '../src/value-preview.js'
 
 beforeAll(() => registerCatalog('en', english))
 
@@ -74,5 +74,21 @@ describe('regionsViewOf', () => {
     expect(regionsViewOf({ frames: [[door]], image_size: null })?.content).toMatchObject({ frame: { width: 680, height: 740 } })
     expect(regionsViewOf({ frames: [[]], image_size: [64, 64] })?.content).toEqual({ kind: 'message', message: 'Nothing to show.', empty: true })
     expect(regionsViewOf({ frames: [[{ box: { x: 1 } }]] })).toBeUndefined()
+  })
+})
+
+describe('pointsViewOf', () => {
+  it('keeps a hidden point\'s number and counts the largest frame', () => {
+    const view = pointsViewOf({ width: 200, height: 50, frames: [
+      [{ x: -1.5, y: 2, visible: true }, { x: 3, y: 4, visible: false }],
+      [],
+      [{ x: 5, y: 6, visible: true }, { x: 7, y: 8, visible: true }, { x: 9, y: 10, visible: true }],
+    ] })
+    expect(view?.caption).toBe('3 points on 200 x 50')
+    expect(view?.content).toEqual({ kind: 'points', frame: { width: 200, height: 50 }, frames: [
+      [{ x: -1.5, y: 2 }, undefined], [], [{ x: 5, y: 6 }, { x: 7, y: 8 }, { x: 9, y: 10 }],
+    ] })
+    expect(pointsViewOf({ width: 200, height: 50, frames: [[]] })?.content).toEqual({ kind: 'message', message: 'Nothing to show.', empty: true })
+    expect(pointsViewOf({ width: 0, height: 50, frames: [] })).toBeUndefined()
   })
 })

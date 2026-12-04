@@ -251,6 +251,8 @@ export function CanvasRegions(props: {
 export function CanvasRegionsPicture(props: {
   frame: { readonly width: number; readonly height: number }
   regions: readonly { readonly box: CanvasCropBox; readonly label?: string | undefined; readonly mask?: string | undefined }[]
+  /** Numbered dots; an undefined point is hidden and keeps its number. */
+  points?: readonly ({ readonly x: number; readonly y: number } | undefined)[] | undefined
   color: string
   background?: string | undefined
   label: string
@@ -294,6 +296,12 @@ export function CanvasRegionsPicture(props: {
           </foreignObject>
         </g>
       }}</For>
+      <For each={props.points ?? []}>{(point, index) => <Show when={point}>{(at) =>
+        <g class="dinkster-point" color={props.color}>
+          <circle cx={fit().x + at().x * fit().scale} cy={fit().y + at().y * fit().scale} r={4.5} fill={props.color} />
+          <text x={fit().x + at().x * fit().scale + 8} y={fit().y + at().y * fit().scale + 4}>{index() + 1}</text>
+        </g>
+      }</Show>}</For>
     </Show>
   </svg>
 }
