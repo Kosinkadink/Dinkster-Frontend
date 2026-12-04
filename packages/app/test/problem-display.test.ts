@@ -103,7 +103,7 @@ describe('problemDisplay', () => {
       refs: [{ graphId: 'g0', nodeId: 'n5-a1b2' }],
     })
     expect(uniqueProblemDiagnostics([...loaded.diagnostics, imported], loaded.document)).toEqual([imported])
-    expect(problemDisplay(imported, loaded.document, registry)).toBe('Image sampler: A connection to an input that is no longer here was left out.')
+    expect(problemDisplay(imported, loaded.document, registry)).toBe('A wire to an input this node no longer has was left out.')
     expect(groupNodeProblems([imported], loaded.document!, 'g0', []).map((group) => group.nodeId)).toEqual(['n5-a1b2'])
     expect(loadDocument(JSON.parse(JSON.stringify(loaded.document))).diagnostics).toEqual([])
   })

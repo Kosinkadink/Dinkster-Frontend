@@ -708,27 +708,15 @@ export function compilerProblemMessage(
       'collab.conflict.rebase': 'sharedEditConflict',
       'collab.conflict.undo': 'sharedUndoConflict',
       'collab.conflict.redo': 'sharedRedoConflict',
-      'pack.inferenceUnavailable': 'packRuntimeUnavailable',
     }
     const sentence = diagnostic.data?.['replacementFailed'] === true ? 'importReplacementFailed' : workflowSentences[diagnostic.code]
     const key = sentence === undefined ? OWN_SENTENCES[diagnostic.code] : `problemBox.${sentence}`
     if (key !== undefined) {
-      const ref = diagnostic.refs?.find((entry) => entry.graphId !== undefined)
-      const graph = ref?.graphId === undefined ? undefined : document?.graphs[ref.graphId]
-      const node = ref?.nodeId === undefined ? undefined : graph?.nodes[ref.nodeId]
-      const nodeName = node?.title ?? (node === undefined ? undefined : registry?.resolve(node.type)?.displayName)
-        ?? diagnostic.data?.['nodeName']
       const rowName = diagnostic.data?.['rowName']
       const parts = tNames(key)
-      const subgraph = graph === undefined || graph.id === document?.root ? undefined : messageName('subgraph', graph.name)
-      let context: MessageParts = typeof nodeName === 'string'
-        ? subgraph === undefined ? [messageName('node', nodeName)]
-          : tNames('problemBox.workflowNodeContext', { node: messageName('node', nodeName), subgraph })
-        : subgraph === undefined ? [] : [subgraph]
       const row = typeof rowName === 'string' ? messageName('input', rowName)
         : typeof diagnostic.data?.['groupName'] === 'string' ? messageName('node', diagnostic.data['groupName']) : undefined
-      if (row !== undefined) context = context.length === 0 ? [row] : tNames('problemBox.workflowRowContext', { context, row })
-      return context.length === 0 ? parts : tNames('problemBox.workflowContext', { context, message: parts })
+      return row === undefined ? parts : [row, ' ', ...parts]
     }
   }
   if (diagnostic.code === 'compile.schema.unknown' || diagnostic.code === 'validation.unknown-node-type') {
