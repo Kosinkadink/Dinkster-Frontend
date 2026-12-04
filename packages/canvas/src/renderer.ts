@@ -2171,6 +2171,7 @@ export class CanvasRenderer {
   sceneWithBodyRegions(scene: Scene, previews: PreviewMap = this.previews, outputTexts: OutputTextMap = this.outputTexts): Scene {
     if (Object.keys(previews).length === 0 && Object.keys(outputTexts).length === 0 &&
         !scene.nodes.some((node) => node.previewCapable === true)) return scene
+    const previousLayouts = new Map(this.scene.nodes.map((node) => [node.id, node.layout]))
     let nodes = scene.nodes.map((node) => {
       if (node.frame !== undefined) return node
       if (node.previewSection === false) return node
@@ -2211,12 +2212,16 @@ export class CanvasRenderer {
       if (preview === undefined && outputText !== undefined) {
         // The text result takes the place of the caption row a node that
         // can preview reserves before its first picture.
+        const previous = outputText.unknown === true ? previousLayouts.get(node.id)?.textOutput : undefined
+        const lineCount = previous === undefined || previous.folded === true
+          ? this.outputTextLineCount(node.layout, outputText.text)
+          : Math.ceil((previous.height - this.tokens.previewCaptionHeight) / this.tokens.rowHeight)
         return {
           ...node,
           layout: withTextOutputRegion(
             node.layout,
             this.tokens,
-            this.outputTextLineCount(node.layout, outputText.text),
+            lineCount,
             folded,
           ),
         }
@@ -5246,7 +5251,8 @@ export class CanvasRenderer {
         this.paintPreviewCaption(ctx, caption, {
           arrow: folded ? 'folded' : 'open',
           label: 'Preview',
-          detail: folded ? lines.find((line) => line.trim().length > 0) ?? '' : textResultLineCount(outputText.text),
+          detail: outputText.unknown === true ? 'no value yet'
+            : folded ? lines.find((line) => line.trim().length > 0) ?? '' : textResultLineCount(outputText.text),
           detailColor: t.colors.valueMark,
           detailFont: folded ? `${t.fontSize}px ${t.fontFamily}` : smallFont,
           hovered: captionHovered,

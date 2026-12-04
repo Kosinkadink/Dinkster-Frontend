@@ -2703,6 +2703,19 @@ describe('node chrome paint on the live renderer', () => {
     expect(caption('one\r\ntwo\n')).toEqual(['2 lines'])
     expect(caption(long)).toEqual(['1 line'])
     expect(caption('')).toEqual(['empty'])
+    const { ctx, calls } = recordingCtx()
+    const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+    renderer.setScene({ ...scene, nodes: scene.nodes.map((item) => item.id === node.id
+      ? { ...item, layout: { ...item.layout, width: 300 } } : item) })
+    renderer.setNodeOutputTexts({ [node.id]: { text: '4\n19\n8' } })
+    const height = nodeOf(renderer.getScene(), node.id).layout.height
+    renderer.setNodeOutputTexts({ [node.id]: { text: '', unknown: true } })
+    expect(nodeOf(renderer.getScene(), node.id).layout.height).toBe(height)
+    renderer.renderNow()
+    const labels = calls.filter((call) => call.method === 'fillText').map((call) => call.args[0])
+    expect(labels).toContain('no value yet')
+    expect(labels).not.toContain('empty')
+    renderer.dispose()
   })
 
   it('paints capped wrapped output text and a token-driven stale mark', () => {
