@@ -223,6 +223,9 @@ function holdsOutput(row: OptionRow): boolean {
 
 /** The pin type of a type choice before a variant is chosen. */
 function slotTypeOf(choice: TypeChoiceSpec): TypeExpr {
+  if (choice.typeVariable !== undefined && choice.default === undefined && choice.variants !== undefined) {
+    return { kind: 'variable', templateId: choice.typeVariable, allowedTypes: choice.variants.map(({ type }) => type) }
+  }
   if (choice.type !== undefined) return choice.type
   const variants = choice.variants ?? []
   if (variants.length === 1) return variants[0]!.type
