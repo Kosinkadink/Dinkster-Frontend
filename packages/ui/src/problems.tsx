@@ -69,7 +69,7 @@ export function ProductProblems(props: {
     <Show when={props.blocks.length > 0} fallback={<Show when={props.emptyLabel}><ProductPanelMessage message={props.emptyLabel} /></Show>}>
       <For each={props.blocks.map((block) => block.key)}>{(key) => {
         const block = () => blocks().get(key)!
-        const [visible, setVisible] = createSignal(false)
+        const [visible, setVisible] = createSignal(typeof window === 'undefined')
         const [focused, setFocused] = createSignal(false)
         const [height, setHeight] = createSignal<number>()
         const shown = () => visible() || focused() || props.reveal?.key === key
