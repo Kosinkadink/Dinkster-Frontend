@@ -14,7 +14,7 @@ import ExternalLink from 'lucide-solid/icons/external-link'
 import ListChecks from 'lucide-solid/icons/list-checks'
 import Check from 'lucide-solid/icons/check'
 import { formatByteProgress, formatByteSize } from '@dinkster/core'
-import { copyText, createPageLoad, retainedPageRead, invalidatePageReads, ProductButton, ProductDialog, ProductErrorBanner, ProductField, ProductModelDownloads, ProductRadio, ProductTextInput, ProductToast, type ProductModelDownloadRow } from '@dinkster/ui'
+import { copyText, createPageLoad, retainedPageRead, invalidatePageReads, ProductButton, ProductDialog, ProductErrorBanner, ProductFacts, ProductField, ProductModelDownloads, ProductRadio, ProductTextInput, ProductToast, type ProductModelDownloadRow } from '@dinkster/ui'
 import type { ModelSettingsState } from '@dinkster/client'
 import type { AssetConsentRequest, ModelConsentState } from './dialog-requests.js'
 import { useAppMessage, useModelKindLabel } from './locale.js'
@@ -161,12 +161,17 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
       }
     }
     if (plan?.status === 'consent-required' && plan.licenseDecision && !plan.licenseDecision.permitted) return {
-      ...base, state: 'needs', reason: message(plan.licenseDecision.action === 'refuse' ? 'modelLicenses.refused' : 'modelLicenses.warning'),
-      action: plan.licenseDecision.action === 'refuse' ? retry : {
+      ...base, state: 'needs', reason: message(plan.licenseDecision.action === 'refuse' ? 'modelLicenses.refusedOne' : 'modelLicenses.warningOne'),
+      ...(plan.licenseDecision.action === 'refuse' ? {} : { action: {
         icon: Check, label: message('modelLicenses.acknowledge'), disabled: row.pending,
         onClick: () => { void props.request.modelDownloadController?.acknowledgeLicense(row.requirement) },
-      },
-      details: <ModelLicenseFacts decision={plan.licenseDecision} />,
+      } }),
+      details: <div class="dinkster-model-download-facts"><ProductFacts label={row.requirement.name} items={[
+        { label: message('modelDownloads.from'), value: message('modelDownloads.repository', { repo: plan.repo, host: plan.provider === 'huggingface' ? 'Hugging Face' : 'Civitai' }) },
+        { label: message('modelDownloads.license'), value: plan.license },
+        { label: message('modelLicenses.title'), value: <ModelLicenseFacts decision={plan.licenseDecision} sourceDetails={false} /> },
+        { label: message('modelDownloads.file'), value: plan.destination },
+      ]} /></div>,
     }
     if (plan?.status === 'consent-required') return { ...base, state: 'available', selected: !unchecked().has(key),
       onSelect: (checked) => setUnchecked((current) => { const next = new Set(current); if (checked) next.delete(key); else next.add(key); return next }),
@@ -174,7 +179,7 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
       facts: [
         { label: message('modelDownloads.from'), value: message('modelDownloads.repository', { repo: plan.repo, host: plan.provider === 'huggingface' ? 'Hugging Face' : 'Civitai' }) },
         { label: message('modelDownloads.license'), value: plan.license },
-        ...(plan.licenseDecision ? [{ label: message('modelLicenses.title'), value: <ModelLicenseFacts decision={plan.licenseDecision} /> }] : []),
+        ...(plan.licenseDecision ? [{ label: message('modelLicenses.title'), value: <ModelLicenseFacts decision={plan.licenseDecision} sourceDetails={false} /> }] : []),
         { label: message('modelDownloads.file'), value: plan.destination },
       ],
       factsAction: { icon: Copy, label: message('modelDownloads.copyIdentity'), onClick: () => { void copyIdentity(plan.revision, plan.sha256) } },

@@ -44,10 +44,10 @@ export function ModelLicenseSettings(props: { readonly connection: Pick<Dinkster
     <h4>{message('modelLicenses.title')}</h4>
     <p>{message('modelLicenses.description')}</p>
     <Show when={error()}><ProductErrorBanner onDismiss={() => setError(false)}>{message('request.settingsSaveFailed')}</ProductErrorBanner></Show>
-    <For each={categories}>{(category) => <ProductField label={message(`modelLicenses.category.${category}`)}>{(attributes) => <ProductSelect
+    <div class="dinkster-stack"><For each={categories}>{(category) => <ProductField label={message(`modelLicenses.category.${category}`)}>{(attributes) => <ProductSelect
       {...attributes} value={draft()?.[category] ?? current().rules[category]} disabled={busy()}
       options={actions.map((action) => ({ value: action, label: message(`modelLicenses.action.${action}`) }))}
-      onChange={(value) => { if (actions.includes(value as ModelLicenseAction)) setDraft({ ...draft()!, [category]: value as ModelLicenseAction }) }} />}</ProductField>}</For>
+      onChange={(value) => { if (actions.includes(value as ModelLicenseAction)) setDraft({ ...draft()!, [category]: value as ModelLicenseAction }) }} />}</ProductField>}</For></div>
     <p>{message('modelLicenses.sourceList', { version: current().sourceListVersion })}</p>
     <ProductButton icon={Save} intent="add" fill="solid" disabled={busy() || !dirty()} onClick={() => void save()}>{message('modelLicenses.save')}</ProductButton>
     <ProductToast notification={toast()} onDismiss={() => setToast(undefined)} />
