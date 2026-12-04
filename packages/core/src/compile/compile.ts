@@ -1219,10 +1219,15 @@ function compileImpl(
         if (b.kind === 'construct') {
           const port = innerConstructAddress(child, b, item.id, ref.port, (innerNode) => resolveNode(child.id, innerNode))
           if (port === undefined) {
-            sink.push(diag('error', 'compile', 'compile.boundary.missingInput', `subgraph '${childId}' has no row '${ref.port}' in '${item.id}'`, { anchor: anchorOf(path, node.id) }))
-            continue
+            if (missingSingleTarget) {
+              inner = { node: b.node, port: asPortId(`${b.port}${ref.port.slice(item.id.length)}`) }
+            } else {
+              sink.push(diag('error', 'compile', 'compile.boundary.missingInput', `subgraph '${childId}' has no row '${ref.port}' in '${item.id}'`, { anchor: anchorOf(path, node.id) }))
+              continue
+            }
+          } else {
+            inner = { node: b.node, port: asPortId(port) }
           }
-          inner = { node: b.node, port: asPortId(port) }
         }
         const r = resolveInputPort([...path, node.id], childId, inner, sink, delivery, route, openRegion, readField)
         if (r === 'muted') sawMuted = true

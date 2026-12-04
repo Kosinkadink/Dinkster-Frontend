@@ -2220,7 +2220,116 @@ function elaboratePass(
     }
     if ((row.kind === 'input' || row.kind === 'output') && row.unavailable !== undefined) {
       const path = raw.prefix + row.id
-      const { code, message, inactive } = row.unavailable
+      const unavailable = row.unavailable
+      const { code, message, inactive, construct } = unavailable
+      if (construct === true) {
+        const wiredInputs = [...new Set((connectivity.inputPorts?.() ?? [])
+          .filter((port) => port === path || port.startsWith(`${path}.`)))]
+        const wiredOutputs = [...new Set((connectivity.outputPorts?.() ?? [])
+          .filter((port) => port === path || port.startsWith(`${path}.`)))]
+        const hasMemberWire = wiredInputs.some((port) => port !== path) || wiredOutputs.some((port) => port !== path)
+        if (hasMemberWire) {
+          const storedMembers = stateOf(path)?.members ?? []
+          const memberLabels = stateOf(path)?.memberLabels
+          const entries: { readonly side: 'input' | 'output'; readonly port: string }[] = [
+            ...wiredInputs.map((port) => ({ side: 'input' as const, port })),
+            ...wiredOutputs.map((port) => ({ side: 'output' as const, port })),
+          ].filter((entry) => options.inputPort === undefined || entry.port === options.inputPort)
+          const zeroBasedPrefixes = new Set<string>()
+          for (const { port } of entries) {
+            if (!port.startsWith(`${path}.`)) continue
+            const key = port.slice(path.length + 1).split('.')[0]!
+            const match = /^([a-zA-Z_]+?)(\d+)$/.exec(key)
+            if (match !== null && Number(match[2]) === 0) zeroBasedPrefixes.add(match[1]!)
+          }
+          const memberKeyOf = (port: string): string | undefined =>
+            port.startsWith(`${path}.`) ? port.slice(path.length + 1).split('.')[0] : undefined
+          const keyOrder = (key: string | undefined): [number, number, string, number, string] => {
+            if (key === undefined) return [0, -1, '', -1, '']
+            const storedIndex = storedMembers.indexOf(key)
+            if (storedIndex >= 0) return [1, storedIndex, '', -1, key]
+            const match = /^([a-zA-Z_]+?)(\d+)$/.exec(key)
+            if (match !== null) return [2, 0, match[1]!, Number(match[2]), key]
+            return [3, 0, key, 0, key]
+          }
+          entries.sort((a, b) => {
+            const ka = keyOrder(memberKeyOf(a.port))
+            const kb = keyOrder(memberKeyOf(b.port))
+            for (let i = 0; i < ka.length; i++) {
+              if (ka[i]! < kb[i]!) return -1
+              if (ka[i]! > kb[i]!) return 1
+            }
+            if (a.port !== b.port) return a.port < b.port ? -1 : 1
+            return a.side === b.side ? 0 : a.side === 'input' ? -1 : 1
+          })
+          const labelFor = (port: string): string => {
+            if (port === path) return labelOf(row.displayName, row.id, raw)
+            const [memberKey, ...rest] = port.slice(path.length + 1).split('.')
+            const custom = memberLabels?.[memberKey!]
+            let head: string
+            if (custom !== undefined && custom !== '') {
+              head = custom
+            } else {
+              const storedIndex = storedMembers.indexOf(memberKey!)
+              const match = /^([a-zA-Z_]+?)(\d+)$/.exec(memberKey!)
+              if (match !== null) {
+                const prefix = match[1]!
+                const num = storedIndex >= 0 ? storedIndex + 1 : Number(match[2]) + (zeroBasedPrefixes.has(prefix) ? 1 : 0)
+                head = `${labelOf(undefined, prefix, raw)} ${num}`
+              } else {
+                head = labelOf(undefined, memberKey!, raw)
+              }
+            }
+            return rest.length === 0 ? head : `${head} ${rest.map((seg) => labelOf(undefined, seg, raw)).join(' ')}`
+          }
+          if (enter(path)) {
+            try {
+              const distinctMembers = new Set(entries.map((entry) => memberKeyOf(entry.port)).filter((key): key is string => key !== undefined))
+              box({
+                kind: 'box',
+                id: groupBoxKey(path),
+                box: 'group',
+                construct: path,
+                label: headingOf(row.displayName, row.id, raw),
+                ...boxed(raw),
+              }, (boxes) => {
+                for (const [index, entry] of entries.entries()) {
+                  const memberKey = memberKeyOf(entry.port)
+                  const label = labelFor(entry.port)
+                  problems.add(entry.port)
+                  diagnostics.push(diag('warning', 'schema', code, message, {
+                    refs: [{ portId: entry.port, direction: entry.side }],
+                    ...(unavailable.source === undefined ? {} : { data: { boundarySource: unavailable.source } }),
+                  }))
+                  const entryScope: Scope = {
+                    ...raw,
+                    boxes,
+                    ...(memberKey === undefined ? {} : {
+                      origin: { kind: 'member', construct: path, ordinal: index, key: memberKey },
+                      ancestry: [...raw.ancestry, { construct: path, member: memberKey as DynamicMemberId, ordinal: index }],
+                    }),
+                  }
+                  if (entry.side === 'input') {
+                    emitInput({
+                      kind: 'input', id: memberKey ?? row.id, type: row.type, optional: true, sent: false,
+                      unavailable, displayName: label,
+                    }, entry.port, entryScope, label)
+                  } else {
+                    emitOutput({
+                      kind: 'output', id: memberKey ?? row.id, type: row.type,
+                      unavailable, displayName: label,
+                    }, entry.port, entryScope, label)
+                  }
+                }
+                return distinctMembers.size > 0 ? { members: distinctMembers.size } : undefined
+              })
+            } finally {
+              depth--
+            }
+          }
+          return
+        }
+      }
       if (inactive && !census && !connectivity.isInputConnected(path) && !connectivity.isOutputConnected(path)) return
       problems.add(path)
       diagnostics.push(diag('warning', 'schema', code, message, {
