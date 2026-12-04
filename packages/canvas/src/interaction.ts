@@ -569,9 +569,12 @@ function routeCommandForScene(
           }
           if (typeof end.node !== 'string') return undefined
           const items = itemsFor(graphId, side)
-          let item = items.find((item) => [item.binds, ...(item.alsoBinds ?? [])].some((binding) =>
-            (binding.kind === 'port' && binding.node === end.node && binding.port === end.port ||
-            binding.kind === 'widgetTap' && binding.node === end.node && binding.tap === end.tap) && binding.viaReroute === end.viaReroute))
+          const exposed = items.flatMap((item) => [item.binds, ...(item.alsoBinds ?? [])].map((binding) => ({ item, binding })))
+            .find(({ binding }) =>
+              (binding.kind === 'port' && binding.node === end.node && binding.port === end.port ||
+              binding.kind === 'construct' && binding.node === end.node && typeof end.port === 'string' && end.port.startsWith(`${binding.port}.`) ||
+              binding.kind === 'widgetTap' && binding.node === end.node && binding.tap === end.tap) && binding.viaReroute === end.viaReroute)
+          let item = exposed?.item
           const inputKey = JSON.stringify([frameId, sourceKey])
           if (side === 'inputs' && sourceKey !== undefined && item === undefined) {
             const driven = scene.links.find((link) => link.to.kind === 'port' && link.to.node === frameId &&
@@ -616,7 +619,8 @@ function routeCommandForScene(
             } })
           }
           if (side === 'inputs' && sourceKey !== undefined) inputSources.set(inputKey, item.id)
-          end = { node: frame.source?.nodeId ?? frame.id, port: item.id }
+          const suffix = exposed?.binding.kind === 'construct' ? String(end.port).slice(exposed.binding.port.length) : ''
+          end = { node: frame.source?.nodeId ?? frame.id, port: `${item.id}${suffix}` }
         }
         return end
       }

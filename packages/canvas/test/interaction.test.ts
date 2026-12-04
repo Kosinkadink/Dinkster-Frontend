@@ -929,6 +929,53 @@ it('moves and resizes persisted groups inside nested frames without adopting cov
   harness.controller.dispose()
 })
 
+it('connects an outside source to a member of an already exposed construct without creating a sibling pin', () => {
+  const source: NodeSchema = { type: 'Source', displayName: 'Source', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'output', id: 'image', type: { kind: 'concrete', name: 'IMAGE' } }] }
+  const list: NodeSchema = { type: 'List', displayName: 'List', category: 'test', source: 'v3', isOutputNode: false, body: [
+    { kind: 'group', id: 'images', keys: { kind: 'numbered', prefix: 'image', start: 0, pad: 0 }, grows: 'filled', minMembers: 0,
+      member: [{ kind: 'input', id: 'value', type: { kind: 'concrete', name: 'IMAGE' }, optional: false }] },
+  ] }
+  for (const depth of [1, 2]) {
+    const graph = (id: string, nodes: unknown, body?: unknown) => ({ id, name: id, nodes, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1,
+      ...(body === undefined ? {} : { boundary: { body } }) })
+    const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'exposed-member-crossing', root: 'root', graphs: {
+      root: graph('root', {
+        outside: { id: 'outside', type: 'Source', values: {} },
+        frame: { id: 'frame', type: depth === 1 ? '#body' : '#wrapper', values: {}, dynamic: { exposed: { members: ['image0'] } } },
+      }),
+      body: graph('body', { list: { id: 'list', type: 'List', values: {}, dynamic: { images: { members: ['image0'] } } } },
+        [{ kind: 'input', id: 'exposed', binds: { kind: 'construct', node: 'list', port: 'images' } }]),
+      ...(depth === 1 ? {} : { wrapper: graph('wrapper', { nested: { id: 'nested', type: '#body', values: {} } },
+        [{ kind: 'input', id: 'exposed', binds: { kind: 'construct', node: 'nested', port: 'exposed' } }]) }),
+    }, view: { graphs: {
+      root: { nodes: { outside: { position: { x: 0, y: 0 } }, frame: { position: { x: 400, y: 0 }, frame: { open: true } } } },
+      wrapper: { nodes: { nested: { position: { x: 40, y: 40 }, frame: { open: true } } } },
+      body: { nodes: { list: { position: { x: 80, y: 80 } } } },
+    } } }).document!
+    const resolve = (type: string) => type === 'List' ? list : type === 'Source' ? source : undefined
+    const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
+      () => ({ kind: 'initial', schemaResolverFor: (doc) => documentResolver(doc, resolve) }))
+    const scene = buildScene({ document, graphId: 'root', resolve: documentResolver(document, resolve), tokens: defaultTokens,
+      measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    const inner = scene.nodes.find((node) => node.source?.nodeId === 'list')!
+    expect(store.dispatch(commandForScene(scene, { command: 'link.connect', params: { graphId: 'root',
+      from: { node: 'outside', port: 'image' }, to: { node: inner.id, port: 'images.image0.value' },
+    } }, store.doc)).ok).toBe(true)
+    expect(Object.values(store.doc.graphs.root!.links).map(({ from, to }) => ({ from, to }))).toEqual([
+      { from: { node: 'outside', port: 'image' }, to: { node: 'frame', port: 'exposed.image0.value' } },
+    ])
+    expect(store.doc.graphs.body!.boundary).toEqual(document.graphs.body!.boundary)
+    expect(store.doc.graphs.body!.links).toEqual({})
+    if (depth === 2) expect(store.doc.graphs.wrapper).toEqual(document.graphs.wrapper)
+    expect(store.undo()).toBe(true)
+    expect(store.doc.graphs.root!.links).toEqual({})
+    expect(store.redo()).toBe(true)
+    const reopened = loadDocument(JSON.parse(JSON.stringify(store.doc))).document!
+    expect(Object.values(reopened.graphs.root!.links)[0]!.to).toEqual({ node: 'frame', port: 'exposed.image0.value' })
+  }
+})
+
 it('connects through nested frame edges atomically and reuses their boundary pins', () => {
   const schema: NodeSchema = { type: 'Amount', displayName: 'Amount', category: 'test', source: 'v3', isOutputNode: false,
     body: [{ kind: 'input', id: 'amount', type: { kind: 'concrete', name: 'INT' }, optional: false },
