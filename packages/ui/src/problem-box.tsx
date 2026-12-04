@@ -13,7 +13,7 @@ import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import type { LucideIcon } from 'lucide-solid'
 import { canvasPaintTokens } from '@dinkster/canvas'
 import type { MessageName, MessageParts } from '@dinkster/core'
-import { ProductButton } from './controls.js'
+import { ProductButton, ProductSpinner } from './controls.js'
 import { ProductMessageText } from './name-chip.js'
 import { ProductScrollbar } from './scroll.js'
 
@@ -31,6 +31,7 @@ export interface ProblemBoxViewLine {
   /** Unique among the box's lines. */
   readonly key: string
   readonly kind: ProblemBoxKind
+  readonly working?: boolean
   /** The row the problem is on; absent for a problem of the node as a whole. */
   readonly row?: string
   /** The row's name as the node shows it; a plain name is an input's. */
@@ -171,14 +172,14 @@ export function ProblemLines(props: {
             data-highlighted={props.highlighted === key ? 'true' : undefined}
             onPointerEnter={() => props.onPointLine?.(line())}
           >
-            <Show
+            <Show when={line().working} fallback={<Show
               when={line().kind === 'error'}
               fallback={<Show when={line().kind === 'warning'} fallback={<Info class="problem-box-icon" aria-hidden="true" />}>
                 <TriangleAlert class="problem-box-icon" aria-hidden="true" />
               </Show>}
             >
               <CircleX class="problem-box-icon" aria-hidden="true" />
-            </Show>
+            </Show>}><ProductSpinner /></Show>
             <p ref={text} class="problem-box-text">
               <Show when={line().rowName}>
                 {(name) => <><span class="problem-box-row"><ProductMessageText
