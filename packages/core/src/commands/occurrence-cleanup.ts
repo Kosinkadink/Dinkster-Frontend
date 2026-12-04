@@ -1,11 +1,93 @@
-import type { GraphDef, Json } from '../format/document.js'
+import { boundaryItems, withBoundaryItems, type GraphDef, type Json, type WorkflowDocument } from '../format/document.js'
 import { NET_VIEWS_EXT_KEY, removeNetViewPositions, type NetViewPosition } from '../format/net-views.js'
-import { isPortEndpoint, sameEndpoint, samePortRef, type LinkEndpoint, type PortRef } from '../ids.js'
+import { isPortEndpoint, isRerouteRef, sameEndpoint, samePortRef, type LinkEndpoint, type PortRef } from '../ids.js'
+import { buildRerouteIndex, rerouteInputTargets } from '../reroute.js'
 import type { TransactionBuilder } from './contract.js'
 
 export function removeDefinitionLink(graphId: string, linkId: string, tx: TransactionBuilder): void {
   removeProjectedLinkSuppressions(graphId, linkId, tx)
   tx.remove(['graphs', graphId, 'links', linkId])
+}
+
+/** Run after the whole edit, so a batch can reconnect a wire before its bends are pruned. */
+export function pruneDetachedBoundaryReroutes(before: WorkflowDocument, tx: TransactionBuilder): void {
+  for (const [graphId, old] of Object.entries(before.graphs)) {
+    const graph = tx.current.graphs[graphId]
+    if (graph === undefined || graph === old || old.boundary === undefined) continue
+    const items = new Map((['inputs', 'outputs'] as const).flatMap((side) =>
+      boundaryItems(graph.boundary, side)).map((item) => [item.id, item]))
+    if (!Object.keys(old.links).some((id) => graph.links[id] === undefined) &&
+        !Object.keys(old.nodes).some((id) => graph.nodes[id] === undefined) &&
+        !Object.keys(old.reroutes).some((id) => graph.reroutes[id] === undefined) &&
+        !(['inputs', 'outputs'] as const).some((side) => boundaryItems(old.boundary, side).some((item) => {
+          const current = items.get(item.id)
+          return current === undefined || (current.alsoBinds?.length ?? 0) < (item.alsoBinds?.length ?? 0) ||
+            item.binds.viaReroute !== undefined && current.binds.viaReroute === undefined && current.binds.kind === 'unbound'
+        }))) continue
+    const candidates = new Set<string>()
+    for (const side of ['inputs', 'outputs'] as const) for (const item of boundaryItems(old.boundary, side)) {
+      for (const binding of [item.binds, ...(item.alsoBinds ?? [])]) {
+        if (binding.viaReroute !== undefined) candidates.add(binding.viaReroute)
+      }
+    }
+    if (candidates.size === 0) continue
+    const oldIndex = buildRerouteIndex(old)
+    for (const id of candidates) {
+      const from = oldIndex.driverOf.get(id)?.from
+      if (from !== undefined && isRerouteRef(from)) candidates.add(from.reroute)
+      for (const link of oldIndex.successorsOf.get(id) ?? []) if (isRerouteRef(link.to)) candidates.add(link.to.reroute)
+    }
+    const sources = new Set<string>()
+    const sinks = new Set<string>()
+    for (const side of ['inputs', 'outputs'] as const) for (const item of boundaryItems(graph.boundary, side)) {
+      for (const binding of [item.binds, ...(item.alsoBinds ?? [])]) {
+        if (binding.viaReroute !== undefined) (side === 'inputs' ? sources : sinks).add(binding.viaReroute)
+      }
+    }
+    const links = Object.values(graph.links)
+    for (const link of links) {
+      if (!isRerouteRef(link.from) && graph.nodes[link.from.node] !== undefined && isRerouteRef(link.to)) sources.add(link.to.reroute)
+      if (!isRerouteRef(link.to) && graph.nodes[link.to.node] !== undefined && isRerouteRef(link.from)) sinks.add(link.from.reroute)
+    }
+    const index = buildRerouteIndex(graph)
+    const expand = (set: Set<string>, forward: boolean): void => {
+      for (const id of set) {
+        const ends = forward ? (index.successorsOf.get(id) ?? []).map((link) => link.to)
+          : [index.driverOf.get(id)?.from]
+        for (const end of ends) if (end !== undefined && isRerouteRef(end)) set.add(end.reroute)
+      }
+    }
+    expand(sources, true)
+    expand(sinks, false)
+    const removed = new Set([...candidates].filter((id) => !sources.has(id) || !sinks.has(id) || graph.reroutes[id] === undefined))
+    for (const id of removed) {
+      if (graph.reroutes[id] !== undefined) tx.remove(['graphs', graphId, 'reroutes', id])
+      if (tx.current.view.graphs[graphId]?.reroutes?.[id] !== undefined) tx.remove(['view', 'graphs', graphId, 'reroutes', id])
+    }
+    for (const link of links) {
+      if (isRerouteRef(link.from) && removed.has(link.from.reroute) || isRerouteRef(link.to) && removed.has(link.to.reroute))
+        removeDefinitionLink(graphId, link.id, tx)
+    }
+    let boundary = graph.boundary
+    let changed = removed.size > 0
+    for (const side of ['inputs', 'outputs'] as const) {
+      boundary = withBoundaryItems(boundary, side, boundaryItems(boundary, side).flatMap((item) => {
+        const bindings = [item.binds, ...(item.alsoBinds ?? [])].filter((binding) => binding.viaReroute === undefined || !removed.has(binding.viaReroute)).map((binding) => {
+          if (side !== 'inputs' || binding.kind !== 'port' || binding.viaReroute === undefined || graph.nodes[binding.node] !== undefined) return binding
+          const target = rerouteInputTargets(graph, binding.viaReroute)?.find((end) => graph.nodes[end.node] !== undefined)
+          if (target === undefined) return binding
+          changed = true
+          return { ...binding, node: target.node, port: target.port }
+        })
+        if (bindings.length === 0) return []
+        if (bindings.length === 1 + (item.alsoBinds?.length ?? 0) &&
+            bindings.every((binding, index) => binding === [item.binds, ...(item.alsoBinds ?? [])][index])) return [item]
+        const { alsoBinds: _also, ...single } = item
+        return [{ ...single, binds: bindings[0]!, ...(bindings.length > 1 ? { alsoBinds: bindings.slice(1) } : {}) }]
+      }))
+    }
+    if (changed) tx.set(['graphs', graphId, 'boundary'], boundary as unknown as Json)
+  }
 }
 
 /** Replace an input's link or net delivery, including its occurrence view state. */

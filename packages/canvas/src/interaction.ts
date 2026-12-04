@@ -170,10 +170,28 @@ export function commandForScene(
   document?: WorkflowDocument,
   addedSources: ReadonlyMap<string, NonNullable<SceneNode['source']>> = new Map(),
 ): CommandInvocation {
+  const object = (value: Json | undefined): value is JsonObject => value !== null && typeof value === 'object' && !Array.isArray(value)
+  if (object(invocation.params) && invocation.params.graphId === scene.graphId) {
+    const params = invocation.params
+    if (invocation.command === 'reroute.insert' && object(params.position) &&
+        typeof params.position.x === 'number' && typeof params.position.y === 'number') {
+      const link = scene.links.find((link) => link.id === params.linkId)
+      invocation = { ...invocation, params: { ...params,
+        position: innerReroutePosition(scene, params.position as { x: number; y: number }, link?.source?.frameId),
+      } }
+    }
+    const key = invocation.command === 'reroute.move' ? 'positions' : invocation.command === 'selection.move' ? 'reroutes' : undefined
+    if (key !== undefined && object(params[key])) {
+      invocation = { ...invocation, params: { ...params, [key]: Object.fromEntries(Object.entries(params[key]).map(([id, position]) => [id,
+        object(position) && typeof position.x === 'number' && typeof position.y === 'number'
+          ? innerReroutePosition(scene, position as { x: number; y: number }, scene.reroutes.find((dot) => dot.id === id)?.source?.frameId)
+          : position,
+      ])) } }
+    }
+  }
   const routed = routeCommandForScene(scene, invocation, document, addedSources)
   if (document === undefined) return routed
   const params = invocation.params
-  const object = (value: Json | undefined): value is JsonObject => value !== null && typeof value === 'object' && !Array.isArray(value)
   if (!object(params) || params.graphId !== scene.graphId) return routed
   const roles: CommandInvocation[] = []
   const choose = (from: Json | undefined, to: Json | undefined) => {
@@ -204,6 +222,26 @@ export function commandForScene(
   const invocations = routed.command === 'batch' && object(routed.params) && Array.isArray(routed.params.invocations)
     ? routed.params.invocations : [routed as unknown as Json]
   return { command: 'batch', params: { invocations: [...invocations, ...roles] as unknown as Json[] } }
+}
+
+function innerReroutePosition(scene: Scene, point: { x: number; y: number }, frameId?: string): { x: number; y: number } {
+  const frame = scene.nodes.find((node) => node.id === frameId)
+  const margin = REROUTE_RADIUS * 2
+  if (frame?.frame !== undefined) {
+    const wall = frame.regionKind === 'repeat' ? canvasPaintTokens.region.wallWidth : 0
+    const left = frame.x + wall + margin
+    const right = frame.x + frame.layout.width - wall - margin
+    return { x: Math.max(left, Math.min(right, point.x)),
+      y: Math.max(frame.y + frame.layout.headerHeight + frame.frame.stripHeight + margin,
+        Math.min(frame.y + frame.layout.height - margin, point.y)) }
+  }
+  let x = point.x
+  for (const panel of scene.boundaryNodes) {
+    if (point.y < panel.y - margin || point.y > panel.y + panel.layout.height + margin) continue
+    if (x < panel.x - margin || x > panel.x + panel.layout.width + margin) continue
+    x = panel.side === 'inputs' ? panel.x + panel.layout.width + margin : panel.x - margin
+  }
+  return { x, y: point.y }
 }
 
 function sceneEndpointType(scene: Scene, end: JsonObject, visited = new Set<string>()): TypeExpr | undefined {
