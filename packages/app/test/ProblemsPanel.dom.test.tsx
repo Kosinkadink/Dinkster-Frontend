@@ -87,7 +87,7 @@ function mountPanel(
     problemReveal: createSignal<Diagnostic | undefined>(undefined),
     activeTab: () => tab,
     missingWorkflowModels: () => undefined,
-    registryForTab: () => ({ resolve: (type: string) => type === 'Sampler' ? schema : undefined }),
+    registryForTab: () => ({ schemas: new Map([[schema.type, schema]]), resolve: (type: string) => type === 'Sampler' ? schema : undefined }),
   } as unknown as AppState
   const root = document.createElement('div')
   document.body.append(root)

@@ -28,7 +28,7 @@ const HIDDEN_PREFIX = 'hidden:'
 
 export function AssetModels(props: {
   readonly connection: DinksterConnection
-  /** The row of kinds, drawn under the place as on every kind. */
+  /** The row of asset kinds, drawn above the folder filter. */
   readonly kinds: JSX.Element
   readonly onOpenStorage?: (() => void) | undefined
   readonly onAddModelFolder?: (() => void) | undefined
@@ -173,12 +173,12 @@ export function AssetModels(props: {
         { label: message('assets.models.refresh'), icon: RotateCw, disabled: models.loading(), onSelect: () => { void models.load() } },
       ]} />
     </div>
+    {props.kinds}
     <div class="asset-control-row">
       <AssetPlaceMenu places={places()} allId="" allIcon={ASSET_FAMILY_ICONS.model} selectedId={folder()}
         folder={type() === '' ? '' : typeLabel(type())} onFolder={() => setType('')} onStorage={props.onOpenStorage}
         onSelect={(id) => { setType(''); setFolder(id) }} />
     </div>
-    {props.kinds}
     <Show when={type() === ''}>
       <AssetFolderRows rows={types()} icon={ASSET_FAMILY_ICONS.model} label={message('assets.models.types')}
         more={(count) => message('assets.models.moreTypes', { count })} scope={JSON.stringify([folder(), query()])} onOpen={setType} />

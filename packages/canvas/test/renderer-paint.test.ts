@@ -7,7 +7,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, companionSourcesOf, compile, coreCommandRegistry, DocumentStore, documentResolver, loadDocument, occurrenceDynamicView, parseDinksterSchema, type InputSpec, type Json, type NodeSchema, type WidgetKind, type WidgetRegistry, type WidgetView, type WorkflowDocument } from '@dinkster/core'
-import { buildScene, GROUP_HEADER_HEIGHT, REROUTE_RADIUS, REROUTE_SOCKET_OFFSET, REROUTE_SOCKET_RADIUS, type Scene, type SceneNode } from '../src/scene.js'
+import { boundaryFieldNode, buildScene, frameBoundaryGrowthCommands, GROUP_HEADER_HEIGHT, REROUTE_RADIUS, REROUTE_SOCKET_OFFSET, REROUTE_SOCKET_RADIUS, type Scene, type SceneNode } from '../src/scene.js'
 import { paintToolboxIcon } from '../src/icons.js'
 import { createRegistryPainter } from '../src/registry-painter.js'
 import { createInNodeEditorScene, inNodeEditorExamples } from '../gallery/in-node-editors.js'
@@ -163,6 +163,149 @@ function mutableCanvas(ctx: CanvasRenderingContext2D, clientWidth: number, clien
 
 const measure: TextMeasurer = (text) => text.length * 6
 const widgetMeasure: WidgetMeasure = () => ({ viewId: 'core.line', rows: 1 })
+
+it('keeps pending fields and positions through late scenes without changing accepted input', () => {
+  const schema: NodeSchema = { type: 'Amount', displayName: 'Amount', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'input', id: 'amount', type: { kind: 'concrete', name: 'INT' }, optional: false,
+      widget: { widgetType: 'INT', options: {} } },
+    { kind: 'choice', id: 'enabled', required: true, default: 'off', shared: [],
+      options: [{ key: 'off', rows: [] }, { key: 'on', rows: [] }] },
+    { kind: 'output', id: 'out', type: { kind: 'concrete', name: 'INT' } }] }
+  const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'pending-input', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
+      frame: { id: 'frame', type: '#body', values: { $times: 3, amount: 7 }, region: { kind: 'repeat', countPort: '$times' } },
+      other: { id: 'other', type: 'Amount', values: { amount: 11 } },
+    } },
+    body: { id: 'body', name: 'Body', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
+      nodes: { inner: { id: 'inner', type: 'Amount', values: { amount: 3 } } },
+      boundary: { body: [
+        { kind: 'input', id: 'amount', promoted: true, binds: { kind: 'port', node: 'inner', port: 'amount' } },
+        { kind: 'output', id: 'result', binds: { kind: 'port', node: 'inner', port: 'out' } },
+      ] } },
+  }, view: { graphs: { root: { nodes: { frame: { position: { x: 100, y: 100 }, frame: { open: true } },
+    other: { position: { x: 1200, y: 100 } } } },
+  body: { nodes: { inner: { position: { x: 40, y: 40 } } } } } } }).document!
+  const input = { document, graphId: 'root', resolve: documentResolver(document, () => schema), tokens: defaultTokens, measure,
+    widgetMeasure: (spec: InputSpec['widget']) => ({ viewId: spec?.widgetType === 'BOOLEAN' ? 'core.toggle' : 'core.line', rows: 1 }) }
+  const accepted = buildScene(input)
+  const original = structuredClone(accepted)
+  const child = accepted.nodes.find((node) => node.source?.nodeId === 'inner')!
+  const frame = accepted.nodes.find((node) => node.id === 'frame')!
+  const { ctx } = recordingCtx()
+  const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+  try {
+    renderer.setScene(accepted)
+    let layerPosition: { readonly x: number; readonly y: number } | undefined
+    renderer.setCanvasLayers([{ id: 'test.pending', position: 'foreground', draw: ({ nodes }) => {
+      const node = nodes.find((item) => item.id === child.id)!
+      layerPosition = { x: node.x, y: node.y }
+    } }])
+    let replaced = 0
+    renderer.onSceneReplaced(() => { replaced++ })
+    renderer.setPendingEdits([{ command: 'batch', params: { invocations: [
+      { command: 'node.setValue', params: { graphId: 'root', nodeId: 'frame', inputId: 'amount', value: 5 } },
+      { command: 'node.setValue', params: { graphId: 'root', nodeId: 'frame', inputId: 'amount', value: 9 } },
+      { command: 'node.move', params: { graphId: 'root', positions: { frame: { x: 137, y: 81 } } } },
+      { command: 'node.move', params: { graphId: 'body', positions: { inner: { x: 63, y: 49 } } } },
+    ] } }])
+    expect(replaced).toBe(0)
+    const check = () => {
+      const scene = renderer.getScene()
+      const shown = scene.nodes.find((node) => node.id === child.id)!
+      expect(shown.node.values.amount).toBe(9)
+      expect(shown.x).toBe(child.x + 60)
+      expect(shown.y).toBe(child.y - 10)
+      expect(shown.source!.offsetX).toBe(child.source!.offsetX + 37)
+      expect(shown.source!.offsetY).toBe(child.source!.offsetY - 19)
+      expect(scene.nodes.find((node) => node.id === 'other')!.node.values.amount).toBe(11)
+      const row = shown.layout.rows.find((candidate) => candidate.kind === 'widget')!
+      if (row.kind !== 'widget') throw new Error('missing field')
+      expect(renderer.widgetPaintState(shown, row).value).toBe(9)
+      const hit = hitTest(scene, shown.x + shown.layout.width / 2, shown.y + shown.layout.headerHeight / 2)
+      expect(hit).toMatchObject({ kind: 'header', node: { id: child.id } })
+    }
+    check()
+    renderer.renderNow()
+    expect(layerPosition).toEqual({ x: child.x + 60, y: child.y - 10 })
+    renderer.setScene(buildScene(input))
+    check()
+    expect(renderer.getScene().nodes.find((node) => node.id === 'frame')!.y).toBe(frame.y - 19)
+    expect(frameBoundaryGrowthCommands(renderer.getScene(), document, new Set(['frame']))).not.toEqual([])
+    renderer.renderNow()
+    expect(layerPosition).toEqual({ x: child.x + 60, y: child.y - 10 })
+    expect(accepted).toEqual(original)
+    expect(document.graphs.body!.nodes.inner!.values.amount).toBe(3)
+    expect(document.view.graphs.body!.nodes.inner!.position).toEqual({ x: 40, y: 40 })
+    renderer.setPendingEdits([{ command: 'dynamic.selectOption', params: { graphId: 'body', nodeId: 'inner', construct: 'enabled', option: 'on' } }])
+    const choice = () => renderer.getScene().nodes.find((node) => node.id === child.id)!.layout.rows
+      .find((row) => row.kind === 'widget' && row.selector?.construct === 'enabled')
+    expect(choice()).toMatchObject({ derivedValue: true })
+    renderer.setPendingEdits([{ command: 'batch', params: { invocations: [
+      { command: 'dynamic.selectOption', params: { graphId: 'body', nodeId: 'inner', construct: 'enabled', option: 'on' } },
+      { command: 'dynamic.selectOption', params: { graphId: 'body', nodeId: 'inner', construct: 'enabled', option: 'off' } },
+    ] } }])
+    expect(choice()).toMatchObject({ derivedValue: false })
+    renderer.setPendingEdits([])
+    expect(renderer.getScene().nodes.find((node) => node.id === child.id)).toEqual(child)
+    renderer.renderNow()
+    expect(layerPosition).toEqual({ x: child.x, y: child.y })
+    renderer.setPendingEdits([{ command: 'batch', params: { invocations: [
+      { command: 'node.move', params: { graphId: 'root', positions: { frame: { x: 137, y: 81 } } } },
+      { command: 'node.move', params: { graphId: 'body', positions: { inner: { x: 3, y: 59 } } } },
+    ] } }])
+    const stationary = renderer.getScene().nodes.find((node) => node.id === child.id)!
+    expect({ x: stationary.x, y: stationary.y }).toEqual({ x: child.x, y: child.y })
+    expect(stationary.source!.offsetX).toBe(child.source!.offsetX + 37)
+    expect(stationary.source!.offsetY).toBe(child.source!.offsetY - 19)
+    renderer.setPendingEdits([])
+    renderer.setScene(buildScene({ ...input, graphId: 'body',
+      occurrence: { owner: { instancePath: [], node: asNodeId('frame') }, plannerAvailable: true },
+      occurrenceView: occurrenceDynamicView(document, input.resolve, ['frame']),
+    }))
+    renderer.setPendingEdits([{ command: 'node.setValue', params: { graphId: 'root', nodeId: 'frame', inputId: 'amount', value: 13 } }])
+    const panel = renderer.getScene().boundaryNodes.find((node) => node.side === 'inputs')!
+    const face = boundaryFieldNode(panel)!
+    const field = face.layout.rows.find((row) => row.kind === 'widget' && row.familyOwner?.valueKey === 'amount')!
+    if (field.kind !== 'widget') throw new Error('missing panel field')
+    expect(renderer.widgetPaintState(face, field).value).toBe(13)
+    expect(document.graphs.root!.nodes.frame!.values.amount).toBe(7)
+    renderer.setPendingEdits([
+      { command: 'view.moveBoundaryNode', params: { graphId: 'body', side: 'inputs', position: { x: panel.x + 31, y: panel.y + 17 } } },
+      { command: 'view.setNodeSize', params: { graphId: 'body', nodeId: 'inner', size: { width: 360, height: 220 }, position: { x: 88, y: 94 } } },
+    ])
+    const resizedInner = renderer.getScene().nodes.find((node) => node.id === 'inner')!
+    expect(resizedInner.x).toBe(88)
+    expect(resizedInner.y).toBe(94)
+    expect(resizedInner.layout.width).toBe(360)
+    expect(resizedInner.layout.height).toBeGreaterThanOrEqual(220)
+    expect(renderer.getScene().boundaryNodes.find((node) => node.side === 'inputs')!).toMatchObject({ x: panel.x + 31, y: panel.y + 17 })
+    const groupedBase: Scene = {
+      ...renderer.getScene(),
+      groups: [{ id: 'grp0', title: 'Group', x: 50, y: 50, width: 400, height: 300 }],
+      reroutes: [{ id: 'r0', x: 120, y: 140 }],
+    }
+    renderer.setPendingEdits([])
+    renderer.setScene(groupedBase)
+    renderer.setPendingEdits([{
+      command: 'view.moveGroup',
+      params: {
+        graphId: 'body',
+        groupId: 'grp0',
+        bounds: { x: 95, y: 105 },
+        positions: { inner: { x: 133, y: 149 } },
+        reroutes: { r0: { x: 165, y: 195 } },
+      },
+    }])
+    expect(renderer.getScene().groups[0]).toMatchObject({ id: 'grp0', x: 95, y: 105, width: 400, height: 300 })
+    expect(renderer.getScene().nodes.find((node) => node.id === 'inner')).toMatchObject({ x: 133, y: 149 })
+    expect(renderer.getScene().reroutes[0]).toMatchObject({ id: 'r0', x: 165, y: 195 })
+    renderer.setPendingEdits([{
+      command: 'view.setGroupBounds',
+      params: { graphId: 'body', groupId: 'grp0', bounds: { x: 70, y: 80, width: 520, height: 390 } },
+    }])
+    expect(renderer.getScene().groups[0]).toMatchObject({ id: 'grp0', x: 70, y: 80, width: 520, height: 390 })
+  } finally { renderer.dispose() }
+})
 
 it('clears the whole canvas on the next frame while an open frame fades in', () => {
   let now = 0
@@ -1528,6 +1671,43 @@ describe('graph image reuse', () => {
         expect(images.length - beforeEdit).toBeLessThan(live.length)
         expect(live.some((image) => image.close.mock.calls.length === 0)).toBe(true)
       }
+      const draggedScene = renderer.getScene()
+      const draggedNode = draggedScene.nodes.find((node) => node.id === 'cached-2')!
+      renderer.setOverlay({ selection: new Set(['cached-2']), dragOffsets: new Map([['cached-2', { dx: 24, dy: 12 }]]) })
+      renderer.renderNow()
+      const afterDragMove = images.length
+      renderer.setPendingEdits([{
+        command: 'node.move',
+        params: {
+          graphId: draggedScene.graphId,
+          positions: { 'cached-2': { x: draggedNode.x + 24, y: draggedNode.y + 12 } },
+        },
+      }])
+      renderer.setOverlay({ selection: new Set(['cached-2']) })
+      renderer.renderNow()
+      expect(images.length).toBe(afterDragMove)
+      const acceptedMovedScene: typeof draggedScene = {
+        ...draggedScene,
+        nodes: draggedScene.nodes.map((node) => node.id === 'cached-2'
+          ? { ...node, x: node.x + 24, y: node.y + 12 }
+          : node),
+        links: draggedScene.links.map((link) => {
+          const fromMoved = link.from.kind === 'port' && link.from.node === 'cached-2'
+          const toMoved = link.to.kind === 'port' && link.to.node === 'cached-2'
+          if (!fromMoved && !toMoved) return link
+          return {
+            ...link,
+            x1: link.x1 + (fromMoved ? 24 : 0),
+            y1: link.y1 + (fromMoved ? 12 : 0),
+            x2: link.x2 + (toMoved ? 24 : 0),
+            y2: link.y2 + (toMoved ? 12 : 0),
+          }
+        }),
+      }
+      renderer.setPendingEdits([])
+      renderer.setScene(acceptedMovedScene)
+      renderer.renderNow()
+      expect(images.length).toBe(afterDragMove)
       const beforeCommit = images.length
       const committedScene = renderer.getScene()
       renderer.setScene({

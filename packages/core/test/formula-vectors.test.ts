@@ -18,7 +18,7 @@ import {
 
 // The engine checks the same file (Dinkster tests/fixtures/formula_v1.json),
 // so a formula gives the same answer in the editor and when a run is submitted.
-const VECTORS_SHA256 = '01491d32e4dd0d17ce33c2914b282e13a54fa89706b0b9cb1e87a4a924a68011'
+const VECTORS_SHA256 = '10c79408b7e860dcd8d189e09a6197c393ca387425be1030c03c60518607f098'
 const vectorBytes = readFileSync(new URL('./fixtures/formula_v1.json', import.meta.url))
 
 type Encoded = Readonly<Record<string, unknown>>

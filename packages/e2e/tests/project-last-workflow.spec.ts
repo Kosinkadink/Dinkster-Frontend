@@ -108,7 +108,8 @@ test('Projects counts only this browser and person recoverable unsaved workflows
   await expect(row('Mountain lanterns')).not.toContainText('unsaved')
 })
 
-test('Projects Open restores only this person and project selection without losing unsaved work', async ({ page }, testInfo) => {
+for (const scenario of ['saved selection', 'unsaved recovery'] as const)
+test(`Projects Open preserves ${scenario}`, async ({ page }, testInfo) => {
   let person = 'alice'
   let homeAvailable = true
   let reachable = true
@@ -175,6 +176,7 @@ test('Projects Open restores only this person and project selection without losi
   })
   await page.goto('/')
   await expect(page.getByTestId('projects-page')).toBeVisible()
+  if (scenario === 'saved selection') {
   const projectsPage = page.getByTestId('projects-page')
   for (const width of [1440, 900, 769, 768, 480]) {
     await page.setViewportSize({ width, height: 900 })
@@ -315,6 +317,13 @@ test('Projects Open restores only this person and project selection without losi
     await home(page)
   }
 
+  return
+  }
+
+  recordGate = undefined
+  releaseRecord()
+  tablesGate = undefined
+  releaseTables()
   person = 'bob'
   await page.evaluate(({ selected, background, clean }) => {
     localStorage.setItem('dinkster.person.bob.p.mountains.openTabs', JSON.stringify({
@@ -352,6 +361,13 @@ test('Projects Open restores only this person and project selection without losi
   const refusal = page.getByRole('alert').filter({ hasText: 'Run refused' })
   await expect(refusal).toContainText('Dinkster is restarting. Run again when it is back.')
   expect(submissions).toBe(0)
+  await refusal.getByRole('button', { name: 'Dismiss notification' }).evaluate(button => {
+    button.addEventListener('click', () => setTimeout(() => {
+      window.__dinksterTest!.app.reportProblems('dismiss-refresh', [{
+        severity: 'info', origin: 'runtime', code: 'notification.refresh', message: 'Background status refreshed.',
+      }])
+    }, 0), { once: true })
+  })
   await refusal.getByRole('button', { name: 'Dismiss notification' }).click()
   await expect(refusal).toHaveCount(0)
   await page.clock.setFixedTime(new Date('2026-12-01T12:01:01Z'))

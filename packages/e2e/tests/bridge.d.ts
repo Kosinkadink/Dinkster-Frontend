@@ -374,6 +374,8 @@ interface DinksterTestBridge {
     dispatchEditTo(tab: DinksterBridgeTab, invocation: import('@dinkster/core').CommandInvocation,
       reportFailure?: (diagnostics: readonly import('@dinkster/core').Diagnostic[]) => void):
       import('@dinkster/core').CommandOutcome | Promise<import('@dinkster/core').CommandOutcome>
+    dispatchEditInBackground(tab: DinksterBridgeTab, invocation: import('@dinkster/core').CommandInvocation,
+      reportFailure?: (diagnostics: readonly import('@dinkster/core').Diagnostic[]) => void): Promise<import('@dinkster/core').CommandOutcome>
     /** Queue a tab against its target backend (same path as the queue button). */
     queue(tab: DinksterBridgeTab, scope?: import('@dinkster/core').ExecutionScope): Promise<void>
     queueSelection(tab: DinksterBridgeTab, nodeIds: readonly string[]): Promise<void>
@@ -383,6 +385,9 @@ interface DinksterTestBridge {
     saveWorkflow(tabId: string): Promise<boolean>
     importWorkflowFile(file: Pick<File, 'name' | 'text'>): Promise<boolean>
     selectionExecutionScopes(tab: DinksterBridgeTab, nodeIds: readonly string[]): unknown
+    previewSelectionExecutionScopes(tab: DinksterBridgeTab, nodeIds: readonly string[]): {
+      readonly upTo?: import('@dinkster/core').ExecutionScope
+    } | undefined
     /** Compile a tab against its target backend (undefined: no registry). */
     compileTab(tab: DinksterBridgeTab, scope?: import('@dinkster/core').ExecutionScope):
       | { ok: true; artifact: DinksterBridgeCompileArtifact & { snapshot: DinksterBridgeTab['store']['doc']; revision: number } }

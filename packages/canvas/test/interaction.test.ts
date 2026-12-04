@@ -5364,7 +5364,7 @@ describe('numeric widget steppers', () => {
     expect(activate).toHaveBeenCalledOnce()
   })
 
-  it('applies every rapid INT edge activation once from the latest stored value', () => {
+  it.each([false, true])('applies every rapid INT edge activation once with deferred scene=%s', (deferred) => {
     const scene = interactionScene() as any
     const start = Number.MAX_SAFE_INTEGER - 30
     const count = 20
@@ -5376,14 +5376,14 @@ describe('numeric widget steppers', () => {
     }
     scene.nodes[0].layout.rows[0].controllerMode = 'increment'
     const values: number[] = []
+    let accepted = start
     const harness = interactionHarness(scene, {
+      ...(deferred ? { storedWidgetValue: () => ({ value: accepted }) } : {}),
       dispatch: (invocation) => {
         const value = (invocation.params as any).value as number
         values.push(value)
-        // CanvasHost rebuilds the scene synchronously from the committed
-        // document. Mirror that boundary so the next physical activation
-        // cannot read the previous paint's stale value.
-        scene.nodes[0].node.values.amount = value
+        accepted = value
+        if (!deferred) scene.nodes[0].node.values.amount = value
         return { ok: true }
       },
     })
