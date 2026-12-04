@@ -1200,6 +1200,7 @@ export function deriveSceneOverlays(args: {
       nodeId: n.id,
       isSubgraph: n.isSubgraph,
       schema,
+      ...(n.elaborated === undefined ? {} : { elaborated: n.elaborated }),
       exec,
       runtimeIds,
       runtimeIdsOf: previewRuntimeIdsOf,

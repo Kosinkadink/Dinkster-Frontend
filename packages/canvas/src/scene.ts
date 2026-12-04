@@ -1384,6 +1384,9 @@ export function buildScene(input: BuildSceneInput): Scene {
           ...(elaborated !== undefined ? { elaborated } : {}),
         }).rows.filter((row) => row.kind === 'widget')
       : undefined
+    const previewOutputs = elaborated === undefined ? [] : elabOutputsOf(elaborated)
+      .filter((item) => item.kept === undefined && item.wireable !== false && item.spec.preview === true)
+      .map((item) => item.spec)
     const sceneNode: SceneNode = {
       id: node.id,
       x: pos.x,
@@ -1400,16 +1403,13 @@ export function buildScene(input: BuildSceneInput): Scene {
       ...(elaborated?.items.some((item) => item.kind === 'editor' && item.widget.options['preview'] === true)
         ? { previewInBody: true as const }
         : {}),
-      ...(schema !== undefined && outputsOf(schema).some((output) => output.preview === true) &&
-        outputsOf(schema).filter((output) => output.preview === true).every((output) => canonicalTypeIdOf(output.type) === 'AUDIO')
+      ...(previewOutputs.length > 0 && previewOutputs.every((output) => canonicalTypeIdOf(output.type) === 'AUDIO')
         ? { audioPreview: true as const }
         : {}),
-      ...(schema !== undefined && outputsOf(schema).some((output) =>
-        output.preview === true && canonicalTypeIdOf(output.type) === 'VIDEO')
+      ...(previewOutputs.some((output) => canonicalTypeIdOf(output.type) === 'VIDEO')
         ? { videoPreview: true as const }
         : {}),
-      ...(schema !== undefined && outputsOf(schema).some((output) =>
-        output.preview === true && output.type.kind === 'concrete' && output.type.name === 'STRING')
+      ...(previewOutputs.some((output) => output.type.kind === 'concrete' && output.type.name === 'STRING')
         ? { textPreview: true as const }
         : {}),
       ...(view?.previewFolded === true ? { previewFolded: true as const } : {}),
