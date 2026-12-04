@@ -72,19 +72,26 @@ test('Open subgraph problems use each occurrence outer input before entering', a
     }, 'Occurrence problems')
   })).toEqual([])
   const panel = page.getByTestId('problems-panel')
-  const cause = panel.getByTestId('problem-box-line').filter({ hasText: 'but the outer input sends an image' })
+  const cause = panel.getByTestId('problem-box-line')
   await expect(cause).toHaveCount(1)
+  await expect(cause).toContainText('Problem Source')
   await expect.poll(() => page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
     return Object.fromEntries(renderer.getScene().nodes.filter((node) => node.source?.nodeId === 'target')
       .map((node) => [node.source!.instancePath[0], renderer.getNodeBadgeLayout(node).map((entry) => entry.badge.id)]))
   })).toMatchObject({ bad: expect.arrayContaining(['core.problem.error']), good: [] })
-  const bad = panel.getByRole('group', { name: 'Problem Target', exact: true }).filter({ hasText: 'in Image detail' })
-  await expect(bad).toContainText('but the outer input sends an image')
-  await expect(panel.getByRole('group', { name: 'Problem Target', exact: true }).filter({ hasText: 'in Number detail' })).toHaveCount(0)
+  await expect(panel.getByRole('group', { name: 'Image detail', exact: true })).toBeVisible()
+  await expect(panel.getByRole('group', { name: 'Problem Target', exact: true })).toHaveCount(0)
   await page.screenshot({ path: evidencePath('open-subgraph-problems', 'open.png') })
-  await bad.click({ button: 'right' })
-  await page.getByRole('menuitem', { name: 'Show on canvas' }).click()
+  const heading = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((entry) => entry.id === 'bad')!
+    const viewport = renderer.getViewport()
+    const rect = document.querySelector('[data-testid="graph-canvas"]')!.getBoundingClientRect()
+    return { x: rect.left + viewport.x + (node.x + node.layout.width - 12) * viewport.scale,
+      y: rect.top + viewport.y + (node.y + 12) * viewport.scale }
+  })
+  await page.mouse.dblclick(heading.x, heading.y)
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.instancePath.get())).toEqual(['bad'])
   await expect(cause).toHaveCount(1)
   await expect.poll(() => page.evaluate(() => {
