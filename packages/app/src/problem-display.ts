@@ -724,7 +724,12 @@ export function compilerProblemMessage(
       const childId = owner === undefined ? undefined : subgraphDefIdOf(owner.type)
       const child = childId === undefined ? undefined : document.graphs[childId]
       const side = ref.direction === 'input' ? 'inputs' : 'outputs'
-      const item = child?.boundary === undefined ? undefined : boundaryItems(child.boundary, side).find((entry) => entry.id === ref.portId)
+      const candidates = child?.boundary === undefined ? []
+        : side === 'inputs'
+          ? boundaryItems(child.boundary, 'inputs')
+          : [...boundaryItems(child.boundary, 'outputs'), ...boundaryItems(child.boundary, 'inputs').filter((entry) => entry.binds.kind === 'construct')]
+      const item = candidates.find((entry) =>
+        entry.id === ref.portId || (entry.binds.kind === 'construct' && ref.portId?.startsWith(`${entry.id}.`) === true))
       if (item === undefined) continue
       if (diagnostic.code === 'boundary.danglingNode') return tNames('problemBox.innerNodeGone')
       if (item.binds.kind !== 'port') continue

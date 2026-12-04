@@ -286,8 +286,8 @@ export function resolveBoundaryRoute(
       switch (row.kind) {
         case 'input':
         case 'output':
-          if (last) {
-            const route: BoundaryRoute = { side: row.kind, topItem: top, hops, terminal: { kind: 'port', slot: { ...row, id: full } } }
+          if (last || row.unavailable?.construct === true) {
+            const route: BoundaryRoute = { side: row.kind, topItem: top, hops, terminal: { kind: 'port', slot: { ...row, id: last ? full : path } } }
             // An input and an output may share an id; keep looking for the expected side.
             if (expectedSide !== undefined && row.kind !== expectedSide) {
               found ??= route
@@ -877,7 +877,7 @@ export function deriveBoundarySchema(
       if (currentItem !== undefined && !knownTypes.has(currentItem.id)) knownTypes.set(currentItem.id, freshenType(route.terminal.slot.type, binds.node, typeBindingsFor(node, route)))
       if (route.terminal.slot.unavailable !== undefined) {
         fail(route.terminal.slot.unavailable.code, `${describe}: ${route.terminal.slot.unavailable.message}`, route.terminal.slot.unavailable.source)
-        if (!route.terminal.slot.unavailable.inactive) return undefined
+        if (!route.terminal.slot.unavailable.inactive || route.terminal.slot.unavailable.construct === true) return undefined
         inactiveBindings.add(binds)
       }
     }
@@ -1539,7 +1539,7 @@ export function deriveBoundarySchema(
       id: item.id,
       ...(item.displayName !== undefined ? { displayName: item.displayName } : {}),
       type: knownTypes.get(item.id) ?? { kind: 'wildcard' as const },
-      unavailable: problem,
+      unavailable: item.binds.kind === 'construct' ? { ...problem, construct: true as const } : problem,
     }
     derivedItems.push(boundaryItems(def.boundary, 'inputs').includes(item)
       ? { ...row, kind: 'input', optional: true, ...(!problem.inactive ? { sent: false } : {}) }
