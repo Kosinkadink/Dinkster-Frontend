@@ -409,7 +409,7 @@ describe('problemDisplay', () => {
         [{ key: output ? outputRowKey('exposed') : 'exposed', name: 'Shared value', field: false }], () => '',
         (line) => compilerProblemMessage(line.diagnostic, doc, { resolve }) ?? line.diagnostic.message))
       expect(lines, scenario).toHaveLength(1)
-      const message = gone ? 'the node it was connected to inside is gone.'
+      const message = gone ? 'The node it was connected to inside is gone.'
         : scenario === 'member' ? 'the slot it fed on Renamed worker is no longer there.'
         : output ? 'Renamed worker no longer has the output that fed it.' : 'Renamed worker no longer has the input it fed.'
       expect(`${lines[0]!.rowName?.text}: ${messagePlainText(lines[0]!.message)}`, scenario).toBe(`Shared value: ${message}`)
