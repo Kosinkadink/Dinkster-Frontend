@@ -49,6 +49,38 @@ describe('media before a run', () => {
     imageValues['width'] = 0
     expect(read().diagnostics.filter(problem => problem.code === 'automatic.default')).toHaveLength(1)
     delete imageValues['width']
+    const controls = { start_frame: 0, frame_count: 0, 'pick.nth': 1, fps: 0, width: 0, height: 0 }
+    schemas.set('Window', { ...schemas.get('Video')!, type: 'Window', body: [
+      { kind: 'input', id: 'video', optional: false, type: { kind: 'concrete', name: 'VIDEO' } },
+      ...Object.entries(controls).map(([id, value]) => ({ kind: 'input' as const, id,
+        optional: false, type: { kind: 'concrete' as const, name: 'INT' }, widget: { widgetType: 'INT', options: {}, default: value } })),
+      { kind: 'editor', id: 'window', widget: { widgetType: 'VIDEO_FRAMES', reads: { video: 'video' },
+        writes: Object.fromEntries(Object.keys(controls).map(id => [id, id])), options: {} } },
+      { kind: 'output', id: 'images', type: { kind: 'concrete', name: 'IMAGE' } },
+    ] })
+    schemas.set('Width', { ...schemas.get('Image')!, type: 'Width', body: [{ kind: 'output', id: 'width', type: { kind: 'concrete', name: 'INT' } }] })
+    const transformed = { ...graph, nodes: { ...graph.nodes,
+      window: { id: 'window', type: 'Window', values: { width: 6 }, dynamic: { pick: { selected: 'every-nth' } } },
+      width: { id: 'width', type: 'Width', values: { value: 12 } },
+    }, links: { ...graph.links,
+      video: { id: 'video', from: { node: 'window', port: 'images' }, to: { node: 'read', port: 'video' } },
+      source: { id: 'source', from: { node: 'video', port: 'video' }, to: { node: 'window', port: 'video' } },
+      width: { id: 'width', from: { node: 'width', port: 'width' }, to: { node: 'window', port: 'width' } },
+    } } as unknown as GraphDef
+    const transformedRead = () => elaborateInterface(schemas.get('Read')!, transformed.nodes['read']!,
+      buildGraphConnectivity(transformed)(asNodeId('read')), {
+        inputFacts: path => videoInputFacts(transformed, resolve, () => undefined, 'read', path),
+      })
+    expect(elabInputsOf(transformedRead()).filter(row => row.automatic).map(row => row.automatic?.value)).toEqual([null, null, null, null])
+    expect(transformedRead().diagnostics).toEqual([])
+    imageValues['width'] = 0
+    expect(transformedRead().diagnostics.some(problem => problem.code === 'automatic.default')).toBe(true)
+    delete imageValues['width']
+    schemas.set('Width', { ...schemas.get('Image')!, type: 'Width', body: [
+      { kind: 'input', id: 'value', optional: false, type: { kind: 'concrete', name: 'INT' } },
+      { kind: 'output', id: 'width', type: { kind: 'concrete', name: 'INT' }, knownValue: { input: 'value' } },
+    ] })
+    expect(elabInputsOf(transformedRead()).filter(row => row.automatic).map(row => row.automatic?.value)).toEqual([12, 8, 5, 24])
     schemas.set('Image', { ...schemas.get('Image')!, body: [
       { kind: 'output', id: 'image', type: { kind: 'concrete', name: 'IMAGE' } },
     ] })

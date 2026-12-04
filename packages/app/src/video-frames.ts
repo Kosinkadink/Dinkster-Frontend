@@ -65,7 +65,8 @@ export function videoInputFacts(graph: GraphDef, resolve: (type: string) => Node
     const found = companionSourceOf(graph, { node: asNodeId(producer.id), tap: asPortId(path) }, undefined, defaults, resolve)
     return found?.kind === 'literal' ? (parseTypedLiteralWire(found.value)?.value ?? found.value) as Json : undefined
   }
-  const elab = elaborateInterface(schema, producer, buildGraphConnectivity(graph)(producer.id), { inputFacts, incomingValue, fileFacts: read })
+  const connectivity = buildGraphConnectivity(graph)(producer.id)
+  const elab = elaborateInterface(schema, producer, connectivity, { inputFacts, incomingValue, fileFacts: read })
   const output = elabOutputsOf(elab).find(item => item.address.port === source.output && item.kept === undefined && item.wireable !== false)
   if (output?.mediaFacts) return output.mediaFacts
   const editor = elab.items.find((item): item is ElaboratedEditor =>
@@ -74,11 +75,18 @@ export function videoInputFacts(graph: GraphDef, resolve: (type: string) => Node
   if (editor && through) {
     const from = editor.parts.reads[through.source]
     const facts = from === undefined ? undefined : inputFacts(from)
+    let pendingControl = false
     const edit = through.edit({
       field: part => {
         const path = editor.parts.writes[part] ?? editor.parts.reads[part]
+        if (path === undefined) return undefined
+        if (connectivity.isInputConnected(path)) {
+          const value = incomingValue(path)
+          if (value === undefined) pendingControl = true
+          return value
+        }
         const row = elabInputsOf(elab).find(item => valueKeyOf(item) === path)
-        return path === undefined ? undefined : producer.values[path] ?? incomingValue(path)
+        return producer.values[path] ?? incomingValue(path)
           ?? (row?.automatic?.state === 'worked-out' ? row.automatic.value : defaults(producer.id, path))
       },
       choice: id => producer.dynamic?.[id]?.selected,
@@ -88,7 +96,8 @@ export function videoInputFacts(graph: GraphDef, resolve: (type: string) => Node
       if (edit === null) return facts
       if (!facts.pending?.length) return editFacts(facts, [edit])
     }
-    if (!facts?.pending?.length) return undefined
+    if (facts && Object.values(facts).some(value => typeof value === 'number' && !Number.isFinite(value))) return undefined
+    if (!facts?.pending?.length && !(facts && pendingControl)) return undefined
   }
   if (!editor && output?.spec.represents) return inputFacts(output.spec.represents.input)
   // Only produced media can supply these facts at runtime. File failures stay unavailable.
