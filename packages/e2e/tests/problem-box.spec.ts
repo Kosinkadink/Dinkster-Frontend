@@ -61,6 +61,34 @@ test.beforeEach(async ({ page }) => {
   await waitForWorkspaceReady(page)
 })
 
+test('import losses appear on the imported node', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{
+      type: 'ImportedNode', displayName: 'Imported node', category: 'test', source: 'v3', body: [],
+    }])
+    await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'import-loss', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'root', nodes: {
+        imported: { id: 'imported', type: 'ImportedNode', values: {} },
+      }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 } },
+      view: { graphs: { g0: { nodes: { imported: { position: { x: 200, y: 120 } } } } } },
+    }, 'Imported workflow')
+    app.reportProblems(app.activeTab()!.id, [{
+      severity: 'warning', origin: 'import', code: 'replace.case.warning',
+      message: 'The file must be chosen again.',
+      refs: [{ graphId: 'g0', nodeId: 'imported' }],
+    }])
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  })
+  await expect.poll(() => page.evaluate(() =>
+    (window.__dinksterTest!.renderer!.getBadges()['imported'] ?? []).map((badge) => badge.glyph))).toContain('Warning')
+  const point = await tabPoint(page, 'imported', 'core.problem.warning')
+  await page.mouse.click(point.x, point.y)
+  await expect(page.getByTestId('problem-box').getByTestId('problem-box-line'))
+    .toHaveText('The file must be chosen again.')
+})
+
 test('a blocked tab opens its full reason in the shared box and toggles closed', async ({ page }) => {
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
