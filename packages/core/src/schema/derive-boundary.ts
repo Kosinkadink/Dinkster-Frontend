@@ -34,7 +34,7 @@
 import { diag, type Diagnostic } from '../diagnostics.js'
 import { generatedBoundaryLabel, regionBoundaryLabels } from './boundary-labels.js'
 import { isNodeBoundaryBinding, mapBoundaryItems, type BoundaryBinding, type BoundaryItem, type ConstructBoundaryBinding, type DynamicPortState, type GraphDef, type NodeData, type RegionContract, type RouteBoundaryBinding } from '../format/document.js'
-import { asPortId, isPortEndpoint, portAddressKey, type DynamicMemberId } from '../ids.js'
+import { isPortEndpoint, portAddressKey, type DynamicMemberId } from '../ids.js'
 import { subgraphDefIdOf } from '../invariants.js'
 import { rerouteBoundaryInput, rerouteInputTargets, rerouteOutputSource } from '../reroute.js'
 import { typesCompatible, typesDirectlyCompatible } from './type-relations.js'
@@ -743,6 +743,9 @@ export function deriveBoundarySchema(
   const def = { ...graph, boundary: mapBoundaryItems(graph.boundary, (_item, side, index) =>
     (side === 'inputs' ? inputs : outputs)[index]) }
 
+  const definitionTypes = () => solved ??= solveGraphTypes(def, resolve, {
+    resolveNode, connectivityOf: connectivityOf ??= buildGraphConnectivity(graph),
+  })
 
   const items: BodyRow[] = []
   const seenIds = new Set<string>()
@@ -1174,7 +1177,8 @@ export function deriveBoundarySchema(
     const inner = route.terminal.slot as InputSpec
     const promoted = (item.promoted === true || inner.secret === true) && inner.widget !== undefined
     const primaryType = freshenType(inner.type, item.binds.node, typeBindingsFor(node, route))
-    // Fan-out: the PRIMARY binding stays authoritative for type and widget;
+    const shared = item.alsoBinds?.length ? definitionTypes().fanTypeOf(item.id, primaryType.kind === 'variable') : undefined
+    // Fan-out: the primary binding supplies the widget;
     // each additional target must resolve structurally (errors skip the
     // item) and should accept the derived type (advisory warning only -
     // documents are never rejected on type grounds). The boundary input is
@@ -1255,7 +1259,7 @@ export function deriveBoundarySchema(
       ...tooltipOf(item, inner),
       ...(item.displayName === undefined && inner.labelFormula !== undefined ? { labelFormula: inner.labelFormula } : {}),
       ...outerScopesOf(inner, item.binds as RouteBoundaryBinding, node, item.binds.port as string, item.id),
-      type: primaryType,
+      type: shared !== undefined && (shared.kind !== 'variable' || primaryType.kind === 'variable') ? shared : primaryType,
       // Ordinary widgets provide a fallback; secret names retain requiredness.
       optional: satisfiable,
       ...(acceptsList ? { acceptsList: true as const } : {}),
@@ -1345,11 +1349,8 @@ export function deriveBoundarySchema(
       return shown === undefined ? [] : [[shown, values] as const]
     })
     // Solve the definition before projecting into its parent, never its own elaboration.
-    const type = inner.type.kind === 'concrete' ? inner.type : (solved ??= solveGraphTypes(graph, resolve, {
-      resolveNode, connectivityOf: connectivityOf ??= buildGraphConnectivity(graph),
-    }))
-      .portTypeOf(node.id, 'output', item.binds.port) ??
-      elabOutputsOf(interfaceOf(node)).find((output) => output.spec.id === item.binds.port)?.spec.type ?? inner.type
+    const type = inner.type.kind === 'concrete' ? inner.type : definitionTypes().portTypeOf(node.id, 'output', item.binds.port, true) ??
+      freshenType(inner.type, item.binds.node, typeBindingsFor(node, route))
     items.push({
       ...inherited,
       id: item.id,
@@ -1357,7 +1358,7 @@ export function deriveBoundarySchema(
       ...tooltipOf(item, inner),
       ...(item.displayName === undefined && inner.labelFormula !== undefined ? { labelFormula: inner.labelFormula } : {}),
       ...outerScopesOf(inner, item.binds as RouteBoundaryBinding, node, item.binds.port as string, item.id),
-      type: freshenType(type, item.binds.node, typeBindingsFor(node, route)),
+      type,
       ...(knownValue !== undefined && knownInput !== undefined ? { knownValue: {
         ...knownValue, input: knownInput,
         ...(knownValue.limits !== undefined ? { limits: Object.fromEntries(Object.entries(knownValue.limits).flatMap(([limit, path]) => {
@@ -1665,5 +1666,6 @@ export function boundaryConditionScope(schema: Pick<NodeSchema, 'body'>): Formul
     names: new Map([...own.names].filter(([name]) => nameable(name))),
     inputs: new Set([...own.inputs].filter(nameable)),
     assets: new Set([...own.assets].filter(nameable)),
+    typeChoices: new Set([...own.typeChoices].filter(nameable)),
   }
 }

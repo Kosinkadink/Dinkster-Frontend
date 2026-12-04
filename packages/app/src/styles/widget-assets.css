@@ -288,6 +288,13 @@
 .asset-selection-summary .audio-transport { height: auto; }
 .asset-selection-summary .asset-section-heading { width: 100%; }
 .asset-selection-summary .asset-section-heading h3:has(.asset-file-name) { overflow: hidden; }
+.asset-source-description {
+  min-height: calc(var(--dinkster-type-body-line) * 3);
+  margin: 0;
+  color: var(--dinkster-text-muted);
+  line-height: var(--dinkster-type-body-line);
+}
+.asset-browser-section[aria-busy='true'] .collection-toolbar { opacity: var(--dinkster-interaction-disabled-opacity); }
 .asset-preview {
   width: 100%;
   min-height: 64px;

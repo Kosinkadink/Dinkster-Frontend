@@ -4,7 +4,7 @@ import { render } from 'solid-js/web'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DINKSTER_SCHEMA_WIRE_VERSION } from '@dinkster/core'
 import { Shell, type ShellNavigation } from '../src/Shell.js'
-import { PROJECT_URL_PARAM } from '../src/projects.js'
+import { initializeProjectScope, PROJECT_URL_PARAM } from '../src/projects.js'
 import type { HomeStatus, InstallationFrontend } from '../src/shell-route.js'
 
 const here = DINKSTER_SCHEMA_WIRE_VERSION
@@ -98,6 +98,41 @@ describe('the one app shell', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     document.body.replaceChildren()
+  })
+
+  it('leaves a deleted project and discards only its browser state after a pending editor settles', async () => {
+    initializeProjectScope('film', 'alice')
+    localStorage.setItem('dinkster.p.film.openTabs', 'draft')
+    localStorage.setItem('dinkster.person.alice.p.film.recentDocuments', 'recent')
+    localStorage.setItem('dinkster.person.bob.p.film.settings', 'layout')
+    localStorage.setItem('dinkster.p.films.openTabs', 'other draft')
+    localStorage.setItem('dinkster.person.alice.p.other.recentDocuments', 'other recent')
+    localStorage.setItem('dinkster.connectionProfiles', 'shared profiles')
+    const view = mount({ role: 'home', state: 'ready', open: { root: '/same', engine: 'main' } })
+    let release!: () => void
+    view.gates.set('film', new Promise<void>((resolve) => { release = resolve }))
+    view.shell.openProject('film', { root: '/same', engine: 'main' })
+    await vi.waitFor(() => expect(view.editors).toEqual(['film']))
+    const removed = view.shell.projectDeleted('film', true)
+    expect(view.shell.view().kind).toBe('projects')
+    localStorage.setItem('dinkster.p.film.openTabs', 'last editor flush')
+    release()
+    await removed
+    expect(view.disposed).toEqual(['film'])
+    expect(localStorage.getItem('dinkster.p.film.openTabs')).toBeNull()
+    expect(localStorage.getItem('dinkster.person.alice.p.film.recentDocuments')).toBeNull()
+    expect(localStorage.getItem('dinkster.person.bob.p.film.settings')).toBeNull()
+    expect(localStorage.getItem('dinkster.p.films.openTabs')).toBe('other draft')
+    expect(localStorage.getItem('dinkster.person.alice.p.other.recentDocuments')).toBe('other recent')
+    expect(localStorage.getItem('dinkster.connectionProfiles')).toBe('shared profiles')
+    expect(view.shell.selectedProjectId()).toBeUndefined()
+    expect(location.search).not.toContain('dinksterProject')
+    expect(view.root.textContent).toContain('This project was deleted.')
+    view.shell.returnToEditor()
+    expect(view.editors).toEqual(['film'])
+    view.dispose()
+    localStorage.clear()
+    initializeProjectScope(undefined)
   })
 
   it('reads frontend facts while the project binding is pending without showing an editor early', async () => {

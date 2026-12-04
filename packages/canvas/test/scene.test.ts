@@ -46,7 +46,8 @@ import {
 import { historicalSchemas as schemas } from './historical-schemas.js'
 import { buildScene, boundaryFieldNode, boundaryPositions, boundaryNodesInGroup, nodesInGroup, nodeStatesForGraph, scenesEqual, updateSceneNodePositions, updateSceneNodeValues, NET_STUB_GAP, NET_STUB_HEIGHT, NET_STUB_PAD_X, type Scene } from '../src/scene.js'
 import { canvasPaintTokens, defaultTokens } from '../src/tokens.js'
-import type { TextMeasurer, WidgetMeasure } from '../src/layout.js'
+import { TITLE_START, type TextMeasurer, type WidgetMeasure } from '../src/layout.js'
+import { layoutNodeBadges, subgraphBadge } from '../src/badges.js'
 import { hitTestPin } from '../src/hit.js'
 import english from '../../app/src/locales/en.json'
 
@@ -58,6 +59,56 @@ const readJson = (rel: string): unknown => JSON.parse(readFileSync(join(coreRoot
 const measure: TextMeasurer = (text) => text.length * 6
 const widgetMeasure: WidgetMeasure = (spec) =>
   spec.options['multiline'] === true ? { viewId: 'core.text', rows: 2 } : { viewId: 'core.line', rows: 1 }
+
+it('fits closed subgraph titles beside their controls and preserves hand-set widths', () => {
+  const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
+    body: [
+      { kind: 'input', id: 'value', type: { kind: 'concrete', name: 'INT' }, optional: false },
+      { kind: 'output', id: 'value', type: { kind: 'concrete', name: 'INT' } },
+      { kind: 'output', id: 'list', type: { kind: 'list', element: { kind: 'concrete', name: 'INT' } } },
+    ] }
+  for (const repeat of [false, true]) {
+    for (const occurrences of [1, 12]) {
+      const doc = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'title-width', root: 'root', graphs: {
+        root: { id: 'root', name: 'Root', nextOrdinal: occurrences, nets: {}, reroutes: {}, links: {
+          wire: { id: 'wire', from: { node: 'source', port: 'list' }, to: { node: 'frame0', port: 'value' } },
+        }, nodes: { source: { id: 'source', type: 'Pass', values: {} },
+          ...Object.fromEntries(Array.from({ length: occurrences }, (_, index) => [`frame${index}`, {
+            id: `frame${index}`, type: '#body', values: { $times: 2 },
+            ...(repeat ? { region: { kind: 'repeat', countPort: '$times' } } : {}),
+          }])) } },
+        body: { id: 'body', name: 'Repeat values', nextOrdinal: 1, nets: {}, reroutes: {}, links: {},
+          nodes: { inner: { id: 'inner', type: 'Pass', values: {} } }, boundary: { body: [
+            { kind: 'input', id: 'value', binds: { kind: 'port', node: 'inner', port: 'value' } },
+            { kind: 'output', id: 'result', binds: { kind: 'port', node: 'inner', port: 'value' } },
+          ] } },
+      }, view: { graphs: { root: { nodes: { frame0: { position: { x: 0, y: 0 } } } } } } }).document!
+      const store = new DocumentStore(doc, coreCommandRegistry())
+      const build = () => buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, () => schema),
+        tokens: defaultTokens, measure, widgetMeasure }).nodes.find((node) => node.id === 'frame0')!
+      const before = build()
+      const badges = [subgraphBadge(occurrences), ...(repeat
+        ? [{ id: 'core.repeat', glyph: 'Repeat', placement: 'title' as const, color: defaultTokens.colors.label }] : [])]
+      const marks = layoutNodeBadges(before, badges, { tokens: defaultTokens, measureLabel: (text) => measure(text, 'label') })
+      const titleRight = before.x + TITLE_START + measure(before.layout.title, 'title')
+      expect(titleRight + canvasPaintTokens.node.titleBadgeGap).toBeLessThanOrEqual(Math.min(...marks.map((mark) => mark.x)))
+      if (repeat) {
+        expect(store.dispatch({ command: 'region.setPortRole', params: {
+          graphId: 'root', nodeId: 'frame0', side: 'input', portId: 'value', role: 'element',
+        } }).ok).toBe(true)
+        expect(build().layout.width).toBe(before.layout.width)
+      }
+      expect(store.dispatch({ command: 'view.setNodeSize', params: {
+        graphId: 'root', nodeId: 'frame0', size: { width: defaultTokens.nodeMinWidth, height: 0 },
+      } }).ok).toBe(true)
+      expect(build().layout.width).toBe(defaultTokens.nodeMinWidth)
+      expect(store.dispatch({ command: 'view.setNodeCollapsed', params: {
+        graphId: 'root', nodeIds: ['frame0'], collapsed: true,
+      } }).ok).toBe(true)
+      expect(build().layout.width).toBe(defaultTokens.nodeMinWidth)
+    }
+  }
+})
 
 it('names a Repeat frame that nothing leaves and gives it the reason as an error, not an unrecognized look', () => {
   const schema: NodeSchema = { type: 'Amount', displayName: 'Amount', category: 'test', source: 'v3', isOutputNode: false,
@@ -1624,8 +1675,8 @@ describe('buildScene', () => {
       },
       view: { graphs: {} },
     }
-    const schema = (type: string) =>
-      type === match.type ? match : type === image.type ? image : type === latent.type ? latent : undefined
+    const preview: NodeSchema = { ...image, type: 'Preview', body: [{ kind: 'input', id: 'image', type: { kind: 'concrete', name: 'IMAGE' }, optional: false }] }
+    const schema = (type: string) => [match, image, latent, preview].find((item) => item.type === type)
     const occurrencePins = (outer: 'first' | 'second', current = document) =>
       buildScene({
         document: current,
@@ -1661,6 +1712,15 @@ describe('buildScene', () => {
     expect(first.find((pin) => pin.portId === 'in')?.type).toEqual(variable)
     expect(first.find((pin) => pin.portId === 'out')?.type).toEqual(variable)
     expectType(occurrencePins('second', disconnected), 'LATENT')
+
+    const root = disconnected.graphs.root!
+    const outputOnly: WorkflowDocument = { ...disconnected, graphs: { ...disconnected.graphs, root: { ...root,
+      nodes: { ...root.nodes, preview: { id: asNodeId('preview'), type: preview.type, values: {} } },
+      links: { ...root.links, consumer: { id: asLinkId('consumer'), from: { node: asNodeId('first'), port: asPortId('output') },
+        to: { node: asNodeId('preview'), port: asPortId('image') } } },
+    } } }
+    expectType(occurrencePins('first', outputOnly), 'IMAGE')
+    expectType(occurrencePins('second', outputOnly), 'LATENT')
   })
 
   it('keeps independent member and inner-node types through renamed boundaries and history', () => {

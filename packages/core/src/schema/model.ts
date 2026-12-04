@@ -561,7 +561,7 @@ export interface StepSpec {
 /** A validation rule: a formula that must be true, its message, and an optional fix. */
 export interface RuleSpec {
   readonly check: FormulaSpec
-  readonly message: string
+  readonly message: Formulated<string>
   readonly fix: readonly StepSpec[]
   readonly fixLabel?: string
 }
@@ -728,6 +728,12 @@ export interface OutputKnownValue {
   readonly limits?: Readonly<Partial<Record<KnownValueLimit, string>>>
 }
 
+/** A top-level output preserves a list input's count or sums a joining group's contributions. */
+export interface OutputListCount {
+  readonly input: string
+  readonly group?: string
+}
+
 /** An output pin. Inside a group member or an option it exists only with it. */
 export interface OutputSpec extends PortSpecBase {
   readonly kind: 'output'
@@ -755,6 +761,8 @@ export interface OutputSpec extends PortSpecBase {
   readonly knownValue?: OutputKnownValue
   /** Display-only estimate over held inputs, never an exact known value. */
   readonly mirror?: FormulaSpec
+  /** Declared list count or count formula; file-derived answers remain estimates. */
+  readonly listCount?: number | OutputListCount | FormulaSpec
 }
 
 /** A stored value with no pin and no field, written by an editor or an action. */
@@ -923,6 +931,8 @@ export interface UseSpec {
   readonly widget?: WidgetSpec | null
   readonly default?: unknown
   readonly required?: boolean
+  /** For an input: replace its edit steps here; an empty list clears them. */
+  readonly onEdit?: readonly StepSpec[]
   /** For a shared choice: which of its option keys are offered here. */
   readonly only?: readonly string[]
   /** For a shared choice: overrides of rows inside it, by id. */

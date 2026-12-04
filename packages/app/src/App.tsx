@@ -13,6 +13,7 @@ import { StatusBar } from './StatusBar.js'
 import { AppToasts } from './AppToasts.js'
 import { activeLocale, asNodeId, asPromptId, diag, documentIdentityOf, documentResolver, executionKey, nodeStatesFromDinksterJob, parseDinksterRuntimePath, resolveImportedNodePacks, t, type CollectionEntry, type Diagnostic, type ExtensionHostUiContributionV1, type Json, type MenuItem, type MessageParams, type ReadonlySignal, type ResolvedMenuGroup, type SharedDocumentSession } from '@dinkster/core'
 import type { DinksterValuesClient, ExecutionState, ExecutionStatus, LibraryProject } from '@dinkster/client'
+import { RequestFailure } from '@dinkster/client'
 import { ProjectImportDialog, listImportProjects, type ProjectImportKind } from './ProjectImportDialog.js'
 import { BlueprintIcon, reportProductEvent } from '@dinkster/ui'
 import Database from 'lucide-solid/icons/database'
@@ -87,7 +88,7 @@ import { BackendsPanel } from './BackendsPanel.js'
 import { createAreaNavigation, type NavigationDirection } from './navigation-history.js'
 import { StoragePanel } from './StoragePanel.js'
 import { ProjectsDialog } from './ProjectsDialog.js'
-import { activeProjectId, DEFAULT_PROJECT_ID, PROJECT_URL_PARAM } from './projects.js'
+import { activeProjectId, clearProjectBrowserState, DEFAULT_PROJECT_ID, PROJECT_URL_PARAM } from './projects.js'
 import {
   desktopBridge,
   type DesktopPanelPlacement,
@@ -409,7 +410,7 @@ export function App(props: {
   initialProjectName?: string | undefined
   desktopWindow?: { readonly context: DesktopWindowContext; readonly layout: DesktopWindowLayout }
   /** Under the always-on process: the projects page and project switches stay in this page. */
-  shell?: Pick<ShellNavigation, 'openProject' | 'showProjects' | 'setEditorProjectName' | 'recovery'>
+  shell?: Pick<ShellNavigation, 'openProject' | 'showProjects' | 'setEditorProjectName' | 'recovery'> & Partial<Pick<ShellNavigation, 'setEditorUnsavedBoards' | 'projectDeleted'>>
 }) {
   useFieldFocus()
   const app = props.app
@@ -555,6 +556,11 @@ export function App(props: {
   const tabResultClears = useSignal(app.clearedTabResults)
   const collabTabs = useSignal(app.collabTabs)
   const boards = useSignal(app.boards.entries)
+  const boardsChanged = useSignal(app.boards.changed)
+  createEffect(() => {
+    boardsChanged()
+    props.shell?.setEditorUnsavedBoards?.(boards().filter((entry) => app.boards.isDirty(entry.id)).length)
+  })
   const boardForTab = (id: string) => boards().find((entry) => `page:board:${entry.id}` === id)
   const executions = useSignal(app.store.executions)
   const problems = useSignal(app.problems)
@@ -1895,7 +1901,7 @@ export function App(props: {
     return executionActivity(app.executionList())
   }
   // Without a workflow, show all runs and retain the person's choice for its return.
-  const shownRunScope = () => activeTab() ? runScope() : 'all'
+  const shownRunScope = () => props.projectOpening || activeTab() ? runScope() : 'all'
   /** The runs the panel's scope covers: this workflow's, or every workflow's. */
   const scopedRuns = (): readonly ExecutionState[] => {
     executions()
@@ -1909,16 +1915,18 @@ export function App(props: {
   }
   const RunsPanel = () => (
     <div class="rail-panel-body runs-panel" data-testid="runs-panel">
-      <Show when={activeTab()}>
+      <Show when={props.projectOpening || activeTab()}>
         <div class="runs-scope" data-testid="runs-scope" data-selected-id={shownRunScope()}>
           <ProductSegmented label={message('runs.scope')} value={shownRunScope()}
             options={(['workflow', 'all'] as const).map((scope) => ({
               value: scope,
               label: message(`runs.scope.${scope}`),
+              disabled: props.projectOpening ? message('collection.state.loading') : undefined,
             }))}
             onChange={(scope) => setRunScope(scope)} />
         </div>
       </Show>
+      <Show when={!props.projectOpening} fallback={<ProductEmptyState tone="loading" title={message('collection.state.loading')} />}>
       <Show when={runningRuns().length > 0}>
         <RunSection title={message('runs.section.running', { count: runningRuns().length })} testId="runs-running">
           <RunList runs={runningRuns()} all={app.executionList()} />
@@ -1967,6 +1975,7 @@ export function App(props: {
           </RunSection>
         </Show>
         <RunIterations />
+      </Show>
       </Show>
       </Show>
     </div>
@@ -3014,6 +3023,31 @@ export function App(props: {
   }), { defer: true }))
   const [projectName, setProjectName] = createSolidSignal(props.initialProjectName)
   createEffect(() => props.shell?.setEditorProjectName(projectName()))
+  onMount(() => {
+    const project = activeProjectId()
+    if (project === DEFAULT_PROJECT_ID) return
+    const controller = new AbortController()
+    let read = 0
+    let deleted = false
+    const check = () => {
+      const request = ++read
+      void app.connection.getProject(project, controller.signal).catch((error: unknown) => {
+        if (controller.signal.aborted || request !== read || deleted || !(error instanceof RequestFailure) || error.status !== 404) return
+        deleted = true
+        if (props.shell?.projectDeleted) void props.shell.projectDeleted(project, true)
+        else {
+          app.dispose()
+          clearProjectBrowserState(project)
+          location.assign('/')
+        }
+      })
+    }
+    const unsubscribe = app.connection.onLibraryChanged(check)
+    const resumed = app.connection.status.subscribe((status) => { if (status === 'connected') check() })
+    window.addEventListener('focus', check)
+    check()
+    onCleanup(() => { controller.abort(); unsubscribe(); resumed(); window.removeEventListener('focus', check) })
+  })
   // The name is read again when a modal closes, since the Projects dialog renames projects.
   createEffect(() => {
     const backend = backends()[0]

@@ -67,6 +67,53 @@ describe('browser project registration', () => {
     expect(store.getItem('dinkster.p.p-film.openTabs')).toBe('local draft')
   })
 
+  it('discards retired browser projects and their state before opening an editor, keeping other projects', async () => {
+    const store = storage(JSON.stringify({ v: 1, projects: [
+      { id: 'p-film', name: 'Old film', createdAt: 17 },
+      { id: 'p-photo', name: 'Photo', createdAt: 29 },
+    ] }))
+    store.setItem('dinkster.p.p-film.openTabs', 'old film draft')
+    store.setItem('dinkster.person.alice.p.p-film.settings', 'old settings')
+    store.setItem('dinkster.p.p-photo.openTabs', 'photo draft')
+    store.setItem('dinkster.openTabs', 'default draft')
+    vi.stubGlobal('localStorage', store)
+    vi.stubGlobal('location', { protocol: 'http:', host: 'test' })
+    const registered = new Map<string, string>()
+    let unavailable = true
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+      const path = new URL(String(input), 'http://test').pathname
+      if (path === '/api/projects' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as { id: string; name: string; browserImport?: boolean }
+        if (body.browserImport && body.id === 'p-film') return new Response('{}', { status: 410 })
+        if (body.id === 'p-photo' && unavailable) return new Response('{}', { status: 503 })
+        registered.set(body.id, body.name)
+        return Response.json({ project: { id: body.id, name: body.name, created: '2026-11-18T12:34:56Z', revision: 1, deleted: false } })
+      }
+      if (path === '/api/principals') return Response.json([{ principalId: 'local', kind: 'human', self: true, categories: {} }])
+      if (path === '/api/library') return Response.json({ records: [] })
+      return new Response('{}', { status: 404 })
+    })
+    let app: AppState | undefined
+    try {
+      await expect(openProjectEditor('p-film')).rejects.toThrow()
+      expect(store.getItem('dinkster.p.p-film.openTabs')).toBe('old film draft')
+      expect(store.getItem(PROJECTS_KEY)).not.toBeNull()
+      unavailable = false
+      app = await openProjectEditor('p-film')
+      expect(scopedStorageKey('dinkster.openTabs')).toBe('dinkster.openTabs')
+      expect(registered.get('p-photo')).toBe('Photo')
+      expect(registered.has('p-film')).toBe(false)
+      expect(store.getItem(PROJECTS_KEY)).toBeNull()
+      expect(store.getItem('dinkster.p.p-film.openTabs')).toBeNull()
+      expect(store.getItem('dinkster.person.alice.p.p-film.settings')).toBeNull()
+      expect(store.getItem('dinkster.p.p-photo.openTabs')).toBe('photo draft')
+      expect(app.tabs.get().map((tab) => tab.title)).toEqual(['Untitled'])
+    } finally {
+      app?.dispose()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it.each(['abort', 'concurrent edit', 'unreadable project', 'retired connection'])('keeps the original browser records on %s', async (reason) => {
     const original = JSON.stringify({ v: 1, projects: reason === 'unreadable project' ? [{ id: 'INVALID' }] : [] })
     const store = storage(original)

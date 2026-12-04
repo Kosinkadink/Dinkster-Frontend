@@ -1,8 +1,87 @@
-import { describe, expect, it } from 'vitest'
-import { asNodeId, asPortId, type GraphDef, type NodeSchema } from '@dinkster/core'
+import { describe, expect, it, vi } from 'vitest'
+import { asNodeId, asPortId, asPromptId, type GraphDef, type NodeSchema } from '@dinkster/core'
+import { buildDinksterRegistry } from '@dinkster/client'
 import { applyMediaEdits, mediaBeforeRun, pickFrames, registerMediaPassThrough } from '../src/media-before-run.js'
+import { pictureDescriptorFacts } from '../src/video-frames.js'
+import { createWorkflowApp } from './fixtures/workflow-app.js'
 
 describe('media before a run', () => {
+  it('uses completed selection sizes outside the full-run closure and rejects edited region bodies', async () => {
+    vi.stubGlobal('location', { protocol: 'http:', host: 'test' })
+    const app = createWorkflowApp(null)
+    try {
+      const backend = app.backends.get()[0]!
+      const mask = { kind: 'concrete' as const, types: ['MASK'] }
+      const masks = { kind: 'list' as const, element: mask }
+      backend.registry.set(buildDinksterRegistry(backend.id, {
+        schemaVersion: 2, dinkster: { version: 'test', schemaWire: 2, graphFeatures: ['regions'] },
+        nodes: {
+          Source: { nodeType: 'Source', outputNode: true, body: [{ kind: 'output', id: 'masks', type: masks }] },
+          Pass: { nodeType: 'Pass', body: [
+            { kind: 'input', id: 'mask', required: true, type: mask },
+            { kind: 'input', id: 'amount', type: { kind: 'concrete', types: ['INT'] }, default: 1 },
+            { kind: 'output', id: 'mask', type: mask },
+          ] },
+          Read: { nodeType: 'Read', body: [{ kind: 'input', id: 'list', required: true, type: masks }] },
+        },
+      }))
+      expect(backend.registry.get()!.diagnostics).toEqual([])
+      expect(await app.openDocument({
+        format: 'dinkster-workflow', formatVersion: 1, lineage: 'held-selection-sizes', root: 'g0',
+        graphs: {
+          g0: { id: 'g0', name: 'root', nextOrdinal: 3, nets: {}, reroutes: {}, nodes: {
+            source: { id: 'source', type: 'Source', values: {} },
+            each: { id: 'each', type: '#body', values: {}, region: {
+              kind: 'map', elementPorts: ['item'], outputRoles: { result: { kind: 'gather' } },
+            } },
+            read: { id: 'read', type: 'Read', values: {} },
+          }, links: {
+            a: { id: 'a', from: { node: 'source', port: 'masks' }, to: { node: 'each', port: 'item' } },
+            b: { id: 'b', from: { node: 'each', port: 'result' }, to: { node: 'read', port: 'list' } },
+          } },
+          body: { id: 'body', name: 'each mask', nextOrdinal: 1, nets: {}, reroutes: {}, links: {},
+            nodes: { pass: { id: 'pass', type: 'Pass', values: {} } }, boundary: { body: [
+              { kind: 'input', id: 'item', binds: { kind: 'port', node: 'pass', port: 'mask' } },
+              { kind: 'output', id: 'result', binds: { kind: 'port', node: 'pass', port: 'mask' } },
+            ] },
+          },
+        }, view: { graphs: {} },
+      }, 'Held mask selection')).toEqual([])
+      const tab = app.activeTab()!
+      const run = app.compileTab(tab, { kind: 'partial', targets: [{ instancePath: [asNodeId('each')], node: asNodeId('pass') }] })
+      if (!run?.ok) throw new Error(JSON.stringify(run))
+      const ref = { connection: backend.id, prompt: asPromptId('mask-selection') }
+      app.registerRun(tab, ref, run.artifact)
+      app.store.apply({ kind: 'nodeOutput', execution: ref, timestamp: 1, runtimeNodeId: 'each', output: {
+        result: { typeId: 'list<MASK>', fingerprint: 'masks', length: 2, elements: [
+          { typeId: 'MASK', fingerprint: 'first', meta: { shape: [1, 29, 13] } },
+          { typeId: 'MASK', fingerprint: 'second', meta: { shape: [1, 17, 11] } },
+        ] },
+      } })
+      app.store.apply({ kind: 'completed', execution: ref, timestamp: 2 })
+      expect(app.inputFactsForTab(tab, 'g0', 'read', 'list')).toEqual({ kind: 'mask', sizes: ['13 x 29', '11 x 17'] })
+      tab.store.dispatch({ command: 'node.setValue', params: { graphId: 'body', nodeId: 'pass', inputId: 'amount', value: 2 } })
+      expect(app.inputFactsForTab(tab, 'g0', 'read', 'list')).toBeUndefined()
+    } finally {
+      app.dispose()
+      vi.restoreAllMocks()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('reads picture and mask sizes in list order without claiming a truncated list is complete', () => {
+    const first = { typeId: 'IMAGE', meta: { shape: [3, 404, 312, 3] } }
+    const second = { typeId: 'IMAGE', meta: { shape: [1, 512, 512, 4] } }
+    expect(pictureDescriptorFacts(first)).toEqual({ kind: 'image', frames: 3, width: 312, height: 404, sizes: ['312 x 404'] })
+    expect(pictureDescriptorFacts({ typeId: 'MASK', meta: { shape: [7, 29, 13] } }))
+      .toEqual({ kind: 'mask', frames: 7, width: 13, height: 29, sizes: ['13 x 29'] })
+    const list = { typeId: 'list<IMAGE>', length: 2, elements: [first, second] }
+    expect(pictureDescriptorFacts(list)).toEqual({ kind: 'image', sizes: ['312 x 404', '512 x 512'] })
+    expect(pictureDescriptorFacts({ ...list, elementsTruncated: true })).toBeUndefined()
+    expect(pictureDescriptorFacts({ ...list, length: 3 })).toBeUndefined()
+    expect(pictureDescriptorFacts({ ...list, typeId: 'list<MASK>' })).toBeUndefined()
+  })
+
   it('keeps the frames and the part of each frame that a run keeps', () => {
     // 12 frames at 4 fps. Trim 0.5 s for 2 s, then 0.25 s for 1 s: a run adds
     // the starts and replaces the length, keeping times 0.75 to 1.75, frames
@@ -32,6 +111,16 @@ describe('media before a run', () => {
     // the earlier kept; a start past the end keeps the last frame. A video
     // cut at 1,1 of 5 x 3 moves to 0,0 and evens to 4 x 2.
     const clip = { width: 10, height: 8, frameCount: 12, fps: 6 }
+    const nth = { kind: 'frames', start: 1, count: 3, pick: { kind: 'every-nth', nth: 2 }, fps: 0, width: 0, height: 0 } as const
+    expect(applyMediaEdits(clip, [nth])).toMatchObject({ frames: [1, 3, 5], fps: 3 })
+    expect(applyMediaEdits(clip, [{ ...nth, fps: 3 }])).toMatchObject({ frames: [2, 6, 10], fps: 1.5 })
+    expect(applyMediaEdits(clip, [{ ...nth, start: 2, count: 6 }])).toMatchObject({ frames: [2, 4, 6, 8, 10] })
+    expect(applyMediaEdits(clip, [{ ...nth, width: 6, height: 8 }]))
+      .toMatchObject({ width: 6, height: 8, box: { x: 2, y: 0, width: 6, height: 8 } })
+    expect(applyMediaEdits(clip, [{ ...nth, width: 20 }]))
+      .toMatchObject({ width: 20, height: 16, box: { x: 0, y: 0, width: 10, height: 8 } })
+    expect(applyMediaEdits(clip, [{ ...nth, height: 16 }]))
+      .toMatchObject({ width: 20, height: 16, box: { x: 0, y: 0, width: 10, height: 8 } })
     const frames = (start: number, length: number) => ({ kind: 'trim', unit: 'frames', start, length }) as const
     expect(applyMediaEdits(clip, [frames(20, 1)])).toMatchObject({ frames: [11] })
     expect(applyMediaEdits(clip, [frames(2, 2), { kind: 'trim', unit: 'time', start: 0, length: 1 }])).toMatchObject({ frames: [2, 3] })

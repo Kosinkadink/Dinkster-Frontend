@@ -6,7 +6,7 @@ import { App } from './App.js'
 import { projectsPage, Shell, type ShellNavigation } from './Shell.js'
 import { readHomeStatus, readInstallationFrontends, readProjectInstallation, type HomeStatus } from './shell-route.js'
 import { AppState, isReadOnlyTab } from './app-state.js'
-import { currentProjectPerson, restoreProjectEditor } from './project-editor.js'
+import { currentProjectPerson, recoverBrowserProjectId, restoreProjectEditor } from './project-editor.js'
 import { createBootIndicatorElement, startBootIndicator } from './boot-indicator.js'
 import { desktopBridge } from './desktop-bridge.js'
 import { bindLocale, bindPersistedLocale } from './locale.js'
@@ -75,7 +75,20 @@ declare global {
 }
 
 async function bootstrap(): Promise<void> {
-  const project = new URLSearchParams(location.search).get(PROJECT_URL_PARAM)
+  let project = new URLSearchParams(location.search).get(PROJECT_URL_PARAM)
+  try {
+    const recovered = await recoverBrowserProjectId(projectIdFromSearch(location.search))
+    if (validProjectId(project) && recovered !== project) {
+      const url = new URL(location.href)
+      url.searchParams.set(PROJECT_URL_PARAM, recovered)
+      history.replaceState(null, '', url)
+      project = recovered
+      initializeProjectScope(recovered)
+    }
+  } catch (error) {
+    // An unavailable library must not hide Home's startup or recovery controls.
+    console.warn('Browser project recovery could not finish', error)
+  }
   const homeRead = projectsPage === undefined ? undefined : readHomeStatus()
   // These reads choose the route, not the project scope or the person on its engine.
   const installationRead = projectsPage !== undefined && validProjectId(project)
@@ -125,6 +138,18 @@ async function startProjectEditor(
   projectName?: string,
   onFrame?: (dispose: () => void) => void,
 ): Promise<() => void> {
+  const recovered = await recoverBrowserProjectId(projectId)
+  if (recovered !== projectId) {
+    if (shell !== undefined) {
+      shell.openProject(recovered)
+      return () => {}
+    }
+    const url = new URL(location.href)
+    url.searchParams.set(PROJECT_URL_PARAM, recovered)
+    history.replaceState(null, '', url)
+    projectId = recovered
+    projectName = undefined
+  }
   if (home === undefined || home.state === 'ready') {
     const person = await currentProjectPerson()
     initializeProjectScope(projectId, person)

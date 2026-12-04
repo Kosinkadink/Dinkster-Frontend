@@ -668,7 +668,8 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
                     Math.min(x + leftControl + naturalLabelWidth + TEXT_PAD + before, zoneRight - TEXT_PAD - drawnWidth))
               const textY = centered ? chrome.y + chrome.height / 2 : y + (ty + 0.5) * rowHeight
               const partsLeft = parts === undefined && alignRight
-                ? paintValueParts(ctx, style['parts'], textX, textY, fitWidth, tokens) : undefined
+                ? paintValueParts(ctx, style['parts'], textX, textY, fitWidth, tokens,
+                  args.labelHidden && sketch === undefined ? contentStart + TEXT_PAD : undefined) : undefined
               if ((centered || Math.abs(textY - nameY) < tokens.fontSize) && (text.length > 0 || iconReserve > 0 || drawnWidth > 0)) {
                 labelRight = Math.min(labelRight, (alignRight ? (partsLeft ?? textX - drawnWidth) - drawnReserve : textX - before) - paint.labelValueGap)
               }
@@ -920,6 +921,8 @@ const valueParts = (value: unknown): readonly ValuePart[] | undefined =>
 /**
  * Draws a value style's `parts` right-aligned at `right`, each in its look,
  * within `fitWidth`, cutting a plain last part with an ellipsis when needed.
+ * A hidden label anchors the actual fitted parts at `left`, not at the
+ * independently fitted plain-text width, which can differ from their width.
  * Returns false, drawing nothing, when there are no parts or they do not
  * fit that way, so the caller draws the plain text.
  */
@@ -930,6 +933,7 @@ function paintValueParts(
   y: number,
   fitWidth: number,
   tokens: DesignTokens,
+  left?: number,
 ): number | undefined {
   const parts = valueParts(style)
   if (parts === undefined) return undefined
@@ -955,7 +959,8 @@ function paintValueParts(
     text[cut] = remaining === 0 ? '' : fitText(ctx, text[cut]!, remaining)
     widths[cut] = measureWidth(ctx, text[cut]!)
   }
-  let x = right
+  let x = left === undefined ? right : left + widths.reduce((sum, width) => sum + width, 0)
+    + parts.filter((part) => part.look === 'gone').length * gap
   for (let index = last; index >= 0; index--) {
     const part = parts[index]!
     if (part.look === 'gone') x -= gap

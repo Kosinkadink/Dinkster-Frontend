@@ -26,6 +26,7 @@ import {
   problemBadge,
   regionIterationBadge,
   subgraphBadge,
+  subgraphOccurrenceCounts,
   UNAVAILABLE_BADGE,
   type CompanionMap,
   type NodeBadge,
@@ -69,6 +70,7 @@ import {
   type Diagnostic,
   type GraphDef,
   type Json,
+  type RegionOutputMetadata,
   type NodeData,
   type NodeId,
   type NodeProgress,
@@ -443,6 +445,7 @@ export interface SceneOverlayModel {
   readonly companions: CompanionMap
   /** Driven inputs of the CURRENT graph (read-only widget guard). */
   readonly companionSources: CompanionSourceMap
+  readonly regionMetadataFor: (nodeId: string, outputId: string, path?: readonly string[]) => RegionOutputMetadata | undefined
   /**
    * Runtime ids a document node's OWN occurrence holds in this view;
    * undefined when navigation provenance is untrustworthy (occurrence-keyed
@@ -993,6 +996,20 @@ export function deriveSceneOverlays(args: {
     const display = recordedProducerDisplay(recordedProducerArgs, nodeId, outputId, true, path)
     return display?.stale === true ? undefined : display?.value
   }
+  const regionMetadataFor: SceneOverlayModel['regionMetadataFor'] = (nodeId, outputId, path) => {
+    const ids = recordedProducerArgs.runtimeIdsOf(nodeId, path)
+    if (ids.length === 0) return undefined
+    let agreed: RegionOutputMetadata | undefined
+    for (const id of ids) {
+      if (!args.frozen && args.retainedRuntimeIds?.has(id) !== true && args.exactProducer?.(id) !== true) return undefined
+      const output = recordedProducerArgs.outputAliases?.[id]?.[outputId] ?? outputId
+      const summary = exec?.nodes[id]?.outputs?.[output]
+      if (summary?.typeId !== 'REGION' || summary.meta === undefined) return undefined
+      if (agreed !== undefined && JSON.stringify(agreed) !== JSON.stringify(summary.meta)) return undefined
+      agreed = summary.meta
+    }
+    return agreed
+  }
   const estimates =
     mirrorsOn && !args.frozen && args.def !== undefined && args.resolveSchema !== undefined
       ? deriveMirrorEstimates(args.def, args.resolveSchema, {
@@ -1054,24 +1071,7 @@ export function deriveSceneOverlays(args: {
   }
   const derived = { companions, sources }
 
-  const subgraphOccurrences = new Map<string, number>()
-  if (args.doc !== undefined) {
-    const visited = new Set<string>()
-    const pending: string[] = [args.doc.root]
-    while (pending.length > 0) {
-      const graphId = pending.pop()!
-      if (visited.has(graphId)) continue
-      visited.add(graphId)
-      const graph = args.doc.graphs[graphId]
-      if (graph === undefined) continue
-      for (const node of Object.values(graph.nodes)) {
-        const defId = subgraphDefIdOf(node.type)
-        if (defId === undefined) continue
-        subgraphOccurrences.set(defId, (subgraphOccurrences.get(defId) ?? 0) + 1)
-        pending.push(defId)
-      }
-    }
-  }
+  const subgraphOccurrences = args.doc === undefined ? undefined : subgraphOccurrenceCounts(args.doc)
 
   const badges: Record<string, NodeBadge[]> = {}
   for (const n of scene.nodes) {
@@ -1117,7 +1117,7 @@ export function deriveSceneOverlays(args: {
     if (warningLines.length > 0) list.push(problemBadge(PROBLEM_WARNING_BADGE, warningLines.length))
     if (n.isSubgraph) {
       const defId = subgraphDefIdOf(n.node.type)
-      const occurrences = defId === undefined || args.doc === undefined ? 1 : subgraphOccurrences.get(defId) ?? 0
+      const occurrences = defId === undefined || subgraphOccurrences === undefined ? 1 : subgraphOccurrences.get(defId) ?? 0
       list.push(subgraphBadge(occurrences))
     }
     else if (args.reviewReplacements === true && (args.replacementNodes?.has(n.id) || s !== undefined && isDeprecated(s))) list.push(DEPRECATED_BADGE)
@@ -1357,6 +1357,7 @@ export function deriveSceneOverlays(args: {
     states: shownStates,
     companions: derived.companions,
     companionSources: derived.sources,
+    regionMetadataFor,
     ownRuntimeIds,
     badges,
     runLogsByNode,

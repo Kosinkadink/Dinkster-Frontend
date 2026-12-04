@@ -76,6 +76,14 @@ export interface NodeOutputSummary {
    * NEVER null/absent: absence keeps its own channel (node_skipped).
    */
   readonly value?: string | number | boolean
+  readonly meta?: RegionOutputMetadata
+}
+
+export interface RegionOutputMetadata {
+  /** Area records across all frames, not distinct tracked identities. */
+  readonly region_count: number
+  readonly region_frames: number
+  readonly region_fields: readonly string[]
 }
 
 export interface NodeProgress {

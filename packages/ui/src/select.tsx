@@ -448,7 +448,7 @@ export function ProductSelect(
             data-closing={presence.closing() ? '' : undefined}
             inert={presence.closing()}
             aria-hidden={presence.closing() || undefined}
-            onWheel={pointer.wheel}
+            on:wheel={{ handleEvent: pointer.wheel, capture: true }}
             onPointerLeave={pointer.leave}
             onPointerDown={pointer.wheel}
             onScroll={() => pointer.scroll(list)}
