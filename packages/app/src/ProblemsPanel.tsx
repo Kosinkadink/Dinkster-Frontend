@@ -215,23 +215,16 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   })
   const problemReveal = useSignal(props.app.problemReveal)
   createEffect(() => {
+    if (problemReveal() !== undefined) setSelectionOnly(false)
+  })
+  const reveal = createMemo(() => {
     const diagnostic = problemReveal()
-    if (diagnostic === undefined) return
-    setSelectionOnly(false)
+    if (diagnostic === undefined) return undefined
     const matches = (candidate: Diagnostic) => candidate.origin === diagnostic.origin &&
       candidate.code === diagnostic.code && candidate.message === diagnostic.message
     const group = groups().find((group) => group.lines.some((line) => matches(line.diagnostic)))
     const line = group?.lines.find((line) => matches(line.diagnostic))
-    if (group === undefined || line === undefined) return
-    queueMicrotask(() => {
-      if (!panel.isConnected || props.app.problemReveal.get() !== diagnostic) return
-      const block = [...panel.querySelectorAll<HTMLElement>('.dinkster-problem-block')].find((block) => block.dataset['key'] === group.key)
-      const target = [...block?.querySelectorAll<HTMLElement>('.problem-box-line') ?? []].find((target) => target.dataset['key'] === problemBoxLineKey(line))
-      if (target === undefined) return
-      target.scrollIntoView({ block: 'nearest' })
-      target.focus({ preventScroll: true })
-      props.app.problemReveal.set(undefined)
-    })
+    return group === undefined || line === undefined ? undefined : { key: group.key, lineKey: problemBoxLineKey(line) }
   })
   const [fieldTick, setFieldTick] = createSignal(0)
   const fieldWorker = new WorkflowViewWorker(() => new Worker(new URL('./problem-fields-worker-entry.ts', import.meta.url), { type: 'module' }),
@@ -333,6 +326,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         emptyLabel={missingPacks().length > 0 || missingModels() !== undefined ? '' : message(selectionOnly() ? 'problems.emptySelection' : 'problems.emptyWorkflow')}
         showOnCanvasLabel={message('problems.action.showOnCanvas')} copyDetailsLabel={message('problems.action.copyDetails')}
         blocks={blocks()} fixAll={fixAll()} onScopeChange={(scope) => setSelectionOnly(scope === 'selection')}
+        reveal={reveal()} onReveal={() => props.app.problemReveal.set(undefined)}
         onActivate={(block) => {
           const group = groups().find((candidate) => candidate.key === block.key)
           const diagnostic = group === undefined ? undefined : diagnosticFor(group)

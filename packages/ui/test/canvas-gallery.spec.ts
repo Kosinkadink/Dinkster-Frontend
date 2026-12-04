@@ -1337,6 +1337,7 @@ test('Problems blocks keep repairs separate from canvas navigation and expose de
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await openPage(page, 'problem-box')
   const sample = page.getByTestId('problems-fixable-compact')
+  await sample.scrollIntoViewIfNeeded()
   const sampler = sample.getByRole('group', { name: 'Sampler', exact: true })
   await sampler.click({ position: { x: 30, y: 15 } })
   await expect(sample.getByRole('status')).toHaveText('Showing Sampler')
@@ -1373,6 +1374,22 @@ test('Problems blocks keep repairs separate from canvas navigation and expose de
   await expect(sample.getByRole('group', { name: 'Get item', exact: true })).toBeVisible()
   await expect(sample.getByRole('group', { name: 'Sampler', exact: true })).toHaveCount(0)
   await expect(page.getByTestId('problems-mixed-compact').getByRole('button', { name: 'Fix all', exact: true })).toHaveCount(0)
+})
+
+test('Problems keeps later repairs reachable while mounting only visible cards', async ({ page }) => {
+  await openPage(page, 'problem-box')
+  const sample = page.getByTestId('problems-many-compact')
+  await sample.scrollIntoViewIfNeeded()
+  await expect(sample.getByRole('group', { name: 'Sampler 1', exact: true })).toBeVisible()
+  await expect(sample.getByRole('group', { name: 'Sampler 86', exact: true })).toHaveCount(0)
+  expect(await sample.locator('.dinkster-problem-block').count()).toBeLessThan(20)
+  await sample.evaluate((element) => { element.scrollTop = element.scrollHeight })
+  const last = sample.getByRole('group', { name: 'Sampler 86', exact: true })
+  await expect(last).toBeVisible()
+  await last.getByRole('button', { name: 'Use 10000', exact: true }).click()
+  await expect(last).toHaveCount(0)
+  await sample.getByRole('group', { name: 'Sampler 85', exact: true }).click({ position: { x: 30, y: 15 } })
+  await expect(sample.getByRole('status')).toHaveText('Showing Sampler 85')
 })
 
 for (const theme of ['dark'] as const) {
