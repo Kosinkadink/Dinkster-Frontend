@@ -2103,15 +2103,17 @@ function decodeOptionRow(nodeType: string, raw: unknown, where: string, diags: D
       const options = wireList(entry['options'], `${where}.options`).map((raw, index) => {
         const optionWhere = `${where}.options[${index}]`
         const option = wireObject(raw, optionWhere)
-        rejectUnknownFields(option, ['key', 'rows', 'label'], optionWhere)
+        rejectUnknownFields(option, ['key', 'rows', 'label', 'info'], optionWhere)
         const key = option['key']
         if (!isOptionKey(key)) throw new Error(`${optionWhere}.key must be printable ASCII words separated by single spaces`)
         if (keys.has(key)) throw new Error(`${where}: choice ${id} declares option '${key}' twice`)
         keys.add(key)
         const label = wireOptionalString(option['label'], `${optionWhere}.label`)
+        const info = wireOptionalString(option['info'], `${optionWhere}.info`)
         return {
           key,
           ...(label !== undefined ? { label } : {}),
+          ...(info !== undefined ? { info } : {}),
           rows: decodeOptionRows(nodeType, option['rows'] ?? [], `${optionWhere}.rows`, diags, sharedScope),
         }
       })

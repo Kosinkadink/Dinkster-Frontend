@@ -129,6 +129,7 @@ export function VideoFramesSpace(props: {
         { label: message('inNodeFrames.next'), icon: ChevronRight, iconOnly: true, disabled: loading() || !props.picture || typeof props.picture === 'string' || index() >= props.picture.count - 1, onClick: () => setIndex(index() + 1) },
       ]} />
       <CanvasEditorNote>{props.picture && typeof props.picture !== 'string' ? `${index() + 1} / ${props.picture.count}` : '- / -'}</CanvasEditorNote>
+      <CanvasEditorNote>{props.picture && typeof props.picture !== 'string' ? `${props.picture.width} x ${props.picture.height}` : ''}</CanvasEditorNote>
     </CanvasEditorLine></CanvasEditorControls>
   </>
 }

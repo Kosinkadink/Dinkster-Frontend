@@ -72,10 +72,10 @@ export function videoFramesEdit({ field, choice, params }: MediaEditorParts): Ex
       pick = { kind, count, seed }
     } else pick = { kind, count }
   } else return undefined
-  const fitTo = field('fit_to') ?? 'nothing'
+  const fitTo = choice('fit_to') ?? choice('frames.fit_to') ?? 'nothing'
   if (fitTo === 'nothing') return { kind: 'frames', start, count, pick, fps, width, height }
   const rules = params?.['fit_rules']
-  const rule = fitTo === 'custom' ? [number('size_multiple'), number('frame_step'), number('frame_extra')]
+  const rule = fitTo === 'custom' ? [number('fit_to.size_multiple'), number('fit_to.frame_step'), number('fit_to.frame_extra')]
     : typeof rules === 'object' && rules !== null && !Array.isArray(rules) && typeof fitTo === 'string' ? (rules as Record<string, unknown>)[fitTo] : undefined
   if (!Array.isArray(rule) || rule.length !== 3 || !rule.every((value): value is number => typeof value === 'number' && Number.isSafeInteger(value)) ||
       rule[0]! < 1 || rule[1]! < 1 || rule[2]! < 0 || rule[2]! >= rule[1]!) return undefined

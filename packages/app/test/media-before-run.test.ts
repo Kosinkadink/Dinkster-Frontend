@@ -8,13 +8,13 @@ import { createWorkflowApp } from './fixtures/workflow-app.js'
 describe('media before a run', () => {
   it('shows model fitting after selection, including custom odd multiples and too few frames', () => {
     const values: Record<string, number | string> = { start_frame: 2, frame_count: 12,
-      'pick.nth': 2, fps: 0, width: 0, height: 0, fit_to: 'custom',
-      size_multiple: 7, frame_step: 5, frame_extra: 3 }
-    const edit = videoFramesEdit({ field: (part) => values[part], choice: () => 'every-nth' })!
+      'pick.nth': 2, fps: 0, width: 0, height: 0,
+      'fit_to.size_multiple': 7, 'fit_to.frame_step': 5, 'fit_to.frame_extra': 3 }
+    const edit = videoFramesEdit({ field: (part) => values[part], choice: (id) => id === 'fit_to' ? 'custom' : 'every-nth' })!
     const fitted = applyMediaEdits({ width: 28, height: 20, frameCount: 50, fps: 10 }, [edit])
     expect(fitted).toMatchObject({ width: 28, height: 21, frames: [2, 4, 6, 8, 10, 12, 14, 16] })
     const model = videoFramesEdit({ field: (part) => ({ ...values, start_frame: 0, frame_count: 0,
-      'pick.nth': 1, fit_to: 'Wan' })[part], choice: () => 'every-nth',
+      'pick.nth': 1 })[part], choice: (id) => id === 'fit_to' ? 'Wan' : 'every-nth',
       params: { fit_rules: { Wan: [8, 4, 1] } } })!
     const wan = applyMediaEdits({ width: 1920, height: 1080, frameCount: 50, fps: 10 }, [model])
     expect(wan).toMatchObject({ width: 1920, height: 1080 })
