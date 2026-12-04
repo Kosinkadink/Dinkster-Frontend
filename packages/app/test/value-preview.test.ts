@@ -23,13 +23,13 @@ describe('valueViewOf', () => {
 
   it('says there is nothing to show for empty text, an empty list and silent sound', () => {
     expect(valueViewOf({ typeId: 'STRING', value: '' }, undefined)).toEqual({
-      content: { kind: 'message', message: 'Nothing to show.' }, caption: 'text, 0 characters',
+      content: { kind: 'message', message: 'Nothing to show.', empty: true }, caption: 'text, 0 characters',
     })
     expect(valueViewOf({ typeId: 'list<IMAGE>', length: 0 }, undefined)).toEqual({
-      content: { kind: 'message', message: 'Nothing to show.' }, caption: 'list of 0 images',
+      content: { kind: 'message', message: 'Nothing to show.', empty: true }, caption: 'list of 0 images',
     })
     expect(valueViewOf({ typeId: 'AUDIO', meta: { duration: 0, sample_rate: 44100 } }, undefined)).toEqual({
-      content: { kind: 'message', message: 'Nothing to show.' }, caption: 'audio, 0:00',
+      content: { kind: 'message', message: 'Nothing to show.', empty: true }, caption: 'audio, 0:00',
     })
   })
 
@@ -37,7 +37,7 @@ describe('valueViewOf', () => {
     expect(valueViewOf({ typeId: 'ARRAY' }, undefined, { json: [{ type: 'obj' }] })).toEqual({
       content: { kind: 'json', json: [{ type: 'obj' }] }, caption: 'json',
     })
-    expect(valueViewOf({ typeId: 'DICT' }, undefined, { json: {} }).content).toEqual({ kind: 'message', message: 'Nothing to show.' })
+    expect(valueViewOf({ typeId: 'DICT' }, undefined, { json: {} }).content).toEqual({ kind: 'message', message: 'Nothing to show.', empty: true })
   })
 })
 

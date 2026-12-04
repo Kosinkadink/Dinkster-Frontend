@@ -93,7 +93,7 @@ import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputPro
 import type { ExecutedImage } from './executed-image-inventory.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { colorFieldHasOpacity, colorKind, isCurveValue, isProjectDefaultTarget, isSaveTarget, resolveColorText, saveTargetDraft, type CurveValue } from '@dinkster/widgets'
-import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductConfirmationDialog, ProductDisclosure, ProductPath, ProductPointerChoice, ProductRefusal, ProductSecretDialog, type CanvasCropBox } from '@dinkster/ui'
+import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductConfirmationDialog, ProductDisclosure, ProductPanelMessage, ProductPath, ProductPointerChoice, ProductRefusal, ProductSecretDialog, type CanvasCropBox } from '@dinkster/ui'
 import {
   activeLocale,
   coreCommandRegistry,
@@ -1261,7 +1261,9 @@ export function NodeValueOverlay(props: {
               </div>
             }</Match>
             <Match when={content().kind === 'message' && content() as Extract<NodeValueContent, { kind: 'message' }>}>{(note) =>
-              <div class="node-value-message" data-testid="value-message">{note().message}</div>
+              <Show when={note().empty} fallback={<div class="node-value-message" data-testid="value-message">{note().message}</div>}>
+                <div class="node-value-empty"><ProductPanelMessage message={note().message} testId="value-message" /></div>
+              </Show>
             }</Match>
           </Switch>
         </div>

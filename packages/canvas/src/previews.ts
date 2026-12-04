@@ -46,7 +46,8 @@ export type NodeValueContent =
   | { readonly kind: 'json'; readonly json: unknown }
   | { readonly kind: 'lines'; readonly lines: readonly string[] }
   | { readonly kind: 'facts'; readonly rows: readonly (readonly [string, string])[]; readonly message: string }
-  | { readonly kind: 'message'; readonly message: string }
+  /** `empty`: the value has nothing to draw, said in the shared message box as the audio row says it. */
+  | { readonly kind: 'message'; readonly message: string; readonly empty?: true }
 
 /** Decoded content or an explicit pending/unavailable placeholder. */
 export interface NodePreview {

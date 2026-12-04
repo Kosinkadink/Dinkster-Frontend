@@ -555,6 +555,7 @@
 .node-value-facts { display: flex; flex: 1 1 auto; flex-direction: column; gap: 4px; min-width: 0; }
 .node-value-fact { display: flex; gap: 8px; justify-content: space-between; }
 .node-value-fact-label { color: var(--dinkster-text-secondary); }
+.node-value-empty { margin: auto; }
 .node-value-message { margin: auto; color: var(--dinkster-text-muted); text-align: center; }
 .node-value-facts .node-value-message { margin: 4px 0 0; text-align: left; }
 .node-value-overlay .node-output-heading :is(button.product-button) {

@@ -116,7 +116,7 @@ export function valueViewOf(
     const caption = noun === undefined
       ? t('preview.value.listOf', { count, amount: String(count), kind: kindName(listInner, names) })
       : counted(`preview.value.listOf.${noun}`, count)
-    if (count === 0) return { content: { kind: 'message', message: t('preview.value.nothing') }, caption }
+    if (count === 0) return { content: { kind: 'message', message: t('preview.value.nothing'), empty: true }, caption }
     if (SCALAR_NOUN[listInner] !== undefined && descriptor.elements !== undefined) {
       return { content: { kind: 'lines', lines: descriptor.elements.map((element) => scalarText(element.value)) }, caption }
     }
@@ -125,14 +125,14 @@ export function valueViewOf(
   if (typeId === 'STRING' || typeId === 'COMBO') {
     const text = full.text ?? (typeof descriptor.value === 'string' ? descriptor.value : '')
     const caption = counted('preview.value.textFacts', characters(text))
-    return text.length === 0 ? { content: { kind: 'message', message: t('preview.value.nothing') }, caption } : { content: { kind: 'text', text }, caption }
+    return text.length === 0 ? { content: { kind: 'message', message: t('preview.value.nothing'), empty: true }, caption } : { content: { kind: 'text', text }, caption }
   }
-  if (silentAudio(typeId, descriptor.meta)) return { content: { kind: 'message', message: t('preview.value.nothing') }, caption: t('preview.value.silentAudio') }
+  if (silentAudio(typeId, descriptor.meta)) return { content: { kind: 'message', message: t('preview.value.nothing'), empty: true }, caption: t('preview.value.silentAudio') }
   if (typeId === 'INT' || typeId === 'FLOAT') return { content: { kind: 'lines', lines: [scalarText(descriptor.value)] }, caption: t('preview.value.number') }
   if (typeId === 'BOOLEAN') return { content: { kind: 'lines', lines: [scalarText(descriptor.value)] }, caption: t('preview.value.switch') }
   if (JSON_TYPES.has(typeId) && full.json !== undefined) {
     const empty = full.json === null || (typeof full.json === 'object' && Object.keys(full.json as object).length === 0)
-    return { content: empty ? { kind: 'message', message: t('preview.value.nothing') } : { kind: 'json', json: full.json }, caption: t('preview.value.json') }
+    return { content: empty ? { kind: 'message', message: t('preview.value.nothing'), empty: true } : { kind: 'json', json: full.json }, caption: t('preview.value.json') }
   }
   const label = kindName(typeId, names)
   const rows: (readonly [string, string])[] = [[t('preview.value.kind'), label]]
