@@ -146,7 +146,18 @@ export function retainFrameSceneInput(scene: Scene, input: () => BuildSceneInput
 
 /** The socket stays occupied, but its current driver does not constrain the replacement wire. */
 export function replacementInputType(node: SceneNode, port: string): TypeExpr | undefined {
-  return node.elaborated && replacementTypesByInterface.get(node.elaborated)?.(port)
+  return node.replacementInputTypes?.[port] ?? (node.elaborated && replacementTypesByInterface.get(node.elaborated)?.(port))
+}
+
+/** Materialize lazy replacement answers before a worker's scene crosses structured clone. */
+export function withReplacementInputTypes(scene: Scene): Scene {
+  return { ...scene, nodes: scene.nodes.map((node) => ({ ...node,
+    replacementInputTypes: Object.fromEntries(node.layout.pins.flatMap((pin) => {
+      if (pin.direction !== 'in' || (pin.matchVariable === undefined && pin.dynamicSlot === undefined)) return []
+      const type = replacementInputType(node, pin.portId)
+      return type === undefined ? [] : [[pin.portId, type]]
+    })),
+  })) }
 }
 
 const snapshotGraph = (graph: GraphDef): Readonly<Record<string, unknown>> => Object.fromEntries(
@@ -333,6 +344,7 @@ export interface SceneNode {
   readonly virtual?: VirtualNodeRenderModel
   /** Full effective interface, including inputs hidden by presentation state. */
   readonly elaborated?: ElaboratedInterface
+  readonly replacementInputTypes?: Readonly<Record<string, TypeExpr>>
   /**
    * Every field row of a minimized node or of a node with a folded section,
    * laid out open with its sections unfolded, so a problem on a field the

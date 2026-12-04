@@ -326,11 +326,13 @@ describe('native open-time replacement', () => {
       }))
     const params = { graphId: 'g0', nodeId: 'first', inputId: 'unit', value: 'percent' }
     const first = app.dispatchEditInBackground(tab, { command: 'node.setValue', params })
+    expect(app.pendingStoredValue(tab, 'g0', 'first', 'unit')).toBe('percent')
     params.value = 'pixels'
     const second = app.dispatchEditInBackground(tab, backToPixels)
     await started
     expect(values()).toEqual(original)
     expect(app.pendingEdits.get().get(tab.store)?.map((edit) => (edit.params as JsonObject).value)).toEqual(['percent', 'pixels'])
+    expect(app.pendingStoredValue(tab, 'g0', 'first', 'unit')).toBe('pixels')
     release()
     expect((await first).ok).toBe(true)
     expect((await second).ok).toBe(true)

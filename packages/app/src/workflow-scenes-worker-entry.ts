@@ -2,6 +2,7 @@ import { workflowScenes, type WorkflowScenesInput } from './workflow-scenes.js'
 import type { ViewRead } from './workflow-view-worker.js'
 import { WorkflowWorkerReceiver, type WorkflowWorkerSnapshot } from './workflow-worker-snapshot.js'
 import { registerCatalog } from '@dinkster/core'
+import { withReplacementInputTypes } from '@dinkster/canvas'
 import english from './locales/en.json'
 import chinese from './locales/zh.json'
 
@@ -25,10 +26,11 @@ self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<str
       if (!task.answers.has(query.key)) missing.set(query.key, query)
       return task.answers.get(query.key)
     })
+    const transferable = missing.size > 0 ? result : result.map((entry) => ({ ...entry, scene: withReplacementInputTypes(entry.scene) }))
     if (missing.size > 0) self.postMessage({ id: data.id, reads: [...missing.values()] })
     else {
       pending.delete(data.id)
-      self.postMessage({ id: data.id, result })
+      self.postMessage({ id: data.id, result: transferable })
     }
   } catch (error) {
     pending.delete(data.id)

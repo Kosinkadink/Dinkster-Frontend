@@ -42,6 +42,7 @@ import {
   toolboxSeparator,
   updateSceneNodePositions,
   updateSceneNodeValues,
+  withPendingSceneEdits,
   retainFrameSceneInput,
   memberAt,
   memberRemovalAt,
@@ -1737,6 +1738,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const settingsTick = useSignal(props.app.settings.changed)
   const problemFixesChanged = useSignal(props.app.problemFixes.changed)
   const adjustmentNotices = useSignal(props.app.adjustmentNotices)
+  const pendingEdits = useSignal(props.app.pendingEdits)
   const [detailMinScale, setDetailMinScale] = createSolidSignal(defaultTokens.detailMinScale)
   const extensionRevision = useSignal(props.app.extensionRevision)
   const selectionScopesChanged = useSignal(props.app.selectionScopesChanged)
@@ -3813,7 +3815,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const dispatchGesture = async (tab: Tab, invocation: CommandInvocation): Promise<CommandOutcome> => {
       const target = captureLifecycleTarget(tab, currentGraphId(tab))
       try {
-        const outcome = await props.app.dispatchEditTo(tab, commandForScene(renderer.getScene(), invocation, tab.store.doc), logGestureRefusal)
+        const outcome = await props.app.dispatchEditInBackground(tab, commandForScene(renderer.getScene(), invocation, tab.store.doc), logGestureRefusal)
         if (!outcome.ok && target.isCurrent()) showGestureRefusal(outcome.diagnostics)
         return outcome
       } finally {
@@ -4422,7 +4424,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const owner = row.familyOwner
         const stored = tab.store.doc.graphs[owner?.graphId ?? node.source?.graphId ?? scene.graphId]
           ?.nodes[owner?.nodeId ?? node.source?.nodeId ?? node.id]
-        return stored === undefined ? undefined : { value: stored.values[owner?.valueKey ?? row.valueKey] }
+        return stored === undefined ? undefined : { value: props.app.pendingStoredValue(tab,
+          owner?.graphId ?? node.source?.graphId ?? scene.graphId,
+          owner?.nodeId ?? node.source?.nodeId ?? node.id, owner?.valueKey ?? row.valueKey) }
       },
       onBoundaryExposureRefused: (_code, source, side) => {
         const tab = activeTab()
@@ -5879,6 +5883,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     }
 
     let scene: Scene = { graphId: '', nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
+    createEffect(() => {
+      pendingEdits(); docTick()
+      const tab = activeTab()
+      renderer.setPendingEdits(tab === undefined ? [] : props.app.pendingEditsFor(tab))
+    })
     clientRectToWorld = (rect) => {
       const canvas = canvasEl.getBoundingClientRect()
       const start = renderer.toWorld(rect.left - canvas.left, rect.top - canvas.top)
@@ -6300,8 +6309,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       })()
       if (built === undefined) {
         if (previousBuild?.key === key && previousBuild.pathKey === pathKey) {
-          const positioned = updateSceneNodePositions(scene, previousBuild.document,
-            { ...previousBuild.document, view: doc.view }, graphId) ?? scene
+          const positioned = withPendingSceneEdits(scene, Object.entries(doc.view.graphs).map(([graphId, view]) => ({
+            command: 'node.move', params: { graphId,
+              positions: Object.fromEntries(Object.entries(view.nodes).flatMap(([id, node]) =>
+                node.position === undefined ? [] : [[id, node.position]])),
+            } as unknown as Json,
+          })))
           // Keep accepted field values usable while formula-dependent geometry catches up.
           const nodes = positioned.nodes.map((node) => {
             const values = { ...node.node.values }
@@ -7496,8 +7509,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (refuseFrozenEdit()) return
       const graphId = currentGraphId(tab)
       const nodeId = hit.node.id
-      const valueGraphId = hit.row.familyOwner?.graphId ?? graphId
-      const valueNodeId = hit.row.familyOwner?.nodeId ?? nodeId
+      const valueGraphId = hit.row.familyOwner?.graphId ?? hit.node.source?.graphId ?? graphId
+      const valueNodeId = hit.row.familyOwner?.nodeId ?? hit.node.source?.nodeId ?? nodeId
       const valueKey = hit.row.familyOwner?.valueKey ?? hit.row.valueKey
       const spec = hit.row.spec
       if (hit.row.secret === true) {
@@ -7557,7 +7570,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const widgetEditorSize = widgetView?.editorUi === undefined ? undefined : widgetEditorSizing(widgetView, spec)
       // Selector rows (DynamicCombo) carry their value on the row; everything
       // else persists under the row's value key.
-      const stored = tab.store.doc.graphs[valueGraphId]?.nodes[valueNodeId]?.values[valueKey]
+      const stored = props.app.pendingStoredValue(tab, valueGraphId, valueNodeId, valueKey)
       const value =
         hit.row.derivedValue !== undefined
           ? hit.row.derivedValue
@@ -7583,7 +7596,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // first toggle materializes its member in the SAME batch (one undo step).
       // An off/on choice's switch picks the other option.
       if (spec.widgetType === 'BOOLEAN' && widgetView?.editorUi === undefined) {
-        props.app.dispatchEditTo(
+        dispatchGesture(
           tab,
           hit.row.selector !== undefined
             ? widgetInputValueCommand(graphId, {

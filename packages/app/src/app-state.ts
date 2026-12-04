@@ -7540,6 +7540,27 @@ export class AppState {
   private readonly undonePendingEdits = new WeakMap<DocumentSession, readonly (CommandInvocation | 'accepted')[]>()
   readonly pendingEdits = createSignal<ReadonlyMap<DocumentSession, readonly CommandInvocation[]>>(new Map())
 
+  pendingEditsFor(tab: Tab): readonly CommandInvocation[] {
+    return (this.pendingEdits.get().get(tab.store) ?? []).filter((invocation) => {
+      const authority = this.pendingEditAuthority.get(invocation)!
+      return !authority.cancelled && authority.current()
+    })
+  }
+
+  /** Repeated input starts from the newest owned value, not a worker's older document. */
+  pendingStoredValue(tab: Tab, graphId: string, nodeId: string, inputId: string): Json | undefined {
+    let value = tab.store.doc.graphs[graphId]?.nodes[nodeId]?.values[inputId]
+    const visit = (invocation: CommandInvocation): void => {
+      const params = invocation.params as JsonObject
+      if (invocation.command === 'batch') {
+        for (const child of params['invocations'] as unknown as readonly CommandInvocation[]) visit(child)
+      } else if (invocation.command === 'node.setValue' && params['graphId'] === graphId &&
+        params['nodeId'] === nodeId && params['inputId'] === inputId) value = params['value']
+    }
+    for (const invocation of this.pendingEditsFor(tab)) visit(invocation)
+    return value
+  }
+
   private acceptPendingRedoBranch(tab: Tab, invocation: CommandInvocation, outcome: CommandOutcome): CommandOutcome {
     if (outcome.ok && outcome.forward.length > 0 && this.undonePendingEdits.has(tab.store) &&
       coreCommandRegistry().get(invocation.command)?.history !== 'omit') this.undonePendingEdits.delete(tab.store)
