@@ -24,7 +24,7 @@ const alternateOutput = resolve(library, "renders");
 
 async function clearProofPngs(directory: string): Promise<void> {
   for (const name of await readdir(directory)) {
-    if (/^output-mount-proof_\d+_\.png$/.test(name))
+    if (/^output-mount-proof_\d+\.png$/.test(name))
       await unlink(resolve(directory, name));
   }
 }
@@ -94,7 +94,7 @@ async function openSaveImageWorkflow(
             links: {
               image: {
                 id: "image",
-                from: { node: "load", port: "IMAGE" },
+                from: { node: "load", port: "images" },
                 to: { node: "save", port: "images" },
               },
             },
@@ -176,15 +176,15 @@ test("Save Image publishes its mounted path and follows the persisted output mou
   await queueAndWait(page, 0);
 
   await expect(page.getByTestId("assets-overlay")).toContainText(
-    "output-mount-proof_00001_.png",
+    "output-mount-proof_00001.png",
     { timeout: 15_000 },
   );
   await page.getByRole("tab", { name: "Runs", exact: true }).click();
   await page.getByTestId("rail-resize").press("End");
   await expect(page.getByTestId("execution-row").first().getByRole("button", {
-    name: /output-mount-proof_00001_\.png/,
+    name: /output-mount-proof_00001\.png/,
   })).toBeVisible();
-  expect(await readdir(defaultOutput)).toContain("output-mount-proof_00001_.png");
+  expect(await readdir(defaultOutput)).toContain("output-mount-proof_00001.png");
   await page.screenshot({
     path: evidencePath("issue-145", "default-output.png"),
     fullPage: true,
@@ -223,9 +223,9 @@ test("Save Image publishes its mounted path and follows the persisted output mou
   await queueAndWait(page, 1);
   await page.getByRole("tab", { name: "Runs", exact: true }).click();
   await expect(page.getByTestId("execution-row").first().getByRole("button", {
-    name: /output-mount-proof_00001_\.png/,
+    name: /output-mount-proof_00001\.png/,
   })).toBeVisible();
-  expect(await readdir(alternateOutput)).toContain("output-mount-proof_00001_.png");
+  expect(await readdir(alternateOutput)).toContain("output-mount-proof_00001.png");
 
   await request.put(`${backend}/api/mounts/output`, { data: { id: "output" } });
   await request.delete(`${backend}/api/mounts/renders`);

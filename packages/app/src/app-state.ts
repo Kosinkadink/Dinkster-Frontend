@@ -42,15 +42,13 @@ import {
   regionOutputMetadataOf,
   automaticValuesOfJob,
   companionSourcesOf,
+  supportsFormulaMirror,
   compile,
   documentResolver,
   coreCommandRegistry,
   ownJson,
   predictAllocatedId,
   initializeBoundaryViews,
-  type BoundaryPositionResolver,
-  type NodeHeightResolver,
-  type GroupGeometryResolver,
   coreMenuContributions,
   createMenuRegistry,
   createReplacementRegistry,
@@ -101,6 +99,7 @@ import {
   t,
   importLitegraph,
   type ComfyTranslation,
+  isImportRule,
   isExecutionEvent,
   isIntegerWidgetValue,
   isValueDiagnostic,
@@ -245,7 +244,7 @@ import {
   webcamKind,
   type TextWidgetEditorExtension,
 } from '@dinkster/widgets'
-import { BYPASSED_BADGE, buildScene, canvasGridLayer, defaultTokens, MAX_SCALE, MIN_SCALE, MUTED_BADGE, type Model3dCameraState, type Model3dTransform, type Viewport } from '@dinkster/canvas'
+import { BYPASSED_BADGE, buildScene, canvasGridLayer, CanvasRenderer, defaultTokens, MAX_SCALE, MIN_SCALE, MUTED_BADGE, type Model3dCameraState, type Model3dTransform, type Viewport } from '@dinkster/canvas'
 import { canvasMeasures } from './canvas-measures.js'
 import { batch, createComponent } from 'solid-js'
 import { layoutGroups, moveTabToGroup, repairEditorLayout } from './editor-layout.js'
@@ -298,7 +297,7 @@ import { PanelRegistry, type PanelDescriptor } from './panels.js'
 import { resolveNodeOccurrence } from './problem-display.js'
 import { problemWireRemoval } from './problem-box.js'
 import { listInputActions, listInputInsertion, listInputTarget, type ListInputRepair } from './list-input-repairs.js'
-import { extractInvocation, repeatExtractInvocation } from './subgraph-lifecycle.js'
+import { extractInvocation, layoutImportedRepeat, layoutImportedRepeatHelpers, repeatExtractInvocation } from './subgraph-lifecycle.js'
 import { ShellLayout } from './shell-layout.js'
 import { pollSupervisor } from './supervisor-poll.js'
 import { CommandRegistry, KeybindingRegistry, SettingsRegistry, SETTINGS_STORAGE_KEY, type AppCommand } from './settings.js'
@@ -326,7 +325,7 @@ import {
   type PersistedExecutionResult,
 } from './execution-result-persistence.js'
 import { COLLAB_SCOPE, httpCollabTransport, stableActorId, type CollabTransport } from './collab.js'
-import { BoardWorkspace, boardTakeValues, type BoardEntry } from './board-workspace.js'
+import { BoardWorkspace, boardTakeValues, type BoardEntry, type BoardRecovery } from './board-workspace.js'
 import { boardSectionCards } from './board-section.js'
 import { inspectBoardMediaMetadata } from './board-media.js'
 import { buildParamRows } from './app-view-rows.js'
@@ -1959,6 +1958,8 @@ function tabViewStateForDocument(state: TabViewState | undefined, doc: unknown):
 interface PersistedTabs {
   readonly v: 1
   readonly active: string
+  readonly boards?: readonly { readonly id: string; readonly revision: number; readonly snapshot?: unknown }[]
+  readonly boardLayout?: { readonly revision: number; readonly order: readonly string[]; readonly active: string }
   readonly workspaceRevision?: number
   readonly workspaceOperationWatermarks?: Readonly<Record<string, number>>
   readonly documentCandidateStages?: Readonly<Record<string, string>>
@@ -1986,6 +1987,12 @@ function parsePersistedTabs(raw: string | null): PersistedTabs | undefined {
     return {
       v: 1,
       active: typeof parsed.active === 'string' ? parsed.active : '',
+      ...(Array.isArray(parsed.boards) ? { boards: parsed.boards.filter((board) =>
+        board !== null && typeof board === 'object' && typeof board.id === 'string' &&
+        Number.isSafeInteger(board.revision) && board.revision >= 0) } : {}),
+      ...(parsed.boardLayout && Number.isSafeInteger(parsed.boardLayout.revision) &&
+        Array.isArray(parsed.boardLayout.order) && parsed.boardLayout.order.every((id) => typeof id === 'string') &&
+        typeof parsed.boardLayout.active === 'string' ? { boardLayout: parsed.boardLayout } : {}),
       ...(Number.isSafeInteger(parsed.workspaceRevision) && parsed.workspaceRevision! >= 0
         ? { workspaceRevision: parsed.workspaceRevision }
         : {}),
@@ -2080,6 +2087,14 @@ function mergePersistedTabs(
     if (!workspace || (state.workspaceRevision ?? 0) >= (workspace.workspaceRevision ?? 0)) workspace = state
   }
   if (!workspace) return undefined
+  const boards = new Map<string, NonNullable<PersistedTabs['boards']>[number]>()
+  let boardLayout: PersistedTabs['boardLayout']
+  for (const state of states) {
+    for (const board of state.boards ?? []) {
+      if (board.revision >= (boards.get(board.id)?.revision ?? -1)) boards.set(board.id, board)
+    }
+    if (state.boardLayout && state.boardLayout.revision >= (boardLayout?.revision ?? -1)) boardLayout = state.boardLayout
+  }
   const documents = new Map<string, PersistedTabs['tabs'][number]>()
   const savedWorkflows = new Map<string, PersistedTabs['tabs'][number]>()
   const viewStates = new Map<string, TabViewState>()
@@ -2129,6 +2144,8 @@ function mergePersistedTabs(
   }
   return {
     ...workspace,
+    ...(boards.size === 0 ? {} : { boards: [...boards.values()] }),
+    ...(boardLayout === undefined ? {} : { boardLayout }),
     ...(Object.keys(documentCandidateStages).length > 0 ? { documentCandidateStages } : {}),
     tabs: workspace.tabs.map((tab) => {
       const id = persistedTabId(tab)
@@ -3153,9 +3170,9 @@ export class AppState {
   readonly boundaryFocus: Signal<{ readonly tabId: string; readonly graphId: string; readonly item: string } | undefined> =
     createSignal<{ readonly tabId: string; readonly graphId: string; readonly item: string } | undefined>(undefined)
 
-  /** A wall-pin removal awaiting the Boundary panel's existing confirmation. */
-  readonly boundaryRemoval: Signal<{ readonly tabId: string; readonly graphId: string; readonly item: string } | undefined> =
-    createSignal<{ readonly tabId: string; readonly graphId: string; readonly item: string } | undefined>(undefined)
+  /** A removal awaiting the Boundary panel; no item means all disconnected pins. */
+  readonly boundaryRemoval: Signal<{ readonly tabId: string; readonly graphId: string; readonly item?: string } | undefined> =
+    createSignal<{ readonly tabId: string; readonly graphId: string; readonly item?: string } | undefined>(undefined)
 
   /** Default backend's schema registry (single-backend code path). */
   readonly registry: Signal<SchemaRegistry | undefined>
@@ -3426,9 +3443,10 @@ export class AppState {
   private readonly pendingExecutionEvents = new Map<string, Promise<void>>()
   private readonly receiveWorkspaceEvent = (event: MessageEvent<unknown>): void => this.receiveWorkspaceExecution(event.data)
   private readonly handleBeforeUnload = (event: BeforeUnloadEvent): void => {
-    if (!this.pages.tabs().some((tab) => isPageTab(tab)
-      ? this.pages.descriptor(tab.pageId)?.dirty?.() === true
-      : this.isTabDirty(tab.id))) return
+    this.flushPersistTabs(true)
+    if (!this.tabs.get().some((tab) => this.pendingEditsFor(tab).length > 0) &&
+      !this.boards.entries.get().some((entry) => entry.shared !== undefined && this.boards.isDirty(entry.id)) &&
+      !this.problems.get().some((problem) => problem.owner === this.recoveryStorageProblemsOwner)) return
     event.preventDefault()
     event.returnValue = ''
   }
@@ -3908,6 +3926,22 @@ export class AppState {
     }
     const active = persisted !== undefined && tabs.some((t) => t.id === persisted.active) ? persisted.active : (tabs[0]?.id ?? '')
     this.activeTabId.set(active)
+    for (const board of persisted?.boards ?? []) {
+      this.boardRecovery.set(board.id, board)
+      if (board.snapshot !== undefined) {
+        const entry = this.boards.restoreRecovery(board.snapshot)
+        if (entry) this.pages.open(`board:${entry.id}`, undefined, false)
+      }
+    }
+    this.lastBoardRecovery = new Map(this.boards.recovery().map((snapshot) => [snapshot.document.lineage, snapshot]))
+    this.boardRecoveryLayout = persisted?.boardLayout
+    if (persisted?.boardLayout) {
+      const order = persisted.boardLayout.order
+      const all = this.pages.tabs()
+      this.pages.setTabs([...order.flatMap((id) => all.find((tab) => tab.id === id) ?? []),
+        ...all.filter((tab) => !order.includes(tab.id))])
+      if (all.some((tab) => tab.id === persisted.boardLayout!.active)) this.activeTabId.set(persisted.boardLayout.active)
+    }
     // Seed tabs open before schemas arrive; defer schema-dependent processing.
     for (const tab of tabs) {
       this.schemaDiagnosticsPending.add(tab.id)
@@ -3948,6 +3982,9 @@ export class AppState {
       this.syncWorkspaceTabs()
     })
     this.watchTabDocuments()
+    const stopBoardRecovery = this.boards.changed.subscribe(() => this.schedulePersistTabs())
+    const stopPageRecovery = this.pages.changed.subscribe(() => this.schedulePersistTabs())
+    this.unsubscribeBoardRecovery = () => { stopBoardRecovery(); stopPageRecovery() }
     this.schedulePersistTabs() // seed/restored state lands in storage too
     // The debounce is lossy at teardown: an edit made within 400ms of the
     // page going away would never reach storage. pagehide is the last
@@ -3995,6 +4032,8 @@ export class AppState {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.flushPersistTabs(true)
+    this.unsubscribeBoardRecovery()
     this.unsubscribeBoardResults()
     this.unsubscribeRequestFailures()
     this.uninstallBoardPages()
@@ -4023,7 +4062,6 @@ export class AppState {
     this.extensionWorlds.clear()
     this.selectedExtensionWorld = undefined
     this.workspaceAuthorityDesired = false
-    this.flushPersistTabs(true)
     this.workflowPersistenceCodec.dispose()
     this.workflowProblemWorker.dispose()
     this.workflowCommandWorker.dispose()
@@ -4990,6 +5028,7 @@ export class AppState {
         this.markTabDirty(tab)
         this.schedulePersistTabs()
         this.refreshWorkflowAssets(tab)
+        this.problemFixes.refreshImportJoins(tab)
         if (this.problemWireChecks.has(tab.store)) this.refreshProblemWires(tab)
         if (this.registryForTab(tab)?.unreadableNodes?.size) this.reportUnresolvedTypes(tab)
       })
@@ -5008,6 +5047,33 @@ export class AppState {
   }
 
   private readonly tabViewFlushers = new Set<() => void>()
+  private readonly boardRecovery = new Map<string, NonNullable<PersistedTabs['boards']>[number]>()
+  private lastBoardRecovery = new Map<string, BoardRecovery>()
+  private boardRecoveryLayout: PersistedTabs['boardLayout']
+  private readonly unsubscribeBoardRecovery: () => void
+
+  private captureBoardRecovery(): void {
+    const current = new Map(this.boards.recovery().map((snapshot) => [snapshot.document.lineage, snapshot]))
+    const revision = Math.max(Date.now(), ...[...this.boardRecovery.values()].map((board) => board.revision + 1),
+      (this.boardRecoveryLayout?.revision ?? 0) + 1)
+    for (const [id, snapshot] of current) {
+      const previous = this.lastBoardRecovery.get(id)
+      if (previous?.document !== snapshot.document || previous.title !== snapshot.title ||
+        previous.baseUrl !== snapshot.baseUrl || previous.saved?.record !== snapshot.saved?.record ||
+        previous.saved?.snapshot !== snapshot.saved?.snapshot) this.boardRecovery.set(id, { id, revision, snapshot })
+    }
+    // A close must survive older window snapshots without reintroducing the Board.
+    for (const id of this.lastBoardRecovery.keys()) {
+      if (!current.has(id)) this.boardRecovery.set(id, { id, revision })
+    }
+    this.lastBoardRecovery = current
+    if (this.boardRecovery.size > 0) {
+      const order = this.pages.tabs().filter((tab) => !isPageTab(tab) || tab.pageId.startsWith('board:')).map((tab) => tab.id)
+      const active = this.activeTabId.get()
+      if (this.boardRecoveryLayout?.active !== active ||
+        JSON.stringify(this.boardRecoveryLayout.order) !== JSON.stringify(order)) this.boardRecoveryLayout = { revision, order, active }
+    }
+  }
 
   /** Mounted views must publish their pending camera state before storage flushes. */
   registerTabViewFlusher(flush: () => void): () => void {
@@ -5033,8 +5099,11 @@ export class AppState {
       if (!this.disposed) this.schedulePersistTabs()
       return
     }
+    this.captureBoardRecovery()
     const state: PersistedTabs = {
       v: 1,
+      boards: [...this.boardRecovery.values()],
+      ...(this.boardRecoveryLayout === undefined ? {} : { boardLayout: this.boardRecoveryLayout }),
       active: this.workspaceAuthorityEnabled ? this.workspaceActiveBaseline
         : this.tabs.get().some((tab) => tab.id === this.activeTabId.get()) ? this.activeTabId.get() : this.tabs.get()[0]?.id ?? '',
       workspaceRevision: this.workspacePersistedRevision,
@@ -5098,8 +5167,12 @@ export class AppState {
       () => [...this.workspaceAcknowledgedOperations].map(([opId, revision]) => ({ opId, revision })),
       (key, value, _documents) => {
         try {
-          globalThis.localStorage?.setItem(key, persistenceJson(value))
-          return Promise.resolve(globalThis.localStorage?.getItem(key) ?? undefined)
+          const serialized = persistenceJson(value)
+          globalThis.localStorage?.setItem(key, serialized)
+          const stored = globalThis.localStorage?.getItem(key) ?? undefined
+          // The complete recovery source protects this refresh before canonical cleanup runs.
+          if (value === state && stored === serialized) this.clearProblems(this.recoveryStorageProblemsOwner)
+          return Promise.resolve(stored)
         } catch (error) {
           if (!this.disposed && (error instanceof Error) &&
             (error.name === 'QuotaExceededError' || error.name === 'SecurityError')) {
@@ -6082,13 +6155,13 @@ export class AppState {
   scanTabReplacements(tab: Tab): readonly ReplacementScanItem[] {
     const registry = this.registryForTab(tab)
     return isReadOnlyTab(tab) || registry === undefined ? []
-      : scanReplacements(tab.store.doc, this.replacementRegistryFor(registry), registry.resolve)
+      : scanReplacements(tab.store.doc, this.replacementRegistryFor(registry), registry.resolve, registry.schemas.values())
   }
 
   async applyReplacements(tab: Tab, items: readonly ReplacementScanItem[]): Promise<boolean> {
     const registry = this.registryForTab(tab)
     if (registry === undefined) return false
-    const invocation = replacementInvocation(items, tab.store.doc, registry.resolve)
+    const invocation = replacementInvocation(items, tab.store.doc, registry.resolve, registry.schemas.values())
     return invocation !== undefined && (await this.dispatchTo(tab, invocation)).ok
   }
 
@@ -6703,7 +6776,7 @@ export class AppState {
     if (this.settings.get<boolean>('execution.reviewUpgrades')) return
     const registry = this.registryForTab(tab)
     const items = this.scanTabReplacements(tab).filter((item) => item.hops.length > 0)
-    const invocation = registry === undefined || items.length === 0 ? undefined : replacementInvocation(items, tab.store.doc, registry.resolve)
+    const invocation = registry === undefined || items.length === 0 ? undefined : replacementInvocation(items, tab.store.doc, registry.resolve, registry.schemas.values())
     if (registry === undefined || invocation === undefined) return
     const store = tab.store
     const document = store.doc
@@ -7241,7 +7314,12 @@ export class AppState {
     return editorKind === APP_EDITOR_KIND && !this.appViewEnabled ? GRAPH_EDITOR_KIND : editorKind
   }
 
-  private geometryResolvers(resolve: SchemaResolver): { boundaryPositionsFor: BoundaryPositionResolver; nodeHeightFor: NodeHeightResolver; groupGeometryFor: GroupGeometryResolver } {
+  boundaryFrameCommands(tab: Tab, graphId: string): readonly CommandInvocation[] {
+    const resolve = this.registryForTab(tab)?.resolve ?? this.keptRegistryForTab(tab)?.resolve ?? (() => undefined)
+    return this.geometryResolvers(resolve).boundaryFrameCommands(tab.store.doc, graphId)
+  }
+
+  private geometryResolvers(resolve: SchemaResolver): ReturnType<typeof commandGeometry> {
     const input = (document: WorkflowDocument, graphId: string): Parameters<typeof buildScene>[0] => {
       const tab = this.tabs.get().find((candidate) => !isReadOnlyTab(candidate) && candidate.store.doc.lineage === document.lineage)
       const measurements = canvasMeasures(() => this.widgetRegistryForTab(tab), () =>
@@ -10266,24 +10344,59 @@ export class AppState {
     }
     const installed = [...registry.schemas.values()].flatMap((schema): ComfyTranslation[] => {
       const version = schema.pack === undefined ? undefined : registry.packs?.get(schema.pack)?.version
-      return (schema.replacements ?? []).filter((rule) => !isSameTypeMigration(rule)).map((rule) => ({
+      return [...(schema.replacements ?? []).filter((rule) => !isSameTypeMigration(rule)),
+        ...(schema.importRules ?? [])].map((rule) => ({
         schema, rule,
         ...(schema.pack !== undefined ? { pack: schema.pack } : {}),
         ...(version !== undefined ? { version } : {}),
       }))
     })
     const installedSources = new Set(installed.map((record) => record.rule.from))
+    const measures = canvasMeasures(() => this.widgetRegistryForTab(undefined))
+    let canvas: HTMLCanvasElement | undefined
+    const sceneOf = (document: WorkflowDocument, graphId: string) => {
+      const resolve = documentResolver(document, registry.resolve)
+      const scene = buildScene({
+        document, graphId, resolve, tokens: defaultTokens, ...measures,
+        seedControllerEnabled: this.settings.get<boolean>('features.seedController.enabled'),
+        renderVirtualNode: (node) => this.virtualNodeKinds.get(node.type)?.render(node),
+      })
+      // Live formula mirrors reserve their result row even before they have a value.
+      const outputTexts = this.settings.get<boolean>('execution.mirrorPreviews') ? Object.fromEntries(scene.nodes.flatMap((node) => {
+        const schema = resolve(node.node.type)
+        return schema !== undefined && supportsFormulaMirror(schema) ? [[node.id, { text: '' }]] : []
+      })) : {}
+      return CanvasRenderer.sceneWithBodyRegions(scene, canvas ??= globalThis.document.createElement('canvas'), defaultTokens, {}, outputTexts)
+    }
+    const repeatHelpers: { bodyId: string; helpers: string[]; selection: ReturnType<typeof sceneOf>['nodes'] }[] = []
     const result = importLitegraph(json as JsonObject, registry.resolve, undefined, [
       ...translations.filter((record) => !installedSources.has(record.source ?? record.rule.from)),
       // A rule that renames inputs must name the source's inputs, so the saved
       // node is not read through the target's interface.
-      ...installed.filter(({ rule }) => rule.sourceBody !== undefined || rule.migration !== undefined || rule.cases.every((branch) =>
+      ...installed.filter(({ rule }) => isImportRule(rule) || rule.sourceBody !== undefined || rule.migration !== undefined || rule.cases.every((branch) =>
         Object.entries(branch.inputs ?? {}).every(([target, mapping]) =>
           mapping.kind === 'constant' || mapping.input === target))),
-    ], registry.schemas.values())
-    const imported = result.document === undefined ? result : {
+    ], registry.schemas.values(), (before, after, graphId, pair) => {
+      const original = sceneOf(before, graphId).nodes.filter((node) => node.source === undefined)
+      const body = original.filter((node) => pair.nodes.includes(node.id))
+      repeatHelpers.push({ bodyId: after.graphs[graphId]!.nodes[pair.close]!.type.slice(1),
+        selection: body.length > 0 ? body : original.filter((node) => node.id === pair.open),
+        helpers: Object.keys(after.graphs[graphId]!.nodes).filter((id) => id !== pair.close && before.graphs[graphId]!.nodes[id] === undefined) })
+      return layoutImportedRepeat(before, after, graphId, pair, sceneOf)
+    })
+    let importedDocument = result.document
+    if (importedDocument !== undefined) {
+      for (const { bodyId, helpers, selection } of repeatHelpers) {
+        // An enclosing loop may move this frame, or refuse the entire nested conversion.
+        for (const [graphId, graph] of Object.entries(importedDocument.graphs)) {
+          const frame = Object.values(graph.nodes).find((node) => node.type === `#${bodyId}`)
+          if (frame !== undefined) importedDocument = layoutImportedRepeatHelpers(importedDocument, graphId, frame.id, helpers, sceneOf, selection)
+        }
+      }
+    }
+    const imported = importedDocument === undefined ? result : {
       ...result,
-      document: initializeBoundaryViews(result.document, this.geometryResolvers(registry.resolve).boundaryPositionsFor).doc,
+      document: initializeBoundaryViews(importedDocument, this.geometryResolvers(registry.resolve).boundaryPositionsFor).doc,
     }
     if (!unavailable) return imported
     return { ...imported, diagnostics: result.diagnostics.map((entry) => entry.code === 'import.schema.missing'
@@ -10812,9 +10925,13 @@ export class AppState {
       const input = this.compileInputForTab(tab, recorded.scope)
       // Compare upstream recipes without asking these same incoming facts recursively.
       const compiled = input && compile({ ...input, inputFacts: () => undefined })
-      // Legacy prompt recipes omit native region bodies, so their held facts
-      // require an unchanged semantic document as well as equal prompt recipes.
-      const result = compiled?.ok && recorded.dinksterGraph && compiled.artifact.semanticHash !== recorded.semanticHash
+      // Prompt recipes omit native region bodies and seed bindings. Compare
+      // those too, without invalidating sources when downstream controls change.
+      const regions = (graph: DinksterGraphWire | undefined): string => canonicalJson({
+        nodes: Object.fromEntries(Object.entries(graph?.nodes ?? {}).filter(([, entry]) => isDinksterRegionEntry(entry))),
+        seedFields: graph?.seedFields ?? {},
+      })
+      const result = compiled?.ok && regions(compiled.artifact.dinksterGraph) !== regions(recorded.dinksterGraph)
         ? undefined : compiled
       this.videoFactCompiles.set(tab, { document: tab.store.doc, registry, connection: backend.id, generation, extensions, recorded, result })
       return result

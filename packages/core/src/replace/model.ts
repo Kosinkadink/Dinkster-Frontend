@@ -18,6 +18,7 @@
 
 import type { Json } from '../format/document.js'
 import { ownJson } from '../format/json.js'
+import { isReplacementJoins, type ReplacementJoin } from './import-model.js'
 
 // ---------------------------------------------------------------------------
 // Predicates (closed, serializable - evaluated against document state)
@@ -47,6 +48,8 @@ export type ValueTransform =
   | { readonly kind: 'scale'; readonly factor: number; readonly offset?: number }
   /** The member at `path` inside a stored object; a missing path leaves the target at its default. */
   | { readonly kind: 'field'; readonly path: readonly string[] }
+  /** Fixed text before a stored string; a non-string source is an ERROR. */
+  | { readonly kind: 'prefix'; readonly text: string }
 
 // ---------------------------------------------------------------------------
 // Mapping sources (what feeds one TARGET input)
@@ -133,6 +136,8 @@ export interface ReplacementCase {
   readonly when?: ReplacementPredicate
   /** A loss the matched replacement must show without blocking execution. */
   readonly warning?: string
+  /** Exact source pass-through outputs not produced by the target. */
+  readonly joins?: readonly ReplacementJoin[]
   /** Source connections intentionally ignored by this case; still shown for review. */
   readonly discardInputs?: readonly string[]
   /** Target node type. */
@@ -229,6 +234,7 @@ const isPredicate = (v: unknown): v is ReplacementPredicate => {
 
 const isTransform = (v: unknown): v is ValueTransform => {
   if (!isObj(v)) return false
+  if (v.kind === 'prefix') return typeof v.text === 'string'
   if (v.kind === 'enumRename')
     return isObj(v.map) && Object.values(v.map).every((x) => typeof x === 'string')
   if (v.kind === 'scale')
@@ -295,7 +301,7 @@ const isInputFamilyMapping = (v: unknown): v is InputFamilyMapping => {
     for (const member of v.members) {
       if (!isObj(member) || typeof member.suffix !== 'string' || !STRUCTURAL_ID.test(member.suffix))
         return false
-      if (suffixes.has(member.suffix) || !isObj(member.inputs) || Object.keys(member.inputs).length === 0)
+      if (suffixes.has(member.suffix) || !isObj(member.inputs))
         return false
       suffixes.add(member.suffix)
       if (!Object.entries(member.inputs).every(([id, mapping]) => STRUCTURAL_ID.test(id) && isMapping(mapping)))
@@ -401,11 +407,12 @@ const isReplacementLink = (v: unknown): v is ReplacementLink =>
 
 const isCase = (v: unknown): v is ReplacementCase => {
   if (!isObj(v)) return false
-  const allowed = new Set(['when', 'warning', 'discardInputs', 'to', 'nodes', 'slotVariants', 'inputs', 'inputFamilies', 'links', 'outputs', 'outputFamilies'])
+  const allowed = new Set(['when', 'warning', 'joins', 'discardInputs', 'to', 'nodes', 'slotVariants', 'inputs', 'inputFamilies', 'links', 'outputs', 'outputFamilies'])
   if (Object.keys(v).some((key) => !allowed.has(key))) return false
   if (typeof v.to !== 'string' || v.to.length === 0) return false
   if (v.when !== undefined && !isPredicate(v.when)) return false
   if (v.warning !== undefined && typeof v.warning !== 'string') return false
+  if (v.joins !== undefined && !isReplacementJoins(v.joins)) return false
   if (v.discardInputs !== undefined && !(
     Array.isArray(v.discardInputs) &&
     v.discardInputs.every((id) => typeof id === 'string' && id.split('.').every((part) => STRUCTURAL_ID.test(part))) &&
@@ -503,6 +510,10 @@ const isCase = (v: unknown): v is ReplacementCase => {
     sourceOutputs.add(sourceOutput)
   }
   const sourceFamilies = new Set<string>()
+  for (const join of (v.joins ?? []) as readonly ReplacementJoin[]) {
+    if (sourceOutputs.has(join.output)) return false
+    sourceOutputs.add(join.output)
+  }
   for (const family of Object.values(
     (v.outputFamilies as Record<string, OutputFamilyMapping> | undefined) ?? {},
   )) {
@@ -548,6 +559,7 @@ const isCase = (v: unknown): v is ReplacementCase => {
  */
 export const isReplacementRule = (v: unknown): v is ReplacementRule => {
   if (!isObj(v)) return false
+  if ('kind' in v) return false
   if (typeof v.from !== 'string' || v.from.length === 0) return false
   for (const field of ['fromSignature', 'fromVersion']) {
     if (v[field] !== undefined && (typeof v[field] !== 'string' || v[field].length === 0)) return false

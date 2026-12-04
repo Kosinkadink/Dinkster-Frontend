@@ -19,10 +19,13 @@
  * dynamic member endpoints need an address-keyed row contract.
  */
 
-import type { GraphDef, Json, WorkflowDocument } from './format/document.js'
+import { boundaryItems, type GraphDef, type Json, type WorkflowDocument } from './format/document.js'
 import { asLinkId, asNodeId, asPortId, isPortEndpoint, isRerouteRef, isWidgetTapRef, portRefKey, sameEndpoint, type LinkEndpoint } from './ids.js'
 import { effectiveOccurrenceTopology } from './compile/effective-topology.js'
 import { occurrenceDynamicView } from './compile/occurrence-view.js'
+import { documentNodeResolver } from './compile/compile.js'
+import { innerConstructAddress, matchBoundaryItem } from './compile/crossing.js'
+import { subgraphDefIdOf } from './invariants.js'
 import { buildRerouteIndex, traceEndpoint, type RerouteIndex } from './reroute.js'
 import { outputsOf, type NodeSchema } from './schema/model.js'
 import { constructsOf } from './schema/body.js'
@@ -74,6 +77,7 @@ export function companionSourceOf(
   occurrence?: CompanionOccurrence,
 ): CompanionSource | undefined {
   if (occurrence !== undefined && resolveSchema !== undefined) {
+    const resolveNode = documentNodeResolver(occurrence.document, resolveSchema)
     const resolve = (graph: GraphDef, path: readonly string[], endpoint: LinkEndpoint, visited: ReadonlySet<string>): CompanionSource | undefined => {
       const key = JSON.stringify([graph.id, path, endpoint])
       if (visited.has(key)) return undefined
@@ -94,7 +98,7 @@ export function companionSourceOf(
         return driver === undefined ? undefined : resolve(graph, path, driver.from, next)
       }
       const node = effective.nodes[endpoint.node]
-      const schema = node && resolveSchema(node.type)
+      const schema = node && resolveNode(graph.id, node, path.map(asNodeId))
       if (node === undefined || schema === undefined) return undefined
       if (isWidgetTapRef(endpoint)) {
         const port = portRefKey({ node: endpoint.node, port: endpoint.tap })
@@ -110,6 +114,23 @@ export function companionSourceOf(
           : input.automatic !== undefined ? input.automatic.value
           : input.spec.widget === undefined ? undefined : effectiveWidgetDefault(input.spec.widget)
         return value === undefined ? undefined : { kind: 'literal', value }
+      }
+      const childId = subgraphDefIdOf(node.type)
+      const child = childId === undefined ? undefined : occurrence.document.graphs[childId]
+      if (child !== undefined && node.region === undefined && node.mode !== 'muted' && node.mode !== 'bypassed') {
+        const match = matchBoundaryItem(boundaryItems(child.boundary, 'outputs'), { port: endpoint.port })
+        if (!match.ok) return undefined
+        const binding = match.item.binds
+        let inner: LinkEndpoint | undefined = binding.viaReroute !== undefined ? { reroute: binding.viaReroute }
+          : binding.kind === 'widgetTap' ? { node: binding.node, tap: binding.tap }
+          : binding.kind === 'port' ? { node: binding.node, port: binding.port }
+          : undefined
+        if (binding.kind === 'construct') {
+          const port = innerConstructAddress(child, binding, match.item.id, endpoint.port,
+            (inner) => resolveNode(child.id, inner, [...path, node.id].map(asNodeId)))
+          if (port !== undefined) inner = { node: binding.node, port: asPortId(port) }
+        }
+        return inner === undefined ? undefined : resolve(child, [...path, node.id], inner, next)
       }
       const knownInput = outputsOf(schema).find((output) => output.id === endpoint.port)?.knownValue?.input
       return knownInput === undefined
