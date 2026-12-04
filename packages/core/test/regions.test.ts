@@ -267,6 +267,15 @@ describe('region document format and invariants', () => {
     ;(continuationOnly.graphs.body as { boundary: typeof boundary }).boundary = mapBoundaryItems(boundary, (item, side) =>
       side === 'inputs' || item.id === 'continue' ? item : undefined)
     expect(deriveBoundarySchema(continuationOnly.graphs.body!, resolve, continuationOnly.graphs.root!.nodes.n0!.region).diagnostics.map((d) => d.code)).toContain('doc.region.outputRequired')
+
+    const repeat = structuredClone(documentWith({ kind: 'repeat', countPort: '$times' }))
+    ;(repeat.graphs as Record<string, GraphDef>).body = { ...repeat.graphs.body!, nodes: {}, boundary: { body: [] } }
+    const repeatNode = repeat.graphs.root!.nodes.n0!
+    const repeatResolve = documentNodeResolver(repeat, resolve)
+    expect(repeatResolve('root', repeatNode)).toBeUndefined()
+    expect(repeatResolve.failureOf('root', repeatNode).map((d) => d.code)).toContain('doc.region.outputRequired')
+    expect(compile({ document: repeat, revision: 1, resolve, scope: { kind: 'partial', targets: [{ instancePath: [], node: repeatNode.id }] },
+      connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions'] }).ok).toBe(false)
   })
 
   it('rejects promoted scalar widgets on element boundary inputs', () => {

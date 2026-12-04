@@ -1769,10 +1769,10 @@ export function buildScene(input: BuildSceneInput): Scene {
           ...(occurrenceDynamic !== undefined ? { dynamic: occurrenceDynamic } : {}),
           ...(occurrenceControllers !== undefined ? { controllers: occurrenceControllers } : {}),
         }
-    const schema = resolveNode(input.graphId, occurrenceNode, sourcePath)
+    const schema = resolveNode.displayOf(input.graphId, occurrenceNode, sourcePath)
     // A subgraph whose own interface cannot be worked out has a known reason:
     // it is this node's error, and the node is not drawn as unrecognized.
-    const failure = schema ? [] : resolveNode.failureOf(input.graphId, occurrenceNode, sourcePath)
+    const failure = resolveNode.failureOf(input.graphId, occurrenceNode, sourcePath)
     for (const diagnostic of failure) {
       const anchored = { ...diagnostic, origin: 'compile' as const, refs: [{ graphId: input.graphId, nodeId: node.id }] }
       fieldDiagnostics.set(JSON.stringify(anchored), anchored)

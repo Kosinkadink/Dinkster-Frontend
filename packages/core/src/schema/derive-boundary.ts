@@ -74,6 +74,8 @@ export interface SchemaResolver {
 export interface DeriveResult {
   /** Row-local failures retain an inert row; only definition-wide failures withhold the schema. */
   readonly schema?: NodeSchema
+  /** Known rows of an incomplete region, for display only, never execution. */
+  readonly displaySchema?: NodeSchema
   readonly diagnostics: readonly Diagnostic[]
 }
 
@@ -1523,7 +1525,8 @@ export function deriveBoundarySchema(
       routeCache.get(binding)?.input !== undefined && !inactiveBindings.has(binding))) unavailable.delete(item.id)
   }
 
-  if (diags.some((d) => d.severity === 'error' && (d.refs === undefined || d.code === 'boundary.duplicateId'))) return { diagnostics: diags }
+  if (diags.some((d) => d.severity === 'error' && d.code !== 'doc.region.outputRequired'
+    && (d.refs === undefined || d.code === 'boundary.duplicateId'))) return { diagnostics: diags }
 
   // A wildcard here is a neutral display pin, never an executable type.
   // Keep the source's type when it is still known (for example a missing member).
@@ -1596,17 +1599,19 @@ export function deriveBoundarySchema(
   const repeatRow = region?.kind === 'repeat'
     ? derivedItems.find((row) => 'id' in row && row.id === (region.countPort ?? '$lists')) : undefined
   if (repeatRow !== undefined) body.unshift(repeatRow)
+  const schema: NodeSchema = {
+    type: `#${def.id}`,
+    displayName: def.name,
+    category: 'subgraph',
+    source: 'subgraph',
+    body,
+    isOutputNode,
+    ...(emitsPreviews ? { emitsPreviews: true } : {}),
+    ...(mayExpandGraph ? { mayExpandGraph: true } : {}),
+  }
   return {
-    schema: {
-      type: `#${def.id}`,
-      displayName: def.name,
-      category: 'subgraph',
-      source: 'subgraph',
-      body,
-      isOutputNode,
-      ...(emitsPreviews ? { emitsPreviews: true } : {}),
-      ...(mayExpandGraph ? { mayExpandGraph: true } : {}),
-    },
+    ...(diags.some((d) => d.severity === 'error' && d.code === 'doc.region.outputRequired')
+      ? { displaySchema: schema } : { schema }),
     diagnostics: diags,
   }
 }

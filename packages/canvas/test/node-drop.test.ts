@@ -31,19 +31,18 @@ it.each([[false, false, false, false], [true, false, false, false], [false, true
       ] } } : {}),
     },
     body: { id: 'body', name: 'Body', keepUnusedPins: keep, nextOrdinal: nested ? 10 : 0,
-      nodes: nested ? { nest: { id: 'nest', type: '#nested', values: {} } }
-        : repeat ? { retained: { id: 'retained', type: 'Pass', values: {} } } : {},
+      nodes: nested ? { nest: { id: 'nest', type: '#nested', values: {} } } : {},
       links: {}, nets: {}, reroutes: {}, boundary: { body: [] } },
     ...(nested ? { nested: { id: 'nested', name: 'Nested', nextOrdinal: 0,
-      nodes: repeat ? { retained: { id: 'retained', type: 'Pass', values: {} } } : {},
+      nodes: {},
       links: {}, nets: {}, reroutes: {}, boundary: { body: [] } } } : {}),
   }, view: { graphs: { root: { nodes: {
     source: { position: { x: 0, y: 100 } }, moving: { position: { x: 250, y: 100 } }, sink: { position: { x: 1100, y: 100 } },
     box: { position: { x: 500, y: 100 }, frame: { open: true, width: 500, height: 400 } },
     copy: { position: { x: 500, y: 700 }, frame: { open: true, width: 500, height: 400 } },
   } }, body: { nodes: nested ? { nest: { position: { x: 20, y: 20 }, frame: { open: true, width: 350, height: 280 } } }
-    : repeat ? { retained: { position: { x: 220, y: 220 } } } : {} },
-    ...(nested ? { nested: { nodes: repeat ? { retained: { position: { x: 220, y: 160 } } } : {} } } : {}),
+    : {} },
+    ...(nested ? { nested: { nodes: {} } } : {}),
   } } })
   expect(loaded.diagnostics).toEqual([])
   const initial = loaded.document!
@@ -69,11 +68,11 @@ it.each([[false, false, false, false], [true, false, false, false], [false, true
   const destination = sceneOf(initial).nodes.find((node) => node.frame?.graphId === owner)!.frame!
   drop('moving', destination.offsetX + 60, destination.offsetY + 55)
   expect(store.doc.graphs.root!.nodes.moving).toBeUndefined()
-  expect(Object.keys(store.doc.graphs[owner]!.nodes)).toHaveLength(repeat ? 2 : 1)
+  expect(Object.keys(store.doc.graphs[owner]!.nodes)).toHaveLength(1)
   const inside = store.doc
   const shared = sceneOf(inside).nodes.filter((node) => node.source?.graphId === owner)
-  expect(shared).toHaveLength(repeat ? 4 : 2)
-  const placed = shared.find((node) => node.source?.nodeId !== 'retained')!
+  expect(shared).toHaveLength(2)
+  const placed = shared[0]!
   expect({ x: placed.x, y: placed.y }).toEqual({ x: destination.offsetX + 60, y: destination.offsetY + 55 })
   expect(Object.values(inside.graphs.root!.links).map((link) => ({ from: link.from, to: link.to }))).toEqual(entered ? [] : [
     { from: { node: 'source', port: 'out' }, to: { node: 'box', port: 'in' } },
@@ -88,12 +87,15 @@ it.each([[false, false, false, false], [true, false, false, false], [false, true
     ...initial.graphs, root: { ...initial.graphs.root!, nextOrdinal: entered ? 10 : 12 }, [owner]: { ...initial.graphs[owner]!, nextOrdinal: 1 },
   } })
   expect(store.redo()).toBe(true)
-  const inner = sceneOf(store.doc).nodes.find((node) => node.source?.graphId === owner && node.source.nodeId !== 'retained')!
+  const inner = sceneOf(store.doc).nodes.find((node) => node.source?.graphId === owner)!
+  const stripBefore = sceneOf(store.doc).nodes.find((node) => node.id === 'box')!.frame!.stripHeight
+  if (repeat) expect(stripBefore).toBeGreaterThan(0)
   const pinLabels = (doc: WorkflowDocument) => sceneOf(doc).nodes.find((node) => node.frame?.graphId === owner)!.layout.pins
     .map((pin) => ({ id: pin.portId, direction: pin.direction, label: pin.label }))
   const labelsBefore = pinLabels(store.doc)
   const outsideId = drop(inner.id, 220, 300)
-  expect(Object.keys(store.doc.graphs[owner]!.nodes)).toEqual(repeat ? ['retained'] : [])
+  expect(Object.keys(store.doc.graphs[owner]!.nodes)).toEqual([])
+  if (repeat) expect(sceneOf(store.doc).nodes.find((node) => node.id === 'box')!.frame!.stripHeight).toBe(stripBefore)
   if (keep) expect(pinLabels(store.doc)).toEqual(labelsBefore)
   else for (const side of ['inputs', 'outputs'] as const)
     expect(boundaryItems(store.doc.graphs[owner]!.boundary, side)).toEqual([])
@@ -220,7 +222,7 @@ it.each([false, true])('moves a wired selection with its reroute and group, pres
   }
 })
 
-it('moves an occurrence-wired node out without losing its receiver, restoring the local wire on Undo', () => {
+it.each([false, true])('moves an occurrence-wired node out without losing its receiver or other-use wires, restoring them on Undo (keep pins: %s)', (keep) => {
   const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: true,
     body: [{ kind: 'input', id: 'in', type: { kind: 'concrete', name: 'INT' }, optional: true },
       { kind: 'output', id: 'out', type: { kind: 'concrete', name: 'INT' } }] }
@@ -228,15 +230,24 @@ it('moves an occurrence-wired node out without losing its receiver, restoring th
   const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'local-drop', root: 'root', graphs: {
     root: { id: 'root', name: 'Root', nextOrdinal: 10, nodes: {
       source: { id: 'source', type: 'Pass', values: {} }, box: { id: 'box', type: '#body', values: {} },
-    }, links: { before: { id: 'before', from: { node: 'source', port: 'out' }, to: { node: 'box', port: 'used' } } }, nets: {}, reroutes: {} },
-    body: { id: 'body', name: 'Body', nextOrdinal: 10, nodes: {
+      other: { id: 'other', type: 'Pass', values: {} }, copy: { id: 'copy', type: '#body', values: {} },
+      sink: { id: 'sink', type: 'Pass', values: {} },
+    }, links: { before: { id: 'before', from: { node: 'source', port: 'out' }, to: { node: 'box', port: 'used' } },
+      otherInput: { id: 'otherInput', from: { node: 'other', port: 'out' }, to: { node: 'copy', port: 'used' } },
+      otherOutput: { id: 'otherOutput', from: { node: 'copy', port: 'feed' }, to: { node: 'sink', port: 'in' } },
+    }, nets: {}, reroutes: {} },
+    body: { id: 'body', name: 'Body', keepUnusedPins: keep, nextOrdinal: 10, nodes: {
       moving: { id: 'moving', type: 'Pass', values: {} }, retained: { id: 'retained', type: 'Pass', values: {} },
+      unrelated: { id: 'unrelated', type: 'Pass', values: {} },
     }, links: {}, nets: {}, reroutes: {}, boundary: { body: [
       { id: 'used', kind: 'input', binds: { kind: 'port', node: 'moving', port: 'in' } },
       { id: 'feed', kind: 'output', binds: { kind: 'port', node: 'moving', port: 'out' } },
+      { id: 'localFeed', kind: 'output', binds: { kind: 'port', node: 'retained', port: 'out' } },
     ] } },
   }, view: { graphs: {
-    root: { nodes: { source: { position: { x: 0, y: 0 } }, box: { position: { x: 600, y: 100 }, frame: { open: true, width: 500, height: 400 } } } },
+    root: { nodes: { source: { position: { x: 0, y: 0 } }, box: { position: { x: 600, y: 100 }, frame: { open: true, width: 500, height: 400 } },
+      copy: { position: { x: 600, y: 700 }, frame: { open: true, width: 500, height: 400 } },
+    } },
     body: { nodes: { moving: { position: { x: 40, y: 70 } }, retained: { position: { x: 250, y: 200 } } } },
   } } })
   expect(loaded.diagnostics).toEqual([])
@@ -249,6 +260,14 @@ it('moves an occurrence-wired node out without losing its receiver, restoring th
   })
   expect(local).toBeDefined()
   expect(store.dispatch(local!.invocation).ok).toBe(true)
+  const otherLocal = planOccurrenceLinkCommand(store.doc, resolve, { command: 'occurrence.link.connect',
+    owner: { instancePath: [], node: asNodeId('copy') }, bodyGraph: 'body',
+    from: { kind: 'boundary', occurrence: { instancePath: [], node: asNodeId('copy') }, address: { port: asPortId('localFeed') },
+      route: [{ graph: store.doc.graphs.body!.id, boundaryId: 'localFeed', binding: { kind: 'port', node: asNodeId('retained'), port: asPortId('out') } }] },
+    to: { kind: 'body', endpoint: { node: asNodeId('unrelated'), port: asPortId('in') } },
+  })
+  expect(otherLocal).toBeDefined()
+  expect(store.dispatch(otherLocal!.invocation).ok).toBe(true)
   const before = store.doc
   const sceneOf = (document: WorkflowDocument) => buildScene({ document, graphId: 'root', resolve: documentResolver(document, resolve),
     tokens: defaultTokens, measure: (text) => text.length * 7, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
@@ -262,16 +281,20 @@ it('moves an occurrence-wired node out without losing its receiver, restoring th
   expect(planned).toBeDefined()
   expect(store.dispatch(planned!.invocation).ok).toBe(true)
   const outside = planned!.nodeIds[0]!
-  expect(Object.keys(store.doc.graphs.body!.nodes)).toEqual(['retained'])
+  expect(Object.keys(store.doc.graphs.body!.nodes)).toEqual(['retained', 'unrelated'])
   expect(Object.values(store.doc.graphs.root!.links).map((link) => ({ from: link.from, to: link.to }))).toEqual(expect.arrayContaining([
     { from: { node: 'source', port: 'out' }, to: { node: outside, port: 'in' } },
     { from: { node: outside, port: 'out' }, to: { node: 'box', port: 'used' } },
   ]))
-  expect(Object.keys(store.doc.graphs.root!.links)).toHaveLength(2)
+  expect(store.doc.graphs.root!.links.otherInput).toEqual(before.graphs.root!.links.otherInput)
+  expect(store.doc.graphs.root!.links.otherOutput).toEqual(keep ? before.graphs.root!.links.otherOutput : undefined)
+  expect(Object.keys(store.doc.graphs.root!.links)).toHaveLength(keep ? 4 : 3)
   expect(store.doc.graphs.body!.boundary!.body).toEqual(expect.arrayContaining([
     expect.objectContaining({ id: 'used', binds: { kind: 'port', node: 'retained', port: 'in' } }),
   ]))
   expect(Object.values(store.doc.occurrenceTopologies!)[0]!.links).toEqual({})
+  expect(Object.values(store.doc.occurrenceTopologies!).find((topology) => topology.owner.node === 'copy')).toEqual(
+    Object.values(before.occurrenceTopologies!).find((topology) => topology.owner.node === 'copy'))
   expect(store.undo()).toBe(true)
   expect(store.doc.occurrenceTopologies).toEqual(before.occurrenceTopologies)
   expect(store.doc.graphs.body).toEqual(before.graphs.body)
