@@ -39,7 +39,7 @@ import {
   type ElaboratedInput,
   type ElaboratedInterface,
 } from '../schema/elaborate.js'
-import { applyUse, defaultValuesOf, keyPosition, memberKeyAt, memberLimitOf, memberRowsOf } from '../schema/body.js'
+import { applyUse, initialValuesOf, keyPosition, memberKeyAt, memberLimitOf, memberRowsOf } from '../schema/body.js'
 import {
   canonicalTypeIdOf,
   inputsOf,
@@ -852,14 +852,14 @@ function planReplacementForCase(
   }
 
   // -- Values + input connections -------------------------------------------
-  const values: Record<string, Json> = defaultValuesOf(target) as Record<string, Json>
+  const values: Record<string, Json> = initialValuesOf(target) as Record<string, Json>
   const dynamic: Record<string, DynamicPortState> = {}
   const controllers: Record<string, string> = {}
   const helperValues = new Map<string, Record<string, Json>>()
   const helperDynamic = new Map<string, Record<string, DynamicPortState>>()
   const helperControllers = new Map<string, Record<string, string>>()
   for (const [localId, helper] of helperTargets) {
-    helperValues.set(localId, { ...(defaultValuesOf(helper.schema) as Record<string, Json>) })
+    helperValues.set(localId, { ...(initialValuesOf(helper.schema) as Record<string, Json>) })
     helperDynamic.set(localId, {})
     helperControllers.set(localId, {})
   }
@@ -1272,7 +1272,13 @@ function planReplacementForCase(
     let out: Json = raw
     if (mapping.kind === 'value' && mapping.transform) {
       const t = mapping.transform
-      if (t.kind === 'enumRename') {
+      if (t.kind === 'prefix') {
+        if (typeof raw !== 'string') {
+          errors.push(diag('error', 'replace.transform.prefix', `replace: '${mapping.input}' is not text; cannot prefix`))
+          return
+        }
+        out = t.text + raw
+      } else if (t.kind === 'enumRename') {
         if (typeof raw !== 'string' || t.map[raw] === undefined) {
           errors.push(
             diag('error', 'replace.transform.enum', `replace: value '${String(raw)}' of '${mapping.input}' has no rename mapping`),

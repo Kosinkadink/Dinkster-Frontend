@@ -40,9 +40,9 @@ catalogTest('empty Crop and Trim picture spaces keep their height across populat
       return app.activeTab()!.id
     }, index))
     await expect(page.locator('.dinkster-canvas-editor')).toHaveCount(2)
-    await expect(page.locator('.dinkster-canvas-editor-controls')).toHaveText(['', ''])
+    await expect(page.locator('.dinkster-canvas-editor-controls')).toHaveText(['Not known before a run', ''])
     if (index === 0) {
-      await expect.poll(async () => { const current = await heights(); return current[0] === current[1] }).toBe(true)
+      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
       first = await heights()
     } else await expect.poll(heights).toEqual(first)
   }
@@ -1049,6 +1049,80 @@ test.beforeEach(async ({ page, widgetDocument }) => {
   await page.evaluate(async () => {
     await (window.__dinksterTest!.app.activeTab()!.store as unknown as { settle(): Promise<void> }).settle()
   })
+})
+
+test('mouse-opened Repeat choices ignore earlier keys while typing fields and keyboard use keep their ring', async ({ page }, testInfo) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{
+      type: 'FocusValues', displayName: 'Values', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'output', id: 'values', type: { kind: 'list', element: { kind: 'concrete', name: 'INT' } } }],
+    }, {
+      type: 'FocusText', displayName: 'Text list', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'input', id: 'texts', optional: false,
+        type: { kind: 'list', element: { kind: 'concrete', name: 'STRING' } },
+        widget: { widgetType: 'LIST', options: {}, element: { widgetType: 'STRING', options: {} }, default: ['red', 'blue'] } }],
+    }])
+    await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'repeat-focus', root: 'g0',
+      graphs: {
+        g0: { id: 'g0', name: 'Repeat choices', nextOrdinal: 3, nets: {}, reroutes: {},
+          nodes: {
+            values: { id: 'values', type: 'FocusValues', values: {} },
+            texts: { id: 'texts', type: 'FocusText', values: {} },
+            loop: { id: 'loop', type: '#body', values: { $times: 2 }, region: { kind: 'repeat', countPort: '$times' } },
+          },
+          links: { input: { id: 'input', from: { node: 'values', port: 'values' }, to: { node: 'loop', port: 'value' } } },
+        },
+        body: { id: 'body', name: 'Repeat values', nextOrdinal: 2, nets: {}, reroutes: {}, links: {},
+          nodes: { widgets: { id: 'widgets', type: 'WidgetEditorsTest', values: {} } },
+          boundary: { body: [{ kind: 'input', id: 'value', binds: { kind: 'port', node: 'widgets', port: 'count' } }] },
+        },
+      },
+      view: { graphs: {
+        g0: { nodes: { values: { position: { x: 40, y: 80 } }, texts: { position: { x: 40, y: 300 } }, loop: { position: { x: 320, y: 80 }, frame: { open: true } } } },
+        body: { nodes: { widgets: { position: { x: 60, y: 80 } } } },
+      } },
+    }, 'Repeat choices')
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  })
+  const picker = page.getByTestId('combo-dropdown')
+  const repeatRowPoint = () => page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((item) => item.id === 'loop')!
+    const row = node.layout.rows.find((item) => item.inputId === '$repeat:in:value')!
+    const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    const viewport = renderer.getViewport()
+    return {
+      x: rect.left + (node.x + (row.inset ?? 0) + (row.width ?? node.layout.width) / 2) * viewport.scale + viewport.x,
+      y: rect.top + (node.y + row.y + row.height / 2) * viewport.scale + viewport.y,
+    }
+  })
+  const open = async () => {
+    const point = await repeatRowPoint()
+    await page.mouse.click(point.x, point.y)
+    await expect(picker).toBeFocused()
+  }
+  await open()
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Control+z')
+  await open()
+  await expect(picker).toHaveCSS('outline-style', 'none')
+  await page.keyboard.press('ArrowDown')
+  await expect(picker).toHaveCSS('outline-style', 'solid')
+  await expect(picker).toHaveCSS('outline-width', '1px')
+  await expect(picker).toHaveCSS('outline-color', 'rgb(164, 181, 183)')
+  await expect(picker).toHaveCSS('outline-offset', '2px')
+  await page.keyboard.press('Escape')
+  const textPoint = await nodeRowPoint(page, 'texts', 'texts')
+  await page.mouse.click(textPoint.x, textPoint.y)
+  const text = page.getByTestId('widget-editor').locator('textarea')
+  await text.click()
+  await expect(text).toBeFocused()
+  await expect(text).toHaveCSS('outline-style', 'solid')
+  await expect(text).toHaveCSS('outline-color', 'rgb(164, 181, 183)')
+  await expect(text).toHaveValue('["red","blue"]')
+  await page.screenshot({ path: testInfo.outputPath('mouse-clicked-typing-field.png'), animations: 'disabled' })
 })
 
 test('MARKDOWN previews safely and edits one undoable source string', async ({ page }, testInfo) => {

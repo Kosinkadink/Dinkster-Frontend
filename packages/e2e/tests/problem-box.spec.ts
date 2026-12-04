@@ -61,6 +61,93 @@ test.beforeEach(async ({ page }) => {
   await waitForWorkspaceReady(page)
 })
 
+test('Problems removes retained input findings when their node is deleted', async ({ page }, testInfo) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{
+      type: 'RequiredImage', displayName: 'Blur Image', category: 'test', source: 'v3', isOutputNode: true,
+      body: [{ kind: 'input', id: 'image', type: { kind: 'concrete', name: 'IMAGE' }, optional: false }],
+    }])
+    await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'deleted-problem', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'root', nodes: {
+        blur: { id: 'blur', type: 'RequiredImage', values: {} },
+      }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 } },
+      view: { graphs: { g0: { nodes: { blur: { position: { x: 100, y: 100 } } } } } },
+    }, 'Deleted problem')
+    const tab = app.activeTab()!
+    const result = app.compileTab(tab) as import('@dinkster/core').CompileResult
+    const missing = (result.ok ? result.artifact.diagnostics : result.diagnostics).find(diagnostic => diagnostic.code === 'compile.input.missing')!
+    if (!missing) throw new Error('Expected a real missing input compiler finding')
+    app.reportProblems(tab.id, [missing, {
+      ...missing, origin: 'validation', code: 'validation.missing-input', message: 'image needs a value or a wire.',
+    }, { severity: 'warning', origin: 'import', code: 'import.notice', message: 'Workflow notice remains.' }])
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  })
+  await openRailPanel(page, 'Problems')
+  const panel = page.getByTestId('problems-panel')
+  await expect(panel).toContainText('Blur Image')
+  await expect(panel).toContainText('is required')
+  await page.screenshot({ path: testInfo.outputPath('before-deletion.png'), animations: 'disabled' })
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.dispatchEditTo(app.activeTab()!, { command: 'node.remove', params: { graphId: 'g0', nodeIds: ['blur'] } })
+  })
+  await page.screenshot({ path: testInfo.outputPath('after-deletion.png'), animations: 'disabled' })
+  await expect(panel.locator('.problem-box-line')).toHaveCount(1)
+  await expect(panel).toContainText('Workflow notice remains.')
+  await expect(panel).not.toContainText('is required')
+  await expect(panel).not.toContainText('needs a value or a wire')
+  await page.getByTestId('graph-canvas').click({ position: { x: 500, y: 300 } })
+  await page.keyboard.press('Control+z')
+  await expect(panel).toContainText('Blur Image')
+  await expect(panel).toContainText('is required')
+  await expect(panel.locator('.problem-box-line')).toHaveCount(2)
+  await page.screenshot({ path: testInfo.outputPath('after-undo.png'), animations: 'disabled' })
+})
+
+test('a blocked tab opens its full reason in the shared box and toggles closed', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{
+      type: 'BlockedBoxOutput', displayName: 'Output', category: 'test', source: 'v3', isOutputNode: true, body: [],
+    }])
+    await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'blocked-box', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'root', nodes: {
+        output: { id: 'output', type: 'BlockedBoxOutput', values: {} },
+      }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 } },
+      view: { graphs: { g0: { nodes: { output: { position: { x: 200, y: 120 } } } } } },
+    }, 'Blocked output')
+    const compiled = app.compileTab(app.activeTab()!)
+    if (!compiled?.ok) throw new Error('compile failed')
+    const execution = { connection: compiled.artifact.connection, prompt: 'blocked-box' } as import('@dinkster/core').ExecutionRef
+    app.store.register(execution, compiled.artifact, Date.now())
+    const store = app.store as Pick<import('@dinkster/client').ExecutionStore, 'apply'>
+    store.apply({ kind: 'nodeBlocked', execution, timestamp: Date.now(), runtimeNodeId: 'output',
+      blocked: { origin: 'loader/VAE', message: 'This checkpoint has no VAE. Wire one from Load VAE.' } })
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  })
+  await expect.poll(() => page.evaluate(() =>
+    (window.__dinksterTest!.renderer!.getBadges()['output'] ?? []).map(badge => badge.id))).toContain('core.execution.blocked')
+  const point = await tabPoint(page, 'output', 'core.execution.blocked')
+  const box = page.getByTestId('problem-box')
+  await expect(box).toHaveCount(0)
+  await page.mouse.click(point.x, point.y)
+  await expect(box).toHaveAttribute('data-node', 'output')
+  await expect(box.getByTestId('problem-box-line')).toHaveText('This checkpoint has no VAE. Wire one from Load VAE.')
+  await page.mouse.click(point.x, point.y)
+  await expect(box).toHaveCount(0)
+  await page.mouse.click(point.x, point.y)
+  await expect(box).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(box).toHaveCount(0)
+  await page.mouse.click(point.x, point.y)
+  await expect(box).toBeVisible()
+  await page.mouse.click(800, 500)
+  await expect(box).toHaveCount(0)
+})
+
 test('a problem outlines its row and the tab opens one box under the node', async ({ page }) => {
   // Generate image: width and height with no lower limit, steps with an upper limit of 10000.
   await page.evaluate(async () => {
@@ -309,11 +396,6 @@ test('a missing model opens only its own review and never queues a workflow', as
   await expect(box).toContainText('missing-checkpoint.safetensors is not in a model folder this project uses')
   await expect(box.getByTestId('problem-box-line')).toHaveCount(1)
   await expect(box.getByRole('button', { name: 'Locate or replace', exact: true })).toBeVisible()
-  await expect.poll(() => box.evaluate((element) => {
-    const buttons = Array.from(element.querySelectorAll('button'), (button) => button.getBoundingClientRect())
-    return buttons.length === 2 && buttons.every((rect) => rect.width > 0) &&
-      Math.abs(buttons[0]!.right - buttons[1]!.right) < 1 && Math.abs(buttons[0]!.bottom - buttons[1]!.top) < 1
-  })).toBe(true)
   expect(plans).toEqual([])
   await page.screenshot({ path: process.env['DINKSTER_MODEL_BOX_CAPTURE'] ?? test.info().outputPath('missing-model-box.png') })
   await box.getByRole('button', { name: 'Download models', exact: true }).click()

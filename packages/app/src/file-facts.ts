@@ -22,6 +22,11 @@ export class FileFacts {
   readonly read: NonNullable<ElaborateOptions['fileFacts']> = (digest) =>
     this.active ? this.entries.get(digest)?.facts : undefined
 
+  snapshot(): NonNullable<ElaborateOptions['fileFacts']> {
+    const facts = new Map(this.active ? [...this.entries].map(([digest, entry]) => [digest, entry.facts]) : [])
+    return (digest) => facts.get(digest)
+  }
+
   reason(digest: string): string | undefined {
     return this.active ? this.entries.get(digest)?.reason : undefined
   }
@@ -71,7 +76,20 @@ export class FileFacts {
     return entry.completion
   }
 
-  /** Reconnects, identity changes and library grants retire even warm answers. */
+  /** New files can satisfy failed reads without changing facts for immutable content. */
+  retryUnknown(): boolean {
+    let changed = false
+    for (const [digest, entry] of this.entries) {
+      if (entry.facts !== undefined) continue
+      entry.controller.abort()
+      this.entries.delete(digest)
+      changed = true
+    }
+    if (changed) this.generation.update((value) => value + 1)
+    return changed
+  }
+
+  /** Reconnects and authority changes retire even warm answers. */
   reset(active = this.active): void {
     this.active = active
     for (const entry of this.entries.values()) entry.controller.abort()

@@ -1,4 +1,5 @@
 import type { DinksterConnection, MountSettings } from '@dinkster/client'
+import { retainedPageRead } from '@dinkster/ui'
 
 /** Stored names the engine creates; they read as words. A name the person gave is shown as given. */
 export const placeWords = ['models', 'output', 'imports', 'input', 'downloads'] as const
@@ -16,9 +17,14 @@ export const normalizedPath = (value: string) => value.replaceAll('\\', '/').rep
  * with a plain mount; neither is a save place.
  */
 export async function fetchSavePlaces(connection: Pick<DinksterConnection, 'fetchMountSettings' | 'fetchModelSettings'>): Promise<MountSettings> {
-  const [settings, models] = await Promise.all([connection.fetchMountSettings(), connection.fetchModelSettings().catch(() => undefined)])
-  const modelMounts = new Set(models?.locations.flatMap((location) => location.mounts) ?? [])
-  const modelFolders = new Set(models?.locations.map((location) => normalizedPath(location.path)) ?? [])
+  const [settings, models] = await Promise.all([connection.fetchMountSettings(), connection.fetchModelSettings()])
+  const modelMounts = new Set(models.locations.flatMap((location) => location.mounts))
+  const modelFolders = new Set(models.locations.map((location) => normalizedPath(location.path)))
   return { ...settings, mounts: settings.mounts.filter((mount) => mount.source !== 'shared-models' && !modelMounts.has(mount.id)
     && (mount.path === undefined || !modelFolders.has(normalizedPath(mount.path)))) }
+}
+
+export function savePlacesRead(connection: DinksterConnection) {
+  return retainedPageRead(connection, JSON.stringify(['save-places', connection.principalGeneration.get()]),
+    () => fetchSavePlaces(connection))
 }

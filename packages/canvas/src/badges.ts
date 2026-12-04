@@ -7,7 +7,7 @@
  * shows. Badges are pure view state; they never touch the document.
  */
 
-import { t, type NodeProgress, type NodeRunState } from '@dinkster/core'
+import { subgraphDefIdOf, t, type NodeProgress, type NodeRunState, type WorkflowDocument } from '@dinkster/core'
 import { frameOccludedAt, type Scene, type SceneNode } from './scene.js'
 import { CANVAS_DETAIL_MIN_SCALE, canvasPaintTokens, defaultTokens, type DesignTokens } from './tokens.js'
 import type { CanvasIconName } from './toolbox.js'
@@ -33,8 +33,13 @@ export interface NodeBadge {
   readonly neutralGround?: true
   /** Vector icon before the words. */
   readonly icon?: CanvasIconName
-  /** A number a title mark paints after its icon. */
+  /** A number a title mark paints after its icon; a bare mark paints it before, as "x24". */
   readonly count?: number
+  /**
+   * A title mark drawn as its icon alone in `color`, without a tab. Its
+   * words (`glyph`) follow the title only when they fit after the whole title.
+   */
+  readonly bare?: true
 }
 
 /** node id -> badges; each lane lays out in list order from its start. */
@@ -85,6 +90,35 @@ export const SUBGRAPH_BADGE: NodeBadge = { id: 'core.subgraph', glyph: 'Subgraph
 export const subgraphBadge = (occurrences: number): NodeBadge => occurrences >= 2
   ? { ...SUBGRAPH_BADGE, count: occurrences }
   : SUBGRAPH_BADGE
+
+/** Count definition instances once per reachable graph, as the title mark shows them. */
+export function subgraphOccurrenceCounts(doc: WorkflowDocument): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>()
+  const visited = new Set<string>()
+  const pending: string[] = [doc.root]
+  while (pending.length > 0) {
+    const graphId = pending.pop()!
+    if (visited.has(graphId)) continue
+    visited.add(graphId)
+    const graph = doc.graphs[graphId]
+    if (graph === undefined) continue
+    for (const node of Object.values(graph.nodes)) {
+      const defId = subgraphDefIdOf(node.type)
+      if (defId === undefined) continue
+      counts.set(defId, (counts.get(defId) ?? 0) + 1)
+      pending.push(defId)
+    }
+  }
+  return counts
+}
+
+/** The title mark's full width, shared by automatic sizing and painting. */
+export function titleBadgeWidth(count: number | undefined, measureLabel: (text: string) => number): number {
+  const mark = canvasPaintTokens.badge.mark
+  return count === undefined ? mark.size
+    : mark.padding * 2 + mark.iconSize + mark.gap + Math.ceil(measureLabel(String(count)))
+}
+
 export const ERROR_BADGE: NodeBadge = { id: 'core.error', glyph: 'Error', icon: 'circle-x', placement: 'below', color: canvasPaintTokens.badge.colors.executionError, neutralGround: true }
 /**
  * Runtime error tab on the node's bottom edge - the ONE visual for the job
@@ -112,7 +146,6 @@ export const executionBlockedBadge = (message: string): NodeBadge => ({
   glyph: `Blocked: ${message}`,
   icon: 'lock',
   placement: 'below',
-  interactive: false,
   color: canvasPaintTokens.badge.colors.warning,
   neutralGround: true,
 })
@@ -247,9 +280,7 @@ export function layoutNodeBadges(
   let markRight = node.x + node.layout.width - (node.layout.headerHeight - mark.size) / 2
   for (const badge of badges) {
     if (badge.placement !== 'title') continue
-    const width = badge.count === undefined
-      ? mark.size
-      : mark.padding * 2 + mark.iconSize + mark.gap + labelWidth(String(badge.count))
+    const width = titleBadgeWidth(badge.count, (text) => labelWidth(badge.bare === true ? `x${text}` : text))
     markRight -= width
     result.push({
       x: markRight, y: node.y + node.layout.headerHeight / 2 - mark.size / 2,

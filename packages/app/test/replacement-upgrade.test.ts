@@ -248,6 +248,8 @@ describe('native open-time replacement', () => {
         widget: { type: 'NUMBER', min: 0 }, onEdit: [{ step: 'set', field: 'offset', value: { value: 999 } }] },
       { kind: 'input', id: 'offset', type: { kind: 'concrete', types: ['FLOAT'] }, default: 0,
         widget: { type: 'NUMBER', min: 0 } },
+      { kind: 'input', id: 'remembered', type: { kind: 'concrete', types: ['FLOAT'] }, default: 0,
+        widget: { type: 'NUMBER', min: 0 } },
     ] } } }))
     const source = document()
     await app.openDocument({ ...source, graphs: { g0: { ...source.graphs.g0, links: {}, nodes: {
@@ -256,6 +258,19 @@ describe('native open-time replacement', () => {
     const tab = app.activeTab()!
     const values = () => tab.store.doc.graphs.g0!.nodes.first!.values
     expect(values()).toEqual({ unit: 'pixels', amount: 120, offset: 7 })
+    const analyzed = await app.prepareEditInBackground(tab, { command: 'node.setValue', params: {
+      graphId: 'g0', nodeId: 'first', inputId: 'unit', value: 'percent',
+    } })
+    expect(analyzed.ok).toBe(true)
+    expect(analyzed.analysis?.parts.map(({ field, steps }) => ({ field, steps: steps.length }))).toEqual([{ field: 'unit', steps: 2 }])
+    expect(values()).toEqual({ unit: 'pixels', amount: 120, offset: 7 })
+    if (!analyzed.ok) return
+    expect(analyzed.document.graphs.g0!.nodes.first!.values).toEqual({ unit: 'percent', amount: 60, offset: 127 })
+    expect(analyzed.commit().ok).toBe(true)
+    expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127 })
+    expect(tab.store.undo()).toBe(true)
+    expect(values()).toEqual({ unit: 'pixels', amount: 120, offset: 7 })
+    expect(tab.store.canUndo).toBe(false)
     expect((await app.dispatchEditTo(tab, { command: 'node.setValue', params: {
       graphId: 'g0', nodeId: 'first', inputId: 'unit', value: 'percent',
     } })).ok).toBe(true)
@@ -270,6 +285,175 @@ describe('native open-time replacement', () => {
     expect((await app.dispatchEditTo(tab, { command: 'batch', params: { invocations: [{ command: 'node.setValue', params: {
       graphId: 'g0', nodeId: 'first', inputId: 'unit', value: 'percent' } }] } })).ok).toBe(true)
     expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127 })
+    const backToPixels = { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'first', inputId: 'unit', value: 'pixels' } }
+    backend.keptRegistry.set(backend.registry.get())
+    const online = await app.prepareEditInBackground(tab, backToPixels)
+    expect(online.ok).toBe(true)
+    expect(online.analysis?.parts).toHaveLength(1)
+    backend.registry.set(undefined)
+    if (online.ok) expect(online.commit().ok).toBe(false)
+    const offline = await app.prepareEditInBackground(tab, backToPixels)
+    expect(offline.ok).toBe(true)
+    expect(offline.analysis).toEqual({ parts: [], numberFixes: [] })
+    expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127 })
+
+    backend.registry.set(backend.keptRegistry.get())
+    expect(tab.store.undo()).toBe(true)
+    const original = values()
+    app.editCompanions.add((owner, _invocation, after) => owner === tab ? { command: 'node.setValue', params: {
+      graphId: 'g0', nodeId: 'first', inputId: 'remembered', value: after.graphs.g0!.nodes.first!.values.amount!,
+    } } : undefined)
+    const directParams = { graphId: 'g0', nodeId: 'first', inputId: 'unit', value: 'percent' }
+    const direct = app.prepareEditInBackground(tab, { command: 'node.setValue', params: directParams })
+    directParams.value = 'pixels'
+    const captured = await direct
+    expect(captured.ok).toBe(true)
+    if (!captured.ok) return
+    expect(captured.commit().ok).toBe(true)
+    expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127, remembered: 120 })
+    expect(tab.store.undo()).toBe(true)
+    expect(values()).toEqual(original)
+    let release!: () => void
+    let began!: () => void
+    const blocked = new Promise<void>((resolve) => { release = resolve })
+    const started = new Promise<void>((resolve) => { began = resolve })
+    const prepare = tab.store.prepareDispatchAsync!.bind(tab.store)
+    let hold = true
+    const gate = vi.spyOn(tab.store as { prepareDispatchAsync: typeof prepare }, 'prepareDispatchAsync').mockImplementation((invocation, evaluate) =>
+      prepare(invocation, async (...args) => {
+        if (hold) { hold = false; began(); await blocked }
+        return evaluate(...args)
+      }))
+    const params = { graphId: 'g0', nodeId: 'first', inputId: 'unit', value: 'percent' }
+    const first = app.dispatchEditInBackground(tab, { command: 'node.setValue', params })
+    expect(app.pendingStoredValue(tab, 'g0', 'first', 'unit')).toBe('percent')
+    params.value = 'pixels'
+    const second = app.dispatchEditInBackground(tab, backToPixels)
+    await started
+    expect(values()).toEqual(original)
+    expect(app.pendingEdits.get().get(tab.store)?.map((edit) => (edit.params as JsonObject).value)).toEqual(['percent', 'pixels'])
+    expect(app.pendingStoredValue(tab, 'g0', 'first', 'unit')).toBe('pixels')
+    release()
+    expect((await first).ok).toBe(true)
+    expect((await second).ok).toBe(true)
+    expect(values()).toEqual({ unit: 'pixels', amount: 120, offset: 187, remembered: 60 })
+    expect(app.pendingEdits.get().has(tab.store)).toBe(false)
+    expect(tab.store.undo()).toBe(true)
+    expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127, remembered: 120 })
+    expect(tab.store.undo()).toBe(true)
+    expect(values()).toEqual(original)
+    expect(tab.store.canUndo).toBe(false)
+    const refused = app.dispatchEditInBackground(tab, { command: 'unknown', params: {} })
+    const following = app.dispatchEditInBackground(tab, { command: 'node.setValue', params: { ...params, value: 'percent' } })
+    expect((await refused).ok).toBe(false)
+    expect((await following).ok).toBe(true)
+    expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127, remembered: 120 })
+    gate.mockRestore()
+
+    app.commands.get('edit.undo')!.run()
+    expect(values()).toEqual(original)
+    let releaseUndo!: () => void
+    let beganUndo!: () => void
+    const blockedUndo = new Promise<void>((resolve) => { releaseUndo = resolve })
+    const startedUndo = new Promise<void>((resolve) => { beganUndo = resolve })
+    let holdUndo = true
+    vi.spyOn(tab.store as { prepareDispatchAsync: typeof prepare }, 'prepareDispatchAsync').mockImplementation((invocation, evaluate) =>
+      prepare(invocation, async (...args) => {
+        if (holdUndo) { holdUndo = false; beganUndo(); await blockedUndo }
+        return evaluate(...args)
+      }))
+    const undone = app.dispatchEditInBackground(tab, { command: 'node.setValue', params: { ...params, value: 'percent' } })
+    await startedUndo
+    const undo = app.commands.get('edit.undo')!
+    const redo = app.commands.get('edit.redo')!
+    expect(undo.enabled!()).toBe(true)
+    expect(redo.enabled!()).toBe(false)
+    undo.run()
+    expect(values()).toEqual(original)
+    expect(app.pendingEdits.get().has(tab.store)).toBe(false)
+    expect(undo.enabled!()).toBe(false)
+    expect(redo.enabled!()).toBe(true)
+    const companions = [...app.editCompanions]
+    app.editCompanions.clear()
+    const unchanged = { command: 'node.setValue', params: { ...params, value: 'pixels' } }
+    expect((await app.dispatchTo(tab, { command: 'unknown', params: {} })).ok).toBe(false)
+    expect((await app.dispatchTo(tab, unchanged)).ok).toBe(true)
+    expect((await app.dispatchEditTo(tab, { command: 'unknown', params: {} })).ok).toBe(false)
+    expect((await app.dispatchEditTo(tab, unchanged)).ok).toBe(true)
+    expect(redo.enabled!()).toBe(true)
+    for (const companion of companions) app.editCompanions.add(companion)
+    redo.run()
+    expect(values()).toEqual(original)
+    releaseUndo()
+    expect((await undone).ok).toBe(false)
+    await vi.waitFor(() => expect(app.pendingEdits.get().has(tab.store)).toBe(false))
+    expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127, remembered: 120 })
+    expect(redo.enabled!()).toBe(false)
+    undo.run()
+    expect(values()).toEqual(original)
+    expect(undo.enabled!()).toBe(false)
+    expect(redo.enabled!()).toBe(true)
+
+    redo.run()
+    expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127, remembered: 120 })
+    const queuedPixels = app.dispatchEditInBackground(tab, backToPixels)
+    const queuedPercent = app.dispatchEditInBackground(tab, { command: 'node.setValue', params: { ...params, value: 'percent' } })
+    undo.run()
+    undo.run()
+    expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127, remembered: 120 })
+    undo.run()
+    expect(values()).toEqual(original)
+    expect((await queuedPixels).ok).toBe(false)
+    expect((await queuedPercent).ok).toBe(false)
+    redo.run()
+    expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127, remembered: 120 })
+    redo.run()
+    redo.run()
+    await vi.waitFor(() => expect(app.pendingEdits.get().has(tab.store)).toBe(false))
+    expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 307, remembered: 120 })
+    expect(redo.enabled!()).toBe(false)
+    undo.run()
+    expect(values()).toEqual({ unit: 'pixels', amount: 120, offset: 187, remembered: 60 })
+    undo.run()
+    expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127, remembered: 120 })
+
+    const abandoned = app.dispatchEditInBackground(tab, backToPixels)
+    undo.run()
+    tab.instancePath.set([...tab.instancePath.get()])
+    expect(redo.enabled!()).toBe(true)
+    redo.run()
+    expect(values()).toEqual({ unit: 'pixels', amount: 120, offset: 187, remembered: 60 })
+    expect((await abandoned).ok).toBe(false)
+
+    const cancelled = app.dispatchEditInBackground(tab, { command: 'node.setValue', params: { ...params, value: 'percent' } })
+    undo.run()
+    expect((await cancelled).ok).toBe(false)
+    expect((await app.dispatchEditInBackground(tab, { command: 'unknown', params: {} })).ok).toBe(false)
+    app.editCompanions.clear()
+    expect((await app.dispatchEditInBackground(tab, unchanged)).ok).toBe(true)
+    for (const companion of companions) app.editCompanions.add(companion)
+    expect(redo.enabled!()).toBe(true)
+    redo.run()
+    await vi.waitFor(() => expect(app.pendingEdits.get().has(tab.store)).toBe(false))
+    expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 307, remembered: 120 })
+
+    const olderMove = app.dispatchEditInBackground(tab, { command: 'node.move', params: {
+      graphId: 'g0', positions: { first: { x: 111, y: 222 } },
+    } })
+    undo.run()
+    const newerMove = app.dispatchEditInBackground(tab, { command: 'node.move', params: {
+      graphId: 'g0', positions: { first: { x: 333, y: 444 } },
+    } })
+    undo.run()
+    expect((await olderMove).ok).toBe(false)
+    expect((await newerMove).ok).toBe(false)
+    redo.run()
+    expect(redo.enabled!()).toBe(false)
+    await vi.waitFor(() => expect(app.pendingEdits.get().has(tab.store)).toBe(false))
+    expect(tab.store.doc.view.graphs.g0!.nodes.first!.position).toEqual({ x: 333, y: 444 })
+    expect(redo.enabled!()).toBe(false)
+    undo.run()
+    expect(tab.store.doc.view.graphs.g0!.nodes.first!.position).toEqual({ x: 100, y: 100 })
   })
 
   it('uses the active placement edit action, including inherited and explicitly cleared nested actions', async () => {
@@ -348,6 +532,23 @@ describe('native open-time replacement', () => {
     const tab = app.activeTab()!
     const values = () => tab.store.doc.graphs.g0!.nodes.first!.values
     const edit = (cap: number) => ({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'first', inputId: 'cap', value: cap } })
+    const analyzed = await app.prepareEditInBackground(tab, edit(13))
+    expect(analyzed.ok).toBe(true)
+    expect(analyzed.analysis?.numberFixes.map(({ valueKey, before, after }) => ({ valueKey, before, after })))
+      .toEqual([{ valueKey: 'amount', before: 16, after: 12 }])
+    expect(values()).toEqual({ amount: 16, cap: 20 })
+    if (!analyzed.ok) return
+    expect(analyzed.commit().ok).toBe(true)
+    expect(values()).toEqual({ amount: 12, cap: 13 })
+    expect(app.undoAdjustments(tab.id)).toBe(true)
+    expect(values()).toEqual({ amount: 16, cap: 13 })
+    expect(app.scanTabNumberFixes(tab)).toEqual([])
+    expect(tab.store.undo()).toBe(true)
+    expect(values()).toEqual({ amount: 12, cap: 13 })
+    expect(tab.store.undo()).toBe(true)
+    expect(values()).toEqual({ amount: 16, cap: 20 })
+    expect(tab.store.canUndo).toBe(false)
+    app.clearAdjustmentNotice(tab.id)
     expect((await app.dispatchEditTo(tab, { command: 'batch', params: { invocations: [edit(13)] } })).ok).toBe(true)
     expect(values()).toEqual({ amount: 12, cap: 13 })
     expect(tab.store.undo()).toBe(true)
@@ -365,6 +566,12 @@ describe('native open-time replacement', () => {
     expect(app.adjustmentNotices.get().has(tab.id)).toBe(false)
     app.settings.set('automaticFixes.numberOutsideLimits', 'apply')
     const added = tab.store.predictedNodeId('g0')!
+    const addition = await app.prepareEditInBackground(tab, { command: 'node.add', params: {
+      graphId: 'g0', type: 'Current', position: { x: 20, y: 40 }, values: { amount: 14, cap: 20 },
+    } })
+    expect(addition.ok).toBe(true)
+    expect(addition.analysis?.numberFixes.map(({ owner, before, after }) => ({ owner, before, after })))
+      .toEqual([{ owner: { graphId: 'g0', nodeId: added, valueKey: 'amount' }, before: 14, after: 12 }])
     expect((await app.dispatchEditTo(tab, { command: 'node.add', params: {
       graphId: 'g0', type: 'Current', position: { x: 20, y: 40 }, values: { amount: 14, cap: 20 },
     } })).ok).toBe(true)
@@ -627,6 +834,11 @@ describe('native open-time replacement', () => {
     let mounts: MountSettings = { mounts: [{ id: 'ready', mode: 'readwrite', state: 'ready' }],
       mountChangesAllowed: false }
     const fetchMounts = vi.spyOn(backend.connection, 'fetchMountSettings').mockImplementation(async () => mounts)
+    vi.spyOn(backend.connection, 'fetchModelSettings').mockResolvedValue({
+      settings: { version: 1, downloadLocation: null, locations: [] }, locations: [],
+      revision: 'initial', project: 'default', changesAllowed: false,
+      restartRequired: false, pendingRemovals: [],
+    })
     const source = document()
     await app.openDocument({ ...source, graphs: { g0: { ...source.graphs.g0, links: {}, nodes: {
       first: { id: 'first', type: 'Current', values: { target: { mount: 'absent', prefix: 'renders/portrait' }, amount: 14 } },

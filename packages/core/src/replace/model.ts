@@ -47,6 +47,8 @@ export type ValueTransform =
   | { readonly kind: 'scale'; readonly factor: number; readonly offset?: number }
   /** The member at `path` inside a stored object; a missing path leaves the target at its default. */
   | { readonly kind: 'field'; readonly path: readonly string[] }
+  /** Fixed text before a stored string; a non-string source is an ERROR. */
+  | { readonly kind: 'prefix'; readonly text: string }
 
 // ---------------------------------------------------------------------------
 // Mapping sources (what feeds one TARGET input)
@@ -229,6 +231,7 @@ const isPredicate = (v: unknown): v is ReplacementPredicate => {
 
 const isTransform = (v: unknown): v is ValueTransform => {
   if (!isObj(v)) return false
+  if (v.kind === 'prefix') return typeof v.text === 'string'
   if (v.kind === 'enumRename')
     return isObj(v.map) && Object.values(v.map).every((x) => typeof x === 'string')
   if (v.kind === 'scale')

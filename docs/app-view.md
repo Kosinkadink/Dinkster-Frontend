@@ -6,7 +6,7 @@ enable **Enable App View (experimental)** under **Features App View**
 immediately across the shell.
 
 While disabled, the App selector, toggle command and shortcut are hidden.
-Widget and preview promotion menus and the Exposure lens remain available
+Widget and preview promotion menus and the App inputs lens remain available
 when the Board is enabled (`features.board.enabled`), since both surfaces
 use the same exposed controls. Persisted `app` tabs open in Graph View.
 Disabling also returns open App View tabs to Graph View;
@@ -124,7 +124,7 @@ Each entry is identified by `{ graphId, nodeId, inputId }` and may have a
 owning node identity, while synthetic rows that have no document value cannot
 be exposed.
 
-Node previews are promoted from the preview context menu or Exposure lens.
+Node previews are promoted from the preview context menu or App inputs lens.
 Their ordered registry is stored in:
 
 ```text

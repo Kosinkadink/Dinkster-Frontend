@@ -241,8 +241,8 @@ export function problemBoxLines(
         kind: problem.kind,
         ...(problem.row === undefined ? {} : {
           row: problem.row,
-          ...(typeof nodeMessage === 'string' && diagnostic.code !== 'node.rule.failed' && diagnostic.code !== 'asset.availability.missing'
-            ? {} : { rowName: name(row?.name ?? rowName(problem.row)) }),
+          ...(shownName === undefined || typeof nodeMessage === 'string' && diagnostic.code !== 'node.rule.failed' && diagnostic.code !== 'asset.availability.missing'
+            ? {} : { rowName: name(shownName) }),
         }),
         ...(diagnostic.code === 'compile.input.missing' && diagnostic.hiddenRequiredField !== undefined
           ? { rowName: name(diagnostic.hiddenRequiredField) } : {}),

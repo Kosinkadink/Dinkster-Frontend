@@ -77,8 +77,8 @@ export interface ProductSearchGroup {
   readonly label?: string
   readonly count?: number
   readonly rows: readonly ProductSearchRow[]
-  /** A quiet line in place of rows, such as "Searching workflows". */
-  readonly note?: string
+  /** Quiet progress or failure feedback, alongside any kept rows. */
+  readonly note?: JSX.Element
 }
 
 /** A requirement before the query, such as the type a dropped wire carries. */
@@ -716,8 +716,8 @@ export function ProductSearch(props: {
                         </div>
                       )}
                     </Show>
-                    <Show when={group.rows.length === 0 && group.note}>
-                      {(note) => <p class="dinkster-search-note">{note()}</p>}
+                    <Show when={group.note}>
+                      {(note) => <div class="dinkster-search-note">{note()}</div>}
                     </Show>
                     <GroupRows rows={group.rows} />
                   </div>

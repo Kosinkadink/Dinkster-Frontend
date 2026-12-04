@@ -474,6 +474,7 @@ test('App view and in-node value failures stay below their controls without noti
     const dispatch = app.dispatchTo.bind(app)
     const editApp = app as unknown as { dispatchEditTo: typeof app.dispatchTo }
     const dispatchEdit = editApp.dispatchEditTo.bind(app)
+    const dispatchBackground = app.dispatchEditInBackground.bind(app)
     const refused = (invocation: Parameters<typeof app.dispatchTo>[1]) =>
       (invocation.command === 'node.setValue' && ['staticChoice', 'notes'].includes((invocation.params as { inputId: string }).inputId)) || invocation.command === 'text.splice'
     app.dispatchTo = (tab, invocation) => {
@@ -483,6 +484,10 @@ test('App view and in-node value failures stay below their controls without noti
     editApp.dispatchEditTo = (tab, invocation) => {
       if (refused(invocation)) throw new Error('This value could not be saved.')
       return dispatchEdit(tab, invocation)
+    }
+    app.dispatchEditInBackground = (tab, invocation) => {
+      if (refused(invocation)) throw new Error('This value could not be saved.')
+      return dispatchBackground(tab, invocation)
     }
     app.registerSchemas([{
       type: 'AppNoticeVisual', displayName: 'App feedback', category: 'test', source: 'visual', isOutputNode: true,
@@ -499,7 +504,7 @@ test('App view and in-node value failures stay below their controls without noti
       view: { graphs: { g0: { nodes: { n: { position: { x: 100, y: 100 } }, below: { position: { x: 100, y: 290 } } } } } },
       ext: { 'dinkster.exposed': ['count', 'choice', 'staticChoice'].map((inputId) => ({ graphId: 'g0', nodeId: 'n', inputId })) },
     }, 'App feedback')
-    return () => { app.dispatchTo = dispatch; editApp.dispatchEditTo = dispatchEdit }
+    return () => { app.dispatchTo = dispatch; editApp.dispatchEditTo = dispatchEdit; app.dispatchEditInBackground = dispatchBackground }
   })
   await page.getByTestId('views-switcher').click()
   await page.getByRole('menuitemradio', { name: 'App', exact: true }).click()
@@ -507,6 +512,8 @@ test('App view and in-node value failures stay below their controls without noti
   await page.getByTestId('app-view-number').press('Enter')
   await expect(page.getByTestId('app-view-error')).toBeVisible()
   await page.getByTestId('app-view-combo').first().click()
+  await expect(page.getByTestId('app-view-remote-error')).toBeVisible()
+  await page.evaluate(() => window.__dinksterTest!.app.backends.get()[0]!.lookupGeneration.update((value) => value + 1))
   await expect(page.getByTestId('app-view-remote-error')).toBeVisible()
   await page.keyboard.press('Escape')
   await page.getByTestId('app-view-combo').nth(1).click()
@@ -782,12 +789,12 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
 
 test('Library Assets and Runs use shared empty and loading states', async ({ page }, testInfo) => {
   let mode: 'empty' | 'loading' | 'error' = 'empty'
-  let release: (() => void) | undefined
+  const pendingReads = new Set<() => void>()
   await page.route('**/collection-visual/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname
     if (path.endsWith('/api/mounts')) return route.fulfill({ json: { mounts: [] } })
     if (path.endsWith('/api/library')) {
-      if (mode === 'loading') await new Promise<void>((resolve) => { release = resolve })
+      if (mode === 'loading') await new Promise<void>((resolve) => { pendingReads.add(resolve) })
       return mode === 'error'
         ? route.fulfill({ status: 503, body: 'Library fixture unavailable' })
         : route.fulfill({ json: { records: [] } })
@@ -796,7 +803,7 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
   })
   await boot(page)
   await closeGallery(page)
-  await page.evaluate(async () => {
+  const connect = () => page.evaluate(async () => {
     const app = window.__dinksterTest!.app as unknown as {
       activeTab(): { id: string }
       addBackend(url: string, label: string, persist: boolean, protocol: string): { id: string; connection: { status: { set(value: string): void } } }
@@ -814,6 +821,14 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
     await page.setViewportSize({ width: 1440, height: 900 })
     await chooseLibrarySource(page, 'packs')
     mode = state
+    // These pictures exercise first reads, not a quiet reread of the known empty list.
+    await page.evaluate(() => {
+      const app = window.__dinksterTest!.app
+      for (const backend of app.backends.get()) {
+        if (backend.baseUrl.endsWith('/collection-visual')) app.removeBackend(backend.id)
+      }
+    })
+    await connect()
     await chooseLibrarySource(page, 'workflows')
     const presentation = library.locator('[data-collection-state]')
     await expect(presentation).toHaveAttribute('data-collection-state', state)
@@ -834,7 +849,12 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
       await expect(page.getByTestId('app-tooltip')).toBeHidden()
       await screenshot(page, `library-${state}-${width}`)
     }
-    if (state === 'loading') { release?.(); await expect(presentation).toHaveAttribute('data-collection-state', 'empty') }
+    if (state === 'loading') {
+      mode = 'empty'
+      for (const release of pendingReads) release()
+      pendingReads.clear()
+      await expect(presentation).toHaveAttribute('data-collection-state', 'empty')
+    }
   }
   mode = 'empty'
   await library.getByTestId('collection-retry').click()
@@ -1393,7 +1413,7 @@ test('Collaboration discovery distinguishes unavailable loading empty and failed
   await capture('empty')
   mode = 'error'
   await page.getByTestId('collab-refresh').click()
-  await expect(page.getByTestId('collab-list-error')).toContainText('Sessions could not be loaded')
+  await expect(page.getByTestId('collab-list-error')).toHaveText('Shared sessions could not be loaded')
   await expect(page.getByTestId('collab-refresh')).toHaveAttribute('aria-busy', 'false')
   await capture('error')
   mode = 'empty'
@@ -1981,6 +2001,7 @@ test('Project rows preserve names, rename drafts and host actions', async ({ pag
       ['p-audio', { id: 'p-audio', name: 'Audio experiments', revision: 1 }],
     ])
     const connection = {
+      principalGeneration: window.__dinksterTest!.app.backends.get()[0]!.connection.principalGeneration,
       accountStatus: async () => ({ available: false }),
       listProjects: async () => ({ items: [...records.values()], cursor: null }),
       registerProject: async (id: string, name: string) => {

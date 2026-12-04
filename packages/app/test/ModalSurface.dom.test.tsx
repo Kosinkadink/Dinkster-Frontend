@@ -16,11 +16,14 @@ import { importLitegraph } from '@dinkster/core'
 const noDownloads = () => ({ get: () => [], subscribe: () => () => {} })
 
 const assetLocationMethods = {
+  principalGeneration: createCoreSignal(0),
+  assetUrl: (digest: string) => `/api/assets/${encodeURIComponent(digest)}`,
   fetchAssetLocations: async () => [],
   fetchAssetLocationDetails: async () => [],
   fetchMountSettings: async () => ({ mounts: [], mountChangesAllowed: false }),
   fetchMountLocations: async () => ({ mounts: [], activeMounts: [], importMount: null }),
   onMountsChanged: () => () => {},
+  onLibraryChanged: () => () => {},
 }
 
 /** Model settings with one enabled model folder per mount, named as the mount. */
@@ -144,6 +147,7 @@ function mountWidget(ed: WidgetEditorState) {
   const [open, setOpen] = createSignal(true)
   const [viewport, setViewport] = createSignal({ x: 0, y: 0, scale: 1 })
   const app = {
+    backendsTick: createCoreSignal(0),
     commands: { get: (id: string) => id === 'workflow.queue' ? queue : undefined },
     modelDownloadJobsFor: noDownloads, backendForTab: () => ({
       protocol: 'v1',

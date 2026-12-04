@@ -14,10 +14,12 @@ import {
   parseListTypeId,
   type CompanionSourceMap,
   type Json,
+  type ElaboratedInterface,
   type NodeSchema,
   type TypeDisplayNames,
   type WidgetRegistry,
-  outputsOf,
+  elaborateInterface,
+  elabOutputsOf,
 } from '@dinkster/core'
 import { recordedTextOutputForNode, type RecordedTextOutput } from './data-lens.js'
 import { isModel3dMime } from './model3d-mime.js'
@@ -343,6 +345,7 @@ export function deriveNodePreviewSurface(args: {
   readonly nodeId: string
   readonly isSubgraph: boolean
   readonly schema: NodeSchema | undefined
+  readonly elaborated?: ElaboratedInterface
   readonly exec: ExecutionState | undefined
   /** Own and nested runtime occurrences accepted by live/output imagery. */
   readonly runtimeIds: readonly string[]
@@ -377,7 +380,7 @@ export function deriveNodePreviewSurface(args: {
       const summary = {
         typeId,
         ...(length === undefined ? {} : { length }),
-        ...(value === undefined ? {} : { value }),
+        ...(value === undefined || Array.isArray(value) ? {} : { value: value as string | number | boolean }),
         ...(recordedMeta === undefined ? {} : { meta: recordedMeta }),
       }
       const values = args.values
@@ -398,7 +401,10 @@ export function deriveNodePreviewSurface(args: {
       return { preview: retained ? { ...decoded, state: 'cached' as const } : decoded, source }
     }
   }
-  const textOutputs = args.schema === undefined ? [] : outputsOf(args.schema).filter((output) =>
+  const elaborated = args.elaborated ?? (args.schema === undefined ? undefined : elaborateInterface(args.schema, { values: {} }))
+  const outputs = elaborated === undefined ? [] : elabOutputsOf(elaborated)
+    .filter((item) => item.kept === undefined && item.wireable !== false).map((item) => item.spec)
+  const textOutputs = outputs.filter((output) =>
     output.preview === true && output.type.kind === 'concrete' && output.type.name === 'STRING')
   if (textOutputs.length > 0) {
     const text = recordedTextOutputForNode(
@@ -449,7 +455,7 @@ export function deriveNodePreviewSurface(args: {
     // Finished native outputs outrank late frames just like recorded assets.
     // Retained frames belong to an older job, not this execution's value API.
     if (args.values !== undefined && (source === undefined || (!args.running && !retainedSource && source.key.startsWith('frame:')))) {
-      const outputOrder = args.schema === undefined ? [] : outputsOf(args.schema).map((item) => item.id)
+      const outputOrder = outputs.map((item) => item.id)
       const aliases = exec.artifact?.provenance.outputAliases
       const recorded = peekCandidatesFor({
         sources: args.companionSources,
@@ -471,7 +477,7 @@ export function deriveNodePreviewSurface(args: {
         return /(?:^|\.)(?:image|mask|audio)$/i.test(base)
       })
       const ownIds = args.runtimeIdsOf?.(args.nodeId) ?? []
-      const declared = declaredPreviewCandidates(args.schema, ownIds).map((candidate) => ({
+      const declared = declaredPreviewCandidates(args.schema, ownIds, elaborated).map((candidate) => ({
         ...candidate,
         output: aliases?.[candidate.node]?.[candidate.output] ?? candidate.output,
         ...(candidate.model3d === undefined ? {} : { model3d: {

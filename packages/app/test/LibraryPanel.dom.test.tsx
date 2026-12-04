@@ -113,7 +113,7 @@ describe('LibraryPanel', () => {
     dispose()
   })
 
-  it('updates open detail and transition chrome when the active locale changes', async () => {
+  it('updates open detail and loading chrome when the active locale changes', async () => {
     registerCatalog('de-DE', {
       'library.action.confirmDelete': '[Loschen bestatigen]',
       'library.backend': '[Server]',
@@ -170,11 +170,13 @@ describe('LibraryPanel', () => {
 
     setLocale('en')
     tab(root, 'boards')!.click()
-    await vi.waitFor(() => expect(root.querySelector('[data-testid="library-source-transition"]')?.textContent).toContain('Loading boards'))
+    await vi.waitFor(() => expect(root.querySelector('.collection-state-list')?.textContent).toContain('Loading boards'))
     setLocale('de-DE')
-    const transition = root.querySelector<HTMLElement>('[data-testid="library-source-transition"]')!
+    const transition = root.querySelector<HTMLElement>('.collection-state-list')!
     expect(transition.textContent).toContain('[Lade boards]')
-    expect(transition.querySelector('[role="listbox"]')?.getAttribute('aria-label')).toBe('[Ergebnisse: Boards]')
+    const search = root.querySelector<HTMLInputElement>('[data-testid="collection-search"]')!
+    expect(search.getAttribute('aria-controls')).toBe(transition.id)
+    expect(root.querySelector('[data-entry="pack.proof"]')).toBeNull()
     releaseBoards({ items: [], total: 0 })
     dispose()
   })

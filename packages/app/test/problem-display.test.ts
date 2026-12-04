@@ -545,14 +545,22 @@ describe('groupNodeProblems', () => {
     expect(problemBoxLines(projection.nodes['n5-a1b2']!, [{ key: 'model', name: 'source', field: true }], (row) => row))
       .toMatchObject([{ row: 'model', message: selected.data!['nodeMessage'], actions: ['edit-field'], problem: { diagnostic: selected } }])
     expect(diagnostics).toHaveLength(2)
+    const base = document()
+    const scopeDocument: WorkflowDocument = { ...base, graphs: {
+      g0: { ...base.graphs.g0!, nodes: { ...base.graphs.g0!.nodes,
+        other: { id: asNodeId('other'), type: '#other', values: {} },
+      } },
+      other: { ...base.graphs.g0!, id: asGraphDefId('other'), name: 'Other graph' },
+    } }
     for (const other of [
       { ...mismatch, data: { ...mismatch.data, sourceNode: 'other' } },
       { ...mismatch, data: { ...mismatch.data, sourcePort: 'other' } },
       { ...mismatch, refs: [{ ...refs[0]!, portId: 'other' }] },
       { ...mismatch, refs: [{ ...refs[0]!, graphId: 'other' }] },
-      { ...mismatch, anchor: { occurrence: { node: asNodeId('n5-a1b2'), instancePath: [asNodeId('other')] } } },
+      { ...mismatch, refs: [{ ...refs[0]!, graphId: 'other' }],
+        anchor: { occurrence: { node: asNodeId('n5-a1b2'), instancePath: [asNodeId('other')] } } },
       { ...mismatch, severity: 'error' as const },
-    ]) expect(groupNodeProblems([other, selected], document(), 'g0', []).flatMap((group) => group.lines.map((line) => line.diagnostic))).toEqual([other, selected])
+    ]) expect(groupNodeProblems([other, selected], scopeDocument, 'g0', []).flatMap((group) => group.lines.map((line) => line.diagnostic))).toEqual([other, selected])
   })
 
 })

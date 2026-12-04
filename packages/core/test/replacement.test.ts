@@ -356,6 +356,29 @@ describe('planReplacement values', () => {
     expect(failed.diagnostics.some((d) => d.code === 'replace.transform.scale')).toBe(true)
   })
 
+  it('prefix preserves text, keeps missing defaults, and refuses nontext', () => {
+    const rule: ReplacementRule = {
+      from: 'OldNode',
+      cases: [{ to: 'NewNode', inputs: { mode: { kind: 'value', input: 'mode', transform: { kind: 'prefix', text: 'mounts/input/' } } } }],
+    }
+    expect(isReplacementRule(rule)).toBe(true)
+    for (const [source, expected] of [['frames/shot1', 'mounts/input/frames/shot1'], ['', 'mounts/input/']] as const) {
+      const d = doc({ g0: graph({ id: 'g0', nodes: { old: node('old', 'OldNode', { mode: source }) } }) })
+      expect(planReplacement(d, 'g0', 'old', rule, resolve).plan!.values.mode).toBe(expected)
+    }
+    const missing = doc({ g0: graph({ id: 'g0', nodes: { old: node('old', 'OldNode') } }) })
+    expect(planReplacement(missing, 'g0', 'old', rule, resolve).plan!.values.mode).toBe('bilinear')
+    for (const value of [null, false, 3, [], {}]) {
+      const d = doc({ g0: graph({ id: 'g0', nodes: { old: node('old', 'OldNode', { mode: value }) } }) })
+      const result = planReplacement(d, 'g0', 'old', rule, resolve)
+      expect(result.plan).toBeUndefined()
+      expect(result.diagnostics.some((d) => d.code === 'replace.transform.prefix')).toBe(true)
+    }
+    for (const text of [undefined, null, false, 3, [], {}]) {
+      expect(isReplacementRule({ ...rule, cases: [{ to: 'NewNode', inputs: { mode: { kind: 'value', input: 'mode', transform: { kind: 'prefix', text } } } }] })).toBe(false)
+    }
+  })
+
   it('field picks one member of a stored object, and a missing member leaves the default', () => {
     const rule: ReplacementRule = {
       from: 'OldNode',

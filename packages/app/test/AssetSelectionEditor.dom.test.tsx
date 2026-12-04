@@ -83,10 +83,12 @@ it('disables stale picks during refresh, reports errors, and aborts superseded a
   const search = root.querySelector<HTMLInputElement>('input[type="search"]')!
   search.value = 'pixel'
   search.dispatchEvent(new Event('input', { bubbles: true }))
+  await vi.waitFor(() => expect(root.querySelector('[data-entry="pixel_space"]')).not.toBeNull())
+  const row = root.querySelector('[data-entry="pixel_space"]')
   button('Refresh').click()
   expect(requests[0]!.signal.aborted).toBe(true)
   expect(root.textContent).toContain('This option opens no file.')
-  expect(root.querySelector('[data-entry="pixel_space"]')).not.toBeNull()
+  expect(root.querySelector('[data-entry="pixel_space"]')).toBe(row)
   expect(root.querySelector<HTMLInputElement>('input[type="search"]')?.value).toBe('pixel')
   expect(button('Use selection').disabled).toBe(true)
   button('Use selection').click()

@@ -3,6 +3,9 @@ import type { DinksterValuesClient, ValueQuery } from '@dinkster/client'
 import { isCurveValue } from '@dinkster/widgets'
 import { viewInstancePath, type AppState, type Tab } from './app-state.js'
 import { liveExactnessFor } from './companion-display.js'
+import { editableRegions } from './edited-regions.js'
+import type { MediaPictureSource } from './InNodeMediaSpaces.js'
+import { videoTiming } from './video-preview.js'
 
 export interface EditorInputAddress {
   readonly graphId: string
@@ -67,4 +70,63 @@ export async function readEditorCurve(app: AppState, tab: Tab, at: EditorInputAd
     const value: unknown = JSON.parse(new TextDecoder().decode(result.bytes))
     return isCurveValue(value) ? value as unknown as Json : undefined
   })
+}
+
+/** The lossless regions rendition, not the boxes-only preview that omits masks. */
+export async function readEditorRegions(app: AppState, tab: Tab, at: EditorInputAddress, signal: AbortSignal): Promise<Json | undefined> {
+  const source = editorInputSource(app, tab, at, signal)
+  if (source?.kind === 'literal') return source.value
+  if (source === undefined) return undefined
+  const { values, query, current } = source
+  const peek = await values.peek(query, { signal })
+  if (!current() || !peek.available || !['REGION', 'ARRAY', 'STRING'].includes(peek.descriptor.typeId)) return undefined
+  const text = peek.descriptor.typeId === 'STRING'
+  const kind = text ? 'text' : peek.descriptor.typeId === 'REGION' ? 'regions' : 'json'
+  const info = peek.renditions.find((entry) => entry.kind === kind && entry.mime === (text ? 'text/plain' : 'application/json'))
+  if (!info) return undefined
+  return values.read(query, peek.descriptor, async () => {
+    const result = await values.rendition(query, info.kind, { signal, descriptor: peek.descriptor,
+      ...(info.version === undefined ? {} : { rendererVersion: info.version }) })
+    if (!current() || !result.available || result.mime !== info.mime || result.fingerprint !== peek.descriptor.fingerprint) return undefined
+    const decoded = new TextDecoder().decode(result.bytes)
+    const value = text ? decoded : JSON.parse(decoded) as Json
+    return peek.descriptor.typeId !== 'REGION' || editableRegions(value) !== undefined ? value : undefined
+  })
+}
+
+/** A matching run's incoming pixels, not the editor node's cropped result. */
+export async function openEditorPicture(app: AppState, tab: Tab, at: EditorInputAddress, signal: AbortSignal): Promise<MediaPictureSource | undefined> {
+  const execution = app.executionForTab(tab)
+  if (!execution?.artifact) return undefined
+  const scope = execution.artifact.scope
+  const source = editorInputSource(app, tab, at, signal, () => app.compileTab(tab, scope))
+  if (source?.kind !== 'producer') return undefined
+  const { values, query, current } = source
+  const peek = await values.peek(query, { signal })
+  if (!current() || !peek.available || !['IMAGE', 'MASK', 'VIDEO'].includes(peek.descriptor.typeId)) return undefined
+  const video = peek.descriptor.typeId === 'VIDEO'
+  const info = peek.renditions.find((entry) => entry.kind === (video ? 'frame' : 'png') && entry.mime === 'image/png')
+  if (!info) return undefined
+  const picture = await values.read(query, peek.descriptor, async () => {
+    const result = await values.rendition(query, info.kind, { signal, descriptor: peek.descriptor,
+      ...(video ? { frame: 0 } : info.parameters?.includes('batch') ? { batch: 0 } : {}),
+      ...(info.version === undefined ? {} : { rendererVersion: info.version }) })
+    if (!current() || !result.available || result.mime !== info.mime || result.fingerprint !== peek.descriptor.fingerprint
+      || result.bytes.byteLength > 64 * 1024 * 1024) return undefined
+    const blob = new Blob([result.bytes], { type: result.mime })
+    const bitmap = await createImageBitmap(blob)
+    try {
+      if (!current()) return undefined
+      const facts = video ? videoTiming(peek.descriptor.meta) : undefined
+      const width = facts?.width ?? bitmap.width, height = facts?.height ?? bitmap.height
+      return { blob, media: { width, height,
+        box: { x: 0, y: 0, width: bitmap.width, height: bitmap.height }, frames: undefined, fps: undefined } }
+    } finally {
+      bitmap.close()
+    }
+  })
+  if (!current() || !picture) return undefined
+  const src = URL.createObjectURL(picture.blob)
+  signal.addEventListener('abort', () => URL.revokeObjectURL(src), { once: true })
+  return { src, video, still: true, media: picture.media }
 }

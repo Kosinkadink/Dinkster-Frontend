@@ -1205,6 +1205,8 @@ export const connectedPortKey = (direction: 'in' | 'out', portId: string): strin
 export interface LayoutOptions {
   /** Whether after-generate controller chips are exposed in layout. */
   readonly seedControllerEnabled?: boolean
+  /** Space from the title's right edge to the node edge, including header controls. */
+  readonly titleEndInset?: number
   /** Manual size override from view state (view.setNodeSize). */
   readonly size?: SizeOverride
   /** Persisted minimized presentation state. */
@@ -2360,7 +2362,7 @@ export function layoutNode(
   const title = schema.source === 'subgraph' ? schema.displayName : node.title ?? schema.displayName
   const titleRenamed = title !== schema.displayName
   const titleWidth = measure(title, titleRenamed ? 'renamedTitle' : 'title')
-  let width = Math.max(tokens.nodeMinWidth, titleWidth + TITLE_START + tokens.padX + canvasPaintTokens.node.titleWidthPadding)
+  let width = Math.max(tokens.nodeMinWidth, titleWidth + TITLE_START + (options.titleEndInset ?? tokens.padX) + canvasPaintTokens.node.titleWidthPadding)
   let fieldDepth = 0
   for (const [index, row] of rows.entries()) {
     const depth = rowDepth[index]!

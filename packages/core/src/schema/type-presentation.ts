@@ -22,6 +22,7 @@ export const recordTypeLabel = (type: Extract<TypeExpr, { kind: 'record' }>): st
 
 const builtinProblemWords: Readonly<Record<string, readonly [string, string, string]>> = {
   IMAGE: ['image', 'an image', 'images'], MASK: ['mask', 'a mask', 'masks'],
+  VIDEO: ['video', 'a video', 'videos'],
   STRING: ['text', 'text', 'text values'], INT: ['whole number', 'a whole number', 'whole numbers'],
   FLOAT: ['number', 'a number', 'numbers'], LATENT: ['latent data', 'latent data', 'latent values'],
   BOOLEAN: ['true/false value', 'a true/false value', 'true/false values'],

@@ -37,12 +37,15 @@ export function ProductColorInput(
   > & {
     readonly value: string
     readonly onChange: (color: string) => void
+    /** Store a continuous picker edit as one undo step when the picker closes. */
+    readonly onCommit?: (color: string) => void
   },
 ) {
   useFieldFocus()
   const [local, button] = splitProps(props, [
     'value',
     'onChange',
+    'onCommit',
     'disabled',
     'id',
   ])
@@ -57,6 +60,7 @@ export function ProductColorInput(
   let trigger!: HTMLButtonElement
   let popup!: HTMLDivElement
   let field!: HTMLInputElement
+  let openedValue = local.value
   const point = (): CanvasColorPoint => {
     const hsv = hexToHsv(local.value) ?? { h: 0, s: 0, v: 0 }
     return { ...hsv, h: hsv.s === 0 ? hue() : hsv.h, a: 255 }
@@ -79,6 +83,7 @@ export function ProductColorInput(
     choose(hsvToHex(next.h, next.s, next.v))
   }
   const close = (restoreFocus = false) => {
+    if (open() && openedValue !== local.value) local.onCommit?.(local.value)
     setOpen(false)
     if (restoreFocus) trigger.focus()
   }
@@ -105,6 +110,7 @@ export function ProductColorInput(
   }
   const show = () => {
     if (local.disabled) return
+    openedValue = local.value
     setText(local.value)
     setInvalid(false)
     setOpen(true)

@@ -119,6 +119,8 @@ export type PreviewMap = Readonly<Record<string, NodePreview>>
 /** One unambiguous text or scalar result projected into a node body. */
 export interface NodeOutputText {
   readonly text: string
+  /** Reserve the result box without claiming that an unknown value is empty. */
+  readonly unknown?: true
   /** Existing execution value is no longer proven current for this document. */
   readonly stale?: true
   /** A schema-declared mirror could not render the current value. */

@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createSignal, onCleanup, untrack, type JSX } from 'solid-js'
+import { For, Index, Show, createEffect, createSignal, onCleanup, untrack, type JSX } from 'solid-js'
 import { formatByteSize, type WidgetRegistry } from '@dinkster/core'
 import {
   boundaryFieldNode,
@@ -26,8 +26,13 @@ import {
 import {
   CanvasAnglePicture,
   CanvasCropOverlay,
+  CanvasRegions,
+  CanvasRegionControls,
+  CanvasEditorControls,
+  type CanvasRegionFields,
   CanvasFrameRuler,
   CanvasShapeFrame,
+  CanvasShapePath,
   CanvasShapePoints,
   CanvasShapeTint,
   CanvasTrimStrip,
@@ -152,7 +157,7 @@ function GalleryNumbers(props: { label: string; value: readonly number[] }) {
 }
 
 /** What one unfolded editor's controls show in an example, by its view. */
-function EditorBody(props: { row: SpaceRow; example: InNodeEditorExample; declared: Readonly<Record<string, unknown>> }): JSX.Element {
+function EditorBody(props: { row: SpaceRow; example: InNodeEditorExample; declared: Readonly<Record<string, unknown>>; measured: (height: number) => void }): JSX.Element {
   const state = (): EditorExampleState => props.example.states?.[props.row.valueKey] ?? {}
   const stored = () => props.example.values?.[props.row.valueKey] as { name?: string } | undefined
   const picture = (content: JSX.Element, extra: { message?: JSX.Element; loading?: boolean; actions?: JSX.Element } = {}) => (
@@ -313,6 +318,37 @@ function EditorBody(props: { row: SpaceRow; example: InNodeEditorExample; declar
         <CanvasMediaSummary incoming="512 x 384 in" kept={state()['known'] === false ? 'Not known before a run' : 'keeps 328 x 292'} />
       </>
     }
+    case 'core.regions': {
+      const frame = { width: 640, height: 400 }
+      const [boxes, setBoxes] = createSignal<readonly CanvasRegionFields[]>(state()['empty'] === true ? [] : [
+        { x: 35, y: 28, width: 560, height: 330, label: 'background', text: '', colors: [] },
+        { x: 230, y: 110, width: 210, height: 135, label: 'shop sign', text: 'OPEN', colors: [] },
+      ])
+      const [picked, setPicked] = createSignal<number | undefined>(state()['empty'] === true ? undefined : 1)
+      const [added, setAdded] = createSignal(false)
+      const [textOpen, setTextOpen] = createSignal(state()['open'] === true)
+      const [positionOpen, setPositionOpen] = createSignal(state()['open'] === true)
+      const select = (index: number | undefined) => { setAdded(false); setPicked(index) }
+      return <>{picture(<CanvasShapeFrame size={frame}><CanvasRegions frame={frame} boxes={boxes()} color={defaultTokens.typeColors['REGION'] ?? ''}
+        selected={picked()} label="Boxes picture" empty="Drag to draw a box." bringToFront="Bring to front" sendToBack="Send to back"
+        removeLabel="Remove box" resetLabel="Reset to wired regions" onSelect={select}
+        onAdd={(box) => { setPicked(undefined); setBoxes([...boxes(), { ...box, text: '', colors: [] }]); setAdded(true); setPicked(boxes().length - 1) }}
+        onChange={(index, box) => setBoxes(boxes().map((item, at) => at === index ? { ...item, ...box } : item))}
+        onRemove={(index) => { setPicked(undefined); setBoxes(boxes().filter((_, at) => at !== index)) }}
+        onOrder={(index, front) => {
+          const box = boxes()[index]!, rest = boxes().filter((_, at) => at !== index)
+          setBoxes(front ? [...rest, box] : [box, ...rest]); setPicked(front ? rest.length : 0)
+        }} /></CanvasShapeFrame>)}
+        <CanvasEditorControls measured={props.measured}>
+          <Show when={added()}><CanvasMediaSummary stacked incoming="Changed by hand." kept="New wired regions will replace these boxes." /></Show>
+          <Show when={picked() === undefined ? undefined : picked()! + 1} keyed>{(ordinal) => <CanvasRegionControls box={boxes()[ordinal - 1]!} frame={frame}
+          defaultColor={defaultTokens.typeColors['REGION'] ?? ''} focusLabel={added()}
+          labels={{ label: 'label', textAndColors: 'Text and colors', text: 'text', colors: 'colors', addColor: 'Add color', removeColor: 'Remove color',
+            position: 'Position', x: 'x', y: 'y', width: 'width', height: 'height' }}
+          textOpen={textOpen()} positionOpen={positionOpen()} onFold={(section, open) => section === 'text' ? setTextOpen(open) : setPositionOpen(open)}
+          onChange={(change) => setBoxes(boxes().map((item, at) => at === picked() ? { ...item, ...change } : item))} />}</Show></CanvasEditorControls>
+      </>
+    }
     case 'core.shape': {
       const look = str(state(), 'shape') ?? 'polygon'
       const frames = num(state(), 'frames') ?? 1
@@ -323,13 +359,24 @@ function EditorBody(props: { row: SpaceRow; example: InNodeEditorExample; declar
       const [line, setLine] = createSignal([{ x: 200, y: 340 }, { x: 850, y: 720 }])
       const [box, setBox] = createSignal({ x: 0.2, y: 0.27, width: 0.6, height: 0.45 })
       const [at, setAt] = createSignal(Math.round(frames * 0.4))
+      const wired = state()['wired'] === true
+      // A wired position: a path of one point for each frame, the ellipse's centre on each in turn.
+      const path = Array.from({ length: frames }, (_, index) => ({ x: 200 + index * 620 / Math.max(1, frames - 1), y: 700 - 420 * Math.sin(index / Math.max(1, frames - 1) * Math.PI) }))
       const shape = () => look === 'polygon' ? { kind: 'polygon' as const, points: points() }
         : look === 'gradient' ? { kind: 'gradient' as const, start: line()[0]!, end: line()[1]! }
+        : look === 'path' ? { kind: 'ellipse' as const, x: path[at()]!.x - 120, y: path[at()]!.y - 90, width: 240, height: 180 }
         : { kind: 'ellipse' as const, x: box().x * 1024, y: box().y * 1024, width: box().width * 1024, height: box().height * 1024 }
       return <>
         {picture(<CanvasShapeFrame size={frame}>
-          <CanvasShapeTint frame={frame} shape={shape()} color={color} grow={frames > 1 ? at() * 2 : 0} level={frames > 1 ? 1 - at() / frames : 1} />
-          <Show when={look === 'polygon'}><CanvasShapePoints frame={frame} points={points()} look="polygon" color={color} selected={picked()}
+          <Show when={look !== 'points'}>
+            <CanvasShapeTint frame={frame} shape={shape()} color={color} grow={frames > 1 && look !== 'path' ? at() * 2 : 0} level={frames > 1 && look !== 'path' ? 1 - at() / frames : 1} />
+          </Show>
+          <Show when={look === 'path'}><CanvasShapePath frame={frame} points={path} current={at()} /></Show>
+          <Show when={look === 'points'}><CanvasShapePoints frame={frame} points={points()} look="points" color={color} selected={picked()}
+            label="Points picture" removeLabel="Remove point" onSelect={setPicked} onMove={setPoints} onEnd={() => {}}
+            onAdd={(index, point) => { setPicked(index); setPoints([...points().slice(0, index), point, ...points().slice(index)]) }}
+            onRemove={(index) => { setPicked(undefined); setPoints(points().filter((_, item) => item !== index)) }} /></Show>
+          <Show when={look === 'polygon' && !wired}><CanvasShapePoints frame={frame} points={points()} look="polygon" color={color} selected={picked()}
             label="Shape picture" removeLabel="Remove point" onSelect={setPicked} onMove={setPoints} onEnd={() => {}}
             onAdd={(index, point) => { setPicked(index); setPoints([...points().slice(0, index), point, ...points().slice(index)]) }}
             onRemove={(index) => { setPicked(undefined); setPoints(points().filter((_, item) => item !== index)) }} /></Show>
@@ -338,7 +385,7 @@ function EditorBody(props: { row: SpaceRow; example: InNodeEditorExample; declar
           <Show when={look === 'ellipse'}><CanvasCropOverlay box={box()} label="Shape picture" square={frame} shade={false} onMove={setBox} onEnd={() => {}} /></Show>
           <Show when={frames > 1}><CanvasMediaPlayback playing={false} label="Play" time={`${at() + 1} / ${frames}`} onClick={() => {}} /></Show>
         </CanvasShapeFrame>)}
-        <Show when={look === 'polygon'}>
+        <Show when={(look === 'polygon' && !wired) || look === 'points'}>
           <CanvasEditorLine dimmed={picked() === undefined}><GalleryNumber label="x" value={points()[picked() ?? 0]?.x} /></CanvasEditorLine>
           <CanvasEditorLine dimmed={picked() === undefined}><GalleryNumber label="y" value={points()[picked() ?? 0]?.y} /></CanvasEditorLine>
         </Show>
@@ -446,9 +493,11 @@ function boxOf(scene: Scene, example: InNodeEditorExample): Pick<SceneNode, 'x' 
 export function InNodeEditorExampleCard(props: { example: InNodeEditorExample; theme: 'dark' | 'light'; registry: WidgetRegistry }) {
   let canvas!: HTMLCanvasElement
   const [scene, setScene] = createSignal<Scene>()
+  const [controlHeights, setControlHeights] = createSignal<Readonly<Record<string, number>>>({})
   createEffect(() => {
     const theme = props.theme
     const example = props.example
+    const heights = controlHeights()
     let disposed = false
     let renderer: CanvasRenderer | undefined
     void document.fonts.load(`${defaultTokens.fontSize}px ${defaultTokens.fontFamily}`).then(() => {
@@ -476,9 +525,11 @@ export function InNodeEditorExampleCard(props: { example: InNodeEditorExample; t
         const space = (example.width ?? GALLERY_NODE_WIDTH) - tokens.rowGeometry.fieldInsetX * 2 - canvasPaintTokens.node.editorSpace.pad * 2
         // The shape picture shows the picked point's x and y for a polygon, the frame ruler over time, else no rows.
         const shape = view.id === 'core.shape' ? example.states?.['picture'] : undefined
-        const shapeRows = shape === undefined ? undefined : shape['shape'] === 'polygon' ? 2 : num(shape, 'frames') !== undefined ? 1 : 0
+        const shapeRows = shape === undefined ? undefined
+          : (shape['shape'] === 'polygon' && shape['wired'] !== true) || shape['shape'] === 'points' ? 2 : num(shape, 'frames') !== undefined ? 1 : 0
         return { viewId: view.id, rows: view.measure(spec).rows,
-          ...(noBackend ? { editorControls: noBackendHeight(space) } : shapeRows !== undefined ? { editorControls: shapeRows * tokens.rowHeight } : {}) }
+          ...(view.id === 'core.regions' ? { editorControls: heights['picture'] ?? 0 }
+            : noBackend ? { editorControls: noBackendHeight(space) } : shapeRows !== undefined ? { editorControls: shapeRows * tokens.rowHeight } : {}) }
       }
       const built = createInNodeEditorScene(tokens, measure, widgetMeasure, example, { x: MARGIN, y: MARGIN })
       const node = boxOf(built, example)!
@@ -523,18 +574,24 @@ export function InNodeEditorExampleCard(props: { example: InNodeEditorExample; t
       <div class="dinkster-canvas-example-stage">
         <canvas ref={canvas} role="img" aria-label={`${props.example.caption} in ${props.theme} theme`}
           data-testid={`in-node-editor-${props.example.id}`} />
-        <For each={spaces()}>
-          {({ row, node, declared }) => (
+        <Index each={spaces()}>
+          {(space) => (
             <CanvasEditorSpace ref={(element) => {
-              element.style.left = `${node.x + row.inset}px`
-              element.style.top = `${node.y + row.y}px`
-              element.style.width = `${row.width ?? node.layout.width - row.inset * 2}px`
-              element.style.height = `${row.height - defaultTokens.rowGeometry.fieldInsetY}px`
+              createEffect(() => {
+                const { row, node } = space()
+                element.style.left = `${node.x + row.inset}px`
+                element.style.top = `${node.y + row.y}px`
+                element.style.width = `${row.width ?? node.layout.width - row.inset * 2}px`
+                element.style.height = `${row.height - defaultTokens.rowGeometry.fieldInsetY}px`
+              })
             }}>
-              <EditorBody row={row} example={props.example} declared={declared} />
+              <EditorBody row={space().row} example={props.example} declared={space().declared} measured={(height) => {
+                const key = space().row.valueKey
+                if (controlHeights()[key] !== height) setControlHeights({ ...controlHeights(), [key]: height })
+              }} />
             </CanvasEditorSpace>
           )}
-        </For>
+        </Index>
       </div>
       <figcaption class="dinkster-metadata">{`Card ${props.example.card}: ${props.example.caption}`}</figcaption>
     </figure><ProductScrollbar /></>
@@ -559,6 +616,7 @@ export function InNodeEditorsGallery(props: { theme: 'dark' | 'light' }) {
     ['Crop', (example) => example.card === 41],
     ['Trim video', (example) => example.card === 42],
     ['Shape', (example) => example.card === 43],
+    ['Boxes', (example) => example.card === 44],
   ]
   return (
     <For each={groups}>

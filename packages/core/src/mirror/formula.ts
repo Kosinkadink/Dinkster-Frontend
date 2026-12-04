@@ -76,6 +76,7 @@ export interface FormulaScope {
   readonly names: ReadonlyMap<string, FormulaNameKind>
   readonly inputs?: ReadonlySet<string>
   readonly assets?: ReadonlySet<string>
+  readonly typeChoices?: ReadonlySet<string>
   readonly tables?: ReadonlyMap<string, FormulaTableValue>
   readonly derived?: ReadonlyMap<string, string>
   /** Mirror-only aliases preserve actual primitive kinds, outside ordinary row scopes. */
@@ -626,6 +627,8 @@ const ARITY: Readonly<Record<string, readonly [number, number | null]>> = {
   get: [3, 3],
   linked: [1, 1],
   linked_type: [1, 1],
+  linked_list: [1, 1],
+  selected_variant: [1, 1],
   list_count: [1, 1],
   index: [0, 0],
   key: [0, 0],
@@ -633,7 +636,7 @@ const ARITY: Readonly<Record<string, readonly [number, number | null]>> = {
   previous: [1, 1],
   ...Object.fromEntries(FORMULA_ASSET_FACTS.map((fact) => [fact, [1, 1] as const])),
 }
-const NAME_FACTS = new Set<string>(['linked', 'linked_type', 'list_count', ...FORMULA_ASSET_FACTS])
+const NAME_FACTS = new Set<string>(['linked', 'linked_type', 'linked_list', 'selected_variant', 'list_count', ...FORMULA_ASSET_FACTS])
 
 // ---------------------------------------------------------------------------
 // Reading the text: a Python expression subset with Python's tree shape
@@ -1251,11 +1254,17 @@ class Checker {
     }
     if (NAME_FACTS.has(name)) {
       const target = dotted(node.args[0]!)
+      if (name === 'selected_variant') {
+        if (target === undefined || !this.scope.typeChoices?.has(target)) refuse('selected_variant() takes the name of a closed TypeChoice input')
+        this.count()
+        return
+      }
       const allowed =
-        name === 'linked' || name === 'linked_type' || name === 'list_count'
+        name === 'linked' || name === 'linked_type' || name === 'linked_list' || name === 'list_count'
           ? (this.scope.inputs ?? new Set<string>())
           : new Set([...(this.scope.assets ?? []), ...(this.scope.inputs ?? [])])
-      if (target === undefined || !allowed.has(target)) refuse(`${name}() takes the name of an input`)
+      const mediaGroup = (name === 'sizes' || name === 'kind') && target !== undefined && this.scope.names.get(target) === 'group'
+      if (target === undefined || (!allowed.has(target) && !mediaGroup)) refuse(`${name}() takes the name of an input`)
       this.count()
       return
     }
@@ -1284,7 +1293,7 @@ class Checker {
         !(
           argument.type === 'call' &&
           argument.func.type === 'name' &&
-          (argument.func.name === 'list_count' || (FORMULA_ASSET_FACTS as readonly string[]).includes(argument.func.name))
+          (argument.func.name === 'linked_list' || argument.func.name === 'selected_variant' || argument.func.name === 'list_count' || (FORMULA_ASSET_FACTS as readonly string[]).includes(argument.func.name))
         )
       ) {
         refuse('known() takes a name or a fact')
@@ -1646,6 +1655,7 @@ class Evaluator {
       this.values.onRead?.(target, name, this.checkingAvailability)
       if (name === 'linked') return this.values.linked?.get(target) ?? false
       if (name === 'linked_type') return this.values.linkedTypes?.get(target) ?? null
+      if (name === 'linked_list' && !this.values.linked?.get(target)) return false
       const fact = this.values.facts?.get(`${name}(${target})`)
       if (fact === undefined) throw STOP_UNKNOWN
       return check(fact)

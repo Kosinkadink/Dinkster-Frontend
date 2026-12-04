@@ -115,8 +115,8 @@ function source(projects: readonly LibraryProject[]): ProjectsSource {
     unsavedWorkflows: async () => new Map(),
     registerProject: async (id, name) => project(id, name, new Date(NOW).toISOString()),
     renameProject: async (entry, name) => ({ ...entry, name, revision: entry.revision + 1 }),
-    deleteProject: async (entry) => ({ ...entry, deleted: true, revision: entry.revision + 1, modified: new Date(NOW).toISOString() }),
-    restoreProject: async (entry) => ({ ...entry, deleted: false, revision: entry.revision + 1 }),
+    projectRemoval: async (project) => ({ project, workflows: 0, boards: 0, history: 0, runs: 0, sessions: 0, folders: [], folderRevision: 1, projectFoldersRevision: 1 }),
+    deleteProject: async () => ({ deleted: true }),
     projectInstallation: async (id) => bindings.get(id) ?? stable.root,
     selectInstallation: async (entry, root) => {
       bindings.set(entry.id, root)
@@ -230,12 +230,17 @@ it('shows recorded history newest first and keeps current generations, imports a
   expect(document.body.textContent).not.toContain('No recorded installation history')
   unavailable = false
   empty = false
+  globalThis.dispatchEvent(new Event('focus'))
+  await settle()
+  const unchangedHistory = items().find((row) => row.textContent?.includes('Restored to 0.3.0'))
+  expect(unchangedHistory).toBeDefined()
   nightlyHistory.history[1]!.reason = 'rollback'
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
   expect(history().textContent).toContain('Restored to 0.3.0')
   expect(history().textContent).toContain('Restored previous version 0.2.0')
   expect(history().textContent).not.toContain('Rolled back')
+  expect(items().find((row) => row.textContent?.includes('Restored to 0.3.0'))).toBe(unchangedHistory)
   dispose()
 })
 
@@ -347,6 +352,7 @@ it('keeps recorded facts with their selected installation through late replies, 
   }) }} />, document.body)
   await settle()
   const summary = () => document.querySelector('.dinkster-project-header')!
+  expect(summary().textContent).not.toContain('Reading project usage')
   expect(summary().textContent).not.toContain('used by')
   document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()
   await settle()
@@ -408,7 +414,8 @@ it('keeps recorded facts with their selected installation through late replies, 
   await settle()
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not load installation facts')
   expect(document.body.textContent).not.toContain('Selected snapshot cannot be read')
-  expect(document.querySelector('[aria-label="About this installation"]')).toBeNull()
+  expect(facts().textContent).toContain('0.3.7')
+  expect(facts().textContent).not.toContain('0.1.2')
   nightlyUnavailable = false
   noBuild = true
   ;[...document.querySelectorAll('button')].find((button) => button.textContent === 'Try again')!.click()
@@ -818,11 +825,14 @@ it('shows pack requests and edits all internet addresses with provenance and fie
   await settle()
   expect(input().value).toBe('')
   expect(dialog().textContent).toContain('https://extra.exampleAdded by you')
+  const keptAddress = [...dialog().querySelectorAll('li')].find((row) => row.textContent?.includes('https://mirror.example'))
+  expect(keptAddress).toBeDefined()
   ;[...dialog().querySelectorAll('li')].find((row) => row.textContent?.includes('https://models.example'))!.querySelector('button')!.click()
   await settle()
   expect(dialog().textContent).not.toContain('https://models.example')
   expect(dialog().textContent).toContain('https://mirror.exampleAdded by you')
   expect(dialog().textContent).toContain('https://extra.exampleAdded by you')
+  expect([...dialog().querySelectorAll('li')].find((row) => row.textContent?.includes('https://mirror.example'))).toBe(keptAddress)
   dialog().dispatchEvent(new Event('close'))
   await settle()
   const addressButton = [...document.querySelectorAll<HTMLButtonElement>('table button')]
@@ -977,7 +987,7 @@ it('shows only the known project name before slow project facts arrive', async (
   expect(document.body.textContent).toContain('Latest outputs')
 })
 
-it('retains inert project detail until slow loading, retries failures, and replaces fast answers together', async () => {
+it('isolates project details immediately, restores known answers, and retries failed deciding reads', async () => {
   vi.useFakeTimers({ now: NOW })
   let finish!: (value: Awaited<ReturnType<ProjectsSource['needs']>>) => void
   let reject!: (error: Error) => void
@@ -999,13 +1009,10 @@ it('retains inert project detail until slow loading, retries failures, and repla
     const row = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((entry) => entry.textContent?.startsWith('Valley'))!
     row.click()
     await vi.advanceTimersByTimeAsync(100)
-    expect(detail().querySelector('h2')?.textContent).toBe('Film grain tests')
-    expect(detail().textContent).toContain('0 B')
-    expect(oldOpen.isConnected).toBe(true)
-    expect(oldOpen.disabled).toBe(false)
-    oldOpen.click()
-    button('Show in folder')!.click()
-    document.querySelector<HTMLButtonElement>('[aria-label="Project actions"]')!.click()
+    expect(detail().querySelector('h2')?.textContent).toBe('Valley matte paintings')
+    expect(detail().textContent).not.toContain('0 B')
+    expect(oldOpen.isConnected).toBe(false)
+    expect(document.querySelector('[data-testid="projects-open"]')).toBeNull()
     expect(navigation.openProject).not.toHaveBeenCalled()
     expect(openFolder).not.toHaveBeenCalled()
     expect(document.querySelector('[role="menu"]')).toBeNull()
@@ -1044,8 +1051,8 @@ it('retains inert project detail until slow loading, retries failures, and repla
     expect(detail().textContent).toBe(painted)
     const film = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((entry) => entry.textContent?.startsWith('Film'))!
     film.click()
-    expect(detail().querySelector('h2')?.textContent).toBe('Valley matte paintings')
-    expect(detail().textContent).toContain('1.5 KB')
+    expect(detail().querySelector('h2')?.textContent).toBe('Film grain tests')
+    expect(detail().textContent).toContain('0 B')
     await vi.advanceTimersByTimeAsync(0)
     expect(detail().querySelector('h2')?.textContent).toBe('Film grain tests')
     expect(detail().textContent).toContain('0 B')
@@ -1538,50 +1545,64 @@ it('keeps the Delete consequence and selected project after a refused deletion',
   expect(rows()).toHaveLength(3)
 })
 
-it('moves a deleted project under Deleted projects, selects the next one, and restores it selected', async () => {
+it('removes a project permanently, selects the next one and offers no Restore', async () => {
   vi.useFakeTimers({ now: NOW, toFake: ['Date'] })
   const old = { ...project('p-old', 'Old storyboard', hoursAgo(24 * 40)), deleted: true, revision: 3, modified: new Date(NOW - 60_000).toISOString() }
   const data = source([...projects, old])
-  const restored = vi.spyOn(data, 'restoreProject')
-  render(() => <ProjectsView shell={shell()} source={data} />, document.body)
+  data.unsavedWorkflows = async () => new Map([['p-valley', 1]])
+  const installations = data.installations
+  data.installations = async () => ({ ...await installations(), engine: 'ready' })
+  const [boards, setBoards] = createSignal(1)
+  render(() => <ProjectsView shell={{ ...shell(), unsavedBoards: (id) => id === 'p-valley' ? boards() : 0 }} source={data} />, document.body)
   await settle()
-  const deletedRows = () => [...document.querySelectorAll('[data-testid="deleted-projects"] li')].map((row) => row.textContent)
-  expect(rows()).toEqual(['Film grain testsOpened 2 hours ago', 'Valley matte paintingsOpened yesterday', 'Bookshop dioramaNever opened'])
-  expect(document.querySelector('summary')?.textContent).toBe('Deleted projects (1)')
-  expect(deletedRows()).toEqual(['Old storyboardDeleted 1 minute agoRestore'])
+  expect(rows()).toEqual(['Film grain testsOpened 2 hours ago', 'Valley matte paintingsOpened yesterday - 1 unsaved workflow', 'Bookshop dioramaNever opened'])
+  expect(document.querySelector('[data-testid="deleted-projects"]')).toBeNull()
 
   document.querySelector<HTMLButtonElement>('[aria-label="Project actions"]')!.click()
   expect([...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual(['Rename', 'Delete'])
   menuItem('Delete')!.click()
   await settle()
-  expect(document.querySelector('dialog')?.textContent).toContain('It moves to Deleted projects at the bottom of this list')
+  expect(document.querySelector('dialog')?.textContent).toContain('It is removed for good.')
   button('Delete project')!.click()
   await settle()
   expect(rows().map((row) => row?.split(/Opened|Never opened/)[0])).toEqual(['Valley matte paintings', 'Bookshop diorama'])
   expect(document.querySelector('h2')?.textContent).toBe('Valley matte paintings')
-  expect(deletedRows()).toEqual(['Film grain testsDeleted just nowRestore', 'Old storyboardDeleted 1 minute agoRestore'])
-
-  ;[...document.querySelectorAll<HTMLButtonElement>('[data-testid="deleted-projects"] button')][1]!.click()
-  await settle()
-  expect(restored).toHaveBeenCalledWith(expect.objectContaining({ id: 'p-old', revision: 3 }))
-  expect(rows().map((row) => row?.split(/Opened|Never opened/)[0])).toContain('Old storyboard')
-  expect(document.querySelector('h2')?.textContent).toBe('Old storyboard')
-  expect(document.querySelector('[role="option"][aria-selected="true"]')?.textContent).toContain('Old storyboard')
-  expect(deletedRows()).toEqual(['Film grain testsDeleted just nowRestore'])
-})
-
-it('keeps both projects when two restores complete together', async () => {
-  const deleted = [
-    { ...project('p-old-a', 'Old storyboard', hoursAgo(48)), deleted: true },
-    { ...project('p-old-b', 'Old lighting', hoursAgo(24)), deleted: true },
-  ]
-  render(() => <ProjectsView shell={shell()} source={source([...projects, ...deleted])} />, document.body)
-  await settle()
-  document.querySelector('summary')!.click()
-  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-testid="deleted-projects"] button')) button.click()
-  await settle()
-  expect(rows().filter((row) => row?.startsWith('Old')).length).toBe(2)
   expect(document.querySelector('[data-testid="deleted-projects"]')).toBeNull()
+  expect(button('Restore')).toBeUndefined()
+  expect(document.body.textContent).toContain('Deleted "Film grain tests".')
+
+  data.projectRemoval = async (project) => ({ project, workflows: 12, boards: 2, history: 340, runs: 2, sessions: 1,
+    folderRevision: 3, projectFoldersRevision: 8, folders: [
+      { id: 'input', path: '/valley/input', name: 'input', createdByProject: 'owner', writable: true, available: true, usedBy: [], files: 14, bytes: 96, canDelete: true },
+      { id: 'shared', path: '/shared', name: 'Shared results', createdByProject: 'owner', writable: true, available: true,
+        usedBy: [{ id: 'p-bookshop', name: 'Bookshop diorama' }], files: 20, bytes: 100, canDelete: false },
+    ] })
+  data.deleteProject = async () => ({ deleted: true, folders: [{ id: 'input', path: '/valley/input', removed: false, remainingFiles: 3 }] })
+  const openDelete = async () => {
+    document.querySelector<HTMLButtonElement>('[aria-label="Project actions"]')!.click()
+    menuItem('Delete')!.click()
+    await settle()
+  }
+  await openDelete()
+  expect(document.querySelector('dialog')?.textContent).toContain('2 runs and 1 board session are in progress. They are stopped.')
+  expect(document.querySelector('dialog')?.textContent).toContain('Boards2')
+  expect(document.querySelector('dialog')?.textContent).toContain('1 workflow and 1 board have unsaved changes. They are discarded.')
+  setBoards(0)
+  expect(document.querySelector('dialog')?.textContent).toContain('1 workflow has unsaved changes. They are discarded.')
+  const toggle = () => document.querySelector<HTMLButtonElement>('dialog [role="switch"]')!
+  expect(toggle().getAttribute('aria-checked')).toBe('false')
+  toggle().click()
+  expect(document.querySelector('dialog')?.textContent).toContain('Its folder "Inputs" and its 14 files')
+  expect(document.querySelector('dialog')?.textContent).toContain('"shared" is also used by "Bookshop diorama". It is kept.')
+  button('Cancel')!.click()
+  await settle()
+  await openDelete()
+  expect(toggle().getAttribute('aria-checked')).toBe('false')
+  toggle().click()
+  button('Delete project and files')!.click()
+  await settle()
+  expect(rows()).toEqual(['Bookshop dioramaNever opened'])
+  expect(document.body.textContent).toContain('Deleted "Valley matte paintings". 3 files could not be removed.')
 })
 
 it('offers no Delete for the default project', async () => {
@@ -1699,7 +1720,7 @@ it('shows unlabeled workflows across library pages without including tagged non-
   expect([...document.querySelectorAll('.dinkster-tile-name')].map((name) => name.textContent)).toEqual(['Imported scene', 'Copied scene'])
 })
 
-it('keeps projects readable and restorable without an installation, but cannot open an editor from a workflow tile', async () => {
+it('keeps projects readable without an installation, but cannot open an editor from a workflow tile', async () => {
   const navigation = shell()
   const deleted = { ...project('p-old', 'Old storyboard', hoursAgo(48)), deleted: true }
   const data = {
@@ -1720,10 +1741,7 @@ it('keeps projects readable and restorable without an installation, but cannot o
   expect(tile.getAttribute('data-tooltip-label')).toBe('No installation yet')
   tile.click()
   expect(navigation.openProject).not.toHaveBeenCalled()
-  button('Restore')!.click()
-  await settle()
-  expect(document.querySelector('h2')?.textContent).toBe('Old storyboard')
-  expect(rows()).toHaveLength(4)
+  expect(button('Restore')).toBeUndefined()
 })
 
 it('keeps failed, empty and deleted-only project lists distinct without a detail message', async () => {
@@ -1749,8 +1767,8 @@ it('keeps failed, empty and deleted-only project lists distinct without a detail
   records = [{ ...projects[0]!, deleted: true }]
   window.dispatchEvent(new Event('focus'))
   await settle()
-  expect(document.body.textContent).toContain('Deleted projects (1)')
-  expect(document.body.textContent).not.toContain('No projects yet')
+  expect(document.body.textContent).not.toContain('Deleted projects')
+  expect(document.body.textContent).toContain('No projects yet')
   expect(document.querySelector('.dinkster-projects-detail')?.textContent?.trim()).toBe('')
 })
 
