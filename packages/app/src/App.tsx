@@ -714,6 +714,30 @@ export function App(props: {
     backendsTick()
     return app.libraryBackend()?.id
   })
+  const libraryConnection = createMemo(() => {
+    libraryOwner()
+    return app.libraryBackend()?.connection
+  })
+  const libraryStatus = createMemo(() => {
+    const connection = libraryConnection()
+    return connection ? useSignal(connection.status) : () => 'disconnected'
+  })
+  const libraryReconnect = createMemo((revision: number) =>
+    libraryStatus()() === 'connected' ? revision + 1 : revision, 0)
+  const librarySchemaHash = createMemo(() => {
+    backendsTick()
+    return app.libraryBackend()?.registry.get()?.hash
+  })
+  const [libraryChanges, setLibraryChanges] = createSolidSignal(0)
+  const [projectChanges, setProjectChanges] = createSolidSignal(0)
+  createEffect(() => {
+    const connection = libraryConnection()
+    if (connection === undefined) return
+    onCleanup(connection.onLibraryChanged((kinds) => {
+      setLibraryChanges((revision) => revision + 1)
+      if (kinds === undefined || kinds.includes('project')) setProjectChanges((revision) => revision + 1)
+    }))
+  })
   const [importTarget, setImportTarget] = createSolidSignal<{ backend: Backend; project: string; kind: ProjectImportKind }>()
   const blueprintImportKind = {
     get title() { return message('projectImport.blueprints.title') },
@@ -731,7 +755,8 @@ export function App(props: {
   }
   const importProjects = createMemo(() => {
     libraryOwner()
-    backendsTick()
+    libraryReconnect()
+    projectChanges()
     const backend = app.libraryBackend()
     const page = createPageLoad<readonly LibraryProject[]>()
     if (backend?.protocol !== 'dinkster') return page
@@ -775,7 +800,9 @@ export function App(props: {
   // backend's records - a stale mixed list must not linger).
   const boardsLibraryChanged = useSignal(app.boards.libraryChanged)
   const libraryTick = (): number => {
-    backendsTick()
+    libraryReconnect()
+    librarySchemaHash()
+    libraryChanges()
     executions()
     libraryOwner()
     boardsLibraryChanged()

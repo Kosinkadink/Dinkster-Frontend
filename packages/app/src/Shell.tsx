@@ -111,7 +111,25 @@ export function Shell(props: {
   readonly navigate?: (url: string) => void
 }): JSX.Element {
   const message = useAppMessage()
-  const recovery = createHomeRecovery(props.home, async (installation) => { await postJson('/supervisor/engine', installation) })
+  let alive = true
+  let registrationDenied = false
+  onCleanup(() => { alive = false })
+  const registerEngine = async (installation: ProjectInstallation, wanted = () => true): Promise<Awaited<ReturnType<typeof postJson>>> => {
+    if (!registrationDenied) {
+      try { return await postJson('/supervisor/engine', installation) } catch (error) {
+        if (!(error instanceof RequestFailure) || (error.status !== 403 && error.status !== 404)) throw error
+        registrationDenied = true
+      }
+    }
+    // Home controls engine selection locally; a LAN tab can only watch it become ready.
+    while (alive && wanted()) {
+      const status = await readHomeStatus()
+      if (status?.state === 'ready' && sameInstallation(status.open, installation)) return status
+      await wait(ENGINE_POLL_MS)
+    }
+    throw new DOMException('The project view was closed', 'AbortError')
+  }
+  const recovery = createHomeRecovery(props.home, async (installation) => { await registerEngine(installation) })
   const [view, setView] = createSignal<ShellView>(viewFromUrl(new URL(location.href)))
   const [pageShown, setPageShown] = createSignal(view().kind === 'projects')
   const [pageOpaque, setPageOpaque] = createSignal(view().kind === 'projects')
@@ -259,7 +277,7 @@ export function Shell(props: {
 
   const openInstallationEngine = async (installation: ProjectInstallation, run: number): Promise<void> => {
     if (sameInstallation(openInstallation, installation)) return
-    const answer = await recovery.read(async () => run === attempt ? postJson('/supervisor/engine', installation) : undefined)
+    const answer = await recovery.read(async () => run === attempt ? registerEngine(installation, () => run === attempt) : undefined)
     if (run !== attempt || answer === undefined) return
     if (answer.error !== undefined) throw new RequestFailure('POST', '/supervisor/engine', 200, answer.message ?? answer.error)
     openInstallation = installation

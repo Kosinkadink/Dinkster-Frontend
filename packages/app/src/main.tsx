@@ -12,7 +12,6 @@ import { desktopBridge } from './desktop-bridge.js'
 import { bindLocale, bindPersistedLocale } from './locale.js'
 import { initializeProjectScope, projectIdFromSearch, PROJECT_URL_PARAM, validProjectId } from './projects.js'
 import type { CanvasTestHandles } from './test-bridge.js'
-import './fonts.css'
 import './styles.css'
 
 // The project scope namespaces every per-project storage key and shared
@@ -250,7 +249,7 @@ async function startEditor(
       requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
     }), () => undefined)
     : undefined
-  void app.loadKeptSchemas(emptyFrame).catch((error: unknown) => console.warn('Kept node tables unavailable', error))
+  void app.loadKeptSchemas(emptyFrame, started).catch((error: unknown) => console.warn('Kept node tables unavailable', error))
 
   const disposeRender = render(() => <App
     app={app}
