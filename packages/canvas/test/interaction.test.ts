@@ -3451,7 +3451,7 @@ it('keeps a subgraph output on its fed reroute through compilation, reopen, and 
         } },
     }, view: { graphs: { body: { nodes: { source: { position: { x: 20, y: 100 } } },
       reroutes: { first: { position: { x: 300, y: 150 } }, last: { position: { x: 440, y: 240 } }, empty: { position: { x: 440, y: 360 } } },
-      boundary: { outputs: { position: { x: 650, y: 100 } } },
+      boundary: { inputs: { position: { x: 280, y: 120 } }, outputs: { position: { x: 400, y: 200 } } },
     } } },
   })
   expect(loaded.diagnostics).toEqual([])
@@ -3467,6 +3467,11 @@ it('keeps a subgraph output on its fed reroute through compilation, reopen, and 
   } }).ok).toBe(true)
   const initial = scene()
   const outputs = initial.boundaryNodes.find((node) => node.side === 'outputs')!
+  const initialInputs = initial.boundaryNodes.find((node) => node.side === 'inputs')!
+  expect(initialInputs.x + initialInputs.layout.width).toBeLessThan(300)
+  expect(outputs.x).toBeGreaterThan(440)
+  expect(initial.reroutes.find((point) => point.id === 'first')).toMatchObject({ x: 300, y: 150 })
+  expect(initial.reroutes.find((point) => point.id === 'last')).toMatchObject({ x: 440, y: 240 })
   const slot = outputs.layout.pins.find((pin) => pin.portId === BOUNDARY_ADD_SLOT)!
   const harness = interactionHarness(initial, { dispatch: (invocation) => store.dispatch(invocation) })
   harness.fire('pointermove', 440, 240)

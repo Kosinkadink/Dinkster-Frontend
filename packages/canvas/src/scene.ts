@@ -2771,7 +2771,7 @@ export function buildScene(input: BuildSceneInput): Scene {
     }]
     const outputsLayout = layoutBoundaryNode('outputs', [...slotsOf(boundaryItems(def.boundary, 'outputs'), 'outputs'), ...untilSlots], input.tokens, measure, boundarySubtitle)
 
-    // Default positions hug the content bounds; a persisted position wins.
+    // Persisted panels stay put unless a retained bend would sit inside them.
     let minX = Infinity
     let maxX = -Infinity
     let minY = Infinity
@@ -2792,8 +2792,17 @@ export function buildScene(input: BuildSceneInput): Scene {
     }
     const BOUNDARY_GAP = canvasPaintTokens.scene.boundaryGap
     const viewBoundary = graphView?.boundary
-    const inputsPos = viewBoundary?.inputs?.position ?? { x: minX - BOUNDARY_GAP - inputsLayout.width, y: minY }
-    const outputsPos = viewBoundary?.outputs?.position ?? { x: maxX + BOUNDARY_GAP, y: minY }
+    const inputsPos = { ...(viewBoundary?.inputs?.position ?? { x: minX - BOUNDARY_GAP - inputsLayout.width, y: minY }) }
+    const outputsPos = { ...(viewBoundary?.outputs?.position ?? { x: maxX + BOUNDARY_GAP, y: minY }) }
+    for (const [position, layout, side] of [[inputsPos, inputsLayout, 'inputs'], [outputsPos, outputsLayout, 'outputs']] as const) {
+      const nearby = reroutes.filter((point) => point.y >= position.y - REROUTE_RADIUS &&
+        point.y <= position.y + layout.height + REROUTE_RADIUS)
+      if (nearby.some((point) => point.x >= position.x - REROUTE_RADIUS &&
+          point.x <= position.x + layout.width + REROUTE_RADIUS)) {
+        position.x = side === 'inputs' ? Math.min(...nearby.map((point) => point.x)) - layout.width - BOUNDARY_GAP
+          : Math.max(...nearby.map((point) => point.x)) + BOUNDARY_GAP
+      }
+    }
     const inputsNode: SceneBoundaryNode = {
       side: 'inputs', x: inputsPos.x, y: inputsPos.y, layout: inputsLayout,
       ...(outsideRows.size > 0 || fieldElaborated !== undefined ? { fields: { node: fieldNode, wired: wiredFields,
