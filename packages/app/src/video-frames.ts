@@ -1,5 +1,5 @@
-import { asNodeId, asPortId, companionSourceOf, defaultValuesOf, isAssetRefValue, parseTypedLiteralWire, type ElaborateOptions, type GraphDef, type Json, type NodeSchema } from '@dinkster/core'
-import { applyMediaEdits, mediaBeforeRun, registerMediaPassThrough, type FramePick, type MediaEdit, type MediaEditorParts } from './media-before-run.js'
+import { asNodeId, asPortId, buildGraphConnectivity, companionSourceOf, defaultValuesOf, elaborateInterface, elabInputsOf, elabOutputsOf, isAssetRefValue, parseTypedLiteralWire, valueKeyOf, type ElaborateOptions, type ElaboratedEditor, type FileFactName, type GraphDef, type Json, type NodeSchema } from '@dinkster/core'
+import { applyMediaEdits, mediaBeforeRun, mediaPassThroughOf, registerMediaPassThrough, type FramePick, type MediaEdit, type MediaEditorParts } from './media-before-run.js'
 
 /** Picture, mask and spatial latent facts from held envelopes, without opening payloads. */
 export function pictureDescriptorFacts(descriptor: unknown): ReturnType<NonNullable<ElaborateOptions['inputFacts']>> {
@@ -32,25 +32,67 @@ export function pictureDescriptorFacts(descriptor: unknown): ReturnType<NonNulla
 
 /** Read the file's held facts after the edits on its path, without decoding pictures. */
 export function videoInputFacts(graph: GraphDef, resolve: (type: string) => NodeSchema | undefined,
-  read: NonNullable<ElaborateOptions['fileFacts']>, nodeId: string, inputId: string): ReturnType<typeof read> {
-  const source = companionSourceOf(graph, { node: asNodeId(nodeId), tap: asPortId(inputId) }, undefined, (id, input) => {
+  read: NonNullable<ElaborateOptions['fileFacts']>, nodeId: string, inputId: string,
+  visiting = new Set<string>()): ReturnType<NonNullable<ElaborateOptions['inputFacts']>> {
+  const key = `${nodeId}:${inputId}`
+  if (visiting.has(key) || visiting.size >= 64) return undefined
+  const next = new Set(visiting).add(key)
+  const defaults = (id: string, input: string): Json | undefined => {
     const node = graph.nodes[id], schema = node && resolve(node.type)
     return schema ? defaultValuesOf(schema)[input] as Json | undefined : undefined
-  }, resolve)
+  }
+  const source = companionSourceOf(graph, { node: asNodeId(nodeId), tap: asPortId(inputId) }, undefined, defaults, resolve)
   const value = source?.kind === 'literal' ? parseTypedLiteralWire(source.value)?.value ?? source.value : undefined
   if (isAssetRefValue(value)) return read(value.digest)
   const chosen = mediaBeforeRun(graph, resolve, { nodeId, inputId })
-  if (!chosen) return undefined
-  const facts = read(chosen.asset.digest)
-  if (!facts?.width || !facts.height) return undefined
-  const edited = applyMediaEdits({ ...facts, width: facts.width, height: facts.height,
-    ...(facts.frames === undefined ? {} : { frameCount: facts.frames }) }, chosen.edits)
-  if (typeof edited === 'string') return undefined
-  const frames = edited.frames?.length ?? facts.frames
-  return { width: edited.width, height: edited.height,
-    ...(frames === undefined ? {} : { frames }),
-    ...(edited.fps === undefined ? {} : { fps: edited.fps }),
-    ...(frames !== undefined && edited.fps ? { duration: frames / edited.fps } : {}) }
+  const editFacts = (facts: ReturnType<typeof read>, edits: readonly MediaEdit[]): ReturnType<typeof read> => {
+    if (!facts?.width || !facts.height) return undefined
+    const edited = applyMediaEdits({ ...facts, width: facts.width, height: facts.height,
+      ...(facts.frames === undefined ? {} : { frameCount: facts.frames }) }, edits)
+    if (typeof edited === 'string') return undefined
+    const frames = edited.frames?.length ?? facts.frames
+    return { width: edited.width, height: edited.height,
+      ...(frames === undefined ? {} : { frames }),
+      ...(edited.fps === undefined ? {} : { fps: edited.fps }),
+      ...(frames !== undefined && edited.fps ? { duration: frames / edited.fps } : {}) }
+  }
+  if (chosen) return editFacts(read(chosen.asset.digest), chosen.edits)
+  if (source?.kind !== 'producer') return undefined
+  const producer = graph.nodes[source.node], schema = producer && resolve(producer.type)
+  if (!producer || !schema) return undefined
+  const inputFacts = (path: string) => videoInputFacts(graph, resolve, read, producer.id, path, next)
+  const incomingValue = (path: string): Json | undefined => {
+    const found = companionSourceOf(graph, { node: asNodeId(producer.id), tap: asPortId(path) }, undefined, defaults, resolve)
+    return found?.kind === 'literal' ? (parseTypedLiteralWire(found.value)?.value ?? found.value) as Json : undefined
+  }
+  const elab = elaborateInterface(schema, producer, buildGraphConnectivity(graph)(producer.id), { inputFacts, incomingValue, fileFacts: read })
+  const output = elabOutputsOf(elab).find(item => item.address.port === source.output && item.kept === undefined && item.wireable !== false)
+  if (output?.mediaFacts) return output.mediaFacts
+  const editor = elab.items.find((item): item is ElaboratedEditor =>
+    item.kind === 'editor' && item.inactiveOption !== true && mediaPassThroughOf(item.widget.widgetType) !== undefined)
+  const through = editor && mediaPassThroughOf(editor.widget.widgetType)
+  if (editor && through) {
+    const from = editor.parts.reads[through.source]
+    const facts = from === undefined ? undefined : inputFacts(from)
+    const edit = through.edit({
+      field: part => {
+        const path = editor.parts.writes[part] ?? editor.parts.reads[part]
+        const row = elabInputsOf(elab).find(item => valueKeyOf(item) === path)
+        return path === undefined ? undefined : producer.values[path] ?? incomingValue(path)
+          ?? (row?.automatic?.state === 'worked-out' ? row.automatic.value : defaults(producer.id, path))
+      },
+      choice: id => producer.dynamic?.[id]?.selected,
+    })
+    if (facts && edit !== undefined) {
+      if (edit === null) return facts
+      if (!facts.pending?.length) return editFacts(facts, [edit])
+    }
+    if (!facts?.pending?.length) return undefined
+  }
+  if (!editor && output?.spec.represents) return inputFacts(output.spec.represents.input)
+  // Only produced media can supply these facts at runtime. File failures stay unavailable.
+  return output?.spec.type.kind === 'concrete' && ['VIDEO', 'IMAGE'].includes(output.spec.type.name)
+    ? { pending: ['width', 'height', 'frames', 'fps', 'duration'] as FileFactName[] } : undefined
 }
 
 /** The Window's automatic values use the source's rate, length and size. */

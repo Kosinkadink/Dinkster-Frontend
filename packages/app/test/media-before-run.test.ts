@@ -1,11 +1,61 @@
 import { describe, expect, it, vi } from 'vitest'
-import { asNodeId, asPortId, asPromptId, type GraphDef, type NodeSchema } from '@dinkster/core'
+import { asNodeId, asPortId, asPromptId, buildGraphConnectivity, elaborateInterface, elabInputsOf, parseDinksterNodes, type GraphDef, type NodeSchema } from '@dinkster/core'
 import { buildDinksterRegistry } from '@dinkster/client'
 import { applyMediaEdits, mediaBeforeRun, pickFrames, registerMediaPassThrough } from '../src/media-before-run.js'
-import { pictureDescriptorFacts } from '../src/video-frames.js'
+import { pictureDescriptorFacts, videoInputFacts } from '../src/video-frames.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 
 describe('media before a run', () => {
+  it('shows produced media facts, waits quietly only on safe runtime defaults, and keeps invalid-fact warnings', () => {
+    const { schemas: parsed, diagnostics } = parseDinksterNodes({ schemaVersion: 2, nodes: {
+      Image: { nodeType: 'Image', body: [
+        { kind: 'input', id: 'width', type: { kind: 'concrete', types: ['INT'] }, default: 24 },
+        { kind: 'output', id: 'image', type: { kind: 'concrete', types: ['IMAGE'] }, mediaFacts: {
+          width: { formula: 'width' }, height: { formula: '16' }, frames: { formula: '5' },
+        } },
+      ] },
+      Video: { nodeType: 'Video', body: [
+        { kind: 'input', id: 'image', type: { kind: 'concrete', types: ['IMAGE'] } },
+        { kind: 'output', id: 'video', type: { kind: 'concrete', types: ['VIDEO'] }, mediaFacts: {
+          width: { formula: 'width(image)' }, height: { formula: 'height(image)' },
+          frames: { formula: 'frames(image)' }, fps: { formula: '24.0' },
+        } },
+      ] },
+      Read: { nodeType: 'Read', body: [
+        { kind: 'input', id: 'video', type: { kind: 'concrete', types: ['VIDEO'] } },
+        ...['width', 'height', 'frames', 'fps'].map(id => ({ kind: 'input', id,
+          type: { kind: 'concrete', types: [id === 'fps' ? 'FLOAT' : 'INT'] }, default: 0,
+          automatic: { formula: `${id}(video)` }, automaticFallbackSafe: true })),
+      ] },
+    } })
+    expect(diagnostics).toEqual([])
+    const schemas = new Map(parsed)
+    const imageValues: Record<string, number> = {}
+    const graph = { id: 'g0', name: 'root', nextOrdinal: 3, nets: {}, reroutes: {}, nodes: {
+      image: { id: 'image', type: 'Image', values: imageValues },
+      video: { id: 'video', type: 'Video', values: {} },
+      read: { id: 'read', type: 'Read', values: {} },
+    }, links: {
+      image: { id: 'image', from: { node: 'image', port: 'image' }, to: { node: 'video', port: 'image' } },
+      video: { id: 'video', from: { node: 'video', port: 'video' }, to: { node: 'read', port: 'video' } },
+    } } as unknown as GraphDef
+    const resolve = (type: string) => schemas.get(type)
+    const read = () => elaborateInterface(schemas.get('Read')!, graph.nodes['read']!,
+      buildGraphConnectivity(graph)(asNodeId('read')), {
+        inputFacts: path => videoInputFacts(graph, resolve, () => undefined, 'read', path),
+      })
+    expect(elabInputsOf(read()).filter(row => row.automatic).map(row => row.automatic?.value)).toEqual([24, 16, 5, 24])
+    expect(read().diagnostics).toEqual([])
+    imageValues['width'] = 0
+    expect(read().diagnostics.filter(problem => problem.code === 'automatic.default')).toHaveLength(1)
+    delete imageValues['width']
+    schemas.set('Image', { ...schemas.get('Image')!, body: [
+      { kind: 'output', id: 'image', type: { kind: 'concrete', name: 'IMAGE' } },
+    ] })
+    expect(elabInputsOf(read()).filter(row => row.automatic).map(row => row.automatic?.value)).toEqual([null, null, null, 24])
+    expect(read().diagnostics).toEqual([])
+  })
+
   it.each(['MASK', 'LATENT'])('uses completed %s selection sizes outside the full-run closure and rejects edited region bodies', async (type) => {
     vi.stubGlobal('location', { protocol: 'http:', host: 'test' })
     const app = createWorkflowApp(null)

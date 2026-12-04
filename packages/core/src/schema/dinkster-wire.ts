@@ -112,6 +112,7 @@ interface WireEntry {
   /** Typed primitive identity output declaration. */
   readonly knownValue?: unknown
   readonly mirror?: unknown
+  readonly mediaFacts?: unknown
   /** Exact list count or its declared input/group source. */
   readonly listCount?: unknown
   /** Compatibility-only presentation marker. */
@@ -1420,6 +1421,11 @@ function decodeOutput(nodeType: string, entry: WireEntry, diags: Diagnostic[], n
   const represents = decodeOutputRepresents(entry.represents)
   const knownValue = decodeOutputKnownValue(entry.knownValue)
   const mirror = entry.mirror === undefined ? undefined : wireFormula(entry.mirror, 'output.mirror')
+  const mediaFacts = entry.mediaFacts === undefined ? undefined : Object.fromEntries(
+    Object.entries(wireObject(entry.mediaFacts, 'output.mediaFacts')).map(([name, formula]) => {
+      if (!['width', 'height', 'frames', 'fps', 'duration'].includes(name)) throw new Error(`unknown media fact '${name}'`)
+      return [name, wireFormula(formula, `output.mediaFacts.${name}`)]
+    }))
   if (mirror !== undefined && (represents !== undefined || knownValue !== undefined)) {
     throw new Error(`output '${id}' mirror cannot overlap another estimate`)
   }
@@ -1434,6 +1440,7 @@ function decodeOutput(nodeType: string, entry: WireEntry, diags: Diagnostic[], n
     ...(represents !== undefined ? { represents } : {}),
     ...(knownValue !== undefined ? { knownValue } : {}),
     ...(mirror !== undefined ? { mirror } : {}),
+    ...(mediaFacts !== undefined ? { mediaFacts } : {}),
     ...(listCount !== undefined ? { listCount } : {}),
   }
 }
@@ -1742,7 +1749,7 @@ const COMMON_FIELDS = ['label', 'tooltip', 'visible'] as const
 const INPUT_FIELDS = [
   'kind', 'id', 'type', 'required', 'default', 'onAbsent', 'widget', 'tooltip', 'label', 'pinFirst', 'pin',
   'afterRun', 'onEdit', 'hidden', 'lazy', 'acceptsStorage', 'acceptsStream', 'acceptsList', 'sourceFilename', 'fileReader', 'seed',
-  'alphaPolicy', 'maskPolarity', 'maskSemantic', 'visible', 'automatic', 'sent', 'readOnly', 'disabled', 'disabledReason', 'secret',
+  'alphaPolicy', 'maskPolarity', 'maskSemantic', 'visible', 'automatic', 'automaticFallbackSafe', 'sent', 'readOnly', 'disabled', 'disabledReason', 'secret',
 ]
 
 /** A port's label, literal or worked out by formula, and whether it shows. */
@@ -1782,6 +1789,9 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
   if (typeof automatic === 'string') throw new Error(`${where}.automatic must be a formula or a lookup`)
   if (automatic !== undefined && !isUpstreamSpec(automatic) && (entry['default'] === undefined || entry['default'] === null)) {
     throw new Error(`${where}.automatic needs a default`)
+  }
+  if (entry['automaticFallbackSafe'] === true && (automatic === undefined || !isFormulaSpec(automatic))) {
+    throw new Error(`${where}.automaticFallbackSafe needs a formula`)
   }
   const tooltip = wireOptionalString(entry['tooltip'], `${where}.tooltip`)
   const decoded = decodeInput(
@@ -1852,6 +1862,7 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
       ? { disabledReason: wireFormulated<string>(entry['disabledReason'], `${where}.disabledReason`, 'string') }
       : {}),
     ...(automatic !== undefined ? { automatic } : {}),
+    ...(entry['automaticFallbackSafe'] === undefined ? {} : { automaticFallbackSafe: wireBoolean(entry['automaticFallbackSafe'], `${where}.automaticFallbackSafe`, false) }),
     ...acceptsStorageOf({ role: 'input', acceptsStorage: entry['acceptsStorage'] }, where),
     ...acceptsStreamOf({ role: 'input', ...(Object.hasOwn(entry, 'acceptsStream') ? { acceptsStream: entry['acceptsStream'] } : {}) }, where),
     ...acceptsListOf({ role: 'input', ...(Object.hasOwn(entry, 'acceptsList') ? { acceptsList: entry['acceptsList'] } : {}) }, where),
@@ -1860,7 +1871,7 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
 }
 
 const OUTPUT_FIELDS = [
-  'kind', 'id', 'type', 'optional', 'tooltip', 'label', 'preview', 'represents', 'knownValue', 'mirror', 'listCount',
+  'kind', 'id', 'type', 'optional', 'tooltip', 'label', 'preview', 'represents', 'knownValue', 'mirror', 'mediaFacts', 'listCount',
   'alphaPolicy', 'maskPolarity', 'maskSemantic', 'visible',
 ]
 
