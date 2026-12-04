@@ -4,7 +4,7 @@ import { buildScene, defaultTokens, type WidgetMeasure } from '@dinkster/canvas'
 import { extractSubgraphInvocationThroughBridge, flattenSubgraphThroughBridge } from '../src/CanvasHost.js'
 import { buildParamRows } from '../src/app-view-rows.js'
 import { activateProblem } from '../src/ProblemsPanel.js'
-import { compilerProblemMessage } from '../src/problem-display.js'
+import { compilerProblemMessage, deriveProblemProjection, groupNodeProblems } from '../src/problem-display.js'
 import '../src/locale.js'
 import { commitExtract, extractInvocation, flattenInvocation, hasExtractSelection, isFlattenSelection, repeatRoomInvocation } from '../src/subgraph-lifecycle.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
@@ -2321,6 +2321,10 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
     const outputLink1 = rootScene1.links.find((l) => l.id === outputLinkId)
     expect(outputLink1).toBeDefined()
     expect(outputLink1?.dimmed).toBe(true)
+    const rootGroups1 = groupNodeProblems(rootScene1.diagnostics, sample1Store.doc, 'root', [])
+    expect(rootGroups1).toHaveLength(1)
+    expect(rootGroups1[0]?.nodeId).toBe('first')
+    expect(rootGroups1[0]?.places).toBeUndefined()
     // Unwired peer occurrence falls back to the single unavailable row instead of inventing members.
     const second1 = rootScene1.nodes.find((n) => n.id === 'second')!
     expect(second1.layout.pins.some((p) => p.direction === 'out' && p.portId === 'outputs')).toBe(true)
@@ -2455,6 +2459,17 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
       ['inputs.input4', 'input 4', true],
     ])
     expect(listScene.links.map((l) => l.id).sort()).toEqual(['l1', 'l2', 'l3', 'l4', 'l5', 'l6', 'l7'])
+    expect(listScene.links.every((l) => l.dimmed === true)).toBe(true)
+    const listGroups = groupNodeProblems(listScene.diagnostics, listStore.doc, 'root', [])
+    expect(listGroups).toHaveLength(1)
+    expect(listGroups[0]?.places).toBe(2)
+    const listProjection = deriveProblemProjection({
+      document: listStore.doc, graphId: 'root', instancePath: [], diagnostics: listScene.diagnostics,
+    })
+    expect(listProjection.rows['u1']).toEqual({ 'inputs.input1': 'warning', 'inputs.input2': 'warning', 'inputs.input3': 'warning' })
+    expect(listProjection.rows['u2']).toEqual({
+      'inputs.input1': 'warning', 'inputs.input2': 'warning', 'inputs.input3': 'warning', 'inputs.input4': 'warning',
+    })
 
     const listOpen: WorkflowDocument = {
       ...listStore.doc,
@@ -2499,8 +2514,17 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
     expect(sample2Store.dispatch({ command: 'node.remove', params: { graphId: 'detail', nodeIds: ['sample'] } }).ok).toBe(true)
     const rootScene2 = sceneOf(sample2Store.doc, resolveBoundarySample, 'root')
     expect(rootScene2.diagnostics.filter((d) => d.code === 'solve.portMissing')).toEqual([])
-    expect(rootScene2.links.some((l) => l.from.kind === 'port' && l.from.port === 'outputs.o0')).toBe(true)
-    expect(rootScene2.links.some((l) => l.to.kind === 'port' && l.to.port === 'layers.layer0.image')).toBe(true)
+    expect(rootScene2.links.some((l) => l.from.kind === 'port' && l.from.port === 'outputs.o0' && l.dimmed === true)).toBe(true)
+    expect(rootScene2.links.some((l) => l.to.kind === 'port' && l.to.port === 'layers.layer0.image' && l.dimmed === true)).toBe(true)
+    const enteredFirst2 = sceneOf(sample2Store.doc, resolveBoundarySample, 'portrait', ['first'])
+    const enteredSecond2 = sceneOf(sample2Store.doc, resolveBoundarySample, 'portrait', ['second'])
+    expect(deriveProblemProjection({
+      document: sample2Store.doc, graphId: 'portrait', instancePath: ['first'], diagnostics: enteredFirst2.diagnostics,
+    }).nodes['detail']).toHaveLength(1)
+    expect(deriveProblemProjection({
+      document: sample2Store.doc, graphId: 'portrait', instancePath: ['second'], diagnostics: enteredSecond2.diagnostics,
+    }).nodes['detail']).toBeUndefined()
+    expect(groupNodeProblems([...rootScene2.diagnostics, ...enteredFirst2.diagnostics], sample2Store.doc, 'root', [])).toHaveLength(1)
     const compiled2 = compile({
       document: sample2Store.doc, revision: 1, resolve: resolveBoundarySample,
       scope: { kind: 'full' }, connection: asConnectionId('c0'), schemaHash: 'boundary-sample-2',

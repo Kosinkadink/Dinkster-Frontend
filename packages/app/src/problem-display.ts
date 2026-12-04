@@ -280,18 +280,32 @@ function missingBoundaryUsed(document: WorkflowDocument, diagnostic: Diagnostic,
   const ref = diagnostic.refs?.find((ref) => ref.nodeId === nodeId && ref.direction !== undefined && ref.portId !== undefined)
   if (ref?.portId === undefined || path === undefined) return true
   const direction = ref.direction
-  const used = (graphId: string, nodeId: string, port: string, path: readonly string[]): boolean => {
+  const used = (graphId: string, nodeId: string, port: string, path: readonly string[], construct = false): boolean => {
     const graph = document.graphs[graphId]
     if (graph === undefined) return false
     const connectivity = buildGraphConnectivity({ ...graph, boundary: { body: [] } })(asNodeId(nodeId))
     if (direction === 'input' ? connectivity.isInputConnected(port) : connectivity.isOutputConnected(port)) return true
+    if (construct && (
+      (connectivity.inputPorts?.() ?? []).some((p) => p === port || p.startsWith(`${port}.`)) ||
+      (connectivity.outputPorts?.() ?? []).some((p) => p === port || p.startsWith(`${port}.`))
+    )) return true
     const ownerId = path.at(-1)
     const owner = ownerId === undefined ? undefined : resolveNodeOccurrence(document,
       { node: asNodeId(ownerId), instancePath: path.slice(0, -1).map(asNodeId) })
     if (owner === undefined) return false
-    return boundaryItems(graph.boundary, direction === 'input' ? 'inputs' : 'outputs').some((item) =>
-      [item.binds, ...(item.alsoBinds ?? [])].some((binds) => binds.kind === 'port' && binds.node === nodeId && binds.port === port) &&
-      used(owner.graphId, owner.nodeId, item.id, owner.instancePath))
+    const items = direction === 'input'
+      ? boundaryItems(graph.boundary, 'inputs')
+      : [...boundaryItems(graph.boundary, 'outputs'), ...boundaryItems(graph.boundary, 'inputs').filter((item) => item.binds.kind === 'construct')]
+    return items.some((item) => [item.binds, ...(item.alsoBinds ?? [])].some((binds) => {
+      if (binds.kind === 'port' && binds.node === nodeId && binds.port === port) {
+        return used(owner.graphId, owner.nodeId, item.id, owner.instancePath, false)
+      }
+      if (binds.kind === 'construct' && binds.node === nodeId && (binds.port === port || port.startsWith(`${binds.port}.`))) {
+        const nextPort = port.startsWith(`${binds.port}.`) ? `${item.id}${port.slice(binds.port.length)}` : item.id
+        return used(owner.graphId, owner.nodeId, nextPort, owner.instancePath, !port.startsWith(`${binds.port}.`))
+      }
+      return false
+    }))
   }
   return used(graphId, nodeId, ref.portId, path)
 }
