@@ -84,7 +84,7 @@ it('keeps inactive wall connections dimmed and warns only the wired use until Un
       outside: { id: 'outside', from: { node: 'source', port: 'image' }, to: { node: 'wired', port: 'picture' } },
       result: { id: 'result', from: { node: 'wired', port: 'result' }, to: { node: 'receiver', port: 'image' } },
     } },
-    body: { id: 'body', name: 'Picture tools', nextOrdinal: 1, nets: {}, reroutes: {}, links: {},
+    body: { id: 'body', name: 'Picture tools', keepUnusedPins: true, nextOrdinal: 1, nets: {}, reroutes: {}, links: {},
       nodes: {
         choice: { id: 'choice', type: 'Choice', values: {}, dynamic: { mode: { selected: 'picture' } } },
         image: { id: 'image', type: 'Source', values: {} },
