@@ -643,6 +643,35 @@ describe('region compile lowering', () => {
         code: 'solve.region.unequalCounts', anchor: expect.objectContaining({ occurrence: { instancePath: [], node: 'n0' } }),
       }))
     }
+
+    const nested = structuredClone(documentWith({ kind: 'repeat', elementPorts: ['item', 'other'] }))
+    const holder = { ...nested.graphs.root!, id: 'holder' as never, boundary: boundaryOf([
+      { id: 'first' as never, binds: { kind: 'port', node: 'n0' as never, port: 'item' as never } },
+      { id: 'second' as never, binds: { kind: 'port', node: 'n0' as never, port: 'other' as never } },
+    ], []) }
+    ;(nested.graphs as Record<string, GraphDef>).holder = holder
+    ;(nested.graphs as Record<string, GraphDef>).root = {
+      id: 'root' as never, name: 'Root', nextOrdinal: 3, links: {}, nets: {}, reroutes: {}, nodes: {
+        unequal: { id: 'unequal' as never, type: '#holder', values: { first: [1, 2, 3], second: [4, 5] } },
+        equal: { id: 'equal' as never, type: '#holder', values: { first: [1, 2], second: [4, 5] } },
+        outside: { id: 'outside' as never, type: 'Sink', values: { in: 1 } },
+      },
+    }
+    for (const [owner, mismatch] of [['unequal', true], ['equal', false]] as const) {
+      const solved = solveOccurrenceTypes(nested, resolve, 'holder', [owner as never])!
+      expect(solved.diagnostics.some((problem) => problem.code === 'solve.region.unequalCounts')).toBe(mismatch)
+      const result = compile({ document: nested, revision: 1, resolve: (type) => type === 'Sink' ? sinkSchema : resolve(type),
+        scope: { kind: 'partial', targets: [{ instancePath: [owner as never], node: 'n0' as never }] },
+        connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions'] })
+      expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(!mismatch)
+      if (!result.ok) expect(result.diagnostics).toContainEqual(expect.objectContaining({
+        code: 'solve.region.unequalCounts', anchor: expect.objectContaining({ occurrence: { instancePath: [owner], node: 'n0' } }),
+      }))
+    }
+    const outside = compile({ document: nested, revision: 1, resolve: (type) => type === 'Sink' ? sinkSchema : resolve(type),
+      scope: { kind: 'partial', targets: [{ instancePath: [], node: 'outside' as never }] },
+      connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions'] })
+    expect(outside.ok, JSON.stringify(!outside.ok && outside.diagnostics)).toBe(true)
   })
 
   it('lowers Repeat counts, feedback and post-round until without changing ordinary input or output names', () => {
