@@ -7,6 +7,7 @@ import { buildGraphConnectivity } from '../schema/elaborate.js'
 import { cardinalityOf, type OuterSource, type TypeExpr } from '../schema/model.js'
 import { solveGraphTypes, type SolveOptions, type SolveResult } from '../schema/solve.js'
 import { documentNodeResolver } from './compile.js'
+import { outerConstructAddress } from './crossing.js'
 import { effectiveOccurrenceTopology, resolveOccurrenceLinkEndpoint, resolveOwner, type EffectiveLink, type EffectiveLinkIdentity, type EffectiveOccurrenceTopology } from './effective-topology.js'
 import { occurrenceDynamicView } from './occurrence-view.js'
 
@@ -15,8 +16,19 @@ type ProjectedTypeConstraint = NonNullable<SolveOptions['projectedInputs']>[numb
   readonly identity: EffectiveLinkIdentity
 }
 
-function projectTypeThroughRegionInputs(document: WorkflowDocument, link: EffectiveLink, type: TypeExpr): TypeExpr {
+function projectTypeThroughRegionInputs(document: WorkflowDocument, resolve: SchemaResolver, link: EffectiveLink, type: TypeExpr): TypeExpr {
   if (link.identity.kind !== 'parentLeg') return type
+  const addresses = new Map<NonNullable<typeof link.identity.route>[number], string>()
+  let address = isPortEndpoint(link.to.endpoint) ? link.to.endpoint.port as string : undefined
+  const resolveNode = documentNodeResolver(document, resolve)
+  for (const leg of [...link.identity.route].reverse()) {
+    if (address === undefined) break
+    const body = document.graphs[leg.graph]
+    address = leg.binding.kind === 'construct' && body !== undefined
+      ? outerConstructAddress(body, leg.binding, leg.boundaryId, address, (node) => resolveNode(body.id, node))
+      : leg.boundaryId
+    if (address !== undefined) addresses.set(leg, address)
+  }
   let graph = document.graphs[document.root]
   let routeIndex = 0
   let projected = type
@@ -27,7 +39,7 @@ function projectTypeThroughRegionInputs(document: WorkflowDocument, link: Effect
     const index = link.identity.route.findIndex((leg, candidate) => candidate >= routeIndex && leg.graph === bodyId)
     if (index >= 0) {
       const leg = link.identity.route[index]!
-      if (node.region?.elementPorts?.includes(leg.boundaryId) && projected.kind === 'list') projected = projected.element
+      if (node.region?.elementPorts?.includes(addresses.get(leg) ?? leg.boundaryId) && projected.kind === 'list') projected = projected.element
       routeIndex = index + 1
     }
     graph = document.graphs[bodyId]
@@ -79,7 +91,7 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
           itemCount: solved.result.itemCountOf(ref.node, trace.kind === 'output' ? 'output' : 'input', ref.port),
           variableSource: solved.variableSources.get(ref.node)! }]
         return producers.flatMap((producer) => {
-          const projected = projectTypeThroughRegionInputs(document, link, producer.type)
+          const projected = projectTypeThroughRegionInputs(document, resolve, link, producer.type)
           const itemCount = projected === producer.type ? producer.itemCount
             : cardinalityOf(projected) === 'scalar' ? 1 : undefined
           types.set(link.identity, projected)

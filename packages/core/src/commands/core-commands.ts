@@ -56,7 +56,7 @@ import {
   schemaResolverForCommand,
 } from './command-support.js'
 import { boundaryItems, withBoundaryItems } from '../format/document.js'
-import { documentPrimitiveResolver } from '../compile/compile.js'
+import { documentNodeResolver, documentPrimitiveResolver } from '../compile/compile.js'
 import { primitiveOf } from '../primitive.js'
 
 // Finite only (CO2): NaN/Infinity are not JSON and would poison geometry.
@@ -249,7 +249,12 @@ const regionSetRepeat: CommandDefinition = {
     if (params.enabled) {
       if (node.region?.kind === 'repeat') return []
       const elementPorts = [...new Set(params.elementPorts as string[] | undefined ?? [])]
-      const inputs = new Set(boundaryItems(body.boundary, 'inputs').map((item) => String(item.id)))
+      const resolve = schemaResolverForCommand(doc, context)
+      const schema = resolve && documentNodeResolver(doc, resolve)(graphId, node)
+      const inputs = new Set(schema === undefined
+        ? boundaryItems(body.boundary, 'inputs').filter((item) => item.binds.kind !== 'construct').map((item) => String(item.id))
+        : elabInputsOf(elaborateInterface(schema, node, buildGraphConnectivity(doc.graphs[graphId]!)(node.id), { promoteGhosts: false }))
+          .filter((input) => input.apiName !== undefined).map((input) => input.address.port))
       if (elementPorts.some((id) => !inputs.has(id)))
         return [err('boundary.itemMissing', 'Repeat each item inputs must be entering pins')]
       tx.set(['graphs', graphId, 'nodes', nodeId, 'region'], { kind: 'repeat',

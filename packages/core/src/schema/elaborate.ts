@@ -1076,7 +1076,7 @@ const MAX_CHOICE_PASSES = 8
  */
 export function elaborateInterface(
   schema: NodeSchema,
-  node: Pick<NodeData, 'values' | 'dynamic' | 'additionalInputs'>,
+  node: Pick<NodeData, 'values' | 'dynamic' | 'additionalInputs' | 'region'>,
   connectivity: Connectivity = EMPTY_CONNECTIVITY,
   options: ElaborateOptions = {},
 ): ElaboratedInterface {
@@ -1096,7 +1096,7 @@ export function elaborateInterface(
 
 function settle(
   schema: NodeSchema,
-  node: Pick<NodeData, 'values' | 'dynamic' | 'additionalInputs'>,
+  node: Pick<NodeData, 'values' | 'dynamic' | 'additionalInputs' | 'region'>,
   connectivity: Connectivity,
   options: ElaborateOptions,
 ): { readonly elaborated: ElaboratedInterface; readonly problems: ReadonlySet<string>; readonly hid: boolean } {
@@ -1127,7 +1127,7 @@ function settle(
 
 function elaboratePass(
   schema: NodeSchema,
-  node: Pick<NodeData, 'values' | 'dynamic' | 'additionalInputs'>,
+  node: Pick<NodeData, 'values' | 'dynamic' | 'additionalInputs' | 'region'>,
   connectivity: Connectivity,
   options: ElaborateOptions,
   settled: ReadonlyMap<string, string | null>,
@@ -3521,6 +3521,15 @@ function elaboratePass(
           ...(options.nodeId !== undefined ? { anchor: { port: { node: options.nodeId, port: asPortId(item.address.port) } } } : {}),
           data: { input: item.address.port, reason: outcome.reason ?? 'unknown' },
         }))
+    }
+  }
+  // Whole groups keep their growth declaration; only the selected concrete
+  // member sockets take lists at the Repeat's outer face.
+  if (schema.source === 'subgraph' && node.region?.kind === 'repeat') {
+    for (const [index, item] of items.entries()) {
+      if (item.kind !== 'input' || !node.region.elementPorts?.includes(item.address.port) ||
+          item.origin.kind !== 'member') continue
+      items[index] = { ...item, spec: { ...item.spec, type: { kind: 'list', element: item.spec.type } } }
     }
   }
   const formulaValues: Record<string, ElaboratedFormulaValue> = Object.create(null)
