@@ -492,14 +492,18 @@ describe('boundary item lifecycle commands', () => {
         to: side === 'inputs' ? endpoint(use, port) : endpoint('sink', id) })
       const before = { ...d, graphs: { ...d.graphs, g0: graph({ id: 'g0',
         nodes: { first: node('first', { type: '#sub' }), second: node('second', { type: '#sub' }), source: node('source'), sink: node('sink') },
-        links: { first: link('first', 'first'), member: link('member', 'second', 'result.child'), control: link('control', 'first', 'resultOther') } as unknown as GraphDef['links'],
+        boundary: { body: [{ kind: side === 'inputs' ? 'input' : 'output', id: 'forwarded', binds: { kind: 'port', ...endpoint('first') } }] },
+        links: { outside: link('outside', 'first'), member: link('member', 'second', 'result.child'), control: link('control', 'first', 'resultOther') } as unknown as GraphDef['links'],
         nets: { affected: { id: 'affected', name: 'affected', source: side === 'outputs' ? endpoint('second') : endpoint('source'),
           sinks: side === 'inputs' ? [endpoint('second'), endpoint('sink', 'net')] : [endpoint('sink', 'net')] } } as unknown as GraphDef['nets'],
-      }) } }
+      }) }, view: { graphs: { sub: { nodes: {}, boundaryPinHeights: { [side]: { result: 83, control: 147 } } } } } }
       const store = makeStore(before)
+      expect(checkDocument(before).filter((diagnostic) => diagnostic.severity === 'error')).toEqual([])
       const result = store.dispatch({ command: 'boundary.unbind', params: { graphId: 'sub', side, itemId: 'result', removeItem: true } })
       expect(result.ok, JSON.stringify(result.diagnostics)).toBe(true)
       expect(boundaryItems(store.doc.graphs.sub!.boundary, side)).toEqual([])
+      expect(boundaryItems(store.doc.graphs.g0!.boundary, side)[0]!.binds).toEqual({ kind: 'unbound', type: { kind: 'wildcard' } })
+      expect(store.doc.view.graphs.sub!.boundaryPinHeights?.[side]).toEqual({ control: 147 })
       expect(Object.keys(store.doc.graphs.g0!.links)).toEqual(kind === 'construct' ? ['control'] : ['member', 'control'])
       expect(side === 'outputs' ? store.doc.graphs.g0!.nets.affected : store.doc.graphs.g0!.nets.affected!.sinks)
         .toEqual(side === 'outputs' ? undefined : [endpoint('sink', 'net')])

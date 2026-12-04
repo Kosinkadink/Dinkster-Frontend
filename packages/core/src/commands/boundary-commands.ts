@@ -847,29 +847,8 @@ const boundaryUnbind: CommandDefinition = {
     const removeItem = (): void => tx.set(['graphs', params.graphId as string, 'boundary'], withBoundaryItems(def.boundary, side,
       boundaryItems(def.boundary, side).filter((_, index) => index !== found.index)) as unknown as Json)
     if (params.removeItem === true) {
-      for (const parent of Object.values(doc.graphs)) {
-        const uses = new Set(Object.values(parent.nodes).filter((node) => node.type === `#${def.id}`).map((node) => node.id))
-        const removedPort = (endpoint: PortRef): boolean => uses.has(endpoint.node) &&
-          (endpoint.port === found.item.id || (found.item.binds.kind === 'construct' && endpoint.port.startsWith(`${found.item.id}.`)))
-        if (side === 'inputs') {
-          for (const link of Object.values(parent.links))
-            if (isPortEndpoint(link.to) && removedPort(link.to)) removeDriver(tx.current.graphs[parent.id]!, parent.id, link.to, tx)
-          for (const net of Object.values(parent.nets))
-            for (const sink of net.sinks)
-              if (removedPort(sink)) removeDriver(tx.current.graphs[parent.id]!, parent.id, sink, tx)
-        } else {
-          for (const link of Object.values(parent.links))
-            if (isPortEndpoint(link.from) && removedPort(link.from)) removeDefinitionLink(parent.id, link.id, tx)
-          for (const net of Object.values(parent.nets)) {
-            if (!removedPort(net.source)) continue
-            removeNetDeliverySuppressions(parent.id, net.id, undefined, tx)
-            tx.remove(['graphs', parent.id, 'nets', net.id])
-            removeAuthoredNetViews(tx, (position) => position.graphId === parent.id && position.netId === net.id)
-            pruneNetDisplayState(parent.id, net.id, tx)
-          }
-        }
-      }
-      removeItem()
+      removeBoundaryItems(doc, def, { inputs: new Map(side === 'inputs' ? [[found.item.id, found.item]] : []),
+        outputs: new Map(side === 'outputs' ? [[found.item.id, found.item]] : []) }, tx)
       return []
     }
     const also = found.item.alsoBinds ?? []
@@ -1136,15 +1115,23 @@ const boundaryRemoveDisconnected: CommandDefinition = {
       inputs: new Map(boundaryItems(def.boundary, 'inputs').filter(isDisconnectedBoundaryItem).map((item) => [item.id, item])),
       outputs: new Map(boundaryItems(def.boundary, 'outputs').filter(isDisconnectedBoundaryItem).map((item) => [item.id, item])),
     }
-    if (removed.inputs.size + removed.outputs.size === 0) return []
+    removeBoundaryItems(doc, def, removed, tx)
+    return []
+  },
+}
+
+function removeBoundaryItems(doc: WorkflowDocument, def: GraphDef, removed: Record<Side, Map<string, BoundaryItem>>, tx: TransactionBuilder): void {
+    if (removed.inputs.size + removed.outputs.size === 0) return
     for (const side of SIDES) {
       for (const id of removed[side].keys()) {
         if (doc.view.graphs[def.id]?.boundaryPinHeights?.[side]?.[id] !== undefined)
           tx.remove(['view', 'graphs', def.id, 'boundaryPinHeights', side, id])
       }
     }
+    const removedItem = (side: Side, port: string): BoundaryItem | undefined => removed[side].get(port) ??
+      [...removed[side].values()].find((item) => item.binds.kind === 'construct' && port.startsWith(`${item.id}.`))
     const touches = (graph: GraphDef, endpoint: LinkEndpoint, side: Side): boolean =>
-      isPortEndpoint(endpoint) && subgraphDefIdOf(graph.nodes[endpoint.node]?.type ?? '') === def.id && removed[side].has(endpoint.port)
+      isPortEndpoint(endpoint) && subgraphDefIdOf(graph.nodes[endpoint.node]?.type ?? '') === def.id && removedItem(side, endpoint.port) !== undefined
     for (const graph of Object.values(doc.graphs)) {
       for (const [id, link] of Object.entries(graph.links)) {
         if (touches(graph, link.from, 'outputs') || touches(graph, link.to, 'inputs')) removeDefinitionLink(graph.id, id, tx)
@@ -1169,15 +1156,15 @@ const boundaryRemoveDisconnected: CommandDefinition = {
           const { alsoBinds: _also, ...plain } = item
           if (kept.length > 0) return { ...plain, binds: kept[0]!, ...(kept.length > 1 ? { alsoBinds: kept.slice(1) as NodeBoundaryBinding[] } : {}) }
           const first = item.binds
-          const removedItem = removed[side].get((first as { readonly port: string }).port)!
-          return { ...plain, binds: removedItem.binds }
+          const removedBinding = removedItem(side, (first as { readonly port: string }).port)!.binds
+          return { ...plain, binds: removedBinding.kind === 'unbound' ? removedBinding : { kind: 'unbound', type: { kind: 'wildcard' } } }
         })
         if (canonicalJson(boundary) !== canonicalJson(graph.boundary))
           tx.set(['graphs', graph.id, 'boundary'], boundary as unknown as Json)
       }
     }
     const routeTouches = (route: readonly BoundaryRouteLeg[]): boolean => route.some((leg) => {
-      if (leg.graph === def.id && (removed.inputs.has(leg.boundaryId) || removed.outputs.has(leg.boundaryId))) return true
+      if (leg.graph === def.id && SIDES.some((side) => removedItem(side, leg.boundaryId) !== undefined)) return true
       const graph = doc.graphs[leg.graph]
       return graph !== undefined && leg.binding.kind !== 'unbound' && leg.binding.kind !== 'widgetTap' &&
         (touches(graph, leg.binding, 'inputs') || touches(graph, leg.binding, 'outputs'))
@@ -1187,7 +1174,7 @@ const boundaryRemoveDisconnected: CommandDefinition = {
         const graph = doc.graphs[bodyGraph]
         return graph !== undefined && touches(graph, endpoint.endpoint, side)
       }
-      return resolveOwner(doc, endpoint.occurrence)?.bodyGraph.id === def.id && removed[side].has(endpoint.address.port) ||
+      return resolveOwner(doc, endpoint.occurrence)?.bodyGraph.id === def.id && removedItem(side, endpoint.address.port) !== undefined ||
         routeTouches(endpoint.route)
     }
     for (const [key, topology] of Object.entries(tx.current.occurrenceTopologies ?? {})) {
@@ -1202,8 +1189,6 @@ const boundaryRemoveDisconnected: CommandDefinition = {
         else tx.set(['occurrenceTopologies', key, 'suppressedDeliveries'], kept as unknown as Json)
       }
     }
-    return []
-  },
 }
 
 export const BOUNDARY_COMMANDS: readonly CommandDefinition[] = [
