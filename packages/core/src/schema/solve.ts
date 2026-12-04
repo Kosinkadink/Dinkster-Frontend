@@ -1519,6 +1519,23 @@ export function solveGraphTypes(
     return members.size < group.minMembers ? undefined : total
   }
 
+  for (const node of Object.values(def.nodes)) {
+    const region = node.region
+    if (region?.kind !== 'repeat' || (region.binding ?? 'zip') !== 'zip' ||
+        node.mode !== undefined && node.mode !== 'active') continue
+    let first: { port: string; count: number } | undefined
+    for (const port of region.elementPorts ?? []) {
+      const count = isListPort(node.id, 'input', port) ? countOf(node.id, 'input', port) : undefined
+      if (count === undefined) continue
+      if (first === undefined) first = { port, count }
+      else if (count !== first.count) {
+        diagnostics.push(problem('error', 'solve.region.unequalCounts', { node: node.id, port: asPortId(port) }, 'input',
+          names`Side-by-side needs equal list lengths: ${rowName({ node: node.id, port: asPortId(first.port) }, 'input')} has ${first.count} items, but ${rowName({ node: node.id, port: asPortId(port) }, 'input')} has ${count}.`))
+        break
+      }
+    }
+  }
+
   return {
     resolutionOf: (node, templateId) => vars.resolutionOf(varKeyOf(node, templateId)),
     portTypeOf,

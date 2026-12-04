@@ -2917,6 +2917,12 @@ function compileImpl(
   // dinksterTargets is paired with dinksterGraph: an artifact whose regions are all
   // excluded from scope keeps the ordinary region-free shape.
   if (includedRegions.length === 0) dinksterTargets = undefined
+  for (const region of includedRegions) {
+    for (const problem of solvedTypesOf(region.parentDefId, region.occ.instancePath)?.diagnostics ?? []) {
+      if (problem.code === 'solve.region.unequalCounts' && problem.anchor?.port?.node === region.node.id)
+        diags.push({ ...problem, origin: 'compile', anchor: { ...problem.anchor, occurrence: region.occ } })
+    }
+  }
   if (!emitRegions) {
     for (const region of includedRegions) {
       diags.push(diag(

@@ -1648,6 +1648,10 @@ export function buildScene(input: BuildSceneInput): Scene {
     connectivityOf,
     projectedInputs: parentConstraints,
     boundaryTypes,
+    outputListCountOf: (node: NodeId, port: string) => {
+      typeSolver ??= occurrenceTypeSolver(input.document, input.resolve)
+      return typeSolver.solve(input.graphId, sourcePath ?? [])?.result.listCountOf(node, 'output', port)
+    },
   }
   const solvedTypes = solveGraphTypes(effectiveGraph, input.resolve, solveOptions)
   parentConstraints.forEach((constraint, index) => {
