@@ -136,7 +136,7 @@ it.each([false, true])('joins both boundary wire legs without changing the defin
   expect(JSON.stringify(doc)).toBe(stored)
   const store = new DocumentStore(doc, coreCommandRegistry())
   const disconnect = planOccurrenceLinkMutation(store.doc, resolve, { kind: 'disconnect',
-    owner: { instancePath: [], node: 'first' }, bodyGraph: 'body', link: inner.effectiveIdentity! })!
+    owner: { instancePath: [], node: asNodeId('first') }, bodyGraph: 'body', link: inner.effectiveIdentity! })!
   expect(disconnect.ok).toBe(true)
   if (!disconnect.ok) return
   expect(store.dispatch(disconnect.invocation).ok).toBe(true)
