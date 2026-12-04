@@ -97,7 +97,7 @@ import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputPro
 import type { ExecutedImage } from './executed-image-inventory.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { colorFieldHasOpacity, colorKind, isCurveValue, isProjectDefaultTarget, isSaveTarget, resolveColorText, saveTargetDraft, type CurveValue } from '@dinkster/widgets'
-import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductConfirmationDialog, ProductPath, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductScrollbar, type CanvasCropBox } from '@dinkster/ui'
+import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductConfirmationDialog, ProductMessageText, ProductPath, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductScrollbar, type CanvasCropBox } from '@dinkster/ui'
 import { secretNamesRead } from './secret-names.js'
 import {
   activeLocale,
@@ -1792,11 +1792,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     gestureRefusalTimer = setTimeout(() => setGestureRefusal(undefined), 4_000)
   }
 
-  createEffect(on(useSignal(props.app.frozenEditRefusal), (attempt) => {
-    if (attempt?.tabId === activeTabId()) {
-      showGestureRefusal([diag('info', 'command', 'Frozen', message('frozen.editHint'))])
-    }
-  }, { defer: true }))
   createEffect(on(activeTabId, (next, previous) => {
     if (next !== previous) setGestureRefusal(undefined)
   }, { defer: true }))
@@ -3423,6 +3418,31 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       defaultTokens,
       (args) => widgetPainter()(args),
     )
+    createEffect(on(useSignal(props.app.editRefusal), (attempt) => {
+      const tab = activeTab()
+      if (tab === undefined || attempt?.tabId !== tab.id) return
+      const diagnostic = attempt.diagnostic
+      if (diagnostic === undefined) {
+        showGestureRefusal([diag('info', 'command', 'Frozen', message('frozen.editHint'))])
+        return
+      }
+      const occurrence = diagnostic.anchor?.occurrence
+      const scene = renderer.getScene()
+      const node = scene.nodes.find((candidate) => {
+        const source = candidate.source ?? { nodeId: candidate.id, instancePath: viewInstancePath(tab) }
+        return occurrence !== undefined && source.nodeId === occurrence.node &&
+          source.instancePath?.length === occurrence.instancePath.length &&
+          source.instancePath.every((id, index) => id === occurrence.instancePath[index])
+      })
+      const rect = canvasEl.getBoundingClientRect()
+      const viewport = renderer.getViewport()
+      showGestureRefusal([diagnostic], node === undefined ? undefined : {
+        x: rect.left + viewport.x + (node.x + node.layout.width / 2) * viewport.scale,
+        y: rect.top + viewport.y + (node.y + node.layout.height) * viewport.scale,
+        nodeTop: rect.top + viewport.y + node.y * viewport.scale,
+        nodeBottom: rect.top + viewport.y + (node.y + node.layout.height) * viewport.scale,
+      })
+    }, { defer: true }))
     const updateTheme = () => {
       const theme = document.documentElement.dataset['theme'] === 'light' ? 'light' : 'dark'
       renderer.setColors(canvasColorsForTheme(theme), canvasTypePaintForTheme(theme))
@@ -9567,7 +9587,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               onCleanup(() => window.removeEventListener('resize', place))
             }}
           >
-            <Show when={refusal.diagnostic.code === 'Frozen'} fallback={refusal.diagnostic.message}>
+            <Show when={refusal.diagnostic.code === 'Frozen'} fallback={<ProductMessageText parts={(() => {
+              locale()
+              const tab = activeTab()
+              return compilerProblemMessage(refusal.diagnostic, tab?.store.doc, tab === undefined ? undefined : props.app.registryForTab(tab))
+                ?? refusal.diagnostic.message
+            })()} />}>
               <Icon icon={Snowflake} /> {message('frozen.refusal', { hint: refusal.diagnostic.message })}
             </Show>
           </ProductRefusal>

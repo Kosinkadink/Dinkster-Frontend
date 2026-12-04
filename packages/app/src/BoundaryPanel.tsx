@@ -735,8 +735,9 @@ export function BoundaryPanel(props: { app: AppState }) {
     setNotice((current) => current?.key.startsWith('show:') ? undefined : current)
   })
 
-  /** Dispatches one invocation against the shown tab; a refusal becomes the notice under `key`. */
-  const run = async (invocation: { command: string; params: JsonObject }, key: string): Promise<boolean> => {
+  /** Dispatches against the shown tab; refusals stay beside the edit unless the canvas handles them. */
+  const run = async (invocation: { command: string; params: JsonObject }, key: string,
+    onRefusal?: (diagnostics: readonly Diagnostic[]) => void): Promise<boolean> => {
     const ctx = context()
     if (!ctx || editingDisabled()) return false
     const owner = lifetime
@@ -744,10 +745,10 @@ export function BoundaryPanel(props: { app: AppState }) {
     const request = {}
     setPending(request)
     try {
-      const outcome = await props.app.dispatchTo(ctx.tab, invocation)
+      const outcome = await props.app.dispatchTo(ctx.tab, invocation, onRefusal)
       if (lifetime !== owner || activeTab() !== ctx.tab || ctx.tab.store !== store) return false
       if (outcome.ok) setNotice((current) => current?.key.startsWith('show:') && current.key !== key ? current : undefined)
-      else if (outcome.diagnostics[0]) setNotice({ key, text: outcome.diagnostics[0].message })
+      else if (onRefusal === undefined && outcome.diagnostics[0]) setNotice({ key, text: outcome.diagnostics[0].message })
       return outcome.ok
     } finally {
       if (pending() === request) setPending(undefined)
@@ -828,7 +829,12 @@ export function BoundaryPanel(props: { app: AppState }) {
     const accepted = await run({
       command: 'boundary.unbind',
       params: { graphId: ctx.def.id, side: row.side, itemId: row.item.id, removeItem: true },
-    }, rowKey(row))
+    }, rowKey(row), (diagnostics) => {
+      for (const diagnostic of diagnostics) props.app.recordHostLog(diagnostic.severity === 'warning' ? 'warn' : diagnostic.severity,
+        'canvas', `${diagnostic.code}: ${diagnostic.message}`)
+      if (diagnostics[0]) props.app.editRefusal.set({ tabId: ctx.tab.id, diagnostic: diagnostics[0] })
+      finishRemove()
+    })
     if (accepted) finishRemove()
   }
 

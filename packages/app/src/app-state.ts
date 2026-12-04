@@ -3196,7 +3196,7 @@ export class AppState {
   readonly adjustmentNotices = createSignal<ReadonlyMap<string, AdjustmentNotice>>(new Map())
   readonly queueRefusal = createSignal<Tab | undefined>(undefined)
   homeRecovery: HomeRecovery | undefined
-  readonly frozenEditRefusal = createSignal<{ readonly tabId: string } | undefined>(undefined)
+  readonly editRefusal = createSignal<{ readonly tabId: string; readonly diagnostic?: Diagnostic } | undefined>(undefined)
   readonly cancellingExecutions = createSignal<ReadonlySet<string>>(new Set())
   readonly assetConsent: Signal<AssetConsentRequest | undefined> = createSignal<AssetConsentRequest | undefined>(undefined)
   private readonly modelDownloadControllers = new Map<Backend, Map<string, ModelDownloadsController>>()
@@ -7422,7 +7422,7 @@ export class AppState {
   }
 
   refuseFrozenEdit(tab: Tab): Extract<CommandOutcome, { ok: false }> {
-    this.frozenEditRefusal.set({ tabId: tab.id })
+    this.editRefusal.set({ tabId: tab.id })
     return { ok: false, diagnostics: [] }
   }
 
