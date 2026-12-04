@@ -4,7 +4,7 @@ import Download from 'lucide-solid/icons/download'
 import LayoutTemplate from 'lucide-solid/icons/layout-template'
 import FolderOpen from 'lucide-solid/icons/folder-open'
 import type { CollectionEntry, WorkflowDocument } from '@dinkster/core'
-import type { ModelDownloadRequirement } from '@dinkster/client'
+import { classifyLibraryChange, type ModelDownloadRequirement } from '@dinkster/client'
 import {
   ProductButton,
   ProductErrorBanner,
@@ -12,6 +12,7 @@ import {
   ProductTemplateDownload,
   ProductTemplatesPage,
   createPageLoad,
+  retainedPageRead,
   type ProductTemplateEntry,
 } from '@dinkster/ui'
 import type { AppState, Backend } from './app-state.js'
@@ -67,6 +68,7 @@ export function TemplatesPage(props: {
   const available = () => owner() !== undefined
   const load = createMemo(() => {
     const current = owner()
+    const principal = current ? useSignal(current.connection.principalGeneration)() : undefined
     const page = createPageLoad<{ entries: readonly CollectionEntry[]; noFolders: boolean }>()
     const read = async () => {
       if (!current) return { entries: [], noFolders: false }
@@ -80,7 +82,7 @@ export function TemplatesPage(props: {
         throw pageLoadFailure(reason, message('templatesPage.loadFailed'))
       }
     }
-    return { page, read }
+    return { page, read: current ? retainedPageRead(current.connection, JSON.stringify(['templates', principal]), read) : read }
   })
   const entries = () => load().page.value()?.entries ?? []
   const noFolders = () => load().page.value()?.noFolders
@@ -148,6 +150,9 @@ export function TemplatesPage(props: {
     setError('')
     const current = owner()
     if (current) onCleanup(current.connection.onMountsChanged(() => setRefresh((value) => value + 1)))
+    if (current) onCleanup(current.connection.onLibraryChanged((kinds) => {
+      if (classifyLibraryChange(kinds) !== 'authority') setRefresh((value) => value + 1)
+    }))
     void load().page.load(load().read)
   })
 

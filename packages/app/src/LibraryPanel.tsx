@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, createUniqueId, For, Match, onCleanup, Show, Switch, untrack, type JSX } from 'solid-js'
+import { createEffect, createSignal, For, Match, onCleanup, Show, Switch, untrack, type JSX } from 'solid-js'
 import type { ConnectionStatus } from '@dinkster/client'
 import type { CollectionEntry, CollectionSource, MessageParams } from '@dinkster/core'
 import { copyText, declaredButtonIcon, ProductSegmented, ProductScrollbar } from '@dinkster/ui'
@@ -260,35 +260,7 @@ export function LibraryPanel(props: LibraryPanelProps) {
   const message = useAppMessage()
   const project = activeProjectId()
   const [sourceId, setSourceId] = createSignal(props.sources[0]?.id ?? '')
-  const [transitionSourceId, setTransitionSourceId] = createSignal<string>()
-  const transitionId = createUniqueId()
-  const transitionResultsId = `library-transition-results-${transitionId}`
-  const transitionDescriptionId = `library-transition-description-${transitionId}`
-  const sourceHasItems = new Map<string, boolean>()
-  // With no Boards, New board shows in the empty state instead of the toolbar.
-  const [boardsListed, setBoardsListed] = createSignal(false)
-  const settleTimers = new Set<ReturnType<typeof setTimeout>>()
-  let panelRoot: HTMLDivElement | undefined
-  let displayedSourceId: string | undefined
   let selectCollection: (id: string) => void = () => {}
-  let requestSequence = 0
-  let latestFirstPageRequest = 0
-  const afterCollectionSettles = (action: () => void): void => {
-    const timer = setTimeout(() => {
-      settleTimers.delete(timer)
-      action()
-    }, 0)
-    settleTimers.add(timer)
-  }
-  const settleFirstPage = (settledSourceId: string, requestId: number, hasItems: boolean, aborted: boolean): void => {
-    if (requestId !== latestFirstPageRequest || aborted) return
-    sourceHasItems.set(settledSourceId, hasItems)
-    afterCollectionSettles(() => {
-      if (sourceId() !== settledSourceId || requestId !== latestFirstPageRequest) return
-      displayedSourceId = settledSourceId
-      if (transitionSourceId() === settledSourceId) setTransitionSourceId(undefined)
-    })
-  }
   // A saved blueprint is renamed in its own row and removed through a
   // confirmation; both reach the host as ordinary entry actions.
   const [renamingId, setRenamingId] = createSignal<string>()
@@ -344,30 +316,9 @@ export function LibraryPanel(props: LibraryPanelProps) {
       onBlur={(event) => { if (renamingId() === entry.id) finish(event.currentTarget, false) }}
     />
   }
-  // A row keeps the picture of the tab it was listed under while the next tab's rows arrive.
-  const listedUnder = new WeakMap<CollectionEntry, string>()
-  const panelSources = createMemo(() => props.sources.map((source): CollectionSource => ({
-    ...source,
-    page: async (request) => {
-      const requestId = ++requestSequence
-      if (request.cursor === undefined) latestFirstPageRequest = requestId
-      try {
-        const page = await source.page(request)
-        for (const item of page.items) listedUnder.set(item, source.id)
-        if (source.id === 'boards' && request.cursor === undefined && request.query === '' && request.signal?.aborted !== true)
-          setBoardsListed(page.items.length > 0)
-        if (request.cursor === undefined) settleFirstPage(source.id, requestId, page.items.length > 0, request.signal?.aborted === true)
-        return page
-      } catch (error) {
-        if (request.cursor === undefined) settleFirstPage(source.id, requestId, false, request.signal?.aborted === true)
-        throw error
-      }
-    },
-  })))
   createEffect(() => {
     if (!props.sources.some((source) => source.id === sourceId())) {
       setSourceId(props.sources[0]?.id ?? '')
-      setTransitionSourceId(undefined)
     }
   })
   createEffect(() => {
@@ -377,56 +328,15 @@ export function LibraryPanel(props: LibraryPanelProps) {
   const sourceLabel = () => props.sources.find((source) => source.id === sourceId())?.label ?? 'library'
   const directSource = () => DIRECT_LIBRARY_SOURCES.has(sourceId())
   const activitySource = () => ACTIVITY_SOURCES.has(sourceId())
-  const transitioning = () => transitionSourceId() === sourceId()
-  const transitionState = (): CollectionPanelState => ({ kind: 'loading', query: '', sourceLabel: sourceLabel() })
   const selectSource = (id: string, select: (id: string) => void): void => {
-    if (id !== sourceId()) {
-      const displayed = displayedSourceId ?? sourceId()
-      setTransitionSourceId(sourceHasItems.get(displayed) === true ? id : undefined)
-      setSourceId(id)
-    }
+    setSourceId(id)
     select(id)
   }
-  createEffect(() => {
-    if (!transitioning()) return
-    const search = panelRoot?.querySelector<HTMLInputElement>('.collection-search-field input[role="combobox"]')
-    if (search === undefined || search === null) return
-    const previousControls = search.getAttribute('aria-controls')
-    const previousDescription = search.getAttribute('aria-describedby')
-    const previousResults = previousControls === null ? null : document.getElementById(previousControls)
-    const previousResultsHidden = previousResults?.getAttribute('aria-hidden') ?? null
-
-    search.setAttribute('aria-controls', transitionResultsId)
-    search.setAttribute('aria-describedby', transitionDescriptionId)
-    search.removeAttribute('aria-activedescendant')
-    if (previousResults !== null && panelRoot?.contains(previousResults) === true) previousResults.setAttribute('aria-hidden', 'true')
-
-    onCleanup(() => {
-      if (search.getAttribute('aria-controls') === transitionResultsId) {
-        if (previousControls === null) search.removeAttribute('aria-controls')
-        else search.setAttribute('aria-controls', previousControls)
-      }
-      if (search.getAttribute('aria-describedby') === transitionDescriptionId) {
-        if (previousDescription === null) search.removeAttribute('aria-describedby')
-        else search.setAttribute('aria-describedby', previousDescription)
-      }
-      if (previousResults !== null && panelRoot?.contains(previousResults) === true) {
-        if (previousResultsHidden === null) previousResults.removeAttribute('aria-hidden')
-        else previousResults.setAttribute('aria-hidden', previousResultsHidden)
-      }
-    })
-  })
-  onCleanup(() => {
-    for (const timer of settleTimers) clearTimeout(timer)
-  })
   return (
     <div
       class="library-panel"
       data-testid="library-overlay"
       data-source={sourceId()}
-      data-source-loading={transitioning() ? 'true' : undefined}
-      aria-busy={transitioning()}
-      ref={(element) => { panelRoot = element }}
     >
       <div class="library-backend-context" data-status={props.backend().status}>
         <span>{message('library.backend')}</span>
@@ -435,13 +345,13 @@ export function LibraryPanel(props: LibraryPanelProps) {
       </div>
       <div class="library-collection-body">
       <CollectionPanel
-        sources={panelSources()}
+        sources={props.sources}
         navigation={({ selectedId, select }) => {
           selectCollection = select
           return <LibrarySourceTabs sources={props.sources} selectedId={selectedId} select={(id) => selectSource(id, select)} message={message} />
         }}
-        toolbarActions={(id) => {
-          if (id === 'boards') return props.onNewBoard && boardsListed()
+        toolbarActions={(id, state) => {
+          if (id === 'boards') return props.onNewBoard && (state.items.length > 0 || state.query.trim() !== '')
             ? <NewBoardButton message={message} onNewBoard={props.onNewBoard} /> : undefined
           const onImport = id === 'blueprints' ? props.onImportBlueprints : id === 'workflows' ? props.onImportWorkflows : undefined
           return onImport ? <ProductMenu label={message('assets.options')} icon={SlidersHorizontal} iconOnly align="end"
@@ -461,24 +371,7 @@ export function LibraryPanel(props: LibraryPanelProps) {
           : activitySource()
             ? <ActivityState state={state} backend={props.backend()} message={message} />
             : inheritedState(state, message)}
-        detailRail={(entry) => transitioning()
-          ? <div class="library-source-transition" data-testid="library-source-transition">
-              <div
-                id={transitionResultsId}
-                class="library-source-transition-results"
-                role="listbox"
-                aria-label={message('library.results', { source: sourceLabel() })}
-                aria-busy="true"
-              />
-              <div id={transitionDescriptionId} class="library-source-transition-description">
-                {directSource()
-                  ? <DirectLibraryState state={transitionState()} backend={props.backend()} message={message} />
-                  : activitySource()
-                    ? <ActivityState state={transitionState()} backend={props.backend()} message={message} />
-                  : <div role="status">{inheritedState(transitionState(), message)}</div>}
-              </div>
-            </div>
-          : directSource() || activitySource()
+        detailRail={(entry) => directSource() || activitySource()
             ? <LibraryDetailRail
                 entry={entry}
                 sourceId={sourceId()}
@@ -502,7 +395,7 @@ export function LibraryPanel(props: LibraryPanelProps) {
           },
         }}
         entryContent={(entry, _selected, scope) => <AssetRow entry={entry()} assetUrl={(digest) => digest}
-          picture={<LibraryRowPicture sourceId={listedUnder.get(entry()) ?? scope.sourceId()} entry={entry()} />}
+          picture={<LibraryRowPicture sourceId={scope.sourceId()} entry={entry()} />}
           facts={entry().subtitle ?? ''} name={titleEditor(entry()) ?? <span class="asset-row-name library-row-name"
             data-tooltip-label={entry().title} data-tooltip-visible-label>{entry().title}</span>} />}
         {...(props.sourceActions ? { sourceActions: props.sourceActions } : {})}

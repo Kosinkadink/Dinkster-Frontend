@@ -1,20 +1,25 @@
 import { executionDetails, expect, nativeTest as test, type Page, chooseRunScope } from './fixtures.js'
 
-const pointOn = (page: Page, nodeId: string, part: 'header' | 'section' | 'widget' | 'input' | 'output') =>
-  page.evaluate(({ nodeId, part }) => {
+const pointOn = async (page: Page, nodeId: string, part: 'header' | 'section' | 'widget' | 'input' | 'output') => {
+  const point = await page.waitForFunction(({ nodeId, part }) => {
     const renderer = window.__dinksterTest!.renderer!, viewport = renderer.getViewport()
-    const node = renderer.getScene().nodes.find((item) => item.id === nodeId)!
+    const node = renderer.getScene().nodes.find((item) => item.id === nodeId)
+    if (node === undefined) return undefined
     const rect = document.querySelector('[data-testid="graph-canvas"]')!.getBoundingClientRect()
     let x = node.x + node.layout.width / 2, y = node.y + node.layout.headerHeight / 2
     if (part === 'section' || part === 'widget') {
-      const row = node.layout.rows.find((item) => item.kind === part)!
+      const row = node.layout.rows.find((item) => item.kind === part)
+      if (row === undefined) return undefined
       y = node.y + row.y + row.height / 2
     } else if (part === 'input' || part === 'output') {
-      const pin = node.layout.pins.find((item) => !item.widgetTap && item.direction === (part === 'input' ? 'in' : 'out'))!
+      const pin = node.layout.pins.find((item) => !item.widgetTap && item.direction === (part === 'input' ? 'in' : 'out'))
+      if (pin === undefined) return undefined
       x = node.x + (part === 'input' ? 0 : node.layout.width); y = node.y + pin.y
     }
     return { x: rect.left + x * viewport.scale + viewport.x, y: rect.top + y * viewport.scale + viewport.y }
   }, { nodeId, part })
+  return await point.jsonValue() as { x: number; y: number }
+}
 
 const arrangement = (page: Page) => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.g0!.nodes.n0!)
 const graph = (page: Page) => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0)

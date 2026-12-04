@@ -2237,6 +2237,70 @@ describe('group commands (view-only)', () => {
     expect(semanticHashOf(store.doc)).toBe(before)
   })
 
+  it('skips full group-geometry evaluation on moveGroup, setGroupBounds, setNodeSize and setValue once membership exists', () => {
+    let geometryCalls = 0
+    const initial = doc({ g0: graph({ id: 'g0', nodes: { n1: node('n1'), n2: node('n2') } }) })
+    const store = new DocumentStore(
+      initial,
+      coreCommandRegistry(),
+      20,
+      undefined,
+      () => ({ kind: 'initial' }),
+      undefined,
+      undefined,
+      undefined,
+      (document, graphId) => {
+        geometryCalls++
+        const gView = document.view.graphs[graphId]
+        return [
+          ...Object.keys(document.graphs[graphId]?.nodes ?? {}).map((id) => {
+            const pos = gView?.nodes[id]?.position ?? { x: 0, y: 0 }
+            const size = gView?.nodes[id]?.size ?? { width: 100, height: 60 }
+            return { kind: 'nodes' as const, id, x: pos.x, y: pos.y, width: size.width, height: size.height }
+          }),
+          ...Object.entries(gView?.groups ?? {}).map(([id, g]) => ({
+            kind: 'groups' as const, id, x: g.bounds.x, y: g.bounds.y, width: g.bounds.width, height: g.bounds.height,
+          })),
+        ]
+      },
+    )
+    expect(store.dispatch({ command: 'node.move', params: { graphId: 'g0', positions: { n1: { x: 20, y: 20 }, n2: { x: 500, y: 500 } } } }).ok).toBe(true)
+    expect(store.dispatch({ command: 'view.createGroup', params: { graphId: 'g0', title: 'Outer', bounds: { x: 0, y: 0, width: 300, height: 300 } } }).ok).toBe(true)
+    expect(store.dispatch({ command: 'view.createGroup', params: { graphId: 'g0', title: 'Wrapper', bounds: { x: -50, y: -50, width: 900, height: 900 } } }).ok).toBe(true)
+    expect(store.doc.view.graphs.g0!.groupMembership!.nodes).toEqual({ n1: 'grp0', n2: 'grp1' })
+    expect(store.doc.view.graphs.g0!.groupMembership!.groups).toEqual({ grp0: 'grp1' })
+
+    geometryCalls = 0
+    expect(store.dispatch({
+      command: 'view.moveGroup',
+      params: { graphId: 'g0', groupId: 'grp0', bounds: { x: 1000, y: 1000 }, positions: { n1: { x: 1020, y: 1020 } } },
+    }).ok).toBe(true)
+    expect(geometryCalls).toBe(0)
+    expect(store.doc.view.graphs.g0!.groupMembership!.nodes).toEqual({ n1: 'grp0', n2: 'grp1' })
+    expect(store.doc.view.graphs.g0!.groupMembership!.groups).toEqual({})
+
+    expect(store.dispatch({
+      command: 'view.setGroupBounds',
+      params: { graphId: 'g0', groupId: 'grp0', bounds: { x: 1000, y: 1000, width: 450, height: 380 } },
+    }).ok).toBe(true)
+    expect(store.dispatch({
+      command: 'view.setNodeSize',
+      params: { graphId: 'g0', nodeId: 'n1', size: { width: 240, height: 140 }, position: { x: 1020, y: 1020 } },
+    }).ok).toBe(true)
+    expect(store.dispatch({
+      command: 'node.setValue',
+      params: { graphId: 'g0', nodeId: 'n1', inputId: 'x', value: 42 },
+    }).ok).toBe(true)
+    expect(geometryCalls).toBe(0)
+
+    expect(store.dispatch({
+      command: 'node.move',
+      params: { graphId: 'g0', positions: { n2: { x: 1050, y: 1050 } } },
+    }).ok).toBe(true)
+    expect(geometryCalls).toBe(1)
+    expect(store.doc.view.graphs.g0!.groupMembership!.nodes).toEqual({ n1: 'grp0', n2: 'grp0' })
+  })
+
   it('groups are scoped to one graph definition', () => {
     const store = new DocumentStore(
       doc({

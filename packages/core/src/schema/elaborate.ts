@@ -225,6 +225,7 @@ export interface DynamicAncestor {
 
 export interface ElaboratedInput {
   readonly kind: 'input'
+  readonly countConditions?: readonly ScopedFormula[]
   readonly address: PortAddress
   /**
    * The id the run receives (the flattened id). Absent on rows that never
@@ -361,6 +362,8 @@ export interface AutomaticState {
 
 export interface ElaboratedOutput {
   readonly kind: 'output'
+  readonly countConditions?: readonly ScopedFormula[]
+  readonly countContext?: FormulaContext
   readonly address: PortAddress
   readonly spec: OutputSpec
   /** The declared scope of this output's presentation formula. */
@@ -643,6 +646,8 @@ export interface ElaboratedInterface {
   readonly outputMembers?: Readonly<Record<string, readonly string[]>>
   /** Display-only member order; unresolved or over-cap counts have no entry. */
   readonly mirrorMembers?: Readonly<Record<string, readonly string[]>>
+  /** Membership dependencies, including choices and empty groups. */
+  readonly countPathConditions?: Readonly<Record<string, readonly ScopedFormula[]>>
   /** The key of every choice and type choice that takes part in the run, by flattened id. */
   readonly choices?: Readonly<Record<string, string>>
   /**
@@ -821,6 +826,8 @@ export interface ElaborateOptions {
   readonly incomingValue?: (path: string) => Json | undefined
   /** Connected producer's resolved type, independent of its execution value. */
   readonly incomingType?: (path: string) => string | undefined
+  /** Outer shape of the connected producer, even when its element type is unresolved. */
+  readonly incomingCardinality?: (path: string, source?: OuterSource) => 'list' | 'scalar' | 'unknown'
   /** Read-only branch selection for structural boundary type checks, not stored state. */
   readonly hypotheticalChoices?: Readonly<Record<string, string>>
   /**
@@ -837,10 +844,17 @@ export interface FormulaContext {
   readonly values: FormulaValues
   /** Unexposed values captured by a forwarded declaration, including asset references. */
   readonly fixed?: ReadonlyMap<string, { readonly value: unknown; readonly linked?: true }>
+  readonly unknown?: ReadonlySet<string>
   /** Each name's flattened id. */
   readonly paths: ReadonlyMap<string, string>
   /** The scope is a member the node shows but does not store. */
   readonly ghost?: true
+}
+
+export interface ScopedFormula {
+  readonly formula: string
+  readonly context: FormulaContext
+  readonly value?: FormulaValue
 }
 
 // ---------------------------------------------------------------------------
@@ -898,6 +912,7 @@ interface Scope {
   readonly inactiveOption?: true
   /** A parent count is unresolved or exceeds the visible member cap. */
   readonly mirrorUnavailable?: true
+  readonly countConditions?: readonly ScopedFormula[]
   readonly hidden: boolean
   readonly hiddenByDeclaration?: true
   readonly origin: ElaboratedOrigin
@@ -1119,6 +1134,7 @@ function elaboratePass(
   const statePaths = new Set<string>()
   const outputMembers: Record<string, string[]> = {}
   const mirrorMembers: Record<string, string[]> = {}
+  const countPathConditions: Record<string, readonly ScopedFormula[]> = {}
   const choices: Record<string, string> = {}
   const unstoredChoices: Record<string, string> = {}
   const unstoredRecordSelections: Record<string, string> = {}
@@ -1584,6 +1600,20 @@ function elaboratePass(
     const sizes = new LazyValues<number>()
     const keys = new LazyValues<readonly string[]>()
     const fixedValues = new LazyValues<{ readonly value: unknown; readonly linked?: true }>()
+    for (const name of names.inputs) facts.setLazy(`linked_list(${name})`, () => {
+      const path = where.get(name)
+      if (unknown.has(name)) return false
+      const reference = fixed.get(name)
+      if (reference !== undefined) {
+        if (fixedValue(reference)?.linked !== true) return false
+        const cardinality = 'source' in reference ? options.incomingCardinality?.(reference.path, reference.source) : undefined
+        return cardinality === undefined || cardinality === 'unknown' ? undefined : cardinality === 'list'
+      }
+      if (path === undefined) return undefined
+      if (!linked(path)) return false
+      const cardinality = options.incomingCardinality?.(path)
+      return cardinality === undefined || cardinality === 'unknown' ? undefined : cardinality === 'list'
+    })
     for (const name of names.typeChoices) facts.setLazy(`selected_variant(${name})`, () => {
       const path = where.get(name)
       return path === undefined || fixed.has(name) ? undefined : selectedVariant(path, scope)
@@ -1685,6 +1715,7 @@ function elaboratePass(
         memberKey: member?.key ?? null,
       },
       fixed: fixedValues,
+      unknown,
       paths: where,
       ...(scope.ghost ? { ghost: true as const } : {}),
     }
@@ -1935,8 +1966,9 @@ function elaboratePass(
   const boxed = (scope: Scope): { readonly boxes?: readonly string[] } =>
     scope.boxes.length > 0 ? { boxes: scope.boxes } : {}
 
-  const common = (scope: Scope): Pick<ElaboratedInput, 'origin' | 'ancestry' | 'materialize' | 'boxes'> => ({
+  const common = (scope: Scope): Pick<ElaboratedInput, 'origin' | 'ancestry' | 'materialize' | 'boxes' | 'countConditions'> => ({
     origin: scope.origin,
+    ...(scope.countConditions === undefined ? {} : { countConditions: scope.countConditions }),
     ...(scope.ancestry.length > 0 ? { ancestry: scope.ancestry } : {}),
     ...(scope.frames !== undefined ? { materialize: scope.frames } : {}),
     ...boxed(scope),
@@ -2071,6 +2103,7 @@ function elaboratePass(
       ...common(scope),
       ...(scope.ghost || scope.dormant || row.unavailable !== undefined ? { wireable: false as const } : {}),
       ...(row.mirror !== undefined && !scope.mirrorUnavailable ? { mirrorContext: contextOf(scope) } : {}),
+      ...(isFormulaSpec(row.listCount) && !scope.mirrorUnavailable ? { countContext: contextOf(scope) } : {}),
       ...(scope.kept !== undefined ? { kept: scope.kept } : {}),
       ...(boxedLabel ? { ownLabel: own } : {}),
     })
@@ -2360,6 +2393,10 @@ function elaboratePass(
   const groupBody = (row: GroupSpec, path: string, scope: Scope): number | undefined => {
     const limit = memberLimitOf(row)
     const grows = row.grows
+    const countConditions = typeof grows === 'object' && 'count' in grows
+      ? [...scope.countConditions ?? [], { formula: grows.count, context: contextOf(scope) }]
+      : scope.countConditions
+    if (countConditions !== undefined) countPathConditions[path] = countConditions
     let keys: string[]
     let storedCount: number
     let mirrorAvailable = !scope.mirrorUnavailable
@@ -2450,6 +2487,7 @@ function elaboratePass(
       const label = memberLabelOf(row, path, key, position, scope)
       const memberScope: Scope = {
         ...scope,
+        ...(countConditions === undefined ? {} : { countConditions }),
         required,
         ghost: scope.ghost || ghost,
         dormant: scope.dormant || dormant,
@@ -2659,6 +2697,9 @@ function elaboratePass(
         return
       }
     }
+    if (row.leader !== undefined) scope = { ...scope,
+      countConditions: [...scope.countConditions ?? [], { formula: row.leader, context: contextOf(scope), value: key ?? null }] }
+    if (scope.countConditions !== undefined) countPathConditions[path] = scope.countConditions
     if (!startOfPlace) chosen.set(path, key ?? null)
     const inRun = !scope.ghost && !scope.dormant
     if (inRun && scope.kept === undefined) formulaDefaults.set(path, key ?? null)
@@ -3332,6 +3373,7 @@ function elaboratePass(
     } } : {}),
     ...(Object.keys(outputMembers).length > 0 ? { outputMembers } : {}),
     ...(Object.keys(mirrorMembers).length > 0 ? { mirrorMembers } : {}),
+    ...(Object.keys(countPathConditions).length > 0 ? { countPathConditions } : {}),
     ...(Object.keys(choices).length > 0 ? { choices } : {}),
     ...(Object.keys(unstoredChoices).length > 0 ? { unstoredChoices } : {}),
     ...(Object.keys(unstoredRecordSelections).length > 0 ? { unstoredRecordSelections } : {}),

@@ -42,7 +42,7 @@ import {
   type OptionRow,
 } from '../schema/model.js'
 import { applyUse, defaultValuesOf, keyPosition, memberKeyAt, memberLimitOf, memberRowsOf } from '../schema/body.js'
-import { EMPTY_CONNECTIVITY, elaborateInterface, elabInputsOf, elabOutputsOf } from '../schema/elaborate.js'
+import { buildGraphConnectivity, EMPTY_CONNECTIVITY, elaborateInterface, elabInputsOf, elabOutputsOf } from '../schema/elaborate.js'
 import {
   FORMAT_VERSION,
   type ControllerMode,
@@ -924,6 +924,22 @@ export function importLitegraph(
       }
     }
   }
+  const snapshots = createTransactionBuilder(document)
+  for (const graph of Object.values(document.graphs)) {
+    const connectivity = buildGraphConnectivity(graph)
+    for (const node of Object.values(graph.nodes)) {
+      const schema = resolveForImport(node.type)
+      if (schema === undefined) continue
+      const labels = Object.fromEntries(elabInputsOf(elaborateInterface(schema, node, connectivity(node.id)))
+        .filter((input) => !(input.origin.kind === 'member' && input.origin.ghost === true) &&
+          input.ancestry?.some((ancestor) => ancestor.ghost === true) !== true)
+        .map((input) => [input.address.port, input.spec.displayName ?? input.spec.id]))
+      snapshots.set(['graphs', graph.id, 'nodes', node.id, 'ext'], {
+        ...node.ext, 'importer.inputs': { type: node.type, labels },
+      })
+    }
+  }
+  document = snapshots.result().doc
   const retained = ownJson({ ...document,
     lineage: `lg-${fnv1a(JSON.stringify(ingress.value))}` as WorkflowDocument['lineage'],
     ext: { ...document.ext, 'importer.comfyWorkflow': ingress.value },
@@ -2202,6 +2218,10 @@ function importLitegraphGraph(
       diags.push(imp('warning', 'import.node.mode', `node ${n.id} ('${n.type}'): unknown litegraph mode ${n.mode}; imported as active`))
     }
     const title = typeof n.title === 'string' && n.title !== (schema?.displayName ?? n.type) ? n.title : undefined
+
+    const inputLabels = Object.fromEntries((n.inputs ?? []).flatMap((input) =>
+      typeof input.name === 'string' && input.name.length > 0 ? [[input.name, input.name]] : []))
+    if (Object.keys(inputLabels).length > 0) ext['importer.inputs'] = { type: importedNodeType(n), labels: inputLabels }
 
     nodes[id] = {
       id,

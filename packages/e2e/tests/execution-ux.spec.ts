@@ -416,7 +416,7 @@ test('queue-selection menu action submits a real partial prompt', async ({ page 
   expect(exec.promptIds).toEqual(['n0', 'n1'])
 })
 
-test('data lens toggles via the lens menu and D hotkey; panels are presentation only', async ({ page }) => {
+test('Results lens toggles via the lens menu and D hotkey; panels are presentation only', async ({ page }) => {
   await queueAndComplete(page)
 
   const panels = () => page.evaluate(() => {
@@ -436,8 +436,8 @@ test('data lens toggles via the lens menu and D hotkey; panels are presentation 
 
   // Menu on: every non-subgraph scene node gets a panel.
   await page.getByTestId('lens-switcher').click()
-  await page.getByRole('menuitemradio', { name: /Data/ }).click()
-  await expect(page.getByTestId('lens-switcher')).toContainText('Data')
+  await page.getByRole('menuitemradio', { name: /Results/ }).click()
+  await expect(page.getByTestId('lens-switcher')).toContainText('Results')
   await expect.poll(async () => Object.keys((await panels()) ?? {}).sort()).toEqual(['n0', 'n1'])
 
   // The document never changed: lens is view state only.

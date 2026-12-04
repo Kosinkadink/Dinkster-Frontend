@@ -105,7 +105,6 @@ import {
   type OverlayState,
   type PlacementGhost,
   previewSurfaceAffordanceRect,
-  widgetRowAffordanceRect,
 } from './renderer.js'
 import {
   boundaryFieldNode,
@@ -121,6 +120,7 @@ import {
   reroutesInGroup,
   sceneEndId,
   previewFoldedOf,
+  replacementInputType,
   type Scene,
   type SceneBoundaryNode,
   type SceneLink,
@@ -129,6 +129,7 @@ import {
   type OccurrenceLinkIntention,
   type SceneReroute,
 } from './scene.js'
+import { autoSpecialization } from './dynamic-slot.js'
 
 /** Screen-space distance before a press becomes a drag. */
 const DRAG_THRESHOLD = 4
@@ -235,10 +236,54 @@ function routeCommandForScene(
     })
     return { command, params: { ...params, invocations } }
   }
+  if (params.graphId !== scene.graphId) return invocation
+  if (command === 'link.connect' && document !== undefined && object(params.from) && object(params.to) &&
+      params.to.port === BOUNDARY_ADD_SLOT) {
+    const { from, to } = params
+    const frame = scene.nodes.find((node) => node.id === to.node)
+    const graph = frame?.frame === undefined ? undefined : document.graphs[frame.frame.graphId]
+    const type = sceneEndpointType(scene, from)
+    if (frame?.frame !== undefined && graph !== undefined && type !== undefined) {
+      const port = String(from.port ?? from.tap ?? 'value')
+      const pin = scene.nodes.find((node) => node.id === from.node)?.layout.pins.find((pin) =>
+        pin.direction === 'out' && (from.tap === undefined ? pin.portId === port : pin.address.port === port && pin.widgetTap))
+      const items = [...boundaryItems(graph.boundary, 'inputs'), ...boundaryItems(graph.boundary, 'outputs')]
+      const taken = [...items, ...boundaryButtons(graph.boundary)]
+      let id = port
+      for (let suffix = 2; taken.some((item) => item.id === id); suffix++) id = `${port}_${suffix}`
+      const label = pin?.label ?? port
+      let displayName = label
+      for (let suffix = 2; items.some((item) => (item.displayName ?? item.id) === displayName); suffix++) displayName = `${label} ${suffix}`
+      const item: BoundaryItem = { id, displayName, binds: { kind: 'unbound', type } }
+      const next = { ...document, graphs: { ...document.graphs, [graph.id]: { ...graph,
+        boundary: withBoundaryItems(graph.boundary, 'inputs', [...boundaryItems(graph.boundary, 'inputs'), item]),
+      } } }
+      const connect = commandForScene(scene, { command, params: { ...params, to: { ...params.to, port: id } } }, next, addedSources)
+      return { command: 'batch', params: { invocations: [
+        { command: 'boundary.addItem', params: { graphId: graph.id, side: 'inputs', kind: 'unbound',
+          itemId: id, displayName, type: type as unknown as Json } },
+        connect as unknown as Json,
+        ...frameBoundaryGrowthCommands(scene, next, new Set(scene.nodes.filter((node) =>
+          node.frame?.graphId === graph.id).map((node) => node.id))) as unknown as Json[],
+      ] } }
+    }
+  }
+  if (command === 'link.disconnect' && typeof params.linkId === 'string') {
+    const link = scene.links.find((link) => link.id === params.linkId)
+    const binding = link?.boundaryBinding
+    const boundary = link?.from.kind === 'boundary' ? link.from : link?.to.kind === 'boundary' ? link.to : undefined
+    const frameEnd = link?.from.kind === 'port' && link.from.node === link.source?.frameId ? link.from
+      : link?.to.kind === 'port' && link.to.node === link.source?.frameId ? link.to : undefined
+    const item = boundary?.item ?? frameEnd?.port
+    if (link?.boundary && link.effectiveIdentity === undefined && link.effectiveIdentities === undefined &&
+        binding !== undefined && binding.kind !== 'unbound' && item !== undefined)
+      return { command: 'boundary.unbind', params: { graphId: link.source?.graphId ?? scene.graphId,
+        side: boundary?.side ?? (frameEnd === link.from ? 'inputs' : 'outputs'), itemId: item, ...binding,
+      } }
+  }
   if (addedSources.size === 0 && !scene.nodes.some((node) => node.source !== undefined) &&
     !scene.groups.some((item) => item.source !== undefined) &&
     !scene.reroutes.some((item) => item.source !== undefined) && !scene.links.some((item) => item.source !== undefined)) return invocation
-  if (params.graphId !== scene.graphId) return invocation
   const sourceOf = (id: string) => addedSources.get(id) ?? scene.nodes.find((node) => node.id === id)?.source
   const endpointSource = (end: JsonObject) => typeof end.node === 'string' ? sourceOf(end.node)
     : typeof end.reroute === 'string' ? scene.reroutes.find((item) => item.id === end.reroute)?.source : undefined
@@ -522,11 +567,14 @@ function routeCommandForScene(
             const driven = scene.links.find((link) => link.to.kind === 'port' && link.to.node === frameId &&
               originalSource(endpointOf(link.from)) === sourceKey)
             const id = inputSources.get(inputKey) ?? (driven?.to.kind === 'port' ? driven.to.port : undefined)
-            const shared = items.find((entry) => entry.id === id && entry.binds.kind === 'port' && entry.wireHidden !== true)
+            const shared = items.find((entry) => entry.id === id && (entry.binds.kind === 'port' ||
+              entry.binds.kind === 'unbound' && entry.binds.viaReroute === undefined) && entry.wireHidden !== true)
             if (shared !== undefined && typeof end.port === 'string' && end.viaReroute === undefined) {
               disconnectInput(graphId, end)
               invocations.push({ command: 'boundary.addBinding', params: { graphId, itemId: shared.id, ...end } })
-              item = { ...shared, alsoBinds: [...(shared.alsoBinds ?? []), { kind: 'port', node: asNodeId(end.node), port: asPortId(end.port) }] }
+              const binding = { kind: 'port' as const, node: asNodeId(end.node), port: asPortId(end.port) }
+              item = shared.binds.kind === 'unbound' ? { ...shared, binds: binding }
+                : { ...shared, alsoBinds: [...(shared.alsoBinds ?? []), binding] }
               pending.set(`${graphId}:${side}`, [...(pending.get(`${graphId}:${side}`) ?? []).filter((entry) => entry.id !== item!.id), item])
             }
           }
@@ -1106,37 +1154,6 @@ const pinMaterialize = (nodeId: string, pin: PinLayout): MaterializeStep | undef
   pin.materialize !== undefined ? { nodeId, frames: pin.materialize } : undefined
 
 /**
- * Wrap a command with the dynamic.materialize steps it depends on: a plain
- * invocation when nothing is synthetic, else ONE batch so materialization is
- * atomic with its cause (one undo step; a rejected connect materializes
- * nothing).
- */
-function withMaterialize(
-  graphId: string,
-  steps: readonly (MaterializeStep | undefined)[],
-  action: CommandInvocation,
-): CommandInvocation {
-  const real = steps.filter((s): s is MaterializeStep => s !== undefined)
-  if (real.length === 0) return action
-  return {
-    command: 'batch',
-    params: {
-      invocations: [
-        ...real.map((s) => ({
-          command: 'dynamic.materialize',
-          params: {
-            graphId,
-            nodeId: s.nodeId,
-            frames: s.frames.map((f) => ({ ...f, members: [...f.members] })),
-          },
-        })),
-        { command: action.command, params: action.params },
-      ],
-    },
-  } as CommandInvocation
-}
-
-/**
  * Compose materialize steps + main ops + trailing dynamic.compact passes
  * into one invocation (a plain one when only a single op remains). Compact
  * rides the SAME batch as the edit that freed the member, so undo restores
@@ -1193,6 +1210,10 @@ export interface InteractionHost {
   onOccurrenceMutationRefused?(code: string, message: string): void
   /** Resolve the same intrinsic value a registry-backed compact view paints. */
   resolveWidgetDefault?(spec: WidgetSpec): Json | undefined
+  /** Read an accepted value while the displayed occurrence is rebuilding. */
+  storedWidgetValue?(node: SceneNode, row: Extract<LayoutRow, { kind: 'widget' }>): { readonly value: Json | undefined } | undefined
+  /** Accepted section overrides can be newer than the displayed geometry. */
+  sectionCollapsed?(hit: Extract<Hit, { kind: 'section' }>): boolean | undefined
   /** Report a producer used on a boundary side that cannot represent it. */
   onBoundaryExposureRefused?(
     code: 'boundary.structuralProducerUnsupported',
@@ -1232,7 +1253,7 @@ export interface InteractionHost {
    */
   onLinkDropOnEmpty?(context: LinkDropContext, worldX: number, worldY: number): void
   /** A fresh wire released on a pin whose type does not fit; no edit is made. */
-  onLinkDropTypeMismatch?(from: TypeExpr, to: TypeExpr): void
+  onLinkDropTypeMismatch?(from: TypeExpr, to: TypeExpr, target?: SceneNode, port?: string): void
   onLinkDropRefused?(code: string, pin: WireDropPin, types?: { readonly from: TypeExpr; readonly to: TypeExpr }): void
   /** Double-click on an ordinary link; the host chooses reroute vs node splice. */
   onLinkDoubleClick?(context: LinkDoubleClickContext, screenX: number, screenY: number): void
@@ -1435,6 +1456,8 @@ type Gesture =
        */
       readonly boundarySource?: { readonly side: 'inputs' | 'outputs'; readonly item?: string }
       readonly frameBoundary?: { readonly frameId: string; readonly side: 'inputs' | 'outputs'; readonly item: string }
+      /** A zero-width wall shares one socket; the first drag chooses its inside or outside face. */
+      readonly framePinPress?: { readonly hit: Extract<Hit, { kind: 'pin' }>; readonly shift: boolean; readonly alt: boolean }
       /**
        * Shift-grab of an inputs-side boundary item's whole binding fan-out
        * (the boundary mirror of an output pin's moveSource): the cursor
@@ -2915,7 +2938,9 @@ export class InteractionController {
     if (hit.kind === 'pin') {
       const gesture = this.beginLinkGesture(scene, hit, shiftKey, altKey)
       if (gesture === undefined) return
-      this.gesture = gesture
+      this.gesture = gesture.kind === 'link' && hit.node.frame !== undefined && hit.node.regionKind !== 'repeat' && hit.pin.innerX === undefined
+        ? { ...gesture, framePinPress: { hit, shift: shiftKey, alt: altKey } }
+        : gesture
       this.pushOverlay()
       return
     }
@@ -3008,24 +3033,25 @@ export class InteractionController {
       const existing = scene.links.find(
         (l) => l.to.kind === 'port' && l.to.node === hit.node.id && l.to.port === hit.portId,
       )
-      // Alt keeps its established meaning and outranks Shift. For regular
-      // links it fans out from the driver; boundary links retain their
-      // existing boundary-rewire behavior because they have no link source
-      // endpoint that link.connect can reuse.
+      // Alt fans out from the driver and outranks Shift. A frame input is a
+      // boundary source, not an output that ordinary link.connect can reuse.
       const mode = connectedInputDragMode(shift, alt)
-      if (existing?.boundary && existing.effectiveIdentity === undefined && existing.effectiveIdentities === undefined &&
-          existing.from.kind === 'port' && mode === 'rewire') {
+      if (existing?.boundary && existing.from.kind === 'port' &&
+          (mode === 'fan-out' || mode === 'rewire' && existing.effectiveIdentity === undefined && existing.effectiveIdentities === undefined)) {
         const from = existing.from
         const frame = scene.nodes.find((node) => node.id === from.node && node.frame !== undefined)
-        const pin = frame?.layout.pins.find((pin) => pin.portId === from.port && pin.innerX !== undefined && pin.direction === 'in')
+        const pin = frame?.layout.pins.find((pin) => pin.portId === from.port && pin.direction === 'in' &&
+          (mode === 'fan-out' || pin.innerX !== undefined))
         if (frame?.frame !== undefined && pin !== undefined && hit.node.source?.frameId === frame.id) {
           const type = pin.innerType ?? pin.type
-          return { kind: 'link', anchor: { x: frame.x + pin.innerX!, y: frame.y + pin.y }, seeking: 'in', anchorType: type,
+          return { kind: 'link', anchor: { x: frame.x + (pin.innerX ?? pin.x ?? 0), y: frame.y + pin.y }, seeking: 'in', anchorType: type,
             ...(canonicalTypeIdOf(type) !== undefined ? { anchorTypeName: canonicalTypeIdOf(type)! } : {}),
             frameBoundary: { frameId: frame.id, side: 'inputs', item: from.port },
-            boundaryRewire: { item: from.port, prev: { ...pinEndpoint(hit.node.id, hit.pin), node: hit.node.source.nodeId },
-              prevIsPrimary: existing.source?.id === `boundary:inputs:${from.port}` },
-            hideLinkIds: new Set([existing.id]),
+            ...(mode === 'fan-out' ? {} : {
+              boundaryRewire: { item: from.port, prev: { ...pinEndpoint(hit.node.id, hit.pin), node: hit.node.source.nodeId },
+                prevIsPrimary: existing.source?.id === `boundary:inputs:${from.port}` },
+              hideLinkIds: new Set([existing.id]),
+            }),
             dropTargets: this.compatibleTargets(scene, type, 'in', frame.id, undefined, false, frame.id), moved: false }
         }
       }
@@ -3078,7 +3104,7 @@ export class InteractionController {
     // From an output: seek inputs (or reroutes to drive, or the Outputs
     // boundary panel to expose the value).
     const targets = this.compatibleTargets(scene, hit.type, 'in', hit.node.id, undefined, false,
-      hit.pin.repeatControl === 'round' ? hit.node.id : undefined, true, pinEndpoint(hit.node.id, hit.pin))
+      hit.pin.repeatControl === 'round' ? hit.node.id : undefined, true, pinEndpoint(hit.node.id, hit.pin), true)
     return {
       kind: 'link',
       presenceOrigin: { kind: 'port', node: hit.node.id, port: hit.portId, side: 'out' },
@@ -3115,7 +3141,7 @@ export class InteractionController {
         : this.withBoundaryTargets(
         scene,
         this.compatibleTargets(scene, hit.type, 'out', hit.node.id, undefined, hit.pin.acceptsList === true,
-          undefined, false, pinEndpoint(hit.node.id, hit.pin)),
+          undefined, false, pinEndpoint(hit.node.id, hit.pin), true),
         hit.type,
         'out',
         hit.pin.acceptsList === true,
@@ -3551,7 +3577,7 @@ export class InteractionController {
     const until = link.to.kind === 'port' ? this.repeatFrame(scene, { node: link.to.node, port: link.to.port }, 'until') : undefined
     const targets = this.compatibleTargets(scene, anchorType, 'in', excludeNode, excludeReroute, false, round?.id ?? until?.id,
       false, from.kind === 'port' ? { node: from.node, port: from.port }
-        : from.kind === 'widgetTap' ? { node: from.node, tap: from.input } : undefined)
+        : from.kind === 'widgetTap' ? { node: from.node, tap: from.input } : undefined, fanOut)
     if (until !== undefined && link.to.kind === 'port') targets.add(dropTargetKey(until.id, link.to.port, 'in'))
     const to = link.to
     if (to.kind === 'boundary' && scene.boundaryNodes.some((node) =>
@@ -3641,6 +3667,7 @@ export class InteractionController {
     insideFrame?: string,
     allowCarry = false,
     originEndpoint?: BoundaryEndpointJson,
+    freshConnect = false,
   ): Set<string> {
     const keys = new Set<string>()
     const origin = scene.nodes.find((node) => node.id === excludeNode)
@@ -3667,8 +3694,17 @@ export class InteractionController {
         const declared = elabInputsOf(target.elaborated).find((input) => input.address.port === to?.port)?.spec.type
         if (declared !== undefined) return linkTypesCompatible(scene, crossed, declared, targetAcceptsList)
       }
-      return crossed !== undefined && linkTypesCompatible(scene, crossed,
-        direction === 'in' ? targetType : type, direction === 'in' ? targetAcceptsList : acceptsList)
+      if (crossed === undefined) return false
+      const list = direction === 'in' ? targetAcceptsList : acceptsList
+      if (linkTypesCompatible(scene, crossed, direction === 'in' ? targetType : type, list)) return true
+      if (!target || !pin) return false
+      if (pin.dynamicSlot !== undefined) {
+        if (!freshConnect || !from || !('port' in from) || autoSpecialization(crossed, pin.dynamicSlot.variants, undefined) === undefined) return false
+      } else if (pin.matchVariable === undefined) return false
+      const inherited = freshConnect && origin?.source === undefined && target.source === undefined &&
+        this.enteredInputBinding(scene, target.id, pin.portId) !== undefined
+      const replacement = replacementInputType(target, pin.portId, inherited)
+      return replacement !== undefined && linkTypesCompatible(scene, crossed, replacement, list)
     }
     for (const node of scene.nodes) {
       if (node.id === excludeNode) continue
@@ -3683,7 +3719,7 @@ export class InteractionController {
           }
           continue
         }
-        if (pin.innerX !== undefined && origin?.source?.frameId === node.id && pin.direction !== direction) {
+        if (node.frame !== undefined && origin?.source?.frameId === node.id && pin.direction !== direction) {
           const innerType = pin.innerType ?? pin.type
           const ok = direction === 'in' ? linkTypesCompatible(scene, type, innerType)
             : linkTypesCompatible(scene, innerType, type, acceptsList)
@@ -3774,6 +3810,9 @@ export class InteractionController {
     const ranked = [...lineFirst(pins.filter((pin) => !isOccupied(pin))), ...lineFirst(pins.filter(isOccupied))]
     for (const pin of ranked) {
       if (!legal(pin)) continue
+      // Replacing a wire with a different type needs a drop on its socket or
+      // field. A body drop must not displace it on behalf of another field.
+      if (isOccupied(pin) && !linkTypesCompatible(scene, g.anchorType, pin.type, pin.acceptsList)) continue
       g.bodyCandidate = hitOf(pin)
       if (g.bodyCandidate) break
     }
@@ -3962,7 +4001,8 @@ export class InteractionController {
   private numberRowValue(hit: Extract<Hit, { kind: 'widget' }>): IntegerWidgetValue | undefined {
     const row = hit.row
     // An automatic field steps and drags from the value it has in use.
-    const stored = hit.node.node.values[row.valueKey] ?? row.automatic?.value
+    const current = this.host.storedWidgetValue?.(hit.node, row)
+    const stored = (current === undefined ? hit.node.node.values[row.valueKey] : current.value) ?? row.automatic?.value
     const intrinsic = this.host.resolveWidgetDefault?.(row.spec)
     return row.spec.widgetType === 'INT'
       ? isIntegerWidgetValue(stored)
@@ -4075,15 +4115,10 @@ export class InteractionController {
     return undefined
   }
 
+  /** A row with a lens tick box is its target as a whole: its field is not edited in that lens. */
   private widgetRowAffordanceContains(hit: Extract<Hit, { kind: 'widget' }>): boolean {
-    const capabilities = this.renderer.getLensCapabilities?.()
-    const affordance = capabilities?.widgetRowAffordance?.(hit.node, hit.row)
-    if (affordance === undefined || affordance.disabled === true) return false
-    const tokens = this.renderer.getDesignTokens()
-    const width = hit.row.width ?? hit.node.layout.width - hit.row.inset * 2
-    const rect = widgetRowAffordanceRect(width, tokens.rowHeight)
-    return hit.localX >= rect.x && hit.localX <= rect.x + rect.width &&
-      hit.localY >= rect.y && hit.localY <= rect.y + rect.height
+    const affordance = this.renderer.getLensCapabilities?.()?.widgetRowAffordance?.(hit.node, hit.row)
+    return affordance !== undefined && affordance.disabled !== true
   }
 
   private previewSurfaceAffordanceContains(node: SceneNode, worldX: number, worldY: number): boolean {
@@ -4270,6 +4305,16 @@ export class InteractionController {
       this.processPointerMove(e)
       return
     }
+    if (g.kind === 'link' && g.framePinPress !== undefined && passed) {
+      const { hit, shift, alt } = g.framePinPress
+      const w = this.renderer.toWorld(sx, sy)
+      const inward = w.x > hit.node.x && w.x < hit.node.x + hit.node.layout.width &&
+        w.y > hit.node.y + hit.node.layout.headerHeight && w.y < hit.node.y + hit.node.layout.height
+      const face = inward ? { ...hit, innerFace: true, direction: hit.direction === 'in' ? 'out' as const : 'in' as const } : hit
+      this.gesture = this.beginLinkGesture(this.renderer.getScene(), face, shift, alt) ?? { kind: 'idle' }
+      this.processPointerMove(e)
+      return
+    }
 
     switch (g.kind) {
       case 'pan': {
@@ -4349,6 +4394,9 @@ export class InteractionController {
         if (passed) g.moved = true
         const w = this.renderer.toWorld(sx, sy)
         const scene = this.renderer.getScene()
+        // Moved wires reveal refusing field sockets before hit-testing.
+        if (g.rewireLinkId !== undefined || g.boundaryRewire !== undefined)
+          this.setHover(undefined, hoveredNodeAt(scene, w.x, w.y)?.id, undefined)
         const fanMove = g.moveSource ?? g.boundaryMoveSource
         if (fanMove !== undefined) {
           // The cursor drags the shared source end; every sink stays fixed.
@@ -4369,10 +4417,10 @@ export class InteractionController {
         // The same hit test as the drop, so a field's output pin under the
         // pointer takes the wire's end at its center like any output pin.
         const list = this.lineListAt(w)
-        const hit = (list !== undefined ? this.lineListPin(list, g.seeking) : undefined) ?? hitTest(scene, w.x, w.y, this.hitOptions({
+        const hit = this.frameBindingHit(scene, (list !== undefined ? this.lineListPin(list, g.seeking) : undefined) ?? hitTest(scene, w.x, w.y, this.hitOptions({
           widgetTaps: this.widgetTapHits(scene, g.dropTargets),
           pinRevealed: this.pinRevealed(scene, g.dropTargets),
-        }))
+        })), g)
         if (list !== undefined) this.hoveredLine = { nodeId: list.node.id, key: list.line.key, ...(list.row !== undefined ? { listRow: list.row } : {}) }
         else if (hit.kind === 'pin' || hit.kind === 'widgetTap') this.showFoldedLine(hit)
         else this.hoveredLine = undefined
@@ -4756,7 +4804,7 @@ export class InteractionController {
               graphId: scene.graphId,
               ...(g.hit.bnode !== undefined ? { inputsPanel: true } : { nodeId: g.hit.node.id }),
               sectionId: g.hit.row.sectionId,
-              collapsed: !g.hit.row.collapsed,
+              collapsed: !(this.host.sectionCollapsed?.(g.hit) ?? g.hit.row.collapsed),
             },
           })
         }
@@ -5063,6 +5111,47 @@ export class InteractionController {
     }
   }
 
+  private frameBindingHit(scene: Scene, hit: Hit, g: Extract<Gesture, { kind: 'link' }>): Hit {
+    if (hit.kind !== 'pin' || hit.node.frame === undefined || hit.pin.innerX !== undefined || hit.node.regionKind === 'repeat') return hit
+    const fixed = g.intoPort ?? g.fromPort ?? g.fromTap
+    if (fixed === undefined || scene.nodes.find((node) => node.id === fixed.node)?.source?.frameId !== hit.node.id) return hit
+    return { ...hit, innerFace: true, direction: hit.pin.direction === 'in' ? 'out' : 'in', type: hit.pin.innerType ?? hit.type }
+  }
+
+  private restoreBoundaryInput(scene: Scene, item: string | undefined, end: BoundaryEndpointJson, frame?: SceneNode): boolean {
+    if (!('port' in end)) return false
+    const occurrence = frame?.frame?.occurrence ?? scene.occurrence
+    const source = scene.nodes.find((node) => node.id === end.node)?.source
+    const node = frame === undefined ? end.node : source?.nodeId
+    const identity = occurrence?.suppressedInputs?.find((identity) => {
+      const leg = identity.route.at(-1)
+      return leg !== undefined && (item === undefined || leg.boundaryId === item) && leg.binding.node === node && leg.binding.port === end.port
+    })
+    if (identity !== undefined && occurrence !== undefined) {
+      this.host.dispatchOccurrenceMutation?.({ kind: 'restore', owner: occurrence.owner, bodyGraph: occurrence.bodyGraph, link: identity })
+      return true
+    }
+    return scene.links.some((link) => link.boundary && link.hidden !== true && link.to.kind === 'port' && link.to.node === end.node && link.to.port === end.port &&
+      (frame === undefined ? link.from.kind === 'boundary' && (item === undefined || link.from.item === item)
+        : link.from.kind === 'port' && link.from.node === frame.id && (item === undefined || link.from.port === item)))
+  }
+
+  private specializeBoundaryInput(scene: Scene, item: string | undefined, end: BoundaryEndpointJson, frame?: SceneNode): CommandInvocation[] {
+    if (item === undefined || !('port' in end)) return []
+    const node = scene.nodes.find((node) => node.id === end.node)
+    const slot = node?.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === end.port)?.dynamicSlot
+    if (node === undefined || slot === undefined) return []
+    const type = scene.links.find((link) => frame === undefined
+      ? link.from.kind === 'boundary' && link.from.side === 'inputs' && link.from.item === item
+      : link.from.kind === 'port' && link.from.node === frame.id && link.from.port === item)?.fromType
+    if (type === undefined) return []
+    const variant = autoSpecialization(type, slot.variants, slot.selected)
+    return variant === undefined ? [] : [{ command: 'dynamic.specializeSlot', params: {
+      graphId: node.source?.graphId ?? scene.graphId, nodeId: node.source?.nodeId ?? node.id,
+      construct: slot.construct, variant,
+    } }]
+  }
+
   private completeLink(
     g: Extract<Gesture, { kind: 'link' }>,
     scene: Scene,
@@ -5075,10 +5164,12 @@ export class InteractionController {
     // and node bodies beat reroute dots): a junction hidden behind a node
     // can never silently steal a drop aimed at the visible surface.
     const list = this.lineListAt(w)
-    const rawHit = selectedPin ?? (list !== undefined ? this.lineListPin(list, g.seeking) : undefined) ?? hitTest(scene, w.x, w.y, this.hitOptions({
+    if (g.rewireLinkId !== undefined || g.boundaryRewire !== undefined)
+      this.setHover(undefined, hoveredNodeAt(scene, w.x, w.y)?.id, undefined)
+    const rawHit = this.frameBindingHit(scene, selectedPin ?? (list !== undefined ? this.lineListPin(list, g.seeking) : undefined) ?? hitTest(scene, w.x, w.y, this.hitOptions({
       widgetTaps: this.widgetTapHits(scene, g.dropTargets),
       pinRevealed: this.pinRevealed(scene, g.dropTargets),
-    }))
+    })), g)
     if (selectedPin === undefined && list?.row === undefined &&
         ((rawHit.kind === 'pin' && rawHit.direction === g.seeking) || (rawHit.kind === 'widgetTap' && g.seeking === 'out')) &&
         this.showFoldedLine(rawHit)) {
@@ -5112,6 +5203,13 @@ export class InteractionController {
     const tapLegal = hit.kind === 'widgetTap' && g.seeking === 'out' &&
       g.dropTargets.has(dropTargetKey(hit.node.id, hit.pin.portId, 'out', true))
 
+    // A refused pin is not a space-drop: the existing wire stays in place.
+    if ((g.rewireLinkId !== undefined || g.boundaryRewire !== undefined) && (
+      hit.kind === 'pin' && !pinLegal ||
+      hit.kind === 'widgetTap' && !tapLegal ||
+      hit.kind === 'boundary-pin' && !g.dropTargets.has(boundaryTargetKey(hit.bnode.side, hit.item))
+    )) return
+
     if (pinLegal && hit.node.regionKind === 'repeat' && hit.node.frame !== undefined &&
         hit.pin.direction === 'in' && hit.pin.repeatControl === undefined && g.fromPort !== undefined) {
       const source = scene.nodes.find((node) => node.id === g.fromPort!.node)?.source
@@ -5136,6 +5234,7 @@ export class InteractionController {
         : side === 'inputs' ? g.intoPort : g.fromPort ?? g.fromTap
       const source = endpoint && scene.nodes.find((node) => node.id === endpoint.node)?.source
       if (endpoint !== undefined && source?.frameId === frame.id) {
+        if (side === 'inputs' && this.restoreBoundaryInput(scene, itemId, endpoint, frame)) return
         if (g.boundaryRewire !== undefined && source.nodeId === g.boundaryRewire.prev.node &&
             'port' in endpoint && endpoint.port === g.boundaryRewire.prev.port) return
         const params = { graphId: frame.frame.graphId, side, itemId, ...endpoint, node: source.nodeId }
@@ -5143,6 +5242,7 @@ export class InteractionController {
           ? [{ command: 'boundary.removeBinding', params: { graphId: frame.frame.graphId, itemId, ...g.boundaryRewire.prev } },
             { command: 'boundary.addBinding', params }]
           : [{ command: side === 'outputs' || g.boundaryRewire !== undefined ? 'boundary.setBinding' : 'boundary.addBinding', params }]
+        if (side === 'inputs' && g.boundaryRewire === undefined) ops.push(...this.specializeBoundaryInput(scene, itemId, endpoint, frame))
         this.host.dispatch(composeBatch(scene.graphId, [g.fixedMaterialize, pinLegal ? pinMaterialize(hit.node.id, hit.pin) : undefined], ops))
       } else if (g.frameBoundary !== undefined && g.moved &&
         (hit.kind === 'empty' || hit.kind === 'body' && hit.node.frame !== undefined) &&
@@ -5438,6 +5538,7 @@ export class InteractionController {
           ? { node: hit.node.id, tap: hit.input }
           : pinLegal ? pinEndpoint(hit.node.id, hit.pin) : undefined)
       if (end !== undefined) {
+        if (bs.side === 'inputs' && this.restoreBoundaryInput(scene, bs.item, end)) return
         const op: CommandInvocation =
           bs.side === 'inputs'
             ? bs.item === undefined
@@ -5464,7 +5565,8 @@ export class InteractionController {
             } else removeDrivers.push({ command: 'link.disconnect', params: { graphId, linkId: link.id } } as CommandInvocation)
           }
         }
-        this.host.dispatch(composeBatch(graphId, [dropMaterialize], [...removeDrivers, op]))
+        const specialize = bs.side === 'inputs' ? this.specializeBoundaryInput(scene, bs.item, end) : []
+        this.host.dispatch(composeBatch(graphId, [dropMaterialize], [...removeDrivers, op, ...specialize]))
       } else if (g.moved && bs.side === 'outputs' && bs.item !== undefined && g.boundaryPrev !== undefined) {
         // Dragged an exposed output off into space: un-expose it.
         this.host.dispatch(
@@ -5483,6 +5585,7 @@ export class InteractionController {
     // fixed end (blank slot) or attach it to an existing boundary item.
     if (boundaryLegal && hit.kind === 'boundary-pin' && g.rewireLinkId === undefined) {
       if (hit.bnode.side === 'inputs' && g.seeking === 'out' && g.intoPort !== undefined) {
+        if (this.restoreBoundaryInput(scene, hit.item === BOUNDARY_ADD_SLOT ? undefined : hit.item, g.intoPort)) return
         const op: CommandInvocation =
           hit.item === BOUNDARY_ADD_SLOT
             ? ({ command: 'boundary.addItem', params: { graphId, side: 'inputs', ...endParams(g.intoPort) } } as CommandInvocation)
@@ -5571,20 +5674,42 @@ export class InteractionController {
     if (g.rewireLinkId !== undefined) {
       const oldLink = scene.links.find((link) => link.id === g.rewireLinkId)
       if (regionUntilLegal && oldLink?.to.kind === 'boundary' && oldLink.to.item === hit.item) return
+      // A binding end edits the shared interface, even when a parent wire feeds it.
+      if (oldLink?.boundary && oldLink.boundaryBinding !== undefined && oldLink.to.kind === 'port' &&
+          pinLegal && hit.direction === 'in') {
+        const frame = scene.nodes.find((node) => node.id === oldLink.source?.frameId && node.frame !== undefined)
+        const item = oldLink.from.kind === 'boundary' && oldLink.from.side === 'inputs' ? oldLink.from.item
+          : oldLink.from.kind === 'port' && oldLink.from.node === frame?.id ? oldLink.from.port : undefined
+        if (item !== undefined && (frame === undefined ? hit.node.source === undefined : hit.node.source?.frameId === frame.id)) {
+          const end = pinEndpoint(hit.node.id, hit.pin)
+          if (sameEnd(end, oldLink.to)) return
+          const target = { ...endParams(end), node: hit.node.source?.nodeId ?? hit.node.id }
+          const bindingGraph = oldLink.source?.graphId ?? graphId
+          const params = { graphId: bindingGraph, side: 'inputs', itemId: item, ...target }
+          const primary = (oldLink.source?.id ?? oldLink.id) === `boundary:inputs:${item}`
+          const ops: CommandInvocation[] = primary
+            ? [{ command: 'boundary.setBinding', params }]
+            : [{ command: 'boundary.removeBinding', params: { graphId: bindingGraph, itemId: item, ...oldLink.boundaryBinding } },
+              { command: 'boundary.addBinding', params }]
+          this.host.dispatch(composeBatch(scene.graphId, [dropMaterialize], ops))
+          return
+        }
+      }
       const round = (oldLink?.from.kind === 'port'
         ? this.repeatFrame(scene, { node: oldLink.from.node, port: oldLink.from.port }) : undefined)
         ?? (oldLink?.to.kind === 'port' ? this.repeatFrame(scene, { node: oldLink.to.node, port: oldLink.to.port }, 'until') : undefined)
-      if (round?.frame !== undefined && oldLink?.effectiveIdentity !== undefined) {
+      const owningFrame = round ?? (oldLink?.boundary ? scene.nodes.find((node) => node.id === oldLink.source?.frameId) : undefined)
+      if (owningFrame?.frame !== undefined && oldLink?.effectiveIdentity !== undefined) {
         const source = dropEnd && typeof dropEnd.node === 'string'
           ? scene.nodes.find((node) => node.id === dropEnd.node)?.source : undefined
-        const owner = { instancePath: round.frame.instancePath.slice(0, -1).map(asNodeId),
-          node: asNodeId(round.frame.instancePath.at(-1)!) }
-        if (source?.frameId === round.id && dropEnd !== undefined) this.host.dispatchOccurrenceMutation?.({
-          kind: 'rewire', owner, bodyGraph: asGraphDefId(round.frame.graphId), link: oldLink.effectiveIdentity,
+        const owner = { instancePath: owningFrame.frame.instancePath.slice(0, -1).map(asNodeId),
+          node: asNodeId(owningFrame.frame.instancePath.at(-1)!) }
+        if (source?.frameId === owningFrame.id && dropEnd !== undefined) this.host.dispatchOccurrenceMutation?.({
+          kind: 'rewire', owner, bodyGraph: asGraphDefId(owningFrame.frame.graphId), link: oldLink.effectiveIdentity,
           to: this.occurrenceEndpoint({ ...dropEnd, node: source.nodeId }),
         })
         else if (g.moved && dropEnd === undefined) this.host.dispatchOccurrenceMutation?.({
-          kind: 'disconnect', owner, bodyGraph: asGraphDefId(round.frame.graphId), link: oldLink.effectiveIdentity,
+          kind: 'disconnect', owner, bodyGraph: asGraphDefId(owningFrame.frame.graphId), link: oldLink.effectiveIdentity,
         })
         return
       }
@@ -5653,17 +5778,45 @@ export class InteractionController {
       g.intoPort ??
       (g.intoReroute !== undefined ? { reroute: g.intoReroute } : undefined)
     if (!dropEnd) {
+      const enteringFrame = g.seeking === 'in' && fixedFrom !== undefined && g.moved
+        ? scene.nodes.filter((node) => node.frame !== undefined &&
+          Math.abs(w.x - node.x) <= PIN_HIT_RADIUS &&
+          w.y > node.y + node.layout.headerHeight && w.y < node.y + node.layout.height &&
+          (hit.kind === 'empty' || (hit.kind === 'body' || hit.kind === 'resize') && hit.node.id === node.id))
+          .sort((a, b) => b.frame!.depth - a.frame!.depth)[0]
+        : undefined
+      if (enteringFrame !== undefined && linkDropDestination(scene, w, fixedFrom).frameId === enteringFrame.id) {
+        this.host.dispatch(composeBatch(scene.graphId, [g.fixedMaterialize], [{ command: 'link.connect', params: {
+          graphId: scene.graphId, from: fixedFrom!, to: { node: enteringFrame.id, port: BOUNDARY_ADD_SLOT },
+        } }]))
+        return
+      }
+      const fixed = g.seeking === 'in' ? g.fromPort ?? g.fromTap : g.intoPort
+      const source = fixed && scene.nodes.find((node) => node.id === fixed.node)?.source
+      const frame = source && scene.nodes.find((node) => node.id === source.frameId)
+      const side = g.seeking === 'in' ? 'outputs' : 'inputs'
+      const wallX = frame && (side === 'inputs' ? frame.x : frame.x + frame.layout.width)
+      if (g.moved && fixed !== undefined && source !== undefined && frame?.frame !== undefined &&
+          wallX !== undefined && Math.abs(w.x - wallX) <= PIN_HIT_RADIUS &&
+          w.y > frame.y + frame.layout.headerHeight && w.y < frame.y + frame.layout.height &&
+          (hit.kind === 'empty' || (hit.kind === 'body' || hit.kind === 'resize') && hit.node.id === frame.id)) {
+        if (side === 'inputs' && this.restoreBoundaryInput(scene, undefined, fixed, frame)) return
+        this.host.dispatch(composeBatch(scene.graphId, [g.fixedMaterialize], [{
+          command: 'boundary.addItem',
+          params: { graphId: frame.frame.graphId, side, ...fixed, node: source.nodeId },
+        }]))
+        return
+      }
       if (g.moved && hit.kind === 'pin' && hit.direction === g.seeking &&
           hit.node.id !== (g.fromPort?.node ?? g.intoPort?.node ?? g.fromTap?.node)) {
         const from = g.seeking === 'in' ? g.anchorType : hit.type
         const to = g.seeking === 'in' ? hit.type : g.anchorType
         const into = g.intoPort
-        const fixedInput = into === undefined ? undefined : scene.nodes
-          .find((node) => node.id === into.node)?.layout.pins
-          .find((pin) => pin.direction === 'in' && pin.portId === into.port)
-        const input = admittedInputType(to, (g.seeking === 'in' ? hit.pin : fixedInput)?.acceptsList === true, cardinalityOf(from))
+        const target = g.seeking === 'in' ? hit.node : scene.nodes.find((node) => node.id === into?.node)
+        const pin = g.seeking === 'in' ? hit.pin : target?.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === into?.port)
+        const input = admittedInputType(to, pin?.acceptsList === true, cardinalityOf(from))
         if (!linkTypesCompatible(scene, from, input)) {
-          this.host.onLinkDropTypeMismatch?.(from, input)
+          this.host.onLinkDropTypeMismatch?.(from, input, target, pin?.portId)
         }
       }
       const boundarySide = hit.kind === 'boundary-pin' ? hit.bnode.side : this.boundaryOfBodyHit(hit)?.side
@@ -5758,14 +5911,21 @@ export class InteractionController {
         return
       }
     }
-    // Either end (or both) may need materializing; a rejected connect then
-    // rolls back the whole batch, so no orphan member is ever persisted.
-    this.host.dispatch(
-      withMaterialize(scene.graphId, [g.fixedMaterialize, dropMaterialize], {
-        command: 'link.connect',
-        params: { graphId: scene.graphId, from, to },
-      }),
-    )
+    const ops: CommandInvocation[] = []
+    if (occurrence && 'node' in from && 'port' in to && scene.nodes.some((node) => node.id === from.node && node.source === undefined)) {
+      const itemId = this.enteredInputBinding(scene, to.node, to.port)
+      if (itemId !== undefined) ops.push({ command: 'boundary.unbind', params: { graphId, side: 'inputs', itemId, ...to, keepInput: true } })
+    }
+    ops.push({ command: 'link.connect', params: { graphId, from, to } })
+    this.host.dispatch(composeBatch(graphId, [g.fixedMaterialize, dropMaterialize], ops))
+  }
+
+  private enteredInputBinding(scene: Scene, node: string, port: string): string | undefined {
+    if (scene.occurrence === undefined) return undefined
+    const driver = scene.links.find((link) => link.from.kind === 'boundary' && link.from.side === 'inputs' &&
+      link.boundaryBinding?.kind === 'port' && link.boundaryBinding.node === node && link.boundaryBinding.port === port &&
+      link.to.kind === 'port' && link.to.node === node && link.to.port === port && link.drivesValue !== false)
+    return driver?.from.kind === 'boundary' ? driver.from.item : undefined
   }
 
   private occurrenceEndpoint(endpoint: JsonObject): OccurrenceLinkEndpoint {

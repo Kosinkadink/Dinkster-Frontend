@@ -98,15 +98,19 @@ const activityStrings = (v: unknown): readonly string[] | undefined => {
   return v.slice(0, ACTIVITY_LIST_CAP).map((value) => value.slice(0, ACTIVITY_STRING_CAP))
 }
 
-/**
- * Inline scalar: the backend only inlines JSON-native scalars (never lists,
- * objects, or null - omission means "not inline", never absence). Anything
- * else here is a smuggled wire; drop the field, keep the summary.
- */
-const scalar = (v: unknown): string | number | boolean | undefined =>
-  typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))
-    ? v
-    : undefined
+/** Omission means not inline, never absence; reject partial or oversized lists. */
+const inlineValue = (value: unknown): NodeOutputSummary['value'] => {
+  let remaining = 256
+  const read = (v: unknown, depth: number): NodeOutputSummary['value'] => {
+    if (--remaining < 0 || depth > 16) return undefined
+    if (typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))) return v
+    if (!Array.isArray(v) || v.length > remaining) return undefined
+    const items = v.map((item) => read(item, depth + 1))
+    return items.includes(undefined) ? undefined : items as readonly Json[]
+  }
+  const result = read(value, 0)
+  return result !== undefined && (!Array.isArray(result) || JSON.stringify(result).length <= 16384) ? result : undefined
+}
 
 export function regionOutputMetadataOf(value: unknown): RegionOutputMetadata | undefined {
   const meta = rec(value)
@@ -128,7 +132,7 @@ function outputSummariesOf(v: unknown, unmade?: unknown): Pick<NodeProgress, 'ou
     const typeId = str(e?.['typeId'])
     if (typeId === undefined) continue
     const length = num(e?.['length'])
-    const value = scalar(e?.['value'])
+    const value = inlineValue(e?.['value'])
     const meta = typeId === 'REGION' ? regionOutputMetadataOf(e?.['meta']) : undefined
     out[outputId] = {
       typeId,

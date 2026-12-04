@@ -5,9 +5,9 @@
  */
 
 import { createEffect, createMemo, createSignal, For, onCleanup, untrack } from 'solid-js'
-import type { DinksterConnection, ModelDownloadJob, ModelSettingsState, MountDescriptor } from '@dinkster/client'
+import { classifyLibraryChange, type DinksterConnection, type ModelDownloadJob, type ModelSettingsState, type MountDescriptor } from '@dinkster/client'
 import { formatByteProgress, formatByteSize, type ReadonlySignal } from '@dinkster/core'
-import { PageLoadError, type ProductModel } from '@dinkster/ui'
+import { createPageLoad, retainedPageRead, PageLoadError, type ProductModel } from '@dinkster/ui'
 import { useAppMessage } from '../locale.js'
 import { mountAssetSource } from './mountAssetSource.js'
 import { localMountScanAdapter } from './local-mount-logical-model.js'
@@ -82,18 +82,23 @@ export async function firstModelFile(connection: DinksterConnection, kind: strin
 
 export function createModelInventory(options: ModelInventoryOptions) {
   const message = useAppMessage()
-  const [settings, setSettings] = createSignal<ModelSettingsState>()
-  const [mounts, setMounts] = createSignal<readonly MountDescriptor[]>([])
-  const [models, setModels] = createSignal<readonly LogicalModel[]>([])
+  const page = createPageLoad<{
+    settings: ModelSettingsState
+    mounts: readonly MountDescriptor[]
+    models: readonly LogicalModel[]
+    observed: readonly AssetBrowserItem[]
+    partialError: PageLoadError | undefined
+  }>()
+  const settings = () => page.value()?.settings
+  const mounts = () => page.value()?.mounts ?? []
+  const models = () => page.value()?.models ?? []
   const [jobs, setJobs] = createSignal<readonly ModelDownloadJob[]>([], {
     equals: (previous, next) => JSON.stringify(previous) === JSON.stringify(next),
   })
-  const [observed, setObserved] = createSignal<readonly AssetBrowserItem[]>([])
-  const [loading, setLoading] = createSignal(true)
-  const [partialError, setPartialError] = createSignal<PageLoadError>()
-  const [loadFailed, setLoadFailed] = createSignal<PageLoadError>()
-  let generation = 0
-  let request = 0
+  const observed = () => page.value()?.observed ?? []
+  const loading = () => page.value() === undefined && page.pending()
+  const partialError = () => page.value()?.partialError
+  const loadFailed = () => page.error() as PageLoadError | undefined
   let controller: AbortController | undefined
 
   createEffect(() => {
@@ -102,49 +107,39 @@ export function createModelInventory(options: ModelInventoryOptions) {
     if (inventory) onCleanup(inventory.subscribe(setJobs))
   })
 
-  const load = async (connection: DinksterConnection): Promise<void> => {
-    const owner = generation
-    const sequence = ++request
-    controller?.abort()
-    const abort = new AbortController()
-    controller = abort
-    setPartialError(undefined)
-    const current = () => owner === generation && sequence === request && !abort.signal.aborted
+  const read = async (connection: DinksterConnection, abort: AbortController) => {
     try {
       const [nextSettings, discovered] = await Promise.all([connection.fetchModelSettings(), connection.listMounts()])
-      if (!current()) return
-      setSettings(nextSettings)
-      setMounts(discovered)
+      abort.signal.throwIfAborted()
       const { items, models, failedSources, sourceCount } = await loadModelFiles(connection, nextSettings, discovered, abort.signal)
-      if (!current()) return
-      setObserved(items)
-      setModels(models)
-      setPartialError(failedSources.size > 0 ? new PageLoadError(failedSources.size === sourceCount
+      abort.signal.throwIfAborted()
+      const partialError = failedSources.size > 0 ? new PageLoadError(failedSources.size === sourceCount
         ? message('panel.modelsLoadFailed')
         : message('assets.models.partialFailure', { folders: nextSettings.locations
           .filter((location) => location.mounts.some((id) => failedSources.has(`mount:${id}`)))
-          .map((location) => location.id).join(', ') }), true) : undefined)
-      setLoadFailed(undefined)
+          .map((location) => location.id).join(', ') }), true) : undefined
+      return { settings: nextSettings, mounts: discovered, observed: items,
+        models, partialError }
     } catch (cause) {
-      if (current()) setLoadFailed(pageLoadFailure(cause, message('panel.modelsLoadFailed')))
-    } finally {
-      if (current()) setLoading(false)
+      throw pageLoadFailure(cause, message('panel.modelsLoadFailed'))
     }
+  }
+  const load = async (connection: DinksterConnection): Promise<void> => {
+    controller?.abort()
+    const abort = new AbortController()
+    controller = abort
+    await page.load(retainedPageRead(connection, JSON.stringify(['model-inventory', connection.principalGeneration.get()]), () => read(connection, abort)),
+      { cacheable: (answer) => answer.partialError === undefined })
   }
   createEffect(() => {
     const connection = options.connection()
     useSignal(connection.principalGeneration)()
-    generation++
-    setSettings(undefined)
-    setMounts([])
-    setModels([])
-    setObserved([])
-    setLoading(true)
-    setPartialError(undefined)
-    setLoadFailed(undefined)
     untrack(() => options.onReset?.())
     onCleanup(connection.onMountsChanged(() => { void load(connection) }))
-    onCleanup(() => { generation++; controller?.abort() })
+    onCleanup(connection.onLibraryChanged((kinds) => {
+      if (classifyLibraryChange(kinds) === 'additions') void load(connection)
+    }))
+    onCleanup(() => controller?.abort())
     untrack(() => { void load(connection) })
   })
   const completedJobs = createMemo(() => JSON.stringify(jobs().filter((job) => job.status === 'completed')
@@ -297,7 +292,7 @@ export function createModelInventory(options: ModelInventoryOptions) {
     return found && variant ? { model: found, variant } : undefined
   }
   return {
-    settings, mounts, locations, inventory, loading, partialError, loadFailed, reading,
+    page, settings, mounts, locations, inventory, loading, partialError, loadFailed, reading,
     load: () => load(options.connection()),
     providersFor, localRef, jobFor, visible, rows, model, resolve, newestAt, firstFile, filePaths, versionId: versionKey,
   }

@@ -24,6 +24,10 @@ export function mountAssetSource(connection: DinksterConnection, mount: string |
   const label = mountId ?? 'All mounts'
   return {
     id, label, sourceLabel: label,
+    readIdentity: () => ({ owner: connection, key: JSON.stringify([
+      connection.principalGeneration.get(), mountId, mountIds, opts.folders,
+    ]) }),
+    readRevision: connection.principalGeneration,
     capabilities: { folders: mountId !== undefined, query: true, kindFilter: true, thumbnails: true, actions: false },
     async page(req) {
       const folder = req.folder ?? ''

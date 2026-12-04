@@ -20,7 +20,7 @@ const diagnosticFocus = createSignal<DiagnosticFocusRequest | undefined>(undefin
 const app = {
   tabs: createSignal<readonly Tab[]>([tab]), activeTabId: createSignal(tab.id), diagnosticFocus,
   problemReveal: createSignal(undefined),
-  activeTab: () => tab, registryForTab: () => ({ resolve: (type: string) => type === 'Sampler' ? schema : undefined }),
+  activeTab: () => tab, registryForTab: () => ({ schemas: new Map([[schema.type, schema]]), resolve: (type: string) => type === 'Sampler' ? schema : undefined }),
 } as unknown as AppState
 
 describe('ProblemsPanel', () => {

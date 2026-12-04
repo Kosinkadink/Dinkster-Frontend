@@ -5,6 +5,7 @@ import type { LibraryProject, ProjectDeletion, ProjectRemoval } from '@dinkster/
 import { createPageLoad, ProductConfirmationDialog, ProductNotice, ProductPageLoad, ProductSwitch } from '@dinkster/ui'
 import { useAppMessage } from '../locale.js'
 import { failureMessage } from '../request-failure.js'
+import { placeLabel } from '../storage-places.js'
 
 export function DeleteProjectDialog(props: {
   readonly project: LibraryProject
@@ -28,7 +29,7 @@ export function DeleteProjectDialog(props: {
     folders: selected().length,
     files: selected().reduce((total, folder) => total + folder.files!, 0),
     bytes: formatByteSize(selected().reduce((total, folder) => total + folder.bytes!, 0)),
-    name: selected()[0]?.name ?? '',
+    name: selected().length ? placeLabel(message, selected()[0]!.id) : '',
   })
   const summary = () => message(selected().length === 1 ? 'projects.delete.folderSummary.one' : 'projects.delete.folderSummary.many', totals())
   const remove = async () => {
@@ -85,13 +86,15 @@ export function DeleteProjectDialog(props: {
           })}
         </ProductNotice></Show>
         <Show when={!files()} fallback={<>
-          <ProductNotice tone="warning">{message(selected().length === 1 ? 'projects.delete.removeFiles.one' : 'projects.delete.removeFiles.many', totals())}</ProductNotice>
+          <ProductNotice tone="warning">{message(totals().files === 0
+            ? selected().length === 1 ? 'projects.delete.removeEmptyFolder.one' : 'projects.delete.removeEmptyFolder.many'
+            : selected().length === 1 ? 'projects.delete.removeFiles.one' : 'projects.delete.removeFiles.many', totals())}</ProductNotice>
           <For each={preview.folders.filter((folder) => !folder.canDelete)}>{(folder) => {
             const others = folder.usedBy.filter((owner) => owner.id !== preview.project.id)
             return <ProductNotice>{message(others.length ? 'projects.delete.keptShared'
               : !folder.createdByProject ? 'projects.delete.keptAdded'
               : !folder.writable ? 'projects.delete.keptReadOnly' : 'projects.delete.keptUnavailable', {
-                folder: folder.name, projects: others.map((owner) => `"${owner.name}"`).join(', '),
+                folder: placeLabel(message, folder.id), projects: others.map((owner) => `"${owner.name}"`).join(', '),
               })}</ProductNotice>
           }}</For>
         </>}>

@@ -223,6 +223,9 @@ function holdsOutput(row: OptionRow): boolean {
 
 /** The pin type of a type choice before a variant is chosen. */
 function slotTypeOf(choice: TypeChoiceSpec): TypeExpr {
+  if (choice.typeVariable !== undefined && choice.default === undefined && choice.variants !== undefined) {
+    return { kind: 'variable', templateId: choice.typeVariable, allowedTypes: choice.variants.map(({ type }) => type) }
+  }
   if (choice.type !== undefined) return choice.type
   const variants = choice.variants ?? []
   if (variants.length === 1) return variants[0]!.type
@@ -341,7 +344,7 @@ export function resolveBoundaryRoute(
           break
         case 'typeChoice':
           if (last) {
-            found = row.variants === undefined && binding.kind !== 'construct'
+            found = binding.kind !== 'construct'
               ? { side: 'input', topItem: top, hops, terminal: { kind: 'port', slot: { kind: 'input', id: full, type: slotTypeOf(row), optional: true, ...(typeof row.displayName === 'string' ? { displayName: row.displayName } : {}) } } }
               : { side: 'input', topItem: top, hops, terminal: { kind: 'construct', row, constructPath: full } }
             break
@@ -545,6 +548,7 @@ function freshenRow<T extends OptionRow>(row: T, nodeId: string, bindings: Reado
     case 'typeChoice':
       return {
         ...r,
+        ...(r.typeVariable !== undefined ? { typeVariable: `${nodeId}:${r.typeVariable}` } : {}),
         rows: rows(r.rows),
         ...(r.type !== undefined ? { type: type(r.type) } : {}),
         ...(r.variants !== undefined ? { variants: r.variants.map((variant) => ({ ...variant, type: type(variant.type), rows: rows(variant.rows) })) } : {}),
@@ -743,8 +747,13 @@ export function deriveBoundarySchema(
   const def = { ...graph, boundary: mapBoundaryItems(graph.boundary, (_item, side, index) =>
     (side === 'inputs' ? inputs : outputs)[index]) }
 
+  // A choice forwarded whole is selected by each instance. Its stored
+  // default is not a definition-wide constraint on the matching outputs.
+  const forwardedSlots = new Set(inputs.flatMap((item) => [item.binds, ...(item.alsoBinds ?? [])]
+    .flatMap((binding) => binding.kind === 'construct' ? [JSON.stringify([binding.node, binding.port])] : [])))
+  const forwardedSlot = (node: string, port: string): boolean => forwardedSlots.has(JSON.stringify([node, port]))
   const definitionTypes = () => solved ??= solveGraphTypes(def, resolve, {
-    resolveNode, connectivityOf: connectivityOf ??= buildGraphConnectivity(graph),
+    resolveNode, connectivityOf: connectivityOf ??= buildGraphConnectivity(graph), unboundSlot: forwardedSlot,
   })
 
   const items: BodyRow[] = []
@@ -771,7 +780,7 @@ export function deriveBoundarySchema(
       const elaborated = schema === undefined ? undefined : interfaceOf(node)
       for (const item of elaborated === undefined ? [] : elabInputsOf(elaborated)) {
         const origin = item.origin
-        if (origin.kind !== 'slot' || origin.typeTemplateId === undefined) continue
+        if (origin.kind !== 'slot' || origin.typeTemplateId === undefined || forwardedSlot(node.id, item.address.port)) continue
         const variant = origin.variants?.find((candidate) => candidate.key === origin.selected)
         if (variant !== undefined) bindings.set(origin.typeTemplateId, variant.type)
       }
@@ -800,7 +809,7 @@ export function deriveBoundarySchema(
     }, (connectivityOf ??= buildGraphConnectivity(graph))(node.id), { hypotheticalChoices: choices })
     for (const item of hypothetical === undefined ? [] : elabInputsOf(hypothetical)) {
       const origin = item.origin
-      if (origin.kind !== 'slot' || origin.typeTemplateId === undefined) continue
+      if (origin.kind !== 'slot' || origin.typeTemplateId === undefined || forwardedSlot(node.id, item.address.port)) continue
       const variant = origin.variants?.find((candidate) => candidate.key === origin.selected)
       if (variant !== undefined) bindings.set(origin.typeTemplateId, variant.type)
     }
@@ -1463,7 +1472,8 @@ export function deriveBoundarySchema(
         const { isList: _isList, ...withoutLegacyList } = named
         projected.push({ ...withoutLegacyList, type: { kind: 'list', element: sourceType } })
       } else if (role.kind === 'flatten') {
-        if (sourceType.kind !== 'list') {
+        // A template's list shape is checked after incoming occurrence types resolve.
+        if (sourceType.kind !== 'list' && sourceType.kind !== 'variable') {
           fail('doc.region.flattenNonList', `region flatten output '${item.id}' requires a list-typed body output`)
         } else {
           if (canonicalTypeIdOf(sourceType) === undefined) {

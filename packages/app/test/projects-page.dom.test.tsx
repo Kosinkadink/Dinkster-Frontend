@@ -230,12 +230,17 @@ it('shows recorded history newest first and keeps current generations, imports a
   expect(document.body.textContent).not.toContain('No recorded installation history')
   unavailable = false
   empty = false
+  globalThis.dispatchEvent(new Event('focus'))
+  await settle()
+  const unchangedHistory = items().find((row) => row.textContent?.includes('Restored to 0.3.0'))
+  expect(unchangedHistory).toBeDefined()
   nightlyHistory.history[1]!.reason = 'rollback'
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
   expect(history().textContent).toContain('Restored to 0.3.0')
   expect(history().textContent).toContain('Restored previous version 0.2.0')
   expect(history().textContent).not.toContain('Rolled back')
+  expect(items().find((row) => row.textContent?.includes('Restored to 0.3.0'))).toBe(unchangedHistory)
   dispose()
 })
 
@@ -347,6 +352,7 @@ it('keeps recorded facts with their selected installation through late replies, 
   }) }} />, document.body)
   await settle()
   const summary = () => document.querySelector('.dinkster-project-header')!
+  expect(summary().textContent).not.toContain('Reading project usage')
   expect(summary().textContent).not.toContain('used by')
   document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()
   await settle()
@@ -408,7 +414,8 @@ it('keeps recorded facts with their selected installation through late replies, 
   await settle()
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not load installation facts')
   expect(document.body.textContent).not.toContain('Selected snapshot cannot be read')
-  expect(document.querySelector('[aria-label="About this installation"]')).toBeNull()
+  expect(facts().textContent).toContain('0.3.7')
+  expect(facts().textContent).not.toContain('0.1.2')
   nightlyUnavailable = false
   noBuild = true
   ;[...document.querySelectorAll('button')].find((button) => button.textContent === 'Try again')!.click()
@@ -818,11 +825,14 @@ it('shows pack requests and edits all internet addresses with provenance and fie
   await settle()
   expect(input().value).toBe('')
   expect(dialog().textContent).toContain('https://extra.exampleAdded by you')
+  const keptAddress = [...dialog().querySelectorAll('li')].find((row) => row.textContent?.includes('https://mirror.example'))
+  expect(keptAddress).toBeDefined()
   ;[...dialog().querySelectorAll('li')].find((row) => row.textContent?.includes('https://models.example'))!.querySelector('button')!.click()
   await settle()
   expect(dialog().textContent).not.toContain('https://models.example')
   expect(dialog().textContent).toContain('https://mirror.exampleAdded by you')
   expect(dialog().textContent).toContain('https://extra.exampleAdded by you')
+  expect([...dialog().querySelectorAll('li')].find((row) => row.textContent?.includes('https://mirror.example'))).toBe(keptAddress)
   dialog().dispatchEvent(new Event('close'))
   await settle()
   const addressButton = [...document.querySelectorAll<HTMLButtonElement>('table button')]
@@ -977,7 +987,7 @@ it('shows only the known project name before slow project facts arrive', async (
   expect(document.body.textContent).toContain('Latest outputs')
 })
 
-it('retains inert project detail until slow loading, retries failures, and replaces fast answers together', async () => {
+it('isolates project details immediately, restores known answers, and retries failed deciding reads', async () => {
   vi.useFakeTimers({ now: NOW })
   let finish!: (value: Awaited<ReturnType<ProjectsSource['needs']>>) => void
   let reject!: (error: Error) => void
@@ -999,13 +1009,10 @@ it('retains inert project detail until slow loading, retries failures, and repla
     const row = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((entry) => entry.textContent?.startsWith('Valley'))!
     row.click()
     await vi.advanceTimersByTimeAsync(100)
-    expect(detail().querySelector('h2')?.textContent).toBe('Film grain tests')
-    expect(detail().textContent).toContain('0 B')
-    expect(oldOpen.isConnected).toBe(true)
-    expect(oldOpen.disabled).toBe(false)
-    oldOpen.click()
-    button('Show in folder')!.click()
-    document.querySelector<HTMLButtonElement>('[aria-label="Project actions"]')!.click()
+    expect(detail().querySelector('h2')?.textContent).toBe('Valley matte paintings')
+    expect(detail().textContent).not.toContain('0 B')
+    expect(oldOpen.isConnected).toBe(false)
+    expect(document.querySelector('[data-testid="projects-open"]')).toBeNull()
     expect(navigation.openProject).not.toHaveBeenCalled()
     expect(openFolder).not.toHaveBeenCalled()
     expect(document.querySelector('[role="menu"]')).toBeNull()
@@ -1044,8 +1051,8 @@ it('retains inert project detail until slow loading, retries failures, and repla
     expect(detail().textContent).toBe(painted)
     const film = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((entry) => entry.textContent?.startsWith('Film'))!
     film.click()
-    expect(detail().querySelector('h2')?.textContent).toBe('Valley matte paintings')
-    expect(detail().textContent).toContain('1.5 KB')
+    expect(detail().querySelector('h2')?.textContent).toBe('Film grain tests')
+    expect(detail().textContent).toContain('0 B')
     await vi.advanceTimersByTimeAsync(0)
     expect(detail().querySelector('h2')?.textContent).toBe('Film grain tests')
     expect(detail().textContent).toContain('0 B')
@@ -1585,8 +1592,8 @@ it('removes a project permanently, selects the next one and offers no Restore', 
   const toggle = () => document.querySelector<HTMLButtonElement>('dialog [role="switch"]')!
   expect(toggle().getAttribute('aria-checked')).toBe('false')
   toggle().click()
-  expect(document.querySelector('dialog')?.textContent).toContain('Its folder "input" and its 14 files')
-  expect(document.querySelector('dialog')?.textContent).toContain('"Shared results" is also used by "Bookshop diorama". It is kept.')
+  expect(document.querySelector('dialog')?.textContent).toContain('Its folder "Inputs" and its 14 files')
+  expect(document.querySelector('dialog')?.textContent).toContain('"shared" is also used by "Bookshop diorama". It is kept.')
   button('Cancel')!.click()
   await settle()
   await openDelete()

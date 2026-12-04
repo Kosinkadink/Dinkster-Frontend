@@ -17,7 +17,7 @@
  */
 
 import {
-  defaultValuesOf,
+  initialValuesOf,
   diag,
   documentResolver,
   loadDocument,
@@ -186,12 +186,11 @@ export const insertBlueprintIntoTab = async (p: {
   // the fetch); fresh definition ids allocate against this exact revision.
   const m = materializeBlueprint(doc, body)
   if (!m.ok) return 'materialize-failed'
-  // Defaults derive from the blueprint's own namespace: boundary item ids
-  // survive the re-key, so the derived defaults transfer as-is.
+  // Resolve in the blueprint's namespace before importing its fresh definitions.
   const resolveType = p.resolveType()
   const resolve = resolveType ? documentResolver(body, resolveType) : () => undefined
   const schema = resolve(`#${body.root}`)
-  const values = schema ? (defaultValuesOf(schema) as Record<string, Json>) : {}
+  const values = schema ? (initialValuesOf(schema) as Record<string, Json>) : {}
   const connect = p.connect(expectedId, schema)
   if (connect === undefined) return 'rejected'
   const ok = await p.dispatch({

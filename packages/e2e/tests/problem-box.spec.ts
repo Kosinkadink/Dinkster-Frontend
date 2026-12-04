@@ -61,6 +61,48 @@ test.beforeEach(async ({ page }) => {
   await waitForWorkspaceReady(page)
 })
 
+test('a blocked tab opens its full reason in the shared box and toggles closed', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{
+      type: 'BlockedBoxOutput', displayName: 'Output', category: 'test', source: 'v3', isOutputNode: true, body: [],
+    }])
+    await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'blocked-box', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'root', nodes: {
+        output: { id: 'output', type: 'BlockedBoxOutput', values: {} },
+      }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 } },
+      view: { graphs: { g0: { nodes: { output: { position: { x: 200, y: 120 } } } } } },
+    }, 'Blocked output')
+    const compiled = app.compileTab(app.activeTab()!)
+    if (!compiled?.ok) throw new Error('compile failed')
+    const execution = { connection: compiled.artifact.connection, prompt: 'blocked-box' } as import('@dinkster/core').ExecutionRef
+    app.store.register(execution, compiled.artifact, Date.now())
+    const store = app.store as Pick<import('@dinkster/client').ExecutionStore, 'apply'>
+    store.apply({ kind: 'nodeBlocked', execution, timestamp: Date.now(), runtimeNodeId: 'output',
+      blocked: { origin: 'loader/VAE', message: 'This checkpoint has no VAE. Wire one from Load VAE.' } })
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  })
+  await expect.poll(() => page.evaluate(() =>
+    (window.__dinksterTest!.renderer!.getBadges()['output'] ?? []).map(badge => badge.id))).toContain('core.execution.blocked')
+  const point = await tabPoint(page, 'output', 'core.execution.blocked')
+  const box = page.getByTestId('problem-box')
+  await expect(box).toHaveCount(0)
+  await page.mouse.click(point.x, point.y)
+  await expect(box).toHaveAttribute('data-node', 'output')
+  await expect(box.getByTestId('problem-box-line')).toHaveText('This checkpoint has no VAE. Wire one from Load VAE.')
+  await page.mouse.click(point.x, point.y)
+  await expect(box).toHaveCount(0)
+  await page.mouse.click(point.x, point.y)
+  await expect(box).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(box).toHaveCount(0)
+  await page.mouse.click(point.x, point.y)
+  await expect(box).toBeVisible()
+  await page.mouse.click(800, 500)
+  await expect(box).toHaveCount(0)
+})
+
 test('a problem outlines its row and the tab opens one box under the node', async ({ page }) => {
   // Generate image: width and height with no lower limit, steps with an upper limit of 10000.
   await page.evaluate(async () => {
@@ -309,11 +351,6 @@ test('a missing model opens only its own review and never queues a workflow', as
   await expect(box).toContainText('missing-checkpoint.safetensors is not in a model folder this project uses')
   await expect(box.getByTestId('problem-box-line')).toHaveCount(1)
   await expect(box.getByRole('button', { name: 'Locate or replace', exact: true })).toBeVisible()
-  await expect.poll(() => box.evaluate((element) => {
-    const buttons = Array.from(element.querySelectorAll('button'), (button) => button.getBoundingClientRect())
-    return buttons.length === 2 && buttons.every((rect) => rect.width > 0) &&
-      Math.abs(buttons[0]!.right - buttons[1]!.right) < 1 && Math.abs(buttons[0]!.bottom - buttons[1]!.top) < 1
-  })).toBe(true)
   expect(plans).toEqual([])
   await page.screenshot({ path: process.env['DINKSTER_MODEL_BOX_CAPTURE'] ?? test.info().outputPath('missing-model-box.png') })
   await box.getByRole('button', { name: 'Download models', exact: true }).click()

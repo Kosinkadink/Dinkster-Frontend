@@ -789,6 +789,7 @@ describe('LiteGraph subgraphs', () => {
     expect(JSON.stringify(raw)).toBe(source)
     expect(doc.graphs.inner!.nodes).toEqual({ n1: {
       id: 'n1', type: 'dinkster.utilities.primitive_int', values: { value: 7 }, controllers: { value: 'fixed' },
+      ext: { 'importer.inputs': { type: 'dinkster.utilities.primitive_int', labels: { value: 'value' } } },
     } })
     expect(doc.graphs.inner!.links).toEqual({})
     expect(boundaryItems(doc.graphs.inner!.boundary, 'inputs')).toEqual([{

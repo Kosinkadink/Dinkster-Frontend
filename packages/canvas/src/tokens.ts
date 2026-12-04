@@ -319,6 +319,7 @@ export const canvasPaintTokens = {
     markInset: 4,
     markLineGap: 4.5,
     stroke: 1,
+    wallLabelCasingStroke: 4,
     glyphInset: 6,
     glyphRadius: 5,
     glyphStartAngle: 0.25,
@@ -486,15 +487,6 @@ export const canvasPaintTokens = {
     capHeight: 0.714,
     smallMinSize: 9,
     smallReduction: 1,
-    adornmentMinSize: 8,
-    adornmentReduction: 2,
-  },
-  adornment: {
-    antialiasPadding: 2,
-    boundsFontFactor: 2,
-    linkOffsetY: -7,
-    outputPinGap: canvasSemanticTokens.space[4],
-    outputOffsetY: 10,
   },
   /** The filled circle icon's radius is a share of the icon's drawn size. */
   icon: { circleRadiusRatio: 11 / 30, viewBoxSize: 24, stroke: 2 },
@@ -551,21 +543,19 @@ export const canvasPaintTokens = {
     rowPadding: canvasSemanticTokens.space[8],
     previewSize: canvasSemanticTokens.space[16],
     previewInset: canvasSemanticTokens.space[8],
-    disabledOpacity: 0.45,
     stroke: 1.5,
     radius: 3,
+    /** Width of the accent bar at a chosen field's left edge. */
+    bar: 3,
     check: { startX: 0.25, startY: 0.52, middleX: 0.43, middleY: 0.7, endX: 0.76, endY: 0.32 },
-    plus: { start: 0.3, end: 0.7 },
   },
   dataPanel: {
     borderInset: 1,
     minHeight: 10,
     minWidth: 20,
-    scrimOpacity: 1,
-    horizontalPaddingReduction: 2,
-    labelRatio: 0.45,
-    staleOpacity: 0.55,
     valueGap: canvasSemanticTokens.space[8],
+    clockSize: 10,
+    clockGap: canvasSemanticTokens.space[4],
   },
   opacity: {
     hidden: 0,
@@ -947,6 +937,8 @@ export interface DesignTokens {
     /** The two squares of the pattern under a color square with opacity. */
     readonly swatchChecker: string
     readonly swatchCheckerAlt: string
+    readonly previewChecker: string
+    readonly previewCheckerAlt: string
     /** The one-pixel edge inside a color square, so white, black and colors near the node still show. */
     readonly swatchEdge: string
     readonly value: string
@@ -1203,6 +1195,8 @@ export function canvasColorsForTheme(theme: 'dark' | 'light'): DesignTokens['col
     valueMark: tokens.text.muted,
     swatchChecker: tokens.checker.dark,
     swatchCheckerAlt: tokens.checker.light,
+    previewChecker: tokens.transparency.base,
+    previewCheckerAlt: tokens.transparency.square,
     swatchEdge: tokens.border.strong,
     value: tokens.text.primary,
     widgetBackground: tokens.surface.field,

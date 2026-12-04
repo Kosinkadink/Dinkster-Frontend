@@ -3827,22 +3827,31 @@ describe('websocket', () => {
     expect(events[0]).toMatchObject({ kind: 'schemaChanged', connection: C0, epoch: 4 })
   })
 
-  it.each(['mounts_changed', 'library_changed'])('invalidates snapshots on %s without emitting asset or execution data', (type) => {
+  it.each([
+    { message: { type: 'mounts_changed' }, mountsExpected: 1, libraryExpected: 0, kindsExpected: undefined },
+    { message: { type: 'library_changed' }, mountsExpected: 1, libraryExpected: 1, kindsExpected: undefined },
+    { message: { type: 'library_changed', kinds: ['project'] }, mountsExpected: 0, libraryExpected: 1, kindsExpected: ['project'] },
+    { message: { type: 'library_changed', kinds: ['project', 'observation'] }, mountsExpected: 0, libraryExpected: 1, kindsExpected: ['project', 'observation'] },
+    { message: { type: 'library_changed', kinds: ['permissions', 'grant'] }, mountsExpected: 1, libraryExpected: 1, kindsExpected: ['permissions', 'grant'] },
+    { message: { type: 'library_changed', kinds: ['grant', 3] }, mountsExpected: 1, libraryExpected: 1, kindsExpected: undefined },
+  ])('routes snapshot notification %j without emitting asset or execution data', ({ message, mountsExpected, libraryExpected, kindsExpected }) => {
     const { conn, ws, events } = connected()
     let mounts = 0
     let library = 0
+    let kinds: readonly string[] | undefined
     const unsubscribeMounts = conn.onMountsChanged(() => { mounts++ })
-    const unsubscribeLibrary = conn.onLibraryChanged(() => { library++ })
+    const unsubscribeLibrary = conn.onLibraryChanged((changed) => { library++; kinds = changed })
     ws.onopen?.({})
-    ws.onmessage?.({ data: JSON.stringify({ type }) })
-    expect(mounts).toBe(1)
-    expect(library).toBe(type === 'library_changed' ? 1 : 0)
+    ws.onmessage?.({ data: JSON.stringify(message) })
+    expect(mounts).toBe(mountsExpected)
+    expect(library).toBe(libraryExpected)
+    expect(kinds).toEqual(kindsExpected)
     expect(events).toEqual([])
     unsubscribeMounts()
     unsubscribeLibrary()
-    ws.onmessage?.({ data: JSON.stringify({ type }) })
-    expect(mounts).toBe(1)
-    expect(library).toBe(type === 'library_changed' ? 1 : 0)
+    ws.onmessage?.({ data: JSON.stringify(message) })
+    expect(mounts).toBe(mountsExpected)
+    expect(library).toBe(libraryExpected)
     conn.disconnect()
   })
 

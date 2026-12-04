@@ -5,7 +5,7 @@ import type { AssetSelectionOption, DinksterConnection } from '@dinkster/client'
 import { CollectionPanel } from '../CollectionPanel.js'
 import { ProductButton } from '../ProductControls.js'
 import { ProductActionFooter } from '../ProductForm.js'
-import { PageLoadError, ProductPanelMessage, ProductButton as SharedButton } from '@dinkster/ui'
+import { createPageLoad, retainedPageRead, type PageLoadError, ProductPanelMessage, ProductButton as SharedButton } from '@dinkster/ui'
 import { pageLoadFailure } from '../request-failure.js'
 import { useAppMessage } from '../locale.js'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
@@ -21,11 +21,10 @@ export function AssetSelectionEditor(props: {
   readonly project?: string | undefined
 }) {
   const message = useAppMessage()
-  const [options, setOptions] = createSignal<readonly AssetSelectionOption[]>()
-  const [error, setError] = createSignal<PageLoadError>()
-  const [reading, setReading] = createSignal(true)
+  const page = createPageLoad<{ options: readonly AssetSelectionOption[]; authority: unknown }>()
+  const options = () => page.value()?.options
+  const error = () => page.error() as PageLoadError | undefined
   const [selected, setSelected] = createSignal(typeof props.initial === 'string' ? props.initial : undefined)
-  const [loadedAuthority, setLoadedAuthority] = createSignal<unknown>()
   const [scopeGeneration, setScopeGeneration] = createSignal(0)
   let scope: { connection: typeof props.connection; kind: string; project: string | undefined; authority: unknown } | undefined
   let request: AbortController | undefined
@@ -39,37 +38,30 @@ export function AssetSelectionEditor(props: {
     const kind = props.kind
     const project = props.project
     if (scope?.connection !== connection || scope.kind !== kind || scope.project !== project || scope.authority !== authority) {
-      setOptions(undefined)
       setScopeGeneration((generation) => generation + 1)
     }
     scope = { connection, kind, project, authority }
-    setReading(true)
-    setError(undefined)
-    try {
-      const current = await connection.listAssetSelections(kind, abort.signal, project)
-      if (!abort.signal.aborted && connection === props.connection && authority === props.authority?.()) {
-        setLoadedAuthority(() => authority)
-        setOptions(current)
+    await page.load(retainedPageRead(connection, JSON.stringify(['source-selections', kind, project, authority]), async () => {
+      try {
+        const options = await connection.listAssetSelections(kind, abort.signal, project)
+        abort.signal.throwIfAborted()
+        if (authority !== props.authority?.()) throw new DOMException('Source authority changed', 'AbortError')
+        return { options, authority }
+      } catch (reason) {
+        throw pageLoadFailure(reason, message('panel.assetsLoadFailed'))
       }
-    } catch (reason) {
-      if (!abort.signal.aborted) setError(pageLoadFailure(reason, message('panel.assetsLoadFailed')))
-    } finally {
-      if (!abort.signal.aborted) setReading(false)
-    }
+    }))
   }
   createEffect(() => { void refresh() })
-  const sources = createMemo(() => {
-    const current = options() ?? []
-    return [localCollectionSource({
-      id: 'source-selections', label: 'Source options',
-      corpus: () => current.map((option) => ({
-        id: option.name, title: option.name,
-        badges: [option.shape === 'literal' ? 'No file' : option.shape === 'pair' ? 'File pair' : option.shape === 'directory' ? 'Directory' : 'File'],
-      })),
-    })]
-  })
+  const sources = createMemo(() => [{ ...localCollectionSource({
+    id: 'source-selections', label: 'Source options',
+    corpus: () => (options() ?? []).map((option) => ({
+      id: option.name, title: option.name,
+      badges: [option.shape === 'literal' ? 'No file' : option.shape === 'pair' ? 'File pair' : option.shape === 'directory' ? 'Directory' : 'File'],
+    })),
+  }), readIdentity: () => ({ owner: props.connection, key: JSON.stringify(['source-selection-rows', props.kind, props.project, props.authority?.()]) }) }])
   const displayed = () => options()?.find((option) => option.name === selected())
-  const current = () => !reading() && !error() && loadedAuthority() === props.authority?.()
+  const current = () => !page.pending() && !error() && page.value()?.authority === props.authority?.()
     ? displayed() : undefined
   return <div class="widget-editor asset-editor widget-modal-editor" data-testid="asset-selection-editor">
     <div class="asset-editor-context"><strong>Source selection</strong><span>{props.kind}</span></div>
@@ -77,7 +69,7 @@ export function AssetSelectionEditor(props: {
       action={failure.retryable ? <SharedButton density="panel" icon={RotateCcw} onClick={() => void refresh()}>{message('common.tryAgain')}</SharedButton> : undefined} />}</Show>
     <Show when={!error()}>
     <div class="asset-editor-body">
-      <section class="asset-browser-section" aria-label="Source options" inert={reading()} aria-busy={reading()}>
+      <section class="asset-browser-section" aria-label="Source options" inert={page.pending()} aria-busy={page.pending()}>
         <Show when={scopeGeneration()} keyed>{(_scope) =>
           <CollectionPanel sources={sources()} variant="select" defaultMode="list" searchPriority="primary"
             searchLabel="Search source options" searchPlaceholder="Search source options"
@@ -108,7 +100,7 @@ export function AssetSelectionEditor(props: {
       <Show when={!error()}>
       <ProductButton icon={Check} variant="primary" disabled={current() === undefined} onClick={() => {
         const option = current()
-        if (option !== undefined) props.commit(option.name)
+        if (!page.pending() && option !== undefined) props.commit(option.name)
       }}>Use selection</ProductButton>
       </Show>
     </ProductActionFooter>

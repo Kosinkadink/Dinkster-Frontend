@@ -133,6 +133,34 @@ const estimateOf = (def: GraphDef, nodeId = 'm1') =>
   deriveMirrorEstimates(def, resolve).get(nodeId)
 
 describe('deriveMirrorEstimates', () => {
+  it('uses the solved generic list element type without guessing unresolved integer kinds', () => {
+    const generic = { kind: 'variable', templateId: 'T' } as const
+    const list: NodeSchema = { ...intSchema, type: 'List',
+      mirrorBindings: { items: { input: 'values', shape: 'list', members: true } },
+      body: [
+        { kind: 'group', id: 'values', keys: { kind: 'named', names: ['a', 'b', 'c'] }, grows: 'link', minMembers: 0,
+          value: { kind: 'input', id: 'value', type: generic, optional: false } },
+        { kind: 'output', id: 'list', type: { kind: 'list', element: generic }, mirror: { formula: 'items' } },
+      ],
+    }
+    const gate: NodeSchema = { ...intSchema, type: 'Gate',
+      mirrorBindings: { held: { input: 'value', shape: 'list', members: false } },
+      body: [{ kind: 'input', id: 'value', type: generic, optional: false },
+        { kind: 'output', id: 'value', type: generic, mirror: { formula: 'held' } }],
+    }
+    const def = graph({ id: 'g0', nodes: {
+      a: source('a', 4), b: source('b', 19), c: source('c', 8),
+      list: node('list', list.type, {}, ['a', 'b', 'c']), gate: node('gate', gate.type),
+    }, links: {
+      a: link('a', vsrc('a'), member('list', 'a')), b: link('b', vsrc('b'), member('list', 'b')),
+      c: link('c', vsrc('c'), member('list', 'c')), gate: link('gate', port('list', 'list'), port('gate', 'value')),
+    } })
+    const lookup = (type: string) => type === list.type ? list : type === gate.type ? gate : resolve(type)
+    expect(deriveMirrorEstimates(def, lookup).get('gate')?.outputs).toEqual({ value: [4, 19, 8] })
+    const unresolved = { ...def, links: { gate: def.links.gate! } }
+    expect(deriveMirrorEstimates(unresolved, lookup, { producerValue: () => [4, 19, 8] }).get('gate')).toBeUndefined()
+    expect(deriveMirrorEstimates(unresolved, lookup, { producerValue: () => [] }).get('gate')?.outputs).toEqual({ value: [] })
+  })
   it('uses boundary deliveries rather than dormant values in each entered occurrence', () => {
     for (const depth of [1, 2]) {
       const detail = graph({ id: 'detail', nodes: {

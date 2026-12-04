@@ -146,6 +146,11 @@ export function defaultValuesOf(schema: NodeSchema): Record<string, unknown> {
   return values
 }
 
+/** Subgraph uses inherit live defaults; pack nodes store their initial defaults. */
+export function initialValuesOf(schema: NodeSchema): Record<string, unknown> {
+  return schema.source === 'subgraph' ? {} : defaultValuesOf(schema)
+}
+
 /**
  * The dynamic state a new node starts with: each group that grows by hand
  * stores its first `minMembers` keys, so the members it always shows take

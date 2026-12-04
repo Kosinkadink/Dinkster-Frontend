@@ -1395,7 +1395,7 @@ export const inputsOf = (s: NodeSchema): readonly InputSpec[] =>
 export const outputsOf = (s: NodeSchema): readonly OutputSpec[] =>
   scopeRowsOf(s.body).filter((row): row is OutputSpec => row.kind === 'output')
 export const hasPreviewSurface = (s: NodeSchema): boolean =>
-  s.emitsPreviews === true || outputsOf(s).some((output) => output.preview === true)
+  s.emitsPreviews === true || allRowsOf(s.body).some((row) => row.kind === 'output' && row.preview === true)
 
 /** Every row of the body at any depth, boxes before the rows they hold. */
 export function allRowsOf(rows: readonly OptionRow[]): readonly OptionRow[] {

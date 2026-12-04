@@ -28,7 +28,7 @@ const HIDDEN_PREFIX = 'hidden:'
 
 export function AssetModels(props: {
   readonly connection: DinksterConnection
-  /** The row of kinds, drawn under the place as on every kind. */
+  /** The row of asset kinds, drawn above the folder filter. */
   readonly kinds: JSX.Element
   readonly onOpenStorage?: (() => void) | undefined
   readonly onAddModelFolder?: (() => void) | undefined
@@ -173,12 +173,12 @@ export function AssetModels(props: {
         { label: message('assets.models.refresh'), icon: RotateCw, disabled: models.loading(), onSelect: () => { void models.load() } },
       ]} />
     </div>
+    {props.kinds}
     <div class="asset-control-row">
       <AssetPlaceMenu places={places()} allId="" allIcon={ASSET_FAMILY_ICONS.model} selectedId={folder()}
         folder={type() === '' ? '' : typeLabel(type())} onFolder={() => setType('')} onStorage={props.onOpenStorage}
         onSelect={(id) => { setType(''); setFolder(id) }} />
     </div>
-    {props.kinds}
     <Show when={type() === ''}>
       <AssetFolderRows rows={types()} icon={ASSET_FAMILY_ICONS.model} label={message('assets.models.types')}
         more={(count) => message('assets.models.moreTypes', { count })} scope={JSON.stringify([folder(), query()])} onOpen={setType} />
@@ -193,7 +193,7 @@ export function AssetModels(props: {
     <Show when={failure()} keyed>{(error) => <ProductPanelMessage tone="error" message={error.message}
       action={error.retryable ? <ProductButton density="panel" icon={RotateCcw} onClick={() => { void models.load() }}>{message('common.tryAgain')}</ProductButton> : undefined} />}</Show>
     <div class="collection-content asset-model-rows" id={resultsId}>
-      <Show when={!models.loading()} fallback={<ProductLoading label={message('library.models.loading')} />}>
+      <Show when={!models.loading()} fallback={<Show when={models.page.loading()}><ProductLoading label={message('library.models.loading')} /></Show>}>
         <Show when={rows().length > 0} fallback={<Show when={!models.loadFailed() && !models.reading()}>
           <Show when={models.locations().length === 0 && props.onAddModelFolder} fallback={
             <ProductEmptyState title={message(query() === '' && type() === '' ? 'library.models.empty' : 'library.models.noMatch')} />
