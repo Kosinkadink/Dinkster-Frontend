@@ -25,13 +25,14 @@ export async function importAssetFile(file: File, options: {
   readonly destination: AssetUploadDestination
   readonly current: () => boolean
   readonly signal: AbortSignal
+  readonly warnBeforeUnload?: boolean
   readonly onDestination?: (mount: string) => void
   readonly onProgress?: (progress: AssetFileImportProgress) => void
 }): Promise<{ readonly asset: MediaAssetRef; readonly existing: boolean } | undefined> {
   const { accept, kind, policy, current, signal, connection } = options
   signal.throwIfAborted()
   const warnBeforeUnload = (event: BeforeUnloadEvent): void => {
-    if (signal.aborted || !current()) return
+    if (!options.warnBeforeUnload || signal.aborted || !current()) return
     event.preventDefault()
     event.returnValue = ''
   }

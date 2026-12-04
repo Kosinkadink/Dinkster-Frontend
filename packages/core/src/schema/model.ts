@@ -922,6 +922,7 @@ export interface GroupSpec {
 export interface OptionSpec {
   readonly key: string
   readonly label?: string
+  readonly info?: string
   readonly rows: readonly OptionRow[]
 }
 

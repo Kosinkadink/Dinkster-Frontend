@@ -575,8 +575,13 @@ function occurrenceDeletionConflict(
   graphId: string,
   nodeIds: ReadonlySet<string>,
   rerouteIds: ReadonlySet<string> = new Set(),
+  tx?: TransactionBuilder,
 ): boolean {
-  return Object.values(doc.occurrenceTopologies ?? {}).some((topology) => {
+  if (!doc.occurrenceTopologies) return false
+  const graph = doc.graphs[graphId]!
+  const boundaryNodes = new Set(graph.keepUnusedPins ? [] : [...boundaryItems(graph.boundary, 'inputs'), ...boundaryItems(graph.boundary, 'outputs')]
+    .flatMap((item) => [item.binds, ...item.alsoBinds ?? []]).flatMap((b) => b.kind === 'unbound' ? [] : [String(b.node)]))
+  return Object.entries(doc.occurrenceTopologies).some(([key, topology]) => {
     let parent = doc.graphs[doc.root]
     for (const hop of topology.owner.instancePath) {
       if (parent?.id === graphId && nodeIds.has(hop)) return true
@@ -585,13 +590,17 @@ function occurrenceDeletionConflict(
       parent = childId === undefined ? undefined : doc.graphs[childId]
     }
     if (parent?.id === graphId && nodeIds.has(topology.owner.node)) return true
-    return Object.values(topology.links).some((link) => [link.from, link.to].some((endpoint) => {
-      if (endpoint.kind === 'boundary')
-        return [...nodeIds].some((nodeId) => occurrenceEndpointReferencesDefinition(endpoint, graphId, nodeId))
-      if (topology.bodyGraph !== graphId) return false
-      if (isRerouteRef(endpoint.endpoint)) return rerouteIds.has(endpoint.endpoint.reroute)
-      return nodeIds.has(endpoint.endpoint.node)
-    }))
+    return Object.values(topology.links).some((link) => {
+      const refs = [link.from, link.to].flatMap<string | undefined>((endpoint) => endpoint.kind === 'boundary'
+        ? [...nodeIds].filter((id) => occurrenceEndpointReferencesDefinition(endpoint, graphId, id))
+        : topology.bodyGraph !== graphId ? [] : isRerouteRef(endpoint.endpoint)
+          ? rerouteIds.has(endpoint.endpoint.reroute) ? [undefined] : []
+          : nodeIds.has(endpoint.endpoint.node) ? [String(endpoint.endpoint.node)] : [])
+      if (!refs.length) return false
+      if (!tx || !refs.every((id) => id !== undefined && boundaryNodes.has(id))) return true
+      tx.remove(['occurrenceTopologies', key, 'links', link.id])
+      return false
+    })
   })
 }
 
@@ -735,7 +744,7 @@ const nodeRemove: CommandDefinition = {
         }
       }
     }
-    if (occurrenceDeletionConflict(tx.current, graphId, new Set(ids)))
+    if (occurrenceDeletionConflict(tx.current, graphId, new Set(ids), new Set(), tx))
       return [err('occurrence.topology.definitionReferenced', 'node.remove: an occurrence-local link references a selected node')]
     deleteCascade(tx.current, tx.current.graphs[graphId]!, graphId, ids, [], [], [], tx)
     return []
@@ -796,6 +805,7 @@ const graphDeleteItems: CommandDefinition = {
       graphId,
       new Set(nodeIds),
       new Set(rerouteIds),
+      tx,
     )) return [err('occurrence.topology.definitionReferenced', 'graph.deleteItems: occurrence-local topology references a selected entity')]
 
     deleteCascade(doc, def, graphId, nodeIds, linkIds, netSinks, rerouteIds, tx)

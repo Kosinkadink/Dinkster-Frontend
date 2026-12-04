@@ -82,6 +82,7 @@ export function videoInputFacts(graph: GraphDef, resolve: (type: string) => Node
           ?? (row?.automatic?.state === 'worked-out' ? row.automatic.value : defaults(producer.id, path))
       },
       choice: id => producer.dynamic?.[id]?.selected,
+      params: editor.widget.options,
     })
     if (facts && edit !== undefined) {
       if (edit === null) return facts
@@ -96,7 +97,7 @@ export function videoInputFacts(graph: GraphDef, resolve: (type: string) => Node
 }
 
 /** The Window's automatic values use the source's rate, length and size. */
-export function videoFramesEdit({ field, choice }: MediaEditorParts): Extract<MediaEdit, { kind: 'frames' }> | undefined {
+export function videoFramesEdit({ field, choice, params }: MediaEditorParts): Extract<MediaEdit, { kind: 'frames' }> | undefined {
   const number = (part: string): number | undefined => {
     const value: Json | undefined = field(part)
     return typeof value === 'number' && Number.isFinite(value) ? value : undefined
@@ -119,7 +120,14 @@ export function videoFramesEdit({ field, choice }: MediaEditorParts): Extract<Me
       pick = { kind, count, seed }
     } else pick = { kind, count }
   } else return undefined
-  return { kind: 'frames', start, count, pick, fps, width, height }
+  const fitTo = choice('fit_to') ?? choice('frames.fit_to') ?? 'nothing'
+  if (fitTo === 'nothing') return { kind: 'frames', start, count, pick, fps, width, height }
+  const rules = params?.['fit_rules']
+  const rule = fitTo === 'custom' ? [number('fit_to.size_multiple'), number('fit_to.frame_step'), number('fit_to.frame_extra')]
+    : typeof rules === 'object' && rules !== null && !Array.isArray(rules) && typeof fitTo === 'string' ? (rules as Record<string, unknown>)[fitTo] : undefined
+  if (!Array.isArray(rule) || rule.length !== 3 || !rule.every((value): value is number => typeof value === 'number' && Number.isSafeInteger(value)) ||
+      rule[0]! < 1 || rule[1]! < 1 || rule[2]! < 0 || rule[2]! >= rule[1]!) return undefined
+  return { kind: 'frames', start, count, pick, fps, width, height, fit: rule as [number, number, number] }
 }
 
 registerMediaPassThrough('VIDEO_FRAMES', { source: 'video', edit: videoFramesEdit })

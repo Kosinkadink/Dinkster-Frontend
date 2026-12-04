@@ -163,6 +163,7 @@ interface DinksterBridgeTab {
       graphs: Record<
         string,
         {
+          keepUnusedPins?: boolean
           nodes: Record<
             string,
             {
@@ -387,6 +388,7 @@ interface DinksterTestBridge {
     saveWorkflow(tabId: string): Promise<boolean>
     importWorkflowFile(file: Pick<File, 'name' | 'text'>): Promise<boolean>
     selectionExecutionScopes(tab: DinksterBridgeTab, nodeIds: readonly string[]): unknown
+    readonly selectionScopesChanged: import('@dinkster/core').Signal<number>
     previewSelectionExecutionScopes(tab: DinksterBridgeTab, nodeIds: readonly string[]): {
       readonly upTo?: import('@dinkster/core').ExecutionScope
     } | undefined
@@ -668,9 +670,11 @@ interface DinksterTestBridge {
         from:
           | { kind: 'port'; node: string; port: string }
           | { kind: 'reroute'; reroute: string }
+          | { kind: 'boundary'; side: 'inputs' | 'outputs'; item: string }
         to:
           | { kind: 'port'; node: string; port: string }
           | { kind: 'reroute'; reroute: string }
+          | { kind: 'boundary'; side: 'inputs' | 'outputs'; item: string }
         x1: number
         y1: number
         x2: number

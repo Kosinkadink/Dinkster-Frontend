@@ -3100,7 +3100,6 @@ export function frameBoundsForMoves(
     const children = items.filter((item) => item.source?.frameId === frame.id)
     if (!paddings.has(frame.id) && !children.some((node) => moves.has(node.id) || bounds.has(node.id))) continue
     const padding = paddings.get(frame.id) ?? frame.frame!.padding!
-    const dx = Math.max(0, padding.x - frame.frame!.padding!.x)
     const dy = Math.max(0, padding.y - frame.frame!.padding!.y)
     const bottomPadding = padding.bottom ?? padding.y
     const bottomGrowth = Math.max(0, bottomPadding - (frame.frame!.padding!.bottom ?? frame.frame!.padding!.y))
@@ -3109,6 +3108,9 @@ export function frameBoundsForMoves(
       const move = moves.get(node.id)
       return grown ?? { x: node.x + (move?.dx ?? 0), y: node.y + (move?.dy ?? 0), width: node.width, height: node.height }
     })
+    const fits = frame.frame!.offsetX - padding.x >= frame.x && geometry.every((item) =>
+      item.x - padding.x >= frame.x && item.x + item.width + padding.x <= frame.x + frame.layout.width)
+    const dx = fits ? 0 : Math.max(0, padding.x - frame.frame!.padding!.x)
     const x = Math.min(frame.x - dx, ...geometry.map((item) => item.x - padding.x))
     const y = Math.min(frame.y - dy, ...geometry.map((item) => item.y - padding.y - frame.layout.headerHeight - frame.frame!.stripHeight))
     const right = Math.max(frame.x + frame.layout.width + dx, ...geometry.map((item) => item.x + item.width + padding.x))

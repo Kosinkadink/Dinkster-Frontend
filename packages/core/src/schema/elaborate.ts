@@ -2768,7 +2768,9 @@ function elaboratePass(
         : {
             widgetType: 'COMBO',
             options: {
-              options: row.options.map((option) => option.label !== undefined ? { value: option.key, label: option.label } : option.key),
+              options: row.options.map((option) => option.label !== undefined || option.info !== undefined
+                ? { value: option.key, ...(option.label !== undefined ? { label: option.label } : {}), ...(option.info !== undefined ? { info: option.info } : {}) }
+                : option.key),
             },
             ...(startKey !== undefined ? { default: startKey } : {}),
           }
