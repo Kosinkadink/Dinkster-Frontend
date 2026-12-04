@@ -3404,9 +3404,16 @@ export class CanvasRenderer {
           ?? t.colors.label
         const left = pin.repeatControl === 'round' || pin.repeatControl === undefined && pin.direction === 'in'
         ctx.textAlign = left ? 'left' : 'right'
-        ctx.fillText(fitText(ctx, pin.label, t.nodeMinWidth),
-          node.x + o.dx + (pin.innerX ?? pin.x ?? (pin.direction === 'in' ? 0 : node.layout.width)) + (left ? t.padX : -t.padX),
-          y - t.fontSize)
+        const label = fitText(ctx, pin.label, t.nodeMinWidth)
+        const labelX = node.x + o.dx + (pin.innerX ?? pin.x ?? (pin.direction === 'in' ? 0 : node.layout.width)) + (left ? t.padX : -t.padX)
+        // Keep crossing wires from reading as strokes through wall names.
+        ctx.save()
+        ctx.strokeStyle = tintHex(t.colors.canvasBackground, t.colors.nodeBody, Math.min(1, (node.frame!.depth + 1) / 3))
+        ctx.lineWidth = canvasPaintTokens.region.wallLabelCasingStroke
+        ctx.lineJoin = 'round'
+        ctx.strokeText(label, labelX, y - t.fontSize)
+        ctx.restore()
+        ctx.fillText(label, labelX, y - t.fontSize)
       }
       if (contentDetail) {
         const drawn = { ...node, x: node.x + o.dx, y: node.y + o.dy }
