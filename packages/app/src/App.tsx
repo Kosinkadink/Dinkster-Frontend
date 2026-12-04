@@ -734,7 +734,7 @@ export function App(props: {
     const connection = libraryConnection()
     if (connection === undefined) return
     onCleanup(connection.onLibraryChanged((kinds) => {
-      setLibraryChanges((revision) => revision + 1)
+      if (kinds === undefined || kinds.some((kind) => kind !== 'project')) setLibraryChanges((revision) => revision + 1)
       if (kinds === undefined || kinds.includes('project')) setProjectChanges((revision) => revision + 1)
     }))
   })
@@ -799,6 +799,7 @@ export function App(props: {
   // library backend itself changes (remote sources now serve a different
   // backend's records - a stale mixed list must not linger).
   const boardsLibraryChanged = useSignal(app.boards.libraryChanged)
+  const savedBlueprintsChanged = useSignal(app.savedBlueprintsTick)
   const libraryTick = (): number => {
     libraryReconnect()
     librarySchemaHash()
@@ -806,6 +807,7 @@ export function App(props: {
     executions()
     libraryOwner()
     boardsLibraryChanged()
+    savedBlueprintsChanged()
     return 0
   }
   const activateLibraryEntry = (sourceId: string, entry: CollectionEntry): void => {

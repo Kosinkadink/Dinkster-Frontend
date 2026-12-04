@@ -16,7 +16,7 @@ const installations: Record<string, InstallationFrontend> = {
   '/none': { wire: here + 1, selected: null, available: false },
 }
 
-function mount(home: HomeStatus = { role: 'home', state: 'stopped' }, reads: ReadonlyMap<string, () => Promise<void>> = new Map()) {
+function mount(home: HomeStatus = { role: 'home', state: 'stopped' }, reads: ReadonlyMap<string, () => Promise<void>> = new Map(), registrationStatus?: number) {
   let status: HomeStatus = { ...home }
   const opened: unknown[] = []
   const recorded: string[] = []
@@ -31,6 +31,7 @@ function mount(home: HomeStatus = { role: 'home', state: 'stopped' }, reads: Rea
     if (path === '/supervisor/engine') {
       const target = JSON.parse(String(init?.body)) as { root: string; engine: string }
       opened.push(target)
+      if (registrationStatus !== undefined) return new Response('{}', { status: registrationStatus })
       if (target.root === '/broken') return Response.json({ error: 'engine-failed', message: 'port 3639 is taken' })
       status = { ...status, state: 'starting', open: target }
       return Response.json(status)
@@ -98,6 +99,21 @@ describe('the one app shell', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     document.body.replaceChildren()
+  })
+
+  it.each([403, 404])('watches status after registration is denied with %s without posting again', async (status) => {
+    const view = mount(undefined, undefined, status)
+    try {
+      view.shell.openProject('film', { root: '/same', engine: 'main' })
+      await vi.waitFor(() => expect(view.opened).toHaveLength(1))
+      expect(view.editors).toEqual([])
+      view.become({ state: 'ready', open: { root: '/same', engine: 'main' } })
+      await vi.waitFor(() => expect(view.editors).toEqual(['film']))
+      view.shell.openProject('next', { root: '/same', engine: 'other' })
+      view.become({ state: 'ready', open: { root: '/same', engine: 'other' } })
+      await vi.waitFor(() => expect(view.editors).toEqual(['film', 'next']))
+      expect(view.opened).toHaveLength(1)
+    } finally { view.dispose() }
   })
 
   it('leaves a deleted project and discards only its browser state after a pending editor settles', async () => {

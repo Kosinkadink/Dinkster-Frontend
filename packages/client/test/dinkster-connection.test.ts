@@ -2187,7 +2187,7 @@ describe('fetchSchemas wire contract', () => {
 
 describe('fetchSchemas payload validation (CL5)', () => {
   it('reuses an unchanged catalog after reconnect but replaces changed capabilities', async () => {
-    let payload = { ...liveNodesPayload, epoch: 7 }
+    let payload = { ...regionNodesPayload, epoch: 7 }
     const conn = new DinksterConnection({
       id: C0, baseUrl: 'http://test', clientId: 'cid',
       fetchFn: async () => jsonResponse(200, payload),
@@ -2195,10 +2195,11 @@ describe('fetchSchemas payload validation (CL5)', () => {
     const first = await conn.fetchSchemas()
     conn.invalidateExtensionSnapshotPair()
     expect(await conn.fetchSchemas()).toBe(first)
-    payload = { ...payload, epoch: 8 }
+    payload = { ...placementNodesPayload, epoch: 7 }
     const changed = await conn.fetchSchemas()
     expect(changed).not.toBe(first)
-    expect(changed.epoch).toBe(8)
+    expect(changed.graphFeatures).toEqual(['placement'])
+    expect(changed.epoch).toBe(7)
   })
 
   it('installs the serializer fixture with streaming policies intact', async () => {
