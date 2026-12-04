@@ -2,11 +2,6 @@
 import { expect, nativeTest, openRailPanel, test, waitForWorkspaceReady, subgraphMarkPoint, type Page } from './fixtures.js'
 
 for (const keep of [false, true]) nativeTest(`Shift-disconnecting subgraph fan-out with Keep unused pins ${keep ? 'on' : 'off'} restores every wire with one Undo`, async ({ page }, testInfo) => {
-  await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$))).*/, (route) => route.fulfill({ status: 503, json: {} }))
-  await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
-    schemaVersion: 1, epoch: 1, dinkster: { version: 'wire-removal-fixture', schemaWire: 2 }, nodes: {},
-  } }))
-  await page.routeWebSocket('**/api/events?*', () => {})
   await page.goto('/')
   await waitForWorkspaceReady(page)
   expect(await page.evaluate(async (keep) => {
@@ -17,7 +12,7 @@ for (const keep of [false, true]) nativeTest(`Shift-disconnecting subgraph fan-o
       body: [{ kind: 'input', id: 'image', type, optional: false }, { kind: 'output', id: 'image', type }],
     }])
     return app.openDocument({
-      format: 'dinkster-workflow', formatVersion: 1, lineage: 'wall-wire-removal', root: 'root',
+      format: 'dinkster-workflow', formatVersion: 1, lineage: crypto.randomUUID(), root: 'root',
       graphs: {
         root: { id: 'root', name: 'Root', nextOrdinal: 10, nets: {}, reroutes: {}, nodes: {
           source: { id: 'source', type: 'Pass', values: {} }, box: { id: 'box', type: '#sub', values: {} },
@@ -52,6 +47,12 @@ for (const keep of [false, true]) nativeTest(`Shift-disconnecting subgraph fan-o
   const before = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs)
   await openRailPanel(page, 'Problems')
   await page.screenshot({ path: testInfo.outputPath('wall-wires-before.png') })
+  const other = await nodePoint(page, await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.findIndex((node) => node.id === 'other')))
+  await page.mouse.click(other.x, other.y, { button: 'right' })
+  const switchItem = page.locator('[data-item-id="core.boundary.keepUnusedPins"]')
+  await expect(switchItem).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('wall-pin-menu.png') })
+  await page.keyboard.press('Escape')
   for (const source of ['source', 'inner', 'input-open', 'output-open', 'entered', 'input-entered', 'output-entered']) {
     if (source === 'entered') {
       const mark = await subgraphMarkPoint(page, 'box')
@@ -63,6 +64,27 @@ for (const keep of [false, true]) nativeTest(`Shift-disconnecting subgraph fan-o
     await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().graphId)).toBe(entered ? 'sub' : 'root')
     await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.length)).toBe(entered ? 4 : 9)
     const linkCount = await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.length)
+    if (source === 'entered') await page.screenshot({ path: testInfo.outputPath('wall-entered-before.png') })
+    if (source === 'inner' || source === 'entered') {
+      const point = await page.evaluate(() => {
+        const renderer = window.__dinksterTest!.renderer!
+        const link = renderer.getScene().links.find((link) => link.boundary && (link.to.kind === 'boundary' ? link.to.side === 'outputs' : link.to.kind === 'port' && link.to.port === 'output'))!
+        const viewport = renderer.getViewport()
+        const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+        return { x: rect.left + viewport.x + (link.x1 + link.x2) / 2 * viewport.scale,
+          y: rect.top + viewport.y + (link.y1 + link.y2) / 2 * viewport.scale }
+      })
+      await page.mouse.click(point.x, point.y, { button: 'right' })
+      await page.locator('[data-item-id="core.link.delete"]').click()
+      await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.length)).toBeLessThan(linkCount)
+      expect(await page.evaluate(() => !!window.__dinksterTest!.app.activeTab()!.store.doc.graphs.root!.links.otherOutput)).toBe(keep)
+      await page.screenshot({ path: testInfo.outputPath(`wall-delete-${source}-after.png`) })
+      if (!keep) await page.getByRole('button', { name: 'Dismiss notification' }).last().click()
+      await page.getByTestId('graph-canvas').focus()
+      await page.keyboard.press('Control+z')
+      await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.length)).toBe(linkCount)
+      expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs)).toEqual(before)
+    }
     const point = await page.evaluate((source) => {
       const renderer = window.__dinksterTest!.renderer!
       const scene = renderer.getScene()
