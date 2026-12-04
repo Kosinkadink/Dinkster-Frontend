@@ -690,6 +690,25 @@ export function compilerProblemMessage(
       'import.subgraphs.boundaryTypeConflict': 'importSubgraphTypes',
       'import.subgraphs.obsoleteInput': 'importSubgraphRowGone',
       'import.subgraphs.boundaryUnresolved': 'importSubgraphRows',
+      'import.subgraphs.widgetUnresolved': 'importExtraValues',
+      'replace.value.dropped': 'replacementValuesDropped',
+      'replace.spread.dropped': 'replacementValuesDropped',
+      'replace.controller.dropped': 'replacementControlDropped',
+      'replace.dynamic.dropped': 'replacementGroupDropped',
+      'replace.link.dropped': 'replacementConnectionDropped',
+      'replace.net.sinkDropped': 'replacementConnectionDropped',
+      'replace.output.dropped': 'replacementOutputDropped',
+      'replace.net.dropped': 'replacementNetDropped',
+      'subgraph.extract.placementFallback': 'subgraphPlacementFallback',
+      'subgraph.extract.groupEmptied': 'subgraphGroupEmptied',
+      'extension.uses-missing': 'extensionDependencyMissing',
+      'extension.contribution-kind-skipped': 'extensionPartUnsupported',
+      'extension.node-decoration-failed': 'extensionDecorationFailed',
+      'workspace.tabs.reconnecting': 'workspaceReconnecting',
+      'collab.conflict.rebase': 'sharedEditConflict',
+      'collab.conflict.undo': 'sharedUndoConflict',
+      'collab.conflict.redo': 'sharedRedoConflict',
+      'pack.inferenceUnavailable': 'packRuntimeUnavailable',
     }
     const sentence = diagnostic.data?.['replacementFailed'] === true ? 'importReplacementFailed' : workflowSentences[diagnostic.code]
     const key = sentence === undefined ? OWN_SENTENCES[diagnostic.code] : `problemBox.${sentence}`
@@ -701,13 +720,15 @@ export function compilerProblemMessage(
         ?? diagnostic.data?.['nodeName']
       const rowName = diagnostic.data?.['rowName']
       const parts = tNames(key)
-      const context = [
-        ...(graph === undefined || graph.id === document?.root ? [] : [messageName('subgraph', graph.name)]),
-        ...(typeof nodeName === 'string' ? [messageName('node', nodeName)] : []),
-        ...(typeof rowName === 'string' ? [messageName('input', rowName)] : []),
-        ...(typeof diagnostic.data?.['groupName'] === 'string' ? [messageName('node', diagnostic.data['groupName'])] : []),
-      ]
-      return context.length === 0 ? parts : tNames('problemBox.workflowContext', { context: nameList(context), message: parts })
+      const subgraph = graph === undefined || graph.id === document?.root ? undefined : messageName('subgraph', graph.name)
+      let context: MessageParts = typeof nodeName === 'string'
+        ? subgraph === undefined ? [messageName('node', nodeName)]
+          : tNames('problemBox.workflowNodeContext', { node: messageName('node', nodeName), subgraph })
+        : subgraph === undefined ? [] : [subgraph]
+      const row = typeof rowName === 'string' ? messageName('input', rowName)
+        : typeof diagnostic.data?.['groupName'] === 'string' ? messageName('node', diagnostic.data['groupName']) : undefined
+      if (row !== undefined) context = context.length === 0 ? [row] : tNames('problemBox.workflowRowContext', { context, row })
+      return context.length === 0 ? parts : tNames('problemBox.workflowContext', { context, message: parts })
     }
   }
   if (diagnostic.code === 'compile.schema.unknown' || diagnostic.code === 'validation.unknown-node-type') {
