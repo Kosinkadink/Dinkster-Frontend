@@ -6,7 +6,7 @@
  * owner pushes scene/state and the renderer repaints on a rAF dirty loop.
  */
 
-import { atomNamesOf, canonicalTypeIdOf, cardinalityOf, effectiveWidgetDefault, formatReadOnlyValue, formatReadOnlyWidgetValue, formatWidgetValue, isComboWidgetInput, t as translate, type CanvasLayerContribution, type CanvasLayerNode, type Json, type NodeDecoration, type NodeProgress, type NodeRunState, type TypeExpr } from '@dinkster/core'
+import { atomNamesOf, canonicalTypeIdOf, cardinalityOf, effectiveWidgetDefault, formatReadOnlyValue, formatReadOnlyWidgetValue, formatWidgetValue, isComboWidgetInput, t as translate, type CanvasLayerContribution, type CanvasLayerNode, type CommandInvocation, type Json, type NodeDecoration, type NodeProgress, type NodeRunState, type TypeExpr } from '@dinkster/core'
 import {
   BYPASSED_BADGE,
   LAST_RUN_BADGE,
@@ -37,6 +37,7 @@ import {
   REROUTE_SOCKET_RADIUS,
   sceneEndId,
   structuralEqual,
+  withPendingSceneEdits,
   type Scene,
   type SceneBoundaryNode,
   type SceneGroup,
@@ -1063,6 +1064,7 @@ export function canvasGridLayer(tokens: DesignTokens, paint: Readonly<{ spacing:
 
 export class CanvasRenderer {
   private baseScene: Scene = { graphId: '', nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
+  private pendingEdits: readonly CommandInvocation[] = []
   private scene: Scene = { graphId: '', nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
   private connectedInputPins: ReadonlySet<string> = new Set()
   /**
@@ -1150,7 +1152,7 @@ export class CanvasRenderer {
   setScene(scene: Scene, animate = false): void {
     const previous = this.scene
     this.baseScene = scene
-    this.replacePaintScene(this.sceneWithBodyRegions(scene))
+    this.replacePaintScene(this.sceneWithBodyRegions(withPendingSceneEdits(scene, this.pendingEdits)))
     if (!animate || this.reducedMotion) {
       this.placements.clear()
       this.wirePlacements.clear()
@@ -1194,6 +1196,13 @@ export class CanvasRenderer {
     this.updatePresentation()
     this.refreshDetailMinScale()
     this.refreshConnectivity()
+    this.refreshSceneGeometry()
+    // Notify AFTER installation so listeners (gesture cancellation) observe
+    // the new scene through getScene().
+    for (const listener of this.sceneReplacedListeners) listener(this.scene)
+  }
+
+  private refreshSceneGeometry(): void {
     this.canvasLayerNodes = Object.freeze(this.scene.nodes.map((node) => Object.freeze({
       id: node.id,
       type: node.node.type,
@@ -1204,9 +1213,6 @@ export class CanvasRenderer {
       height: node.layout.height,
     })))
     this.refreshTypeAdornments()
-    // Notify AFTER installation so listeners (gesture cancellation) observe
-    // the new scene through getScene().
-    for (const listener of this.sceneReplacedListeners) listener(this.scene)
   }
 
   setCanvasLayers(layers: readonly CanvasLayerContribution[], onError?: (id: string, error: unknown) => void): void {
@@ -1416,6 +1422,14 @@ export class CanvasRenderer {
 
   getScene(): Scene {
     return this.scene
+  }
+
+  /** Pending input changes paint and hit testing, never accepted scene ownership or gesture lifetime. */
+  setPendingEdits(edits: readonly CommandInvocation[]): void {
+    if (edits === this.pendingEdits || (edits.length === 0 && this.pendingEdits.length === 0)) return
+    this.pendingEdits = edits
+    this.replacePaintScene(this.sceneWithBodyRegions(withPendingSceneEdits(this.baseScene, edits)))
+    this.refreshSceneGeometry()
   }
 
   /** Measure a tab's text in the font drawBadgeTabs paints it with. */
@@ -2337,7 +2351,7 @@ export class CanvasRenderer {
     this.updateNodePaint(this.previews, previews, () => {
       this.previews = previews
       if (before !== after) {
-        this.replacePaintScene(this.sceneWithBodyRegions(this.baseScene))
+        this.replacePaintScene(this.sceneWithBodyRegions(withPendingSceneEdits(this.baseScene, this.pendingEdits)))
         this.refreshTypeAdornments()
         for (const listener of this.sceneReplacedListeners) listener(this.scene)
       }
@@ -2361,7 +2375,7 @@ export class CanvasRenderer {
     this.updateNodePaint(this.outputTexts, outputTexts, () => {
       this.outputTexts = outputTexts
       if (before !== after) {
-        this.replacePaintScene(this.sceneWithBodyRegions(this.baseScene))
+        this.replacePaintScene(this.sceneWithBodyRegions(withPendingSceneEdits(this.baseScene, this.pendingEdits)))
         this.refreshTypeAdornments()
         for (const listener of this.sceneReplacedListeners) listener(this.scene)
       }
