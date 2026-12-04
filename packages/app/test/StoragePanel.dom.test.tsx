@@ -13,8 +13,8 @@ const disposers: (() => void)[] = []
 afterEach(() => { for (const dispose of disposers.splice(0)) dispose(); document.body.replaceChildren(); vi.restoreAllMocks() })
 
 it('guards permanent folder cleanup by use, access and typed name, and keeps partial failures listed', async () => {
-  let folders = ['user-folder', 'private', 'shared', 'read-only'].map((id) => ({
-    id, path: `/storage/${id}`, name: id, writable: id !== 'read-only', createdByProject: id === 'private' ? 'project-uuid' : null,
+  let folders = ['user-folder', 'private', 'shared', 'read-only', 'output'].map((id) => ({
+    id, path: `/storage/${id}/input`, name: id === 'output' ? id : 'input', writable: id !== 'read-only', createdByProject: id === 'private' ? 'project-uuid' : null,
     usedBy: id === 'shared' ? [{ id: 'harbour', name: 'Harbour at dawn' }] : [], files: 14, bytes: 96, available: true,
   }))
   let partial = true
@@ -58,8 +58,9 @@ it('guards permanent folder cleanup by use, access and typed name, and keeps par
   menu('user-folder'); item().click()
   await vi.waitFor(() => expect(document.querySelector('dialog')?.textContent).toContain('Dinkster did not make this folder.'))
   const input = document.querySelector<HTMLInputElement>('dialog input')!
+  expect(document.querySelector('dialog')?.textContent).toContain('Delete folder "user-folder"?')
   expect(button('Delete folder and files').disabled).toBe(true)
-  input.value = 'user-folder-wrong'; input.dispatchEvent(new Event('input', { bubbles: true }))
+  input.value = 'input'; input.dispatchEvent(new Event('input', { bubbles: true }))
   expect(button('Delete folder and files').disabled).toBe(true)
   input.value = 'user-folder'; input.dispatchEvent(new Event('input', { bubbles: true }))
   expect(button('Delete folder and files').disabled).toBe(false)
@@ -70,6 +71,7 @@ it('guards permanent folder cleanup by use, access and typed name, and keeps par
   button('Cancel').click()
   menu('private'); item().click()
   await vi.waitFor(() => expect(button('Delete folder and files').disabled).toBe(false))
+  expect(document.querySelector('dialog')?.textContent).toContain('Delete folder "private"?')
   expect(document.querySelector('dialog input')).toBeNull()
   button('Delete folder and files').click()
   await vi.waitFor(() => expect(document.body.textContent).toContain('3 files could not be removed. "private" stays listed'))
@@ -80,6 +82,17 @@ it('guards permanent folder cleanup by use, access and typed name, and keeps par
   button('Delete folder and files').click()
   await vi.waitFor(() => expect(document.body.textContent).toContain('Deleted "private".'))
   expect(root.querySelector('[data-mount-id="private"]')).toBeNull()
+  menu('output'); item().click()
+  await vi.waitFor(() => expect(document.querySelector('dialog input')).not.toBeNull())
+  expect(document.querySelector('dialog')?.textContent).toContain('Delete folder "Outputs"?')
+  const localizedInput = document.querySelector<HTMLInputElement>('dialog input')!
+  localizedInput.value = 'output'; localizedInput.dispatchEvent(new Event('input', { bubbles: true }))
+  expect(button('Delete folder and files').disabled).toBe(true)
+  localizedInput.value = 'Outputs'; localizedInput.dispatchEvent(new Event('input', { bubbles: true }))
+  expect(button('Delete folder and files').disabled).toBe(false)
+  button('Delete folder and files').click()
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Deleted "Outputs".'))
+  expect(root.querySelector('[data-mount-id="output"]')).toBeNull()
 })
 
 it('shows free room only beside the folder downloads land in and never invents unavailable room', async () => {

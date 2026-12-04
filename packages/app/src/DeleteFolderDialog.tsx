@@ -5,6 +5,7 @@ import type { DinksterConnection, FolderDeletion, FolderRemovalPreview } from '@
 import { createPageLoad, ProductConfirmationDialog, ProductField, ProductPageLoad, ProductTextInput } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 import { failureMessage } from './request-failure.js'
+import { placeLabel } from './storage-places.js'
 
 export function DeleteFolderDialog(props: {
   readonly folder: FolderRemovalPreview
@@ -28,10 +29,11 @@ export function DeleteFolderDialog(props: {
   let current = true
   onCleanup(() => { current = false })
   const folder = () => page.value()?.folder ?? props.folder
+  const name = () => placeLabel(message, folder().id)
   const blocked = () => props.blocked(folder())
   const disabled = () => !page.value() || page.pending() || !!page.error() || !!blocked() ||
     folder().files === null || folder().bytes === null ||
-    !folder().createdByProject && confirmation() !== folder().name
+    !folder().createdByProject && confirmation() !== name()
   const remove = async () => {
     if (disabled() || pending()) return
     setPending(true)
@@ -39,13 +41,13 @@ export function DeleteFolderDialog(props: {
     try {
       const preview = page.value()!
       const result = await props.connection.deleteFolder(preview.folder.id, preview.revision,
-        preview.folder.createdByProject ? undefined : confirmation())
+        preview.folder.createdByProject ? undefined : preview.folder.name)
       if (current) await props.onDeleted(preview.folder, result)
     } catch (cause) {
       if (current) setError(failureMessage(cause))
     } finally { if (current) setPending(false) }
   }
-  return <ProductConfirmationDialog title={message('storagePanel.delete.title', { folder: folder().name })}
+  return <ProductConfirmationDialog title={message('storagePanel.delete.title', { folder: name() })}
     consequence={page.value() && !blocked() ? message(folder().createdByProject ? 'storagePanel.delete.consequence' : 'storagePanel.delete.unproven', {
       count: folder().files ?? 0, bytes: formatByteSize(folder().bytes ?? 0),
     }) : message('storagePanel.delete.checking')}

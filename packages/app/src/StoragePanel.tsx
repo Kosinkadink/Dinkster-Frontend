@@ -771,7 +771,7 @@ export function StorageFolders(props: {
         await load()
         if (owner !== generation) return
         setNotification({ message: message(result.removed ? 'storagePanel.delete.done' : 'storagePanel.delete.remaining', {
-          folder: folder.name, count: result.remainingFiles,
+          folder: placeLabel(message, folder.id), count: result.remainingFiles,
         }), ...(result.removed ? {} : { tone: 'error' }) })
       }} />}</Show>
     <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
