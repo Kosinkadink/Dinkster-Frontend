@@ -768,9 +768,9 @@ describe('AppState multi-window workspace', () => {
       const edit = app.dispatchEditInBackground(tab, {
         command: 'node.setTitle', params: { graphId: 'g0', nodeId: 'n1', title: 'Background edit' },
       }, () => undefined)
-      if (change === 'edit') expect(app.dispatchTo(tab, {
+      if (change === 'edit') expect((await app.dispatchTo(tab, {
         command: 'node.setTitle', params: { graphId: 'g0', nodeId: 'n1', title: 'Newer edit' },
-      }).ok).toBe(true)
+      })).ok).toBe(true)
       if (change === 'close') app.closeTab(tab.id)
       renderers.forEach((renderer) => renderer.release())
       await promotion
