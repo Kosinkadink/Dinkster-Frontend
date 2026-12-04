@@ -123,7 +123,7 @@ describe('problemDisplay', () => {
     expect(Object.keys(deriveNodeProblems({ diagnostics: refused.diagnostics, document: store.doc,
       graphId: 'g0', instancePath: [] }))).toEqual(uses === 1 ? ['instance'] : ['instance', 'second'])
     expect(problemDisplay(refused.diagnostics[0]!, store.doc, registry)).toBe(
-      `Could not remove the pin "Model input" from "Image tools": ${uses === 1
+      `Could not remove the pin Model input from Image tools: ${uses === 1
         ? 'one use of it has its own wiring for this pin. Disconnect that wire outside'
         : '2 uses of it have their own wiring for this pin. Disconnect those wires outside'}, then remove the pin again.`,
     )
