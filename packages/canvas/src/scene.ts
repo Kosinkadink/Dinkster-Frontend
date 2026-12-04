@@ -3221,6 +3221,14 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
         : row === undefined ? undefined : source.y + row.y + row.height / 2)
       if (y !== undefined) pinY.set(key, y + offsetY - node.y)
     }
+    const keptHeights = input.document.view.graphs[graphId]?.boundaryPinHeights
+    for (const side of ['inputs', 'outputs'] as const) {
+      for (const item of boundaryItems(input.document.graphs[graphId]!.boundary, side)) {
+        const y = keptHeights?.[side]?.[item.id]
+        if (item.binds.kind === 'unbound' && y !== undefined)
+          pinY.set(`${side === 'inputs' ? 'in' : 'out'}:${item.id}`, y + offsetY - node.y)
+      }
+    }
     const carriedInputs = new Set(node.node.region?.kind === 'repeat'
       ? node.node.region.statePorts ?? [] : [])
     const wireless = new Set(boundaryItems(input.document.graphs[graphId]!.boundary, 'inputs')
