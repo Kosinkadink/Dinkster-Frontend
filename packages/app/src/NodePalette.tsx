@@ -32,6 +32,7 @@ export interface PaletteAnchor {
   readonly y: number
   readonly worldX: number
   readonly worldY: number
+  readonly destinationGraphId?: string
   readonly linkDrop?: LinkDropContext
   readonly suggestedNode?: { readonly type: string; readonly values: Readonly<Record<string, Json>> }
   readonly splice?: LinkDoubleClickContext

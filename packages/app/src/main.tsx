@@ -107,7 +107,9 @@ async function bootstrap(): Promise<void> {
     : undefined
   const home = await homeRead
   if (home !== undefined && projectsPage !== undefined) {
-    const [initialProject, frontends] = await Promise.all([installationRead, frontendsRead])
+    const [initialProject, frontends] = home.libraryPause !== undefined
+      ? [undefined, undefined]
+      : await Promise.all([installationRead, frontendsRead])
     // The projects page shares the editor's language.
     bindPersistedLocale(globalThis.localStorage, document.documentElement, navigator.language, desktopLocale)
     render(() => <Shell home={home} page={projectsPage!}

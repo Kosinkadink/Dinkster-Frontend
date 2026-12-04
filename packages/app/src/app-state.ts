@@ -10,8 +10,8 @@ import { classifyLibraryChange } from '@dinkster/client'
 import { desktopSaveBridge } from './desktop-bridge.js'
 import { regionsSwitchEdit } from './regions-edit.js'
 import { DUPLICATE_BOARD_NAME, DUPLICATE_WORKFLOW_NAME, lowestFreeName, savedDocumentNames } from './document-names.js'
-import type { HomeRecovery } from './home-recovery.js'
-import { failureMessage, failureReason, schemaLoadFailure, type SchemaFailureReason } from './request-failure.js'
+import { createLibraryErrorTracker, isLibraryPauseError, isLibraryPauseErrorText, type HomeRecovery } from './home-recovery.js'
+import { failureMessage, failureReason, ProjectNeedsCheckError, schemaLoadFailure, type SchemaFailureReason } from './request-failure.js'
 import { missingAssetText } from './asset-browser/helpers.js'
 import { createAppPageTabs } from './app-page-tabs.js'
 import type { ProductToastItem, ProductToastNotification } from '@dinkster/ui'
@@ -194,6 +194,7 @@ import { editorInputSource } from './in-node-editor-source.js'
 import {
   DINKSTER_GRAPH_FEATURE_PLACEMENT,
   DinksterConnection,
+  RequestFailure,
   EngineNotReadyError,
   PackInstallError,
   ExecutionStore,
@@ -251,7 +252,7 @@ import { layoutGroups, moveTabToGroup, repairEditorLayout } from './editor-layou
 import pkg from '../package.json'
 import { WorkflowPersistenceCodec } from './workflow-persistence-codec.js'
 import { WorkflowProblemWorker } from './workflow-problem-worker.js'
-import { commandGeometry } from './command-geometry.js'
+import { boundaryFrameGrowth, commandGeometry } from './command-geometry.js'
 import { WorkflowCommandWorker } from './workflow-command-worker.js'
 import type { WorkflowEditAnalysis } from './workflow-command.js'
 import { WorkflowViewWorker, type ViewRead } from './workflow-view-worker.js'
@@ -294,7 +295,7 @@ import { DockLayout } from './dock-layout.js'
 import { EditorSplitStore } from './editor-split-store.js'
 import { setPanelOpen } from './panel-location.js'
 import { PanelRegistry, type PanelDescriptor } from './panels.js'
-import { resolveNodeOccurrence } from './problem-display.js'
+import { isObsoleteLayoutDiagnostic, resolveNodeOccurrence } from './problem-display.js'
 import { problemWireRemoval } from './problem-box.js'
 import { listInputActions, listInputInsertion, listInputTarget, type ListInputRepair } from './list-input-repairs.js'
 import { extractInvocation, layoutImportedRepeat, layoutImportedRepeatHelpers, repeatExtractInvocation } from './subgraph-lifecycle.js'
@@ -2802,7 +2803,8 @@ export class AppState {
   readonly projectNeedsReview = createSignal<ProjectNeedsReview | undefined>(undefined)
   readonly projectPackNotification = createSignal<{ readonly message: string } | undefined>(undefined)
   readonly blueprintLibraryRequest = createSignal<object | undefined>(undefined)
-  private readonly projectNeedsChecks = new WeakMap<Backend, object>()
+  private readonly projectNeedsChecks = new Map<Backend, AbortController>()
+  private readonly projectNeedsFailureOwners = new WeakMap<Backend, symbol>()
   private readonly projectNeedsNotices = new WeakMap<Backend, Map<string, { readonly shown: Set<string>; readonly owner: symbol }>>()
   private readonly projectPackReviews = new WeakMap<ProjectPackInstallationReview, {
     readonly review: ProjectNeedsReview
@@ -3445,8 +3447,7 @@ export class AppState {
   private readonly handleBeforeUnload = (event: BeforeUnloadEvent): void => {
     this.flushPersistTabs(true)
     if (!this.tabs.get().some((tab) => this.pendingEditsFor(tab).length > 0) &&
-      !this.boards.entries.get().some((entry) => entry.shared !== undefined && this.boards.isDirty(entry.id)) &&
-      !this.problems.get().some((problem) => problem.owner === this.recoveryStorageProblemsOwner)) return
+      !this.boards.entries.get().some((entry) => entry.shared !== undefined && this.boards.isDirty(entry.id))) return
     event.preventDefault()
     event.returnValue = ''
   }
@@ -4032,6 +4033,8 @@ export class AppState {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    for (const controller of this.projectNeedsChecks.values()) controller.abort()
+    this.projectNeedsChecks.clear()
     this.flushPersistTabs(true)
     this.unsubscribeBoardRecovery()
     this.unsubscribeBoardResults()
@@ -5060,7 +5063,8 @@ export class AppState {
       const previous = this.lastBoardRecovery.get(id)
       if (previous?.document !== snapshot.document || previous.title !== snapshot.title ||
         previous.baseUrl !== snapshot.baseUrl || previous.saved?.record !== snapshot.saved?.record ||
-        previous.saved?.snapshot !== snapshot.saved?.snapshot) this.boardRecovery.set(id, { id, revision, snapshot })
+        previous.saved?.snapshot !== snapshot.saved?.snapshot || previous.viewport !== snapshot.viewport)
+        this.boardRecovery.set(id, { id, revision, snapshot })
     }
     // A close must survive older window snapshots without reintroducing the Board.
     for (const id of this.lastBoardRecovery.keys()) {
@@ -5637,12 +5641,12 @@ export class AppState {
               return
             }
             if (!current()) return
-            if (e instanceof EngineNotReadyError) {
-              // Supervisor-managed restart: the poll narrates the wait, and
-              // the ready transition's composition ping refetches (gate
-              // bypassed), mirroring the startup 503 gate.
+            if (e instanceof EngineNotReadyError || isLibraryPauseError(e)) {
+              // Supervisor-managed restart or library pause: the poll narrates
+              // the wait, and the ready transition refetches once healthy.
               base.schemaState.set({ status: 'waiting' })
-              this.log('info', label, `engine not ready (${e.state}); deferring /api/nodes refresh`)
+              const reason = e instanceof EngineNotReadyError ? e.state : 'library paused'
+              this.log('info', label, `engine not ready (${reason}); deferring /api/nodes refresh`)
               return
             }
             // Not a workflow problem: the Engine panel and status bar say it.
@@ -5696,6 +5700,10 @@ export class AppState {
         startRefresh('reconnect')
       }
       const handleStatusChange = (status: ConnectionStatus): void => {
+        if (status !== 'connected') {
+          this.projectNeedsChecks.get(nativeBackend)?.abort()
+          this.clearProjectNeedsFailure(nativeBackend)
+        }
         fileFacts.reset(status === 'connected')
         this.problemFixes.invalidateMounts(nativeBackend)
         this.assetConnectionGenerations.set(connection, (this.assetConnectionGenerations.get(connection) ?? 0) + 1)
@@ -7497,6 +7505,7 @@ export class AppState {
     const unreadable = tab === undefined ? undefined : this.registryForTab(tab)?.unreadableNodes
     for (const diagnostic of diags) {
       if (diagnostic.origin === 'compile') this.log(diagnostic.severity === 'error' ? 'error' : diagnostic.severity === 'warning' ? 'warn' : 'info', 'Compiler', diagnostic.message)
+      else if (isObsoleteLayoutDiagnostic(diagnostic)) this.log('warn', 'Workflow', diagnostic.message)
     }
     this.problems.update((p) => [
       ...p.filter((d) => d.owner !== owner),
@@ -7623,6 +7632,27 @@ export class AppState {
   /** Dispatch to the tab's session; ordinary command failures append to Problems. */
   dispatchTo(tab: Tab, invocation: CommandInvocation, reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics)): CommandOutcome | Promise<CommandOutcome> {
     if (isReadOnlyTab(tab) && !this.frozenPresentationCommand(invocation)) return this.refuseFrozenEdit(tab)
+    const editsBoundary = (edit: CommandInvocation): boolean => edit.command.startsWith('boundary.') ||
+      edit.command === 'batch' && Array.isArray((edit.params as JsonObject)?.invocations) &&
+        ((edit.params as JsonObject).invocations as unknown as CommandInvocation[]).some(editsBoundary)
+    const before = tab.store.doc
+    if (editsBoundary(invocation) && Object.values(before.view.graphs).some((graph) =>
+      Object.values(graph.nodes).some((node) => node.frame?.open === true))) {
+      const prepared = tab.store.prepareDispatch?.(invocation)
+      if (prepared?.ok) {
+        const resolve = this.resolverWithVirtualNodes((this.registryForTab(tab) ?? this.keptRegistryForTab(tab))?.resolve ?? (() => undefined))
+        const measures = canvasMeasures(() => this.widgetRegistryForTab(tab), () => this.backendForTab(tab).protocol !== 'dinkster')
+        const growth = boundaryFrameGrowth(before, prepared.document, invocation, (document, graphId) => ({
+          document, graphId, resolve: documentResolver(document, resolve), tokens: defaultTokens, ...measures,
+          seedControllerEnabled: this.settings.get<boolean>('features.seedController.enabled'),
+        }))
+        if (growth.length > 0) {
+          const leading = invocation.command === 'batch'
+            ? (invocation.params as JsonObject)['invocations'] as readonly Json[] : [invocation as unknown as Json]
+          invocation = { ...invocation, command: 'batch', params: { invocations: [...leading, ...growth] as unknown as Json[] } }
+        }
+      }
+    }
     const outcome = tab.store.dispatch(invocation)
     if (!outcome.ok) reportFailure(outcome.diagnostics)
     return this.acceptPendingRedoBranch(tab, invocation, outcome)
@@ -8984,6 +9014,33 @@ export class AppState {
     } }
   }
 
+  private clearProjectNeedsFailure(backend: Backend): void {
+    const owner = this.projectNeedsFailureOwners.get(backend)
+    if (owner !== undefined) this.clearProblems(owner)
+  }
+
+  private showProjectNeedsFailure(backend: Backend, checking = false): void {
+    const owner = this.projectNeedsFailureOwners.get(backend) ?? Symbol('project-needs-check')
+    this.projectNeedsFailureOwners.set(backend, owner)
+    this.replaceProblems(owner, [diag('warning', 'validation', 'project.needsCheck',
+      t(checking ? 'projectNeeds.checking' : 'projectNeeds.checkFailed'),
+      { data: { backendId: backend.id, checking } })])
+  }
+
+  async retryProjectNeeds(backendId: string): Promise<void> {
+    const backend = this.backends.get().find((candidate) => candidate.id === backendId)
+    if (backend === undefined || backend.connection.status.get() !== 'connected' || this.projectPackInstallations.get(backend) === 'applying') return
+    const check = this.checkProjectNeeds(backend)
+    const request = this.projectNeedsChecks.get(backend)
+    this.showProjectNeedsFailure(backend, true)
+    try { await check }
+    catch { this.showProjectNeedsFailure(backend) }
+    finally {
+      if (this.projectNeedsChecks.get(backend) === request && this.problems.get().some((entry) =>
+        entry.owner === this.projectNeedsFailureOwners.get(backend) && entry.data?.['checking'] === true)) this.clearProjectNeedsFailure(backend)
+    }
+  }
+
   async checkProjectNeeds(backend: Backend, requestedPacks?: ProjectNeeds['packs'], stillWanted: () => boolean = () => true, automatic = false): Promise<void> {
     if (backend.connection.status.get() !== 'connected' || this.projectPackInstallations.get(backend) === 'applying') return
     const previous = this.projectNeedsReview.get()
@@ -8992,7 +9049,9 @@ export class AppState {
     const projectId = activeProjectId()
     const registry = backend.registry.get()
     const generation = this.assetConnectionGenerations.get(backend.connection)
-    const request = {}
+    if (this.problems.get().some((entry) => entry.owner === this.projectNeedsFailureOwners.get(backend) && entry.data?.['checking'] === true)) this.clearProjectNeedsFailure(backend)
+    this.projectNeedsChecks.get(backend)?.abort()
+    const request = new AbortController()
     this.projectNeedsChecks.set(backend, request)
     const documents = this.tabs.get().filter((tab) => this.backendForTab(tab) === backend)
       .map((tab) => ({ tab, store: tab.store, revision: tab.store.revision, document: tab.store.doc, title: tab.title }))
@@ -9004,15 +9063,44 @@ export class AppState {
         return tab !== undefined && this.backendForTab(tab) === backend && tab.store.revision === revision &&
           (tab.store.doc === document || tab.store !== store && canonicalJson(tab.store.doc) === canonicalJson(document))
       })
-    const current = (): boolean => owned() && backend.connection.status.get() === 'connected' &&
+    const current = (): boolean => !request.signal.aborted && owned() && backend.connection.status.get() === 'connected' &&
       this.projectPackInstallations.get(backend) !== 'applying' && this.assetConnectionGenerations.get(backend.connection) === generation && backend.registry.get() === registry &&
       this.projectNeedsChecks.get(backend) === request
-    if (!automatic && this.projectNeedsReview.get()?.backend === backend) this.projectNeedsReview.set(undefined)
     try {
-      const project = await backend.connection.getProject(projectId)
-      const needs = await backend.connection.projectNeeds(projectId)
+      let facts: { project: LibraryProject; needs: ProjectNeeds } | undefined
+      for (let attempt = 0; attempt < (automatic ? 3 : 1); attempt += 1) {
+        if (!current() || !stillWanted()) return
+        try {
+          const project = await backend.connection.getProject(projectId, request.signal)
+          if (!current() || !stillWanted()) return
+          const needs = await backend.connection.projectNeeds(projectId, request.signal)
+          if (needs.installed === undefined) throw new Error('The engine did not supply installed pack facts')
+          facts = { project, needs }
+          break
+        } catch (error) {
+          if (!current() || !stillWanted()) return
+          this.log('warn', 'Project needs', error instanceof Error ? error.message : String(error))
+          if (error instanceof RequestFailure && error.status === 404 || error instanceof Error && error.message === 'Project is unavailable') {
+            this.clearProjectNeedsFailure(backend)
+            return
+          }
+          if (!automatic || attempt === 2) throw error
+          await new Promise<void>((resolve) => {
+            const finish = (): void => {
+              clearTimeout(timer)
+              request.signal.removeEventListener('abort', finish)
+              resolve()
+            }
+            const timer = setTimeout(finish, attempt === 0 ? 3000 : 6000)
+            request.signal.addEventListener('abort', finish, { once: true })
+          })
+        }
+      }
+      if (facts === undefined) return
+      const { project, needs } = facts
       if (!current() || !stillWanted()) return
       if (needs.installed === undefined) throw new Error('The engine did not supply installed pack facts')
+      this.clearProjectNeedsFailure(backend)
       const required = new Map<string, { pack: string; version: string | null }>()
       const add = (pack: string, version: string | null): void => { required.set(JSON.stringify([pack, version]), { pack, version }) }
       for (const pack of needs.packs) add(pack.pack, pack.version)
@@ -9089,9 +9177,9 @@ export class AppState {
       this.projectNeedsReview.set({ backend, project, needs: { ...needs, installed: needs.installed }, enable, changes, errors: [...errors].sort(), unknownWorkflows, current, owned,
         ...(requested === undefined ? {} : { requested }) })
     } catch (error) {
-      if (!current()) return
-      this.reportProblems(GLOBAL_PROBLEMS_OWNER, [diag('warning', 'validation', 'project.needsUnavailable',
-        failureMessage(error, 'Project needs unavailable.'))])
+      if (!current() || !stillWanted()) return
+      if (automatic) this.showProjectNeedsFailure(backend)
+      else throw new ProjectNeedsCheckError()
     }
   }
 
@@ -9651,6 +9739,8 @@ export class AppState {
     this.initialWorkflowId = undefined
     // Only the constructor's new blank needs allocation; recovered documents keep their names.
     if (initial && !this.isTabDirty(initial.id) && !this.libraryLinks.has(initial.id)) this.closeTab(initial.id)
+    const selectedBoardId = this.pages.tabs().find((tab) => isPageTab(tab) &&
+      tab.pageId.startsWith('board:') && tab.id === this.activeTabId.get())?.id
     const selected = this.activeTab()
     let selectedId = selected?.id
     for (const cached of this.tabs.get()) {
@@ -9660,7 +9750,7 @@ export class AppState {
       const ownsCached = () => !this.disposed && this.tabs.get().includes(cached) &&
         cached.store.revision === revision && this.isTabDirty(cached.id) === dirty
       if (cached !== selected && !dirty) {
-        this.closeTab(cached.id)
+        if (selectedBoardId === undefined) this.closeTab(cached.id)
         continue
       }
       const link = this.libraryLinks.get(cached.id)
@@ -9709,7 +9799,9 @@ export class AppState {
       }
     }
     if (this.disposed) return
-    if (selectedId === undefined || !this.tabs.get().some((tab) => tab.id === selectedId)) {
+    if (selectedBoardId !== undefined && this.pages.tabs().some((tab) => tab.id === selectedBoardId)) {
+      this.activeTabId.set(selectedBoardId)
+    } else if (selectedId === undefined || !this.tabs.get().some((tab) => tab.id === selectedId)) {
       const tab = await this.createWorkflow()
       this.setSavedWorkflow(tab.id, {
         token: uuidv4(), title: tab.title, sourceDigest: persistedWorkflowDigest(tab.store.doc),
@@ -9942,10 +10034,13 @@ export class AppState {
         this.documentNameProblems.update((problems) => new Map(problems).set(tab.id, DUPLICATE_WORKFLOW_NAME))
         return false
       }
+      const detail = failureMessage(e, 'The workflow could not be saved.')
       this.reportProblems(tab.id, [
-        diag('error', 'validation', 'library.saveFailed', failureMessage(e, 'The workflow could not be saved.')),
+        diag('error', 'validation', 'library.saveFailed', detail),
       ])
-      this.showTransientStatus(failureMessage(e, `The workflow could not be saved on ${backend.label}.`), { tone: 'error', persistent: true })
+      if (!isLibraryPauseErrorText(detail)) {
+        this.showTransientStatus(failureMessage(e, `The workflow could not be saved on ${backend.label}.`), { tone: 'error', persistent: true })
+      }
       return false
     }
   }
@@ -10336,6 +10431,13 @@ export class AppState {
       resolve: reg.resolve,
       ...(reg.packs !== undefined ? { packs: reg.packs } : {}),
     }).filter((entry) => entry.code !== 'env.node-missing' || !reg.unreadableNodes?.has(String(entry.data?.['nodeType'])))
+      .flatMap((entry) => {
+        if (typeof entry.data?.['nodeType'] !== 'string') return [entry]
+        const refs = Object.values(tab.store.doc.graphs).flatMap((graph) => Object.values(graph.nodes)
+          .filter((node) => node.type === entry.data!['nodeType'])
+          .map((node) => ({ graphId: graph.id, nodeId: node.id })))
+        return refs.length === 0 ? [entry] : refs.map((ref) => ({ ...entry, refs: [ref] }))
+      })
     batch(() => {
       this.problems.update((problems) => problems.filter((entry) =>
         entry.owner !== tab.id || entry.origin !== 'environment' ||
@@ -10863,9 +10965,10 @@ export class AppState {
       }
     } catch (e) {
       if (!current()) return
-      if (e instanceof EngineNotReadyError && backend.protocol === 'dinkster') {
+      if ((e instanceof EngineNotReadyError || isLibraryPauseError(e)) && backend.protocol === 'dinkster') {
         backend.schemaState.set({ status: 'waiting' })
-        this.log('info', backend.label, `engine not ready (${e.state}); waiting for the supervisor`)
+        const reason = e instanceof EngineNotReadyError ? e.state : 'library paused'
+        this.log('info', backend.label, `engine not ready (${reason}); waiting for the supervisor`)
         return
       }
       // Not a workflow problem: the Engine panel and status bar say it.
@@ -10892,9 +10995,11 @@ export class AppState {
       get: () => backend.supervisor.get(),
       set: (status) => backend.supervisor.set(status),
       onReady: () => {
-        // The 503 gate may have rejected the startup schema fetch; the
-        // engine answering healthy is the moment to try again.
-        if (backend.registry.get() === undefined) void this.schemaRefreshes.get(backend)?.()
+        // The 503 gate or a library pause may have deferred schema loading;
+        // the engine answering healthy without a pause retries it.
+        if (backend.registry.get() === undefined || backend.schemaState.get().status !== 'ready') {
+          void this.schemaRefreshes.get(backend)?.()
+        }
       },
     })
     this.supervisorPolls.set(backend.id, () => {

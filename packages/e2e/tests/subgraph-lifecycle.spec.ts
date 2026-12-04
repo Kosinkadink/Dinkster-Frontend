@@ -1,6 +1,53 @@
 
 import { expect, nativeTest, openRailPanel, test, waitForWorkspaceReady, subgraphMarkPoint, type Page } from './fixtures.js'
 
+nativeTest('frame corners move without resizing and entered breadcrumbs follow rename Undo', async ({ page }) => {
+  await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$))).*/, (route) => route.fulfill({ status: 503, json: {} }))
+  await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'editor-fixture', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await ready(page)
+  expect(await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    return app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'frame-corner-history', root: 'root',
+      graphs: {
+        root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: { box: { id: 'box', type: '#sub', values: {} } }, links: {}, nets: {}, reroutes: {} },
+        sub: { id: 'sub', name: 'Original name', nextOrdinal: 1, nodes: {}, links: {}, nets: {}, reroutes: {}, boundary: { body: [] } },
+      },
+      view: { graphs: { root: { nodes: { box: { position: { x: 350, y: 180 }, frame: { open: true } } } }, sub: { nodes: {} } } },
+    }, 'Frame history')
+  })).toEqual([])
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.frame !== undefined))).toBe(true)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 }))
+  const geometry = () => page.evaluate(() => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'box')!
+    return { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height }
+  })
+  const before = await geometry()
+  const canvas = (await page.getByTestId('graph-canvas').boundingBox())!
+  await page.mouse.move(canvas.x + before.x, canvas.y + before.y)
+  await page.mouse.down()
+  await page.mouse.move(canvas.x + before.x - 40, canvas.y + before.y - 30, { steps: 5 })
+  await page.mouse.up()
+  await expect.poll(geometry).toEqual({ ...before, x: before.x - 40, y: before.y - 30 })
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const tab = app.activeTab()!
+    await tab.store.undo()
+    await app.dispatchTo(tab, { command: 'node.setTitle', params: { graphId: 'root', nodeId: 'box', title: 'Renamed filter' } })
+    tab.instancePath.set([...tab.instancePath.get(), 'box'])
+    tab.graphStack.set([...tab.graphStack.get(), 'sub'])
+  })
+  const breadcrumb = page.getByTestId('graph-breadcrumb')
+  await expect(breadcrumb).toContainText('Renamed filter')
+  await page.evaluate(async () => window.__dinksterTest!.app.activeTab()!.store.undo())
+  await expect(breadcrumb).toContainText('Original name')
+  await expect(breadcrumb).not.toContainText('Renamed filter')
+  await expect(page.getByTestId('graph-canvas')).toBeVisible()
+})
+
 nativeTest('entered Repeat leaving choices edit only that occurrence and undo in one step', async ({ page }) => {
   await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'leaving-choice-fixture', schemaWire: 2 }, nodes: {},
@@ -61,15 +108,10 @@ nativeTest('entered Repeat leaving choices edit only that occurrence and undo in
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.root!.nodes.other!.region!.outputRoles)).toBeUndefined()
 })
 
-nativeTest('Shift-disconnecting subgraph fan-out keeps wall pins and restores every wire with one Undo', async ({ page }, testInfo) => {
-  await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$))).*/, (route) => route.fulfill({ status: 503, json: {} }))
-  await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
-    schemaVersion: 1, epoch: 1, dinkster: { version: 'wire-removal-fixture', schemaWire: 2 }, nodes: {},
-  } }))
-  await page.routeWebSocket('**/api/events?*', () => {})
+for (const keep of [false, true]) nativeTest(`Shift-disconnecting subgraph fan-out with Keep unused pins ${keep ? 'on' : 'off'} restores every wire with one Undo`, async ({ page }, testInfo) => {
   await page.goto('/')
   await waitForWorkspaceReady(page)
-  expect(await page.evaluate(async () => {
+  expect(await page.evaluate(async (keep) => {
     const app = window.__dinksterTest!.app
     const type = { kind: 'concrete', name: 'IMAGE' } as const
     app.registerSchemas([{
@@ -77,17 +119,20 @@ nativeTest('Shift-disconnecting subgraph fan-out keeps wall pins and restores ev
       body: [{ kind: 'input', id: 'image', type, optional: false }, { kind: 'output', id: 'image', type }],
     }])
     return app.openDocument({
-      format: 'dinkster-workflow', formatVersion: 1, lineage: 'wall-wire-removal', root: 'root',
+      format: 'dinkster-workflow', formatVersion: 1, lineage: crypto.randomUUID(), root: 'root',
       graphs: {
         root: { id: 'root', name: 'Root', nextOrdinal: 10, nets: {}, reroutes: {}, nodes: {
           source: { id: 'source', type: 'Pass', values: {} }, box: { id: 'box', type: '#sub', values: {} },
+          other: { id: 'other', type: '#sub', values: {} }, receiver2: { id: 'receiver2', type: 'Pass', values: {} },
           sink: { id: 'sink', type: 'Pass', values: {} }, receiver: { id: 'receiver', type: 'Pass', values: {} },
         }, links: {
           wall: { id: 'wall', from: { node: 'source', port: 'image' }, to: { node: 'box', port: 'input' } },
           ordinary: { id: 'ordinary', from: { node: 'source', port: 'image' }, to: { node: 'sink', port: 'image' } },
           outgoing: { id: 'outgoing', from: { node: 'box', port: 'output' }, to: { node: 'receiver', port: 'image' } },
+          otherInput: { id: 'otherInput', from: { node: 'source', port: 'image' }, to: { node: 'other', port: 'input' } },
+          otherOutput: { id: 'otherOutput', from: { node: 'other', port: 'output' }, to: { node: 'receiver2', port: 'image' } },
         } },
-        sub: { id: 'sub', name: 'Image filter', nextOrdinal: 10, nets: {}, reroutes: {}, nodes: {
+        sub: { id: 'sub', name: 'Image filter', keepUnusedPins: keep, nextOrdinal: 10, nets: {}, reroutes: {}, nodes: {
           inner: { id: 'inner', type: 'Pass', values: {} }, target: { id: 'target', type: 'Pass', values: {} },
           branch: { id: 'branch', type: 'Pass', values: {} },
         }, links: { ordinary: { id: 'ordinary', from: { node: 'inner', port: 'image' }, to: { node: 'target', port: 'image' } } },
@@ -97,17 +142,70 @@ nativeTest('Shift-disconnecting subgraph fan-out keeps wall pins and restores ev
         ] } },
       },
       view: { graphs: {
-        root: { nodes: { source: { position: { x: 60, y: 100 } }, box: { position: { x: 400, y: 100 }, frame: { open: true } }, sink: { position: { x: 60, y: 420 } }, receiver: { position: { x: 1150, y: 100 } } } },
+        root: { nodes: { source: { position: { x: 60, y: 100 } }, box: { position: { x: 400, y: 100 }, frame: { open: true } }, sink: { position: { x: 60, y: 420 } }, receiver: { position: { x: 1150, y: 100 } },
+          other: { position: { x: 400, y: 620 } }, receiver2: { position: { x: 840, y: 620 } } } },
         sub: { nodes: { inner: { position: { x: 40, y: 80 } }, target: { position: { x: 330, y: 400 } }, branch: { position: { x: 330, y: 240 } } } },
       } },
     }, 'Subgraph wire removal')
-  })).toEqual([])
+  }, keep)).toEqual([])
   await expect.poll(() => page.evaluate(() => 'settle' in window.__dinksterTest!.app.activeTab()!.store)).toBe(true)
-  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(7)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(9)
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.8 }))
-  const before = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs)
+  let before = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs)
   await openRailPanel(page, 'Problems')
   await page.screenshot({ path: testInfo.outputPath('wall-wires-before.png') })
+  const other = await nodePoint(page, await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.findIndex((node) => node.id === 'other')))
+  await page.mouse.click(other.x, other.y, { button: 'right' })
+  const switchItem = page.locator('[data-item-id="core.boundary.keepUnusedPins"]')
+  await expect(switchItem).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('wall-pin-menu.png') })
+  await page.keyboard.press('Escape')
+  await page.getByTestId('graph-canvas').click({ position: { x: 800, y: 650 } })
+  if (!keep) {
+    const point = (where: 'source' | 'bare' | 'pending' | 'inside') => page.evaluate((where) => {
+      const renderer = window.__dinksterTest!.renderer!
+      const scene = renderer.getScene()
+      const frame = scene.nodes.find((node) => node.id === 'box')!
+      const target = where === 'source' ? scene.nodes.find((node) => node.id === 'sink')!
+        : where === 'inside' ? scene.nodes.find((node) => node.source?.nodeId === 'target')! : frame
+      const pin = target.layout.pins.find((pin) => where === 'source' ? pin.direction === 'out'
+        : pin.portId === 'image' && pin.direction === 'in')
+      const x = target.x + (where === 'source' ? target.layout.width : 0)
+      const y = target.y + (where === 'bare' ? target.layout.height * 0.75 : pin!.y)
+      const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+      const viewport = renderer.getViewport()
+      return { x: rect.left + viewport.x + x * viewport.scale, y: rect.top + viewport.y + y * viewport.scale }
+    }, where)
+    const drag = async (from: Awaited<ReturnType<typeof point>>, to: Awaited<ReturnType<typeof point>>) => {
+      await page.mouse.move(from.x, from.y)
+      await page.mouse.down()
+      await page.mouse.move(to.x, to.y, { steps: 12 })
+      await page.mouse.up()
+    }
+    const binding = () => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.sub!.boundary!.body
+      .find((row) => row.kind === 'input' && row.id === 'image'))
+    await drag(await point('source'), await point('bare'))
+    await expect.poll(binding).toMatchObject({ binds: { kind: 'unbound' } })
+    await page.screenshot({ path: testInfo.outputPath('bare-wall-pending.png') })
+    await drag(await point('pending'), await point('inside'))
+    await expect.poll(binding).toMatchObject({ binds: { node: 'target', port: 'image' } })
+    await page.screenshot({ path: testInfo.outputPath('bare-wall-bound.png') })
+    const wall = await point('pending')
+    await page.keyboard.down('Shift')
+    await page.mouse.move(wall.x, wall.y)
+    await page.mouse.down()
+    await page.mouse.move(wall.x + 20, wall.y, { steps: 3 })
+    const canvas = (await page.getByTestId('graph-canvas').boundingBox())!
+    await page.mouse.move(canvas.x + 950, canvas.y + 650, { steps: 8 })
+    await page.mouse.up()
+    await page.keyboard.up('Shift')
+    await expect.poll(binding).toBeUndefined()
+    await page.screenshot({ path: testInfo.outputPath('bare-wall-gone.png') })
+    for (let undo = 0; undo < 3; undo++) await page.keyboard.press('Control+z')
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.sub!.boundary)).toEqual(before.sub!.boundary)
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.root!.links)).toEqual(before.root!.links)
+    before = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs)
+  }
   for (const source of ['source', 'inner', 'input-open', 'output-open', 'entered', 'input-entered', 'output-entered']) {
     if (source === 'entered') {
       const mark = await subgraphMarkPoint(page, 'box')
@@ -117,8 +215,30 @@ nativeTest('Shift-disconnecting subgraph fan-out keeps wall pins and restores ev
     }
     const entered = source === 'entered' || source.endsWith('entered')
     await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().graphId)).toBe(entered ? 'sub' : 'root')
-    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.length)).toBe(entered ? 4 : 7)
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.length)).toBe(entered ? 4 : 9)
     const linkCount = await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.length)
+    if (source === 'entered') await page.screenshot({ path: testInfo.outputPath('wall-entered-before.png') })
+    if (source === 'inner' || source === 'entered') {
+      const point = await page.evaluate(() => {
+        const renderer = window.__dinksterTest!.renderer!
+        const link = renderer.getScene().links.find((link) => link.boundary && (link.to.kind === 'boundary' ? link.to.side === 'outputs' : link.to.kind === 'port' && link.to.port === 'output'))!
+        const viewport = renderer.getViewport()
+        const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+        return { x: rect.left + viewport.x + (link.x1 + link.x2) / 2 * viewport.scale,
+          y: rect.top + viewport.y + (link.y1 + link.y2) / 2 * viewport.scale }
+      })
+      await page.mouse.click(point.x, point.y, { button: 'right' })
+      await page.locator('[data-item-id="core.link.delete"]').click()
+      await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.length)).toBeLessThan(linkCount)
+      expect(await page.evaluate(() => !!window.__dinksterTest!.app.activeTab()!.store.doc.graphs.root!.links.otherOutput)).toBe(keep)
+      expect(await page.evaluate(() => !!window.__dinksterTest!.app.activeTab()!.store.doc.graphs.root!.links.outgoing)).toBe(keep)
+      await page.screenshot({ path: testInfo.outputPath(`wall-delete-${source}-after.png`) })
+      await page.getByTestId('graph-canvas').focus()
+      await page.keyboard.press('Control+z')
+      await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.length)).toBe(linkCount)
+      expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs)).toEqual(before)
+      await expect(page.getByText(/was disconnected in 1 other place/)).toHaveCount(0)
+    }
     const point = await page.evaluate((source) => {
       const renderer = window.__dinksterTest!.renderer!
       const scene = renderer.getScene()
@@ -147,16 +267,21 @@ nativeTest('Shift-disconnecting subgraph fan-out keeps wall pins and restores ev
     const graph = source === 'source' ? 'root' : 'sub'
     const inputWall = source.startsWith('input-')
     const outputWall = source.startsWith('output-')
-    await expect.poll(() => page.evaluate((graph) => Object.keys(window.__dinksterTest!.app.activeTab()!.store.doc.graphs[graph]!.links), graph)).toEqual(graph === 'root' ? ['outgoing'] : inputWall || outputWall ? ['ordinary'] : [])
+    await expect.poll(() => page.evaluate((graph) => Object.keys(window.__dinksterTest!.app.activeTab()!.store.doc.graphs[graph]!.links), graph)).toEqual(graph === 'root' ? ['outgoing', 'otherOutput'] : inputWall || outputWall ? ['ordinary'] : [])
+    if (graph === 'sub' && !keep) {
+      const text = `A wire ${inputWall ? 'into' : 'out of'} Image filter was disconnected in 1 other place.`
+      await expect(page.getByText(text, { exact: true }).last()).toBeVisible()
+      await expect.poll(() => page.evaluate((lost) => Object.hasOwn(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.root!.links, lost), inputWall ? 'otherInput' : 'otherOutput')).toBe(false)
+    }
     if (graph === 'sub') await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.sub!.boundary!.body
-      .filter((entry) => entry.kind === 'output'))).toEqual(inputWall ? before.sub!.boundary!.body.filter((entry) => entry.kind === 'output') : [
+      .filter((entry) => entry.kind === 'output'))).toEqual(inputWall ? before.sub!.boundary!.body.filter((entry) => entry.kind === 'output') : !keep ? [] : [
         { kind: 'output', id: 'output', displayName: 'image', binds: { kind: 'unbound', type: { kind: 'concrete', name: 'IMAGE' } } },
       ])
     if (inputWall) await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.sub!.boundary!.body
-      .filter((entry) => entry.kind === 'input'))).toEqual([
+      .filter((entry) => entry.kind === 'input'))).toEqual(!keep ? [] : [
         { kind: 'input', id: 'input', displayName: 'image', binds: { kind: 'unbound', type: { kind: 'concrete', name: 'IMAGE' } } },
       ])
-    if (source.endsWith('open')) await expect.poll(() => page.evaluate((input) => {
+    if (keep && source.endsWith('open')) await expect.poll(() => page.evaluate((input) => {
       const renderer = window.__dinksterTest!.renderer!
       const frame = renderer.getScene().nodes.find((node) => node.id === 'box')!
       const pin = frame.layout.pins.find((pin) => pin.portId === (input ? 'input' : 'output'))!
@@ -164,8 +289,12 @@ nativeTest('Shift-disconnecting subgraph fan-out keeps wall pins and restores ev
       return document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect().top + viewport.y + (frame.y + pin.y) * viewport.scale
     }, inputWall)).toBe(point.y)
     await page.screenshot({ path: testInfo.outputPath(`wall-${source}-after.png`) })
+    if (graph === 'sub' && !keep) {
+      await page.getByTestId('graph-canvas').focus()
+    }
     await page.keyboard.press('Control+z')
     await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs)).toEqual(before)
+    await expect(page.getByText(/was disconnected in 1 other place/)).toHaveCount(0)
     await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.length)).toBe(linkCount)
     if (source === 'inner') await page.screenshot({ path: testInfo.outputPath('wall-open-one-undo.png') })
   }

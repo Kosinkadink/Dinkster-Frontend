@@ -247,6 +247,7 @@ for (const theme of ['dark'] as const) {
       expect(response.ok()).toBe(true)
       expect(response.headers()['content-type']).toContain('image/png')
     }
+    await waitForWorkspaceReady(page)
     await page.evaluate(() => {
       const app = window.__dinksterTest!.app as unknown as {
         readonly backends: { get(): readonly { readonly templatesEnabled: { set(value: boolean): void } }[] }
@@ -290,16 +291,18 @@ for (const theme of ['dark'] as const) {
     const badgeBox = (await attention.boundingBox())!
     expect(badgeBox.y).toBeLessThan(layoutBox.y)
     expect(badgeBox.x + badgeBox.width).toBeGreaterThan(layoutBox.x + layoutBox.width)
-    await layout.click()
-    const right = page.getByRole('menuitemcheckbox', { name: /^Right panel, 1 problem/ })
-    await expect(right.locator('.dinkster-attention')).toHaveText('1')
-    await page.keyboard.press('Escape')
-    await expect(layout).toBeFocused()
-    await trigger.click()
-    await expect(trigger).toHaveAttribute('aria-expanded', 'true')
-    await page.keyboard.press('Escape')
-    await expect(trigger).toHaveAttribute('aria-expanded', 'false')
-    await expect(trigger).toBeFocused()
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await layout.click()
+      const right = page.getByRole('menuitemcheckbox', { name: /^Right panel, 1 problem/ })
+      await expect(right.locator('.dinkster-attention')).toHaveText('1')
+      await page.keyboard.press('Escape')
+      await expect(layout).toBeFocused()
+      await trigger.click()
+      await expect(trigger).toHaveAttribute('aria-expanded', 'true')
+      await page.keyboard.press('Escape')
+      await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+      await expect(trigger).toBeFocused()
+    }
   })
 
 }

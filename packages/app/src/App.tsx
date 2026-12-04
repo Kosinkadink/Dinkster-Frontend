@@ -59,6 +59,7 @@ import { ProductButton as SharedProductButton, ProductConfirmation, ProductConfi
 import PanelTop from 'lucide-solid/icons/panel-top'
 import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal'
 import type { ShellNavigation } from './Shell.js'
+import { createLibraryErrorTracker } from './home-recovery.js'
 import { AccountControl, createAccountSession, MachineSignInDialog } from './AccountControl.js'
 import '@dinkster/ui/styles.css'
 import { ProductEmptyState } from './ProductSurfaces.js'
@@ -415,6 +416,9 @@ export function App(props: {
   useFieldFocus()
   const app = props.app
   const homeRecovery = props.shell?.recovery
+  const standaloneLibraryErrors = homeRecovery ? undefined : createLibraryErrorTracker()
+  const libraryError = () => homeRecovery ? homeRecovery.libraryError() : standaloneLibraryErrors?.error()
+  const dismissLibraryError = () => homeRecovery ? homeRecovery.dismissLibraryError() : standaloneLibraryErrors?.dismiss()
   app.homeRecovery = homeRecovery
   onCleanup(() => app.dispose())
   const browserParams = new URLSearchParams(window.location.search)
@@ -1511,6 +1515,7 @@ export function App(props: {
     }
     return <RunRow entry={p.exec} name={runName(p.exec)} workflow={runName(p.exec)}
       statusInNote all={p.all} testId="execution-row" nodeTitle={runtimeNodeTitle}
+      unconfirmed={app.store.isUnconfirmed(p.exec.ref)}
       cancelling={cancelling().has(executionKey(p.exec.ref))}
       onCancel={() => { void app.cancelExecution(p.exec.ref) }}
       onOpen={() => { void app.openExecutionView(p.exec.ref) }}
@@ -3553,6 +3558,15 @@ export function App(props: {
               <p>{message('shell.workflow.unavailable.description')}</p>
               <ProductButton icon={PanelTop} type="button" onClick={redockCurrentWindow}>{message('shell.window.moveToMain')}</ProductButton>
             </div>
+          </Show>
+          <Show when={paneFocused() && libraryError()}>
+            {(problem) => (
+              <div class="canvas-library-error-banner dinkster-root" data-testid="library-error-banner">
+                <ProductErrorBanner onDismiss={dismissLibraryError}>
+                  {problem()}
+                </ProductErrorBanner>
+              </div>
+            )}
           </Show>
           <Show when={paneActiveTab()}><div class="canvas-stage-toolbar" ref={(toolbar) => {
             onMount(() => {
