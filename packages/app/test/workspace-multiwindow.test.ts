@@ -747,7 +747,7 @@ describe('AppState multi-window workspace', () => {
   })
 
   it('keeps background edits through unchanged promotion but refuses a changed or closed workflow', async () => {
-    for (const change of ['none', 'edit', 'close'] as const) {
+    for (const change of ['none', 'during-edit', 'edit', 'close'] as const) {
       const authority = new SharedWorkerDocumentAuthority()
       const renderers: MemoryPort[] = []
       const factory: SharedWorkerPortFactory = () => {
@@ -763,24 +763,42 @@ describe('AppState multi-window workspace', () => {
       const app = createEditableApp()
       await app.openDocument(workflow(), 'Shared workflow')
       const tab = app.activeTab()!
-      const promotion = app.enableWorkspaceAuthority(factory, authorityFactories().workspace)
-      await vi.waitFor(() => expect(renderers.length).toBeGreaterThan(0))
-      const edit = app.dispatchEditInBackground(tab, {
+      let evaluated!: () => void
+      const ready = new Promise<void>((resolve) => { evaluated = resolve })
+      let release!: () => void
+      const held = new Promise<void>((resolve) => { release = resolve })
+      if (change === 'during-edit') {
+        const prepare = app.prepareEditInBackground.bind(app)
+        vi.spyOn(app, 'prepareEditInBackground').mockImplementationOnce(async (...args) => {
+          const result = await prepare(...args)
+          evaluated()
+          await held
+          return result
+        })
+      }
+      const dispatch = () => app.dispatchEditInBackground(tab, {
         command: 'node.setTitle', params: { graphId: 'g0', nodeId: 'n1', title: 'Background edit' },
       }, () => undefined)
+      let edit = change === 'during-edit' ? dispatch() : undefined
+      if (edit !== undefined) await ready
+      const promotion = app.enableWorkspaceAuthority(factory, authorityFactories().workspace)
+      await vi.waitFor(() => expect(renderers.length).toBeGreaterThan(0))
+      edit ??= dispatch()
       if (change === 'edit') expect((await app.dispatchTo(tab, {
         command: 'node.setTitle', params: { graphId: 'g0', nodeId: 'n1', title: 'Newer edit' },
       })).ok).toBe(true)
       if (change === 'close') app.closeTab(tab.id)
       renderers.forEach((renderer) => renderer.release())
       await promotion
+      release()
       const result = await edit
-      expect(result.ok, change).toBe(change === 'none')
+      const accepted = change === 'none' || change === 'during-edit'
+      expect(result.ok, change).toBe(accepted)
       const current = app.tabs.get().find((candidate) => candidate.id === tab.id)
       if (change === 'close') expect(current).toBeUndefined()
       else {
-        expect(current!.store.doc.graphs.g0!.nodes.n1!.title).toBe(change === 'none' ? 'Background edit' : 'Newer edit')
-        if (change === 'none') {
+        expect(current!.store.doc.graphs.g0!.nodes.n1!.title).toBe(accepted ? 'Background edit' : 'Newer edit')
+        if (accepted) {
           expect(current!.store.undo()).toBe(true)
           expect(current!.store.doc.graphs.g0!.nodes.n1!.title).toBeUndefined()
         }

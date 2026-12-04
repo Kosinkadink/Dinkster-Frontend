@@ -7777,7 +7777,8 @@ export class AppState {
   dispatchEditInBackground(tab: Tab, invocation: CommandInvocation,
     reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics)): Promise<CommandOutcome> {
     if (isReadOnlyTab(tab)) return Promise.resolve(this.dispatchTo(tab, invocation, reportFailure))
-    const restoredOrder = this.restoringPendingEdits.delete(invocation) ? this.pendingEditAuthority.get(invocation)!.order : undefined
+    const order = this.restoringPendingEdits.delete(invocation)
+      ? this.pendingEditAuthority.get(invocation)!.order : ++this.pendingEditOrder
     const owned = ownJson(invocation, { undefinedProps: 'reject' })
     if (!owned.ok) {
       const diagnostics = [diag('error', 'command', 'command.params.notJson', `${invocation.command}: invocation is not JSON: ${owned.reason}`)]
@@ -7785,25 +7786,10 @@ export class AppState {
       return Promise.resolve({ ok: false, diagnostics })
     }
     invocation = owned.value as unknown as CommandInvocation
-    const promotion = this.workspacePromotions.get(tab.id)
-    if (promotion?.tab.store === tab.store) {
-      const document = tab.store.doc
-      const revision = tab.store.revision
-      const backend = this.backendForTab(tab)
-      const stack = tab.graphStack.get()
-      const path = tab.instancePath.get()
-      return promotion.promise.then(() => {
-        const current = this.liveTabContinuing(tab.store)
-        if (!this.disposed && tab.store.doc === document && tab.store.revision === revision &&
-          current !== undefined && this.backendForTab(current) === backend && current.graphStack.get() === stack && current.instancePath.get() === path &&
-          canonicalJson(current.store.doc) === canonicalJson(document)) return this.dispatchEditInBackground(current, invocation, reportFailure)
-        const diagnostics = [diag('error', 'command', 'command.candidate.stale', 'Command context changed')]
-        reportFailure(diagnostics)
-        return { ok: false, diagnostics }
-      })
-    }
-    const order = restoredOrder ?? ++this.pendingEditOrder
     const store = tab.store
+    const document = store.doc
+    const revision = store.revision
+    const backend = this.backendForTab(tab)
     const stack = tab.graphStack.get()
     const path = tab.instancePath.get()
     const current = (): boolean => !this.disposed && this.tabs.get().includes(tab) && tab.store === store &&
@@ -7813,6 +7799,8 @@ export class AppState {
     const run = async (): Promise<CommandOutcome> => {
       let outcome: CommandOutcome
       try {
+        const promotion = this.workspacePromotions.get(tab.id)
+        if (promotion?.tab.store === store) await promotion.promise
         while (true) {
           // An acknowledgment replaces a shared session's evaluation store.
           // The confirmed baseline includes any active catch-up, not only submissions.
@@ -7842,6 +7830,16 @@ export class AppState {
         if (authority.cancelled) return { ok: false, diagnostics: [] }
         outcome = { ok: false, diagnostics: [diag('error', 'command', 'command.threw',
           `${invocation.command}: ${error instanceof Error ? error.message : String(error)}`)] }
+      }
+      if (!outcome.ok && !current() && !this.disposed && !authority.cancelled &&
+          outcome.diagnostics.length > 0 && outcome.diagnostics.every((diagnostic) =>
+            diagnostic.code === 'command.candidate.stale' || diagnostic.code === 'command.threw')) {
+        const promoted = this.liveTabContinuing(store)
+        if (promoted !== undefined && promoted.store !== store && store.doc === document && store.revision === revision &&
+            this.backendForTab(promoted) === backend && promoted.graphStack.get() === stack && promoted.instancePath.get() === path &&
+            canonicalJson(promoted.store.doc) === canonicalJson(document)) {
+          return this.dispatchEditInBackground(promoted, invocation, reportFailure)
+        }
       }
       if (!outcome.ok) reportFailure(outcome.diagnostics)
       return outcome
