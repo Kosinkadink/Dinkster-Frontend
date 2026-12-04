@@ -56,8 +56,9 @@ import {
   schemaResolverForCommand,
 } from './command-support.js'
 import { boundaryItems, withBoundaryItems } from '../format/document.js'
-import { documentPrimitiveResolver } from '../compile/compile.js'
+import { documentNodeResolver, documentPrimitiveResolver } from '../compile/compile.js'
 import { primitiveOf } from '../primitive.js'
+import { solveGraphTypes } from '../schema/solve.js'
 
 // Finite only (CO2): NaN/Infinity are not JSON and would poison geometry.
 const isVec2 = (v: Json | undefined): v is JsonObject & { x: number; y: number } =>
@@ -389,6 +390,17 @@ const regionSetPortRole: CommandDefinition = {
       }
     }
     tx.set(['graphs', graphId, 'nodes', nodeId, 'region'], next as Json)
+    if (region.kind === 'repeat' && params.role === 'broadcast' && region.elementPorts?.includes(params.portId)) {
+      const resolve = schemaResolverForCommand(tx.current, context)
+      if (resolve !== undefined) {
+        const resolveNode = documentNodeResolver(tx.current, resolve)
+        const solved = solveGraphTypes(tx.current.graphs[graphId]!, resolve, { resolveNode: (node) => resolveNode(graphId, node) })
+        if (solved.diagnostics.some((diagnostic) => diagnostic.code === 'solve.listIntoScalar' &&
+            diagnostic.refs?.some((ref) => ref.nodeId === nodeId && ref.portId === params.portId))) {
+          return [err('region.listNeedsEachItem', 'Cannot use the same value every time: a list is wired here, so this input repeats for each item.')]
+        }
+      }
+    }
     return []
   },
 }

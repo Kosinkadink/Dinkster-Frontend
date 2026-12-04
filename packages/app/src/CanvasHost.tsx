@@ -1767,7 +1767,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     if (diagnostic.code !== 'Frozen' && diagnostic.code !== 'subgraph.extract.mixedSurfaces' &&
       diagnostic.code !== 'replacement.unstable' && input === undefined) {
       props.app.showTransientStatus((diagnostic?.code.startsWith('solve.') || diagnostic?.code === 'subgraph.flatten.repeatUnsupported' ||
-        diagnostic?.code === 'subgraph.flatten.modeUnsupported' || diagnostic?.code === 'clipboard.recursive') && diagnostic.message
+        diagnostic?.code === 'subgraph.flatten.modeUnsupported' || diagnostic?.code === 'clipboard.recursive' ||
+        diagnostic?.code === 'region.listNeedsEachItem') && diagnostic.message
         ? diagnostic.message : message(diagnostic?.code === 'dynamic.notReorderable'
           ? 'canvas.members.cannotReorder' : 'canvas.editRefused'), { tone: 'info' }, 'canvas-gesture-refusal')
       return
@@ -5653,7 +5654,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if ((item.id.startsWith('core.member.') || item.id.startsWith('core.widget.representation.') || item.id.startsWith('core.repeat.carry') || item.id === 'core.widget.histogramVisibility' || item.id === 'core.region.until.disconnect') && refuseFrozenEdit()) return
       if (item.action.kind === 'command') {
         const before = m.tab.store.doc
-        void Promise.resolve(props.app.dispatchTo(m.tab, item.action.invocation)).then((outcome) => {
+        void Promise.resolve(props.app.dispatchTo(m.tab, item.action.invocation,
+          item.action.invocation.command === 'region.setPortRole' ? reportGestureRefusal : undefined)).then((outcome) => {
           if (outcome.ok && activeTab() === m.tab)
             showUnusedPinNotices(props.app, m.tab, before, outcome.doc, m.editPath)
         })
