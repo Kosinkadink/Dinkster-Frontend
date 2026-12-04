@@ -207,8 +207,9 @@ test('Problems keeps root refs and workflow-wide notices out of the current subg
     await expect(first).not.toContainText('Inner rule failed in second')
     await expect(second).toContainText('Inner rule failed in second')
     await expect(second).not.toContainText('Inner rule failed in first')
-    await expect(first).toContainText('Definition rule failed')
-    await expect(second).toContainText('Definition rule failed')
+    const shared = panel.getByRole('group', { name: 'Inner source', exact: true }).filter({ hasText: '2 places' })
+    await expect(shared).toContainText('Definition rule failed')
+    await expect(panel.getByTestId('problem-box-line').filter({ hasText: 'Definition rule failed' })).toHaveCount(1)
   }
   await root.click()
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.instancePath.get())).toEqual([])
@@ -504,7 +505,8 @@ test('pointing at a pin with a problem opens nothing; the message is in the node
     }
   })
   await page.mouse.move(point.x, point.y)
-  await expect(page.getByTestId('app-tooltip')).toContainText('Input: input', { timeout: 1_500 })
+  await expect(page.getByTestId('app-tooltip')).toContainText('input', { timeout: 1_500 })
+  await expect(page.getByTestId('app-tooltip')).toContainText('INT')
   await expect(page.getByTestId('app-tooltip')).not.toContainText('cannot feed')
   await expect(page.getByTestId('problem-box')).toHaveCount(0)
 })
