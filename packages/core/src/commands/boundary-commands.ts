@@ -72,12 +72,12 @@ const boundaryAddBinding: CommandDefinition = {
     if (!isObj(params) || typeof params.itemId !== 'string') return []
     const def = graphOf(doc, params.graphId)
     const found = def && findItem(def, 'inputs', params.itemId)
-    if (!def || found === undefined || (found.item.binds.kind !== 'construct' && found.item.binds.kind !== 'port')) return []
-    const binding = bindingFromParams({ ...params, kind: found.item.binds.kind }, 'inputs')
+    if (!def || found === undefined || found.item.binds.kind === 'widgetTap') return []
+    const binding = bindingFromParams({ ...params, kind: found.item.binds.kind === 'unbound' ? 'port' : found.item.binds.kind }, 'inputs')
     const resolve = schemaResolverForCommand(doc, context)
     if (binding === undefined || resolve === undefined) return []
     const resolveNode = (node: typeof def.nodes[string]) => documentNodeResolver(doc, resolve)(def.id, node)
-    if (found.item.binds.kind === 'port' && binding.kind === 'port') {
+    if ((found.item.binds.kind === 'port' || found.item.binds.kind === 'unbound') && binding.kind === 'port') {
       const resolver = documentResolver(doc, resolve)
       const schema = deriveBoundarySchema(def, resolver, undefined, resolveNode).schema
       const source = schema === undefined ? undefined : inputsOf(schema).find((input) => input.id === found.item.id)
@@ -156,7 +156,8 @@ const boundaryAddBinding: CommandDefinition = {
           `boundary.addBinding: no boundary input '${params.itemId}' in graph '${String(params.graphId)}' (fan-out is input-side only)`,
         ),
       ]
-    if (found.item.binds.kind !== 'port' && found.item.binds.kind !== 'construct')
+    if (found.item.binds.kind !== 'port' && found.item.binds.kind !== 'construct' &&
+        !(found.item.binds.kind === 'unbound' && found.item.binds.viaReroute === undefined))
       return [
         err(
           'boundary.bindKind',
@@ -174,11 +175,15 @@ const boundaryAddBinding: CommandDefinition = {
           `boundary.addBinding: inner input '${params.node}/${params.port}' is already bound by a boundary input`,
         ),
       ]
-    const entry = bindingFromParams({ ...params, kind: found.item.binds.kind }, 'inputs')
+    const entry = bindingFromParams({ ...params, kind: found.item.binds.kind === 'unbound' ? 'port' : found.item.binds.kind }, 'inputs')
     if (entry === undefined) return [err('params.invalid', 'boundary.addBinding: params must identify an input binding')]
     const conflict = itemConflict('boundary.addBinding', def, entry)
     if (conflict !== undefined) return [conflict]
     if (entry.kind === 'port') removeDriver(def, def.id, entry.viaReroute === undefined ? entry : { reroute: entry.viaReroute }, tx)
+    if (found.item.binds.kind === 'unbound') {
+      tx.set([...found.path, 'binds'], entry as unknown as Json)
+      return []
+    }
     tx.set(
       [...found.path, 'alsoBinds'],
       [...(found.item.alsoBinds ?? []), entry] as unknown as Json,
@@ -365,11 +370,13 @@ const boundaryAddItem: CommandDefinition = {
   run(doc, params, tx, context) {
     if (isObj(params) && params.kind === 'unbound' && isSide(params.side)) {
       const def = graphOf(doc, params.graphId)
-      const binding = { kind: 'unbound', type: params.type, viaReroute: params.viaReroute }
+      const binding = { kind: 'unbound', type: params.type,
+        ...(params.viaReroute === undefined ? {} : { viaReroute: params.viaReroute }) }
       if (!def || typeof params.itemId !== 'string' || params.itemId.length === 0 ||
-          typeof params.displayName !== 'string' || typeof params.viaReroute !== 'string' ||
-          def.reroutes[params.viaReroute] === undefined || validateBoundaryBindingShape(binding).length > 0)
-        return [err('params.invalid', 'boundary.addItem: a junction slot needs its type, name, item id and existing junction')]
+          typeof params.displayName !== 'string' ||
+          (params.viaReroute !== undefined && (typeof params.viaReroute !== 'string' || def.reroutes[params.viaReroute] === undefined)) ||
+          validateBoundaryBindingShape(binding).length > 0)
+        return [err('params.invalid', 'boundary.addItem: an unbound slot needs its type, name, item id and, if supplied, an existing junction')]
       if (idTaken(def, binding as BoundaryBinding, params.itemId))
         return [err('boundary.duplicateId', `boundary.addItem: boundary item '${params.itemId}' already exists`)]
       appendItem(tx, def, params.side, binding as BoundaryBinding, { itemId: params.itemId, displayName: params.displayName })
