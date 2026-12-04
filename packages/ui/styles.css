@@ -2049,7 +2049,7 @@ button.dinkster-row-main { cursor: pointer; }
 .menu-submenu-caret { width: 0; height: 0; margin-left: auto; border-top: 4px solid transparent; border-bottom: 4px solid transparent; border-left: 5px solid currentColor; }
 .menu-hint + .menu-submenu-caret, .menu-shortcut + .menu-submenu-caret { margin-left: var(--dinkster-space-4); }
 .menu-check { width: 6px; height: 6px; border-radius: var(--dinkster-radius-capsule); flex: none; }
-.menu-item.checked .menu-check { background: var(--dinkster-accent-border); }
+.menu-item.checked .menu-check, .combo-option.checked .menu-check { background: var(--dinkster-accent-border); }
 .menu-separator { height: 1px; margin: var(--dinkster-space-4) var(--dinkster-space-12); background: var(--dinkster-border-subtle); }
 /* A gallery frame holding one open context menu. */
 .dinkster-context-menu-stage { width: 280px; height: 320px; }
