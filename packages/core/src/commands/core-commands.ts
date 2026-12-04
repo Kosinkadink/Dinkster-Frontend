@@ -278,8 +278,8 @@ const regionSetRepeat: CommandDefinition = {
       }
       if (parent?.id !== graphId || topology.owner.node !== nodeId) continue
       for (const [id, link] of Object.entries(topology.links)) {
-        if ([link.from, link.to].some((endpoint) => endpoint.kind === 'body' &&
-            isPortEndpoint(endpoint.endpoint) && endpoint.endpoint.node === '$region'))
+        if (link.to.kind === 'body' && isPortEndpoint(link.to.endpoint) &&
+            link.to.endpoint.node === '$region' && link.to.endpoint.port === 'until')
           tx.remove(['occurrenceTopologies', key, 'links', id])
       }
     }

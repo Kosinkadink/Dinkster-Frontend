@@ -907,13 +907,16 @@ describe('region compile lowering', () => {
     const region = result.artifact.dinksterGraph!.nodes.n0 as { region: { body: { nodes: Record<string, { inputs: Record<string, unknown> }> } } }
     expect(region.region.body.nodes.indexSink!.inputs.index).toEqual({ $link: { node: '$region', output: 'index' } })
 
-    const ordinary = structuredClone(document)
-    delete (ordinary.graphs.root!.nodes.n0 as { region?: RegionContract }).region
-    expect(planOccurrenceLinkCommand(ordinary, schema, {
-      command: 'occurrence.link.connect', owner, bodyGraph: 'body',
-      from: { kind: 'body', endpoint: { node: '$region' as never, port: 'index' as never } },
-      to: { kind: 'body', endpoint: { node: 'indexSink' as never, port: 'index' as never } },
-    })).toBeUndefined()
+    expect(session.dispatch({ command: 'region.setRepeat', params: { graphId: 'root', nodeId: 'n0', enabled: false } }).ok).toBe(true)
+    const ordinary = compile({
+      document: session.doc, revision: 2, resolve: schema, scope: { kind: 'full' },
+      connection: asConnectionId('index'), schemaHash: 'index', graphFeatures: ['regions'],
+    })
+    expect(ordinary.ok, JSON.stringify(!ordinary.ok && ordinary.diagnostics)).toBe(true)
+    if (!ordinary.ok) return
+    expect(ordinary.artifact.dinksterGraph!.nodes['n0.indexSink']!.inputs.index).toEqual({ $typed: { type: 'INT', value: 0 } })
+    expect(session.undo()).toBe(true)
+    expect(session.doc).toEqual(reopened.document)
     expect(planOccurrenceLinkCommand(document, schema, {
       command: 'occurrence.link.connect', owner, bodyGraph: 'body',
       from: { kind: 'body', endpoint: { node: '$region' as never, port: 'unknown' as never } },
@@ -1423,7 +1426,7 @@ describe('region commands and atomic composition', () => {
     expect(store.doc).toEqual(doc)
   })
 
-  it('turns Repeat off with its count wiring and round links without editing a shared body or another occurrence', () => {
+  it('turns Repeat off without losing counter wiring or editing a shared body or another occurrence', () => {
     const doc = structuredClone(documentWith({ kind: 'repeat', countPort: '$times', statePorts: ['state'],
       outputRoles: { result: { kind: 'state', statePort: 'state' } } }))
     const root = doc.graphs.root!
@@ -1448,7 +1451,7 @@ describe('region commands and atomic composition', () => {
     expect(store.doc.graphs.root!.nodes.n0!.values).toEqual({ item: [], state: 0, other: 0 })
     expect(store.doc.graphs.root!.links).toEqual({})
     expect(boundaryItems(store.doc.graphs.root!.boundary, 'inputs')[0]!.binds).toEqual({ kind: 'port', node: 'n1', port: '$times' })
-    expect(store.doc.occurrenceTopologies!.n0!.links).toEqual({})
+    expect(store.doc.occurrenceTopologies!.n0!.links).toEqual(doc.occurrenceTopologies!.n0!.links)
     expect(store.doc.occurrenceTopologies!.n1).toEqual(doc.occurrenceTopologies!.n1)
     expect(store.doc.graphs.root!.nodes.n1).toEqual(doc.graphs.root!.nodes.n1)
     expect(store.doc.graphs.body).toEqual(doc.graphs.body)

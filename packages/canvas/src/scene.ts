@@ -2737,9 +2737,11 @@ export function buildScene(input: BuildSceneInput): Scene {
       })
     }
 
-    const regionIndexSlots: BoundarySlotInfo[] = ownerNode?.region === undefined ? [] : [{
+    const hasCounter = connections.some((connection) => isPortEndpoint(connection.from) &&
+      connection.from.node === DINKSTER_REGION_PSEUDO_NODE && connection.from.port === 'index')
+    const regionIndexSlots: BoundarySlotInfo[] = ownerNode?.region === undefined && !hasCounter ? [] : [{
       id: REGION_INDEX_SLOT,
-      label: ownerNode.region.kind === 'repeat' ? 'counter' : 'round',
+      label: ownerNode?.region === undefined || ownerNode.region.kind === 'repeat' ? 'counter' : 'round',
       type: { kind: 'concrete', name: 'INT' },
       regionIndex: true,
     }]

@@ -2491,7 +2491,7 @@ function compileImpl(
       const enclosingRegion = regionPseudoRef !== undefined
         ? [...regions.values()].find((region) => region.childId === defId && pathKey(region.childPath) === pathKey(path))
         : undefined
-      const regionIndexRef = regionPseudoRef?.port === 'index' && enclosingRegion !== undefined
+      const regionIndexRef = regionPseudoRef?.port === 'index' && path.length > 0
         ? regionPseudoRef
         : undefined
       if (regionPseudoRef !== undefined && regionIndexRef === undefined) {
@@ -2525,7 +2525,9 @@ function compileImpl(
         if (regionIndexRef !== undefined) {
           const consumer = flat.get(dst.runtimeId)
           if (!consumer) continue
-          consumer.inputs[dst.inputId] = { $link: { node: DINKSTER_REGION_PSEUDO_NODE, output: 'index' } }
+          consumer.inputs[dst.inputId] = enclosingRegion === undefined
+            ? typedLiteralWire('INT', 0)
+            : { $link: { node: DINKSTER_REGION_PSEUDO_NODE, output: 'index' } }
           consumer.linkedInputs.add(dst.inputId)
           recordSuccessfulDelivery(dst)
           continue
