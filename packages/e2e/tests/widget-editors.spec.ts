@@ -1081,19 +1081,19 @@ test('mouse-opened Repeat choices ignore earlier keys while keyboard opening kee
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   })
   const picker = page.getByTestId('combo-dropdown')
-  const repeatRowPoint = (inputId: string) => page.evaluate((inputId) => {
+  const repeatRowPoint = () => page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
     const node = renderer.getScene().nodes.find((item) => item.id === 'loop')!
-    const row = node.layout.rows.find((item) => item.valueKey === inputId || (item.repeatPin?.side === 'in' && item.repeatPin.port === inputId))!
+    const row = node.layout.rows.find((item) => item.inputId === '$repeat:in:value')!
     const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
     const viewport = renderer.getViewport()
     return {
-      x: rect.left + (node.x + row.inset + row.width / 2) * viewport.scale + viewport.x,
+      x: rect.left + (node.x + (row.inset ?? 0) + (row.width ?? node.layout.width) / 2) * viewport.scale + viewport.x,
       y: rect.top + (node.y + row.y + row.height / 2) * viewport.scale + viewport.y,
     }
-  }, inputId)
+  })
   const open = async () => {
-    const point = await repeatRowPoint('value')
+    const point = await repeatRowPoint()
     await page.mouse.click(point.x, point.y)
     await expect(picker).toBeFocused()
   }
