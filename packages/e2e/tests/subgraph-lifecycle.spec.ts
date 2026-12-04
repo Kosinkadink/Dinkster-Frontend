@@ -980,7 +980,7 @@ nativeTest('keyboard flatten explains bypass and repeat without exposing other r
     await page.keyboard.press('Control+Shift+F')
     const refusal = page.locator('.dinkster-toast-message')
     await expect(refusal).toBeVisible()
-    await page.screenshot({ path: testInfo.outputPath(`flatten-${mode}.png`) })
+    await page.screenshot({ path: testInfo.outputPath(`flatten-${mode}.png`), animations: 'disabled' })
     if (mode === 'map') {
       await expect(refusal).toContainText('Cannot make that change: it is not supported here.')
       await expect(refusal).not.toContainText('region')
