@@ -174,6 +174,30 @@ describe('problemDisplay', () => {
     expect(compilerProblemMessage({ ...other, message: 'The selected output receives nothing.' }, doc, { resolve })).toBeUndefined()
     expect(uniqueProblemDiagnostics([...result.diagnostics, other], doc)).toHaveLength(2)
     expect(unique[0]!.message).toContain("no port 'removed_output' on 'StoredWork'")
+
+    const missing = structuredClone(doc)
+    Object.assign(missing.graphs.inner!, { nodes: {} })
+    Object.assign(missing.graphs, { independent: { ...missing.graphs.inner!, id: asGraphDefId('independent') } })
+    for (const [instance, definition] of [['second', 'inner'], ['unrelated', 'independent']] as const) {
+      Object.assign(missing.graphs.g0!.nodes, {
+        [instance]: { id: asNodeId(instance), type: `#${definition}`, values: {} },
+        [`${instance}-sink`]: { id: asNodeId(`${instance}-sink`), type: 'Sink', values: {} },
+      })
+      Object.assign(missing.graphs.g0!.links, {
+        [instance]: { id: asLinkId(instance), from: { node: asNodeId(instance), port: asPortId('stored_output') },
+          to: { node: asNodeId(`${instance}-sink`), port: asPortId('value') } },
+      })
+    }
+    const lost = compile({ document: missing, revision: 1, resolve, scope: { kind: 'full' },
+      connection: asConnectionId('local'), schemaHash: 'test' })
+    const warnings = (lost.ok ? lost.artifact.diagnostics : lost.diagnostics).filter((entry) => entry.code === 'boundary.danglingNode')
+    const shared = groupNodeProblems(warnings, missing, 'g0', [])
+    expect(shared.map((group) => ({ node: group.nodeId, places: group.places, count: group.lines.length }))).toEqual([
+      { node: 'instance', places: 2, count: 1 },
+      { node: 'unrelated', places: undefined, count: 1 },
+    ])
+    const badges = deriveNodeProblems({ document: missing, graphId: 'g0', instancePath: [], diagnostics: warnings })
+    expect(Object.keys(badges)).toEqual(['instance', 'second', 'unrelated'])
   })
 
   it('names the nodes of a wire loop by their titles, never their stored ids', () => {

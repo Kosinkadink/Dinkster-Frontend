@@ -851,8 +851,11 @@ export function groupNodeProblems(diagnostics: readonly Diagnostic[], document: 
       !innerRefusals(group, line.row, line.diagnostic.code)) })).filter((group) => group.lines.length > 0)
     const findings = new Map<string, { group: NodeProblemGroup; line: NodeProblemLine }[]>()
     for (const group of result) for (const line of group.lines) {
-      const key = JSON.stringify([group.graphId, group.nodeId ?? group.key, line.row, line.kind,
-        line.diagnostic.code, line.diagnostic.data?.['nodeMessage'] ?? line.diagnostic.message])
+      const boundaryDefinition = line.diagnostic.code === 'boundary.danglingNode' && group.nodeId !== undefined
+        ? subgraphDefIdOf(document.graphs[group.graphId]?.nodes[group.nodeId]?.type ?? '') : undefined
+      const key = JSON.stringify([boundaryDefinition ?? group.graphId,
+        boundaryDefinition === undefined ? group.nodeId ?? group.key : null, line.row, line.kind,
+        line.diagnostic.code, line.diagnostic.data?.['nodeMessage'] ?? line.diagnostic.data?.['compilerMessage'] ?? line.diagnostic.message])
       const entries = findings.get(key) ?? []
       entries.push({ group, line })
       findings.set(key, entries)
@@ -861,7 +864,7 @@ export function groupNodeProblems(diagnostics: readonly Diagnostic[], document: 
     for (const entries of findings.values()) {
       entries.sort((a, b) => (a.group.instancePath?.length ?? 0) - (b.group.instancePath?.length ?? 0))
       const { group, line } = entries[0]!
-      const places = [...new Set(entries.map((entry) => JSON.stringify(entry.group.instancePath)))].sort()
+      const places = [...new Set(entries.map((entry) => JSON.stringify([entry.group.instancePath, entry.group.nodeId])))].sort()
       const key = JSON.stringify([group.graphId, group.nodeId ?? group.key, places])
       const block = merged.get(key) ?? { ...group, key, ...(places.length > 1 ? { places: places.length } : {}), lines: [] }
       block.lines.push(line)
