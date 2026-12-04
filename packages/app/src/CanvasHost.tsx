@@ -6358,12 +6358,69 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       })()
       if (built === undefined) {
         if (previousBuild?.key === key && previousBuild.pathKey === pathKey) {
-          const positioned = withPendingSceneEdits(scene, Object.entries(doc.view.graphs).map(([graphId, view]) => ({
-            command: 'node.move', params: { graphId,
-              positions: Object.fromEntries(Object.entries(view.nodes).flatMap(([id, node]) =>
-                node.position === undefined ? [] : [[id, node.position]])),
-            } as unknown as Json,
-          })))
+          const baseDoc = presentedDocument ?? previousBuild.sourceDocument
+          const interimEdits: CommandInvocation[] = Object.entries(doc.view.graphs).flatMap(([viewGraphId, view]) => {
+            const baseView = baseDoc.view.graphs[viewGraphId]
+            const out: CommandInvocation[] = []
+            const nodePositions = Object.fromEntries(Object.entries(view.nodes).flatMap(([id, node]) =>
+              node.position === undefined ? [] : [[id, node.position]]))
+            if (Object.keys(nodePositions).length > 0) {
+              out.push({ command: 'node.move', params: { graphId: viewGraphId, positions: nodePositions } as unknown as Json })
+            }
+            for (const [id, node] of Object.entries(view.nodes)) {
+              const prev = baseView?.nodes[id]
+              if (node.size !== undefined && (prev?.size?.width !== node.size.width || prev?.size?.height !== node.size.height)) {
+                out.push({ command: 'view.setNodeSize', params: { graphId: viewGraphId, nodeId: id, size: node.size } as unknown as Json })
+              }
+              if (node.frame?.open === true && node.frame.width !== undefined && node.frame.height !== undefined &&
+                  (prev?.frame?.width !== node.frame.width || prev?.frame?.height !== node.frame.height)) {
+                out.push({
+                  command: 'view.setNodeSize',
+                  params: { graphId: viewGraphId, nodeId: id, size: { width: node.frame.width, height: node.frame.height } } as unknown as Json,
+                })
+              }
+              const folded = node.collapsed === true ? node.minimizedPreviewOpen !== true : node.previewFolded === true
+              const prevFolded = prev?.collapsed === true ? prev.minimizedPreviewOpen !== true : prev?.previewFolded === true
+              if (folded !== prevFolded) {
+                out.push({ command: 'view.setPreviewFolded', params: { graphId: viewGraphId, nodeId: id, folded } as unknown as Json })
+              }
+              if (node.color !== prev?.color) {
+                out.push({ command: 'view.setNodeColor', params: { graphId: viewGraphId, nodeId: id, color: node.color ?? null } as unknown as Json })
+              }
+            }
+            const reroutePositions = Object.fromEntries(Object.entries(view.reroutes ?? {}).flatMap(([id, reroute]) =>
+              reroute.position === undefined ? [] : [[id, reroute.position]]))
+            if (Object.keys(reroutePositions).length > 0) {
+              out.push({ command: 'reroute.move', params: { graphId: viewGraphId, positions: reroutePositions } as unknown as Json })
+            }
+            for (const side of ['inputs', 'outputs'] as const) {
+              const pos = view.boundary?.[side]?.position
+              if (pos !== undefined) {
+                out.push({ command: 'view.moveBoundaryNode', params: { graphId: viewGraphId, side, position: pos } as unknown as Json })
+              }
+            }
+            for (const [groupId, group] of Object.entries(view.groups ?? {})) {
+              const prevGroup = baseView?.groups?.[groupId]
+              if (prevGroup === undefined ||
+                  prevGroup.bounds.x !== group.bounds.x || prevGroup.bounds.y !== group.bounds.y ||
+                  prevGroup.bounds.width !== group.bounds.width || prevGroup.bounds.height !== group.bounds.height) {
+                out.push({ command: 'view.setGroupBounds', params: { graphId: viewGraphId, groupId, bounds: group.bounds } as unknown as Json })
+              }
+              if (prevGroup?.title !== group.title) {
+                out.push({ command: 'view.setGroupTitle', params: { graphId: viewGraphId, groupId, title: group.title } as unknown as Json })
+              }
+              if (prevGroup?.color !== group.color) {
+                out.push({ command: 'view.setGroupColor', params: { graphId: viewGraphId, groupId, color: group.color ?? null } as unknown as Json })
+              }
+            }
+            for (const groupId of Object.keys(baseView?.groups ?? {})) {
+              if (view.groups?.[groupId] === undefined) {
+                out.push({ command: 'view.removeGroup', params: { graphId: viewGraphId, groupId } as unknown as Json })
+              }
+            }
+            return out
+          })
+          const positioned = withPendingSceneEdits(scene, interimEdits)
           // Keep accepted field values usable while formula-dependent geometry catches up.
           const acceptedValues = (node: SceneNode): SceneNode => {
             const values = { ...node.node.values }
@@ -6385,7 +6442,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 ?.nodes[owner?.nodeId ?? node.source?.nodeId ?? node.id]
               if (stored === undefined) continue
               const value = stored.values[owner?.valueKey ?? row.valueKey]
-              const before = (presentedDocument ?? previousBuild.sourceDocument).graphs[owner?.graphId ?? node.source?.graphId ?? graphId]
+              const before = baseDoc.graphs[owner?.graphId ?? node.source?.graphId ?? graphId]
                 ?.nodes[owner?.nodeId ?? node.source?.nodeId ?? node.id]?.values[owner?.valueKey ?? row.valueKey]
               if (value === before) continue
               if (value === values[row.valueKey]) continue
@@ -6402,8 +6459,18 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             const accepted = acceptedValues(node)
             return accepted === node ? panel : { ...panel, layout: accepted.layout, fields: { ...panel.fields!, node: accepted.node } }
           })
-          if (positioned !== scene || nodes.some((node, index) => node !== scene.nodes[index])) {
-            scene = { ...positioned, nodes, boundaryNodes }
+          const nextMembership = path.length === 0 ? doc.view.graphs[graphId]?.groupMembership : scene.groupMembership
+          const membershipChanged = nextMembership !== scene.groupMembership
+          if (positioned !== scene || membershipChanged ||
+              nodes.some((node, index) => node !== scene.nodes[index]) ||
+              boundaryNodes.some((panel, index) => panel !== scene.boundaryNodes[index])) {
+            const { groupMembership: _oldMembership, ...restPositioned } = positioned
+            scene = {
+              ...restPositioned,
+              nodes,
+              boundaryNodes,
+              ...(nextMembership === undefined ? {} : { groupMembership: nextMembership }),
+            }
             renderer.setScene(scene, true)
             setSceneVersion((version) => version + 1)
           }
@@ -6456,8 +6523,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const current = workflowSceneCurrent ?? { scene: built, path }
           workflowScenes = [current, ...snapshot.result.filter((entry) =>
             entry.scene.graphId !== current.scene.graphId || JSON.stringify(entry.path) !== JSON.stringify(current.path))]
-          refreshSceneDiagnostics(tab)
-          refreshSceneOverlays(tab)
+          if (!refreshSceneDiagnostics(tab)) refreshSceneOverlays(tab)
         }
       }
       const graphView = doc.view.graphs[graphId]
@@ -6764,7 +6830,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       return out
     }
 
-    function refreshSceneDiagnostics(tab: Tab): void {
+    let previousSceneDiagnosticsKey = '[]'
+    function refreshSceneDiagnostics(tab: Tab): boolean {
       const reg = props.app.registryForTab(tab)
       const hasResidentMetadata = workflowScenes.some(({ scene }) => scene.nodes.some(({ node }) => {
         const schema = reg?.resolve(node.type)
@@ -6774,8 +6841,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         ? [] : props.app.previewAvailabilityDiagnostics(tab) ?? []
       const managed = isReadOnlyTab(tab) ? [] : props.app.problemFixes.diagnostics(tab)
       const diagnostics = [...workflowScenes.flatMap(({ scene, path }) => diagnosticsForScene(tab, scene, path, managed)), ...availabilityDiags, ...lastRunAutomatic]
+      const nextKey = canonicalJson(diagnostics)
+      if (nextKey === previousSceneDiagnosticsKey) return false
+      previousSceneDiagnosticsKey = nextKey
       setInstanceDiagnostics(diagnostics)
       if (hostFocused()) props.app.solveDiagnostics.set(diagnostics)
+      return true
     }
 
     function diagnosticsForScene(tab: Tab, scene: Scene, instancePath: readonly string[], managed: readonly Diagnostic[]): readonly Diagnostic[] {
@@ -6879,7 +6950,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
     createEffect(on(problemFixesChanged, () => {
       const tab = activeTab()
-      if (tab) untrack(() => { refreshSceneDiagnostics(tab); refreshSceneOverlays(tab) })
+      if (tab) untrack(() => { if (!refreshSceneDiagnostics(tab)) refreshSceneOverlays(tab) })
     }, { defer: true }))
 
     // Execution state + badges: frozen tabs pin their execution, live tabs
@@ -9630,7 +9701,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             const index = buildRerouteIndex(graph)
             const port = portRefKey({ node: asNodeId(target.nodeId), port: asPortId(target.inputId) })
             if (live.wired || index.inputDriverOf.has(port) || index.netSourceOf.has(port)) return false
-            const outcome = await props.app.dispatchEditTo(tab,
+            const outcome = await props.app.dispatchEditInBackground(tab,
               withMaterializeFrames(target.graphId, target.nodeId, live.field.materialize, { command: 'node.setValue', params: { ...target, value } }))
             return outcome.ok
           }
@@ -9744,7 +9815,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               values[inputId] = (value as JsonObject)[key]!
             }
             if (Object.keys(values).length === 0) return true
-            const outcome = await props.app.dispatchEditTo(at.tab, withMaterializeFrames(at.target.graphId, at.target.nodeId, live.field.materialize,
+            const outcome = await props.app.dispatchEditInBackground(at.tab, withMaterializeFrames(at.target.graphId, at.target.nodeId, live.field.materialize,
               { command: 'node.setValues', params: { graphId: at.target.graphId, nodeId: at.target.nodeId, values } }))
             return outcome.ok
           }
@@ -10058,7 +10129,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 return inputId === undefined || fixed(part) ? []
                   : [[inputId, value]]
               }))
-              if (Object.keys(written).length) void props.app.dispatchEditTo(at.tab, withMaterializeFrames(at.target.graphId, at.target.nodeId,
+              if (Object.keys(written).length) void props.app.dispatchEditInBackground(at.tab, withMaterializeFrames(at.target.graphId, at.target.nodeId,
                 live.field.materialize, { command: 'node.setValues', params: { graphId: at.target.graphId, nodeId: at.target.nodeId, values: written } }))
             },
           }
@@ -10121,7 +10192,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               if (live === undefined || live.field.readOnly || live.field.disabled) return
               const inputId = row(part)
               if (inputId === undefined) return
-              void props.app.dispatchEditTo(at.tab, withMaterializeFrames(at.target.graphId, at.target.nodeId, at.current.field.materialize,
+              void props.app.dispatchEditInBackground(at.tab, withMaterializeFrames(at.target.graphId, at.target.nodeId, at.current.field.materialize,
                 { command: 'node.setValue', params: { graphId: at.target.graphId, nodeId: at.target.nodeId, inputId, value } }))
             },
           }

@@ -7769,7 +7769,7 @@ export class AppState {
         default: return undefined
       }
     }).then((result) => { if (result.analysis !== undefined) analysis = result.analysis; return result })
-    let prepared = await store.prepareDispatchAsync?.(invocation, (document, command) => evaluate(document, command, companions.length === 0))
+    let prepared = await store.prepareDispatchAsync?.(invocation, (document, command) => evaluate(document, command, true))
     if (!current()) return stale()
     if (prepared === undefined) return store.prepareDispatch?.(invocation) ?? stale()
     if (!prepared.ok) return prepared
@@ -7778,14 +7778,16 @@ export class AppState {
       // before either other companions or declared field steps run.
       const after = prepared.document
       const additions = companions.flatMap((companion) => companion(tab, invocation, after) ?? [])
-      if (additions.length > 0) invocation = { ...invocation, command: 'batch', params: { invocations: [
-        ...(invocation.command === 'batch' ? (invocation.params as JsonObject)['invocations'] as readonly Json[]
-          : [{ command: invocation.command, params: invocation.params } as unknown as Json]),
-        ...additions.map((companion) => ({ command: companion.command, params: companion.params }) as unknown as Json),
-      ] } }
-      prepared = await store.prepareDispatchAsync!(invocation, (document, command) => evaluate(document, command, true))
-      if (!current()) return stale()
-      if (!prepared.ok) return prepared
+      if (additions.length > 0) {
+        invocation = { ...invocation, command: 'batch', params: { invocations: [
+          ...(invocation.command === 'batch' ? (invocation.params as JsonObject)['invocations'] as readonly Json[]
+            : [{ command: invocation.command, params: invocation.params } as unknown as Json]),
+          ...additions.map((companion) => ({ command: companion.command, params: companion.params }) as unknown as Json),
+        ] } }
+        prepared = await store.prepareDispatchAsync!(invocation, (document, command) => evaluate(document, command, true))
+        if (!current()) return stale()
+        if (!prepared.ok) return prepared
+      }
     }
     if (analysis?.edit !== undefined) {
       // The session must own the actual batch, not publish corrected patches
