@@ -536,6 +536,10 @@ export function boundaryItemsWithPaths(
 export const boundaryItems = (boundary: Boundary | undefined, side: 'inputs' | 'outputs'): readonly BoundaryItem[] =>
   boundaryItemsWithPaths(boundary, side).map(({ item }) => item)
 
+/** An item without any wire to the subgraph's contents, regardless of outside wires. */
+export const isDisconnectedBoundaryItem = (item: BoundaryItem): boolean =>
+  item.binds.kind === 'unbound' && item.binds.viaReroute === undefined && (item.alsoBinds?.length ?? 0) === 0
+
 /** Buttons in body order, including those inside layout sections. */
 export const boundaryButtons = (boundary: Boundary | undefined): readonly BoundaryButtonEntry[] =>
   (boundary?.body ?? []).flatMap((entry) => entry.kind === 'button' ? [entry]
@@ -867,6 +871,8 @@ export interface GraphViewState {
   readonly guideNets?: readonly string[]
   /** Boundary pseudo-node positions (subgraph definitions only). */
   readonly boundary?: Readonly<Partial<Record<BoundarySide, BoundaryNodeViewState>>>
+  /** Body-local wall pin heights retained when their last binding is disconnected. */
+  readonly boundaryPinHeights?: Readonly<Partial<Record<BoundarySide, Readonly<Record<string, number>>>>>
   /**
    * The Inputs panel's editors shown in the panel (subgraph definitions
    * only), by field value key: which are folded out and the picture heights

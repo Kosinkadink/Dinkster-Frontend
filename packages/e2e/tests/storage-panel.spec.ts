@@ -62,7 +62,7 @@ test('Storage shows engine file and byte reading progress on model folders and m
     const location = { id: 'ComfyUI', path: '/home/kosin/ComfyUI/models', mode: 'read' as const, visibility: 'default-on' as const }
     const unused = { id: 'shared', path: '/network/projects/shared-models', mode: 'read' as const, visibility: 'opt-in' as const }
     backend.connection.fetchMountSettings = async () => ({ mounts, outputMount: 'renders', mountChangesAllowed: true })
-    backend.connection.fetchMountLocations = async () => ({ mounts: [...mounts, { id: 'archive', path: '/home/kosin/comfy-vibe-station/lanes/retained-projects/source-footage/from-last-month/archive', mode: 'read', state: 'ready', entryCount: 37 }], importMount: 'input' })
+    backend.connection.fetchMountLocations = async () => ({ mounts: [...mounts, { id: 'archive', path: '/home/kosin/comfy-vibe-station/lanes/retained-projects/source-footage/from-last-month/archive', mode: 'read', state: 'ready', entryCount: 37, folderSize: { status: 'available', files: 37, bytes: 4096, folder: 'archive' } }], importMount: 'input' })
     backend.connection.fetchModelSettings = async () => ({ settings: { version: 1, locations: [location, unused], downloadLocation: null },
       locations: [{ ...location, enabled: true, active: true, mounts: mounts.filter((row) => row.source === 'shared-models').map((row) => row.id) }, { ...unused, enabled: false, active: true, mounts: [] }], revision: 'reading-fixture', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [] })
   })

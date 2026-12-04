@@ -459,6 +459,7 @@ const branchNamesOf = (fn: FlatNode): readonly string[] =>
 interface NodeElab {
   /** All elaborated inputs, in interface order (ghosts included). */
   readonly inputs: readonly ElaboratedInput[]
+  readonly statePaths: ReadonlySet<string>
   /** All elaborated outputs, in interface order (ghosts included). */
   readonly outputs: readonly ElaboratedOutput[]
   /** Stored member keys of each group that holds outputs. */
@@ -1095,7 +1096,7 @@ function compileImpl(
       }
       return dormantInputs.get(port)!
     }
-    return { inputs, outputs, ...(e.outputMembers ? { outputMembers: e.outputMembers } : {}), ...(e.choices ? { choices: e.choices } : {}), submissionValues: e.submissionValues, inputsByValueKey, inputsByAddr, isDormantInput, outputsByAddr, outputIndexByAddr }
+    return { inputs, statePaths: new Set(e.statePaths), outputs, ...(e.outputMembers ? { outputMembers: e.outputMembers } : {}), ...(e.choices ? { choices: e.choices } : {}), submissionValues: e.submissionValues, inputsByValueKey, inputsByAddr, isDormantInput, outputsByAddr, outputIndexByAddr }
   }
 
   // -- Structural port resolution (walks definitions only; no flat state) ----
@@ -2093,14 +2094,12 @@ function compileImpl(
   }
 
   /**
-   * The type a primitive typed by a type variable holds: the one the fields
-   * it feeds bind the variable to. Its value is a plain literal, so it is
-   * stamped with that type, as the engine binds the variable from it. A
-   * backend without typed literals keeps receiving the plain value.
+   * A generic input's literal uses the type established by its connections.
+   * Stamp it so the engine does not have to infer a type from its value,
+   * including empty lists that carry no element-type evidence.
    */
-  const primitiveValueTypeOf = (fn: FlatNode, input: ElaboratedInput, value: Json): string | undefined => {
+  const boundLiteralTypeOf = (fn: FlatNode, input: ElaboratedInput, value: Json): string | undefined => {
     if (!emitTypedLiterals || input.spec.type.kind !== 'variable' || parseTypedLiteralWire(value) !== undefined) return undefined
-    if (!fn.elab.outputs.some((output) => output.spec.knownValue?.input === input.spec.id)) return undefined
     const bound = solvedTypesOf(fn.graphId, fn.occ.instancePath)?.portTypeOf(fn.node.id, 'input', input.address.port)
     return bound === undefined ? undefined : canonicalTypeIdOf(bound)
   }
@@ -2152,7 +2151,7 @@ function compileImpl(
       sink.push(diag('error', 'compile', 'compile.value.decimalIntUnsupported', `${fn.node.type}.${input.spec.id}: backend cannot preserve this large integer`, { anchor: { occurrence: fn.occ, port: { node: fn.occ.node, port: input.address.port } as PortRef } }))
       return undefined
     }
-    const sourceType = assetSourceTypeOf(input, value) ?? primitiveValueTypeOf(fn, input, value)
+    const sourceType = assetSourceTypeOf(input, value) ?? boundLiteralTypeOf(fn, input, value)
     if (sourceType === undefined) return value
     if (emitTypedLiterals) return typedLiteralWire(sourceType, value) as Json
     sink.push(diag('error', 'compile', 'compile.value.assetSourceUnsupported', `${fn.node.type}.${input.spec.id}: backend cannot preserve the asset source type`, { anchor: { occurrence: fn.occ, port: { node: fn.occ.node, port: input.address.port } as PortRef } }))
@@ -2164,6 +2163,7 @@ function compileImpl(
     for (const [key, value] of Object.entries(fn.node.values)) {
       const input = fn.elab.inputsByValueKey.get(key)
       if (!input) {
+        if (fn.elab.statePaths.has(key)) continue
         // Lists determine the rounds while Repeat keeps the typed count for switching back.
         if (fn.node.region?.kind === 'repeat' && key === '$times') continue
         // Dormant dynamic-scoped values (inactive combo branches, hidden

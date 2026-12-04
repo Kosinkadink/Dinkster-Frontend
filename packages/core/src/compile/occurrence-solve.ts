@@ -10,7 +10,10 @@ import { documentNodeResolver } from './compile.js'
 import { effectiveOccurrenceTopology, resolveOccurrenceLinkEndpoint, resolveOwner, type EffectiveLink, type EffectiveLinkIdentity, type EffectiveOccurrenceTopology } from './effective-topology.js'
 import { occurrenceDynamicView } from './occurrence-view.js'
 
-type ProjectedTypeConstraint = NonNullable<SolveOptions['projectedInputs']>[number] & { readonly variableSource: symbol }
+type ProjectedTypeConstraint = NonNullable<SolveOptions['projectedInputs']>[number] & {
+  readonly variableSource: symbol
+  readonly identity: EffectiveLinkIdentity
+}
 
 function projectTypeThroughRegionInputs(document: WorkflowDocument, link: EffectiveLink, type: TypeExpr): TypeExpr {
   if (link.identity.kind !== 'parentLeg') return type
@@ -84,6 +87,7 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
             type: projected,
             ...(itemCount === undefined ? {} : { itemCount }),
             to,
+            identity: link.identity,
             label: `projected ${JSON.stringify(link.identity)}`,
             variableSource: producer.variableSource,
           }))

@@ -288,8 +288,12 @@ identities and execute through the backend's native loop contract. The importer
 does not synthesize loop regions or substitute withdrawn helper nodes when a
 native loop schema is missing; normal missing-schema diagnostics apply.
 
-`CreateList` and `GetItemFromList` retain their native identities, including
-heterogeneous `list<*>` values. The independently active list-consumer pass
+`CreateList` and `GetItemFromList` retain their native identities. Create List
+requires one matched element type, so the official `video_wan_animate2.json`
+template's IMAGE/INT loop-state pair is refused rather than converted to a
+mixed list or tuple. This is a [known difference by ruling](https://github.com/Kosinkadink/comfy-vibe-station/issues/1896#issuecomment-7417356118);
+structural import does not imply that the unchanged template compiles or runs.
+The independently active list-consumer pass
 persists declared execution-list-to-scalar boundaries as typed maps and retains
 EndLoop list-result flattening when the required list schema is registered.
 Authored positional tuples remain ordinary scalar values.

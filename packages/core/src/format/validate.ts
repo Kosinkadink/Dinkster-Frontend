@@ -706,6 +706,13 @@ function checkGraphView(c: ShapeChecker, v: unknown, path: string): void {
       c.optExt(b['ext'], `${p}.ext`)
     }
   }
+  if (v['boundaryPinHeights'] !== undefined && c.obj(v['boundaryPinHeights'], `${path}.boundaryPinHeights`)) {
+    for (const [side, heights] of Object.entries(v['boundaryPinHeights'])) {
+      const p = `${path}.boundaryPinHeights.${side}`
+      if (side !== 'inputs' && side !== 'outputs') c.fail(p, 'boundary side must be inputs or outputs')
+      else if (c.obj(heights, p)) for (const [id, height] of Object.entries(heights)) c.num(height, `${p}.${id}`)
+    }
+  }
   if (v['inputsPanel'] !== undefined && c.obj(v['inputsPanel'], `${path}.inputsPanel`)) {
     const panel = v['inputsPanel']
     checkEditorViews(c, panel, `${path}.inputsPanel`)

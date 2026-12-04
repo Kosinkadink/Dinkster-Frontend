@@ -274,6 +274,16 @@ function routeCommandForScene(
     })
     return { command, params: { ...params, invocations } }
   }
+  if (command === 'boundary.unbind' && params.keepItem === true && params.pinHeight === undefined) {
+    const links = scene.links.filter((link) => link.boundary && !link.hidden &&
+      (link.source?.graphId ?? scene.graphId) === params.graphId &&
+      (params.side === 'outputs'
+        ? (link.to.kind === 'boundary' ? link.to.item : link.to.kind === 'port' ? link.to.port : undefined) === params.itemId
+        : (link.from.kind === 'boundary' ? link.from.item : link.from.kind === 'port' ? link.from.port : undefined) === params.itemId))
+    if (links.length > 0) return { ...invocation, params: { ...params,
+      pinHeight: Math.min(...links.map((link) => (params.side === 'outputs' ? link.y1 : link.y2) - (link.source?.offsetY ?? 0))),
+    } }
+  }
   if (params.graphId !== scene.graphId) return invocation
   if (((command === 'reroute.move' || command === 'selection.move') && object(params[command === 'reroute.move' ? 'positions' : 'reroutes'])) ||
       ((command === 'reroute.remove' || command === 'graph.deleteItems') && Array.isArray(params.rerouteIds))) {
@@ -1564,6 +1574,7 @@ type Gesture =
        * anchor positions.
        */
       readonly boundaryMoveSource?: {
+        readonly graphId?: string
         readonly item: string
         readonly sinks: readonly PortEndpointJson[]
         readonly toEnds: readonly { readonly x: number; readonly y: number }[]
@@ -3108,7 +3119,25 @@ export class InteractionController {
   ): Gesture | undefined {
     if (hit.innerFace && hit.node.frame !== undefined) {
       const side = hit.pin.direction === 'in' ? 'inputs' : 'outputs'
-      const bound = side === 'outputs' && !shift ? scene.links.find((link) => link.boundary &&
+      if (side === 'inputs' && shift) {
+        const bindings = scene.links.filter((link) => link.boundary && link.from.kind === 'port' &&
+          link.from.node === hit.node.id && link.from.port === hit.portId && link.to.kind === 'port')
+        if (bindings.length > 0) return {
+          kind: 'link', anchor: { x: hit.x, y: hit.y }, seeking: 'out', anchorType: hit.type,
+          boundaryMoveSource: { graphId: hit.node.frame.graphId, item: hit.portId,
+            sinks: bindings.flatMap((link) => {
+              if (link.to.kind !== 'port') return []
+              const end = link.to
+              return [{ node: scene.nodes.find((node) => node.id === end.node)?.source?.nodeId ?? end.node, port: end.port }]
+            }),
+            toEnds: bindings.map((link) => ({ x: link.x2, y: link.y2 })),
+          },
+          hideLinkIds: new Set(bindings.map((link) => link.id)),
+          dropTargets: this.compatibleTargets(scene, hit.type, 'out', hit.node.id, undefined, false, hit.node.id),
+          moved: false,
+        }
+      }
+      const bound = side === 'outputs' ? scene.links.find((link) => link.boundary &&
         link.to.kind === 'port' && link.to.node === hit.node.id && link.to.port === hit.portId) : undefined
       const from = bound?.from
       const source = from && (from.kind === 'port' || from.kind === 'widgetTap')
@@ -3320,7 +3349,7 @@ export class InteractionController {
     let boundaryPrev: BoundaryEndpointJson | undefined
     if (side === 'outputs' && item !== undefined) {
       const bound = scene.links.find((l) => l.id === `boundary:outputs:${item}`)
-      if (bound && endpointDragMode('in', true, shift) !== 'replace-candidate') {
+      if (bound) {
         if (bound.from.kind === 'port') {
           boundaryPrev = {
             node: bound.from.node,
@@ -5107,6 +5136,8 @@ export class InteractionController {
               : 'lostpointercapture-cancel',
           )
         } else this.pointerTrace.recordGesture(g.kind, 'commit', reason)
+        this.idlePointer = { clientX, clientY }
+        this.refreshHover()
         this.pushOverlay()
         return
       }
@@ -5357,11 +5388,11 @@ export class InteractionController {
           : [{ command: side === 'outputs' || g.boundaryRewire !== undefined ? 'boundary.setBinding' : 'boundary.addBinding', params }]
         if (side === 'inputs' && g.boundaryRewire === undefined) ops.push(...this.specializeBoundaryInput(scene, itemId, endpoint, frame))
         this.host.dispatch(composeBatch(scene.graphId, [g.fixedMaterialize, pinLegal ? pinMaterialize(hit.node.id, hit.pin) : undefined], ops))
-      } else if (g.frameBoundary !== undefined && g.moved &&
+      } else if (allowEmptyMoveSourceDisconnect && g.frameBoundary !== undefined && g.moved &&
         (hit.kind === 'empty' || hit.kind === 'body' && hit.node.frame !== undefined) &&
         (g.boundaryPrev !== undefined || g.boundaryRewire !== undefined)) {
         this.host.dispatch({ command: 'boundary.unbind', params: {
-          graphId: frame.frame.graphId, side, itemId, ...(g.boundaryPrev ?? g.boundaryRewire!.prev),
+          graphId: frame.frame.graphId, side, itemId, ...(g.boundaryPrev ?? g.boundaryRewire!.prev), keepItem: true,
         } })
       }
       return
@@ -5510,6 +5541,7 @@ export class InteractionController {
                   params: { graphId: link.source?.graphId ?? graphId, side: 'outputs', itemId,
                     node: source?.nodeId ?? from.node,
                     ...(from.kind === 'widgetTap' ? { tap: from.input } : { port: from.port }),
+                    keepItem: true,
                   },
                 }
               }
@@ -5528,7 +5560,9 @@ export class InteractionController {
     // mirror of link.rewireSource. Anything else snaps the noodles back.
     if (g.boundaryMoveSource !== undefined) {
       const bms = g.boundaryMoveSource
+      const graphId = bms.graphId ?? scene.graphId
       if (pinLegal && hit.direction === 'out' && dropEnd) {
+        const from = bms.graphId === undefined ? dropEnd : { ...dropEnd, node: hit.node.source?.nodeId ?? hit.node.id }
         const ops: CommandInvocation[] = [
           ...bms.sinks.map(
             (sink) =>
@@ -5541,11 +5575,16 @@ export class InteractionController {
             (sink) =>
               ({
                 command: 'link.connect',
-                params: { graphId, from: dropEnd, to: endParams(sink) },
+                params: { graphId, from, to: endParams(sink) },
               }) as CommandInvocation,
           ),
         ]
         this.host.dispatch(composeBatch(graphId, [dropMaterialize], ops))
+      } else if (allowEmptyMoveSourceDisconnect && g.moved && hit.kind === 'empty') {
+        this.host.dispatch(composeBatch(graphId, [], bms.sinks.map((sink) => ({
+          command: 'boundary.unbind',
+          params: { graphId, side: 'inputs', itemId: bms.item, ...endParams(sink), keepItem: true },
+        }))))
       }
       return
     }
@@ -5680,13 +5719,13 @@ export class InteractionController {
         }
         const specialize = bs.side === 'inputs' ? this.specializeBoundaryInput(scene, bs.item, end) : []
         this.host.dispatch(composeBatch(graphId, [dropMaterialize], [...removeDrivers, op, ...specialize]))
-      } else if (g.moved && bs.side === 'outputs' && bs.item !== undefined && g.boundaryPrev !== undefined) {
-        // Dragged an exposed output off into space: un-expose it.
+      } else if (allowEmptyMoveSourceDisconnect && g.moved && hit.kind === 'empty' &&
+          bs.side === 'outputs' && bs.item !== undefined && g.boundaryPrev !== undefined) {
         this.host.dispatch(
           composeBatch(graphId, [], [
             {
               command: 'boundary.unbind',
-              params: { graphId, side: 'outputs', itemId: bs.item, ...endParams(g.boundaryPrev) },
+              params: { graphId, side: 'outputs', itemId: bs.item, ...endParams(g.boundaryPrev), keepItem: true },
             } as CommandInvocation,
           ]),
         )
