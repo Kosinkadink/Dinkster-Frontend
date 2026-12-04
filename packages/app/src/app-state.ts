@@ -244,7 +244,7 @@ import {
   webcamKind,
   type TextWidgetEditorExtension,
 } from '@dinkster/widgets'
-import { BYPASSED_BADGE, boundaryPositions, buildScene, groupItemGeometry, canvasGridLayer, defaultTokens, MAX_SCALE, MIN_SCALE, MUTED_BADGE, type Model3dCameraState, type Model3dTransform, type Viewport } from '@dinkster/canvas'
+import { BYPASSED_BADGE, boundaryPositions, buildScene, groupItemGeometry, canvasGridLayer, CanvasRenderer, defaultTokens, MAX_SCALE, MIN_SCALE, MUTED_BADGE, type Model3dCameraState, type Model3dTransform, type Viewport } from '@dinkster/canvas'
 import { canvasMeasures } from './canvas-measures.js'
 import { batch, createComponent } from 'solid-js'
 import { layoutGroups, moveTabToGroup, repairEditorLayout } from './editor-layout.js'
@@ -289,7 +289,7 @@ import { PanelRegistry, type PanelDescriptor } from './panels.js'
 import { resolveNodeOccurrence } from './problem-display.js'
 import { problemWireRemoval } from './problem-box.js'
 import { listInputActions, listInputInsertion, listInputTarget, type ListInputRepair } from './list-input-repairs.js'
-import { extractInvocation, layoutImportedRepeat, repeatExtractInvocation } from './subgraph-lifecycle.js'
+import { extractInvocation, layoutImportedRepeat, layoutImportedRepeatHelpers, repeatExtractInvocation } from './subgraph-lifecycle.js'
 import { ShellLayout } from './shell-layout.js'
 import { pollSupervisor } from './supervisor-poll.js'
 import { CommandRegistry, KeybindingRegistry, SettingsRegistry, SETTINGS_STORAGE_KEY, type AppCommand } from './settings.js'
@@ -9849,6 +9849,14 @@ export class AppState {
       }))
     })
     const installedSources = new Set(installed.map((record) => record.rule.from))
+    const measures = canvasMeasures(() => this.widgetRegistryForTab(undefined))
+    let canvas: HTMLCanvasElement | undefined
+    const sceneOf = (document: WorkflowDocument, graphId: string) => CanvasRenderer.sceneWithBodyRegions(buildScene({
+      document, graphId, resolve: documentResolver(document, registry.resolve), tokens: defaultTokens, ...measures,
+      seedControllerEnabled: this.settings.get<boolean>('features.seedController.enabled'),
+      renderVirtualNode: (node) => this.virtualNodeKinds.get(node.type)?.render(node),
+    }), canvas ??= globalThis.document.createElement('canvas'), defaultTokens)
+    const repeatHelpers: { bodyId: string; helpers: string[] }[] = []
     const result = importLitegraph(json as JsonObject, registry.resolve, undefined, [
       ...translations.filter((record) => !installedSources.has(record.source ?? record.rule.from)),
       // A rule that renames inputs must name the source's inputs, so the saved
@@ -9857,16 +9865,23 @@ export class AppState {
         Object.entries(branch.inputs ?? {}).every(([target, mapping]) =>
           mapping.kind === 'constant' || mapping.input === target))),
     ], registry.schemas.values(), (before, after, graphId, pair) => {
-      const measures = canvasMeasures(() => this.widgetRegistryForTab(undefined))
-      return layoutImportedRepeat(before, after, graphId, pair, (document, graphId) => buildScene({
-        document, graphId, resolve: documentResolver(document, registry.resolve), tokens: defaultTokens, ...measures,
-        seedControllerEnabled: this.settings.get<boolean>('features.seedController.enabled'),
-        renderVirtualNode: (node) => this.virtualNodeKinds.get(node.type)?.render(node),
-      }))
+      repeatHelpers.push({ bodyId: after.graphs[graphId]!.nodes[pair.close]!.type.slice(1),
+        helpers: Object.keys(after.graphs[graphId]!.nodes).filter((id) => id !== pair.close && before.graphs[graphId]!.nodes[id] === undefined) })
+      return layoutImportedRepeat(before, after, graphId, pair, sceneOf)
     })
-    const imported = result.document === undefined ? result : {
+    let importedDocument = result.document
+    if (importedDocument !== undefined) {
+      for (const { bodyId, helpers } of repeatHelpers) {
+        // An enclosing loop may move this frame, or refuse the entire nested conversion.
+        for (const [graphId, graph] of Object.entries(importedDocument.graphs)) {
+          const frame = Object.values(graph.nodes).find((node) => node.type === `#${bodyId}`)
+          if (frame !== undefined) importedDocument = layoutImportedRepeatHelpers(importedDocument, graphId, frame.id, helpers, sceneOf)
+        }
+      }
+    }
+    const imported = importedDocument === undefined ? result : {
       ...result,
-      document: initializeBoundaryViews(result.document, this.geometryResolvers(registry.resolve).boundaryPositionsFor).doc,
+      document: initializeBoundaryViews(importedDocument, this.geometryResolvers(registry.resolve).boundaryPositionsFor).doc,
     }
     if (!unavailable) return imported
     return { ...imported, diagnostics: result.diagnostics.map((entry) => entry.code === 'import.schema.missing'

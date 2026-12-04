@@ -76,12 +76,21 @@ export function layoutImportedRepeat(before: WorkflowDocument, after: WorkflowDo
   const room = geometry.length === 0 ? undefined : repeatRoomInvocation(tx.current, scene, frame, geometry, gap)
   if (room !== undefined)
     executeCommand(coreCommandRegistry().get(room.command)!, tx.current, room.params!, tx, { kind: 'initial' })
-  const parentScene = sceneOf(tx.current, graphId)
-  const outsideHelpers = parentScene.nodes.filter((node) => node.source === undefined && node.id !== pair.close &&
-    before.graphs[graphId]!.nodes[node.id] === undefined)
+  return layoutImportedRepeatHelpers(tx.current, graphId, pair.close,
+    Object.keys(after.graphs[graphId]!.nodes).filter((id) => id !== pair.close && before.graphs[graphId]!.nodes[id] === undefined), sceneOf)
+}
+
+/** Ordinary replacements can change the frame bounds after its loop is converted. */
+export function layoutImportedRepeatHelpers(document: WorkflowDocument, graphId: string, frameId: string,
+  helperIds: readonly string[], sceneOf: (document: WorkflowDocument, graphId: string) => Scene): WorkflowDocument {
+  const parentScene = sceneOf(document, graphId)
+  const frame = parentScene.nodes.find((node) => node.id === frameId)!
+  const outsideHelpers = parentScene.nodes.filter((node) => node.source === undefined && helperIds.includes(node.id))
   const neighbors = parentScene.nodes.filter((node) => node.source === undefined && !outsideHelpers.includes(node))
+  const gap = defaultTokens.padX * 2
   const x = frame.x + frame.layout.width + gap
   let helperY = frame.y
+  const tx = createTransactionBuilder(document)
   for (const node of outsideHelpers) {
     for (const neighbor of [...neighbors].sort((a, b) => a.y - b.y))
       if (x < neighbor.x + neighbor.layout.width + gap && x + node.layout.width + gap > neighbor.x &&

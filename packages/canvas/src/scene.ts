@@ -38,6 +38,7 @@ import {
   hasPreviewSurface,
   innerConstructAddress,
   inputsOf,
+  isMathExpressionGrammar,
   isOccurrenceKeyWithin,
   isPortEndpoint,
   isRerouteRef,
@@ -337,6 +338,8 @@ export interface SceneNode {
   readonly videoPreview?: true
   /** Declared final preview is text rather than a picture. */
   readonly textPreview?: true
+  /** An expression result reserves one text row even before its value is known. */
+  readonly textResultRow?: true
   /** The open node's preview is folded to its caption row. */
   readonly previewFolded?: true
   /** A minimized node's preview was opened by its caption; minimized previews start folded. */
@@ -1411,6 +1414,9 @@ export function buildScene(input: BuildSceneInput): Scene {
       ...(schema !== undefined && outputsOf(schema).some((output) =>
         output.preview === true && output.type.kind === 'concrete' && output.type.name === 'STRING')
         ? { textPreview: true as const }
+        : {}),
+      ...(schema?.mirror?.kind === 'expression' && isMathExpressionGrammar(schema.mirror.grammarVersion)
+        ? { textResultRow: true as const }
         : {}),
       ...(view?.previewFolded === true ? { previewFolded: true as const } : {}),
       ...(view?.collapsed === true && view.minimizedPreviewOpen === true ? { minimizedPreviewOpen: true as const } : {}),
