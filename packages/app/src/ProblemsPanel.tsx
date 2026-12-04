@@ -23,7 +23,7 @@ import { ProductActionFooter, ProductNotice } from './ProductForm.js'
 import { useSignal } from './solid-adapter.js'
 import { isProjectBackend } from './desktop-bridge.js'
 import { activeProjectId } from './projects.js'
-import { copyText, ProductCommandBlock, ProductIcon, ProductProblems, type ProductProblemBlock } from '@dinkster/ui'
+import { copyText, ProductCommandBlock, ProductIcon, ProductProblems, type ProductProblemBlock, type ProductRole } from '@dinkster/ui'
 import { DinksterPackGroup, isDinksterPack, packDisplayName } from './pack-display.js'
 
 export function activateProblem(app: AppState, diagnostic: Diagnostic,
@@ -46,6 +46,8 @@ export interface ProblemFixAction {
   readonly label: string
   readonly icon?: LucideIcon | undefined
   readonly labels?: readonly string[]
+  readonly message?: string | undefined
+  readonly intent?: ProductRole | undefined
   readonly disabled?: boolean
   readonly run: () => void | Promise<void>
 }
@@ -233,7 +235,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   })
   const [fieldTick, setFieldTick] = createSignal(0)
   const fieldWorker = new WorkflowViewWorker(() => new Worker(new URL('./problem-fields-worker-entry.ts', import.meta.url), { type: 'module' }),
-    problemFields, () => setFieldTick((tick) => tick + 1))
+    problemFields, () => setFieldTick((tick) => tick + 1), { executionOnly: true })
   onCleanup(() => fieldWorker.dispose())
   const emptySchemas = new Map<string, NodeSchema>()
   const fields = createMemo(() => {
@@ -277,7 +279,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         const diagnostic = lines[index]!.problem.diagnostic
         const fix = props.fixes?.forProblem(diagnostic)
         return fix === undefined ? { ...line, kind: diagnostic.severity === 'info' ? 'info' as const : line.kind }
-          : { ...line, actions: fix.disabled ? [] : [{ id: 'apply-problem-fix', label: fix.label, icon: fix.icon,
+          : { ...line, message: fix.message ?? line.message, actions: fix.disabled ? [] : [{ id: 'apply-problem-fix', label: fix.label, icon: fix.icon, intent: fix.intent,
             ...(fix.labels === undefined ? {} : { labels: fix.labels }) }] }
       })
       const groupId = group.nodeId === undefined ? undefined : doc.view.graphs[group.graphId]?.groupMembership?.nodes[group.nodeId]

@@ -817,6 +817,7 @@ export function groupNodeProblems(diagnostics: readonly Diagnostic[], document: 
   }
   visit(document.root, [], new Set())
   for (const diagnostic of uniqueProblemDiagnostics(withoutSupersededTypeProblems(diagnostics), document)) {
+    if (diagnostic.anchor?.occurrence !== undefined && resolveNodeOccurrence(document, diagnostic.anchor.occurrence) === undefined) continue
     if (mergeShared && hasOuterInputProblem(diagnostic, diagnostics, document)) continue
     const targets = diagnosticNodeTargets(diagnostic, document)
     const places = targets.length === 0 ? [{ nodeId: undefined,
@@ -830,6 +831,7 @@ export function groupNodeProblems(diagnostics: readonly Diagnostic[], document: 
     })
     const seen = new Set<string>()
     for (const place of places) {
+      if (place.nodeId !== undefined && document.graphs[place.graphId]?.nodes[place.nodeId] === undefined) continue
       const key = JSON.stringify([place.graphId, place.instancePath ?? null, place.nodeId ?? null])
       if (seen.has(key)) continue
       seen.add(key)

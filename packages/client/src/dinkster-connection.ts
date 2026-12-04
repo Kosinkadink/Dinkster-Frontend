@@ -48,6 +48,7 @@ import {
   packsFromDinksterWire,
   parseDinksterNodes,
   parseDinksterSchema,
+  isImportRule,
   isReplacementRule,
   sha256Hex,
   graphFeaturesFromDinksterWire,
@@ -3938,7 +3939,8 @@ export class DinksterConnection {
         return Promise.all(row['candidates'].map(async (candidate: Record<string, unknown>): Promise<ComfyTranslation> => {
           if (typeof candidate['pack'] !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(candidate['pack']) ||
             typeof candidate['version'] !== 'string' || !/^[0-9][a-zA-Z0-9.!+_-]*$/.test(candidate['version']) ||
-            typeof candidate['target'] !== 'string' || !isReplacementRule(candidate['rule'])) throw new Error('Malformed ComfyUI translation candidate')
+            typeof candidate['target'] !== 'string' ||
+            (!isReplacementRule(candidate['rule']) && !isImportRule(candidate['rule']))) throw new Error('Malformed ComfyUI translation candidate')
           const schemas = await interfaces(candidate['pack'], candidate['version'])
           const schema = schemas.find((schema) => schema.type === candidate['target'])
           if (!schema) throw new Error(`Missing ComfyUI import interface: ${candidate['target']}`)
