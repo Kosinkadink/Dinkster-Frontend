@@ -4861,33 +4861,34 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           }
         }
         const repeatPin = hit.kind === 'pin' ? hit.pin
+          : hit.kind === 'boundary-pin' ? hit.bnode.layout.pins.find((pin) => pin.portId === hit.item)
           : hit.kind === 'widget' && hit.row.repeatPin !== undefined
-            ? hit.node.layout.pins.find((pin) => pin.direction === hit.row.repeatPin!.side && pin.portId === hit.row.repeatPin!.port)
+            ? hit.node.layout.pins.find((pin) => pin.direction === (hit.bnode?.side === 'outputs' ? 'in' : hit.row.repeatPin!.side) && pin.portId === hit.row.repeatPin!.port)
             : undefined
         const scene = renderer.getScene()
-        const carryTarget = repeatPin !== undefined && 'node' in hit
+        const boundary = 'bnode' in hit ? hit.bnode : undefined
+        const carryTarget = boundary !== undefined && repeatPin !== undefined && scene.occurrence !== undefined && !repeatPin.regionIndex && !repeatPin.regionUntil
+          ? { graphId: tab.graphStack.get().at(-2)!, nodeId: scene.occurrence.owner.node,
+              instancePath: scene.occurrence.owner.instancePath,
+              side: boundary.side === 'inputs' ? 'in' as const : 'out' as const, port: repeatPin.portId }
+          : repeatPin !== undefined && 'node' in hit
           ? { graphId: hit.node.source?.graphId ?? currentGraphId(tab), nodeId: hit.node.source?.nodeId ?? hit.node.id,
               instancePath: hit.node.source?.instancePath ?? tab.instancePath.get(),
               side: repeatPin.direction, port: repeatPin.portId }
-          : hit.kind === 'boundary-pin' && scene.occurrence !== undefined && !hit.regionIndex && !hit.regionUntil
-            ? { graphId: tab.graphStack.get().at(-2)!, nodeId: scene.occurrence.owner.node,
-                instancePath: scene.occurrence.owner.instancePath,
-                side: hit.bnode.side === 'inputs' ? 'in' as const : 'out' as const, port: hit.item }
-            : undefined
+          : undefined
         const carryRegistry = props.app.registryForTab(tab)
         if (carryTarget !== undefined && carryRegistry !== undefined) {
           const group = carriedPairMenuGroup({ ...carryTarget, document: tab.store.doc, scene,
             resolve: documentResolver(tab.store.doc, carryRegistry.resolve), disabled: isReadOnlyTab(tab) })
           if (group !== undefined) additionalGroups.push(group)
         }
-        if (repeatPin?.repeatChoice !== undefined && 'node' in hit && repeatPin.repeatChoice.choices.length > 1) {
-          const node = hit.node
+        if (repeatPin?.repeatChoice !== undefined && carryTarget !== undefined && repeatPin.repeatChoice.choices.length > 1) {
           additionalGroups.push({ group: '40-repeat-choice', items: repeatPin.repeatChoice.choices.map((choice) => ({
             id: `core.repeat.${choice.value}`, label: choice.label, checked: choice.value === repeatPin.repeatChoice!.value,
             action: { kind: 'command' as const, invocation: {
-              command: repeatPin.direction === 'in' ? 'region.setPortRole' : 'region.setOutputRole',
-              params: { graphId: node.source?.graphId ?? currentGraphId(tab), nodeId: node.source?.nodeId ?? node.id,
-                ...(repeatPin.direction === 'in' ? { side: 'input', portId: repeatPin.portId } : { outputId: repeatPin.portId }), role: choice.value },
+              command: carryTarget.side === 'in' ? 'region.setPortRole' : 'region.setOutputRole',
+              params: { graphId: carryTarget.graphId, nodeId: carryTarget.nodeId,
+                ...(carryTarget.side === 'in' ? { side: 'input', portId: repeatPin.portId } : { outputId: repeatPin.portId }), role: choice.value },
             } },
           })) })
         }
@@ -7789,7 +7790,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const inRow = hit.row.repeatPin === undefined && editsInRow(tab, hit.node, hit.row)
       const repeatPin = hit.row.repeatPin
       const wallType = repeatPin === undefined ? undefined
-        : hit.node.layout.pins.find((pin) => pin.portId === repeatPin.port && pin.direction === repeatPin.side)?.wallType
+        : (() => {
+            const pin = hit.node.layout.pins.find((pin) => pin.portId === repeatPin.port && pin.direction === (hit.bnode?.side === 'outputs' ? 'in' : repeatPin.side))
+            return pin?.wallType ?? pin?.innerType ?? pin?.type
+          })()
       const rowLookups = inRow ? rowLookupsOf(tab, hit.node.id, hit.row.inputId) : undefined
       const fieldInsetY = tokens.rowGeometry.fieldInsetY
       const inputItem = schema?.body.find((item) => item.kind === 'input' && item.id === hit.row.inputId)
