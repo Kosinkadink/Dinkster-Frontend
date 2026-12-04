@@ -1477,6 +1477,7 @@ type Gesture =
        * anchor positions.
        */
       readonly boundaryMoveSource?: {
+        readonly graphId?: string
         readonly item: string
         readonly sinks: readonly PortEndpointJson[]
         readonly toEnds: readonly { readonly x: number; readonly y: number }[]
@@ -3021,7 +3022,25 @@ export class InteractionController {
   ): Gesture | undefined {
     if (hit.innerFace && hit.node.frame !== undefined) {
       const side = hit.pin.direction === 'in' ? 'inputs' : 'outputs'
-      const bound = side === 'outputs' && !shift ? scene.links.find((link) => link.boundary &&
+      if (side === 'inputs' && shift) {
+        const bindings = scene.links.filter((link) => link.boundary && link.from.kind === 'port' &&
+          link.from.node === hit.node.id && link.from.port === hit.portId && link.to.kind === 'port')
+        if (bindings.length > 0) return {
+          kind: 'link', anchor: { x: hit.x, y: hit.y }, seeking: 'out', anchorType: hit.type,
+          boundaryMoveSource: { graphId: hit.node.frame.graphId, item: hit.portId,
+            sinks: bindings.flatMap((link) => {
+              if (link.to.kind !== 'port') return []
+              const end = link.to
+              return [{ node: scene.nodes.find((node) => node.id === end.node)?.source?.nodeId ?? end.node, port: end.port }]
+            }),
+            toEnds: bindings.map((link) => ({ x: link.x2, y: link.y2 })),
+          },
+          hideLinkIds: new Set(bindings.map((link) => link.id)),
+          dropTargets: this.compatibleTargets(scene, hit.type, 'out', hit.node.id, undefined, false, hit.node.id),
+          moved: false,
+        }
+      }
+      const bound = side === 'outputs' ? scene.links.find((link) => link.boundary &&
         link.to.kind === 'port' && link.to.node === hit.node.id && link.to.port === hit.portId) : undefined
       const from = bound?.from
       const source = from && (from.kind === 'port' || from.kind === 'widgetTap')
@@ -3233,7 +3252,7 @@ export class InteractionController {
     let boundaryPrev: BoundaryEndpointJson | undefined
     if (side === 'outputs' && item !== undefined) {
       const bound = scene.links.find((l) => l.id === `boundary:outputs:${item}`)
-      if (bound && endpointDragMode('in', true, shift) !== 'replace-candidate') {
+      if (bound) {
         if (bound.from.kind === 'port') {
           boundaryPrev = {
             node: bound.from.node,
@@ -5254,7 +5273,7 @@ export class InteractionController {
           : [{ command: side === 'outputs' || g.boundaryRewire !== undefined ? 'boundary.setBinding' : 'boundary.addBinding', params }]
         if (side === 'inputs' && g.boundaryRewire === undefined) ops.push(...this.specializeBoundaryInput(scene, itemId, endpoint, frame))
         this.host.dispatch(composeBatch(scene.graphId, [g.fixedMaterialize, pinLegal ? pinMaterialize(hit.node.id, hit.pin) : undefined], ops))
-      } else if (g.frameBoundary !== undefined && g.moved &&
+      } else if (allowEmptyMoveSourceDisconnect && g.frameBoundary !== undefined && g.moved &&
         (hit.kind === 'empty' || hit.kind === 'body' && hit.node.frame !== undefined) &&
         (g.boundaryPrev !== undefined || g.boundaryRewire !== undefined)) {
         this.host.dispatch({ command: 'boundary.unbind', params: {
@@ -5426,7 +5445,9 @@ export class InteractionController {
     // mirror of link.rewireSource. Anything else snaps the noodles back.
     if (g.boundaryMoveSource !== undefined) {
       const bms = g.boundaryMoveSource
+      const graphId = bms.graphId ?? scene.graphId
       if (pinLegal && hit.direction === 'out' && dropEnd) {
+        const from = bms.graphId === undefined ? dropEnd : { ...dropEnd, node: hit.node.source?.nodeId ?? hit.node.id }
         const ops: CommandInvocation[] = [
           ...bms.sinks.map(
             (sink) =>
@@ -5439,7 +5460,7 @@ export class InteractionController {
             (sink) =>
               ({
                 command: 'link.connect',
-                params: { graphId, from: dropEnd, to: endParams(sink) },
+                params: { graphId, from, to: endParams(sink) },
               }) as CommandInvocation,
           ),
         ]
@@ -5583,7 +5604,8 @@ export class InteractionController {
         }
         const specialize = bs.side === 'inputs' ? this.specializeBoundaryInput(scene, bs.item, end) : []
         this.host.dispatch(composeBatch(graphId, [dropMaterialize], [...removeDrivers, op, ...specialize]))
-      } else if (g.moved && bs.side === 'outputs' && bs.item !== undefined && g.boundaryPrev !== undefined) {
+      } else if (allowEmptyMoveSourceDisconnect && g.moved && hit.kind === 'empty' &&
+          bs.side === 'outputs' && bs.item !== undefined && g.boundaryPrev !== undefined) {
         this.host.dispatch(
           composeBatch(graphId, [], [
             {

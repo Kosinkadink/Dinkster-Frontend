@@ -45,39 +45,65 @@ nativeTest('Shift-disconnecting subgraph fan-out keeps wall pins and restores ev
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(6)
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.8 }))
   const before = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs)
+  await openRailPanel(page, 'Problems')
   await page.screenshot({ path: testInfo.outputPath('wall-wires-before.png') })
-  for (const source of ['source', 'inner', 'entered']) {
+  for (const source of ['source', 'inner', 'input-open', 'output-open', 'entered', 'input-entered', 'output-entered']) {
     if (source === 'entered') {
       const mark = await subgraphMarkPoint(page, 'box')
       await page.mouse.dblclick(mark.x, mark.y)
       await expect(page.getByTestId('graph-breadcrumb')).toBeVisible()
-      await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.8 }))
+      await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 300, y: 0, scale: 0.8 }))
     }
-    const point = await page.evaluate((id) => {
+    const linkCount = await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.length)
+    const point = await page.evaluate((source) => {
       const renderer = window.__dinksterTest!.renderer!
-      const node = renderer.getScene().nodes.find((node) => node.id === id || node.source?.nodeId === id)!
-      const pin = node.layout.pins.find((pin) => pin.direction === 'out')!
+      const scene = renderer.getScene()
       const viewport = renderer.getViewport()
       const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
-      return { x: rect.left + viewport.x + (node.x + node.layout.width) * viewport.scale,
+      const wall = source.startsWith('input-') || source.startsWith('output-')
+      const input = source.startsWith('input-')
+      const side = input ? 'inputs' : 'outputs'
+      const item = input ? 'input' : 'output'
+      const node = wall && source.endsWith('entered') ? scene.boundaryNodes.find((node) => node.side === side)!
+        : scene.nodes.find((node) => wall ? node.id === 'box' : node.id === (source === 'entered' ? 'inner' : source) || node.source?.nodeId === source)!
+      const pin = node.layout.pins.find((pin) => wall ? pin.portId === item : pin.direction === 'out')!
+      const x = node.x + (pin.direction === 'in' ? 0 : node.layout.width)
+      return { x: rect.left + viewport.x + x * viewport.scale,
         y: rect.top + viewport.y + (node.y + pin.y) * viewport.scale,
+        inward: wall && source.endsWith('open') ? (input ? 20 : -20) : 0,
         emptyX: rect.left + 950, emptyY: rect.top + 650 }
-    }, source === 'entered' ? 'inner' : source)
+    }, source)
     await page.keyboard.down('Shift')
     await page.mouse.move(point.x, point.y)
     await page.mouse.down()
+    if (point.inward !== 0) await page.mouse.move(point.x + point.inward, point.y, { steps: 3 })
     await page.mouse.move(point.emptyX, point.emptyY, { steps: 8 })
     await page.mouse.up()
     await page.keyboard.up('Shift')
     const graph = source === 'source' ? 'root' : 'sub'
-    await expect.poll(() => page.evaluate((graph) => Object.keys(window.__dinksterTest!.app.activeTab()!.store.doc.graphs[graph]!.links), graph)).toEqual(graph === 'root' ? ['outgoing'] : [])
-    if (graph === 'sub') expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.sub!.boundary!.body
-      .filter((entry) => entry.kind === 'output'))).toEqual([
+    const inputWall = source.startsWith('input-')
+    const outputWall = source.startsWith('output-')
+    await expect.poll(() => page.evaluate((graph) => Object.keys(window.__dinksterTest!.app.activeTab()!.store.doc.graphs[graph]!.links), graph)).toEqual(graph === 'root' ? ['outgoing'] : inputWall || outputWall ? ['ordinary'] : [])
+    if (graph === 'sub') await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.sub!.boundary!.body
+      .filter((entry) => entry.kind === 'output'))).toEqual(inputWall ? before.sub!.boundary!.body.filter((entry) => entry.kind === 'output') : [
         { kind: 'output', id: 'output', displayName: 'image', binds: { kind: 'unbound', type: { kind: 'concrete', name: 'IMAGE' } } },
       ])
+    if (inputWall) await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.sub!.boundary!.body
+      .filter((entry) => entry.kind === 'input'))).toEqual([
+        { kind: 'input', id: 'input', displayName: 'image', binds: { kind: 'unbound', type: { kind: 'concrete', name: 'IMAGE' } } },
+      ])
+    if (source.endsWith('open')) await expect.poll(() => page.evaluate((input) => {
+      const renderer = window.__dinksterTest!.renderer!
+      const frame = renderer.getScene().nodes.find((node) => node.id === 'box')!
+      const pin = frame.layout.pins.find((pin) => pin.portId === (input ? 'input' : 'output'))!
+      const viewport = renderer.getViewport()
+      return document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect().top + viewport.y + (frame.y + pin.y) * viewport.scale
+    }, inputWall)).toBe(point.y)
     await page.screenshot({ path: testInfo.outputPath(`wall-${source}-after.png`) })
     await page.keyboard.press('Control+z')
     await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs)).toEqual(before)
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.length)).toBe(linkCount)
+    if (source === 'inner') await page.screenshot({ path: testInfo.outputPath('wall-open-one-undo.png') })
   }
   await page.screenshot({ path: testInfo.outputPath('wall-wires-one-undo.png') })
 })
