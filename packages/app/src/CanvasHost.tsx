@@ -4160,9 +4160,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 menuScene.reroutes.find((dot) => (dot.source?.id ?? dot.id) === id && dot.source?.frameId === rerouteSource?.frameId)?.id ?? id),
             },
           }, tab.store.doc) } }
-          : item.id === 'core.link.delete' && item.children === undefined && item.action.kind === 'command'
-          ? { ...item, ...(deletedLink?.effectiveIdentities !== undefined && deletePlan?.ok !== true ? { disabled: true } : {}),
-            action: { kind: 'command' as const, invocation: deletePlan?.ok === true ? deletePlan.invocation
+          : (item.id === 'core.link.delete' || item.id === 'core.link.addReroute') && item.children === undefined && item.action.kind === 'command'
+          ? { ...item, ...(item.id === 'core.link.delete' && deletedLink?.effectiveIdentities !== undefined && deletePlan?.ok !== true ? { disabled: true } : {}),
+            action: { kind: 'command' as const, invocation: item.id === 'core.link.delete' && deletePlan?.ok === true ? deletePlan.invocation
               : commandForScene(menuScene, item.action.invocation, tab.store.doc) } }
           : item.id !== 'core.node.mode' || item.children === undefined ? item : {
           ...item,
