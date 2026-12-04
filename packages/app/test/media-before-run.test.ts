@@ -2,16 +2,33 @@ import { describe, expect, it, vi } from 'vitest'
 import { asNodeId, asPortId, asPromptId, type GraphDef, type NodeSchema } from '@dinkster/core'
 import { buildDinksterRegistry } from '@dinkster/client'
 import { applyMediaEdits, mediaBeforeRun, pickFrames, registerMediaPassThrough } from '../src/media-before-run.js'
-import { pictureDescriptorFacts } from '../src/video-frames.js'
+import { pictureDescriptorFacts, videoFramesEdit } from '../src/video-frames.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 
 describe('media before a run', () => {
-  it('uses completed selection sizes outside the full-run closure and rejects edited region bodies', async () => {
+  it('shows model fitting after selection, including custom odd multiples and too few frames', () => {
+    const values: Record<string, number | string> = { start_frame: 2, frame_count: 12,
+      'pick.nth': 2, fps: 0, width: 0, height: 0,
+      'fit_to.size_multiple': 7, 'fit_to.frame_step': 5, 'fit_to.frame_extra': 3 }
+    const edit = videoFramesEdit({ field: (part) => values[part], choice: (id) => id === 'fit_to' ? 'custom' : 'every-nth' })!
+    const fitted = applyMediaEdits({ width: 28, height: 20, frameCount: 50, fps: 10 }, [edit])
+    expect(fitted).toMatchObject({ width: 28, height: 21, frames: [2, 4, 6, 8, 10, 12, 14, 16] })
+    const model = videoFramesEdit({ field: (part) => ({ ...values, start_frame: 0, frame_count: 0,
+      'pick.nth': 1 })[part], choice: (id) => id === 'fit_to' ? 'Wan' : 'every-nth',
+      params: { fit_rules: { Wan: [8, 4, 1] } } })!
+    const wan = applyMediaEdits({ width: 1920, height: 1080, frameCount: 50, fps: 10 }, [model])
+    expect(wan).toMatchObject({ width: 1920, height: 1080 })
+    expect(typeof wan === 'string' ? undefined : wan.frames).toEqual(Array.from({ length: 49 }, (_, index) => index))
+    expect(applyMediaEdits({ width: 28, height: 20, frameCount: 2, fps: 10 }, [{ ...edit, start: 0, count: 0 }]))
+      .toBe('The video has too few frames for this rule.')
+  })
+
+  it.each(['MASK', 'LATENT'])('uses completed %s selection sizes outside the full-run closure and rejects edited region bodies', async (type) => {
     vi.stubGlobal('location', { protocol: 'http:', host: 'test' })
     const app = createWorkflowApp(null)
     try {
       const backend = app.backends.get()[0]!
-      const mask = { kind: 'concrete' as const, types: ['MASK'] }
+      const mask = { kind: 'concrete' as const, types: [type] }
       const masks = { kind: 'list' as const, element: mask }
       backend.registry.set(buildDinksterRegistry(backend.id, {
         schemaVersion: 2, dinkster: { version: 'test', schemaWire: 2, graphFeatures: ['regions'] },
@@ -22,7 +39,10 @@ describe('media before a run', () => {
             { kind: 'input', id: 'amount', type: { kind: 'concrete', types: ['INT'] }, default: 1 },
             { kind: 'output', id: 'mask', type: mask },
           ] },
-          Read: { nodeType: 'Read', body: [{ kind: 'input', id: 'list', required: true, type: masks }] },
+          Read: { nodeType: 'Read', body: [
+            { kind: 'input', id: 'list', required: true, type: masks },
+            { kind: 'input', id: 'amount', type: { kind: 'concrete', types: ['INT'] }, default: 1 },
+          ] },
         },
       }))
       expect(backend.registry.get()!.diagnostics).toEqual([])
@@ -53,13 +73,15 @@ describe('media before a run', () => {
       const ref = { connection: backend.id, prompt: asPromptId('mask-selection') }
       app.registerRun(tab, ref, run.artifact)
       app.store.apply({ kind: 'nodeOutput', execution: ref, timestamp: 1, runtimeNodeId: 'each', output: {
-        result: { typeId: 'list<MASK>', fingerprint: 'masks', length: 2, elements: [
-          { typeId: 'MASK', fingerprint: 'first', meta: { shape: [1, 29, 13] } },
-          { typeId: 'MASK', fingerprint: 'second', meta: { shape: [1, 17, 11] } },
+        result: { typeId: `list<${type}>`, fingerprint: 'masks', length: 2, elements: [
+          { typeId: type, fingerprint: 'first', meta: { shape: type === 'MASK' ? [1, 29, 13] : [1, 4, 29, 13] } },
+          { typeId: type, fingerprint: 'second', meta: { shape: type === 'MASK' ? [1, 17, 11] : [1, 4, 3, 17, 11] } },
         ] },
       } })
       app.store.apply({ kind: 'completed', execution: ref, timestamp: 2 })
-      expect(app.inputFactsForTab(tab, 'g0', 'read', 'list')).toEqual({ kind: 'mask', sizes: ['13 x 29', '11 x 17'] })
+      expect(app.inputFactsForTab(tab, 'g0', 'read', 'list')).toEqual({ kind: type === 'MASK' ? 'mask' : 'latent', sizes: ['13 x 29', '11 x 17'] })
+      tab.store.dispatch({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'read', inputId: 'amount', value: 3 } })
+      expect(app.inputFactsForTab(tab, 'g0', 'read', 'list')).toEqual({ kind: type === 'MASK' ? 'mask' : 'latent', sizes: ['13 x 29', '11 x 17'] })
       tab.store.dispatch({ command: 'node.setValue', params: { graphId: 'body', nodeId: 'pass', inputId: 'amount', value: 2 } })
       expect(app.inputFactsForTab(tab, 'g0', 'read', 'list')).toBeUndefined()
     } finally {
@@ -69,7 +91,7 @@ describe('media before a run', () => {
     }
   })
 
-  it('reads picture and mask sizes in list order without claiming a truncated list is complete', () => {
+  it('reads media sizes in list order without claiming incomplete metadata is complete', () => {
     const first = { typeId: 'IMAGE', meta: { shape: [3, 404, 312, 3] } }
     const second = { typeId: 'IMAGE', meta: { shape: [1, 512, 512, 4] } }
     expect(pictureDescriptorFacts(first)).toEqual({ kind: 'image', frames: 3, width: 312, height: 404, sizes: ['312 x 404'] })
@@ -80,6 +102,10 @@ describe('media before a run', () => {
     expect(pictureDescriptorFacts({ ...list, elementsTruncated: true })).toBeUndefined()
     expect(pictureDescriptorFacts({ ...list, length: 3 })).toBeUndefined()
     expect(pictureDescriptorFacts({ ...list, typeId: 'list<MASK>' })).toBeUndefined()
+    expect(pictureDescriptorFacts({ typeId: 'LATENT', meta: { shape: [2, 16, 64, 96] } }))
+      .toEqual({ kind: 'latent', width: 96, height: 64, sizes: ['96 x 64'] })
+    expect(pictureDescriptorFacts({ typeId: 'LATENT', meta: {} })).toBeUndefined()
+    expect(pictureDescriptorFacts({ typeId: 'LATENT', meta: { shape: [2, 64, 96] } })).toBeUndefined()
   })
 
   it('keeps the frames and the part of each frame that a run keeps', () => {

@@ -1038,8 +1038,11 @@ function compileImpl(
       // field), so the editor's copy and this one read as one cause.
       const rule = d.code === 'node.rule.failed'
       const keepsMessage = d.code.startsWith('boundary.') || d.code === 'record-field-removed'
+      const occurrence = owner.instancePath === undefined ? undefined : { instancePath: owner.instancePath, node: owner.nodeId }
+      const anchor = d.anchor === undefined && occurrence === undefined ? undefined
+        : { ...d.anchor, ...(occurrence === undefined || d.anchor?.occurrence !== undefined ? {} : { occurrence }) }
       const diagnostic = diag(d.severity, 'compile', d.code, `[${where}] ${d.message}`, {
-        ...(d.anchor !== undefined ? { anchor: d.anchor } : {}),
+        ...(anchor !== undefined ? { anchor } : {}),
         ...(rule ? { refs: ruleProblemRefs(d, owner.graphId, owner.nodeId), data: { ...d.data, nodeMessage: d.message } }
           : { refs: (d.refs ?? [{}]).map((ref) => ({ ...ref, graphId: owner.graphId, nodeId: owner.nodeId })),
             ...(keepsMessage ? { data: { ...d.data, compilerMessage: d.message } } : d.data === undefined ? {} : { data: d.data }) }),
@@ -2087,14 +2090,12 @@ function compileImpl(
   }
 
   /**
-   * The type a primitive typed by a type variable holds: the one the fields
-   * it feeds bind the variable to. Its value is a plain literal, so it is
-   * stamped with that type, as the engine binds the variable from it. A
-   * backend without typed literals keeps receiving the plain value.
+   * A generic input's literal uses the type established by its connections.
+   * Stamp it so the engine does not have to infer a type from its value,
+   * including empty lists that carry no element-type evidence.
    */
-  const primitiveValueTypeOf = (fn: FlatNode, input: ElaboratedInput, value: Json): string | undefined => {
+  const boundLiteralTypeOf = (fn: FlatNode, input: ElaboratedInput, value: Json): string | undefined => {
     if (!emitTypedLiterals || input.spec.type.kind !== 'variable' || parseTypedLiteralWire(value) !== undefined) return undefined
-    if (!fn.elab.outputs.some((output) => output.spec.knownValue?.input === input.spec.id)) return undefined
     const bound = solvedTypesOf(fn.graphId, fn.occ.instancePath)?.portTypeOf(fn.node.id, 'input', input.address.port)
     return bound === undefined ? undefined : canonicalTypeIdOf(bound)
   }
@@ -2146,7 +2147,7 @@ function compileImpl(
       sink.push(diag('error', 'compile', 'compile.value.decimalIntUnsupported', `${fn.node.type}.${input.spec.id}: backend cannot preserve this large integer`, { anchor: { occurrence: fn.occ, port: { node: fn.occ.node, port: input.address.port } as PortRef } }))
       return undefined
     }
-    const sourceType = assetSourceTypeOf(input, value) ?? primitiveValueTypeOf(fn, input, value)
+    const sourceType = assetSourceTypeOf(input, value) ?? boundLiteralTypeOf(fn, input, value)
     if (sourceType === undefined) return value
     if (emitTypedLiterals) return typedLiteralWire(sourceType, value) as Json
     sink.push(diag('error', 'compile', 'compile.value.assetSourceUnsupported', `${fn.node.type}.${input.spec.id}: backend cannot preserve the asset source type`, { anchor: { occurrence: fn.occ, port: { node: fn.occ.node, port: input.address.port } as PortRef } }))

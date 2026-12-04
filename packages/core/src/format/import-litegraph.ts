@@ -26,6 +26,7 @@
  */
 
 import { canonicalJson } from '../compile/hash.js'
+import { documentResolver } from '../compile/compile.js'
 import { diag, type Diagnostic } from '../diagnostics.js'
 import {
   allRowsOf,
@@ -62,10 +63,15 @@ import { primitiveForField, primitiveOf } from '../primitive.js'
 import { importLitegraphSubgraphs } from './import-litegraph-subgraphs.js'
 import { convertLitegraphListConsumers } from './import-litegraph-loops.js'
 import { createTransactionBuilder } from '../commands/contract.js'
+import { coreCommandRegistry } from '../commands/core-commands.js'
 import { REPLACE_COMMANDS } from '../commands/replace-commands.js'
 import { planReplacement } from '../replace/plan.js'
+import { isImportRule, isRepeatReplacementRule, type ImportRule } from '../replace/import-model.js'
+import { joinedNodeRemovalInvocation, planReplacementJoins } from '../replace/join-plan.js'
 import type { ReplacementPredicate, ReplacementRule } from '../replace/model.js'
+import type { SchemaResolver } from '../schema/derive-boundary.js'
 import { parseDinksterSchema } from '../schema/dinkster-wire.js'
+import { convertRepeatPairs } from '../replace/repeat-plan.js'
 
 // -- litegraph wire shapes (loose: this is foreign, hostile JSON) ------------
 
@@ -175,7 +181,7 @@ export interface ComfyTranslation {
   readonly source?: string
   readonly pack?: string
   readonly version?: string
-  readonly rule: ReplacementRule
+  readonly rule: ReplacementRule | ImportRule
   readonly schema: NodeSchema
   readonly interfaces?: readonly NodeSchema[]
 }
@@ -215,8 +221,8 @@ export function resolveImportedNodePacks(
   )
 }
 
-const imp = (severity: 'error' | 'warning' | 'info', code: string, message: string): Diagnostic =>
-  diag(severity, 'import', code, message)
+const imp = (severity: 'error' | 'warning' | 'info', code: string, message: string, rest?: Parameters<typeof diag>[4]): Diagnostic =>
+  diag(severity, 'import', code, message, rest)
 
 interface PositionalWidgetDecode {
   readonly values: Record<string, Json>
@@ -467,7 +473,7 @@ const decodePositionalFamilyWidgets = (
       if (item.widget === undefined || item.forceInput === true) continue
       const key = group.value !== undefined ? `${family.path}.${member}` : `${family.path}.${member}.${item.id}`
       if (state.index >= raw.length) {
-        diags.push(imp('warning', 'import.widgets.missing', `${nodeLabel}: no positional value for widget '${key}'; schema default applies`))
+        diags.push(imp('warning', 'import.widgets.missing', `${nodeLabel}: no positional value for widget '${key}'; schema default applies`, { data: { input: key, rowName: item.displayName ?? item.id } }))
         continue
       }
       const value = normalizeLegacyWidgetValue(item, raw[state.index++] as Json)
@@ -528,7 +534,7 @@ function decodePositionalWidgets(
       }
       const rest = [...rows.slice(index + 1), ...following]
       if (state.index >= raw.length) {
-        diags.push(imp('warning', 'import.widgets.missing', `${nodeLabel}: no positional value for dynamic selector '${key}'; schema default applies`))
+        diags.push(imp('warning', 'import.widgets.missing', `${nodeLabel}: no positional value for dynamic selector '${key}'; schema default applies`, { data: { input: key, rowName: row.displayName ?? row.id } }))
         const fallback = row.default ?? row.options[0]?.key
         const branch = row.options.find((option) => option.key === fallback)
         if (branch) decodePositionalWidgets(placedRows(branch.rows, sharedRowsOf(row)), raw, state, `${key}.`, nodeLabel, diags, rest)
@@ -566,7 +572,7 @@ function decodePositionalWidgets(
     // later widget onto the wrong semantic input.
     if (row.kind !== 'input' || !takesPositions(row) || row.widget === undefined) continue
     if (state.index >= raw.length) {
-      diags.push(imp('warning', 'import.widgets.missing', `${nodeLabel}: no positional value for widget '${key}'; schema default applies`))
+      diags.push(imp('warning', 'import.widgets.missing', `${nodeLabel}: no positional value for widget '${key}'; schema default applies`, { data: { input: key, rowName: row.displayName ?? row.id } }))
       continue
     }
     const value = normalizeLegacyWidgetValue(row, raw[state.index++] as Json)
@@ -745,13 +751,15 @@ function freshImportHelpers(rule: ReplacementRule, graph: GraphDef, nodeId: stri
  */
 export function importLitegraph(
   input: JsonObject,
-  resolve: (type: string) => NodeSchema | undefined,
+  resolve: SchemaResolver,
   upgrades: ComfyNodeUpgradeTable = COMFY_NODE_UPGRADES,
   translations: readonly ComfyTranslation[] = [],
   /** Installed schemas; a frontend PrimitiveNode becomes one of their primitives. */
   schemas: Iterable<NodeSchema> = [],
+  repeatLayout?: Parameters<typeof convertRepeatPairs>[4],
 ): ImportLitegraphResult {
-  const primitives = [...schemas].filter((schema) => primitiveOf(schema) !== undefined)
+  const available = [...schemas]
+  const primitives = available.filter((schema) => primitiveOf(schema) !== undefined)
   const ingress = ownJson(input)
   if (!ingress.ok) return { diagnostics: [imp('error', 'import.notJson', `workflow rejected: ${ingress.reason}`)] }
   const ambiguous = new Set<string>()
@@ -762,12 +770,19 @@ export function importLitegraph(
     if (bySource.has(source)) ambiguous.add(source)
     if (record.rule.sourceBody === undefined) bySource.set(source, record)
     else {
-      const decoded = parseDinksterSchema(record.rule.from, { body: record.rule.sourceBody })
+      const decoded = parseDinksterSchema(source, { body: record.rule.sourceBody })
       if (decoded.schema === undefined) {
         sourceDiagnostics.push(imp('warning', 'import.translation.sourceBody', `${source}: invalid historical source body; node kept for review`))
         continue
       }
-      bySource.set(source, { ...record, interfaces: [...(record.interfaces ?? [record.schema]), decoded.schema] })
+      const open = isRepeatReplacementRule(record.rule)
+        ? parseDinksterSchema(record.rule.open, { body: record.rule.openBody }).schema : undefined
+      if (isRepeatReplacementRule(record.rule) && open === undefined) {
+        sourceDiagnostics.push(imp('warning', 'import.translation.sourceBody', `${source}: invalid loop opening definition; nodes kept for review`))
+        continue
+      }
+      bySource.set(source, { ...record, interfaces: [...(record.interfaces ?? [record.schema]), decoded.schema,
+        ...(open === undefined ? [] : [open])] })
     }
   }
   for (const source of ambiguous) bySource.delete(source)
@@ -776,10 +791,10 @@ export function importLitegraph(
     [source, historical.interfaces.get(source) ?? { ...record.schema, type: source }] as const,
     ...(record.interfaces ?? [record.schema]).map((schema) => [schema.type, schema] as const),
   ]))
-  const resolveForImport = (type: string): NodeSchema | undefined => {
+  const resolveForImport = Object.assign((type: string): NodeSchema | undefined => {
     const installed = resolve(type)
     return installed?.type === type ? installed : importSchemas.get(type)
-  }
+  }, resolve)
   const result = importLitegraphSubgraphs(ingress.value as JsonObject, (type) => {
     const schema = resolveForImport(type)
     return schema?.type === type ? schema : undefined
@@ -789,16 +804,69 @@ export function importLitegraph(
   let document = result.document
   const diagnostics = [...sourceDiagnostics, ...result.diagnostics]
   for (const graph of Object.values(document.graphs)) for (const node of Object.values(graph.nodes)) {
-    if (ambiguous.has(node.type)) diagnostics.push(imp('warning', 'import.translation.ambiguous', `node ${node.id} ('${node.type}'): multiple registry replacements; original node kept for review`))
+    if (ambiguous.has(node.type)) diagnostics.push(imp('warning', 'import.translation.ambiguous', `node ${node.id} ('${node.type}'): multiple registry replacements; original node kept for review`, {
+      refs: [{ graphId: graph.id, nodeId: node.id }], data: { nodeName: node.title ?? resolveForImport(node.type)?.displayName ?? node.type },
+    }))
   }
+  const repeatRules = [...bySource].flatMap(([source, { rule }]) => isRepeatReplacementRule(rule) ? [{ ...rule, from: source }] : [])
+  const repeated = convertRepeatPairs(document, repeatRules, available, resolveForImport, repeatLayout)
+  document = repeated.document
+  diagnostics.push(...repeated.diagnostics)
+  const mutable = JSON.parse(JSON.stringify(document)) as JsonObject
+  const mapped = new Set<string>()
+  const convertLists = (graphId: string): void => {
+    if (mapped.has(graphId)) return
+    mapped.add(graphId)
+    for (const node of Object.values(document.graphs[graphId]!.nodes))
+      if (node.type.startsWith('#')) convertLists(node.type.slice(1))
+    convertLitegraphListConsumers(mutable, documentResolver(mutable as unknown as WorkflowDocument, resolveForImport), graphId,
+      repeated.keptNodes.get(graphId))
+  }
+  for (const graphId of Object.keys(document.graphs)) convertLists(graphId)
+  document = mutable as unknown as WorkflowDocument
   for (const [graphId, graph] of Object.entries(document.graphs)) {
     const pending = Object.values(graph.nodes).map((node) => ({ nodeId: node.id as string, sources: [] as string[], sourceClass: node.type }))
     for (let index = 0; index < pending.length; index++) {
       const { nodeId, sources, sourceClass } = pending[index]!
       const node = document.graphs[graphId]!.nodes[nodeId]
-      if (node === undefined) continue
+      if (node === undefined || repeated.keptNodes.get(graphId)?.has(nodeId)) continue
       const record = bySource.get(node.type)
       if (record === undefined) continue
+      if (isImportRule(record.rule)) {
+        const rule = record.rule
+        if (rule.kind === 'repeat') continue
+        if (rule.fromVersion !== undefined && (node.ext?.['importer.comfyNodeType'] !== node.type ||
+            node.ext?.['importer.comfyNodeVersion'] !== rule.fromVersion)) continue
+        if (rule.fromSignature !== undefined && document.environment?.nodes[node.type]?.signature !== rule.fromSignature) continue
+        if (rule.apply === 'fix') {
+          const tx = createTransactionBuilder(document)
+          tx.set(['graphs', graphId, 'nodes', nodeId, 'ext'], {
+            ...node.ext, 'importer.joinRule': { ...rule, from: node.type } as unknown as Json,
+          })
+          document = tx.current
+          continue
+        }
+        const source = parseDinksterSchema(node.type, { body: rule.sourceBody }).schema
+        if (source === undefined) continue
+        const planned = planReplacementJoins(document, graphId, nodeId, source, rule.joins,
+          [...available, ...importSchemas.values()], resolveForImport)
+        diagnostics.push(...planned.diagnostics)
+        if (planned.plan === undefined) continue
+        const invocation = joinedNodeRemovalInvocation(document, planned.plan)
+        if (invocation === undefined) {
+          diagnostics.push(imp('error', 'import.join.unmapped', 'This node still has a field or wire that cannot be kept. Unplug it before removing the node.'))
+          continue
+        }
+        const commands = coreCommandRegistry()
+        const tx = createTransactionBuilder(document)
+        const applied = commands.get(invocation.command)!.run(document, invocation.params as Json, tx,
+          { kind: 'initial', schemaResolverFor: () => resolveForImport })
+        const errors = [...applied, ...checkDocument(tx.current)].filter((entry) => entry.severity === 'error')
+        if (errors.length > 0) { diagnostics.push(...errors); continue }
+        document = tx.current
+        diagnostics.push(imp('info', 'import.join.removed', `${node.title ?? source.displayName}: removed, not needed here`))
+        continue
+      }
       const unmarked = historical.unmarked.get(`${graphId}:${nodeId}`)
       if (unmarked !== undefined) {
         // Keep the raw stream, not values decoded through an incomplete order.
@@ -811,12 +879,16 @@ export function importLitegraph(
           if (node.controllers !== undefined) tx.remove(['graphs', graphId, 'nodes', nodeId, 'controllers'])
           document = tx.result().doc
         }
-        diagnostics.push(imp('warning', 'import.translation.unmarkedWidgets', `node ${nodeId} ('${node.type}') in ${graphId}: its saved inputs do not say which ones hold its widget values; node kept for review`))
+        diagnostics.push(imp('warning', 'import.translation.unmarkedWidgets', `node ${nodeId} ('${node.type}') in ${graphId}: its saved inputs do not say which ones hold its widget values; node kept for review`, {
+          refs: [{ graphId, nodeId }], data: { nodeName: node.title ?? record.schema.displayName },
+        }))
         continue
       }
       // Helpers inherit ancestry too: fresh helper IDs must not evade cycle detection.
       if (sources.includes(node.type)) {
-        diagnostics.push(imp('warning', 'import.translation.cycle', `translation cycle at '${node.type}' in ${graphId}/${nodeId}; node kept for review`))
+        diagnostics.push(imp('warning', 'import.translation.cycle', `translation cycle at '${node.type}' in ${graphId}/${nodeId}; node kept for review`, {
+          refs: [{ graphId, nodeId }], data: { nodeName: node.title ?? record.schema.displayName },
+        }))
         continue
       }
       const sourceSchema = record.rule.sourceBody === undefined ? undefined : resolveForImport(node.type)
@@ -827,10 +899,13 @@ export function importLitegraph(
         document = tx.result().doc
       }
       const rule = freshImportHelpers({ ...record.rule, from: node.type }, document.graphs[graphId]!, node.id)
-      const planned = planReplacement(document, graphId, node.id, rule, resolveForImport)
+      const planned = planReplacement(document, graphId, node.id, rule, resolveForImport, available)
       // A failed translation is advisory: retain the editable imported node.
       diagnostics.push(...planned.diagnostics.map((entry) => ({ ...entry,
         ...(entry.code === 'replace.case.warning' ? { origin: 'import' as const } : {}),
+        refs: [{ graphId, nodeId }],
+        data: { ...entry.data, nodeName: node.title ?? resolveForImport(node.type)?.displayName ?? record.schema.displayName,
+          replacementFailed: planned.plan === undefined },
         severity: entry.severity === 'error' ? 'warning' as const : entry.severity,
       })))
       if (planned.plan === undefined) continue
@@ -839,7 +914,10 @@ export function importLitegraph(
         document, { plan: planned.plan } as unknown as Json, tx,
         { kind: 'initial', schemaResolverFor: () => resolveForImport },
       )
-      diagnostics.push(...applied.map((entry) => ({ ...entry, severity: entry.severity === 'error' ? 'warning' as const : entry.severity })))
+      diagnostics.push(...applied.map((entry) => ({ ...entry,
+        refs: [{ graphId, nodeId }], data: { ...entry.data, nodeName: node.title ?? record.schema.displayName,
+          replacementFailed: applied.some((diagnostic) => diagnostic.severity === 'error') },
+        severity: entry.severity === 'error' ? 'warning' as const : entry.severity })))
       if (applied.some((entry) => entry.severity === 'error')) continue
       const translated = tx.result().doc
       const translatedNode = translated.graphs[graphId]!.nodes[node.id]!
@@ -879,6 +957,12 @@ export function importLitegraph(
     ext: { ...document.ext, 'importer.comfyWorkflow': ingress.value },
   })
   if (!retained.ok) return { diagnostics: [...diagnostics, imp('error', 'import.notJson', `workflow provenance rejected: ${retained.reason}`)] }
+  const shape = validateDocumentShape(retained.value)
+  diagnostics.push(...shape)
+  if (shape.some((entry) => entry.severity === 'error')) return { diagnostics }
+  const invariants = checkDocument(retained.value as unknown as WorkflowDocument)
+  diagnostics.push(...invariants)
+  if (invariants.some((entry) => entry.severity === 'error')) return { diagnostics }
   return { diagnostics, document: retained.value as unknown as WorkflowDocument }
 }
 
@@ -900,6 +984,7 @@ function historicalSourcesOf(
   const copiedGroups = new Map<string, GroupSpec[]>()
   for (const [source, record] of bySource) {
     const { rule } = record
+    if (isImportRule(rule)) continue
     if (resolve(source)?.type === source ||
       (record.interfaces ?? []).some((schema) => schema.type === source)) continue
     const fields = new Map<string, InputSpec>()
@@ -1895,6 +1980,7 @@ function importLitegraphGraph(
     }
 
     const id = `n${n.id}`
+    const diagnosticStart = diags.length
     const schema = resolveImported(n)
     // Named values also retain custom canvas edits and socketless state.
     const widgetValues = n.widgets_values_named ?? n.widgets_values
@@ -2165,6 +2251,11 @@ function importLitegraphGraph(
       position: posOf(n),
       ...(n.flags?.collapsed === true ? { collapsed: true } : {}),
     }
+    for (let index = diagnosticStart; index < diags.length; index++) {
+      const diagnostic = diags[index]!
+      diags[index] = { ...diagnostic, refs: [{ graphId: 'g0', nodeId: id }],
+        data: { ...diagnostic.data, nodeName: n.title ?? schema?.displayName ?? n.type } }
+    }
   }
 
   // -- Reroutes -----------------------------------------------------------------
@@ -2226,7 +2317,10 @@ function importLitegraphGraph(
     const toNode = byId.get(wire.toNode)
     const fromNode = byId.get(wire.fromNode)
     if (!toNode || !fromNode) {
-      diags.push(imp('warning', 'import.link.dangling', `link ${lgId} references a missing node; dropped`))
+      const remaining = toNode ?? fromNode
+      diags.push(imp('warning', 'import.link.dangling', `link ${lgId} references a missing node; dropped`, remaining === undefined ? undefined : {
+        refs: [{ graphId: 'g0', nodeId: `n${remaining.id}` }], data: { nodeName: remaining.title ?? resolveImported(remaining)?.displayName ?? remaining.type },
+      }))
       continue
     }
     // Links INTO sets/gets are absorbed by net resolution; notes never carry
@@ -2253,7 +2347,10 @@ function importLitegraphGraph(
       if (feed?.kind === 'net' || SET_TYPES.has(fromNode.type)) {
         diags.push(imp('error', 'import.net.endpointUnavailable', `translated Set/Get link ${lgId} targets missing input slot ${wire.toNode}:${wire.toSlot}`))
       } else {
-        diags.push(imp('warning', 'import.link.slot', `link ${lgId}: node ${wire.toNode} has no input slot ${wire.toSlot}; dropped`))
+        diags.push(imp('warning', 'import.link.slot', `link ${lgId}: node ${wire.toNode} has no input slot ${wire.toSlot}; dropped`, {
+          refs: [{ graphId: 'g0', nodeId: `n${toNode.id}` }], data: { nodeName: toNode.title ?? resolveImported(toNode)?.displayName ?? toNode.type,
+            rowName: toNode.inputs?.[wire.toSlot]?.name },
+        }))
       }
       continue
     }
@@ -2398,8 +2495,6 @@ function importLitegraphGraph(
       },
     },
   } as unknown as JsonObject
-
-  convertLitegraphListConsumers(document, resolve)
 
   // Error-level import diagnostics (e.g. untranslatable subgraph definitions)
   // block the import outright: a partially-translated workflow is corruption.
