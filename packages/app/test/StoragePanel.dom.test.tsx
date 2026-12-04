@@ -29,7 +29,7 @@ it('uses current disk counts and sizes for used and unused folders instead of sc
         locations: [], changesAllowed: true, project: 'default', revision: 'models', restartRequired: false, pendingRemovals: [] })
       throw new Error(`Unexpected request: ${path}`)
     } })
-  connection.onMountsChanged = (listener) => { changed = listener; return () => {} }
+  connection.onMountsChanged = (listener) => { changed = () => { connection.invalidateMountSettings(); listener() }; return () => {} }
   const root = document.createElement('div'); document.body.append(root)
   disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
   const count = (id: string) => root.querySelector(`[data-mount-id="${id}"] .storage-place-files`)
@@ -163,7 +163,7 @@ it('shows free room only beside the folder downloads land in and never invents u
       } : { mounts: [], mountChangesAllowed: true }
       return new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
     } })
-  connection.onMountsChanged = (listener) => { changed = listener; return () => {} }
+  connection.onMountsChanged = (listener) => { changed = () => { connection.invalidateMountSettings(); listener() }; return () => {} }
   const root = document.createElement('div'); document.body.append(root)
   disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
   const row = (id: string) => root.querySelector(`[data-model-location="${id}"]`)!
