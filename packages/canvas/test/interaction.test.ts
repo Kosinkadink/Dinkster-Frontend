@@ -6256,14 +6256,18 @@ describe('link double-click interaction', () => {
           return type !== 'Boundary sample' || schema === undefined ? schema : { ...schema, body: schema.body.map((row) =>
             row.kind === 'input' && row.id === 'image' ? { ...row, type: { kind: 'variable', templateId: 'T' } } : row) }
         }
-        const typed = { ...wired, graphs: { ...wired.graphs, detail: store.doc.graphs.detail! } }
+        const typed = { ...wired, graphs: { ...wired.graphs, detail: store.doc.graphs.detail!, root: {
+          ...wired.graphs.root!, links: { ...wired.graphs.root!.links,
+            feed: { ...wired.graphs.root!.links.feed!, from: { node: asNodeId('maskB'), port: asPortId('mask') } },
+          },
+        } } }
         for (const graphId of ['root', 'detail']) {
           const built = buildScene({ document: typed, graphId, resolve: documentResolver(typed, genericResolve),
             tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
             ...(graphId === 'detail' ? { occurrence: { owner: { instancePath: [], node: asNodeId('first') }, plannerAvailable: true } } : {}),
           })
           expect(built.links.find((link) => link.boundaryBinding?.kind === 'unbound' &&
-            link.boundaryBinding.fromInput === 'image')?.typeName).toBe('IMAGE')
+            link.boundaryBinding.fromInput === 'image')?.typeName).toBe('MASK')
         }
         const detached = scene().links.find((link) => link.to.kind === 'boundary' && link.to.item === created.id)!
         expect(store.dispatch(commandForScene(scene(), { command: 'link.disconnect', params: {
