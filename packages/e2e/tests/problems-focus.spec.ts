@@ -80,7 +80,8 @@ test('Open subgraph problems use each occurrence outer input before entering', a
     return Object.fromEntries(renderer.getScene().nodes.filter((node) => node.source?.nodeId === 'target')
       .map((node) => [node.source!.instancePath[0], renderer.getNodeBadgeLayout(node).map((entry) => entry.badge.id)]))
   })).toMatchObject({ bad: expect.arrayContaining(['core.problem.error']), good: [] })
-  await expect(panel.getByRole('group', { name: 'Image detail', exact: true })).toBeVisible()
+  await expect(panel.getByRole('group', { name: 'Detail', exact: true })).toBeVisible()
+  await expect(panel).not.toContainText('Image detail')
   await expect(panel.getByRole('group', { name: 'Problem Target', exact: true })).toHaveCount(0)
   await page.screenshot({ path: evidencePath('open-subgraph-problems', 'open.png') })
   const heading = await page.evaluate(() => {

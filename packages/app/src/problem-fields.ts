@@ -65,7 +65,8 @@ export function problemFields({ document: doc, schemas, groups }: ProblemFieldsI
       const parentSchema = resolveNode(parentGraph.id, parent)
       const child = subgraphDefIdOf(parent.type)
       const childGraph = child === undefined ? undefined : doc.graphs[child]
-      parents.push(parent.title || parentSchema?.displayName || childGraph?.name)
+      parents.push(parentSchema?.source === 'subgraph' ? parentSchema.displayName
+        : parent.title || parentSchema?.displayName || childGraph?.name)
       parentGraph = childGraph
     }
     return [group.key, { name: schema?.displayName, rows, parents }] as const
