@@ -622,7 +622,7 @@ test('an entered outer counter replaces an inner counter through an open frame w
   const points = await page.evaluate(() => {
     const scene = window.__dinksterTest!.renderer!.getScene()
     const inputs = scene.boundaryNodes.find((node) => node.side === 'inputs')!
-    const counter = inputs.layout.pins.find((pin) => pin.regionIndex)!
+    const counter = inputs.layout.pins.find((pin) => pin.portId === '@region:index')!
     const int = scene.nodes.find((node) => node.source?.nodeId === 'int')!
     const value = int.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === 'value')!
     const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
