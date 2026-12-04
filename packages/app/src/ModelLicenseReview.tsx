@@ -15,7 +15,7 @@ export function ModelLicenseFacts(props: { readonly decision: ModelLicenseDecisi
       return url.protocol === 'https:' && url.hostname === 'huggingface.co' && !url.username && !url.password ? url.href : undefined
     } catch { return undefined }
   }
-  return <>
+  return <div class="dinkster-stack">
     <div class="dinkster-actions">{message(`modelLicenses.category.${props.decision.category}`)}<ProductIconButton icon={Info} label={message('modelLicenses.obligations')} /></div>
     <Show when={props.sourceDetails !== false}>
       <Show when={props.decision.source} fallback={<p>{message('modelLicenses.noSource')}</p>}>{(source) => <ProductFacts label={message('modelLicenses.reviewTitle')} items={[
@@ -26,7 +26,7 @@ export function ModelLicenseFacts(props: { readonly decision: ModelLicenseDecisi
       ]} />}</Show>
     </Show>
     <Show when={evidence()}>{(url) => <ProductButton icon={ExternalLink} onClick={() => window.open(url(), '_blank', 'noopener,noreferrer')}>{message('modelLicenses.terms')}</ProductButton>}</Show>
-  </>
+  </div>
 }
 
 export function ModelLicenseReview(props: { readonly request: AssetConsentRequest; readonly onClose: () => void }) {
@@ -34,6 +34,7 @@ export function ModelLicenseReview(props: { readonly request: AssetConsentReques
   const refused = () => props.request.licensesRequired?.some((decision) => decision.action === 'refuse') === true
   const one = () => props.request.licensesRequired?.length === 1
   return <ProductDialog title={message('modelLicenses.reviewTitle')} onDismiss={props.onClose} pending={props.request.busy}
+    dismissLabel={refused() ? message('common.close') : undefined}
     testId="model-license-review" action={<Show when={!refused()}><ProductButton icon={Check} intent="add" fill="solid"
       disabled={props.request.busy || !props.request.retry} onClick={() => void props.request.retry?.([])}>{message('modelLicenses.continue')}</ProductButton></Show>}>
     <ProductNotice tone={refused() ? 'error' : 'warning'}>{message(refused() ? one() ? 'modelLicenses.refusedOne' : 'modelLicenses.refused' : one() ? 'modelLicenses.warningOne' : 'modelLicenses.warning')}</ProductNotice>
