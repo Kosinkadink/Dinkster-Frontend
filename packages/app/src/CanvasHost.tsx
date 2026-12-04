@@ -1083,6 +1083,7 @@ export function NodeMediaOverlay(props: {
   readonly scale: number
   readonly opacity?: number
   readonly canvas: HTMLCanvasElement
+  readonly covers?: readonly EditorWorldRect[]
   readonly onActiveChange?: (active: boolean) => void
   readonly videoPreferences?: VideoPreferences | undefined
   readonly onVideoPreferences?: (preferences: VideoPreferences) => void
@@ -1107,7 +1108,7 @@ export function NodeMediaOverlay(props: {
     width: props.rect.width, height: props.rect.height + caption() * props.scale,
   })
   const style = () => ({
-    ...overlayClipStyle(area(), props.canvas), opacity: props.opacity ?? 1,
+    ...overlayClipStyle(area(), props.canvas, props.covers), opacity: props.opacity ?? 1,
     '--node-output-caption-height': `${defaultTokens.previewCaptionHeight}px`,
   })
   const [videoFacts, setVideoFacts] = createSolidSignal<string>()
@@ -1202,6 +1203,7 @@ export function NodeModel3dOverlay(props: {
   readonly scale: number
   readonly opacity?: number
   readonly canvas: HTMLCanvasElement
+  readonly covers?: readonly EditorWorldRect[]
   readonly onActiveChange?: (active: boolean) => void
 }) {
   const [active, setActive] = createSolidSignal(false)
@@ -1251,7 +1253,7 @@ export function NodeModel3dOverlay(props: {
       class="node-media-overlay"
       data-node-id={props.ownerId}
       data-media-kind="model3d"
-      style={{ ...overlayClipStyle(props.rect, props.canvas), opacity: props.opacity ?? 1 }}
+      style={{ ...overlayClipStyle(props.rect, props.canvas, props.covers), opacity: props.opacity ?? 1 }}
     >
       <NodeMediaWorld rect={props.rect} scale={props.scale}>
         <Show when={active()} fallback={
@@ -1352,8 +1354,7 @@ export function NodeOutputPager(props: {
     readonly size?: string | undefined
     readonly color?: string | undefined
   } | undefined
-  /** Screen pixels of `rect` outside the canvas, cut off the heading controls. */
-  readonly clip?: { readonly top: number; readonly right: number; readonly bottom: number; readonly left: number } | undefined
+  readonly covers?: readonly EditorWorldRect[]
   /** The pointer is over `rect`, so a picture's heading draws Download and Open image. */
   readonly hovered?: boolean
   readonly canvas: HTMLCanvasElement
@@ -1376,15 +1377,10 @@ export function NodeOutputPager(props: {
   const savedPaths = () => props.savedPaths ?? []
   const filename = (path: string) => path.split(/[\\/]/).at(-1) ?? path
   const style = () => ({
-    left: `${props.rect.x}px`, top: `${props.rect.y}px`, width: `${props.rect.width / props.scale}px`, height: `${props.rect.height / props.scale}px`,
-    transform: `scale(${props.scale})`, 'transform-origin': '0 0',
+    ...overlayClipStyle(props.rect, props.canvas, props.covers),
     opacity: props.opacity ?? 1,
     '--node-output-caption-inset': `${canvasPaintTokens.preview.caption.padLeft}px`,
     '--node-output-caption-height': `${defaultTokens.previewCaptionHeight}px`,
-    ...(props.clip === undefined ? {} : {
-      'clip-path': `inset(${[props.clip.top, props.clip.right, props.clip.bottom, props.clip.left]
-        .map((inset) => `${inset / props.scale}px`).join(' ')})`,
-    }),
   })
   let root!: HTMLDivElement
   const page = (action: () => void): void => {
@@ -1443,6 +1439,7 @@ export function NodeOutputPager(props: {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) props.onActiveChange?.(false)
       }}
     >
+      <NodeMediaWorld rect={props.rect} scale={props.scale}>
       {/* A refused output is only its caption row, which paints the reason. */}
       <Show when={props.refusal}>{(reason) => <span class="visually-hidden" role="alert">{reason()}</span>}</Show>
       <Show when={inHeading()}>
@@ -1494,6 +1491,7 @@ export function NodeOutputPager(props: {
           </div>
         </Show>
       </Show>
+      </NodeMediaWorld>
     </div>
   )
 }
@@ -1950,19 +1948,22 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const offset = nodeDrag()?.get(nodeId)
     return offset === undefined ? box : { ...box, x: box.x + offset.dx, y: box.y + offset.dy }
   }
-  /** The screen rectangles of nodes the canvas draws in front of an editor that overlap its space. */
-  const editorCovers = (item: Pick<EditorSpaceItem, 'nodeId' | 'node' | 'space'>): readonly EditorWorldRect[] => {
+  /** The screen rectangles of nodes drawn in front of a node's DOM contents. */
+  const nodeCovers = (nodeId: string): readonly EditorWorldRect[] => {
     const boxes = nodeBoxes()
-    const at = boxes.findIndex((entry) => entry.id === item.nodeId)
+    const at = boxes.findIndex((entry) => entry.id === nodeId)
     if (at < 0) return []
-    const node = dragged(item.node, item.nodeId)
-    const space = { x: node.x + item.space.x, y: node.y + item.space.y, width: item.space.width, height: item.space.height }
     return boxes.slice(at + 1).flatMap((entry) => {
+      if (presentationNodes().get(entry.id)?.frame !== undefined) return []
       const box = dragged(entry.box, entry.id)
-      if (box.x >= space.x + space.width || box.x + box.width <= space.x || box.y >= space.y + space.height || box.y + box.height <= space.y) return []
       const screen = mediaScreenRect({ x: 0, y: 0, width: 0, height: 0 }, box, editorViewport(), canvasClientRect())
       return screen === undefined ? [] : [screen]
     })
+  }
+  const editorCovers = (item: Pick<EditorSpaceItem, 'nodeId' | 'node' | 'space'>): readonly EditorWorldRect[] => {
+    const space = mediaScreenRect(dragged(item.node, item.nodeId), item.space, editorViewport(), canvasClientRect())
+    return space === undefined ? [] : nodeCovers(item.nodeId).filter((box) =>
+      box.x < space.x + space.width && box.x + box.width > space.x && box.y < space.y + space.height && box.y + box.height > space.y)
   }
   const audioRecorders = createAudioRecorders()
   const visibleEditorSpaceKeys = (): readonly string[] => {
@@ -9614,6 +9615,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 scale={editorViewport().scale * currentItem().paintScale}
                 opacity={currentItem().opacity}
                 canvas={canvasEl}
+                covers={nodeCovers(id)}
                 videoPreferences={(() => {
                   docTick()
                   const tab = activeTab()
@@ -9640,6 +9642,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 scale={editorViewport().scale * currentItem().paintScale}
                 opacity={currentItem().opacity}
                 canvas={canvasEl}
+                covers={nodeCovers(id)}
                 onActiveChange={(active) => setCanvasMediaActive(`media:${id}`, active)}
               />
             </Show>
@@ -10388,21 +10391,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                     scale={editorViewport().scale * current().paintScale}
                     opacity={current().opacity}
                     heading={current().heading}
+                    covers={nodeCovers(current().id)}
                     hovered={(() => {
                       const pointer = previewPointer()
                       const area = rect()
                       return pointer !== undefined && pointer.x >= area.x && pointer.x < area.x + area.width &&
                         pointer.y >= area.y && pointer.y < area.y + area.height
-                    })()}
-                    clip={current().heading === undefined ? undefined : (() => {
-                      const area = rect()
-                      const canvas = canvasClientRect()
-                      return {
-                        top: Math.max(0, canvas.top - area.y),
-                        right: Math.max(0, area.x + area.width - canvas.left - canvas.width),
-                        bottom: Math.max(0, area.y + area.height - canvas.top - canvas.height),
-                        left: Math.max(0, canvas.left - area.x),
-                      }
                     })()}
                     canvas={canvasEl}
                     onPrevious={() => page(current().output.index - 1)}
