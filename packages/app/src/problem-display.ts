@@ -93,6 +93,10 @@ export function uniqueProblemDiagnostics(diagnostics: readonly Diagnostic[], doc
   const notInstalled = new Set(diagnostics.filter((d) => d.code === 'compile.schema.unknown').map((d) => d.data?.['nodeType']))
   const seen = new Set<string>()
   return diagnostics.filter((diagnostic) => {
+    if (diagnostic.origin === 'invariant' && [
+      'doc.view.danglingGraph', 'doc.view.danglingNode', 'doc.view.danglingReroute',
+      'doc.view.danglingNet', 'doc.view.guideNotCollapsed', 'doc.view.danglingGroupMember',
+    ].includes(diagnostic.code)) return false
     if (engineCheck(diagnostic) && diagnosticNodeTargets(diagnostic, document)
       .some((target) => blockedNodes.has(occurrenceKey(target) ?? ''))) return false
     if (diagnostic.code === 'schema.unresolvedType' && notInstalled.has(diagnostic.data?.['nodeType'])) return false
@@ -644,6 +648,63 @@ export function compilerProblemMessage(
   document: WorkflowDocument | undefined,
   registry: ProblemSchemaRegistry | undefined,
 ): MessageParts | undefined {
+  if (diagnostic.severity === 'warning') {
+    const workflowSentences: Readonly<Record<string, string>> = {
+      'doc.view.groupCycle': 'layoutGroupCycle',
+      'doc.boundary.dangling': 'innerNodeGone',
+      'env.stamp-malformed': 'savedPacksUnreadable',
+      'env.node-missing': 'savedNodeMissing',
+      'env.node-drift': 'savedNodeChanged',
+      'doc.region.gatherNonConcrete': 'collectedTypeUnknown',
+      'doc.region.flattenNonConcrete': 'collectedTypeUnknown',
+      'doc.region.lastNonConcrete': 'outputTypeUnknown',
+      'import.link.malformed': 'importConnectionUnreadable',
+      'import.node.malformed': 'importNodeUnreadable',
+      'import.reroute.cycle': 'importRerouteCycle',
+      'import.schema.missing': 'importNodeUnavailable',
+      'import.widgets.missing': 'importDefault',
+      'import.widgets.excess': 'importExtraValues',
+      'import.widgets.unknownKeys': 'importExtraValues',
+      'import.dynamic.autogrowUnsupported': 'importGroupValues',
+      'import.dynamic.ledChoice': 'importChoiceValues',
+      'import.dynamic.unknownSelector': 'importChoiceValues',
+      'import.dynamic.autogrowWireUnknown': 'importGroupConnection',
+      'import.dynamic.autogrowWireAmbiguous': 'importGroupConnection',
+      'import.node.mode': 'importNodeActive',
+      'import.reroute.netFed': 'importRerouteNet',
+      'import.reroute.absorbed': 'importRerouteNet',
+      'import.primitive.dropped': 'importValueDropped',
+      'import.link.dangling': 'importConnectionNodeGone',
+      'import.link.slot': 'importConnectionRowGone',
+      'import.group.malformed': 'importGroupUnreadable',
+      'import.reroute.nativeDropped': 'importReroutePositions',
+      'import.translation.ambiguous': 'importReplacementAmbiguous',
+      'import.translation.unmarkedWidgets': 'importReplacementValues',
+      'import.translation.cycle': 'importReplacementCycle',
+      'import.translation.sourceBody': 'importReplacementUnavailable',
+      'import.subgraphs.boundaryTypeConflict': 'importSubgraphTypes',
+      'import.subgraphs.obsoleteInput': 'importSubgraphRowGone',
+      'import.subgraphs.boundaryUnresolved': 'importSubgraphRows',
+    }
+    const sentence = diagnostic.data?.['replacementFailed'] === true ? 'importReplacementFailed' : workflowSentences[diagnostic.code]
+    const key = sentence === undefined ? OWN_SENTENCES[diagnostic.code] : `problemBox.${sentence}`
+    if (key !== undefined) {
+      const ref = diagnostic.refs?.find((entry) => entry.graphId !== undefined)
+      const graph = ref?.graphId === undefined ? undefined : document?.graphs[ref.graphId]
+      const node = ref?.nodeId === undefined ? undefined : graph?.nodes[ref.nodeId]
+      const nodeName = node?.title ?? (node === undefined ? undefined : registry?.resolve(node.type)?.displayName)
+        ?? diagnostic.data?.['nodeName']
+      const rowName = diagnostic.data?.['rowName']
+      const parts = tNames(key)
+      const context = [
+        ...(graph === undefined || graph.id === document?.root ? [] : [messageName('subgraph', graph.name)]),
+        ...(typeof nodeName === 'string' ? [messageName('node', nodeName)] : []),
+        ...(typeof rowName === 'string' ? [messageName('input', rowName)] : []),
+        ...(typeof diagnostic.data?.['groupName'] === 'string' ? [messageName('node', diagnostic.data['groupName'])] : []),
+      ]
+      return context.length === 0 ? parts : tNames('problemBox.workflowContext', { context: nameList(context), message: parts })
+    }
+  }
   if (diagnostic.code === 'compile.schema.unknown' || diagnostic.code === 'validation.unknown-node-type') {
     const target = document === undefined ? undefined : diagnosticNodeTargets(diagnostic, document)[0]
     const nodeType = diagnostic.data?.['nodeType'] ?? (target?.graphId === undefined ? undefined

@@ -216,7 +216,7 @@ describe('LiteGraph subgraphs', () => {
     const result = importLitegraph(raw as unknown as JsonObject, resolver)
     expect(result.diagnostics).toContainEqual(expect.objectContaining({
       severity: 'warning', code: 'import.subgraphs.boundaryTypeConflict',
-      data: { graphId: 'inner', boundaryId: 'in', promotedLink: 1767, conflictingLinks: [368] },
+      data: { graphId: 'inner', boundaryId: 'in', rowName: 'value', promotedLink: 1767, conflictingLinks: [368] },
     }))
     expect(raw).toEqual(original)
     const doc = imported(raw, resolver)
