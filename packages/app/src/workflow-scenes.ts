@@ -1,6 +1,6 @@
 import { buildScene, defaultTokens, type BuildSceneInput, type Scene, type WidgetMeasure } from '@dinkster/canvas'
 import {
-  documentResolver, occurrenceDynamicView, setLocale, subgraphDefIdOf,
+  asNodeId, documentResolver, occurrenceDynamicView, setLocale, subgraphDefIdOf,
   type NodeSchema, type SchemaResolver, type WorkflowDocument,
 } from '@dinkster/core'
 import type { ViewRead } from './workflow-view-worker.js'
@@ -49,6 +49,10 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
         listCountEstimateOf: (path, node, port) => ask('listCount', [path, node, port]) as ReturnType<NonNullable<BuildSceneInput['listCountEstimateOf']>>,
         tokens: { ...defaultTokens, typeDisplayNames: input.typeDisplayNames },
         seedControllerEnabled: input.seedControllerEnabled,
+        ...(path.length === 0 ? {} : { occurrence: {
+          owner: { instancePath: path.slice(0, -1).map(asNodeId), node: asNodeId(path.at(-1)!) },
+          plannerAvailable: false,
+        } }),
         ...(isCurrent && 'presentation' in input.current ? input.current.presentation : {}),
         measure: (text, role) => ask('measure', [text, role]) as number ?? 0,
         widgetMeasure,

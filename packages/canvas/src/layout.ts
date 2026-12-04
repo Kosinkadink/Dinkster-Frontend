@@ -2690,6 +2690,7 @@ export interface BoundarySlotInfo {
   /** Derived source for the immediate enclosing region's iteration index. */
   readonly regionIndex?: true
   readonly regionUntil?: true
+  readonly repeatChoice?: PinLayout['repeatChoice']
   /**
    * Inputs panel only: the field rows the subgraph node outside shows for
    * this input (a dropdown that leads options brings its option's fields).
@@ -2781,6 +2782,19 @@ export function layoutBoundaryNode(
     }
     const height = tokens.rowHeight
     const label = slot.label
+    if (slot.repeatChoice !== undefined && slot.repeatChoice.choices.length > 1) {
+      const key = `$repeat:out:${slot.id}`
+      rows.push({ kind: 'widget', inputId: key, valueKey: key, address: { port: slot.id }, label: '', rows: 1,
+        repeatPin: { side: 'out', port: slot.id },
+        y: y + (height - canvasPaintTokens.region.markHeight) / 2,
+        height: canvasPaintTokens.region.markHeight, inset: 0,
+        width: canvasPaintTokens.region.wallWidth - canvasPaintTokens.region.markInset * 2,
+        type: { kind: 'concrete', name: 'COMBO' }, viewId: 'core.select', socketless: true, unsent: true,
+        derivedValue: slot.repeatChoice.value,
+        spec: { widgetType: 'COMBO', default: slot.repeatChoice.choices[0]!.value,
+          options: { options: slot.repeatChoice.choices.map((choice) => ({ ...choice })) } },
+      })
+    }
     const portSlot: PortSlot = { portId: slot.id, label, type, address: { port: slot.id }, ...(slot.regionIndex ? { regionIndex: true } : {}), ...(slot.regionUntil ? { regionUntil: true } : {}) }
     rows.push({
       kind: 'ports',
@@ -2788,7 +2802,7 @@ export function layoutBoundaryNode(
       height,
       ...(direction === 'in' ? { input: portSlot } : { output: { ...portSlot, index: pins.length } }),
     })
-    if (slot.pinless !== true) pins.push({ address: { port: slot.id }, portId: slot.id, direction, y: y + height / 2, type, ...(slot.regionIndex ? { regionIndex: true } : {}), ...(slot.regionUntil ? { regionUntil: true } : {}), ...(slot.acceptsList ? { acceptsList: true } : {}) })
+    if (slot.pinless !== true) pins.push({ address: { port: slot.id }, portId: slot.id, direction, y: y + height / 2, type, ...(slot.repeatChoice === undefined ? {} : { repeatChoice: slot.repeatChoice }), ...(slot.regionIndex ? { regionIndex: true } : {}), ...(slot.regionUntil ? { regionUntil: true } : {}), ...(slot.acceptsList ? { acceptsList: true } : {}) })
     y += height
   }
   {
@@ -2825,6 +2839,7 @@ export function layoutBoundaryNode(
   let width = Math.max(tokens.nodeMinWidth, titleWidth + tokens.padX * 2 + canvasPaintTokens.node.titleWidthPadding)
   for (const row of rows) {
     if (row.kind === 'widget') {
+      if (row.repeatPin !== undefined) continue
       const mark = row.subgraphMark === undefined ? 0 : canvasPaintTokens.widget.subgraphMark.size + canvasPaintTokens.widget.subgraphMark.gap
       width = Math.max(width, mark + measure(row.label, 'label') + canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.widgetValueMinWidth + tokens.padX * 2)
       continue
@@ -2836,13 +2851,19 @@ export function layoutBoundaryNode(
     if (row.kind !== 'ports') continue
     const slot = row.input ?? row.output
     if (!slot) continue
-    width = Math.max(width, Math.min(tokens.nodeMinWidth, measure(slot.label, 'label')) + tokens.pinRadius * 2 + canvasPaintTokens.node.portLabelPadding + tokens.padX * 2)
+    const marked = (slots.find((item) => item.id === slot.portId)?.repeatChoice?.choices.length ?? 0) > 1
+    width = Math.max(width, Math.min(tokens.nodeMinWidth, measure(slot.label, 'label')) + tokens.pinRadius * 2 + canvasPaintTokens.node.portLabelPadding + tokens.padX * 2 + (marked ? canvasPaintTokens.region.wallWidth : 0))
   }
   width = Math.min(width, tokens.nodeMaxAutoWidth)
   // Shared-line cells already have their ordinary node widths. Keep that
   // floor so the panel's hit bounds contain every copied field.
   const minWidth = Math.max(tokens.nodeMinWidth, ...slots.map((slot) => slot.tree?.width ?? 0))
   width = Math.max(width, minWidth)
+  for (let index = 0; index < rows.length; index++) {
+    const row = rows[index]!
+    if (row.kind === 'widget' && row.repeatPin !== undefined)
+      rows[index] = { ...row, inset: width - tokens.padX - row.width! }
+  }
 
   // As on an ordinary node, the first cell takes extra room and any
   // remaining cells keep their widths against the right edge.

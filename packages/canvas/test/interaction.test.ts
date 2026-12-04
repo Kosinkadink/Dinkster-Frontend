@@ -1981,6 +1981,18 @@ describe('canvas hover targets', () => {
     )
   })
 
+  it('refreshes source hover at wire release without another pointer move', () => {
+    const harness = interactionHarness(sceneWithPins())
+    harness.fire('pointermove', 110, 30)
+    harness.fire('pointerdown', 110, 30)
+    harness.fire('pointermove', 200, 30, { buttons: 1 })
+    expect((harness.overlays.at(-1) as any).dropTargets).toContain('n2:input:in')
+    harness.fire('pointerup', 200, 30)
+    expect(harness.overlays.at(-1)).toMatchObject({ hoveredNode: 'n2' })
+    harness.fire('pointermove', 50, 35)
+    expect(harness.overlays.at(-1)).toMatchObject({ hoveredNode: 'n1' })
+  })
+
   it('toolbox separator and padding suppress graph hover targets underneath', () => {
     const hover = vi.fn()
     const nodeHover = vi.fn()
@@ -2476,9 +2488,7 @@ describe('occurrence region index pins', () => {
     harness.fire('pointerdown', frame.x + output.innerX!, frame.y + output.y)
     harness.fire('pointermove', 1400, 1000)
     harness.fire('pointerup', 1400, 1000)
-    expect(boundaryItems(store.doc.graphs.body!.boundary, 'outputs')).toEqual([
-      { kind: 'output', id: 'result', displayName: 'result', binds: { kind: 'unbound', type: { kind: 'concrete', name: 'FLOAT' } } },
-    ])
+    expect(boundaryItems(store.doc.graphs.body!.boundary, 'outputs')).toEqual([])
     expect(store.undo()).toBe(true)
     expect(store.doc.graphs.body).toEqual(document.graphs.body)
     harness.controller.dispose()
@@ -2498,7 +2508,7 @@ describe('occurrence region index pins', () => {
         loop: { id: 'loop', type: '#body', values: { feed: 2 }, region: { kind: 'repeat', countPort: '$times' } },
         sibling: { id: 'sibling', type: '#body', values: { feed: 7 }, region: { kind: 'repeat', countPort: '$times' } },
       }, links: {}, nets: {}, reroutes: {} },
-      body: { id: 'body', name: 'Body', nextOrdinal: 1, nodes: { work: { id: 'work', type: 'Pass', values: {} } },
+      body: { id: 'body', name: 'Body', keepUnusedPins: true, nextOrdinal: 1, nodes: { work: { id: 'work', type: 'Pass', values: {} } },
         links: {}, nets: {}, reroutes: {}, boundary: { body: [
           { kind: 'input', id: 'feed', displayName: 'Starting value', binds: { kind: 'port', node: 'work', port: 'value' } },
           { kind: 'output', id: 'result', binds: { kind: 'port', node: 'work', port: 'result' } },
@@ -3531,9 +3541,7 @@ it('keeps a subgraph output on its fed reroute through compilation, reopen, and 
   disconnect.fire('pointerdown', exposedOutputs.x, exposedOutputs.y + exposedPin.y)
   disconnect.fire('pointermove', 950, 500)
   disconnect.fire('pointerup', 950, 500)
-  expect(boundaryItems(store.doc.graphs.body!.boundary, 'outputs')).toEqual([
-    { id: 'amount', displayName: 'Amount', kind: 'output', binds: { kind: 'unbound', type: { kind: 'concrete', name: 'FLOAT' } } },
-  ])
+  expect(boundaryItems(store.doc.graphs.body!.boundary, 'outputs')).toEqual([])
   expect(store.doc.graphs.body!.links).toEqual(before.graphs.body!.links)
   expect(store.undo()).toBe(true)
   expect(store.doc).toEqual(exposed)
