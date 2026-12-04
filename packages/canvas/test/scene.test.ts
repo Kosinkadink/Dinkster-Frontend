@@ -1624,8 +1624,8 @@ describe('buildScene', () => {
       },
       view: { graphs: {} },
     }
-    const schema = (type: string) =>
-      type === match.type ? match : type === image.type ? image : type === latent.type ? latent : undefined
+    const preview: NodeSchema = { ...image, type: 'Preview', body: [{ kind: 'input', id: 'image', type: { kind: 'concrete', name: 'IMAGE' }, optional: false }] }
+    const schema = (type: string) => [match, image, latent, preview].find((item) => item.type === type)
     const occurrencePins = (outer: 'first' | 'second', current = document) =>
       buildScene({
         document: current,
@@ -1661,6 +1661,15 @@ describe('buildScene', () => {
     expect(first.find((pin) => pin.portId === 'in')?.type).toEqual(variable)
     expect(first.find((pin) => pin.portId === 'out')?.type).toEqual(variable)
     expectType(occurrencePins('second', disconnected), 'LATENT')
+
+    const root = disconnected.graphs.root!
+    const outputOnly: WorkflowDocument = { ...disconnected, graphs: { ...disconnected.graphs, root: { ...root,
+      nodes: { ...root.nodes, preview: { id: asNodeId('preview'), type: preview.type, values: {} } },
+      links: { ...root.links, consumer: { id: asLinkId('consumer'), from: { node: asNodeId('first'), port: asPortId('output') },
+        to: { node: asNodeId('preview'), port: asPortId('image') } } },
+    } } }
+    expectType(occurrencePins('first', outputOnly), 'IMAGE')
+    expectType(occurrencePins('second', outputOnly), 'LATENT')
   })
 
   it('keeps independent member and inner-node types through renamed boundaries and history', () => {
