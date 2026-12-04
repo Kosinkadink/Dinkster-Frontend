@@ -3597,9 +3597,24 @@ export class AppState {
     register('edit.delete', 'command.edit.delete', 'Delete', () => this.canvasBridge.get()?.deleteSelection(), () => this.canvasBridge.get() !== undefined, ['Backspace'])
     register('edit.undo', 'command.edit.undo', 'Ctrl+Z', () => {
       const tab = activeTabNow()
-      if (tab?.store.undo()) reconcileGraphNavigation(tab)
-    }, () => activeTabNow()?.store.canUndo === true)
-    register('edit.redo', 'command.edit.redo', 'Ctrl+Shift+Z', () => activeTabNow()?.store.redo(), () => activeTabNow()?.store.canRedo === true, ['Ctrl+Y'])
+      if (tab && !this.undoPendingEdit(tab) && tab.store.undo()) {
+        const undone = this.undonePendingEdits.get(tab.store)
+        // Redo accepted history before later input that was cancelled while preparing.
+        if (undone !== undefined) this.undonePendingEdits.set(tab.store, [...undone, 'accepted'])
+        reconcileGraphNavigation(tab)
+      }
+    }, () => {
+      const tab = activeTabNow()
+      return tab !== undefined && ((this.pendingEdits.get().get(tab.store)?.length ?? 0) > 0 || tab.store.canUndo)
+    })
+    register('edit.redo', 'command.edit.redo', 'Ctrl+Shift+Z', () => {
+      const tab = activeTabNow()
+      if (tab && !this.redoPendingEdit(tab) && !this.pendingEdits.get().has(tab.store)) tab.store.redo()
+    }, () => {
+      const tab = activeTabNow()
+      return tab !== undefined && (this.pendingRedo(tab) !== undefined ||
+        (!this.pendingEdits.get().has(tab.store) && tab.store.canRedo))
+    }, ['Ctrl+Y'])
     register('node.bypass', 'command.node.bypass', 'Ctrl+B', () => this.canvasBridge.get()?.setSelectedMode('bypassed'), () => this.canvasBridge.get() !== undefined)
     register('node.mute', 'command.node.mute', 'Ctrl+M', () => this.canvasBridge.get()?.setSelectedMode('muted'), () => this.canvasBridge.get() !== undefined)
     register('node.minimize', 'command.node.minimize', 'Alt+C', () => this.canvasBridge.get()?.toggleSelectedCollapsed(), () => this.canvasBridge.get() !== undefined)
@@ -7497,7 +7512,7 @@ export class AppState {
     if (isReadOnlyTab(tab) && !this.frozenPresentationCommand(invocation)) return this.refuseFrozenEdit(tab)
     const outcome = tab.store.dispatch(invocation)
     if (!outcome.ok) reportFailure(outcome.diagnostics)
-    return outcome
+    return this.acceptPendingRedoBranch(tab, invocation, outcome)
   }
 
   /**
@@ -7510,12 +7525,70 @@ export class AppState {
 
   private readonly workflowCommandWorker = new WorkflowCommandWorker()
   private readonly backgroundEdits = new WeakMap<DocumentSession, Promise<CommandOutcome>>()
+  private pendingEditOrder = 0
+  private readonly restoringPendingEdits = new WeakSet<CommandInvocation>()
+  private readonly pendingEditAuthority = new WeakMap<CommandInvocation, {
+    cancelled: boolean; readonly order: number; readonly current: () => boolean
+  }>()
+  private readonly undonePendingEdits = new WeakMap<DocumentSession, readonly (CommandInvocation | 'accepted')[]>()
   readonly pendingEdits = createSignal<ReadonlyMap<DocumentSession, readonly CommandInvocation[]>>(new Map())
+
+  private acceptPendingRedoBranch(tab: Tab, invocation: CommandInvocation, outcome: CommandOutcome): CommandOutcome {
+    if (outcome.ok && outcome.forward.length > 0 && this.undonePendingEdits.has(tab.store) &&
+      coreCommandRegistry().get(invocation.command)?.history !== 'omit') this.undonePendingEdits.delete(tab.store)
+    return outcome
+  }
+
+  private undoPendingEdit(tab: Tab): boolean {
+    const pending = this.pendingEdits.get().get(tab.store)
+    const invocation = pending?.at(-1)
+    if (invocation === undefined) return false
+    const authority = this.pendingEditAuthority.get(invocation)!
+    authority.cancelled = true
+    if (authority.current()) this.undonePendingEdits.set(tab.store, [...this.undonePendingEdits.get(tab.store) ?? [], invocation])
+    this.pendingEdits.update((edits) => {
+      const next = new Map(edits)
+      if (pending!.length > 1) next.set(tab.store, pending!.slice(0, -1))
+      else next.delete(tab.store)
+      return next
+    })
+    return true
+  }
+
+  private pendingRedo(tab: Tab): CommandInvocation | 'accepted' | undefined {
+    const invocation = this.undonePendingEdits.get(tab.store)?.at(-1)
+    if (invocation !== undefined && invocation !== 'accepted' && !this.pendingEditAuthority.get(invocation)!.current()) {
+      this.undonePendingEdits.delete(tab.store)
+      return undefined
+    }
+    if (invocation !== undefined && this.pendingEdits.get().get(tab.store)?.some((edit) => {
+      const authority = this.pendingEditAuthority.get(edit)!
+      return invocation === 'accepted' || authority.order > this.pendingEditAuthority.get(invocation)!.order
+    })) return undefined
+    return invocation
+  }
+
+  private redoPendingEdit(tab: Tab): boolean {
+    const undone = this.undonePendingEdits.get(tab.store)
+    const invocation = this.pendingRedo(tab)
+    if (invocation === undefined) return false
+    this.undonePendingEdits.delete(tab.store)
+    if (invocation === 'accepted') {
+      if (!tab.store.redo()) return true
+    } else {
+      this.restoringPendingEdits.add(invocation)
+      void this.dispatchEditInBackground(tab, invocation)
+    }
+    if (undone!.length > 1) this.undonePendingEdits.set(tab.store, undone!.slice(0, -1))
+    return true
+  }
 
   /** Prepare each input after its predecessor commits; pending input never enters session history or publication. */
   dispatchEditInBackground(tab: Tab, invocation: CommandInvocation,
     reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics)): Promise<CommandOutcome> {
     if (isReadOnlyTab(tab)) return Promise.resolve(this.refuseFrozenEdit(tab))
+    const order = this.restoringPendingEdits.delete(invocation)
+      ? this.pendingEditAuthority.get(invocation)!.order : ++this.pendingEditOrder
     const owned = ownJson(invocation, { undefinedProps: 'reject' })
     if (!owned.ok) {
       const diagnostics = [diag('error', 'command', 'command.params.notJson', `${invocation.command}: invocation is not JSON: ${owned.reason}`)]
@@ -7528,18 +7601,30 @@ export class AppState {
     const path = tab.instancePath.get()
     const current = (): boolean => !this.disposed && this.tabs.get().includes(tab) && tab.store === store &&
       tab.graphStack.get() === stack && tab.instancePath.get() === path
+    const authority = { cancelled: false, current, order }
+    this.pendingEditAuthority.set(invocation, authority)
     const run = async (): Promise<CommandOutcome> => {
       let outcome: CommandOutcome
       try {
         // An acknowledgment replaces a shared session's evaluation store.
         // The confirmed baseline includes any active catch-up, not only submissions.
         if ('settle' in store) await (store as SharedDocumentSession).settle(0)
+        if (authority.cancelled) return { ok: false, diagnostics: [] }
         if (!current()) outcome = { ok: false, diagnostics: [diag('error', 'command', 'command.candidate.stale', 'Command context changed')] }
         else {
           const prepared = await this.prepareEditInBackground(tab, invocation)
+          if (authority.cancelled) return { ok: false, diagnostics: [] }
           outcome = prepared.ok ? prepared.commit() : prepared
+          if (outcome.ok && prepared.ok && (prepared.history.undo.length !== prepared.currentHistory.undo.length ||
+            prepared.history.undo.some((record, index) => record !== prepared.currentHistory.undo[index]))) {
+            const remaining = this.undonePendingEdits.get(store)?.filter((edit) => edit !== 'accepted' &&
+              this.pendingEditAuthority.get(edit)!.order > authority.order)
+            if (remaining !== undefined && remaining.length > 0) this.undonePendingEdits.set(store, remaining)
+            else this.undonePendingEdits.delete(store)
+          }
         }
       } catch (error) {
+        if (authority.cancelled) return { ok: false, diagnostics: [] }
         outcome = { ok: false, diagnostics: [diag('error', 'command', 'command.threw',
           `${invocation.command}: ${error instanceof Error ? error.message : String(error)}`)] }
       }
@@ -7752,7 +7837,7 @@ export class AppState {
     if (prepared.forward.length === 0 || this.settings.get<string>('automaticFixes.numberOutsideLimits') !== 'apply') {
       const outcome = prepared.commit()
       if (!outcome.ok) reportFailure(outcome.diagnostics)
-      return outcome
+      return this.acceptPendingRedoBranch(tab, invocation, outcome)
     }
     const existing = this.scanTabNumberFixes(tab)
     const fixes = this.scanTabNumberFixes(tab, prepared.document).filter((fix) => !existing.some((before) =>
@@ -7762,7 +7847,7 @@ export class AppState {
     if (fixes.length === 0) {
       const outcome = prepared.commit()
       if (!outcome.ok) reportFailure(outcome.diagnostics)
-      return outcome
+      return this.acceptPendingRedoBranch(tab, invocation, outcome)
     }
     let stored: Extract<CommandOutcome, { ok: true }> | undefined
     return this.applyProblemFixes(tab, fixes, true, {

@@ -347,6 +347,111 @@ describe('native open-time replacement', () => {
     expect((await following).ok).toBe(true)
     expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127, remembered: 120 })
     gate.mockRestore()
+
+    app.commands.get('edit.undo')!.run()
+    expect(values()).toEqual(original)
+    let releaseUndo!: () => void
+    let beganUndo!: () => void
+    const blockedUndo = new Promise<void>((resolve) => { releaseUndo = resolve })
+    const startedUndo = new Promise<void>((resolve) => { beganUndo = resolve })
+    let holdUndo = true
+    vi.spyOn(tab.store as { prepareDispatchAsync: typeof prepare }, 'prepareDispatchAsync').mockImplementation((invocation, evaluate) =>
+      prepare(invocation, async (...args) => {
+        if (holdUndo) { holdUndo = false; beganUndo(); await blockedUndo }
+        return evaluate(...args)
+      }))
+    const undone = app.dispatchEditInBackground(tab, { command: 'node.setValue', params: { ...params, value: 'percent' } })
+    await startedUndo
+    const undo = app.commands.get('edit.undo')!
+    const redo = app.commands.get('edit.redo')!
+    expect(undo.enabled!()).toBe(true)
+    expect(redo.enabled!()).toBe(false)
+    undo.run()
+    expect(values()).toEqual(original)
+    expect(app.pendingEdits.get().has(tab.store)).toBe(false)
+    expect(undo.enabled!()).toBe(false)
+    expect(redo.enabled!()).toBe(true)
+    const companions = [...app.editCompanions]
+    app.editCompanions.clear()
+    const unchanged = { command: 'node.setValue', params: { ...params, value: 'pixels' } }
+    expect((await app.dispatchTo(tab, { command: 'unknown', params: {} })).ok).toBe(false)
+    expect((await app.dispatchTo(tab, unchanged)).ok).toBe(true)
+    expect((await app.dispatchEditTo(tab, { command: 'unknown', params: {} })).ok).toBe(false)
+    expect((await app.dispatchEditTo(tab, unchanged)).ok).toBe(true)
+    expect(redo.enabled!()).toBe(true)
+    for (const companion of companions) app.editCompanions.add(companion)
+    redo.run()
+    expect(values()).toEqual(original)
+    releaseUndo()
+    expect((await undone).ok).toBe(false)
+    await vi.waitFor(() => expect(app.pendingEdits.get().has(tab.store)).toBe(false))
+    expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127, remembered: 120 })
+    expect(redo.enabled!()).toBe(false)
+    undo.run()
+    expect(values()).toEqual(original)
+    expect(undo.enabled!()).toBe(false)
+    expect(redo.enabled!()).toBe(true)
+
+    redo.run()
+    expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127, remembered: 120 })
+    const queuedPixels = app.dispatchEditInBackground(tab, backToPixels)
+    const queuedPercent = app.dispatchEditInBackground(tab, { command: 'node.setValue', params: { ...params, value: 'percent' } })
+    undo.run()
+    undo.run()
+    expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127, remembered: 120 })
+    undo.run()
+    expect(values()).toEqual(original)
+    expect((await queuedPixels).ok).toBe(false)
+    expect((await queuedPercent).ok).toBe(false)
+    redo.run()
+    expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127, remembered: 120 })
+    redo.run()
+    redo.run()
+    await vi.waitFor(() => expect(app.pendingEdits.get().has(tab.store)).toBe(false))
+    expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 307, remembered: 120 })
+    expect(redo.enabled!()).toBe(false)
+    undo.run()
+    expect(values()).toEqual({ unit: 'pixels', amount: 120, offset: 187, remembered: 60 })
+    undo.run()
+    expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127, remembered: 120 })
+
+    const abandoned = app.dispatchEditInBackground(tab, backToPixels)
+    undo.run()
+    tab.instancePath.set([...tab.instancePath.get()])
+    expect(redo.enabled!()).toBe(true)
+    redo.run()
+    expect(values()).toEqual({ unit: 'pixels', amount: 120, offset: 187, remembered: 60 })
+    expect((await abandoned).ok).toBe(false)
+
+    const cancelled = app.dispatchEditInBackground(tab, { command: 'node.setValue', params: { ...params, value: 'percent' } })
+    undo.run()
+    expect((await cancelled).ok).toBe(false)
+    expect((await app.dispatchEditInBackground(tab, { command: 'unknown', params: {} })).ok).toBe(false)
+    app.editCompanions.clear()
+    expect((await app.dispatchEditInBackground(tab, unchanged)).ok).toBe(true)
+    for (const companion of companions) app.editCompanions.add(companion)
+    expect(redo.enabled!()).toBe(true)
+    redo.run()
+    await vi.waitFor(() => expect(app.pendingEdits.get().has(tab.store)).toBe(false))
+    expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 307, remembered: 120 })
+
+    const olderMove = app.dispatchEditInBackground(tab, { command: 'node.move', params: {
+      graphId: 'g0', positions: { first: { x: 111, y: 222 } },
+    } })
+    undo.run()
+    const newerMove = app.dispatchEditInBackground(tab, { command: 'node.move', params: {
+      graphId: 'g0', positions: { first: { x: 333, y: 444 } },
+    } })
+    undo.run()
+    expect((await olderMove).ok).toBe(false)
+    expect((await newerMove).ok).toBe(false)
+    redo.run()
+    expect(redo.enabled!()).toBe(false)
+    await vi.waitFor(() => expect(app.pendingEdits.get().has(tab.store)).toBe(false))
+    expect(tab.store.doc.view.graphs.g0!.nodes.first!.position).toEqual({ x: 333, y: 444 })
+    expect(redo.enabled!()).toBe(false)
+    undo.run()
+    expect(tab.store.doc.view.graphs.g0!.nodes.first!.position).toEqual({ x: 100, y: 100 })
   })
 
   it('uses the active placement edit action, including inherited and explicitly cleared nested actions', async () => {
