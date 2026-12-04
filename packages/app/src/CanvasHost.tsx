@@ -9798,7 +9798,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           }
           return {
             field: (part: string): Json | undefined => (at.current.wiredParts.has(part) ? at.current.carriedParts[part] ?? shapeWired()[part]
-              : row(part) === undefined ? undefined : node?.values[row(part)!] ?? shown(row(part)!)) as Json | undefined,
+              : row(part) === undefined ? undefined : node && Object.hasOwn(node.values, row(part)!)
+                ? node.values[row(part)!] : shown(row(part)!)) as Json | undefined,
             choice: (id: string) => node?.dynamic?.[id]?.selected,
             fixed,
             wireColor: (part: string) => {

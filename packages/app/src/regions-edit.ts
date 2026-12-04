@@ -3,6 +3,7 @@ import { asNodeId, buildGraphConnectivity, defaultValuesOf, elabInputsOf, elabor
 import type { AppState, Tab } from './app-state.js'
 import { regionsInput } from './edited-regions.js'
 import { openEditorPicture, readEditorRegions } from './in-node-editor-source.js'
+import { applyMediaEdits, mediaBeforeRun } from './media-before-run.js'
 
 /** Capture what the regions picture shows in the switch edit, even when it is folded. */
 export function regionsSwitchEdit(app: AppState, tab: Tab, invocation: CommandInvocation): Promise<CommandInvocation | undefined> | undefined {
@@ -40,10 +41,16 @@ export function regionsSwitchEdit(app: AppState, tab: Tab, invocation: CommandIn
           const incoming = reads['incoming'] ? await readEditorRegions(app, tab, { ...target, inputId: reads['incoming'] }, signal) : undefined
           const field = (part: string) => { const key = reads[part] ?? writes[part]; return key ? node.values[key] ?? defaults[key] : undefined }
           const fromImage = reads['image'] !== undefined && activeInputs.has(reads['image'])
-          const image = fromImage
+          const source = fromImage ? mediaBeforeRun(graph, app.registryForTab(tab)!.resolve, { nodeId: target.nodeId, inputId: reads['image']! }) : undefined
+          const facts = app.backendForTab(tab).fileFacts
+          if (source) await facts.ensure(source.asset.digest)
+          const known = source && facts.read(source.asset.digest)
+          const edited = source && known?.width && known.height ? applyMediaEdits({ ...known, width: known.width, height: known.height }, source.edits) : undefined
+          const image = fromImage && !source
             ? await openEditorPicture(app, tab, { ...target, inputId: reads['image']! }, signal) : undefined
-          const width = fromImage ? image?.media.width : field('frame_width')
-          const height = fromImage ? image?.media.height : field('frame_height')
+          const media = typeof edited === 'object' ? edited : image?.media
+          const width = fromImage ? media?.width : field('frame_width')
+          const height = fromImage ? media?.height : field('frame_height')
           const frame = typeof width === 'number' && typeof height === 'number' && width > 0 && height > 0 ? { width, height } : undefined
           const incomingValue = incoming === undefined || !frame ? undefined : regionsInput(incoming, frame)
           const old = node.values[state] ?? defaults[state]

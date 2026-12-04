@@ -81,7 +81,8 @@ export async function readEditorRegions(app: AppState, tab: Tab, at: EditorInput
   const peek = await values.peek(query, { signal })
   if (!current() || !peek.available || !['REGION', 'ARRAY', 'STRING'].includes(peek.descriptor.typeId)) return undefined
   const text = peek.descriptor.typeId === 'STRING'
-  const info = peek.renditions.find((entry) => entry.kind === (text ? 'text' : 'json') && entry.mime === (text ? 'text/plain' : 'application/json'))
+  const kind = text ? 'text' : peek.descriptor.typeId === 'REGION' ? 'regions' : 'json'
+  const info = peek.renditions.find((entry) => entry.kind === kind && entry.mime === (text ? 'text/plain' : 'application/json'))
   if (!info) return undefined
   return values.read(query, peek.descriptor, async () => {
     const result = await values.rendition(query, info.kind, { signal, descriptor: peek.descriptor,
