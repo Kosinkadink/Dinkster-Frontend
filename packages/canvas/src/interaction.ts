@@ -1093,6 +1093,24 @@ export function placementDestination(
   return { ...destination, ...(side === undefined ? {} : { outside: { frameId: frame.id, side } }) }
 }
 
+/** A dragged frame cannot be dropped into its own body or another use of it. */
+export function nodeDropDestination(
+  scene: Scene,
+  point: { readonly x: number; readonly y: number },
+  nodeIds: readonly string[],
+): ReturnType<typeof placementDestination> | undefined {
+  const destination = placementDestination(scene, point)
+  let frame = scene.nodes.find((node) => node.id === destination.frameId)
+  while (frame !== undefined) {
+    if (nodeIds.some((id) => {
+      const moving = scene.nodes.find((node) => node.id === id)
+      return moving?.id === frame!.id || moving?.node.type === `#${frame!.frame!.graphId}`
+    })) return undefined
+    frame = scene.nodes.find((node) => node.id === frame!.source?.frameId)
+  }
+  return destination
+}
+
 /** A blank-edge drop belongs to the far side from its fixed end. */
 export function linkDropDestination(
   scene: Scene,
@@ -4398,7 +4416,10 @@ export class InteractionController {
           const parent = containingGroup(item, preview, membership)
           return parent === undefined ? [] : [parent]
         }))
-        this.pushOverlay({ dragOffsets: offsets, receivingGroups })
+        const destination = nodeDropDestination(scene, w, g.nodeIds)
+        this.pushOverlay({ dragOffsets: offsets, receivingGroups,
+          ...(destination?.frameId === undefined ? {} : { receivingFrame: destination.frameId }),
+        })
         return
       }
       case 'reroute-move': {

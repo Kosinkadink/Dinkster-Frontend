@@ -29,7 +29,6 @@ import { memberSpans, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPi
 import {
   boundaryFieldNode,
   boundarySceneId,
-  frameBoundsForMoves,
   GROUP_HEADER_HEIGHT,
   previewFoldedOf,
   REROUTE_RADIUS,
@@ -653,6 +652,8 @@ export interface OverlayState {
   readonly groupDragOffset?: { readonly groupId: string; readonly dx: number; readonly dy: number }
   /** Groups that directly dragged nodes would join on release. */
   readonly receivingGroups?: ReadonlySet<string>
+  /** Innermost open frame under the dragged selection's pointer. */
+  readonly receivingFrame?: string
   /** Live group-resize preview; committed as view.setGroupBounds on release. */
   readonly groupResizeGhost?: { readonly groupId: string; readonly x: number; readonly y: number; readonly width: number; readonly height: number }
   /** Pending node placement preview, centered near the live pointer in world coordinates. */
@@ -1154,7 +1155,6 @@ export class CanvasRenderer {
   }
 
   private overlay: OverlayState = {}
-  private frameDragBounds: ReturnType<typeof frameBoundsForMoves> = new Map()
 
   /** Hold the wire and optional outlined preview until the placement's edit reaches the scene. */
   setPlacementWire(nodeId: string, wire: GhostLink | { readonly linkId: string } | undefined, ghost?: PlacementGhost): void {
@@ -1251,13 +1251,6 @@ export class CanvasRenderer {
 
   setOverlay(overlay: OverlayState): void {
     const previous = this.overlay
-    const previousFrameBounds = this.frameDragBounds
-    this.frameDragBounds = frameBoundsForMoves(this.scene, overlay.dragOffsets ?? new Map())
-    if (previousFrameBounds.size > 0 || this.frameDragBounds.size > 0) {
-      this.overlay = overlay
-      this.invalidate()
-      return
-    }
     if (this.getDetailLevel() === 'overview' &&
         (((this.scene.links.length >= 256 || this.scene.reroutes.length >= 256) &&
           (previous.dragOffsets === undefined) !== (overlay.dragOffsets === undefined)) ||
@@ -3948,8 +3941,7 @@ export class CanvasRenderer {
   ): { readonly x: number; readonly y: number } {
     if ((end.kind !== 'port' && end.kind !== 'widgetTap') ||
         (end.node !== this.overlay.resizePreview?.nodeId && end.node !== this.overlay.textBoxLines?.nodeId &&
-          end.node !== this.overlay.pictureHeight?.nodeId && !this.folds.has(end.node) && !this.placements.has(end.node) &&
-          !this.frameDragBounds.has(end.node))) {
+          end.node !== this.overlay.pictureHeight?.nodeId && !this.folds.has(end.node) && !this.placements.has(end.node))) {
       return { x: fallbackX, y: fallbackY }
     }
     const sceneNode = this.scene.nodes.find((candidate) => candidate.id === end.node)
@@ -3975,7 +3967,7 @@ export class CanvasRenderer {
   nodeForPaint(node: SceneNode): SceneNode {
     const preview = this.overlay.resizePreview
     const frameBounds = node.frame !== undefined && preview?.nodeId === node.id
-      ? preview : this.frameDragBounds.get(node.id)
+      ? preview : undefined
     if (frameBounds !== undefined) {
       const dx = node.x - frameBounds.x
       const dy = node.y - frameBounds.y
@@ -4412,7 +4404,8 @@ export class CanvasRenderer {
               ? t.colors.nodeOutline
               : progress
                 ? t.stateColors[progress.state]
-                : selected ? t.colors.nodeSelectedEdge : t.colors.nodeIdleOutline
+                : this.overlay.receivingFrame === node.id ? t.colors.label
+                  : selected ? t.colors.nodeSelectedEdge : t.colors.nodeIdleOutline
     // Running and, in the frozen view, done and cached draw quieter than an
     // error: 2 px, the running colour at 90%, done at half strength, cached
     // dashed in the neutral outline.
