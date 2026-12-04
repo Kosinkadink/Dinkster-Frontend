@@ -105,7 +105,6 @@ import {
   type OverlayState,
   type PlacementGhost,
   previewSurfaceAffordanceRect,
-  widgetRowAffordanceRect,
 } from './renderer.js'
 import {
   boundaryFieldNode,
@@ -4106,15 +4105,10 @@ export class InteractionController {
     return undefined
   }
 
+  /** A row with a lens tick box is its target as a whole: its field is not edited in that lens. */
   private widgetRowAffordanceContains(hit: Extract<Hit, { kind: 'widget' }>): boolean {
-    const capabilities = this.renderer.getLensCapabilities?.()
-    const affordance = capabilities?.widgetRowAffordance?.(hit.node, hit.row)
-    if (affordance === undefined || affordance.disabled === true) return false
-    const tokens = this.renderer.getDesignTokens()
-    const width = hit.row.width ?? hit.node.layout.width - hit.row.inset * 2
-    const rect = widgetRowAffordanceRect(width, tokens.rowHeight)
-    return hit.localX >= rect.x && hit.localX <= rect.x + rect.width &&
-      hit.localY >= rect.y && hit.localY <= rect.y + rect.height
+    const affordance = this.renderer.getLensCapabilities?.()?.widgetRowAffordance?.(hit.node, hit.row)
+    return affordance !== undefined && affordance.disabled !== true
   }
 
   private previewSurfaceAffordanceContains(node: SceneNode, worldX: number, worldY: number): boolean {

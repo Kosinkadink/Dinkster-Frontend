@@ -7,7 +7,7 @@ shows nothing.
 
 Recorded string outputs also render automatically inside the producing node
 in the Standard view. This makes short text results visible immediately after
-execution without switching to the Data lens.
+execution without switching to the Results lens.
 
 Live compositor state and recorded previews load directly from their captured
 backend. No file list is recorded and no cleanup acknowledgment delays display.
@@ -298,11 +298,11 @@ previews suppresses local estimates without discarding recorded images.
 
 ## Recorded text results
 
-A text result appears only when the Data lens recorded-output projection finds
+A text result appears only when the Results lens recorded-output projection finds
 exactly one unambiguous inline string output for the node. Numeric, Boolean,
 list, image, and arbitrary object values do not activate this region. Nodes
 with two or more string outputs are deliberately deferred because choosing one
-would be ambiguous. The full value remains available in the Data lens.
+would be ambiguous. The full value remains available in the Results lens.
 
 The result sits under the same "Preview" caption row as a picture, with the
 number of the string's own lines where a picture has its size (line breaks plus one, a final line break adding none, and "empty" for an empty string; like a size, it does not change with the node's width); the row folds it the

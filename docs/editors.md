@@ -276,8 +276,8 @@ uses the shared selection color when every selected node has the same override.
 Node color strongly tints the header and subtly tints the theme body. It does
 not replace title text, selection halos, badges, or problem and execution
 outlines. Muted opacity and the bypass wash remain visually authoritative.
-The types lens adds labels and the data lens re-skins body content without
-recoloring headers, so identity colors remain visible underneath either lens.
+The Results lens replaces body content without recoloring headers, so
+identity colors remain visible in every lens.
 Groups retain their existing translucent fill, title band, and border colors.
 
 ## Unrecognized node types
