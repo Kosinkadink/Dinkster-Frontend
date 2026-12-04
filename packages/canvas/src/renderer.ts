@@ -24,7 +24,7 @@ import {
 } from './badges.js'
 import { automaticNumberLayout, controllerChipRect, controllerChipTextRight, CONTROLLER_CHIP_TEXT_GAP, EDGE_ACTION_GLYPH_HALF, edgeActionCenterX, widgetFieldBounds } from './controller-chip.js'
 import { linkBounds, linkControlOffset, minimizeArrowRect, previewEdgeShown } from './hit.js'
-import { animationFrameAt, containRect, minimizedStripContent, pictureCaptionControls, previewHasPanel, splitPreviewRect, type OutputTextMap, type PreviewMap } from './previews.js'
+import { animationFrameAt, containRect, minimizedStripContent, previewHasPanel, splitPreviewRect, type OutputTextMap, type PreviewMap } from './previews.js'
 import { memberSpans, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, TITLE_START, widgetChromeRect, withCompactPreviewRegion, withFoldedPreviewRegion, withPreviewRegion, withTextOutputRegion, type LayoutLine, type LayoutRow, type MemberGrip, type MemberRemoval, type NodeLayout, type NoteLookupLine, type PinLayout, noteLookupRows, noteLookupRetryRect } from './layout.js'
 import {
   boundaryFieldNode,
@@ -2193,18 +2193,6 @@ export class CanvasRenderer {
       let baseLayout = node.previewCapable === true || (preview !== undefined && !panel)
         ? withCompactPreviewRegion(node.layout, tokens)
         : node.layout
-      if (!panel && baseLayout.preview?.compact === true) {
-        const ctx = this.canvas.getContext('2d')!
-        const caption = canvasPaintTokens.preview.caption
-        ctx.save()
-        ctx.font = `${tokens.fontSize}px ${tokens.fontFamily}`
-        const labelWidth = measureWidth(ctx, 'Preview')
-        ctx.font = `${Math.max(canvasPaintTokens.type.smallMinSize, tokens.fontSize - canvasPaintTokens.type.smallReduction)}px ${tokens.fontFamily}`
-        const detailWidth = measureWidth(ctx, node.textPreview === true ? 'no text yet' : node.audioPreview === true ? 'no sound yet' : 'no picture yet')
-        ctx.restore()
-        const minWidth = Math.max(baseLayout.minWidth, Math.ceil(tokens.padX * 2 + caption.padLeft + labelWidth + caption.gap + Math.ceil(detailWidth) + caption.padRight))
-        baseLayout = { ...projectNodeLayoutWidth(baseLayout, Math.max(baseLayout.width, minWidth)), minWidth }
-      }
       if (node.videoPreview === true) {
         const minWidth = Math.max(baseLayout.minWidth, canvasPaintTokens.node.videoPreview.minWidth)
         baseLayout = { ...projectNodeLayoutWidth(baseLayout, Math.max(baseLayout.width, minWidth)), minWidth }
@@ -2213,22 +2201,6 @@ export class CanvasRenderer {
         let layout = withPreviewRegion(baseLayout, tokens)
         if (audio !== undefined) {
           const minWidth = Math.max(layout.minWidth, audio.minWidth)
-          layout = { ...projectNodeLayoutWidth(layout, Math.max(layout.width, minWidth)), minWidth }
-        }
-        if (preview.captionControls === true && (preview.count ?? 0) > 1) {
-          // Several pictures: the node is at least wide enough for "Preview",
-          // the chevrons around the widest count, and both icon buttons.
-          const ctx = this.canvas.getContext('2d')!
-          ctx.save()
-          ctx.font = `${tokens.fontSize}px ${tokens.fontFamily}`
-          const labelWidth = measureWidth(ctx, 'Preview')
-          ctx.font = `${Math.max(canvasPaintTokens.type.smallMinSize, tokens.fontSize - canvasPaintTokens.type.smallReduction)}px ${tokens.fontFamily}`
-          const countWidth = measureWidth(ctx, `${preview.count}/${preview.count}`)
-          ctx.restore()
-          const controls = pictureCaptionControls(tokens.previewCaptionHeight, labelWidth, {
-            countWidth, download: preview.download !== undefined, open: true,
-          })
-          const minWidth = Math.max(layout.minWidth, Math.ceil(tokens.padX * 2 + controls.start + controls.width))
           layout = { ...projectNodeLayoutWidth(layout, Math.max(layout.width, minWidth)), minWidth }
         }
         return { ...node, layout }
@@ -2318,15 +2290,12 @@ export class CanvasRenderer {
   setNodePreviews(previews: PreviewMap): void {
     // Canvas/video pixels can change without replacing their source object.
     this.invalidateNodeTiles(new Set(Object.keys(previews)))
-    // Body regions follow which nodes have a preview, what each minimized
-    // node has to show, and the width several pictures' controls need.
+    // Body regions follow which nodes have a preview and what each minimized
+    // node has to show; caption contents do not change the node's width.
     const regionSignature = (map: PreviewMap): string => [
       ...Object.keys(map).sort().map((id) => {
         const preview = map[id]!
-        const several = preview.captionControls === true && (preview.count ?? 0) > 1
-          ? `:${preview.count}:${preview.download === undefined ? '' : 'download'}`
-          : ''
-        return `${id}:${previewHasPanel(preview) ? 'panel' : 'caption'}${several}`
+        return `${id}:${previewHasPanel(preview) ? 'panel' : 'caption'}`
       }),
       ...this.baseScene.nodes
         .filter((node) => node.layout.minimized === true)
@@ -3404,9 +3373,16 @@ export class CanvasRenderer {
           ?? t.colors.label
         const left = pin.repeatControl === 'round' || pin.repeatControl === undefined && pin.direction === 'in'
         ctx.textAlign = left ? 'left' : 'right'
-        ctx.fillText(fitText(ctx, pin.label, t.nodeMinWidth),
-          node.x + o.dx + (pin.innerX ?? pin.x ?? (pin.direction === 'in' ? 0 : node.layout.width)) + (left ? t.padX : -t.padX),
-          y - t.fontSize)
+        const label = fitText(ctx, pin.label, t.nodeMinWidth)
+        const labelX = node.x + o.dx + (pin.innerX ?? pin.x ?? (pin.direction === 'in' ? 0 : node.layout.width)) + (left ? t.padX : -t.padX)
+        // Keep crossing wires from reading as strokes through wall names.
+        ctx.save()
+        ctx.strokeStyle = tintHex(t.colors.canvasBackground, t.colors.nodeBody, Math.min(1, (node.frame!.depth + 1) / 3))
+        ctx.lineWidth = canvasPaintTokens.region.wallLabelCasingStroke
+        ctx.lineJoin = 'round'
+        ctx.strokeText(label, labelX, y - t.fontSize)
+        ctx.restore()
+        ctx.fillText(label, labelX, y - t.fontSize)
       }
       if (contentDetail) {
         const drawn = { ...node, x: node.x + o.dx, y: node.y + o.dy }

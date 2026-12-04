@@ -1,5 +1,5 @@
 import {
-  BOARD_MAX_NAME, BOARD_MEDIA_TYPE, DocumentStore, assetMultiSelect, boardMediaKindOf, buildGraphConnectivity, connectSharedBoardSession, coreCommandRegistry, createLocalBoardSession, createSignal, defaultValuesOf, documentResolver, effectiveWidgetDefault, elabInputsOf, elaborateInterface, emptyBoard, exposedKey, exposedToJson, isAssetWidgetInput, isValidCollabTitle, jsonSameValue, loadBoard, loadDocument, planBoardCommand, t, valueKeyOf,
+  BOARD_MAX_NAME, BOARD_MEDIA_TYPE, DocumentStore, assetMultiSelect, boardMediaKindOf, buildGraphConnectivity, connectSharedBoardSession, coreCommandRegistry, createLocalBoardSession, createSignal, initialValuesOf, documentResolver, effectiveWidgetDefault, elabInputsOf, elaborateInterface, emptyBoard, exposedKey, exposedToJson, isAssetWidgetInput, isValidCollabTitle, jsonSameValue, loadBoard, loadDocument, planBoardCommand, t, valueKeyOf,
   type AssetRef, type BoardAsset, type BoardCardItem, type BoardCardSource, type BoardDocument, type BoardItemInput, type BoardRect, type BoardSession, type BoardTake, type CollabSessionDescriptor, type ControllerMode, type Json, type NodeSchema, type SharedBoardSession, type WorkflowDocument,
 } from '@dinkster/core'
 import type { AssetUploadDestination, DinksterConnection, LibraryRecord } from '@dinkster/client'
@@ -61,7 +61,7 @@ function cardFace(document: WorkflowDocument, kind: BoardCardItem['kind'], name:
   while (document.graphs[root]) root += '-copy'
   const schema = documentResolver(document, resolve)(`#${document.root}`)
   if (!schema) throw new Error('Blueprint inputs are unavailable')
-  const values = defaultValuesOf(schema) as Record<string, Json>
+  const values = initialValuesOf(schema) as Record<string, Json>
   const wrapped = loadDocument({
     ...document, root,
     graphs: { ...document.graphs, [root]: {

@@ -674,6 +674,53 @@ describe('unlabelled boundary input names', () => {
 })
 
 describe('type choice boundary bindings', () => {
+  it('keeps port-bound matched inputs and results independent for each use', () => {
+    const matched = innerSchemas.MatchedSlotNode!
+    const choice = matched.body[0]!
+    if (choice.kind !== 'typeChoice') throw new Error('Expected a type choice')
+    const pass: NodeSchema = { ...matched, body: [
+      { ...choice, variants: [...choice.variants!, { key: 'video', type: { kind: 'concrete', name: 'VIDEO' }, rows: [] }] },
+      ...matched.body.slice(1),
+    ] }
+    const definition = asDef({
+      id: 'body', name: 'Matched pass', nodes: { pass: { id: 'pass', type: pass.type, values: {} } },
+      links: {}, nets: {}, reroutes: {}, nextOrdinal: 1,
+      boundary: { body: [
+        { kind: 'input', id: 'feed', binds: { kind: 'port', node: 'pass', port: 'source' } },
+        { kind: 'output', id: 'result', binds: { kind: 'port', node: 'pass', port: 'out' } },
+      ] },
+    })
+    const derived = deriveBoundarySchema(definition, () => pass)
+    const source = (type: string): NodeSchema => ({ ...matched, type, body: [
+      { kind: 'output', id: 'out', type: { kind: 'concrete', name: type } },
+    ] })
+    const catalog: SchemaResolver = (type) => type === '#body' ? derived.schema : source(type)
+    const graph = asDef({
+      id: 'parent', name: 'Parent', nodes: {
+        image: { id: 'image', type: 'IMAGE', values: {} }, mask: { id: 'mask', type: 'MASK', values: {} },
+        a: { id: 'a', type: '#body', values: {} }, b: { id: 'b', type: '#body', values: {} },
+      },
+      links: {
+        image: { id: 'image', from: { node: 'image', port: 'out' }, to: { node: 'a', port: 'feed' } },
+        mask: { id: 'mask', from: { node: 'mask', port: 'out' }, to: { node: 'b', port: 'feed' } },
+      }, nets: {}, reroutes: {}, nextOrdinal: 1,
+    })
+    const before = structuredClone(definition)
+    for (const connected of [false, true]) {
+      const solved = solveGraphTypes({ ...graph, links: connected ? graph.links : {} }, catalog)
+      expect(solved.diagnostics).toEqual([])
+      for (const [id, name] of [['a', 'IMAGE'], ['b', 'MASK']] as const) {
+        const expected = connected ? { kind: 'concrete', name } : {
+          kind: 'variable', templateId: 'pass:T',
+          allowedTypes: ['IMAGE', 'MASK', 'VIDEO'].map((name) => ({ kind: 'concrete', name })),
+        }
+        expect(solved.portTypeOf(asNodeId(id), 'input', 'feed')).toEqual(expected)
+        expect(solved.portTypeOf(asNodeId(id), 'output', 'result')).toEqual(expected)
+      }
+    }
+    expect(definition).toEqual(before)
+  })
+
   const specializedDef = (options: { selected?: boolean; connected?: boolean; two?: boolean } = {}): GraphDef => {
     const ids = options.two ? ['a', 'b'] : ['a']
     return asDef({

@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createSignal, onCleanup, onMount, type JSX } from 'solid-js'
+import { For, Match, Show, Switch, createEffect, createSignal, onCleanup, onMount, type JSX } from 'solid-js'
 import { ProductContextMenu } from './menu.js'
 
 /** A position in a frame, in the frame's pixels. */
@@ -133,10 +133,11 @@ export function CanvasShapeTint(props: { frame: CanvasShapeSize; shape: CanvasSh
 const REACH = 8
 
 /**
- * Points drawn as round handles over a frame. A polygon is closed: pointing
- * at an edge shows where a click puts a point between its neighbours, and a
- * click on empty space adds one after the last. A line has two ends and
- * nothing else: the first is full and round, the second hollow.
+ * Points drawn as round handles over a frame. A polygon is closed and a
+ * path of points is open: pointing at an edge shows where a click puts a
+ * point between its neighbours, and a click on empty space adds one after
+ * the last. A line has two ends and nothing else: the first is full and
+ * round, the second hollow.
  *
  * Pressing a handle picks it and dragging moves it; `onMove` gives the moved
  * points and `onEnd` follows when the drag ends. Delete or Backspace, or the
@@ -145,7 +146,7 @@ const REACH = 8
 export function CanvasShapePoints(props: {
   frame: CanvasShapeSize
   points: readonly CanvasShapePoint[]
-  look: 'polygon' | 'line'
+  look: 'polygon' | 'points' | 'line'
   color: string
   selected?: number | undefined
   disabled?: boolean | undefined
@@ -177,9 +178,11 @@ export function CanvasShapePoints(props: {
     return nearest
   }
   const edgeAt = (at: ReturnType<typeof local>) => {
-    if (props.look !== 'polygon' || props.points.length < 2) return undefined
+    if (props.look === 'line' || props.points.length < 2) return undefined
     let found: { index: number; point: CanvasShapePoint } | undefined, distance = REACH * at.per
     props.points.forEach((a, index) => {
+      // A path of points does not close: its last point has no edge after it.
+      if (props.look === 'points' && index === props.points.length - 1) return
       const b = props.points[(index + 1) % props.points.length]!
       const dx = b.x - a.x, dy = b.y - a.y, span = dx * dx + dy * dy
       if (span === 0) return
@@ -203,7 +206,7 @@ export function CanvasShapePoints(props: {
       svg.setPointerCapture(event.pointerId)
       return
     }
-    if (props.look !== 'polygon' || !props.onAdd) return
+    if (props.look === 'line' || !props.onAdd) return
     const edge = edgeAt(at)
     setHover(undefined)
     props.onAdd(edge?.index ?? props.points.length, whole(edge?.point ?? at))
@@ -251,11 +254,13 @@ export function CanvasShapePoints(props: {
         event.stopPropagation()
         remove()
       }}>
-      <Show when={props.look === 'polygon'} fallback={<Show when={props.points.length === 2}>
-        <line class="dinkster-shape-line" x1={props.points[0]!.x * sx()} y1={props.points[0]!.y * sy()} x2={props.points[1]!.x * sx()} y2={props.points[1]!.y * sy()} />
-      </Show>}>
-        <polygon class="dinkster-shape-outline" points={polygon()} stroke={props.color} />
-      </Show>
+      <Switch>
+        <Match when={props.look === 'polygon'}><polygon class="dinkster-shape-outline" points={polygon()} stroke={props.color} /></Match>
+        <Match when={props.look === 'points'}><polyline class="dinkster-shape-outline" points={polygon()} stroke={props.color} /></Match>
+        <Match when={props.points.length === 2}>
+          <line class="dinkster-shape-line" x1={props.points[0]!.x * sx()} y1={props.points[0]!.y * sy()} x2={props.points[1]!.x * sx()} y2={props.points[1]!.y * sy()} />
+        </Match>
+      </Switch>
       <For each={props.points}>{(point, index) => <circle class="dinkster-shape-handle" data-own-menu={props.onRemove ? '' : undefined}
         data-selected={index() === props.selected ? 'true' : undefined}
         data-hollow={props.look === 'line' && index() === 1 ? 'true' : undefined}
@@ -266,6 +271,17 @@ export function CanvasShapePoints(props: {
       </g>}</Show>
     </svg>
   </ProductContextMenu>
+}
+
+/** Where a shape goes on each frame, as faint dots; the dot of the frame shown is full. */
+export function CanvasShapePath(props: { frame: CanvasShapeSize; points: readonly (CanvasShapePoint | undefined)[]; current?: number | undefined }) {
+  let svg!: SVGSVGElement
+  const size = layoutSize(() => svg, { width: 1000, height: 1000 })
+  const sx = () => size().width / props.frame.width, sy = () => size().height / props.frame.height
+  return <svg ref={svg} class="dinkster-shape-path" viewBox={`0 0 ${size().width} ${size().height}`} aria-hidden="true">
+    <For each={props.points}>{(point, index) => <Show when={point}>{(at) =>
+      <circle cx={at().x * sx()} cy={at().y * sy()} r={index() === props.current ? 3 : 2} data-current={index() === props.current ? 'true' : undefined} />}</Show>}</For>
+  </svg>
 }
 
 /** A line to scrub the frames of a clip, from the first frame to the last. */

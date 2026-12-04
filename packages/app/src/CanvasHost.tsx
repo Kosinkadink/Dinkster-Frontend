@@ -101,6 +101,7 @@ import {
   createTransactionBuilder,
   executeCommand,
   defaultValuesOf,
+  initialValuesOf,
   formatByteProgress,
   formatByteSize,
   hasKnownLinkDropAnchorType,
@@ -264,7 +265,7 @@ import { openVideoFramesPicture, VideoFramesSpace } from './InNodeVideoFrames.js
 import { imageCompareFrames, IMAGE_COMPARE_SIDES, readImageCompareInput, type ImageCompareSide } from './image-compare-frames.js'
 import { CropSpace, TrimSpace, type MediaPictureSource } from './InNodeMediaSpaces.js'
 import { ShapeSpace } from './InNodeShapeSpace.js'
-import { mediaBeforeRun, applyMediaEdits } from './media-before-run.js'
+import { mediaBeforeRun, applyMediaEdits, pointsBeforeRun } from './media-before-run.js'
 import { openEditorPicture, readEditorCurve } from './in-node-editor-source.js'
 import { openLoad3dSource } from './load3d-source.js'
 import { boundedVisibleOverlayKeys, mediaScreenRect, overlayClipStyle, retainActiveOverlayKeys, type EditorWorldRect } from './widget-editor-position.js'
@@ -2644,7 +2645,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly owner: string
     readonly nodeId: string
     readonly nodeTitle: string
-    readonly runLevel?: 'error' | 'warning' | 'info'
+    readonly runLevel?: 'error' | 'warning' | 'info' | 'blocked'
     readonly lines: readonly ProblemBoxLine[]
     readonly highlighted?: string | undefined
   } | undefined>(undefined)
@@ -2652,10 +2653,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const [problemBoxTick, setProblemBoxTick] = createSolidSignal(0)
   let problemBoxElement: HTMLDivElement | undefined
   /** The box a pointer press outside closed, so the same press on its tab does not reopen it. */
-  let problemBoxPointerClose: { readonly nodeId: string; readonly runLevel?: 'error' | 'warning' | 'info'; readonly at: number } | undefined
+  let problemBoxPointerClose: { readonly nodeId: string; readonly runLevel?: 'error' | 'warning' | 'info' | 'blocked'; readonly at: number } | undefined
   let problemBoxHost: {
     readonly place: (nodeId: string) => ReturnType<typeof problemBoxPlacement>
-    readonly lines: (nodeId: string, runLevel?: 'error' | 'warning' | 'info') => readonly ProblemBoxLine[]
+    readonly lines: (nodeId: string, runLevel?: 'error' | 'warning' | 'info' | 'blocked') => readonly ProblemBoxLine[]
     readonly title: (nodeId: string) => string
     readonly owner: () => string | undefined
     readonly highlightRow: (highlight: { readonly nodeId: string; readonly row: string } | undefined) => void
@@ -2678,7 +2679,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   }
 
   /** Opens the node's box, optionally with one line highlighted; false when the node has no line to show. */
-  const openProblemBox = (nodeId: string, pick?: (line: ProblemBoxLine) => boolean, runLevel?: 'error' | 'warning' | 'info'): boolean => {
+  const openProblemBox = (nodeId: string, pick?: (line: ProblemBoxLine) => boolean, runLevel?: 'error' | 'warning' | 'info' | 'blocked'): boolean => {
     const host = problemBoxHost
     const owner = host?.owner()
     if (!host || owner === undefined) return false
@@ -2841,6 +2842,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const [runErrorsByNode, setRunErrorsByNode] = createSolidSignal<
     ReadonlyMap<string, readonly Diagnostic[]>
   >(new Map())
+  const [blockedByNode, setBlockedByNode] = createSolidSignal<ReadonlyMap<string, string>>(new Map())
   /** Node error badges the user dismissed, keyed by execution key (V9). */
   const [dismissedErrorNodes, setDismissedErrorNodes] = createSolidSignal<
     ReadonlyMap<string, ReadonlySet<string>>
@@ -3624,9 +3626,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (typeof end !== 'object' || end === null || Array.isArray(end)) return undefined
       const e = end as JsonObject
       if (typeof e['node'] !== 'string' || typeof e['port'] !== 'string') return undefined
-      return renderer.getScene().nodes.find((node) => node.id === e['node'])?.layout.pins.find((pin) =>
+      const node = renderer.getScene().nodes.find((node) => node.id === e['node'])
+      const pin = node?.layout.pins.find((pin) =>
         pin.direction === direction && pin.address.port === e['port'] && pin.widgetTap !== true,
       )
+      return pin === undefined ? undefined : { pin, frame: node?.source?.frameId }
     }
     const specializeFreshConnect = (invocation: CommandInvocation): CommandInvocation => {
       const params = invocation.params as JsonObject
@@ -3637,13 +3641,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (connectIndex < 0) return invocation
       const connect = invocations[connectIndex]!
       const connectParams = connect['params'] as JsonObject
-      const producer = endpointPin(connectParams['from'], 'out')
-      const target = endpointPin(connectParams['to'], 'in')
-      const slot = target?.dynamicSlot
-      if (!producer || !slot) return invocation
       const to = connectParams['to'] as JsonObject
+      const producer = endpointPin(connectParams['from'], 'out')
+      const target = endpointPin(to, 'in')
+      const slot = target?.pin.dynamicSlot
+      if (!producer || !slot) return invocation
+      // A wire across a frame belongs to the use. Its solved type must not
+      // become a stored selection on the shared body node.
+      if (target.frame !== undefined && target.frame !== producer.frame) return invocation
       const occupied = renderer.getScene().links.some(({ to: sink, drivesValue }) => drivesValue !== false && sink.kind === 'port' && sink.node === to['node'] && sink.port === to['port'])
-      const variant = autoSpecialization(producer.type, slot.variants, occupied ? undefined : slot.selected)
+      const variant = autoSpecialization(producer.pin.type, slot.variants, occupied ? undefined : slot.selected)
       if (variant === undefined || variant === slot.selected) return invocation
       const specialization = {
         command: 'dynamic.specializeSlot',
@@ -4533,7 +4540,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         setEditor(undefined)
         setMenu(undefined)
         const runLevel = badge.id === 'core.error' || badge.id === 'core.error.lastRun' ? 'error'
-          : badge.id === 'core.log.warning' ? 'warning' : badge.id === 'core.log.info' ? 'info' : undefined
+          : badge.id === 'core.log.warning' ? 'warning' : badge.id === 'core.log.info' ? 'info'
+          : badge.id === 'core.execution.blocked' ? 'blocked' : undefined
         if (badge.id.startsWith('core.problem.') || runLevel !== undefined) {
           // Either problem tab opens the node's one box; a second click on
           // it, which the press outside the box already closed, leaves it closed.
@@ -5668,9 +5676,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // Registry state can change after the palette opens. Preserve the old
       // unresolved-node fallback rather than turning that narrow race into a
       // silent no-op; only known schemas can contribute defaults or state.
-      const values = { ...(virtualKind?.defaultValues ?? (schema ? (defaultValuesOf(schema) as Record<string, Json>) : {})), ...startValues }
+      const values = { ...(virtualKind?.defaultValues ?? (schema ? (initialValuesOf(schema) as Record<string, Json>) : {})), ...startValues }
       const dynamic = schema ? initialDynamicStateOf(schema) : {}
-      const fileFields = schema === undefined || virtualKind !== undefined ? []
+      const fileFields = schema === undefined || schema.source === 'subgraph' || virtualKind !== undefined ? []
         : elabInputsOf(elaborateInterface(schema, { values, dynamic }))
           .filter((field) => assetQuickListAllowed(field.spec.widget, field.spec.type) &&
             !Object.hasOwn(startValues ?? {}, valueKeyOf(field)) &&
@@ -5949,6 +5957,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const node = renderer.getScene().nodes.find((candidate) => candidate.id === nodeId)
         const tab = activeTab()
         if (node === undefined || tab === undefined) return []
+        if (runLevel === 'blocked') {
+          const reason = blockedByNode().get(nodeId)
+          return reason === undefined ? [] : [{ key: 'blocked', kind: 'warning', message: reason, actions: [] }]
+        }
         if (runLevel !== undefined) {
           const exec = props.app.executionForTab(tab)
           if (exec === undefined || (runLevel === 'error'
@@ -6839,6 +6851,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       renderer.setNodeStates(model.states)
       setRunLogsByNode(model.runLogsByNode)
       setRunErrorsByNode(model.runErrorsByNode)
+      setBlockedByNode(model.blockedByNode)
       lastRunNodes = model.lastRunNodes
       minimap.setStates(model.states)
       companionInputs = model.companionSources
@@ -9642,6 +9655,60 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             if (!controller.signal.aborted) setCropRegions(regions)
           })().catch(() => { /* An expired result leaves the picture explicitly unknown. */ })
         })
+        // Points wired into the shape picture: placed in a Points node's picture
+        // before a run, or read from the node that gives them once a run holds them.
+        const [shapeWired, setShapeWired] = createSolidSignal<Readonly<Record<string, Json>>>({})
+        createEffect(() => {
+          docTick(); executions()
+          const at = valueTarget()
+          if (!at || at.current.row.viewId !== 'core.shape') { setShapeWired({}); return }
+          const graph = at.tab.store.doc.graphs[at.target.graphId]
+          const resolve = props.app.registryForTab(at.tab)?.resolve
+          const backend = props.app.backendForTab(at.tab)
+          const known: Record<string, Json> = {}
+          const later: [string, { readonly producer: string; readonly output: string }][] = []
+          for (const part of ['points', 'position']) {
+            const inputId = at.current.field.parts?.writes[part] ?? at.current.field.parts?.reads[part]
+            if (!graph || !resolve || !inputId || !at.current.wiredParts.has(part)) continue
+            const source = pointsBeforeRun(graph, resolve, { nodeId: at.target.nodeId, inputId })
+            if (source && 'value' in source) known[part] = source.value
+            else if (source) later.push([part, source])
+          }
+          if (JSON.stringify(untrack(shapeWired)) !== JSON.stringify(known)) setShapeWired(known)
+          const execution = props.app.executionForTab(at.tab)
+          const compiled = props.app.compileTabCached(at.tab)
+          const path = viewInstancePath(at.tab)
+          const depth = at.tab.graphStack.get().lastIndexOf(at.target.graphId)
+          if (!later.length || backend.protocol !== 'dinkster' || execution?.status !== 'completed' || !execution.artifact || !compiled?.ok || !path || depth < 0
+            || execution.ref.connection !== backend.id || compiled.artifact.connection !== backend.id
+            || execution.artifact.snapshot.lineage !== at.tab.store.doc.lineage) return
+          const own = occurrencesForView({ instancePath: path.slice(0, depth), runtimeIds: Object.keys(execution.outputs),
+            toSource: execution.artifact.provenance.toSource }).own
+          const exact = liveExactnessFor(compiled.artifact, execution.artifact)
+          const controller = new AbortController()
+          onCleanup(() => controller.abort())
+          const values = backend.connection.values()
+          for (const [part, source] of later) {
+            const ids = own.get(source.producer) ?? []
+            const runtimeId = ids.length === 1 ? ids[0] : undefined
+            if (!runtimeId || exact?.(runtimeId) !== true) continue
+            const query = { jobId: execution.ref.prompt, nodeId: runtimeId,
+              outputId: execution.artifact.provenance.outputAliases?.[runtimeId]?.[source.output] ?? source.output }
+            void (async () => {
+              const peek = await values.peek(query, { signal: controller.signal })
+              if (controller.signal.aborted || !peek.available || peek.descriptor.typeId !== 'POINTS') return
+              const info = peek.renditions.find((info) => info.kind === 'points' && info.mime === 'application/json')
+              if (!info) return
+              const value = await values.read(query, peek.descriptor, async () => {
+                const result = await values.rendition(query, info.kind, { signal: controller.signal, descriptor: peek.descriptor,
+                  ...(info.version === undefined ? {} : { rendererVersion: info.version }) })
+                if (controller.signal.aborted || !result.available || result.mime !== info.mime || result.fingerprint !== peek.descriptor.fingerprint || result.bytes.byteLength > 16 * 1024 * 1024) return undefined
+                return JSON.parse(new TextDecoder().decode(result.bytes)) as Json
+              })
+              if (!controller.signal.aborted && value !== undefined) setShapeWired((previous) => ({ ...previous, [part]: value }))
+            })().catch(() => { /* An expired result leaves the wired points unknown. */ })
+          }
+        })
         createEffect(() => {
           docTick(); executions()
           const at = valueTarget()
@@ -9696,7 +9763,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const inputs = schema && node ? elabInputsOf(elaborateInterface(schema, node)) : []
           const shown = (key: string): Json | undefined => {
             const input = inputs.find((item) => valueKeyOf(item) === key)
-            return (input?.derivedValue ?? input?.automatic?.value ?? (input?.spec.widget === undefined ? undefined : effectiveWidgetDefault(input.spec.widget))) as Json | undefined
+            // A field with no widget, such as Points, holds its declared default.
+            return (input?.derivedValue ?? input?.automatic?.value ?? (input?.spec.widget === undefined ? input?.spec.ext?.['default'] : effectiveWidgetDefault(input.spec.widget))) as Json | undefined
           }
           const row = (part: string) => at.current.field.parts?.writes[part] ?? at.current.field.parts?.reads[part]
           const fixed = (part: string) => {
@@ -9714,7 +9782,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             return index.inputDriverOf.has(port) || index.netSourceOf.has(port)
           }
           return {
-            field: (part: string): Json | undefined => (at.current.wiredParts.has(part) ? at.current.carriedParts[part]
+            field: (part: string): Json | undefined => (at.current.wiredParts.has(part) ? at.current.carriedParts[part] ?? shapeWired()[part]
               : row(part) === undefined ? undefined : node?.values[row(part)!] ?? shown(row(part)!)) as Json | undefined,
             choice: (id: string) => node?.dynamic?.[id]?.selected,
             fixed,
@@ -9884,7 +9952,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               </Show>
               <Show when={mediaPicture()}>{(at) => <Switch>
                 <Match when={item()?.row.viewId === 'core.shape'}>
-                  <ShapeSpace source={pictureSource()} field={at().field} choice={at().choice} fixed={at().fixed} commit={at().commit}
+                  <ShapeSpace source={pictureSource()} field={at().field} choice={at().choice} fixed={at().fixed} wireColor={at().wireColor} commit={at().commit}
+                    points={item()?.field.spec.options?.['points'] === true}
                     color={presentedType(defaultTokens, { kind: 'concrete', name: 'MASK' }).color}
                     measured={(height) => { const current = item(); if (current) measureEditorControls(current, height) }} />
                 </Match>

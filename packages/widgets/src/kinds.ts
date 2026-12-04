@@ -1109,7 +1109,7 @@ export const cropView: WidgetView<null> = {
 export const shapeView: WidgetView<null> = {
   ...makeCompactView<null>('core.shape', 'SHAPE'),
   drawCompact(ctx, _value, spec, state) {
-    compactRow(ctx, (spec.options['display_name'] as string | undefined) ?? '', t('shapeWidget.open'), state, 'widget.edit', false, { labelFirst: true })
+    compactRow(ctx, (spec.options['display_name'] as string | undefined) ?? '', t(spec.options['points'] === true ? 'inNodeShape.points' : 'shapeWidget.open'), state, 'widget.edit', false, { labelFirst: true })
   },
   readout: () => [],
 }
