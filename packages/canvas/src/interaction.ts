@@ -977,7 +977,7 @@ interface WidgetTapEndpointJson extends JsonObject {
 type BoundaryEndpointJson = (PortEndpointJson | WidgetTapEndpointJson) & { readonly viaReroute?: string }
 
 /** Types change at Repeat walls, not at the ordinary nodes on either end. */
-function frameCrossing(scene: Scene, from: BoundaryEndpointJson, to: BoundaryEndpointJson, type: TypeExpr) {
+export function frameCrossing(scene: Scene, from: BoundaryEndpointJson, to: BoundaryEndpointJson, type: TypeExpr) {
   const ancestors = (nodeId: string): SceneNode[] => {
     const frames: SceneNode[] = []
     let parent = scene.nodes.find((node) => node.id === nodeId)?.source?.frameId

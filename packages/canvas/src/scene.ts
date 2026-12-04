@@ -2987,7 +2987,8 @@ export function buildScene(input: BuildSceneInput): Scene {
             ...(typeName !== undefined ? { typeName } : {}),
             boundary: true,
             boundaryBinding: b,
-            ...(to.kept === true ? { dimmed: true as const } : {}),
+            ...(to.kept === true || to.end.kind === 'port' && solvedTypes.inputIsInactive(asNodeId(to.end.node), to.end.port)
+              ? { dimmed: true as const, drivesValue: false as const } : {}),
             ...(boundaryFields === undefined ? {} : { boundaryFields }),
             ...(item.wireHidden === true ? { hidden: true as const } : {}),
             ...(item.wireHidden === true && !Object.hasOwn(wiredFields, item.id) ? { drivesValue: false as const } : {}),

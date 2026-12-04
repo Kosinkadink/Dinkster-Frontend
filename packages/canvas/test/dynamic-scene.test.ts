@@ -633,6 +633,16 @@ describe('dynamic layout on plain nodes', () => {
       const fixed = sceneOf(docWith('image', shared))
       expect(fixed.diagnostics).toEqual([])
       expect(fixed.links[0]?.drivesValue).not.toBe(false)
+      if (shared) {
+        for (const selected of ['latent', 'image']) {
+          const doc = docWith(selected, true)
+          const open = sceneOf({ ...doc, view: { graphs: { g0: { nodes: { s: { frame: { open: true } } } } } } })
+          expect(open.diagnostics).toEqual([])
+          const binding = open.links.find((link) => link.boundary)
+          expect(binding).toBeDefined()
+          expect(binding?.drivesValue).toBe(selected === 'latent' ? false : undefined)
+        }
+      }
     }
   })
 })

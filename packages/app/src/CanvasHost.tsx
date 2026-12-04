@@ -12,6 +12,7 @@ import { createEffect, createMemo, createSignal as createSolidSignal, on, onClea
 import { classifyLibraryChange, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PreviewData } from '@dinkster/client'
 import {
   autoSpecialization,
+  frameCrossing,
   buildScene,
   groupItemGeometry,
   GROUP_HEADER_HEIGHT,
@@ -3674,7 +3675,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const pin = node?.layout.pins.find((pin) =>
         pin.direction === direction && pin.address.port === e['port'] && pin.widgetTap !== true,
       )
-      return pin === undefined ? undefined : { pin, frame: node?.source?.frameId }
+      return pin === undefined ? undefined : { pin, nodeId: node!.id }
     }
     const selectConnectedKind = (invocation: CommandInvocation): CommandInvocation => {
       const params = invocation.params as JsonObject
@@ -3694,7 +3695,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const target = endpointPin(to, 'in')
       const slot = target?.pin.dynamicSlot
       if (!producer || !slot) return invocation
-      const variant = autoSpecialization(oldLink?.fromType ?? producer.pin.type, slot.variants, slot.selected)
+      const type = frameCrossing(renderer.getScene(),
+        { node: producer.nodeId, port: producer.pin.address.port },
+        { node: target.nodeId, port: target.pin.address.port },
+        oldLink?.fromType ?? producer.pin.type).type
+      const variant = autoSpecialization(type, slot.variants, slot.selected)
       if (variant === undefined || variant === slot.selected) return invocation
       const specialization = {
         command: 'dynamic.specializeSlot',
