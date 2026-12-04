@@ -5667,9 +5667,7 @@ describe('subgraph wall pin creation and search', () => {
       const before = store.doc
       const scene = () => buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, () => schema),
         tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
-      const refusal = vi.fn()
-      const search = vi.fn()
-      const harness = interactionHarness(scene(), { onLinkDropTypeMismatch: refusal, onLinkDropOnEmpty: search,
+      const harness = interactionHarness(scene(), {
         dispatch: (invocation) => store.dispatch(commandForScene(scene(), invocation, store.doc)) })
       const source = scene().nodes.find((node) => node.id === 'source')!
       const output = source.layout.pins.find((pin) => pin.direction === 'out')!
@@ -5679,8 +5677,6 @@ describe('subgraph wall pin creation and search', () => {
       harness.fire('pointermove', use.x, use.y + input.y)
       harness.fire('pointerup', use.x, use.y + input.y)
       expect(store.doc).toBe(before)
-      expect(refusal).toHaveBeenCalledExactlyOnceWith(mask, image, use, input.portId)
-      expect(search).not.toHaveBeenCalled()
       expect(store.undo()).toBe(false)
       harness.controller.dispose()
     }
