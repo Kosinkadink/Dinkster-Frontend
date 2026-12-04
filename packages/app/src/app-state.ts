@@ -5,7 +5,7 @@
  * lineage id, NEVER "the active tab".
  */
 
-import { BlueprintIcon } from '@dinkster/ui'
+import { BlueprintIcon, invalidatePageReads } from '@dinkster/ui'
 import { classifyLibraryChange } from '@dinkster/client'
 import { desktopSaveBridge } from './desktop-bridge.js'
 import { DUPLICATE_BOARD_NAME, DUPLICATE_WORKFLOW_NAME, lowestFreeName, savedDocumentNames } from './document-names.js'
@@ -3716,12 +3716,15 @@ export class AppState {
         const tab = this.activeTab()
         if (tab === undefined || isReadOnlyTab(tab)) return undefined
         const backend = this.backendForTab(tab)
+        const client = backend.scopedClient
+        const authority = client.remoteChoiceAuthority()
         return {
-          id: JSON.stringify([tab.id, backend.id]),
+          id: JSON.stringify([tab.id, backend.id, authority]),
           source: {
-            choices: (route, options) => backend.scopedClient.remoteChoices(route, options),
+            choices: (route, options) => client.remoteChoices(route, options),
           },
-          isCurrent: () => this.activeTabId.get() === tab.id && this.backendForTab(tab) === backend,
+          isCurrent: () => this.activeTabId.get() === tab.id && this.backendForTab(tab) === backend &&
+            backend.scopedClient === client && client.remoteChoiceAuthority() === authority,
         }
       },
     })
@@ -5655,8 +5658,12 @@ export class AppState {
         }
         this.backendsTick.update((value) => value + 1)
       }
-      const disposeLookupFiles = connection.onMountsChanged(() => invalidateFiles())
+      const disposeLookupFiles = connection.onMountsChanged(() => {
+        invalidatePageReads(connection)
+        invalidateFiles()
+      })
       const disposeLibraryChanges = connection.onLibraryChanged((kinds) => {
+        invalidatePageReads(connection)
         if (classifyLibraryChange(kinds) === 'additions') invalidateFiles(true)
       })
       let catalogPrefix = this.settings.get<string>('search.registryUrl')
@@ -8198,6 +8205,7 @@ export class AppState {
     const key = `share:${tab.id}`
     if (this.collabPending.has(key)) return 'this tab is already being shared'
     this.collabPending.add(key)
+    invalidatePageReads(backend.connection)
     try {
       // The snapshot is the document at THIS revision; adoption re-verifies
       // both (expect below) so edits/closure during the awaits can never be
@@ -8224,6 +8232,7 @@ export class AppState {
     } catch (e) {
       return failureMessage(e, 'The workflow could not be shared.')
     } finally {
+      invalidatePageReads(backend.connection)
       this.collabPending.delete(key)
     }
   }
@@ -8293,10 +8302,14 @@ export class AppState {
   async endCollabSession(tabId: string): Promise<string | undefined> {
     const entry = this.collabTabs.get().get(tabId)
     if (entry === undefined) return 'this tab is not in a shared session'
+    const connection = this.backends.get().find((backend) => backend.baseUrl === entry.baseUrl)?.connection
+    if (connection) invalidatePageReads(connection)
     try {
       await this.collabTransport.end(entry.baseUrl, entry.descriptor.sessionId)
     } catch (e) {
       return failureMessage(e, 'The shared session could not be ended.')
+    } finally {
+      if (connection) invalidatePageReads(connection)
     }
     // Only downgrade the membership DELETE targeted: if the tab left and
     // joined another session while the DELETE was in flight, this stale
@@ -8497,6 +8510,8 @@ export class AppState {
       if (pendingDropped) this.persistCollabMemberships()
       return
     }
+    const connection = this.backends.get().find((backend) => backend.baseUrl === entry.baseUrl)?.connection
+    if (connection) invalidatePageReads(connection)
     // Membership leaves the map BEFORE the session closes: closing flips
     // the status signal, and the remote-closure watcher (adoptCollabSession)
     // falls back local only while the membership is still current - removal

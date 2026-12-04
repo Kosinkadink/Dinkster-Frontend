@@ -31,6 +31,7 @@ const nodes = Object.fromEntries(Object.keys(packs).map((pack, index) => [`fixtu
 async function installFixture(page: Page): Promise<{
   setListMode(mode: ListMode): void
   releaseList(): void
+  reading(): boolean
 }> {
   let listMode: ListMode = 'ready'
   let release: (() => void) | undefined
@@ -84,6 +85,7 @@ async function installFixture(page: Page): Promise<{
   })
 
   return {
+    reading() { return release !== undefined },
     setListMode(mode) { listMode = mode },
     releaseList() { release?.(); release = undefined },
   }
@@ -162,7 +164,9 @@ test('Library content keeps diagnostics copyable, states, overflow, and responsi
   await page.setViewportSize({ width: 1366, height: 768 })
   fixture.setListMode('loading')
   await selectSource(page, 'workflows')
-  await expect(library.getByTestId('library-source-transition')).toContainText('Loading workflows')
+  await expect.poll(() => fixture.reading()).toBe(true)
+  await expect(library.getByRole('option', { name: /Saved workflow with exact provenance/ })).toBeVisible()
+  await expect(library.locator('[data-collection-state="loading"]')).toHaveCount(0)
   await expect(library.getByRole('option', { name: /Fixture Pack 01/ })).toBeHidden()
   const transitionSearch = library.getByTestId('collection-search')
   await expect(transitionSearch).toHaveAttribute('aria-label', 'Search workflows')
@@ -170,17 +174,15 @@ test('Library content keeps diagnostics copyable, states, overflow, and responsi
   const transitionResultsId = await transitionSearch.getAttribute('aria-controls')
   expect(transitionDescriptionId).not.toBeNull()
   expect(transitionResultsId).not.toBeNull()
-  await expect(library.locator(`[id="${transitionDescriptionId}"]`)).toContainText('Loading workflows')
-  await expect(library.locator(`[id="${transitionDescriptionId}"]`)).not.toContainText('entry in Workflows')
-  await expect(library.locator(`[id="${transitionResultsId}"]`)).toHaveAttribute('aria-label', 'Workflows results')
-  await expect(library.locator(`[id="${transitionResultsId}"]`)).toHaveAttribute('aria-busy', 'true')
+  await expect(library.locator(`[id="${transitionDescriptionId}"]`)).toContainText('entry in Workflows')
+  await expect(library.locator(`[id="${transitionResultsId}"]`)).toHaveAttribute('role', 'listbox')
+  await expect(transitionSearch).toHaveAttribute('aria-busy', 'true')
   await expect(library.locator(`[id="${transitionResultsId}"]`)).not.toContainText('Fixture Pack 01')
-  await expect(library.getByTestId('collection-items')).toHaveAttribute('aria-hidden', 'true')
   await capture(page, 'after-library-source-transition-1366x768')
   fixture.setListMode('ready')
   fixture.releaseList()
-  await expect(transitionSearch).not.toHaveAttribute('aria-describedby', transitionDescriptionId!)
-  await expect(transitionSearch).not.toHaveAttribute('aria-controls', transitionResultsId!)
+  await expect(transitionSearch).toHaveAttribute('aria-describedby', transitionDescriptionId!)
+  await expect(transitionSearch).toHaveAttribute('aria-controls', transitionResultsId!)
   await expect(library.getByTestId('collection-items')).not.toHaveAttribute('aria-hidden', 'true')
 
   const workflow = library.getByRole('option', { name: /Saved workflow with exact provenance/ })
@@ -206,7 +208,9 @@ test('Library content keeps diagnostics copyable, states, overflow, and responsi
 
   fixture.setListMode('loading')
   await search.fill('')
-  await expect(library.locator('[data-collection-state="loading"]')).toContainText('Loading workflows')
+  await expect.poll(() => fixture.reading()).toBe(true)
+  await expect(workflow).toBeVisible()
+  await expect(library.locator('[data-collection-state="loading"]')).toHaveCount(0)
   await capture(page, 'after-library-loading-1366x768')
   fixture.setListMode('ready')
   fixture.releaseList()

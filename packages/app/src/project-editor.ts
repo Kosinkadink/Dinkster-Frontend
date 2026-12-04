@@ -1,7 +1,13 @@
 import { asConnectionId } from '@dinkster/core'
 import { DinksterConnection } from '@dinkster/client'
 import { AppState } from './app-state.js'
-import { initializeProjectScope } from './projects.js'
+import { DEFAULT_PROJECT_ID, initializeProjectScope, migrateBrowserProjects } from './projects.js'
+
+export async function recoverBrowserProjectId(projectId: string): Promise<string> {
+  const connection = new DinksterConnection({ id: asConnectionId('project-opening'), baseUrl: '', clientId: 'project-opening' })
+  const retired = await migrateBrowserProjects(connection)
+  return retired.includes(projectId) ? DEFAULT_PROJECT_ID : projectId
+}
 
 export async function currentProjectPerson(): Promise<string> {
   const connection = new DinksterConnection({ id: asConnectionId('project-opening'), baseUrl: '', clientId: 'project-opening' })
@@ -23,7 +29,8 @@ export async function restoreProjectEditor(app: AppState): Promise<AppState> {
 
 /** Resolve the person before reading any project workspace or joining its workers. */
 export async function openProjectEditor(projectId: string): Promise<AppState> {
+  const recovered = await recoverBrowserProjectId(projectId)
   const person = await currentProjectPerson()
-  initializeProjectScope(projectId, person)
+  initializeProjectScope(recovered, person)
   return restoreProjectEditor(new AppState())
 }

@@ -234,10 +234,37 @@ function bindScrollbars(target: HTMLElement, page: boolean, y: AxisParts, x: Axi
     const end = (event: PointerEvent): void => {
       if (bar.hasPointerCapture(event.pointerId)) bar.releasePointerCapture(event.pointerId)
     }
+    // Sibling and fixed inside rails can bypass the target's native scroll chain.
+    const wheel = (event: WheelEvent): void => {
+      if (event.ctrlKey || event.defaultPrevented) return
+      const style = getComputedStyle(target)
+      const line = Number.parseFloat(style.lineHeight) || Number.parseFloat(style.fontSize)
+      const unit = (axis: Axis): number => event.deltaMode === WheelEvent.DOM_DELTA_LINE
+        ? line : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+          ? axis === 'y' ? target.clientHeight : target.clientWidth : 1
+      const shift = event.shiftKey && event.deltaX === 0
+      const dx = shift ? event.deltaY : event.deltaX
+      const dy = shift ? 0 : event.deltaY
+      const left = target.scrollLeft
+      const top = target.scrollTop
+      target.scrollBy({
+        left: visible.x ? dx * unit('x') : 0,
+        top: visible.y ? dy * unit('y') : 0,
+        behavior: 'instant',
+      })
+      if (target.scrollLeft !== left || target.scrollTop !== top
+        || (visible.x && dx !== 0 && style.overscrollBehaviorX !== 'auto')
+        || (visible.y && dy !== 0 && style.overscrollBehaviorY !== 'auto')) {
+        event.preventDefault()
+        event.stopPropagation()
+      }
+    }
+    if (!page) bar.addEventListener('wheel', wheel, { passive: false })
     bar.addEventListener('pointerdown', down)
     bar.addEventListener('pointerup', end)
     bar.addEventListener('pointercancel', end)
     unbindPointer.push(() => {
+      bar.removeEventListener('wheel', wheel)
       bar.removeEventListener('pointerdown', down)
       bar.removeEventListener('pointerup', end)
       bar.removeEventListener('pointercancel', end)

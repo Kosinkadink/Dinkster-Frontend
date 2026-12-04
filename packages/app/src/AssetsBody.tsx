@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
-import { classifyLibraryChange, type DinksterConnection, type ModelDownloadJob, type MountDescriptor } from '@dinkster/client'
+import { classifyLibraryChange, type DinksterConnection, type ModelDownloadJob, type MountSettings } from '@dinkster/client'
 import { formatNumber, type CollectionEntry, type CollectionSource, type MessageParams, type ReadonlySignal } from '@dinkster/core'
-import { PageLoadError, ProductButton as ProductFilledButton, ProductLoading, ProductNotice, ProductPanelMessage, ProductProgress } from '@dinkster/ui'
+import { createPageLoad, retainedPageRead, type PageLoadError, ProductButton as ProductFilledButton, ProductLoading, ProductNotice, ProductPanelMessage, ProductProgress } from '@dinkster/ui'
 import Folder from 'lucide-solid/icons/folder'
 import FolderOpen from 'lucide-solid/icons/folder-open'
 import Info from 'lucide-solid/icons/info'
@@ -21,6 +21,7 @@ import { useAppMessage } from './locale.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { pageLoadFailure } from './request-failure.js'
 import { activeProjectId } from './projects.js'
+import { useSignal } from './solid-adapter.js'
 import { ASSET_DRAG_TYPE, draggableMediaAsset, type AssetDrag } from './asset-browser/drag.js'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import Search from 'lucide-solid/icons/search'
@@ -71,12 +72,14 @@ export function AssetsBody(props: {
 }) {
   const message = useAppMessage()
   const project = activeProjectId()
-  const [mounts, setMounts] = createSignal<readonly MountDescriptor[]>([])
-  const [loading, setLoading] = createSignal(true)
-  const [discoveryError, setDiscoveryError] = createSignal<PageLoadError>()
+  const discovery = createPageLoad<MountSettings>()
+  const mounts = createMemo(() => discovery.value()?.mounts.filter((mount) => !mount.kind?.startsWith('model/')
+    && (mount.state === 'ready' || mount.state === 'scanning')) ?? [])
+  const loading = () => discovery.value() === undefined && discovery.pending()
+  const discoveryError = () => discovery.error() as PageLoadError | undefined
   const [retryTick, setRetryTick] = createSignal(0)
   const [refreshTick, setRefreshTick] = createSignal(0)
-  const [outputUnconfigured, setOutputUnconfigured] = createSignal(false)
+  const outputUnconfigured = () => discovery.value() !== undefined && discovery.value()?.outputMount === undefined
   const [recursive, setRecursive] = createSignal(true)
   const [kindId, setKindId] = createSignal('all')
   const [widenSearch, setWidenSearch] = createSignal<(() => void)>()
@@ -87,33 +90,25 @@ export function AssetsBody(props: {
   createEffect(() => {
     retryTick()
     const connection = props.connection
+    const principal = useSignal(connection.principalGeneration)()
     let active = true
     let timer: ReturnType<typeof setTimeout> | undefined
     let generation = 0
     let scanning = false
-    setMounts([]); setLoading(true); setDiscoveryError(undefined); setOutputUnconfigured(false)
     const discover = async (): Promise<void> => {
       const request = ++generation
       if (timer !== undefined) clearTimeout(timer)
       try {
-        const settings = await connection.fetchMountSettings()
+        await discovery.load(retainedPageRead(connection, JSON.stringify(['asset-mounts', principal]), async () => {
+          try { return await connection.fetchMountSettings() }
+          catch (reason) { throw pageLoadFailure(reason, message('panel.assetsLoadFailed'), message('request.access.assets')) }
+        }))
         if (!active || request !== generation) return
-        const available = settings.mounts.filter((mount) => !mount.kind?.startsWith('model/')
-          && (mount.state === 'ready' || mount.state === 'scanning'))
-        setMounts(available)
-        setOutputUnconfigured(settings.outputMount === undefined)
-        setDiscoveryError(undefined)
-        setLoading(false)
-        scanning = settings.mounts.some((mount) => !mount.kind?.startsWith('model/')
-          && (mount.state === 'pending' || mount.state === 'scanning'))
+        scanning = discovery.value()?.mounts.some((mount) => !mount.kind?.startsWith('model/')
+          && (mount.state === 'pending' || mount.state === 'scanning')) ?? scanning
         if (scanning) {
           timer = setTimeout(() => { void discover() }, 1000)
         }
-      } catch (reason: unknown) {
-        if (!active || request !== generation) return
-        setDiscoveryError(pageLoadFailure(reason, message('panel.assetsLoadFailed'), message('request.access.assets')))
-        setLoading(false)
-        if (scanning) timer = setTimeout(() => { void discover() }, 1000)
       } finally {
         finishDiscovery()
       }

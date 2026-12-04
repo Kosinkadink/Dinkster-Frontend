@@ -832,6 +832,11 @@ describe('native open-time replacement', () => {
     let mounts: MountSettings = { mounts: [{ id: 'ready', mode: 'readwrite', state: 'ready' }],
       mountChangesAllowed: false }
     const fetchMounts = vi.spyOn(backend.connection, 'fetchMountSettings').mockImplementation(async () => mounts)
+    vi.spyOn(backend.connection, 'fetchModelSettings').mockResolvedValue({
+      settings: { version: 1, downloadLocation: null, locations: [] }, locations: [],
+      revision: 'initial', project: 'default', changesAllowed: false,
+      restartRequired: false, pendingRemovals: [],
+    })
     const source = document()
     await app.openDocument({ ...source, graphs: { g0: { ...source.graphs.g0, links: {}, nodes: {
       first: { id: 'first', type: 'Current', values: { target: { mount: 'absent', prefix: 'renders/portrait' }, amount: 14 } },

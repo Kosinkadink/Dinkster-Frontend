@@ -3401,17 +3401,8 @@ export class CanvasRenderer {
           ctx.lineTo(node.x + o.dx + pin.innerX, y)
           ctx.stroke()
         }
-        if (node.regionKind === 'repeat') paintTypedPin(ctx, t, pin.type, x, y, scale,
-          pin.repeatControl !== undefined ? false : count ? !connected : true, pin.direction)
-        else {
-          ctx.beginPath()
-          ctx.arc(x, y, t.pinRadius, 0, Math.PI * 2)
-          ctx.fillStyle = tintHex(t.colors.canvasBackground, t.colors.nodeBody, Math.min(1, (sceneNode.frame.depth + 1) / 3))
-          ctx.fill()
-          ctx.strokeStyle = pinColorOf(t, pin.type)
-          ctx.lineWidth = canvasPaintTokens.pin.outlineStroke
-          ctx.stroke()
-        }
+        paintTypedPin(ctx, t, pin.type, x, y, scale,
+          pin.repeatControl !== undefined ? false : count ? !connected : true, pin.direction, t.pinRadius, pin.acceptsList)
         if (pin.innerX !== undefined) {
           const innerX = node.x + o.dx + pin.innerX
           paintTypedPin(ctx, t, pin.innerType ?? pin.type, innerX, y, scale, true,

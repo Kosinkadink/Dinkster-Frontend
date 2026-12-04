@@ -1437,7 +1437,7 @@ describe('local asset catalog and availability', () => {
     return { conn, requests, reply: (value: unknown, code = 200) => { payload = value; status = code } }
   }
 
-  it('rejects malformed and cross-project catalog responses instead of treating them as empty', async () => {
+  it('keeps unassigned file metadata and rejects malformed or foreign-project catalog responses', async () => {
     const { conn, reply } = harness()
     for (const payload of [null, {}, { assets: [null] }, { assets: [entry], cursor: 3 },
       { assets: [{ ...entry, aliases: [42] }] },
@@ -1448,6 +1448,10 @@ describe('local asset catalog and availability', () => {
       reply(payload)
       await expect(conn.listLocalAssets({ scope: 'local' })).rejects.toThrow('malformed')
     }
+    const unassigned = { ...observation, id: 'retained-upload', project: '' }
+    const retained = { ...entry, observations: [observation, unassigned] }
+    reply({ assets: [retained] })
+    expect(await conn.listLocalAssets({ scope: 'local' })).toEqual({ assets: [retained] })
     reply({}, 403)
     await expect(conn.listLocalAssets({ scope: 'local' })).rejects.toThrow('403')
   })
@@ -1464,7 +1468,7 @@ describe('local asset catalog and availability', () => {
     expect(await conn.listProjectOutputs('music', { cursor: 'page/2' })).toEqual({ assets: [] })
     expect(requests.at(-1)?.url).toBe('http://native/api/projects/music/outputs?cursor=page%2F2')
     // A row observed in another project, or a missing cursor, is not this project's answer.
-    for (const payload of [{ assets: [row] }, { assets: [{ ...row, observations: [{ ...produced, project: 'film' }] }], cursor: null }]) {
+    for (const payload of [{ assets: [row] }, ...['film', ''].map((project) => ({ assets: [{ ...row, observations: [{ ...produced, project }] }], cursor: null }))]) {
       reply(payload)
       await expect(conn.listProjectOutputs('music')).rejects.toThrow('malformed')
     }
@@ -4387,6 +4391,8 @@ describe('workflow library wire', () => {
     const { conn } = submitHarness(() => jsonResponse(200, { project }))
     await expect(conn.getProject('p-film')).rejects.toThrow('unavailable')
     await expect(conn.getProject('p-other')).rejects.toThrow('another project')
+    const { conn: missing } = submitHarness(() => jsonResponse(200, { project: null }))
+    await expect(missing.getProject('p-film')).rejects.toMatchObject({ status: 404, serverMessage: 'Project is unavailable' })
   })
 
   it.each([
@@ -4423,38 +4429,18 @@ describe('workflow library wire', () => {
     expect(queries[1]!.has('project')).toBe(false)
   })
 
-  it('deleteProject sends the revision it read and refuses an answer that is not deleted', async () => {
-    const deleted = { id: 'p-film', name: 'Film', created: '2026-11-18T12:34:56Z', revision: 4, deleted: true }
-    const { conn, requests } = submitHarness(() => jsonResponse(200, { project: deleted }))
+  it('deleteProject retains files by default and sends only explicitly reviewed folder revisions', async () => {
+    const { conn, requests } = submitHarness(() => jsonResponse(200, { deleted: true }))
     expect((await conn.deleteProject('p-film', 3)).deleted).toBe(true)
     expect(requests[0]!.init?.method).toBe('DELETE')
     expect(requests[0]!.url).toBe('http://test/api/projects/p-film')
     expect(JSON.parse(String(requests[0]!.init?.body))).toEqual({ revision: 3 })
-    const { conn: kept } = submitHarness(() => jsonResponse(200, { project: { ...deleted, deleted: false } }))
+    await conn.deleteProject('p-film', 3, { folderRevision: 7, projectFoldersRevision: 2 })
+    expect(JSON.parse(String(requests[1]!.init?.body))).toEqual({ revision: 3, deleteFolders: true, folderRevision: 7, projectFoldersRevision: 2 })
+    const { conn: kept } = submitHarness(() => jsonResponse(200, { deleted: false }))
     await expect(kept.deleteProject('p-film', 3)).rejects.toThrow('did not delete')
     const { conn: stale } = submitHarness(() => jsonResponse(409, { error: 'stale' }))
     await expect(stale.deleteProject('p-film', 2)).rejects.toThrow('changed elsewhere')
-  })
-
-  it('restoreProject posts the revision it read and refuses an answer that is still deleted', async () => {
-    const restored = { id: 'p-film', name: 'Film', created: '2026-11-18T12:34:56Z', modified: '2026-11-25T13:00:00Z', revision: 5, deleted: false }
-    const { conn, requests } = submitHarness(() => jsonResponse(200, { project: restored }))
-    expect(await conn.restoreProject('p-film', 4)).toMatchObject({ deleted: false, revision: 5, modified: '2026-11-25T13:00:00Z' })
-    expect(requests[0]!.init?.method).toBe('POST')
-    expect(requests[0]!.url).toBe('http://test/api/projects/p-film/restore')
-    expect(JSON.parse(String(requests[0]!.init?.body))).toEqual({ revision: 4 })
-    const { conn: kept } = submitHarness(() => jsonResponse(200, { project: { ...restored, deleted: true } }))
-    await expect(kept.restoreProject('p-film', 4)).rejects.toThrow('did not restore')
-    const { conn: stale } = submitHarness(() => jsonResponse(409, { error: 'stale' }))
-    await expect(stale.restoreProject('p-film', 3)).rejects.toThrow('changed elsewhere')
-  })
-
-  it('listProjects asks for deleted projects only when told to', async () => {
-    const { conn, requests } = submitHarness(() => jsonResponse(200, { items: [], cursor: null }))
-    await conn.listProjects()
-    await conn.listProjects(undefined, undefined, true)
-    expect(new URL(requests[0]!.url).searchParams.has('includeDeleted')).toBe(false)
-    expect(new URL(requests[1]!.url).searchParams.get('includeDeleted')).toBe('true')
   })
 
   it('listLibrary throws on a rejected cursor (restart from page one)', async () => {

@@ -12,6 +12,7 @@ import {
   ProductTemplateDownload,
   ProductTemplatesPage,
   createPageLoad,
+  retainedPageRead,
   type ProductTemplateEntry,
 } from '@dinkster/ui'
 import type { AppState, Backend } from './app-state.js'
@@ -67,6 +68,7 @@ export function TemplatesPage(props: {
   const available = () => owner() !== undefined
   const load = createMemo(() => {
     const current = owner()
+    const principal = current ? useSignal(current.connection.principalGeneration)() : undefined
     const page = createPageLoad<{ entries: readonly CollectionEntry[]; noFolders: boolean }>()
     const read = async () => {
       if (!current) return { entries: [], noFolders: false }
@@ -80,7 +82,7 @@ export function TemplatesPage(props: {
         throw pageLoadFailure(reason, message('templatesPage.loadFailed'))
       }
     }
-    return { page, read }
+    return { page, read: current ? retainedPageRead(current.connection, JSON.stringify(['templates', principal]), read) : read }
   })
   const entries = () => load().page.value()?.entries ?? []
   const noFolders = () => load().page.value()?.noFolders

@@ -194,6 +194,21 @@ describe('static schemas', () => {
     expect(strength.spec.section).toBe('adv')
   })
 
+  it('keeps a choice output address when its selected type changes', () => {
+    const image = output('images')
+    const list = output('images', 'IMAGE', { type: { kind: 'list', element: image.type } })
+    const schema = schemaOf([choiceOf('as', [
+      { key: 'list', rows: [list] },
+      { key: 'batch', rows: [image] },
+    ])])
+    checkBody(schema.body)
+    for (const [selected, type] of [['list', list.type], ['batch', image.type]] as const) {
+      const active = elaborateInterface(schema, { values: {}, dynamic: { as: { selected } } })
+      expect(elabOutputsOf(active).map((row) => [row.address.port, row.spec.type])).toEqual([['as.images', type]])
+    }
+    expect(() => checkBody([choiceOf('as', [{ key: 'batch', rows: [image, image] }])])).toThrow('declared twice')
+  })
+
   it('censuses every option of a choice, including a shared row two options use, without changing the active interface', () => {
     const schema = schemaOf([choiceOf('mode', [
       { key: 'a', rows: [{ kind: 'use', id: 'file' }] },
@@ -1380,8 +1395,23 @@ describe('automatic values', () => {
       })
       expect(elabInputsOf(edited).filter((input) => input.automatic !== undefined).map((input) => input.automatic!.value))
         .toEqual([9, 3, 12, 0.25])
+      const formulas = schemaOf([
+        { ...file, type },
+        intInput('width', { automatic: { formula: 'width(file)' } }),
+        intInput('twice', { automatic: { formula: 'width * 2' } }),
+      ])
+      for (const values of [{}, { file: null }]) {
+        const empty = elaborateInterface(formulas, { values }, EMPTY_CONNECTIVITY, options)
+        expect(empty.diagnostics).toEqual([])
+        expect(elabInputsOf(empty).filter((input) => input.automatic !== undefined).map((input) => input.automatic))
+          .toEqual([
+            { value: 0, state: 'not-known', reason: 'argument-empty', waitingFor: 'file' },
+            { value: 0, state: 'not-known', reason: 'argument-empty', waitingFor: 'file' },
+          ])
+      }
     }
-    for (const picked of [null, { ...video, digest: `blake3:${'d'.repeat(64)}` }, { ...video, digest: `blake3:${'e'.repeat(64)}`, mediaType: 'text/plain' }]) {
+    expect(automatic(null)[0]).toEqual({ value: 0, state: 'not-known', reason: 'argument-empty', waitingFor: 'file' })
+    for (const picked of [{ ...video, digest: `blake3:${'d'.repeat(64)}` }, { ...video, digest: `blake3:${'e'.repeat(64)}`, mediaType: 'text/plain' }]) {
       expect(automatic(picked)[0]).toEqual({ value: 0, state: 'default', reason: 'unknown' })
     }
     expect(automatic(video, connectedInputs('file'))[0]).toEqual({ value: 0, state: 'default', reason: 'unknown' })

@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup, onMount, Show, type JSX } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import type { CollectionEntry } from '@dinkster/core'
 
 const visibilityTargets = new Map<Element, Set<(visible: boolean) => void>>()
@@ -6,7 +6,7 @@ let visibilityObserver: IntersectionObserver | undefined
 
 /** The same cancellable thumbnail lifetime serves cards and selection details. */
 export function CollectionImage(props: {
-  readonly entry: Pick<CollectionEntry, 'thumbUrl' | 'thumbRender'>
+  readonly entry: Pick<CollectionEntry, 'thumbUrl' | 'thumbRender' | 'thumbKey'>
   readonly class: string
   readonly alt: string
   readonly fallback: JSX.Element
@@ -41,9 +41,13 @@ export function CollectionImage(props: {
       }
     })
   })
+  const rendition = createMemo(() => ({ direct: props.entry.thumbUrl, key: props.entry.thumbKey, render: props.entry.thumbRender }), undefined, {
+    equals: (before, after) => before.direct === after.direct && (before.key !== undefined && after.key !== undefined
+      ? before.key === after.key : before.render === after.render),
+  })
   createEffect(() => {
-    const direct = props.entry.thumbUrl
-    const render = direct === undefined ? props.entry.thumbRender : undefined
+    const { direct, render: renderer } = rendition()
+    const render = direct === undefined ? renderer : undefined
     setRendered(undefined)
     setLoaded(undefined)
     setFailed(false)
