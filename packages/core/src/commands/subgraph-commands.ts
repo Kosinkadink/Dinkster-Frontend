@@ -1677,10 +1677,15 @@ const subgraphFlatten: CommandDefinition = {
     const projectedDeliveryCount = occurrencePlan?.projectedParentLinks.length ?? 0
     const literalJunctionInputs = boundaryItems(body.boundary, 'inputs').filter((item) => {
       const binding = item.binds
+      const node = binding.kind === 'port' ? body.nodes[binding.node] : undefined
+      const schema = node === undefined ? undefined : (params.schemaSnapshot as unknown as Readonly<Record<string, NodeSchema>>)[node.type]
       return binding.kind === 'port' && binding.viaReroute !== undefined &&
+        node !== undefined && schema !== undefined && resolveWidgetTap(schema, node, binding.port).ok &&
         !occurrencePlan?.links.some((link) => isRerouteRef(link.to) && link.to.reroute === binding.viaReroute) &&
         !occurrencePlan?.projectedParentLinks.some((link) => link.toGraphId === body.id && isRerouteRef(link.to) && link.to.reroute === binding.viaReroute) &&
         !Object.values(parent.links).some((link) => isPortEndpoint(link.to) && link.to.node === nodeId && link.to.port === item.id) &&
+        !boundaryItems(parent.boundary, 'inputs').some((outer) => [outer.binds, ...(outer.alsoBinds ?? [])].some((target) =>
+          target.kind === 'port' && target.node === nodeId && target.port === item.id)) &&
         !Object.values(parent.nets).some((net) => net.sinks.some((sink) => sink.node === nodeId && sink.port === item.id))
     })
     const requiredIds = Object.keys(body.nodes).length + Object.keys(body.reroutes).length +

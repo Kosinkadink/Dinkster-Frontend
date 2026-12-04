@@ -148,6 +148,7 @@ function checkBoundaryBinding(c: ShapeChecker, v: unknown, path: string): void {
     checkTypeExpr(c, binding['type'], `${path}.type`)
     if (binding['fromInput'] !== undefined) c.str(binding['fromInput'], `${path}.fromInput`, { nonEmpty: true })
     if (binding['viaReroute'] !== undefined) c.str(binding['viaReroute'], `${path}.viaReroute`, { nonEmpty: true })
+    if (binding['fromInput'] !== undefined && binding['viaReroute'] !== undefined) c.fail(path, 'cannot source both an input and a junction')
     for (const field of ['node', 'port', 'tap']) {
       if (binding[field] !== undefined) c.fail(`${path}.${field}`, `invalid on kind '${kind}'`)
     }
