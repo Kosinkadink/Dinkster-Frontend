@@ -41,6 +41,7 @@ import {
   regionOutputMetadataOf,
   automaticValuesOfJob,
   companionSourcesOf,
+  supportsFormulaMirror,
   compile,
   documentResolver,
   coreCommandRegistry,
@@ -9851,11 +9852,20 @@ export class AppState {
     const installedSources = new Set(installed.map((record) => record.rule.from))
     const measures = canvasMeasures(() => this.widgetRegistryForTab(undefined))
     let canvas: HTMLCanvasElement | undefined
-    const sceneOf = (document: WorkflowDocument, graphId: string) => CanvasRenderer.sceneWithBodyRegions(buildScene({
-      document, graphId, resolve: documentResolver(document, registry.resolve), tokens: defaultTokens, ...measures,
-      seedControllerEnabled: this.settings.get<boolean>('features.seedController.enabled'),
-      renderVirtualNode: (node) => this.virtualNodeKinds.get(node.type)?.render(node),
-    }), canvas ??= globalThis.document.createElement('canvas'), defaultTokens)
+    const sceneOf = (document: WorkflowDocument, graphId: string) => {
+      const resolve = documentResolver(document, registry.resolve)
+      const scene = buildScene({
+        document, graphId, resolve, tokens: defaultTokens, ...measures,
+        seedControllerEnabled: this.settings.get<boolean>('features.seedController.enabled'),
+        renderVirtualNode: (node) => this.virtualNodeKinds.get(node.type)?.render(node),
+      })
+      // Live formula mirrors reserve their result row even before they have a value.
+      const outputTexts = this.settings.get<boolean>('execution.mirrorPreviews') ? Object.fromEntries(scene.nodes.flatMap((node) => {
+        const schema = resolve(node.node.type)
+        return schema !== undefined && supportsFormulaMirror(schema) ? [[node.id, { text: '' }]] : []
+      })) : {}
+      return CanvasRenderer.sceneWithBodyRegions(scene, canvas ??= globalThis.document.createElement('canvas'), defaultTokens, {}, outputTexts)
+    }
     const repeatHelpers: { bodyId: string; helpers: string[] }[] = []
     const result = importLitegraph(json as JsonObject, registry.resolve, undefined, [
       ...translations.filter((record) => !installedSources.has(record.source ?? record.rule.from)),

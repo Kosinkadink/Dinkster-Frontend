@@ -32,7 +32,7 @@ import {
   type SchemaResolver,
   type RepeatPair,
 } from '@dinkster/core'
-import { defaultTokens, REROUTE_RADIUS, type Scene, type SceneNode } from '@dinkster/canvas'
+import { canvasPaintTokens, defaultTokens, REROUTE_RADIUS, type Scene, type SceneNode } from '@dinkster/canvas'
 
 /** Use the real row geometry for imported frames, as for selection Repeat. */
 export function layoutImportedRepeat(before: WorkflowDocument, after: WorkflowDocument, graphId: string, pair: RepeatPair,
@@ -69,13 +69,6 @@ export function layoutImportedRepeat(before: WorkflowDocument, after: WorkflowDo
     position: { x: origin.x - frameOrigin.x, y: origin.y - frameOrigin.y },
     frame: { open: true, origin: frameOrigin },
   })
-  const scene = sceneOf(tx.current, graphId)
-  const frame = scene.nodes.find((node) => node.id === pair.close)!
-  const geometry: ResolvedGeometryItem[] = selected.map((node) => ({ kind: 'node', id: node.id,
-    x: node.x, y: node.y, width: node.layout.width, height: node.layout.height }))
-  const room = geometry.length === 0 ? undefined : repeatRoomInvocation(tx.current, scene, frame, geometry, gap)
-  if (room !== undefined)
-    executeCommand(coreCommandRegistry().get(room.command)!, tx.current, room.params!, tx, { kind: 'initial' })
   return layoutImportedRepeatHelpers(tx.current, graphId, pair.close,
     Object.keys(after.graphs[graphId]!.nodes).filter((id) => id !== pair.close && before.graphs[graphId]!.nodes[id] === undefined), sceneOf)
 }
@@ -88,7 +81,7 @@ export function layoutImportedRepeatHelpers(document: WorkflowDocument, graphId:
   const outsideHelpers = parentScene.nodes.filter((node) => node.source === undefined && helperIds.includes(node.id))
   const neighbors = parentScene.nodes.filter((node) => node.source === undefined && !outsideHelpers.includes(node))
   const gap = defaultTokens.padX * 2
-  const x = frame.x + frame.layout.width + gap
+  const x = frame.x + frame.layout.width + canvasPaintTokens.scene.boundaryGap
   let helperY = frame.y
   const tx = createTransactionBuilder(document)
   for (const node of outsideHelpers) {
