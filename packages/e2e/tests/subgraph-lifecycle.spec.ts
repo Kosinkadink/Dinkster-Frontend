@@ -298,6 +298,48 @@ nativeTest('Repeat bypass shortcut shows its refusal without adding a workflow P
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.root!.nodes.repeat!.mode)).toBe('muted')
 })
 
+nativeTest('an unresolved Repeat output can switch collection mode and undo it', async ({ page }, testInfo) => {
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  await page.evaluate(async () => {
+    const diagnostics = await window.__dinksterTest!.app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'unknown-collect', root: 'root',
+      graphs: {
+        root: { id: 'root', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
+          repeat: { id: 'repeat', type: '#body', values: { $times: 2 }, region: { kind: 'repeat', countPort: '$times' } },
+        } },
+        body: { id: 'body', name: 'Only if rounds', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
+          nodes: { gate: { id: 'gate', type: 'dinkster.utilities.only_if', values: { condition: true } } },
+          boundary: { body: [{ kind: 'output', id: 'value', binds: { kind: 'port', node: 'gate', port: 'value' } }] } },
+      },
+      view: { graphs: { root: { nodes: { repeat: { position: { x: 180, y: 180 } } } } } },
+    }, 'Unknown collect')
+    if (diagnostics.length > 0) throw new Error(JSON.stringify(diagnostics))
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(1)
+  const output = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes[0]!
+    const pin = node.layout.pins.find((pin) => pin.direction === 'out' && !pin.widgetTap)!
+    const viewport = renderer.getViewport()
+    const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    return { x: canvas.left + viewport.x + (node.x + node.layout.width) * viewport.scale,
+      y: canvas.top + viewport.y + (node.y + pin.y) * viewport.scale }
+  })
+  await page.mouse.click(output.x, output.y, { button: 'right' })
+  await expect(page.getByRole('menuitem', { name: 'collect into a list', exact: true })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: "join the rounds' lists", exact: true })).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('unknown-collect-menu.png') })
+  await page.getByRole('menuitem', { name: 'last value', exact: true }).click()
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.app.activeTab()!.store.doc.graphs.root!.nodes.repeat!.region?.outputRoles?.value?.kind)).toBe('last')
+  await expect(page.getByRole('menuitem', { name: 'last value', exact: true })).toBeHidden()
+  await page.keyboard.press('Control+z')
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.app.activeTab()!.store.doc.graphs.root!.nodes.repeat!.region?.outputRoles?.value)).toBeUndefined()
+})
+
 async function ready(page: Page, mockLegacyDiscovery = false): Promise<void> {
   if (mockLegacyDiscovery) {
     await page.route('/system_stats', (route) =>
