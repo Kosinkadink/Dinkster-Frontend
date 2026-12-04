@@ -24,7 +24,7 @@ import {
 } from './badges.js'
 import { automaticNumberLayout, controllerChipRect, controllerChipTextRight, CONTROLLER_CHIP_TEXT_GAP, EDGE_ACTION_GLYPH_HALF, edgeActionCenterX, widgetFieldBounds } from './controller-chip.js'
 import { linkBounds, linkControlOffset, minimizeArrowRect, previewEdgeShown } from './hit.js'
-import { animationFrameAt, containRect, minimizedStripContent, pictureCaptionControls, previewHasPanel, splitPreviewRect, type OutputTextMap, type PreviewMap } from './previews.js'
+import { animationFrameAt, containRect, minimizedStripContent, previewHasPanel, splitPreviewRect, type OutputTextMap, type PreviewMap } from './previews.js'
 import { memberSpans, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, TITLE_START, widgetChromeRect, withCompactPreviewRegion, withFoldedPreviewRegion, withPreviewRegion, withTextOutputRegion, type LayoutLine, type LayoutRow, type MemberGrip, type MemberRemoval, type NodeLayout, type NoteLookupLine, type PinLayout, noteLookupRows, noteLookupRetryRect } from './layout.js'
 import {
   boundaryFieldNode,
@@ -2215,28 +2215,6 @@ export class CanvasRenderer {
           const minWidth = Math.max(layout.minWidth, audio.minWidth)
           layout = { ...projectNodeLayoutWidth(layout, Math.max(layout.width, minWidth)), minWidth }
         }
-        if (preview.captionControls === true && (preview.count ?? 0) > 1) {
-          // Keep the whole caption readable, including when actions appear.
-          const ctx = this.canvas.getContext('2d')!
-          const spacing = canvasPaintTokens.preview.caption.controls
-          ctx.save()
-          ctx.font = `${tokens.fontSize}px ${tokens.fontFamily}`
-          const labelWidth = Math.ceil(measureWidth(ctx, 'Preview'))
-          ctx.font = `${Math.max(canvasPaintTokens.type.smallMinSize, tokens.fontSize - canvasPaintTokens.type.smallReduction)}px ${tokens.fontFamily}`
-          const countWidth = Math.ceil(measureWidth(ctx, `${preview.count}/${preview.count}`))
-          const state = preview.state === 'cached' ? 'last resolved' : preview.state === 'estimate' ? '\u2248 before running' : undefined
-          const stateWidth = state === undefined ? 0 : Math.ceil(measureWidth(ctx, state)) + spacing.gap
-          const size = preview.status === undefined && Number.isFinite(preview.width) && (preview.width ?? 0) > 0 &&
-            Number.isFinite(preview.height) && (preview.height ?? 0) > 0
-            ? `${Math.round(preview.width!)} x ${Math.round(preview.height!)}` : undefined
-          const sizeWidth = size === undefined ? 0 : Math.ceil(measureWidth(ctx, size)) + spacing.detailMargin * 2 + spacing.gap
-          ctx.restore()
-          const controls = pictureCaptionControls(tokens.previewCaptionHeight, labelWidth, {
-            countWidth, download: preview.download !== undefined, open: true,
-          })
-          const minWidth = Math.max(layout.minWidth, Math.ceil(tokens.padX * 2 + controls.start + controls.width + stateWidth + sizeWidth))
-          layout = { ...projectNodeLayoutWidth(layout, Math.max(layout.width, minWidth)), minWidth }
-        }
         return { ...node, layout }
       }
       if (preview !== undefined && folded && previewHasPanel(preview)) {
@@ -2324,15 +2302,12 @@ export class CanvasRenderer {
   setNodePreviews(previews: PreviewMap): void {
     // Canvas/video pixels can change without replacing their source object.
     this.invalidateNodeTiles(new Set(Object.keys(previews)))
-    // Body regions follow which nodes have a preview, what each minimized
-    // node has to show, and the width several pictures' controls need.
+    // Body regions follow which nodes have a preview and what each minimized
+    // node has to show; caption contents do not change the node's width.
     const regionSignature = (map: PreviewMap): string => [
       ...Object.keys(map).sort().map((id) => {
         const preview = map[id]!
-        const several = preview.captionControls === true && (preview.count ?? 0) > 1
-          ? `:${preview.count}:${preview.download === undefined ? '' : 'download'}:${preview.state}:${preview.status}:${preview.width}:${preview.height}`
-          : ''
-        return `${id}:${previewHasPanel(preview) ? 'panel' : 'caption'}${several}`
+        return `${id}:${previewHasPanel(preview) ? 'panel' : 'caption'}`
       }),
       ...this.baseScene.nodes
         .filter((node) => node.layout.minimized === true)
