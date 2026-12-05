@@ -2366,6 +2366,64 @@ describe('context menus', () => {
 })
 
 describe('occurrence region index pins', () => {
+  it('connects a list and selects each-item when it enters an exposed Repeat Slot wall', () => {
+    const image: TypeExpr = { kind: 'concrete', name: 'IMAGE' }
+    const video: TypeExpr = { kind: 'concrete', name: 'VIDEO' }
+    const resolve = (type: string): NodeSchema | undefined => type.startsWith('#') ? undefined : {
+      type, displayName: type, category: 'test', source: 'v3', isOutputNode: false,
+      body: type === 'List' ? [{ kind: 'output', id: 'result', type: { kind: 'list', element: image } }]
+        : [{ kind: 'typeChoice', id: 'media', required: true, rows: [], variants: [
+          { key: 'video', type: video, rows: [] },
+          { key: 'image', type: image, rows: [{ kind: 'input', id: 'fps',
+            type: { kind: 'concrete', name: 'FLOAT' }, optional: true }] },
+        ] }],
+    }
+    for (const open of [false, true]) {
+      const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'repeat-slot-wall', root: 'root',
+        graphs: {
+          root: { id: 'root', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
+            loop: { id: 'loop', type: '#body', values: { $times: 2 }, region: { kind: 'repeat', countPort: '$times' } },
+            source: { id: 'source', type: 'List', values: {} },
+          } },
+          body: { id: 'body', name: 'Body', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
+            nodes: { save: { id: 'save', type: 'Save', values: {} } },
+            boundary: { body: [{ kind: 'input', id: 'feed', binds: { kind: 'port', node: 'save', port: 'media' } }] } },
+        }, view: { graphs: {
+          root: { nodes: { source: { position: { x: -400, y: 100 } },
+            loop: { position: { x: 0, y: 0 }, frame: { open } } } },
+          body: { nodes: { save: { position: { x: 150, y: 150 } } } },
+        } } }).document!
+      const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
+        () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+      const sceneOf = () => buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, resolve),
+        tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      const scene = sceneOf()
+      const harness = interactionHarness(scene, { dispatch: (invocation) => {
+        const result = store.dispatch(commandForScene(sceneOf(), invocation, store.doc))
+        expect(result.ok, JSON.stringify(result.diagnostics)).toBe(true)
+        return result
+      } })
+      const source = scene.nodes.find((node) => node.id === 'source')!
+      const output = source.layout.pins.find((pin) => pin.direction === 'out')!
+      const loop = scene.nodes.find((node) => node.id === 'loop')!
+      const input = loop.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === 'feed')!
+      harness.fire('pointerdown', source.x + (output.x ?? source.layout.width), source.y + output.y)
+      harness.fire('pointermove', loop.x + (input.x ?? 0), loop.y + input.y)
+      harness.fire('pointerup', loop.x + (input.x ?? 0), loop.y + input.y)
+      expect(Object.values(store.doc.graphs.root!.links).map(({ from, to }) => ({ from, to }))).toEqual([
+        { from: { node: 'source', port: 'result' }, to: { node: 'loop', port: 'feed' } },
+      ])
+      expect(store.doc.graphs.root!.nodes.loop!.region?.elementPorts).toEqual(['feed'])
+      expect(store.undo()).toBe(true)
+      expect(store.doc.graphs.root!.nodes).toEqual(document.graphs.root!.nodes)
+      expect(store.doc.graphs.root!.links).toEqual({})
+      expect(store.doc.graphs.body).toEqual(document.graphs.body)
+      expect(store.doc.view).toEqual(document.view)
+      expect(store.undo()).toBe(false)
+      harness.controller.dispose()
+    }
+  })
+
   it('connects lists through Repeat edges without implicitly repeating ordinary nodes', () => {
     const int: TypeExpr = { kind: 'concrete', name: 'INT' }
     const list: TypeExpr = { kind: 'list', element: int }
