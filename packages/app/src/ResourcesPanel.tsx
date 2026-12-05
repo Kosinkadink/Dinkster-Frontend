@@ -41,7 +41,6 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
   const [details, setDetails] = createSignal<MemoryStatus['consumerDetails']>()
   const [settings, setSettings] = createSignal<RuntimeSettings>()
   const [error, setError] = createSignal('')
-  const [telemetryError, setTelemetryError] = createSignal('')
   const [pending, setPending] = createSignal(false)
   const [clock, setClock] = createSignal(Date.now())
   const [receivedAt, setReceivedAt] = createSignal(0)
@@ -55,7 +54,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
         if (cause !== undefined) reject(pageLoadFailure(cause, message('request.resourcesLoadFailed')))
         else if (status() !== undefined) resolve(true)
       }
-      finishStatus()
+      if (!refresh) finishStatus()
     })
     if (refresh) controller?.refresh()
     return result
@@ -98,14 +97,13 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
       setDetails(next.consumerDetails)
       finishDetails()
       if (detailPage.error()) void detailPage.load(() => Promise.resolve(true))
-      return
+      if (status() !== undefined) return
     }
     setStatus(next)
     finishStatus()
     if (page.error()) void page.load(() => Promise.resolve(true))
     setReceivedAt(Date.now())
     setClock(Date.now())
-    setTelemetryError('')
     if (connectionState() !== 'connected') return
     setHistory((previous) => Object.fromEntries(Object.entries(next.memoryGovernor ?? {}).flatMap(([device, row]) => {
       const used = cardUsed(row)
@@ -114,15 +112,17 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
       if (Date.now() - (samples.at(-1)?.timestamp ?? 0) >= 1000) samples.push({ timestamp: Date.now(), used })
       return [[device, samples.slice(-120)]]
     })))
-    if (open()) controller?.refreshDetails()
+    if (!isDetails && open()) controller?.refreshDetails()
   }
   onMount(() => {
     controller = new MemoryStatusController(connection(), accept, (cause, isDetails) => {
       if (isDetails) {
         finishDetails(cause)
         if (!detailPage.pending()) void detailPage.load(() => Promise.reject(pageLoadFailure(cause, message('request.resourcesLoadFailed'))))
-      } else if (!page.value()) finishStatus(cause)
-      else setTelemetryError(failureMessage(cause, message('request.resourcesLoadFailed')))
+      } else {
+        finishStatus(cause)
+        if (!page.pending()) void page.load(() => Promise.reject(pageLoadFailure(cause, message('request.resourcesLoadFailed'))))
+      }
     })
     controller.setExpanded('resources', open())
     void settingsPage.load(readSettings)
@@ -183,25 +183,24 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
   }
   const loadedModels = () => Object.values(details() ?? {}).flat().filter((item) => Object.values(item.bytesByResidency).some((bytes) => bytes > 0))
   const unload = () => Object.keys(status()?.memoryGovernor ?? {}).filter((device) => Object.keys(status()!.memoryGovernor![device]!.consumers).length > 0)
-  return <section class="dinkster-resource-backend" data-backend={props.backend.id}>
-    <div class="dinkster-resource-backend-toggle"><ProductButton disabled={connectionState() !== 'connected'} aria-expanded={connectionState() === 'connected' && open()} onClick={toggle}>
-      <span class="dinkster-resource-backend-name"><Show when={props.multiple}><span class="dinkster-resource-backend-chevron" data-connected={connectionState() === 'connected'}><ProductIcon icon={ChevronRight} /></span></Show><i class="dinkster-resource-state" data-connected={connectionState() === 'connected'} aria-hidden="true" /><strong>{props.backend.label}</strong></span>
-      <span class="dinkster-metadata">{connectionState() !== 'connected' ? message('resources.disconnected') : props.multiple ? aggregate() : null}</span>
-    </ProductButton></div>
-    <Show when={connectionState() !== 'connected'}><ProductPanelMessage tone="warning" message={message('panel.engineNotConnected')}
-      action={<ProductButton density="panel" icon={RotateCcw} onClick={() => connection().connect()}>{message('common.tryAgain')}</ProductButton>} /></Show>
-    <Show when={connectionState() === 'connected' && open()}>
-      <ProductPageLoad page={page} read={read} presentation="inline" arrival="none" loadingLabel={message('resources.loading')}>
-      <div class="dinkster-stack">
-        <For each={cards()}>{(device, index) => {
-          const row = () => status()!.memoryGovernor![device]!
+  const hasLimits = () => settings() !== undefined && ['memory-budgets', 'memory-headroom', 'aimdo-policy'].some((category) => settings()!.settings[category] !== undefined)
+  const reserveCards = () => props.multiple || hasLimits()
+  const ResourceCards = (cardProps: { readonly sizing?: boolean }) => <div class="dinkster-stack">
+        <For each={cardProps.sizing ? Array.from({ length: 5 }, (_, index) => `sizing-${index}`) : cards()}>{(device, index) => {
+          const row = (): MemoryGovernorDevice => cardProps.sizing ? {
+            budgetBytes: null, reservedBytes: 0, consumerFootprintBytes: 0, availableBytes: null, consumers: {},
+            measured: { freeBytes: 1, totalBytes: 1 },
+          } : status()!.memoryGovernor![device]!
           const name = () => graphicsCardName(row().measured?.gpuName ?? device)
           return <section class="dinkster-resource-card" aria-label={name()}>
             <header class="dinkster-resource-card-heading"><div class="dinkster-read-heading"><strong>{name()}<Show when={cards().length > 1}><span class="dinkster-metadata"> {message('resources.cardPosition', { number: index() + 1, count: cards().length })}</span></Show></strong>
               <Show when={index() === 0}><ProductPageRefreshProblem page={detailPage} read={readDetails} message={message('request.refreshFailed')} /></Show>
             </div><Show when={cardUsed(row()) !== undefined}>{usedOfTotal(cardUsed(row())!, row().measured!.totalBytes)}</Show>
             </header>
-            <Show when={row().measured}>{(measured) => <ProductResourceUsage label={message('resources.cardMemory', { name: name() })} total={measured().totalBytes} used={cardUsed(row())!} unknownLabel={detailPage.error() ? '' : undefined} segments={segments(device)} samples={history()[device] ?? []} now={clock()} {...(limit(device) === undefined ? {} : { limit: limit(device)! })} format={formatByteSize} historyLabel={message('resources.history')} limitLabel={message('resources.limit')} compact={cards().length > 1} />}</Show>
+            <Show when={row().measured}>{(measured) => <ProductResourceUsage label={message('resources.cardMemory', { name: name() })} total={measured().totalBytes} used={cardUsed(row())!} unknownLabel={!cardProps.sizing && detailPage.error() ? '' : undefined} segments={cardProps.sizing ? [
+              { label: message('resources.models'), value: undefined, tone: 'models' },
+              { label: message('resources.otherMemory'), value: undefined, tone: 'other' },
+            ] : segments(device)} samples={history()[device] ?? []} now={clock()} {...(limit(device) === undefined ? {} : { limit: limit(device)! })} format={formatByteSize} historyLabel={message('resources.history')} limitLabel={message('resources.limit')} compact={cardProps.sizing || cards().length > 1} />}</Show>
             <dl class="dinkster-resource-live">
               <Show when={row().measured?.gpuUtilizationPercent !== undefined}><div><dt>{message('resources.busyLabel')}</dt><dd>{row().measured!.gpuUtilizationPercent!}%</dd></div></Show>
               <Show when={row().measured?.gpuTemperatureCelsius !== undefined}><div><dt>{message('resources.temperatureLabel')}</dt><dd>{message('resources.temperature', { value: row().measured!.gpuTemperatureCelsius! })}</dd></div></Show>
@@ -225,10 +224,20 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
             </ProductPageLoad>
           </section>
         }}</For>
+      </div>
+  return <section class="dinkster-resource-backend" data-backend={props.backend.id}>
+    <div class="dinkster-resource-backend-toggle dinkster-read-heading"><ProductButton disabled={connectionState() !== 'connected'} aria-expanded={connectionState() === 'connected' && open()} onClick={toggle}>
+      <span class="dinkster-resource-backend-name"><Show when={props.multiple}><span class="dinkster-resource-backend-chevron" data-connected={connectionState() === 'connected'}><ProductIcon icon={ChevronRight} /></span></Show><i class="dinkster-resource-state" data-connected={connectionState() === 'connected'} aria-hidden="true" /><strong>{props.backend.label}</strong></span>
+      <span class="dinkster-metadata">{connectionState() !== 'connected' ? message('resources.disconnected') : props.multiple ? aggregate() : null}</span>
+    </ProductButton><ProductPageRefreshProblem page={page} read={read} message={message('request.refreshFailed')} /></div>
+    <Show when={connectionState() !== 'connected'}><ProductPanelMessage tone="warning" message={message('panel.engineNotConnected')}
+      action={<ProductButton density="panel" icon={RotateCcw} onClick={() => connection().connect()}>{message('common.tryAgain')}</ProductButton>} /></Show>
+    <Show when={connectionState() === 'connected' && open()}>
+      <ProductPageLoad page={page} read={read} reserve={reserveCards() ? 'list' : undefined} reserveKey={{ owner: connection(), key: JSON.stringify(['resource-cards', principalGeneration()]) }} initialReservation={reserveCards() ? <ResourceCards sizing /> : undefined} feedback={page.value() === undefined} presentation="inline" arrival="none" loadingLabel={message('resources.loading')}>
+      <div class="dinkster-stack">
+        <Show when={cards().length > 0}><ResourceCards /></Show>
         <Show when={status() && cards().length === 0}><div class="dinkster-resource-work"><ProductFacts label={message('resources.work')} items={[{ label: message('resources.running'), value: status()!.queue.running.length }, { label: message('resources.queued'), value: status()!.queue.queued }]} /></div></Show>
         <Show when={error()}><ProductErrorBanner onDismiss={() => setError('')}>{error()}</ProductErrorBanner></Show>
-        <Show when={telemetryError()}><ProductPanelMessage tone="error" message={message('request.resourcesLoadFailed')}
-          action={<ProductButton density="panel" icon={RotateCcw} onClick={() => controller?.refresh()}>{message('common.tryAgain')}</ProductButton>} /></Show>
         <Show when={status() && stale()}><ProductPanelMessage tone="warning" message={message('resources.stale')} /></Show>
       </div>
       </ProductPageLoad>
@@ -269,7 +278,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
         </Show>
         </ProductPageLoad>
         <ProductPageLoad page={settingsPage} read={readSettings} reserve={limitsOpen() ? undefined : 'heading'} presentation="inline" loadingLabel={message('resources.loading')} arrival="none">
-        <Show when={settings() && ['memory-budgets', 'memory-headroom', 'aimdo-policy'].some((category) => settings()!.settings[category] !== undefined)}>
+        <Show when={hasLimits()}>
           <ProductDisclosure title={message('resources.limits')} onToggle={setLimitsOpen}>
             <ResourceLimits connection={connection()} settings={settings()!} devicesPage={page} readDevices={read} stale={stale() || settingsPage.pending() || !!settingsPage.error()} onSaved={setSettings}
               devices={cards().map((id, index) => ({ id, label: message('resources.cardNumber', { number: index + 1 }) }))} />

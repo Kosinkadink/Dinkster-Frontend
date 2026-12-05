@@ -14,6 +14,7 @@ export class MemoryStatusController {
   private detailGeneration = 0
   private baseRequestGeneration = 0
   private detailRequestGeneration = 0
+  private hasStatus = false
   private disposed = false
 
   constructor(
@@ -31,6 +32,7 @@ export class MemoryStatusController {
         this.pushVersion++
         this.baseRequestGeneration++
         this.detailGeneration++
+        this.hasStatus = true
         this.accept(status, false)
       }),
       connection.status.subscribe((state) => { if (state !== 'connected') this.refresh() }),
@@ -48,6 +50,8 @@ export class MemoryStatusController {
     void this.connection.fetchMemoryStatus(details).then((status) => {
       if (this.disposed || requestGeneration !== (details ? this.detailRequestGeneration : this.baseRequestGeneration) ||
         (details ? detailGeneration !== this.detailGeneration : pushVersion !== this.pushVersion)) return
+      if (details && !this.hasStatus) this.baseRequestGeneration++
+      this.hasStatus = true
       this.accept(status, details)
     }, (error) => {
       if (!this.disposed && requestGeneration === (details ? this.detailRequestGeneration : this.baseRequestGeneration) &&

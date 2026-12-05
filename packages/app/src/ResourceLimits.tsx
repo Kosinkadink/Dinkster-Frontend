@@ -81,7 +81,7 @@ export function ResourceLimits(props: {
       <Show when={fieldError()?.category === 'aimdo-policy'}><ProductFieldError>{fieldError()!.text}</ProductFieldError></Show>
     </Show>
     <Show when={props.settings.settings['memory-budgets']}>
-      <ProductPageLoad page={props.devicesPage} read={props.readDevices} reserve="list" reserveKey={{ owner: props.connection, key: JSON.stringify(['resource-limit-devices', props.connection.principalGeneration.get()]) }} arrival="none" loadingLabel={message('resources.loading')}
+      <ProductPageLoad page={props.devicesPage} read={props.readDevices} reserve="list" reserveKey={{ owner: props.connection, key: JSON.stringify(['resource-limit-devices', props.connection.principalGeneration.get()]) }} feedback={false} arrival="none" loadingLabel={message('resources.loading')}
         initialReservation={<For each={Array.from({ length: 5 }, () => ({}))}>{() => budgetControl('', true)}</For>}>
         <For each={props.devices.map((device) => device.id)}>{(id) => budgetControl(id)}</For>
       </ProductPageLoad>

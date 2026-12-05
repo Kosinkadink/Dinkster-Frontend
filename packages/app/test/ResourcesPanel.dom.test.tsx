@@ -171,6 +171,32 @@ it('stages typed limits until Apply, resets without writing and keeps a rejected
   unmount()
 })
 
+it('publishes the complete detailed snapshot before a held base read and rejects the superseded base', async () => {
+  let answerBase!: (value: MemoryStatus) => void
+  let answerDetails!: (value: MemoryStatus) => void
+  const connection = {
+    principalGeneration: coreSignal(0),
+    status: coreSignal<ConnectionStatus>('connected'),
+    fetchMemoryStatus: (details = false) => new Promise<MemoryStatus>((resolve) => {
+      if (details) answerDetails = resolve
+      else answerBase = resolve
+    }),
+    onMemoryStatus: () => () => {},
+    fetchRuntimeSettings: async () => ({ categories: { granted: [], available: [] }, settings: {} }),
+  } as unknown as DinksterConnection
+  const root = document.createElement('div'); document.body.append(root)
+  const unmount = render(() => <ResourcesPanel backends={[{ id: 'local', label: 'Local', connection }]} activeBackendId="local" />, root)
+  try {
+    await flush()
+    answerDetails(payload); await flush()
+    expect(root.textContent).toContain('6.5 of 11.2 GB')
+    expect(root.textContent).toContain('Flux model')
+    answerBase({ ...payload, memoryGovernor: {} }); await flush()
+    expect(root.textContent).toContain('6.5 of 11.2 GB')
+    expect(root.textContent).toContain('Flux model')
+  } finally { unmount() }
+})
+
 it('rejects a base response superseded by push and details invalidated by closing', async () => {
   const status = coreSignal<ConnectionStatus>('connected')
   let push: ((next: MemoryStatus) => void) | undefined
@@ -198,7 +224,7 @@ it('ends initial loading after a telemetry failure and retries before recovery',
   const connection = {
     principalGeneration: coreSignal(0),
     status: coreSignal<ConnectionStatus>('connected'),
-    fetchMemoryStatus: (details = false) => details ? Promise.resolve(payload) : new Promise<MemoryStatus>((_resolve, rejectRequest) => { reject = rejectRequest }),
+    fetchMemoryStatus: (details = false) => details ? new Promise<MemoryStatus>(() => {}) : new Promise<MemoryStatus>((_resolve, rejectRequest) => { reject = rejectRequest }),
     onMemoryStatus: (listener: (next: MemoryStatus) => void) => { push = listener; return () => {} },
     fetchRuntimeSettings: async () => ({ categories: { granted: [], available: [] }, settings: {} }),
   } as unknown as DinksterConnection
