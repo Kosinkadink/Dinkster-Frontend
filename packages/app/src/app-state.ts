@@ -101,7 +101,7 @@ import {
   type FrontendPrivilege,
   stampEnvironment,
   t,
-  importLitegraph,
+  importLitegraphAsync,
   type ComfyTranslation,
   isImportRule,
   isExecutionEvent,
@@ -6813,7 +6813,7 @@ export class AppState {
   }
 
   /** Node replacements found on open are applied in one batch and reported in the tab's notice. */
-  private upgradeOnOpen(tab: Tab): Promise<void> | undefined {
+  private upgradeOnOpen(tab: Tab, yieldControl?: () => Promise<void>): Promise<void> | undefined {
     if (this.settings.get<boolean>('execution.reviewUpgrades')) return
     const registry = this.registryForTab(tab)
     const items = this.scanTabReplacements(tab).filter((item) => item.hops.length > 0)
@@ -6821,8 +6821,12 @@ export class AppState {
     if (registry === undefined || invocation === undefined) return
     const store = tab.store
     const document = store.doc
-    return Promise.resolve(this.dispatchTo(tab, invocation)).then((outcome) => {
-      if (!outcome.ok || tab.store !== store) return
+    const dispatch = () => this.tabs.get().includes(tab) && tab.store === store && store.doc === document
+      ? this.dispatchTo(tab, invocation) : undefined
+    const dispatched = yieldControl === undefined ? dispatch() : yieldControl().then(dispatch)
+    return Promise.resolve(dispatched).then(async (outcome) => {
+      if (yieldControl !== undefined) await yieldControl()
+      if (!outcome?.ok || !this.tabs.get().includes(tab) || tab.store !== store) return
       // A shared definition has one line; it goes to its first reachable
       // occurrence, not an arbitrary sibling's instance path.
       const paths = firstOccurrencePaths(tab.store.doc)
@@ -6912,8 +6916,9 @@ export class AppState {
   }
 
   /** Report once when both the document and its target schemas are available. */
-  private drainSchemaDiagnostics(): void {
-    if (this.schemaDiagnosticsPending.size === 0) return
+  private drainSchemaDiagnostics(yieldControl?: () => Promise<void>): Promise<void> {
+    const completions: Promise<void>[] = []
+    if (this.schemaDiagnosticsPending.size === 0) return Promise.resolve()
     for (const tab of this.tabs.get()) {
       if (!this.schemaDiagnosticsPending.has(tab.id)) continue
       if (isReadOnlyTab(tab)) {
@@ -6925,20 +6930,25 @@ export class AppState {
       this.reportEnvironmentDrift(tab)
       const store = tab.store
       const adjustment = this.adjustRemovedPartsOnOpen(tab)
-      const upgrade = adjustment === undefined
+      const upgrade = adjustment === undefined && yieldControl === undefined
         ? this.upgradeOnOpen(tab)
-        : adjustment.then(() => {
-          if (this.tabs.get().includes(tab) && tab.store === store) return this.upgradeOnOpen(tab)
+        : Promise.resolve(adjustment).then(async () => {
+          if (yieldControl !== undefined) await yieldControl()
+          if (this.tabs.get().includes(tab) && tab.store === store) return this.upgradeOnOpen(tab, yieldControl)
         })
-      const finish = (): void => {
+      const finish = async (): Promise<void> => {
         if (!this.tabs.get().includes(tab) || tab.store !== store) return
         this.reportUnresolvedTypes(tab)
-        if (this.settings.get<string>('automaticFixes.numberOutsideLimits') === 'apply')
-          void this.applyProblemFixes(tab, this.scanTabNumberFixes(tab), true)
+        if (this.settings.get<string>('automaticFixes.numberOutsideLimits') === 'apply') {
+          const document = store.doc
+          const scanned = await this.scanTabProblemsInBackground(tab, document)
+          if (this.tabs.get().includes(tab) && tab.store === store && store.doc === document)
+            await this.applyProblemFixes(tab, scanned.fixes.filter((fix): fix is StoredNumberFix => fix.kind === 'number'), true)
+        }
       }
-      if (upgrade === undefined) finish()
-      else void upgrade.then(finish)
+      completions.push(upgrade === undefined ? finish() : upgrade.then(finish))
     }
+    return Promise.all(completions).then(() => undefined)
   }
 
   /**
@@ -7181,7 +7191,7 @@ export class AppState {
     while (this.tabs.get().some((tab) => tab.id === lineage))
     const backend = this.backendForTab(source)
     const stillWanted = this.beginDocumentOpen()
-    const prepared = this.prepareDocumentOpen({ ...source.store.doc, lineage }, copyTitle, backend)
+    const prepared = await this.prepareDocumentOpen({ ...source.store.doc, lineage }, copyTitle, backend)
     if (!prepared.ok) return undefined
     const copy = await this.publishOpenedDocument(prepared, backend, stillWanted, backend, true,
       replaceFrozen && isReadOnlyTab(source) ? source : undefined)
@@ -7215,7 +7225,7 @@ export class AppState {
     do lineage = asLineageId(`${source.store.doc.lineage}-copy-${Date.now()}-${++newWorkflowOrdinal}`)
     while (this.tabs.get().some((tab) => tab.id === lineage))
     const stillWanted = this.beginDocumentOpen()
-    const prepared = this.prepareDocumentOpen({ ...source.store.doc, lineage }, title, backend)
+    const prepared = await this.prepareDocumentOpen({ ...source.store.doc, lineage }, title, backend)
     if (!prepared.ok) return SAVE_AS_UNAVAILABLE
     // A later open can supersede the promotion wait after the copy already took the tab's place.
     const copy = await this.publishOpenedDocument(prepared, backend, stillWanted, backend, true, source) ??
@@ -7681,7 +7691,8 @@ export class AppState {
   }
 
   /** Dispatch to the tab's session; ordinary command failures append to Problems. */
-  dispatchTo(tab: Tab, invocation: CommandInvocation, reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics), origin: 'edit' | 'automatic' = 'edit'): CommandOutcome | Promise<CommandOutcome> {
+  dispatchTo(tab: Tab, invocation: CommandInvocation, reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics),
+    origin: 'edit' | 'automatic' = 'edit', yieldControl?: () => Promise<void>): CommandOutcome | Promise<CommandOutcome> {
     if (isReadOnlyTab(tab) && !this.frozenPresentationCommand(invocation)) return this.refuseFrozenEdit(tab)
     if (origin === 'edit') invocation = this.withListCountAnswers(tab, invocation)
     const editsFrame = (edit: CommandInvocation): boolean => edit.command.startsWith('boundary.') || edit.command === 'view.setSubgraphFrame' ||
@@ -7704,9 +7715,21 @@ export class AppState {
         }
       }
     }
-    const outcome = tab.store.dispatch(invocation)
-    if (!outcome.ok) reportFailure(outcome.diagnostics)
-    return this.acceptPendingRedoBranch(tab, invocation, outcome)
+    const store = tab.store
+    const prepared = yieldControl === undefined ? undefined : store.prepareDispatch?.(invocation)
+    const backend = prepared === undefined ? undefined : this.backendForTab(tab)
+    const registry = backend?.registry.get()
+    const dispatch = (): CommandOutcome => {
+      const outcome: CommandOutcome = prepared !== undefined &&
+        (this.disposed || !this.tabs.get().includes(tab) || tab.store !== store ||
+          this.backendForTab(tab) !== backend || backend?.registry.get() !== registry ||
+          isReadOnlyTab(tab) && !this.frozenPresentationCommand(invocation))
+        ? { ok: false, diagnostics: [diag('error', 'command', 'command.candidate.stale', 'Command context changed')] }
+        : prepared === undefined ? store.dispatch(invocation) : prepared.ok ? prepared.commit() : prepared
+      if (!outcome.ok) reportFailure(outcome.diagnostics)
+      return this.acceptPendingRedoBranch(tab, invocation, outcome)
+    }
+    return prepared?.ok ? yieldControl!().then(dispatch) : dispatch()
   }
 
   /**
@@ -8398,15 +8421,17 @@ export class AppState {
     const records = backend !== undefined
       ? await savedDocumentNames(backend.connection, WORKFLOW_MEDIA_TYPE) : []
     if (this.disposed || activeProjectId() !== project) throw new Error('The project is closed')
-    this.workflowOpenIntent += 1
+    const intent = ++this.workflowOpenIntent
     const title = lowestFreeName('Untitled', [...records.map((record) => record.name),
       ...this.tabs.get().filter((tab) => !isReadOnlyTab(tab)).map((tab) => tab.title)])
     if (backend !== undefined && !this.backends.get().includes(backend)) throw new Error('The backend is no longer connected')
-    const prepared = this.prepareDocumentOpen(emptyWorkflowJson(), title, backend)
+    const prepared = await this.prepareDocumentOpen(emptyWorkflowJson(), title, backend)
     if (!prepared.ok) throw new Error('internal empty workflow did not validate')
+    if (this.disposed || activeProjectId() !== project || intent !== this.workflowOpenIntent)
+      throw new Error('The workspace changed while creating the workflow')
     this.workflowTitleAllocations.set(prepared.document.lineage, { base: 'Untitled', unavailable: records.map((record) => record.name) })
     try {
-      const tab = prepared.publish(backend)
+      const tab = await prepared.publish(backend)
       await this.workspaceOperationSubmission
       const current = this.tabs.get().find((candidate) => candidate.id === tab.id)
       if (!current) throw new Error('The workflow was closed while creating it')
@@ -8915,7 +8940,7 @@ export class AppState {
    */
   async openDocument(json: unknown, title: string, importVia?: Backend, forkOnCollision = false, originalPrompt?: JsonObject): Promise<readonly Diagnostic[]> {
     const stillWanted = this.beginDocumentOpen()
-    const prepared = this.prepareDocumentOpen(json, title, importVia, forkOnCollision, originalPrompt)
+    const prepared = await this.prepareDocumentOpen(json, title, importVia, forkOnCollision, originalPrompt)
     if (!prepared.ok) return prepared.diagnostics
     const backend = importVia ?? this.backends.get()[0]!
     const opened = await this.publishOpenedDocument(prepared, backend, stillWanted, null, false)
@@ -8933,7 +8958,7 @@ export class AppState {
     const project = activeProjectId()
     const backend = this.backendForTab(source)
     const stillWanted = this.beginDocumentOpen()
-    const prepared = this.prepareDocumentOpen(source.store.doc, title, backend, true)
+    const prepared = await this.prepareDocumentOpen(source.store.doc, title, backend, true)
     if (!prepared.ok) return false
     const recovered = await this.publishOpenedDocument(prepared, backend, stillWanted, backend)
     if (!recovered) return false
@@ -8968,30 +8993,32 @@ export class AppState {
     forkOnCollision = false, originalPrompt?: JsonObject, target: Backend | null = backend,
   ): Promise<Tab | undefined> {
     if (this.disposed || !stillWanted()) return undefined
-    const prepared = this.prepareDocumentOpen(json, title, backend, forkOnCollision, originalPrompt)
+    const prepared = await this.prepareDocumentOpen(json, title, backend, forkOnCollision, originalPrompt)
     if (!prepared.ok) throw new Error('invalid workflow document')
     return this.publishOpenedDocument(prepared, backend, stillWanted, target)
   }
 
   private async publishOpenedDocument(
-    prepared: Extract<ReturnType<AppState['prepareDocumentOpen']>, { readonly ok: true }>,
+    prepared: Extract<Awaited<ReturnType<AppState['prepareDocumentOpen']>>, { readonly ok: true }>,
     backend: Backend, stillWanted: () => boolean, target: Backend | null, awaitPromotion = true, replaceFrozen?: Tab,
   ): Promise<Tab | undefined> {
     const destination = target ?? this.backends.get()[0]!
     if (this.disposed || !stillWanted() || !this.backends.get().includes(backend) ||
       !this.backends.get().includes(destination)) return undefined
-    const tab = prepared.publish(target ?? undefined, replaceFrozen)
-    if (!awaitPromotion) return tab
+    const publishing = prepared.publish(target ?? undefined, replaceFrozen)
     const intent = this.workflowOpenIntent
+    const tab = await publishing
+    if (this.disposed || intent !== this.workflowOpenIntent || this.liveTabContinuing(tab.store) === undefined) return undefined
+    if (!awaitPromotion) return tab
     if (this.workspaceAuthorityEnabled) await this.startWorkspaceTabPromotion(tab)
     if (this.disposed || intent !== this.workflowOpenIntent || !this.backends.get().includes(destination)) return undefined
     const current = this.liveTabContinuing(tab.store)
     return current && this.backendForTab(current) === destination ? current : undefined
   }
 
-  private prepareDocumentOpen(json: unknown, title: string, importVia?: Backend, forkOnCollision = false, originalPrompt?: JsonObject):
+  private async prepareDocumentOpen(json: unknown, title: string, importVia?: Backend, forkOnCollision = false, originalPrompt?: JsonObject): Promise<
     { readonly ok: false; readonly diagnostics: readonly Diagnostic[] } |
-    { readonly ok: true; readonly document: WorkflowDocument; readonly publish: (target?: Backend, replaceFrozen?: Tab) => Tab } {
+    { readonly ok: true; readonly document: WorkflowDocument; readonly publish: (target?: Backend, replaceFrozen?: Tab) => Promise<Tab> }> {
     const legacy = detectFormat(json) === 'litegraph-workflow'
     const digestHints = legacy ? legacyAssetDigestHints(json) : []
     // A legacy document is translated through the schemas of the backend it
@@ -9003,7 +9030,7 @@ export class AppState {
       ? importVia ?? (active !== undefined ? this.backendForTab(active) : this.backends.get()[0])
       : undefined
     const importRegistry = importBackend?.registry.get()
-    const legacyLoaded = legacy ? this.importLegacy(json, importRegistry, importBackend?.comfyTranslations.get(), importBackend?.comfyTranslationsUnavailable.get()) : undefined
+    const legacyLoaded = legacy ? await this.importLegacy(json, importRegistry, importBackend?.comfyTranslations.get(), importBackend?.comfyTranslationsUnavailable.get()) : undefined
     const loaded = legacyLoaded ?? loadDocument(json)
     if (!loaded.document) {
       // No tab exists to own a failed load; the errors are app-scoped
@@ -9031,7 +9058,7 @@ export class AppState {
       while (this.tabs.get().some((tab) => tab.id === lineage))
       document = { ...document, lineage }
     }
-    return { ok: true, document, publish: (target, replaceFrozen) => {
+    return { ok: true, document, publish: async (target, replaceFrozen) => {
       const replacesExisting = this.tabs.get().some((candidate) => !isReadOnlyTab(candidate) && candidate.id === document.lineage)
       if (replacesExisting) {
         this.markDocumentPersistenceDirty(document.lineage)
@@ -9074,10 +9101,14 @@ export class AppState {
           : [...tabs, tab])
         this.activeTabId.set(tab.id)
       })
+      if (legacy) await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      if (this.disposed || this.liveTabContinuing(tab.store) === undefined) return tab
       this.schemaDiagnosticsPending.add(tab.id)
       this.legacyBooleanPending.add(tab.id)
       this.drainLegacyBooleans() // immediate when schemas are already loaded
-      this.drainSchemaDiagnostics()
+      const diagnostics = this.drainSchemaDiagnostics(legacy ? () => new Promise((resolve) => setTimeout(resolve, 0)) : undefined)
+      if (legacy) await diagnostics
+      if (this.disposed || this.liveTabContinuing(tab.store) === undefined) return tab
       if (legacy && importBackend?.protocol === 'dinkster') void this.offerImportAssetResolution(tab, importBackend, digestHints)
       const needsBackend = importVia ?? this.backendForTab(tab)
       if (needsBackend.protocol === 'dinkster' && needsBackend.connection.status.get() === 'connected' &&
@@ -9498,7 +9529,8 @@ export class AppState {
       const appliedNames = new Set<string>()
       if (invocations.length > 0) {
         const store = current.store
-        const outcome = await this.dispatchTo(current, { command: 'batch', params: { invocations } as unknown as Json })
+        const outcome = await this.dispatchTo(current, { command: 'batch', params: { invocations } as unknown as Json },
+          undefined, 'automatic', () => new Promise<void>((resolve) => setTimeout(resolve, 0)))
         if (liveTab() !== current || current.store !== store || this.backendForTab(current) !== backend || backend.registry.get() !== registry) return
         if (outcome.ok) {
           for (const name of liveNames) if (Object.prototype.hasOwnProperty.call(plan.auto, name)) appliedNames.add(name)
@@ -9841,7 +9873,7 @@ export class AppState {
             const loaded = text === undefined ? undefined : loadDocument(JSON.parse(text)).document
             available = loaded !== undefined
             if (loaded !== undefined && !this.disposed) {
-              const prepared = this.prepareDocumentOpen(loaded, record.name, backend)
+              const prepared = await this.prepareDocumentOpen(loaded, record.name, backend)
               if (!prepared.ok) throw new Error('invalid workflow document')
               const sourceDigest = persistedWorkflowDigest(prepared.document)
               const tab = await this.publishOpenedDocument(prepared, backend, ownsCached, backend)
@@ -10255,7 +10287,7 @@ export class AppState {
       if (!record) return false
       const text = await backend.connection.fetchAssetText(record.digest)
       if (!this.ownerStillLive(backend) || !stillWanted() || text === undefined) return false
-      const prepared = this.prepareDocumentOpen(JSON.parse(text) as unknown, record.name, backend)
+      const prepared = await this.prepareDocumentOpen(JSON.parse(text) as unknown, record.name, backend)
       if (!prepared.ok) throw new Error('invalid workflow document')
       const sourceDigest = persistedWorkflowDigest(prepared.document)
       const tab = await this.publishOpenedDocument(prepared, backend, stillWanted, backend)
@@ -10520,10 +10552,10 @@ export class AppState {
     })
   }
 
-  private importLegacy(json: unknown, registry: SchemaRegistry | undefined, translations: readonly ComfyTranslation[] = [], unavailable = false): {
+  private async importLegacy(json: unknown, registry: SchemaRegistry | undefined, translations: readonly ComfyTranslation[] = [], unavailable = false): Promise<{
     readonly document?: WorkflowDocument
     readonly diagnostics: readonly Diagnostic[]
-  } {
+  }> {
     if (!registry) {
       return {
         diagnostics: [
@@ -10541,24 +10573,32 @@ export class AppState {
       }))
     })
     const installedSources = new Set(installed.map((record) => record.rule.from))
-    const measures = canvasMeasures(() => this.widgetRegistryForTab(undefined))
+    const widgets = this.widgetRegistryForTab(undefined)
+    const measures = canvasMeasures(() => widgets)
+    const seedControllerEnabled = this.settings.get<boolean>('features.seedController.enabled')
+    const mirrorPreviews = this.settings.get<boolean>('execution.mirrorPreviews')
     let canvas: HTMLCanvasElement | undefined
     const sceneOf = (document: WorkflowDocument, graphId: string) => {
       const resolve = documentResolver(document, registry.resolve)
       const scene = buildScene({
         document, graphId, resolve, tokens: defaultTokens, ...measures,
-        seedControllerEnabled: this.settings.get<boolean>('features.seedController.enabled'),
+        seedControllerEnabled,
         renderVirtualNode: (node) => this.virtualNodeKinds.get(node.type)?.render(node),
       })
       // Live formula mirrors reserve their result row even before they have a value.
-      const outputTexts = this.settings.get<boolean>('execution.mirrorPreviews') ? Object.fromEntries(scene.nodes.flatMap((node) => {
+      const outputTexts = mirrorPreviews ? Object.fromEntries(scene.nodes.flatMap((node) => {
         const schema = resolve(node.node.type)
         return schema !== undefined && supportsFormulaMirror(schema) ? [[node.id, { text: '' }]] : []
       })) : {}
       return CanvasRenderer.sceneWithBodyRegions(scene, canvas ??= globalThis.document.createElement('canvas'), defaultTokens, {}, outputTexts)
     }
     const repeatHelpers: { bodyId: string; helpers: string[]; selection: ReturnType<typeof sceneOf>['nodes'] }[] = []
-    const result = importLitegraph(json as JsonObject, registry.resolve, undefined, [
+    let deadline = performance.now() + 8
+    const result = await importLitegraphAsync(async () => {
+      if (performance.now() < deadline) return
+      await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      deadline = performance.now() + 8
+    }, json as JsonObject, registry.resolve, undefined, [
       ...translations.filter((record) => !installedSources.has(record.source ?? record.rule.from)),
       // A rule that renames inputs must name the source's inputs, so the saved
       // node is not read through the target's interface.
@@ -10575,6 +10615,7 @@ export class AppState {
     })
     let importedDocument = result.document
     if (importedDocument !== undefined) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0))
       for (const { bodyId, helpers, selection } of repeatHelpers) {
         // An enclosing loop may move this frame, or refuse the entire nested conversion.
         for (const [graphId, graph] of Object.entries(importedDocument.graphs)) {
@@ -10582,11 +10623,13 @@ export class AppState {
           if (frame !== undefined) importedDocument = layoutImportedRepeatHelpers(importedDocument, graphId, frame.id, helpers, sceneOf, selection)
         }
       }
+      const { boundaryPositionsFor } = this.geometryResolvers(registry.resolve)
+      for (const graphId of Object.keys(importedDocument.graphs)) {
+        importedDocument = initializeBoundaryViews(importedDocument, boundaryPositionsFor, [graphId]).doc
+        await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      }
     }
-    const imported = importedDocument === undefined ? result : {
-      ...result,
-      document: initializeBoundaryViews(importedDocument, this.geometryResolvers(registry.resolve).boundaryPositionsFor).doc,
-    }
+    const imported = importedDocument === undefined ? result : { ...result, document: importedDocument }
     if (!unavailable) return imported
     return { ...imported, diagnostics: result.diagnostics.map((entry) => entry.code === 'import.schema.missing'
       ? { ...entry, code: 'import.registry.unreachable', message: `registry could not be reached; ${entry.message}`, data: { detail: entry.message } }

@@ -5,6 +5,15 @@ beforeEach(() => {
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: query === '(prefers-reduced-motion: reduce)', addEventListener() {}, removeEventListener() {},
   }))
+  // happy-dom has no layout; real-browser tests cover offscreen cards.
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(private callback: IntersectionObserverCallback) {}
+    observe(target: Element) {
+      this.callback([{ target, isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver)
+    }
+    unobserve() {}
+    disconnect() {}
+  })
 })
 
 // happy-dom has no top layer; browser tests cover native popover placement.

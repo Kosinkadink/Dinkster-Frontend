@@ -2299,6 +2299,37 @@ describe('group commands (view-only)', () => {
     expect(store.doc.view.graphs.g0!.groupMembership!.nodes).toEqual({ n1: 'grp0', n2: 'grp0' })
   })
 
+  it('derives legacy membership from old bounds once for a first value edit and restores it with undo', () => {
+    const initial = doc({ g0: graph({ id: 'g0', nodes: {
+      n1: { ...node('n1'), values: { width: 100 } }, n2: { ...node('n2'), values: { width: 400 } },
+    } }) })
+    const legacy = { ...initial, view: { graphs: { g0: {
+      nodes: {}, groups: { grp0: { id: 'grp0', title: 'Imported', bounds: { x: 0, y: 0, width: 300, height: 300 } } },
+    } } } }
+    let geometryCalls = 0
+    const store = new DocumentStore(legacy, coreCommandRegistry(), 20, undefined, () => ({ kind: 'initial' }),
+      undefined, undefined, undefined, (document, graphId) => {
+        geometryCalls++
+        return [
+          ...Object.values(document.graphs[graphId]!.nodes).map((node) => ({
+            kind: 'nodes' as const, id: node.id, x: 20, y: 20, width: node.values.width as number, height: 60,
+          })),
+          { kind: 'groups' as const, id: 'grp0', x: 0, y: 0, width: 300, height: 300 },
+        ]
+      })
+    expect(store.dispatch({ command: 'batch', params: { invocations: [
+      { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n1', inputId: 'width', value: 400 } },
+      { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n2', inputId: 'width', value: 100 } },
+    ] } }).ok).toBe(true)
+    expect(store.doc.view.graphs.g0!.groupMembership!.nodes).toEqual({ n1: 'grp0' })
+    expect(geometryCalls).toBe(1)
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(legacy)
+    expect(store.redo()).toBe(true)
+    expect(store.doc.view.graphs.g0!.groupMembership!.nodes).toEqual({ n1: 'grp0' })
+    expect(geometryCalls).toBe(1)
+  })
+
   it('groups are scoped to one graph definition', () => {
     const store = new DocumentStore(
       doc({
