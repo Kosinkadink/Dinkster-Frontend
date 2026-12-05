@@ -2415,7 +2415,7 @@
   "panel.libraryLoadFailed": "Could not load the Library",
   "panel.assetsLoadFailed": "Could not load assets",
   "panel.runsLoadFailed": "Could not load runs",
-  "panel.modelsLoadFailed": "Could not load models",
+  "panel.modelsLoadFailed": "Could not read models",
   "panel.storageLoadFailed": "Could not load storage",
   "panel.backendLoadFailed": "Could not load the backend",
   "outputFile.file": "File",
