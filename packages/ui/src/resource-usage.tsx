@@ -87,7 +87,7 @@ export function ProductResourceUsage(props: {
       <dl class="dinkster-resource-legend">
         <For each={props.segments}>
           {(segment) => (
-            <div>
+            <div data-part={segment.tone}>
               <dt>
                 <i data-tone={segment.tone} />
                 {segment.label}

@@ -32,24 +32,36 @@ const editLimit = async (root: HTMLElement, name: string, value: string) => {
   await flush()
 }
 
-it('publishes complete resources once and keeps live telemetry updating afterward', async () => {
+it('publishes usage before details and limits, keeps it after their failure and continues live updates', async () => {
   let answerDetails!: (value: MemoryStatus) => void
+  let failDetails!: (cause: Error) => void
   let answerSettings!: (value: unknown) => void
+  let failSettings!: (cause: Error) => void
   let push!: (value: MemoryStatus) => void
   const connection = {
     status: coreSignal<ConnectionStatus>('connected'),
-    fetchMemoryStatus: (details = false) => details ? new Promise<MemoryStatus>((resolve) => { answerDetails = resolve }) : Promise.resolve(payload),
+    fetchMemoryStatus: (details = false) => details ? new Promise<MemoryStatus>((resolve, reject) => { answerDetails = resolve; failDetails = reject }) : Promise.resolve(payload),
     onMemoryStatus: (listener: (value: MemoryStatus) => void) => { push = listener; return () => {} },
-    fetchRuntimeSettings: () => new Promise((resolve) => { answerSettings = resolve }),
+    fetchRuntimeSettings: () => new Promise((resolve, reject) => { answerSettings = resolve; failSettings = reject }),
   } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   const unmount = render(() => <ResourcesPanel backends={[{ id: 'local', label: 'Local', connection }]} activeBackendId="local" />, root)
   try {
     expect.soft(root.textContent).not.toContain('Loading resources...')
     await flush()
-    expect.soft(root.querySelector('.dinkster-resource-card')).toBeNull()
+    const card = root.querySelector('.dinkster-resource-card')
+    expect(card).not.toBeNull()
+    expect(root.textContent).toContain('6.5 of 11.2 GB')
+    expect(root.textContent).not.toContain('Flux model')
+    expect(root.textContent).not.toContain('0 models loaded')
+    failDetails(new Error('Details unavailable')); failSettings(new Error('Limits unavailable')); await flush()
+    expect(root.querySelector('.dinkster-resource-card')).toBe(card)
+    expect(root.querySelectorAll('[role="alert"]')).toHaveLength(2)
+    for (const retry of root.querySelectorAll<HTMLButtonElement>('[role="alert"] button')) retry.click()
+    await flush()
     answerDetails(payload); await flush()
-    expect.soft(root.querySelector('.dinkster-resource-card')).toBeNull()
+    expect(root.textContent).toContain('Flux model')
+    expect(root.textContent).not.toContain('Limits')
     answerSettings({ categories: { granted: ['memory-headroom'], available: ['memory-headroom'] }, settings: { 'memory-headroom': { value: 1e9, writable: true } } })
     await flush()
     expect(root.textContent).toContain('Flux model')
@@ -57,7 +69,6 @@ it('publishes complete resources once and keeps live telemetry updating afterwar
     const first = root.textContent
     await flush()
     expect(root.textContent).toBe(first)
-    const card = root.querySelector('.dinkster-resource-card')
     push({ ...payload, memoryGovernor: { 'vram:cuda:0': { ...payload.memoryGovernor!['vram:cuda:0']!, measured: { freeBytes: 2e9, totalBytes: 12e9, gpuName: 'Measured GPU' } } } })
     await flush()
     expect(root.querySelector('.dinkster-resource-card')).toBe(card)

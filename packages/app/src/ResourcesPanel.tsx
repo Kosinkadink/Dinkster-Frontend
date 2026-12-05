@@ -33,8 +33,8 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
   const [open, setOpen] = createSignal(props.initiallyOpen)
   const [status, setStatus] = createSignal<MemoryStatus>()
   const page = createPageLoad<true>()
-  const [detailsReady, setDetailsReady] = createSignal(false)
-  const [settingsReady, setSettingsReady] = createSignal(false)
+  const detailPage = createPageLoad<true>()
+  const settingsPage = createPageLoad<RuntimeSettings>()
   const [details, setDetails] = createSignal<MemoryStatus['consumerDetails']>()
   const [settings, setSettings] = createSignal<RuntimeSettings>()
   const [error, setError] = createSignal('')
@@ -44,26 +44,41 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
   const [receivedAt, setReceivedAt] = createSignal(0)
   const [history, setHistory] = createSignal<Readonly<Record<string, readonly ProductResourceSample[]>>>({})
   let controller: MemoryStatusController | undefined
-  let finishInitial: (cause?: unknown) => void = () => {}
-  const ready = () => status() !== undefined && detailsReady() && settingsReady()
+  let finishStatus: (cause?: unknown) => void = () => {}
+  let finishDetails: (cause?: unknown) => void = () => {}
   const read = (refresh = true) => {
     const result = new Promise<true>((resolve, reject) => {
-      finishInitial = (cause) => {
+      finishStatus = (cause) => {
         if (cause !== undefined) reject(pageLoadFailure(cause, message('request.resourcesLoadFailed')))
-        else if (ready()) resolve(true)
+        else if (status() !== undefined) resolve(true)
       }
-      finishInitial()
+      finishStatus()
     })
-    if (refresh && !ready()) {
-      controller?.refresh()
-      controller?.refreshDetails()
-    }
+    if (refresh) controller?.refresh()
     return result
   }
-  if (open()) void page.load(() => read(false))
+  const readDetails = () => {
+    const result = new Promise<true>((resolve, reject) => {
+      finishDetails = (cause) => {
+        if (cause !== undefined) reject(pageLoadFailure(cause, message('request.resourcesLoadFailed')))
+        else resolve(true)
+      }
+    })
+    controller?.refreshDetails()
+    return result
+  }
+  const readSettings = async () => {
+    try { return await connection().fetchRuntimeSettings() }
+    catch (cause) { throw pageLoadFailure(cause, message('request.resourcesLoadFailed')) }
+  }
   createEffect(() => {
-    if (page.error() && !page.pending() && ready()) void page.load(() => Promise.resolve(true))
+    const next = settingsPage.value()
+    if (next) setSettings(next)
   })
+  if (open()) {
+    void page.load(() => read(false))
+    void detailPage.load(readDetails)
+  }
   const stale = () => connectionState() !== 'connected' || clock() - receivedAt() > 6000
   const cards = () => Object.keys(status()?.memoryGovernor ?? {}).filter((device) => (device.startsWith('vram:') || device.startsWith('cuda:')) && status()!.memoryGovernor![device]!.measured !== null)
   const usedOfTotal = (used: number, total: number) => {
@@ -78,12 +93,13 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
   const accept = (next: MemoryStatus, isDetails: boolean): void => {
     if (isDetails) {
       setDetails(next.consumerDetails)
-      setDetailsReady(true)
-      finishInitial()
+      finishDetails()
+      if (detailPage.error()) void detailPage.load(() => Promise.resolve(true))
       return
     }
     setStatus(next)
-    finishInitial()
+    finishStatus()
+    if (page.error()) void page.load(() => Promise.resolve(true))
     setReceivedAt(Date.now())
     setClock(Date.now())
     setTelemetryError('')
@@ -98,15 +114,15 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
     if (open()) controller?.refreshDetails()
   }
   onMount(() => {
-    controller = new MemoryStatusController(connection(), accept, (cause) => {
-      if (!page.value()) finishInitial(cause)
+    controller = new MemoryStatusController(connection(), accept, (cause, isDetails) => {
+      if (isDetails) {
+        finishDetails(cause)
+        if (!detailPage.pending()) void detailPage.load(() => Promise.reject(pageLoadFailure(cause, message('request.resourcesLoadFailed'))))
+      } else if (!page.value()) finishStatus(cause)
       else setTelemetryError(failureMessage(cause, message('request.resourcesLoadFailed')))
     })
     controller.setExpanded('resources', open())
-    void connection().fetchRuntimeSettings().then(setSettings, () => {}).finally(() => {
-      setSettingsReady(true)
-      finishInitial()
-    })
+    void settingsPage.load(readSettings)
     const timer = setInterval(() => setClock(Date.now()), 1000)
     onCleanup(() => { controller?.dispose(); clearInterval(timer) })
   })
@@ -115,6 +131,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
     untrack(() => {
       setOpen(true)
       if (!page.value() && !page.pending()) void page.load(read)
+      if (!detailPage.value() && !detailPage.pending()) void detailPage.load(readDetails)
       controller?.setExpanded('resources', true)
     })
   })
@@ -122,6 +139,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
     const next = !open()
     setOpen(next)
     if (next && !page.value() && !page.pending()) void page.load(read)
+    if (next && !detailPage.value() && !detailPage.pending()) void detailPage.load(readDetails)
     controller?.setExpanded('resources', next)
   }
   const act = async (run: () => Promise<unknown>): Promise<void> => {
@@ -197,10 +215,14 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
           </section>
         }}</For>
         <Show when={status() && cards().length === 0}><div class="dinkster-resource-work"><ProductFacts label={message('resources.work')} items={[{ label: message('resources.running'), value: status()!.queue.running.length }, { label: message('resources.queued'), value: status()!.queue.queued }]} /></div></Show>
+      </div>
+      </ProductPageLoad>
+      <ProductPageLoad page={detailPage} read={readDetails} loadingLabel={message('resources.loading')} arrival="none">
         <Show when={details() !== undefined}><div class="dinkster-resource-footer">
           <span class="dinkster-metadata">{loadedModels().every((item) => item.inUse !== undefined) ? message('resources.loadedAndInUse', { loaded: loadedModels().length, inUse: loadedModels().filter((item) => item.inUse === true).length }) : message('resources.loadedCount', { loaded: loadedModels().length })}</span>
           <Show when={unload().length > 0}><ProductButton density="panel" icon={MemoryStick} disabled={stale() || pending()} onClick={() => void act(async () => { for (const device of unload()) await connection().unloadMemory(device) })}>{message('resources.unloadUnused')}</ProductButton></Show>
         </div></Show>
+      </ProductPageLoad>
         <div class="dinkster-resource-folds">
         <Show when={cards().length > 0}>
           <ProductDisclosure title={message('resources.details')}>
@@ -226,15 +248,15 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
             <p class="dinkster-metadata">{message('resources.otherMemoryDescription')}</p>
           </ProductDisclosure>
         </Show>
+        <ProductPageLoad page={settingsPage} read={readSettings} loadingLabel={message('resources.loading')} arrival="none">
         <Show when={settings() && ['memory-budgets', 'memory-headroom', 'aimdo-policy'].some((category) => settings()!.settings[category] !== undefined)}>
           <ProductDisclosure title={message('resources.limits')}>
-            <ResourceLimits connection={connection()} settings={settings()!} stale={stale()} onSaved={setSettings}
+            <ResourceLimits connection={connection()} settings={settings()!} stale={stale() || settingsPage.pending() || !!settingsPage.error()} onSaved={setSettings}
               devices={cards().map((id, index) => ({ id, label: message('resources.cardNumber', { number: index + 1 }) }))} />
           </ProductDisclosure>
         </Show>
+        </ProductPageLoad>
         </div>
-      </div>
-      </ProductPageLoad>
     </Show>
   </section>
 }
