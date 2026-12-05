@@ -199,9 +199,47 @@ describe('subgraph lifecycle app plans', () => {
       await dispatch('view.setSubgraphFrame', { graphId: 'outer', nodeId: 'frame', open: true })
       expect(boundary().inputs!.position).toEqual({ x: 1040, y: 350 })
       // Clearing upward is shorter than clearing right and then passing the fixed Inputs box.
-      expect(boundary().outputs!.position).toEqual({ x: 830, y: 86 })
+      expect(boundary().outputs!.position).toEqual({ x: 920, y: 86 })
       await dispatch('view.setSubgraphFrame', { graphId: 'outer', nodeId: 'frame', open: false })
       expect(boundary().outputs).toEqual(initial.outputs)
+      await dispatch('view.setSubgraphFrame', { graphId: 'outer', nodeId: 'frame', open: true })
+      const beforeExtract = tab.store.doc
+      const sceneOf = (graphId: string) => CanvasRenderer.sceneWithBodyRegions(buildScene({ document: tab.store.doc, graphId,
+        resolve: documentResolver(tab.store.doc, () => schema), tokens: defaultTokens,
+        measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) }), undefined, defaultTokens)
+      const frame = sceneOf('outer').nodes.find((node) => node.id === 'frame')!
+      const invocation = extractInvocation(tab.store.doc, 'outer', ['outer'], { nodeIds: ['frame'], geometry: [
+        { kind: 'node', id: frame.id, x: frame.x, y: frame.y, width: frame.layout.width, height: frame.layout.height },
+      ] }, 'Wrapper', () => schema)!
+      expect((await app.dispatchTo(tab, invocation)).ok).toBe(true)
+      const wrapper = Object.values(tab.store.doc.graphs.outer!.nodes)[0]!
+      const graphId = wrapper.type.slice(1)
+      const moved = Object.values(tab.store.doc.graphs[graphId]!.nodes)[0]!
+      const assertClear = () => {
+        const scene = sceneOf(graphId)
+        const open = scene.nodes.find((node) => node.id === moved.id)!
+        expect(open.frame).toBeDefined()
+        for (const box of scene.boundaryNodes) {
+          expect(box.x >= open.x + open.layout.width || box.x + box.layout.width <= open.x ||
+            box.y >= open.y + open.layout.height || box.y + box.layout.height <= open.y).toBe(true)
+          if (box.y < open.y || box.y >= open.y + open.layout.height)
+            expect(box.side === 'outputs' ? box.x >= open.x + open.layout.width : box.x + box.layout.width <= open.x).toBe(true)
+        }
+      }
+      assertClear()
+      const extracted = tab.store.doc
+      const displacedOutput = sceneOf(graphId).boundaryNodes.find((node) => node.side === 'outputs')!
+      expect(tab.store.undo()).toBe(true)
+      expect(tab.store.doc.graphs.outer!.nodes).toEqual(beforeExtract.graphs.outer!.nodes)
+      expect(tab.store.doc.view).toEqual(beforeExtract.view)
+      expect(tab.store.redo()).toBe(true)
+      expect(tab.store.doc).toEqual(extracted)
+      await dispatch('view.setSubgraphFrame', { graphId, nodeId: moved.id, open: false })
+      expect(tab.store.doc.view.graphs[graphId]!.boundary?.outputs?.position).not.toEqual(initial.outputs!.position)
+      expect(tab.store.doc.view.graphs[graphId]!.boundary?.outputs?.position).not.toEqual({ x: displacedOutput.x, y: displacedOutput.y })
+      expect(loadDocument(tab.store.doc).diagnostics).toEqual([])
+      await dispatch('view.setSubgraphFrame', { graphId, nodeId: moved.id, open: true })
+      assertClear()
     } finally { app.dispose() }
   })
 

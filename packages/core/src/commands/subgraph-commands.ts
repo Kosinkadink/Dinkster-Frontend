@@ -918,7 +918,11 @@ const subgraphExtract: CommandDefinition = {
     const translatedGeometry = new Map(geometryPlan.items.map((item) => [`${item.kind}\u0000${item.id}`, item]))
     const innerViewNodes: GraphViewState['nodes'] extends Readonly<Record<string, infer T>> ? Record<string, T> : never = {}
     for (const oldId of selection.nodeIds) {
-      const oldView = parentViewState.nodes[oldId]
+      let oldView = parentViewState.nodes[oldId]
+      if (oldView?.frame !== undefined) {
+        const { neighbours: _neighbours, boundaryNeighbours: _boundaryNeighbours, ...frame } = oldView.frame
+        oldView = { ...oldView, frame }
+      }
       innerViewNodes[nodeIds.get(oldId)!] = {
         ...(oldView ?? {}),
         position: translatedPosition(translatedGeometry, 'node', oldId),
