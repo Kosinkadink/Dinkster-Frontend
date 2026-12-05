@@ -64,8 +64,8 @@ export function ResourceLimits(props: {
   const number = (label: () => string, current: () => number | undefined, onChange: (value: number) => void) =>
     <CanvasEditorNumber label={label()} value={current()} min={0} step={64 * 1024 ** 2} draggable
       format={(value, editing) => value === undefined ? 'auto' : formatByteSize(value, editing ? 'B' : undefined)} parse={parseByteSize} invalidMessage={message('resources.invalidBudget')} onChange={(value) => { if (value !== current()) onChange(value) }} />
-  const budgetControl = (id: string) => {
-    const label = () => id === 'ram' ? message('resources.systemMemory').toLowerCase() : id === 'disk' ? message('resources.disk').toLowerCase() : props.devices.length > 1 ? props.devices.find((device) => device.id === id)!.label : message('resources.memoryLimit').toLowerCase()
+  const budgetControl = (id: string, sizing = false) => {
+    const label = () => sizing ? message('resources.memoryLimit').toLowerCase() : id === 'ram' ? message('resources.systemMemory').toLowerCase() : id === 'disk' ? message('resources.disk').toLowerCase() : props.devices.length > 1 ? props.devices.find((device) => device.id === id)!.label : message('resources.memoryLimit').toLowerCase()
     const current = () => bytes(budgets()[id])
     return <Show when={editable('memory-budgets')} fallback={<ProductFacts label={label()} items={[{ label: label(), value: current() === undefined ? 'auto' : formatByteSize(current()!) }]} />}>
       {number(label, current, (value) => budget(id, value))}
@@ -81,10 +81,11 @@ export function ResourceLimits(props: {
       <Show when={fieldError()?.category === 'aimdo-policy'}><ProductFieldError>{fieldError()!.text}</ProductFieldError></Show>
     </Show>
     <Show when={props.settings.settings['memory-budgets']}>
-      <ProductPageLoad page={props.devicesPage} read={props.readDevices} reserve="list" arrival="none" loadingLabel={message('resources.loading')}>
-        <For each={props.devices.map((device) => device.id)}>{budgetControl}</For>
+      <ProductPageLoad page={props.devicesPage} read={props.readDevices} reserve="list" reserveKey={{ owner: props.connection, key: JSON.stringify(['resource-limit-devices', props.connection.principalGeneration.get()]) }} arrival="none" loadingLabel={message('resources.loading')}
+        initialReservation={<For each={Array.from({ length: 5 }, () => ({}))}>{() => budgetControl('', true)}</For>}>
+        <For each={props.devices.map((device) => device.id)}>{(id) => budgetControl(id)}</For>
       </ProductPageLoad>
-      <For each={hostBudgetRows()}>{budgetControl}</For>
+      <For each={hostBudgetRows()}>{(id) => budgetControl(id)}</For>
       <Show when={fieldError()?.category === 'memory-budgets'}><ProductFieldError>{fieldError()!.text}</ProductFieldError></Show>
     </Show>
     <Show when={props.settings.settings['memory-headroom']}>
