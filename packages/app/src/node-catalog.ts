@@ -1,5 +1,5 @@
 import { DINKSTER_SCHEMA_WIRE_VERSION, parseDinksterSchema, sha256Hex, type NodeSchema } from '@dinkster/core'
-import { requestFetch, requestFailure, type FetchLike } from '@dinkster/client'
+import { registryFetch, requestFetch, requestFailure, type FetchLike } from '@dinkster/client'
 
 export interface CatalogPack {
   readonly name: string
@@ -22,6 +22,12 @@ const CACHE_PREFIX = 'dinkster.node-catalog.v1:'
 const MAX_BODY_BYTES = 16 * 1024 * 1024
 const MAX_PACKS = 1024
 const MAX_NODES_PER_PACK = 16384
+interface SessionSchemas {
+  readonly bodies: Map<string, string>
+  readonly decoded: Map<string, readonly NodeSchema[]>
+  readonly pending: Map<string, Promise<readonly CatalogNode[]>>
+}
+const sessions = new WeakMap<FetchLike, SessionSchemas>()
 const object = (value: unknown): Record<string, unknown> => {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('Expected object')
   return value as Record<string, unknown>
@@ -78,9 +84,17 @@ export class RemoteNodeCatalog {
   private readonly storage: CacheStorage | undefined
   private pending: Promise<readonly CatalogNode[]> | undefined
   private readonly fetchFn: FetchLike
+  private readonly session: SessionSchemas
 
-  constructor(baseUrl: string, storage?: CacheStorage, fetchFn: FetchLike = (input, init) => globalThis.fetch(input, init)) {
-    this.fetchFn = requestFetch(fetchFn)
+  constructor(baseUrl: string, storage?: CacheStorage, fetchFn?: FetchLike) {
+    const transport = registryFetch(fetchFn)
+    this.fetchFn = requestFetch(transport)
+    let session = sessions.get(transport)
+    if (session === undefined) {
+      session = { bodies: new Map(), decoded: new Map(), pending: new Map() }
+      sessions.set(transport, session)
+    }
+    this.session = session
     this.baseUrl = baseUrl.trim().replace(/\/+$/, '')
     if (storage !== undefined) this.storage = storage
     else { try { this.storage = globalThis.localStorage } catch { this.storage = undefined } }
@@ -131,6 +145,41 @@ export class RemoteNodeCatalog {
     return decoded
   }
 
+  private cachedPack(pack: CatalogPack): readonly CatalogNode[] | undefined {
+    const url = `${this.baseUrl}/${pack.url}`
+    const key = `${url}:${pack.digest}`
+    let schemas = this.session.decoded.get(key)
+    if (schemas === undefined) {
+      const body = this.session.bodies.get(url) ?? this.read(url)?.body
+      if (body === undefined) return undefined
+      try { schemas = decodeSchemas(body, pack).map((entry) => entry.schema) }
+      catch {
+        if (!this.session.bodies.has(url)) return undefined
+        schemas = []
+      }
+      this.session.bodies.set(url, body)
+      this.session.decoded.set(key, schemas)
+    }
+    return schemas.map((schema) => ({ pack, schema }))
+  }
+
+  private async loadPack(pack: CatalogPack): Promise<readonly CatalogNode[]> {
+    const cached = this.cachedPack(pack)
+    if (cached !== undefined) return cached
+    const url = `${this.baseUrl}/${pack.url}`
+    const pending = this.session.pending.get(url)
+    if (pending !== undefined) {
+      await pending
+      return this.cachedPack(pack) ?? []
+    }
+    const request = this.load(url, (body) => {
+      this.session.bodies.set(url, body)
+      return this.cachedPack(pack) ?? []
+    }).finally(() => { this.session.pending.delete(url) })
+    this.session.pending.set(url, request)
+    return request
+  }
+
   cached(): readonly CatalogNode[] {
     if (this.baseUrl === '') return []
     try {
@@ -138,8 +187,7 @@ export class RemoteNodeCatalog {
       if (index === undefined) return []
       return decodeIndex(index.body).flatMap((pack) => {
         try {
-          const cached = this.read(`${this.baseUrl}/${pack.url}`)
-          return cached === undefined ? [] : decodeSchemas(cached.body, pack)
+          return this.cachedPack(pack) ?? []
         } catch { return [] }
       })
     } catch { return [] }
@@ -162,14 +210,8 @@ export class RemoteNodeCatalog {
       while (next < packs.length) {
         const index = next++
         const pack = packs[index]!
-        const url = `${this.baseUrl}/${pack.url}`
-        try { nodes[index] = await this.load(url, (body) => decodeSchemas(body, pack)) }
-        catch {
-          try {
-            const cached = this.read(url)
-            nodes[index] = cached === undefined ? [] : decodeSchemas(cached.body, pack)
-          } catch { nodes[index] = [] }
-        }
+        try { nodes[index] = await this.loadPack(pack) }
+        catch { nodes[index] = [] }
       }
     }))
     return nodes.flat()

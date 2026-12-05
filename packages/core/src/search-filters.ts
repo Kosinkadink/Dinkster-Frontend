@@ -155,18 +155,27 @@ function inputTypeMatchesToken(t: TypeExpr, token: string, discoverWrapped = tru
 // Schema port matching
 // ---------------------------------------------------------------------------
 
+const portTypes = new WeakMap<NodeSchema, { input?: readonly TypeExpr[]; output?: readonly TypeExpr[] }>()
+
 /** Every input or output type of the body at any depth, type-choice pins and their variants included. */
 function* bodyTypes(schema: NodeSchema, side: 'input' | 'output'): Generator<TypeExpr> {
+  let cached = portTypes.get(schema)
+  if (cached === undefined) { cached = {}; portTypes.set(schema, cached) }
+  const found = cached[side]
+  if (found !== undefined) { yield* found; return }
+  const types: TypeExpr[] = []
   for (const row of allRowsOf(schema.body)) {
     if (row.kind === side && !(row.kind === 'input' && row.hidden === true)) {
-      yield (row as InputSpec | OutputSpec).type
-      if (row.kind === 'input' && row.acceptsList) yield admittedInputType(row.type, true, 'list')
+      types.push((row as InputSpec | OutputSpec).type)
+      if (row.kind === 'input' && row.acceptsList) types.push(admittedInputType(row.type, true, 'list'))
     }
     if (side === 'input' && row.kind === 'typeChoice') {
-      if (row.type !== undefined) yield row.type
-      for (const variant of row.variants ?? []) yield variant.type
+      if (row.type !== undefined) types.push(row.type)
+      for (const variant of row.variants ?? []) types.push(variant.type)
     }
   }
+  cached[side] = types
+  yield* types
 }
 
 /** Every admitted input type, including whole lists and rows in some members or options. */

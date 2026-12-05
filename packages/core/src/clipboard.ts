@@ -1162,7 +1162,10 @@ function materialize(
     const type = data.type as string
     tx.set(['graphs', graphId, 'nodes', id], { ...data, id, type: remapNodeType(type, definitions.ids) } as unknown as Json)
     const p = positionOf(view)!
-    tx.set(['view', 'graphs', graphId, 'nodes', id], { ...view, position: { x: p.x + dx, y: p.y + dy } } as unknown as Json)
+    // A pasted frame did not displace the original frame's neighbours.
+    const { neighbours: _neighbours, ...frame } = object(view.frame) ? view.frame : {}
+    tx.set(['view', 'graphs', graphId, 'nodes', id], { ...view,
+      ...(view.frame === undefined ? {} : { frame }), position: { x: p.x + dx, y: p.y + dy } } as unknown as Json)
   }
   if (envelope.reroutes.length && !tx.current.view.graphs[graphId]!.reroutes) tx.set(['view', 'graphs', graphId, 'reroutes'], {})
   for (const item of envelope.reroutes) {

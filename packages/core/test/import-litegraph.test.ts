@@ -15,7 +15,7 @@ import { DocumentStore } from '../src/commands/store.js'
 import type { Diagnostic } from '../src/diagnostics.js'
 import type { Json, JsonObject } from '../src/format/document.js'
 import { boundaryItems } from '../src/format/document.js'
-import { importLitegraph, resolveImportedAssetLiterals, resolveImportedNodePacks, type ComfyNodeUpgradeTable, type ComfyTranslation } from '../src/format/import-litegraph.js'
+import { importLitegraph, importLitegraphAsync, resolveImportedAssetLiterals, resolveImportedNodePacks, type ComfyNodeUpgradeTable, type ComfyTranslation } from '../src/format/import-litegraph.js'
 import { loadDocument } from '../src/format/migrate.js'
 import { asConnectionId, asNodeId } from '../src/ids.js'
 import { checkDocument } from '../src/invariants.js'
@@ -34,7 +34,7 @@ const readJson = (rel: string): unknown => JSON.parse(readFileSync(join(root, re
 
 const resolve = (type: string) => schemas.get(type)
 
-it('removes only automatic pass-through imports, preserving their exact value and refusing a used unjoined output', () => {
+it('removes only automatic pass-through imports, preserving their exact value and refusing a used unjoined output', async () => {
   const float = { kind: 'concrete', types: ['FLOAT'] }
   const body = [
     { kind: 'input', id: 'first', type: float, required: true, default: 91, widget: { type: 'NUMBER', step: 0.01 } },
@@ -65,6 +65,28 @@ it('removes only automatic pass-through imports, preserving their exact value an
   expect(compiled.artifact.prompt.n2!.inputs.amount).toBe(0)
   expect(imported.diagnostics).toContainEqual(expect.objectContaining({ code: 'import.join.removed',
     message: expect.stringContaining('removed, not needed here') }))
+
+  let checkpoint!: () => void
+  let resume!: () => void
+  const checkpointReached = new Promise<void>((resolve) => { checkpoint = resolve })
+  const resumed = new Promise<void>((resolve) => { resume = resolve })
+  const deferredWorkflow = workflow()
+  let completed = false
+  const converting = importLitegraphAsync(() => {
+    checkpoint()
+    return resumed
+  }, deferredWorkflow, localResolve, undefined, [{ schema: sink, rule }], available)
+    .then((result) => { completed = true; return result })
+  await checkpointReached
+  expect(completed).toBe(false)
+  deferredWorkflow.nodes[0]!.widgets_values![1] = 22
+  resume()
+  const converted = await converting
+  expect(converted.document!.graphs.g0!.nodes.n1).toBeUndefined()
+  const convertedPrompt = compile({ document: converted.document!, revision: 0, resolve: localResolve,
+    scope: { kind: 'full' }, connection: asConnectionId('join-import'), schemaHash: 'join' })
+  if (!convertedPrompt.ok) throw new Error(JSON.stringify(convertedPrompt.diagnostics))
+  expect(convertedPrompt.artifact.prompt.n2!.inputs.amount).toBe(0)
 
   const refused = importLitegraph(workflow(1), localResolve, undefined, [{ schema: sink, rule }], available)
   expect(refused.document!.graphs.g0!.nodes.n1!.values).toEqual({ first: 63, second: 0 })
