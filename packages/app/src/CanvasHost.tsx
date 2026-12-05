@@ -2670,10 +2670,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     if (lastEditor !== undefined && lastEditor !== current && lastEditor.target.kind === 'local') lastEditor.target.cancel()
     lastEditor = current
   })
+  let buttonSceneNodes = (): readonly SceneNode[] => []
   const buttonPlaceOf = (tab: Tab, nodeId: string, button: string, menu = false, label?: string): ButtonPlace => {
-    const instancePath = viewInstancePath(tab)
+    const source = buttonSceneNodes().find((node) => node.id === nodeId)?.source
+    const instancePath = source?.instancePath ?? viewInstancePath(tab)
     return {
-      tab, graphId: currentGraphId(tab), nodeId, button,
+      tab, graphId: source?.graphId ?? currentGraphId(tab), nodeId: source?.nodeId ?? nodeId, button,
       ...(label !== undefined ? { label } : {}),
       ...(menu ? { menu: true as const } : {}),
       ...(instancePath !== undefined && instancePath.length > 0 ? { instancePath } : {}),
@@ -2687,11 +2689,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const confirm = linkConfirm()
     if (confirm !== undefined && buttonScreenRect(confirm.place) === undefined) untrack(() => confirm.answer(false))
   })
-  const shownOnThisGraph = (place: ButtonPlace): boolean => {
+  const buttonNodeOf = (place: ButtonPlace): SceneNode | undefined => {
     const tab = activeTab()
-    return tab !== undefined && (place.tab === tab || props.app.liveTabContinuing(place.tab.store) === tab) && place.graphId === currentGraphId(tab) &&
-      JSON.stringify(place.instancePath ?? []) === JSON.stringify(viewInstancePath(tab) ?? [])
+    if (tab === undefined || (place.tab !== tab && props.app.liveTabContinuing(place.tab.store) !== tab)) return undefined
+    return buttonSceneNodes().find((node) => (node.source?.graphId ?? currentGraphId(tab)) === place.graphId &&
+      (node.source?.nodeId ?? node.id) === place.nodeId &&
+      JSON.stringify(node.source?.instancePath ?? viewInstancePath(tab) ?? []) === JSON.stringify(place.instancePath ?? []))
   }
+  const shownOnThisGraph = (place: ButtonPlace): boolean => buttonNodeOf(place) !== undefined
   const buttonBoxHeights = new WeakMap<ButtonBox, number>()
   const [buttonBoxMeasureVersion, setButtonBoxMeasureVersion] = createSolidSignal(0)
   const buttonNoticeHeights = createMemo(() => {
@@ -2699,9 +2704,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const heights: Record<string, Record<string, number>> = {}
     const scale = editorViewport().scale
     for (const state of buttonPresses.states().values()) {
-      if (state.box === undefined || state.place.menu || !shownOnThisGraph(state.place)) continue
+      const node = buttonNodeOf(state.place)
+      if (state.box === undefined || state.place.menu || node === undefined) continue
       const height = buttonBoxHeights.get(state.box)
-      if (height !== undefined) (heights[state.place.nodeId] ??= {})[state.place.button] = height / scale
+      if (height !== undefined) (heights[node.id] ??= {})[state.place.button] = height / scale
     }
     return heights
   }, undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) })
@@ -6453,6 +6459,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     }
 
     let scene: Scene = { graphId: '', nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
+    buttonSceneNodes = () => scene.nodes
     createEffect(() => {
       pendingEdits(); docTick()
       const tab = activeTab()
@@ -6465,8 +6472,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       return { x: start.x, y: start.y, width: end.x - start.x, height: end.y - start.y }
     }
     buttonWorldRect = (place, notice) => {
-      if (!shownOnThisGraph(place)) return undefined
-      const node = scene.nodes.find((candidate) => candidate.id === place.nodeId)
+      const node = buttonNodeOf(place)
       if (node === undefined) return undefined
       if (place.menu) return { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height }
       const row = node.layout.rows.find((item) => item.kind === 'button' && item.buttonId === place.button)
@@ -6482,7 +6488,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       return { x: node.x + left, y: node.y + row.y + before, width: right - left, height: notice ? Math.max(...line.map((item) => item.height)) : row.height }
     }
     buttonFieldBox = (place) => {
-      const node = shownOnThisGraph(place) ? scene.nodes.find((candidate) => candidate.id === place.nodeId) : undefined
+      const node = buttonNodeOf(place)
       if (node === undefined) return undefined
       const tokens = renderer.getDesignTokens()
       const { fieldInsetX, fieldInsetY, portRowHeight } = tokens.rowGeometry

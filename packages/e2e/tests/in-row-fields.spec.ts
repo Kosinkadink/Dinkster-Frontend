@@ -1486,6 +1486,51 @@ async function openMixed(page: Page, buttons = false, hostDisabled?: 'unknown' |
   }, { buttons, hostDisabled })
 }
 
+test('node buttons keep entered availability and edits when opened in place', async ({ page }, testInfo) => {
+  for (const wired of [false, true]) for (const view of ['entered', 'open'] as const) {
+    await openMixed(page, true, wired ? 'wired' : undefined)
+    await page.evaluate(async (view) => {
+      const app = window.__dinksterTest!.app
+      const doc = structuredClone(app.activeTab()!.store.doc)
+      const body = doc.graphs.g0!
+      body.id = 'body' as never
+      body.name = 'Button tools'
+      body.boundary = { body: [] }
+      doc.graphs = {
+        body,
+        g0: { id: 'g0', name: 'Root', nodes: { box: { id: 'box', type: '#body', values: {} } }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 },
+      } as never
+      doc.view.graphs = {
+        g0: { nodes: { box: { position: { x: 40, y: 40 }, frame: { open: true } } } },
+        body: { nodes: { n1: { position: { x: 40, y: 40 } } } },
+      } as never
+      await app.openDocument(doc, 'Button tools')
+      if (view === 'entered') {
+        app.activeTab()!.graphStack.set(['g0', 'body'])
+        app.activeTab()!.instancePath.set(['box'])
+      }
+      window.__dinksterTest!.renderer!.setViewport({ x: 100, y: 80, scale: 1 })
+    }, view)
+    await expect.poll(() => page.evaluate((view) => window.__dinksterTest!.renderer!.getScene().graphId, view)).toBe(view === 'entered' ? 'body' : 'g0')
+    const ready = page.getByRole('button', { name: wired ? 'Mixed: Set steps' : 'Mixed: Add a step', exact: true })
+    const disabled = page.getByRole('button', { name: 'Mixed: Use preset', exact: true })
+    await page.screenshot({ path: testInfo.outputPath(`buttons-${view}-${wired}.png`), animations: 'disabled' })
+    await expect(disabled).toBeDisabled()
+    if (wired) {
+      await expect(ready).toBeDisabled()
+      expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.body!.nodes.n1!.values.steps)).toBe(20)
+      continue
+    }
+    await expect(ready).toBeEnabled()
+    await ready.focus()
+    await page.keyboard.press('Enter')
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.body!.nodes.n1!.values.steps)).toBe(21)
+    await page.getByTestId('graph-canvas').focus()
+    await page.keyboard.press('Control+z')
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.body!.nodes.n1!.values.steps)).toBe(20)
+  }
+})
+
 test('read-only node buttons keep their live face and refuse pointer and keyboard presses without editing', async ({ page }, testInfo) => {
   await openMixed(page, true)
   const buttonRect = () => page.evaluate(() => {
