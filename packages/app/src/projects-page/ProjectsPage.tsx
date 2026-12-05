@@ -1079,7 +1079,7 @@ export function ProjectsView(props: {
               </ProductTileGrid>
             </Show>
           </Show>
-          {problem(outputPage)}
+          {problem(outputPage, true)}
           {problem(availabilityPage, true)}
         </ProductProjectSection>
         </Show>
