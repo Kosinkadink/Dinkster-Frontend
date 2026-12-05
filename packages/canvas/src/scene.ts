@@ -559,6 +559,8 @@ export interface SceneLink {
   readonly boundary?: true
   /** Authored attachment, retained when its visible anchor is a junction. */
   readonly boundaryBinding?: BoundaryItem['binds']
+  /** Whole boundary item owning a frame wire drawn at one of its member pins. */
+  readonly boundaryItem?: string
   /** Concrete target input -> Inputs panel row for this construct binding. */
   readonly boundaryFields?: Readonly<Record<string, string>>
   /** Effective owner identity used by drilled occurrence gestures. */
@@ -3576,6 +3578,8 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
       const toPin = to.kind === 'boundary' ? layout.pins.find((pin) => pin.portId === to.item &&
         (pin.direction === 'out' || pin.repeatControl === 'until')) : undefined
       links.push({ ...link, id: scopedId('link', link.id), from: scopedEnd(link.from), to: scopedEnd(link.to),
+        // Keep ownership metadata, but never paint an entered-panel anchor where no frame socket exists.
+        ...(from.kind === 'boundary' && fromPin === undefined || to.kind === 'boundary' && toPin === undefined ? { hidden: true as const } : {}),
         source: { graphId: link.source?.graphId ?? graphId, id: link.source?.id ?? link.id,
           frameId: link.source === undefined ? node.id : scopedId('node', link.source.frameId),
           offsetX: (link.source?.offsetX ?? 0) + offsetX, offsetY: (link.source?.offsetY ?? 0) + offsetY },
@@ -3584,6 +3588,50 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
         x2: toPin ? frame.x + (toPin.innerX ?? toPin.x ?? width) : link.x2 + offsetX,
         y2: toPin ? frame.y + toPin.y : link.y2 + offsetY,
       })
+    }
+    for (const side of ['inputs', 'outputs'] as const) {
+      const direction = side === 'inputs' ? 'in' : 'out'
+      for (const item of boundaryItems(child.boundary, side)) {
+        for (const binding of [item.binds, ...(item.alsoBinds ?? [])]) {
+          if (binding.kind !== 'construct' || binding.viaReroute !== undefined) continue
+          const target = body.nodes.find((candidate) => candidate.id === binding.node)
+          const guide = body.links.find((link) => link.boundary &&
+            link.boundaryBinding !== undefined && boundaryBindingKey(link.boundaryBinding) === boundaryBindingKey(binding) &&
+            (side === 'inputs' ? link.from.kind === 'boundary' && link.from.item === item.id
+              : link.to.kind === 'boundary' && link.to.item === item.id))
+          if (target === undefined || guide === undefined || guide.hidden) continue
+          for (const wall of layout.pins) {
+            if (wall.direction !== direction || wall.portId === item.id) continue
+            const port = innerConstructAddress(child, binding, item.id, wall.portId, (inner) => input.resolve(inner.type))
+            const pin = port === undefined ? undefined : target.layout.pins.find((candidate) =>
+              candidate.direction === direction && !candidate.widgetTap && candidate.portId === port)
+            if (pin === undefined) continue
+            const innerEnd: SceneLinkEnd = { kind: 'port', node: scopedId('node', target.id), port: pin.portId }
+            const wallEnd: SceneLinkEnd = { kind: 'port', node: node.id, port: wall.portId }
+            if (links.some((link) => direction === 'in'
+              ? link.to.kind === 'port' && link.to.node === innerEnd.node && link.to.port === pin.portId
+              : link.from.kind === 'port' && link.from.node === innerEnd.node && link.from.port === pin.portId &&
+                link.to.kind === 'port' && link.to.node === node.id && link.to.port === wall.portId)) continue
+            const wallX = frame.x + (wall.innerX ?? wall.x ?? (direction === 'in' ? 0 : width))
+            const wallY = frame.y + wall.y
+            const innerX = target.x + offsetX + (pin.x ?? (direction === 'in' ? 0 : target.layout.width))
+            const innerY = target.y + offsetY + pin.y
+            const typeName = canonicalTypeIdOf(pin.type)
+            links.push({
+              id: scopedId('link', `${guide.id}:member:${wall.portId}`),
+              source: { graphId, id: guide.id, frameId: node.id, offsetX, offsetY },
+              from: direction === 'in' ? wallEnd : innerEnd,
+              to: direction === 'in' ? innerEnd : wallEnd,
+              x1: direction === 'in' ? wallX : innerX, y1: direction === 'in' ? wallY : innerY,
+              x2: direction === 'in' ? innerX : wallX, y2: direction === 'in' ? innerY : wallY,
+              fromType: pin.type, toType: pin.type,
+              ...(typeName === undefined ? {} : { typeName }),
+              boundary: true, boundaryBinding: binding, boundaryItem: item.id,
+              ...(pin.kept ? { dimmed: true as const, drivesValue: false as const } : {}),
+            })
+          }
+        }
+      }
     }
     reroutes.push(...body.reroutes.map((r) => ({ ...r, id: scopedId('reroute', r.id), x: r.x + offsetX, y: r.y + offsetY,
       source: { graphId: r.source?.graphId ?? graphId, id: r.source?.id ?? r.id,

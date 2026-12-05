@@ -51,7 +51,9 @@ import { canvasPaintTokens, defaultTokens, presentedType } from '../src/tokens.j
 import { TITLE_START, type TextMeasurer, type WidgetMeasure } from '../src/layout.js'
 import { layoutNodeBadges, subgraphBadge } from '../src/badges.js'
 import { hitTestPin } from '../src/hit.js'
+import { commandForScene } from '../src/interaction.js'
 import english from '../../app/src/locales/en.json'
+import { boundarySample, resolveBoundarySample } from '../../core/test/fixtures/boundary-sample.js'
 
 registerCatalog('en', english)
 
@@ -61,6 +63,54 @@ const readJson = (rel: string): unknown => JSON.parse(readFileSync(join(coreRoot
 const measure: TextMeasurer = (text) => text.length * 6
 const widgetMeasure: WidgetMeasure = (spec) =>
   spec.options['multiline'] === true ? { viewId: 'core.text', rows: 2 } : { viewId: 'core.line', rows: 1 }
+
+it('draws open-frame bindings only between visible sockets while retaining construct ownership', () => {
+  const sample = boundarySample(1)
+  const document: WorkflowDocument = { ...sample, view: { graphs: {
+    root: { nodes: { first: { position: { x: 460, y: 170 }, frame: { open: true } } } },
+    detail: { nodes: { sample: { position: { x: 200, y: 160 } } } },
+  } } }
+  const scene = buildScene({ document, graphId: 'root', resolve: documentResolver(document, resolveBoundarySample),
+    tokens: defaultTokens, measure, widgetMeasure })
+  const frame = scene.nodes.find((node) => node.id === 'first')!
+  const visible = scene.links.filter((link) => link.source?.frameId === frame.id && !link.hidden)
+  expect(visible).toHaveLength(15)
+  for (const [port, item, side] of [
+    ['mode.picture', 'mode', 'inputs'], ['mode.mix', 'mode', 'inputs'], ['source.gain', 'source', 'inputs'],
+    ['outputs.o0', 'outputs', 'outputs'], ['outputs.o1', 'outputs', 'outputs'], ['outputs.o2', 'outputs', 'outputs'],
+  ] as const) {
+    const link = visible.find((link) => side === 'inputs'
+      ? link.from.kind === 'port' && link.from.node === frame.id && link.from.port === port
+      : link.to.kind === 'port' && link.to.node === frame.id && link.to.port === port)!
+    expect(link).toBeDefined()
+    const inner = side === 'inputs' ? link.to : link.from
+    expect(inner).toMatchObject({ kind: 'port', port })
+    const invocation = commandForScene(scene, { command: 'link.disconnect', params: { graphId: 'root', linkId: link.id } }, document)
+    expect(invocation).toMatchObject({ command: 'boundary.unbind', params: {
+      graphId: 'detail', side, itemId: item, kind: 'construct', node: 'sample', port: item,
+    } })
+    const store = new DocumentStore(document, coreCommandRegistry())
+    expect(store.dispatch(invocation).ok).toBe(true)
+    expect(boundaryItems(store.doc.graphs.detail!.boundary, side).some((entry) => entry.id === item)).toBe(false)
+  }
+  for (const link of visible) {
+    for (const [end, direction, x, y] of [
+      [link.from, 'out', link.x1, link.y1], [link.to, 'in', link.x2, link.y2],
+    ] as const) {
+      expect(end.kind).toBe('port')
+      if (end.kind !== 'port') continue
+      const node = scene.nodes.find((node) => node.id === end.node)!
+      const side = node.id === frame.id ? direction === 'in' ? 'out' : 'in' : direction
+      const pin = node.layout.pins.find((pin) => pin.direction === side && pin.portId === end.port && !pin.widgetTap)
+      expect(pin, `${link.id}: ${end.node}.${end.port}`).toBeDefined()
+      expect([x, y]).toEqual([node.x + (pin!.innerX ?? pin!.x ?? (side === 'in' ? 0 : node.layout.width)), node.y + pin!.y])
+    }
+  }
+  for (const port of ['layers', 'nested', 'mode', 'outputs']) {
+    expect(scene.links.find((link) => link.source?.frameId === frame.id && link.boundaryBinding?.kind === 'construct' &&
+      link.boundaryBinding.port === port)).toMatchObject({ hidden: true, boundaryBinding: { node: 'sample', port } })
+  }
+})
 
 it('keeps inactive wall connections dimmed and warns only the wired use until Undo restores them', () => {
   const image: TypeExpr = { kind: 'concrete', name: 'IMAGE' }
