@@ -140,6 +140,37 @@ describe('RegionIterationInspector', () => {
     expect(root.textContent).not.toContain('This value is no longer kept.')
   })
 
+  it('does not invent a failed sibling for cancellation and keeps retained completed and cached values selectable', async () => {
+    mount(async (query: ValueQuery): Promise<ValuePeekResult> => query.nodeId.includes('[1]') || query.nodeId.includes('[2]')
+      ? { available: true, descriptor: { typeId: 'INT', value: query.nodeId.includes('[1]') ? 19 : 7 }, renditions: [] }
+      : { available: false, reason: 'not-retained', status: 410, error: 'Value is no longer retained' }, {
+      ...execution,
+      status: 'cancelled',
+      nodes: {
+        'outer[0]/source': { state: 'skipped' },
+        'outer[1]/source': { state: 'cached', outputs: { value: { typeId: 'INT', value: 19 } } },
+        'outer[2]/source': { state: 'done', outputs: { value: { typeId: 'INT', value: 7 } } },
+        'outer[3]/source': { state: 'skipped' },
+      },
+      regions: { outer: { kind: 'repeat', binding: 'zip', iterations: 4, iterationStates: { 0: 'cancelled', 1: 'cancelled', 2: 'cancelled', 3: 'cancelled' } } },
+    })
+    await vi.waitFor(() => expect(root.textContent).toContain('This iteration was cancelled.'))
+    expect(root.textContent).not.toMatch(/failed|no longer kept/i)
+    expect(root.querySelector('.region-iteration-value')).toBeNull()
+
+    for (const [index, value] of [[2, 19], [3, 7]]) {
+      root.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Iteration"]')!.click()
+      ;[...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')].find((entry) => entry.textContent === `Iteration ${index}`)!.click()
+      await vi.waitFor(() => expect(root.querySelector('.region-iteration-value')?.textContent).toBe(`Typewhole numberValue${value}`))
+      expect(root.textContent).not.toContain('This iteration was cancelled.')
+    }
+    root.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Iteration"]')!.click()
+    ;[...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')].find((entry) => entry.textContent === 'Iteration 4')!.click()
+    await vi.waitFor(() => expect(root.textContent).toContain('This iteration was cancelled.'))
+    expect(root.textContent).not.toMatch(/failed|no longer kept/i)
+    expect(root.querySelector('.region-iteration-value')).toBeNull()
+  })
+
   it('keeps an absent lifecycle total unknown instead of deriving it from observed iterations', () => {
     mount(undefined, {
       ...execution,

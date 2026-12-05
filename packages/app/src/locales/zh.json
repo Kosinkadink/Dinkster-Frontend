@@ -2346,7 +2346,7 @@
   "problems.queueRefused": "运行被拒绝",
   "problems.empty": "无。",
   "problems.hint.code": "诊断代码：{code}",
-  "regionInspector.cancelledByFailure": "另一轮迭代失败时已停止。",
+  "regionInspector.cancelled": "此轮迭代已取消。",
   "regionInspector.cancelledByIteration": "第 {index} 轮迭代失败时已停止。",
   "regionInspector.empty": "此区域没有保留的迭代活动可用。",
   "regionInspector.iteration": "迭代 {index}",
