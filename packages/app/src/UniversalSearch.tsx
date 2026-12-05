@@ -117,7 +117,7 @@ export function UniversalSearch(props: { app: AppState }) {
         groupOrder = next.filter((group) => !initialPending.has(group.id)).map((group) => group.id)
         firstPublication = false
       }
-      groupOrder = [...groupOrder, ...next.filter((group) => !groupOrder.includes(group.id) && group.results.length > 0).map((group) => group.id)]
+      groupOrder = [...groupOrder, ...next.filter((group) => !groupOrder.includes(group.id) && (group.results.length > 0 || group.status === 'error')).map((group) => group.id)]
       const position = (id: string) => { const at = groupOrder.indexOf(id); return at < 0 ? groupOrder.length : at }
       setGroups([...next].sort((a, b) => position(a.id) - position(b.id)))
     },
@@ -139,7 +139,6 @@ export function UniversalSearch(props: { app: AppState }) {
     }
     return { groups: groups().filter((group) => chosen === 'all' || group.id === chosen).flatMap<{ readonly group: SearchGroup; readonly id: string; readonly label: string; readonly rows: readonly (RowRef & { readonly key: string })[]; readonly note?: JSX.Element }>((group) => {
       if (group.status === 'pending' || group.status === 'loading') return []
-      if (initialPending.has(group.id) && group.results.length === 0) return []
       if (group.results.length === 0 && group.status !== 'error') return []
       const short = chosen === 'all' && !expanded().has(group.id) && group.results.length > SHOWN
       return [{
@@ -215,6 +214,7 @@ export function UniversalSearch(props: { app: AppState }) {
     { id: 'all', label: message('search.kind.all') },
     ...[...props.app.searchRegistry.list()]
       .filter((provider) => groupOrder.includes(provider.id))
+      .filter((provider) => !initialPending.has(provider.id) || groups().some((group) => group.id === provider.id && group.results.length > 0))
       .sort((a, b) => groupOrder.indexOf(a.id) - groupOrder.indexOf(b.id))
       .filter((provider) => !typed() || kind() === provider.id || groups().some((group) => group.id === provider.id && (group.status !== 'ready' || group.results.length > 0)))
       .map((provider) => {
