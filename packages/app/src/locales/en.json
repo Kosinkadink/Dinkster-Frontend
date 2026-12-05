@@ -3677,5 +3677,6 @@
   "canvas.wire.estimate": "{description} (estimate from {sources})",
   "canvas.wire.sources.asset": "asset facts",
   "canvas.wire.sources.run": "last run",
-  "canvas.wire.sources.both": "asset facts and last run"
+  "canvas.wire.sources.both": "asset facts and last run",
+  "canvas.conversion.unavailable": "Not converted: {fields}. A needed value is not known until a run."
 }

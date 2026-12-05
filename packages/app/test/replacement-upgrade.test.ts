@@ -517,16 +517,20 @@ describe('native open-time replacement', () => {
     }
   })
 
-  it('runs exposed choice edits in their inner occurrence and keeps unknown steps quiet without hiding bad formulas', async () => {
+  it('converts exposed choice edits in their occurrence and reports only unavailable conversions locally', async () => {
     const backend = app.backends.get()[0]!
     backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: { Current: { body: [
       { kind: 'state', id: 'last_width', type: { kind: 'concrete', types: ['INT'] }, partOfRun: false },
       { kind: 'choice', id: 'mode', default: 'mask', shared: [], options: [
         { key: 'mask', rows: [{ kind: 'input', id: 'amount', type: { kind: 'concrete', types: ['INT'] }, default: 7, widget: { type: 'NUMBER', min: 0 } }] },
-        { key: 'edges', rows: [{ kind: 'input', id: 'remaining', type: { kind: 'concrete', types: ['INT'] }, default: 0, widget: { type: 'NUMBER', min: 0 } }] },
+        { key: 'edges', rows: [
+          { kind: 'input', id: 'remaining', type: { kind: 'concrete', types: ['INT'] }, default: 0, widget: { type: 'NUMBER', min: 0 } },
+          { kind: 'input', id: 'copied', type: { kind: 'concrete', types: ['INT'] }, default: 0, widget: { type: 'NUMBER', min: 0 } },
+        ] },
         { key: 'other', rows: [{ kind: 'input', id: 'unavailable', type: { kind: 'concrete', types: ['INT'] } }] }],
       onEdit: [
-        { step: 'set', field: 'mode.remaining', value: { formula: "(last_width - mode.amount if last_width != None else mode.unavailable) if previous(mode) == 'mask' and mode == 'edges' else mode.remaining" } },
+        { step: 'set', field: 'mode.remaining', value: { formula: "last_width - mode.amount if previous(mode) == 'mask' and mode == 'edges' else mode.remaining" } },
+        { step: 'set', field: 'mode.copied', value: { formula: 'mode.amount + 2' } },
         { step: 'set', field: 'mode.amount', value: { formula: "last_width - mode.remaining if previous(mode) == 'edges' and mode == 'mask' else mode.amount" } },
       ] },
     ] } } }))
@@ -538,7 +542,7 @@ describe('native open-time replacement', () => {
         }, boundary: { body: [{ kind: 'input', id: 'renamed', binds: { kind: 'construct', node: 'crop', port: 'mode' } }] } }
         await app.openDocument({ ...source, graphs: {
           g0: { ...source.graphs.g0, links: {}, nodes: {
-            first: { id: 'first', type: '#outer', values: { 'choice.amount': 19 }, dynamic: { choice: { selected: 'mask' } } },
+            first: { id: 'first', type: '#outer', values: { 'choice.amount': 19, 'choice.remaining': 83 }, dynamic: { choice: { selected: 'mask' } } },
             second: { id: 'second', type: '#outer', values: { 'choice.amount': 41 }, dynamic: { choice: { selected: 'mask' } } },
           } },
           outer: { ...inner, id: 'outer', nodes: { use: { id: 'use', type: '#inner', values: {} } },
@@ -555,12 +559,25 @@ describe('native open-time replacement', () => {
         const after = tab.store.doc
         expect(after.graphs.g0!.nodes.first!.dynamic?.choice?.selected).toBe('edges')
         expect(after.graphs.g0!.nodes.first!.values['choice.amount']).toBe(19)
-        expect(after.graphs.g0!.nodes.first!.values['choice.remaining']).toBe(width === undefined ? undefined : 301)
+        expect(after.graphs.g0!.nodes.first!.values['choice.remaining']).toBe(width === undefined ? 83 : 301)
+        expect(after.graphs.g0!.nodes.first!.values['choice.copied']).toBe(21)
+        expect(app.conversionNotices.get().filter((notice) => notice.tab === tab)).toEqual(width === undefined
+          ? [expect.objectContaining({ graphId: 'g0', nodeId: 'first', labels: ['remaining'] })] : [])
         expect(after.graphs.g0!.nodes.second).toEqual(before.graphs.g0!.nodes.second)
         expect(after.graphs.outer).toEqual(before.graphs.outer)
         expect(after.graphs.inner).toEqual(before.graphs.inner)
+        if (width === undefined) {
+          await app.dispatchEditTo(tab, { command: 'node.setValue', params: {
+            graphId: 'g0', nodeId: 'first', inputId: 'choice.copied', value: 47,
+          } })
+          expect(app.conversionNotices.get().filter((notice) => notice.tab === tab)).toEqual([])
+          expect(tab.store.undo()).toBe(true)
+          expect(tab.store.doc).toEqual(after)
+        }
         expect(tab.store.undo()).toBe(true)
         expect(tab.store.doc).toEqual(before)
+        expect(app.conversionNotices.get().filter((notice) => notice.tab === tab)).toEqual([])
+        expect(tab.store.canUndo).toBe(false)
         expect(tab.store.redo()).toBe(true)
         expect(tab.store.doc).toEqual(after)
         if (width !== undefined) {
