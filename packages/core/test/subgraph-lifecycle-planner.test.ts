@@ -484,10 +484,8 @@ describe('occurrence topology lifecycle guards', () => {
   }
 
   it.each([
-    ['owner path hop', 'root', [] as string[], ['owner']],
     ['occurrence link endpoint', 'body', ['owner'], ['sink']],
     ['occurrence suppression target', 'body', ['owner'], ['sink']],
-    ['occurrence dynamic member owner', 'root', [] as string[], ['owner']],
   ])('extract refuses a selection intersecting an %s', (_label, graphId, instancePath, nodeIds) => {
     const initial = topologyDocument()
     const session = createLocalSession(initial, coreCommandRegistry())
@@ -496,6 +494,73 @@ describe('occurrence topology lifecycle guards', () => {
     expect(outcome.ok).toBe(false)
     if (!outcome.ok) expect(outcome.diagnostics.map((diagnostic) => diagnostic.code)).toContain('subgraph.extract.occurrenceTopologyIntersect')
     expect(session.doc).toBe(before)
+  })
+
+  it('wraps an already wired Repeat without changing its counter, shared body or outside wire, and undoes in one step', () => {
+    for (const linked of [false, true]) for (const withPlainNode of [false, true]) {
+      const initial = topologyDocument()
+      initial.view.graphs.root.nodes = { owner: {}, selected: {}, outside: {} }
+      initial.graphs.root.nodes.owner.region = { kind: 'repeat', countPort: '$times' }
+      initial.graphs.root.nodes.owner.values.$times = 3
+      if (linked) initial.graphs.root.nodes.sibling = { id: 'sibling', type: '#body', values: {} }
+      initial.graphs.body.boundary = boundaryOf([], [{ id: 'out', binds: { kind: 'port', ...port('producer', 'out') } }])
+      initial.graphs.root.links.leaving = link('leaving', port('owner', 'out'), port('outside', 'in'))
+      initial.occurrenceTopologies!.owner.links.counter = {
+        id: 'counter', from: { kind: 'body', endpoint: port('$region', 'index') },
+        to: { kind: 'body', endpoint: port('sink', 'index') },
+      }
+      const session = createLocalSession(initial, coreCommandRegistry())
+      const selection = withPlainNode ? ['owner', 'selected'] : ['owner']
+      const outcome = session.dispatch(extractInvocation(initial, 'root', selection))
+      expect(outcome.ok, JSON.stringify(outcome.diagnostics)).toBe(true)
+      const wrapped = session.doc
+      const moved = Object.values(wrapped.graphs.g0!.nodes).find((node) => node.type === '#body')!
+      const topology = wrapped.occurrenceTopologies![occurrenceKey({ instancePath: ['n20' as never], node: moved.id })]!
+      expect(topology.links).toEqual(initial.occurrenceTopologies!.owner.links)
+      expect(topology.suppressedDeliveries).toEqual(initial.occurrenceTopologies!.owner.suppressedDeliveries)
+      expect(moved.region).toEqual(initial.graphs.root.nodes.owner.region)
+      expect(wrapped.graphs.body).toEqual(initial.graphs.body)
+      expect(wrapped.graphs.root!.links.leaving!.from).toEqual(port('n20', 'out'))
+      expect(boundaryItems(wrapped.graphs.g0!.boundary, 'outputs')[0]!.binds).toEqual({ kind: 'port', ...port(moved.id, 'out') })
+      expect(checkDocument(wrapped)).toEqual([])
+      expect(session.undo()).toBe(true)
+      expect(session.doc).toEqual({ ...initial, graphs: {
+        ...initial.graphs, root: { ...initial.graphs.root, nextOrdinal: 21 },
+      } })
+      expect(session.redo()).toBe(true)
+      expect(session.doc).toEqual(wrapped)
+    }
+    for (const withSource of [false, true]) for (const nested of [false, true]) {
+      const initial = flattenDocument()
+      initial.graphs.body.nodes.a.type = 'BodyNode'
+      delete initial.graphs.root.links.tap
+      initial.graphs.root.boundary = boundaryOf([], boundaryItems(initial.graphs.root.boundary, 'outputs'))
+      initial.graphs.root.nodes.occurrence.region = { kind: 'repeat', countPort: '$times' }
+      const owner = { instancePath: nested ? ['shell' as never] : [], node: 'occurrence' as never }
+      if (nested) {
+        initial.graphs.wrapper = graph({ id: 'wrapper' as never, nodes: {
+          shell: { id: 'shell' as never, type: '#root', values: {} },
+        } })
+        initial.view.graphs.wrapper = { nodes: { shell: {} } }
+        ;(initial as { root: string }).root = 'wrapper'
+      }
+      const projected = effectiveOccurrenceTopology(initial, flattenResolver, owner).projectedParentLinks
+      initial.occurrenceTopologies = { [occurrenceKey(owner)]: {
+        owner, bodyGraph: 'body', nextOrdinal: 0, links: {},
+        suppressedDeliveries: projected.flatMap(({ identity }) => identity.kind === 'parentLeg'
+          ? [{ kind: 'projectedLeg', delivery: identity.delivery, route: identity.route }] : []),
+      } }
+      expect(projected.length).toBeGreaterThan(0)
+      const session = createLocalSession(initial, coreCommandRegistry())
+      const outcome = session.dispatch(extractInvocation(initial, 'root',
+        withSource ? ['occurrence', 'source'] : ['occurrence'], owner.instancePath))
+      expect(outcome.ok, JSON.stringify(outcome.diagnostics)).toBe(true)
+      const topology = Object.values(session.doc.occurrenceTopologies!)[0]!
+      const after = effectiveOccurrenceTopology(session.doc, flattenResolver, topology.owner)
+      expect(after.diagnostics.filter((diagnostic) => diagnostic.severity === 'error')).toEqual([])
+      expect(after.projectedParentLinks).toEqual([])
+      expect(checkDocument(session.doc)).toEqual([])
+    }
   })
 })
 

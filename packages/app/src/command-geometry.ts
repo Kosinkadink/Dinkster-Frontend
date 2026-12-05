@@ -1,7 +1,7 @@
 import { boundaryPositions, buildScene, CanvasRenderer, frameBoundaryGrowthCommands, groupItemGeometry, type BuildSceneInput } from '@dinkster/canvas'
 import { coreCommandRegistry, createTransactionBuilder, executeCommand, jsonSameValue, subgraphDefIdOf, type BoundaryPositionResolver, type CommandInvocation, type GroupGeometryResolver, type Json, type JsonObject, type NodeHeightResolver, type WorkflowDocument } from '@dinkster/core'
 
-/** Opening and boundary edits carry their geometry in the person's undo step. */
+/** Frame navigation and boundary edits carry their complete geometry together. */
 export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocument,
   invocation: CommandInvocation, input: (document: WorkflowDocument, graphId: string) => BuildSceneInput): CommandInvocation[] {
   const room: CommandInvocation[] = []
@@ -27,7 +27,9 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
     }
     graphOrder.push(graphId)
   }
-  if (requested.size > 0) Object.keys(after.view.graphs).forEach(orderGraph)
+  if (requested.size > 0 || Object.entries(after.view.graphs).some(([graphId, view]) =>
+    before.graphs[graphId] === undefined && Object.values(view.nodes).some((node) => node.frame?.open === true)))
+    Object.keys(after.view.graphs).forEach(orderGraph)
   const commands = coreCommandRegistry()
   const sceneOf = (document: WorkflowDocument, graphId: string) => {
     const sceneInput = input(document, graphId)
@@ -78,7 +80,10 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
         node.y + node.layout.height <= frame.y)
       const displaced: { node: typeof candidates[number]; side: keyof typeof distances }[] = []
       const placed = ({ node, side }: typeof displaced[number], distance = distances[side]) => ({
-        x: node.x + (side === 'left' ? -distance : side === 'right' ? distance : 0),
+        x: side === 'top' || side === 'bottom' ? node.boundary === 'outputs'
+          ? Math.max(node.x, frame.x + frame.layout.width + gap) : node.boundary === 'inputs'
+            ? Math.min(node.x, frame.x - node.layout.width - gap) : node.x
+          : node.x + (side === 'left' ? -distance : distance),
         y: node.y + (side === 'top' ? -distance : side === 'bottom' ? distance : 0),
         layout: node.layout,
       })
@@ -110,7 +115,8 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
             }
           }
           // Joining a side retains its arrangement; compare the new node's own clearance cost.
-          return { ...choice, distance, cost: distance }
+          const target = placed({ node, side: choice.side }, distance)
+          return { ...choice, distance, cost: Math.hypot(target.x - node.x, target.y - node.y) }
         }).sort((a, b) => a.cost - b.cost)
         const { side, distance } = choices[0]!
         distances[side] = distance
@@ -132,12 +138,17 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
         ...displaced.filter(({ node }) => node.boundary !== undefined).map((entry) => [entry.node.boundary!, position(entry)]),
       ])
       if (Object.keys(neighbours).length === 0 && Object.keys(boundaryNeighbours).length === 0) continue
+      // A new graph has no persisted automatic position yet for Close to restore.
+      if (before.graphs[graphId] === undefined) for (const { node } of displaced) {
+        if (node.boundary !== undefined)
+          append({ command: 'view.moveBoundaryNode', params: { graphId, side: node.boundary, position: { x: node.x, y: node.y } } })
+      }
       const command: CommandInvocation = { command: 'view.setSubgraphFrame', params: { graphId, nodeId: id, open: true, neighbours,
         ...(Object.keys(boundaryNeighbours).length === 0 ? {} : { boundaryNeighbours }) } }
       append(command)
     }
     // A vacated original spot may have acquired a peer while the frame was open.
-    // Keep that displacement just like a deliberate move, in the same undo step.
+    // Keep that displacement just like a deliberate move.
     for (const view of Object.values(before.view.graphs[graphId]?.nodes ?? {})) {
       for (const boundary of [false, true]) {
         const records = boundary ? view.frame?.boundaryNeighbours : view.frame?.neighbours
@@ -148,7 +159,9 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
           const restored = createTransactionBuilder(working)
           const path = ['view', 'graphs', graphId, boundary ? 'boundary' : 'nodes', id]
           if (displacement.before !== undefined) restored.set([...path, 'position'], displacement.before)
-          else restored.remove(boundary ? path : [...path, 'position'])
+          else if (boundary ? working.view.graphs[graphId]?.boundary?.[id as 'inputs' | 'outputs'] !== undefined
+            : working.view.graphs[graphId]?.nodes[id]?.position !== undefined)
+            restored.remove(boundary ? path : [...path, 'position'])
           const items = (document: WorkflowDocument) => groupItemGeometry(sceneOf(document, graphId))
             .filter((item) => item.kind === 'boundary' || item.kind === 'nodes' && document.graphs[graphId]?.nodes[item.id] !== undefined)
           const kind = boundary ? 'boundary' : 'nodes'

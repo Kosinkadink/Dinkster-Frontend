@@ -81,6 +81,7 @@ export interface NodePreview {
   readonly height?: number
   readonly status?: 'loading' | 'unavailable' | 'failed'
   readonly statusMessage?: string
+  readonly statusCaption?: string
   /** Keep the initial file's picture space fixed while its selection and decode finish. */
   readonly reservePanel?: true
   /** Total image count for a list or pageable execution output. */

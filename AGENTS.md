@@ -10,6 +10,10 @@ A change edits a document only when a fact a reader relies on changes, and it ed
 
 Update the active document that owns current behavior.
 
+# Performance guidance
+
+Apply the scoped performance rules when editing [application loading and workers](packages/app/AGENTS.md), [canvas gestures and retained painting](packages/canvas/AGENTS.md), [shared backend reads](packages/client/AGENTS.md) or [Problems and scrollbar rendering](packages/ui/AGENTS.md). Each rule names its measured cost and existing regression check or diagnostic.
+
 # Locale catalogs
 
 The only application locale catalogs are `en.json` and `zh.json`; adding any other locale file requires an explicit user ruling.

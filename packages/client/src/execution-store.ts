@@ -12,6 +12,7 @@
 import {
   createSignal,
   diag,
+  documentIdentityOf,
   executionKey,
   isControlEvent,
   parseOccurrenceKey,
@@ -897,8 +898,8 @@ export class ExecutionStore {
       }
       case 'error': {
         if (this.isAuthoritativeTerminal(state)) return
-        const occKey = event.runtimeNodeId
-          ? state.artifact?.provenance.toSource[event.runtimeNodeId]
+        const occurrence = event.runtimeNodeId
+          ? documentIdentityOf(event.runtimeNodeId, state.artifact?.provenance.toSource)?.occurrence
           : undefined
         const nodes: Record<string, NodeProgress> = event.runtimeNodeId
           ? {
@@ -913,7 +914,7 @@ export class ExecutionStore {
           runtime: event.detail,
           anchor: {
             execution: event.execution,
-            ...(occKey ? { occurrence: parseOccurrenceKey(occKey) } : {}),
+            ...(occurrence === undefined ? {} : { occurrence }),
           },
           ...(event.runtimeNodeId ? { data: { runtimeId: event.runtimeNodeId } } : {}),
         })

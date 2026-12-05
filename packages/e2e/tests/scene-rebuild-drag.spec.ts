@@ -36,6 +36,27 @@ async function pinPoint(
 }
 
 test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    const NativeWorker = window.Worker
+    const progress = { completed: 0, pending: 0 }
+    Object.assign(window, { sceneRebuildProgress: progress })
+    window.Worker = class extends NativeWorker {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options)
+        if (!String(url).includes('workflow-scenes-worker-entry')) return
+        const pending = new Set<number>()
+        const send = this.postMessage.bind(this)
+        this.postMessage = (data: { id: number; answers?: unknown; cancel?: boolean }) => {
+          if (!data.answers && !data.cancel && !pending.has(data.id)) { pending.add(data.id); progress.pending++ }
+          send(data)
+        }
+        this.addEventListener('message', ({ data }) => {
+          if (data.reads !== undefined || !pending.delete(data.id)) return
+          queueMicrotask(() => { progress.pending--; progress.completed++ })
+        })
+      }
+    }
+  })
   await page.goto('/')
   await waitForWorkspaceReady(page)
   const failures = await page.evaluate(async () => {
@@ -43,7 +64,13 @@ test.beforeEach(async ({ page }) => {
     const schemaOf = (type: string, items: unknown[]) =>
       ({ type, displayName: type, category: 'test', source: 'v3', isOutputNode: false, body: items })
     window.__dinksterTest!.app.registerSchemas([
-      schemaOf('RebuildSrcTest', [{ kind: 'output', id: 'out', type: IMAGE }]),
+      schemaOf('RebuildSrcTest', [
+        { kind: 'input', id: 'rate', type: { kind: 'concrete', name: 'FLOAT' }, default: 48,
+          widget: { widgetType: 'FLOAT', options: {}, default: 48 } },
+        { kind: 'input', id: 'fps', type: { kind: 'concrete', name: 'FLOAT' }, default: 24,
+          automatic: { formula: 'rate / 4' }, widget: { widgetType: 'FLOAT', options: {}, default: 24 } },
+        { kind: 'output', id: 'out', type: IMAGE },
+      ]),
       schemaOf('RebuildSnkTest', [{ kind: 'input', id: 'in', type: IMAGE, optional: false }]),
     ] as never)
     return (await window.__dinksterTest!.app.openDocument({
@@ -80,7 +107,10 @@ test.beforeEach(async ({ page }) => {
   await identityViewport(page)
 })
 
-test('a link drag survives a rebuild that leaves the displayed graph unchanged', async ({ page }) => {
+test('a link drag survives equal rebuilt contexts but cancels for changed context or layout', async ({ page }, info) => {
+  const progress = () => page.evaluate(() =>
+    (window as unknown as { sceneRebuildProgress: { completed: number; pending: number } }).sceneRebuildProgress)
+  await expect.poll(async () => (await progress()).pending).toBe(0)
   const from = await pinPoint(page, 'src', 'out', 'out')
   const to = await pinPoint(page, 'snk', 'in', 'in')
   await page.mouse.move(from.x, from.y)
@@ -95,6 +125,7 @@ test('a link drag survives a rebuild that leaves the displayed graph unchanged',
   // Mid-drag, edit the OTHER graph: docTick fires, the displayed graph's
   // scene rebuilds with identical content - the same shape a workspace
   // session swap produces.
+  const completed = (await progress()).completed
   const moved = await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     return (await app.dispatchTo(app.activeTab()!, {
@@ -103,16 +134,38 @@ test('a link drag survives a rebuild that leaves the displayed graph unchanged',
     })).ok
   })
   expect(moved).toBe(true)
+  await expect.poll(async () => (await progress()).completed).toBeGreaterThan(completed)
+  await expect.poll(async () => (await progress()).pending).toBe(0)
 
   // The drag is still alive: its ghost noodle survived the rebuild.
   const ghostAfter = await page.evaluate(() =>
     (window.__dinksterTest!.renderer!.getOverlay() as { ghostLink?: object }).ghostLink !== undefined)
   expect(ghostAfter).toBe(true)
+  await page.screenshot({ path: info.outputPath('drag-after-equal-rebuild.png') })
 
   await page.mouse.up()
+  await expect.poll(() => page.evaluate(() =>
+    Object.values(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.links).some((l) =>
+      'node' in l.from && l.from.node === 'src' && 'node' in l.to && l.to.node === 'snk' && l.to.port === 'in'))).toBe(true)
   const links = await page.evaluate(() =>
     Object.values(window.__dinksterTest!.app.activeTab()!.store.doc.graphs['g0']!.links))
-  expect(links.some((l) =>
-    'node' in l.from && l.from.node === 'src' &&
-    'node' in l.to && l.to.node === 'snk' && l.to.port === 'in')).toBe(true)
+
+  for (const invocation of [
+    { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'src', inputId: 'rate', value: 72 } },
+    { command: 'node.move', params: { graphId: 'g0', positions: { snk: { x: 600, y: 150 } } } },
+  ]) {
+    await expect.poll(async () => (await progress()).pending).toBe(0)
+    const input = await pinPoint(page, 'snk', 'in', 'in')
+    await page.mouse.move(input.x, input.y)
+    await page.mouse.down()
+    await page.mouse.move(900, 700)
+    expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getOverlay().ghostLink !== undefined)).toBe(true)
+    expect(await page.evaluate(async (invocation) => {
+      const app = window.__dinksterTest!.app
+      return (await app.dispatchTo(app.activeTab()!, invocation as never)).ok
+    }, invocation)).toBe(true)
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getOverlay().ghostLink !== undefined)).toBe(false)
+    await page.mouse.up()
+    expect(await page.evaluate(() => Object.values(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.links))).toEqual(links)
+  }
 })

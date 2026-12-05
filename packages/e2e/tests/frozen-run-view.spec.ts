@@ -32,6 +32,50 @@ const openRun = async (page: Page) => {
   await identityViewport(page)
 }
 
+test('dimmed node bodies hide wires passing behind them', async ({ page }) => {
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app, run = [...app.store.executions.get().values()][0]!
+    app.store.apply({ kind: 'completed', execution: run.ref, timestamp: Date.now() })
+  })
+  await openRun(page)
+  await expect.poll(() => page.evaluate(() => [...window.__dinksterTest!.renderer!.getInactiveNodes() ?? []])).toEqual(['n2'])
+  const changedPixels = await page.evaluate(() => {
+    const handle = window.__dinksterTest!.renderer!
+    const renderer = handle as typeof handle & {
+      setScene(scene: ReturnType<typeof handle.getScene>): void
+      setInactiveNodes(nodes: ReadonlySet<string> | undefined): void
+      setScopeHighlight(scope: { nodes: ReadonlySet<string>; reroutes: ReadonlySet<string> } | undefined): void
+      renderNow(): void
+    }
+    const original = renderer.getScene()
+    const nodes = original.nodes.map((node) => node.id === 'n2' ? { ...node, x: 310, y: 175 } : node)
+    const scene = { ...original, nodes }
+    const node = nodes.find((entry) => entry.id === 'n2')!
+    const canvas = document.querySelector<HTMLCanvasElement>('[data-testid="graph-canvas"]')!
+    const ratio = canvas.width / canvas.clientWidth
+    const read = () => canvas.getContext('2d')!.getImageData(
+      Math.round((node.x + 10) * ratio), Math.round((node.y + 10) * ratio),
+      Math.floor((node.layout.width - 20) * ratio), Math.floor((node.layout.height - 20) * ratio),
+    ).data
+    const differences: number[] = []
+    for (const scope of [false, true]) {
+      renderer.setInactiveNodes(scope ? undefined : new Set(['n2']))
+      renderer.setScopeHighlight(scope ? { nodes: new Set(['n0', 'n1']), reroutes: new Set() } : undefined)
+      renderer.setScene(scene)
+      renderer.renderNow()
+      const wired = read()
+      renderer.setScene({ ...scene, links: [] })
+      renderer.renderNow()
+      const unwired = read()
+      differences.push(wired.reduce((count, value, index) => count + Number(value !== unwired[index]), 0))
+    }
+    renderer.setScene(original)
+    renderer.setScopeHighlight(undefined)
+    return differences
+  })
+  expect(changedPixels).toEqual([0, 0])
+})
+
 test.beforeEach(async ({ page }) => {
   await page.route(/\/api\//, (route) => route.fulfill({ status: 503, json: {} }))
   await page.route('**/api/nodes*', (route) => route.fulfill({ json: {

@@ -2763,6 +2763,26 @@ export class AppState {
   /** Default backend's connection (single-backend code path; always exists). */
   readonly connection: Backend['connection']
   readonly store = new ExecutionStore()
+  readonly iterationSelections = createSignal<Readonly<Record<string, Readonly<Record<string, number>>>>>({})
+
+  selectRegionIteration(execution: ExecutionState, runtimeId: string, index: number): void {
+    this.iterationSelections.update((runs) => {
+      const selected = { ...runs[execution.key] }
+      const parts = runtimeId.split('/')
+      for (const [depth, part] of parts.entries()) {
+        const match = /\[(\d+)\]$/.exec(part)
+        if (match === null) continue
+        const parent = [...parts.slice(0, depth), part.slice(0, match.index)].join('/')
+        selected[parent] = Number(match[1])
+      }
+      for (const id of Object.keys(selected)) {
+        if (id.startsWith(`${runtimeId}[`)) delete selected[id]
+      }
+      selected[runtimeId] = index
+      return { ...runs, [execution.key]: selected }
+    })
+  }
+
   /** Default backend's scoped client. */
   readonly scopedClient: RefreshableScopedClient
   /** UI-neutral live prompt inventory captured from the active tab's backend. */
@@ -7739,7 +7759,7 @@ export class AppState {
     origin: 'edit' | 'automatic' = 'edit', yieldControl?: () => Promise<void>): CommandOutcome | Promise<CommandOutcome> {
     if (isReadOnlyTab(tab) && !this.frozenPresentationCommand(invocation)) return this.refuseFrozenEdit(tab)
     if (origin === 'edit') invocation = this.withListCountAnswers(tab, invocation)
-    const editsFrame = (edit: CommandInvocation): boolean => edit.command.startsWith('boundary.') || edit.command === 'view.setSubgraphFrame' ||
+    const editsFrame = (edit: CommandInvocation): boolean => edit.command.startsWith('boundary.') || edit.command === 'view.setSubgraphFrame' || edit.command === 'subgraph.extract' ||
       edit.command === 'batch' && Array.isArray((edit.params as JsonObject)?.invocations) &&
         ((edit.params as JsonObject).invocations as unknown as CommandInvocation[]).some(editsFrame)
     const before = tab.store.doc
@@ -7755,7 +7775,8 @@ export class AppState {
         if (growth.length > 0) {
           const leading = invocation.command === 'batch'
             ? (invocation.params as JsonObject)['invocations'] as readonly Json[] : [invocation as unknown as Json]
-          invocation = { ...invocation, command: 'batch', params: { invocations: [...leading, ...growth] as unknown as Json[] } }
+          invocation = { ...invocation, command: invocation.command === 'view.setSubgraphFrame' ? 'view.navigate' : 'batch',
+            params: { invocations: [...leading, ...growth] as unknown as Json[] } }
         }
       }
     }

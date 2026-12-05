@@ -5,7 +5,7 @@ import { createLocalSession } from '../src/commands/session.js'
 import { DocumentStore } from '../src/commands/store.js'
 import { compile, documentNodeResolver, scopeClosure } from '../src/compile/compile.js'
 import { semanticHashOf } from '../src/compile/hash.js'
-import { occurrenceTypeSolver } from '../src/compile/occurrence-solve.js'
+import { occurrenceTypeSolver, solveOccurrenceTypes } from '../src/compile/occurrence-solve.js'
 import { validateDinksterGraph, type DinksterGraphValidationContext, type DinksterGraphWire, type DinksterNodeEntryWire } from '../src/compile/dinkster-graph.js'
 import type { GraphDef, Json, RegionContract, WorkflowDocument } from '../src/format/document.js'
 import { loadDocument } from '../src/format/migrate.js'
@@ -614,6 +614,74 @@ describe('region compile lowering', () => {
     if (!('region' in entry)) throw new Error('Expected repeating frame')
     expect(entry.region.body.nodes.wired).toEqual({ nodeType: 'Marked', inputs: { value: 7 }, fixedSeedInputs: ['value'] })
     expect(entry.region.body.nodes.typed).toEqual({ nodeType: 'Marked', inputs: { value: 7 } })
+  })
+
+  it('diagnoses only known unequal side-by-side Repeat inputs before running', () => {
+    for (const [first, second, binding, mismatch] of [
+      [3, 2, undefined, true], [0, 2, 'zip', true], [3, 3, 'zip', false],
+      [0, 0, 'zip', false], [undefined, 2, 'zip', false], [3, undefined, 'zip', false],
+      [3, 2, 'cross', false], [3, 2, 'broadcast', false],
+    ] as const) {
+      const document = structuredClone(documentWith({ kind: 'repeat', elementPorts: ['item', 'other'],
+        ...(binding === undefined ? {} : { binding }),
+      }))
+      const root = document.graphs.root!
+      ;(root.nodes as Record<string, unknown>).first = { id: 'first', type: 'FirstList', values: {} }
+      ;(root.nodes as Record<string, unknown>).second = { id: 'second', type: 'SecondList', values: {} }
+      ;(root.links as Record<string, unknown>).wireFirst = { id: 'wireFirst', from: { node: 'first', port: 'out' }, to: { node: 'n0', port: 'item' } }
+      ;(root.links as Record<string, unknown>).wireSecond = { id: 'wireSecond', from: { node: 'second', port: 'out' }, to: { node: 'n0', port: 'other' } }
+      const resolver = (type: string): NodeSchema | undefined => {
+        if (type !== 'FirstList' && type !== 'SecondList') return resolve(type)
+        const count = type === 'FirstList' ? first : second
+        return { ...producerSchema, type, body: [{ kind: 'output', id: 'out', type: { kind: 'list', element: TYPE },
+          ...(count === undefined ? {} : { listCount: count }) }] }
+      }
+      const solved = solveOccurrenceTypes(document, resolver, 'root', [])!
+      expect(solved.listCountOf('n0' as never, 'input', 'item')).toBe(first)
+      expect(solved.listCountOf('n0' as never, 'input', 'other')).toBe(second)
+      const problems = solved.diagnostics.filter((problem) => problem.code === 'solve.region.unequalCounts')
+      expect(problems.length, JSON.stringify({ first, second, binding })).toBe(mismatch ? 1 : 0)
+      if (mismatch) {
+        expect(problems[0]).toMatchObject({ severity: 'error', anchor: { port: { node: 'n0', port: 'other' } } })
+        expect(problems[0]!.message).toContain(String(first))
+        expect(problems[0]!.message).toContain(String(second))
+      }
+      const result = compile({ document, revision: 1, resolve: resolver, scope: { kind: 'full' },
+        connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions'] })
+      expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(!mismatch)
+      if (!result.ok) expect(result.diagnostics).toContainEqual(expect.objectContaining({
+        code: 'solve.region.unequalCounts', anchor: expect.objectContaining({ occurrence: { instancePath: [], node: 'n0' } }),
+      }))
+    }
+
+    const nested = structuredClone(documentWith({ kind: 'repeat', elementPorts: ['item', 'other'] }))
+    const holder = { ...nested.graphs.root!, id: 'holder' as never, boundary: boundaryOf([
+      { id: 'first' as never, binds: { kind: 'port', node: 'n0' as never, port: 'item' as never } },
+      { id: 'second' as never, binds: { kind: 'port', node: 'n0' as never, port: 'other' as never } },
+    ], []) }
+    ;(nested.graphs as Record<string, GraphDef>).holder = holder
+    ;(nested.graphs as Record<string, GraphDef>).root = {
+      id: 'root' as never, name: 'Root', nextOrdinal: 3, links: {}, nets: {}, reroutes: {}, nodes: {
+        unequal: { id: 'unequal' as never, type: '#holder', values: { first: [1, 2, 3], second: [4, 5] } },
+        equal: { id: 'equal' as never, type: '#holder', values: { first: [1, 2], second: [4, 5] } },
+        outside: { id: 'outside' as never, type: 'Sink', values: { in: 1 } },
+      },
+    }
+    for (const [owner, mismatch] of [['unequal', true], ['equal', false]] as const) {
+      const solved = solveOccurrenceTypes(nested, resolve, 'holder', [owner as never])!
+      expect(solved.diagnostics.some((problem) => problem.code === 'solve.region.unequalCounts')).toBe(mismatch)
+      const result = compile({ document: nested, revision: 1, resolve: (type) => type === 'Sink' ? sinkSchema : resolve(type),
+        scope: { kind: 'partial', targets: [{ instancePath: [owner as never], node: 'n0' as never }] },
+        connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions'] })
+      expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(!mismatch)
+      if (!result.ok) expect(result.diagnostics).toContainEqual(expect.objectContaining({
+        code: 'solve.region.unequalCounts', anchor: expect.objectContaining({ occurrence: { instancePath: [owner], node: 'n0' } }),
+      }))
+    }
+    const outside = compile({ document: nested, revision: 1, resolve: (type) => type === 'Sink' ? sinkSchema : resolve(type),
+      scope: { kind: 'partial', targets: [{ instancePath: [], node: 'outside' as never }] },
+      connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions'] })
+    expect(outside.ok, JSON.stringify(!outside.ok && outside.diagnostics)).toBe(true)
   })
 
   it('lowers Repeat counts, feedback and post-round until without changing ordinary input or output names', () => {

@@ -15,7 +15,7 @@ import {
 import { historicalSchemas as schemas } from './historical-schemas.js'
 import { BYPASSED_BADGE, DEPRECATED_BADGE, ERROR_BADGE, executionErrorBadge, hitTestBadge, layoutNodeBadges, nodeBadgeBounds, LOG_INFO_BADGE, MUTED_BADGE, SUBGRAPH_BADGE, subgraphBadge, type BadgeMap, type NodeBadge } from '../src/badges.js'
 import { buildScene, nodeStatesForGraph, type Scene } from '../src/scene.js'
-import { executionNodePresentation } from '../src/badges.js'
+import { executionNodePresentation, regionIterationBadge, regionLimitBadge } from '../src/badges.js'
 import type { NodeProgress } from '@dinkster/core'
 import { defaultTokens } from '../src/tokens.js'
 import type { TextMeasurer, WidgetMeasure } from '../src/layout.js'
@@ -201,6 +201,26 @@ describe('badge layout', () => {
     const [entry] = layoutNodeBadges(node, [{ id: 'long', glyph: 'A label much longer than any tab may show', icon: 'info', color: '#345678' }], { tokens, measureLabel })
     expect(entry!.width).toBe(12 + 14 + 4 + 120)
     expect(entry!.compact).toBe(false)
+  })
+
+  it('keeps the limit mark after the stepper, wrapping only the mark when the full pair no longer fits', () => {
+    const list = [ERROR_BADGE, regionIterationBadge('iteration 5 of 5', { runtimeId: 'r', index: 4, count: 5 }), regionLimitBadge(5)]
+    const wide = { ...original, layout: { ...original.layout, width: 600 } }
+    const options = { tokens, measureLabel }
+    const [error, stepper, limit] = layoutNodeBadges(wide, list, options)
+    expect(limit!.x).toBeGreaterThan(stepper!.x + stepper!.width)
+    expect(limit!.y).toBe(stepper!.y)
+    const edge = limit!.x + limit!.width - wide.x
+    for (const [width, wraps] of [[edge, false], [edge - 1, true]] as const) {
+      const node = { ...wide, layout: { ...wide.layout, width } }
+      const entries = layoutNodeBadges(node, list, options)
+      expect(entries[0]!.width).toBe(error!.width)
+      expect(entries[1]!.width).toBe(stepper!.width)
+      expect(entries[2]!.badge.iterationArrows).toBeUndefined()
+      expect(entries[2]!.compact).toBe(false)
+      expect(entries[2]!.y > entries[1]!.y).toBe(wraps)
+      expect(nodeBadgeBounds(node, list, options).height).toBe(entries[2]!.y + entries[2]!.height - node.y)
+    }
   })
 })
 

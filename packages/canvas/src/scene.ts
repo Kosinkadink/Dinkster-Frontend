@@ -3940,10 +3940,8 @@ export function nodeStatesForGraph(
  * hide tooltips - so hosts compare first and keep the installed scene when
  * nothing changed.
  *
- * Scenes are plain data (no functions, no cycles). Undefined-valued keys
- * compare as absent, matching how conditional spreads build them. Any
- * mismatch (including NaN, which never equals itself) reports "different",
- * which only costs an unnecessary replacement - today's behavior.
+ * Scenes contain acyclic data, including Maps and Sets in formula contexts.
+ * Undefined-valued keys compare as absent, matching conditional spreads.
  */
 export function scenesEqual(a: Scene, b: Scene): boolean {
   return structuralEqual(a, b)
@@ -3959,10 +3957,20 @@ export function structuralEqual(a: unknown, b: unknown): boolean {
     return true
   }
   if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false
-  // Widget specs carry unknown option/default values, which can hold Maps,
-  // Sets, Dates, or class instances with no enumerable own keys. Two such
-  // distinct objects must not compare equal, so only plain objects compare
-  // structurally; everything else already matched by reference or differs.
+  if (a instanceof Map || b instanceof Map) {
+    if (!(a instanceof Map) || !(b instanceof Map) || a.size !== b.size) return false
+    for (const [key, value] of a) {
+      if (!b.has(key) || !structuralEqual(value, b.get(key))) return false
+    }
+    return true
+  }
+  if (a instanceof Set || b instanceof Set) {
+    if (!(a instanceof Set) || !(b instanceof Set) || a.size !== b.size) return false
+    for (const value of a) if (!b.has(value)) return false
+    return true
+  }
+  // Unknown widget values can hold Dates or class instances without enumerable
+  // keys. Keep distinct instances unequal rather than overlooking their state.
   const protoA = Object.getPrototypeOf(a) as unknown
   const protoB = Object.getPrototypeOf(b) as unknown
   if ((protoA !== Object.prototype && protoA !== null) || (protoB !== Object.prototype && protoB !== null)) {
