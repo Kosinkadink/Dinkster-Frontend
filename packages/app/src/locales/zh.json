@@ -3691,5 +3691,7 @@
   "canvas.wire.sources.run": "上次运行",
   "canvas.wire.sources.both": "文件信息和上次运行",
   "canvas.conversion.unavailable.one": "{fields}保留了原值：所需的值要在运行后才能确定。",
-  "canvas.conversion.unavailable.many": "{fields}保留了原值：所需的值要在运行后才能确定。"
+  "canvas.conversion.unavailable.many": "{fields}保留了原值：所需的值要在运行后才能确定。",
+  "canvas.conversion.kept.one": "{fields}保留了原值：{reason}",
+  "canvas.conversion.kept.many": "{fields}保留了原值：{reason}"
 }

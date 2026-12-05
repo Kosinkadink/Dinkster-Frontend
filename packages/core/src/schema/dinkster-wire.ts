@@ -1711,8 +1711,8 @@ function wireSteps(value: unknown, where: string): readonly StepSpec[] {
 function wireOnEdit(value: unknown, where: string): readonly StepSpec[] {
   const steps = wireSteps(value, where)
   for (const step of steps) {
-    if (!['set', 'reset', 'swap', 'setEach'].includes(step.step)) throw new Error(`${where} only allows Set, Reset, Swap and SetEach`)
-    const value = step['value']
+    if (!['set', 'reset', 'swap', 'setEach', 'keep'].includes(step.step)) throw new Error(`${where} only allows Set, Reset, Swap, SetEach and Keep`)
+    const value = step.step === 'keep' ? step['when'] : step['value']
     if (typeof value === 'object' && value !== null && 'lookup' in value) throw new Error(`${where} cannot call a lookup`)
   }
   return steps
