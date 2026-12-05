@@ -11,5 +11,8 @@ const specs = readdirSync(new URL('./tests/', import.meta.url)).filter((name) =>
 
 export default defineConfig({
   ...base,
+  // Visual cases own their browser context and route mocks, not a shared engine.
+  fullyParallel: true,
+  workers: 2,
   projects: [{ name: 'visual', testMatch: [...specs, 'canvas-work-counts.spec.ts', 'settings-keybindings.spec.ts'].map((name) => `tests/${name}`) }],
 })
