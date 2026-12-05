@@ -7,7 +7,7 @@ import RotateCw from 'lucide-solid/icons/rotate-cw'
 import Check from 'lucide-solid/icons/check'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
-import { createPageLoad, retainedPageRead, retainedPageValue, invalidatePageReads, PageLoadError, ProductPageLoad, ProductPageRefreshProblem, ProductLoading, ProductIcon, ProductPanelMessage, ProductSelect as SharedProductSelect, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductButton as SharedButton, ProductScrollbar } from '@dinkster/ui'
+import { createPageLoad, retainedPageRead, retainedPageValue, invalidatePageReads, PageLoadError, ProductPageLoad, ProductPageRefreshProblem, ProductIcon, ProductPanelMessage, ProductSelect as SharedProductSelect, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductButton as SharedButton, ProductScrollbar } from '@dinkster/ui'
 import {
   RuntimeSettingsError,
   type DinksterConnection,
@@ -389,19 +389,13 @@ function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0])
       const failure = props.settingsPage
         ? pageLoadFailure(cause, message('runtimeSettings.engine.loadFailed'), message('runtimeSettings.engine.accessDenied'))
         : pageLoadFailure(cause, message('request.settingsLoadFailed'))
-      if (props.settingsPage && current) throw failure
+      if (props.settingsPage) throw failure
       return { failure, request }
     }
   }
   const read = props.settingsPage ? retainedPageRead(props.connection, JSON.stringify(['runtime-settings', props.connection.principalGeneration?.get() ?? 0]), fetchSettings, (answer) => answer.settings !== undefined) : fetchSettings
   const known = retainedPageValue(read)
   if (known?.settings) setData(known.settings)
-  const retry = createPageLoad<Awaited<ReturnType<typeof read>>>()
-  const retryFailure = async () => {
-    await retry.load(read, { retainValue: false })
-    const answer = retry.value()
-    if (answer) await page.load(async () => answer)
-  }
   const load = () => page.load(read)
   createEffect(() => {
     const answer = page.value()
@@ -488,8 +482,13 @@ function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0])
         </ProductPageLoad>
       </Show>
     </section>}>
-      <section class="dinkster-stack dinkster-engine-settings" data-testid="runtime-settings" data-empty={page.value()?.settings && categories().length === 0 ? '' : undefined} aria-label={message('runtimeSettings.panel.ariaLabel', { backend: props.backendLabel ?? message('runtimeSettings.backend') })}>
-        <ProductPageLoad page={page} read={read} presentation="inline" feedback={data() === undefined || categories().length === 0} arrival="none" loadingLabel={message('runtimeSettings.engine.loading')}>
+      <section class="dinkster-stack dinkster-engine-settings" data-testid="runtime-settings" data-empty={page.value()?.settings && categories().length === 0 && !page.error() ? '' : undefined} aria-label={message('runtimeSettings.panel.ariaLabel', { backend: props.backendLabel ?? message('runtimeSettings.backend') })}>
+        <ProductPageLoad page={page} read={read} reserve="list" presentation="inline" feedback={data() === undefined || categories().length === 0} arrival="none" loadingLabel={message('runtimeSettings.engine.loading')}
+          initialReservation={<ProductSettingsSection title={`${props.backendLabel ?? message('runtimeSettings.backend')} - ${message('runtimeSettings.page.immediate')}`}>
+            <For each={Array.from({ length: 5 }, () => ({}))}>{() => <ProductSettingRow id={createUniqueId()} label={message('runtimeSettings.engine.loading')} modified={false} resetLabel="" menuLabel="" copyIdLabel="" onReset={() => {}} onCopyId={() => {}}>
+              <ProductNumberInput value={undefined} disabled />
+            </ProductSettingRow>}</For>
+          </ProductSettingsSection>}>
         <Show when={data()}>
           <For each={[true, false, null]}>{(workers) => <Show when={pageCategories(workers).length > 0}>
             <ProductSettingsSection title={<><Show when={workers === null}><ProductIcon icon={LockKeyhole} /></Show>{props.backendLabel ?? message('runtimeSettings.backend')}<Show when={workers !== null}>{` - ${message(workers ? 'runtimeSettings.page.workerNotice' : 'runtimeSettings.page.immediate')}`}</Show>
@@ -504,11 +503,6 @@ function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0])
             </ProductSettingsSection>
           </Show>}</For>
         </Show>
-        <Show when={page.value()?.failure} keyed>{(failure) => <div class="dinkster-engine-settings-failure" data-loading={retry.loading() ? '' : undefined}>
-          <ProductPanelMessage tone="error" message={failure.message}
-            action={failure.retryable ? <SharedButton density="panel" icon={RotateCcw} disabled={retry.pending()} onClick={() => void retryFailure()}>{message('common.tryAgain')}</SharedButton> : undefined} />
-          <Show when={retry.loading()}><ProductLoading label={message('runtimeSettings.engine.loading')} /></Show>
-        </div>}</Show>
         </ProductPageLoad>
       </section>
     </Show>
