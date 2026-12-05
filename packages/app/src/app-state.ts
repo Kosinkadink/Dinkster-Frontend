@@ -3222,7 +3222,8 @@ export class AppState {
   readonly adjustmentNotices = createSignal<ReadonlyMap<string, AdjustmentNotice>>(new Map())
   readonly conversionNotices = createSignal<readonly {
     readonly tab: Tab; readonly graphId: string; readonly nodeId: string; readonly instancePath: readonly string[]
-    readonly labels: readonly string[]; readonly owners: readonly { readonly graphId: string; readonly nodeId: string }[]
+    readonly labels: readonly string[]
+    readonly owners: readonly { readonly graphId: string; readonly nodeId: string; readonly value: string | undefined }[]
   }[]>([])
   readonly queueRefusal = createSignal<Tab | undefined>(undefined)
   homeRecovery: HomeRecovery | undefined
@@ -5005,10 +5006,13 @@ export class AppState {
   /** Rebind document watchers when a tab id starts naming a different session. */
   private watchTabDocuments(): void {
     const live = new Map(this.tabs.get().filter((t) => !isReadOnlyTab(t)).map((t) => [t.id, t]))
+    this.conversionNotices.update((notices) => notices.flatMap((notice) => {
+      const tab = live.get(notice.tab.id)
+      return tab?.store.doc.lineage === notice.tab.store.doc.lineage ? [{ ...notice, tab }] : []
+    }))
     for (const [id, watcher] of this.persistWatchers) {
       if (live.get(id) === watcher.tab) continue // same session, still good
       watcher.unsubscribe()
-      this.conversionNotices.update((notices) => notices.filter((notice) => notice.tab !== watcher.tab))
       this.workflowDependenciesWorker.release(id)
       this.comparisonCompileWorker.release(id)
       for (const key of this.selectionScopePreviews.get(watcher.tab)?.keys ?? []) this.selectionScopesWorker.release(key)
@@ -5022,10 +5026,9 @@ export class AppState {
       if (this.persistWatchers.has(id)) continue
       const stopNoticeEdits = tab.store.onOp((op) => {
         if (this.tabs.get().find((candidate) => candidate.id === id) !== tab) return
-        this.conversionNotices.update((notices) => notices.filter((notice) => notice.tab !== tab ||
-          !notice.owners.some(({ graphId, nodeId }) => op.patch.some(({ path }) =>
-            pathsOverlap(path, ['graphs', graphId, 'nodes', nodeId]) ||
-            pathsOverlap(path, ['view', 'graphs', graphId, 'nodes', nodeId])))))
+        // A shared acknowledgement repeats the stored edit, but is not another edit of the node.
+        this.conversionNotices.update((notices) => notices.filter((notice) => notice.tab.id !== id ||
+          !notice.owners.some(({ graphId, nodeId, value }) => JSON.stringify(tab.store.doc.graphs[graphId]?.nodes[nodeId]) !== value)))
         if (op.actorId !== tab.store.actorId) {
           // Returning a confirmed correction to its old value is an intentional
           // edit, even when this peer learns the limit only afterwards.
@@ -8068,6 +8071,7 @@ export class AppState {
   }
 
   private reportUnconvertedEdit(tab: Tab, outcome: PressOutcome | undefined): void {
+    tab = this.tabs.get().find((current) => current.id === tab.id && current.store.doc.lineage === tab.store.doc.lineage) ?? tab
     const graphId = currentGraphId(tab)
     const instancePath = viewInstancePath(tab) ?? []
     const grouped = new Map<string, { labels: string[]; owners: { graphId: string; nodeId: string }[] }>()
@@ -8080,8 +8084,10 @@ export class AppState {
       grouped.set(nodeId, entry)
     }
     if (grouped.size > 0) this.conversionNotices.update((notices) => [
-      ...notices.filter((notice) => notice.tab !== tab || notice.graphId !== graphId || !grouped.has(notice.nodeId)),
-      ...[...grouped].map(([nodeId, entry]) => ({ tab, graphId, nodeId, instancePath, labels: entry.labels, owners: [...entry.owners] })),
+      ...notices.filter((notice) => notice.tab.store !== tab.store || notice.graphId !== graphId || !grouped.has(notice.nodeId)),
+      ...[...grouped].map(([nodeId, entry]) => ({ tab, graphId, nodeId, instancePath, labels: entry.labels,
+        owners: entry.owners.map((owner) => ({ ...owner, value: JSON.stringify(tab.store.doc.graphs[owner.graphId]?.nodes[owner.nodeId]) })),
+      })),
     ])
   }
 
