@@ -2023,11 +2023,11 @@ export class CanvasRenderer {
     return CanvasRenderer.outputTextLineCount(layout, text, this.canvas, this.tokens)
   }
 
-  private static outputTextLineCount(layout: NodeLayout, text: string, canvas: HTMLCanvasElement, tokens: DesignTokens): number {
+  private static outputTextLineCount(layout: NodeLayout, text: string, canvas: HTMLCanvasElement | undefined, tokens: DesignTokens): number {
     const maxWidth = Math.max(0, layout.width - tokens.padX * 2 - canvasPaintTokens.preview.outputPadding * 2)
     const canonical = text.replace(/\r\n?/g, '\n').split('\n')
-    const ctx = canvas.getContext('2d')
-    if (ctx === null) return Math.max(1, Math.min(canvasPaintTokens.node.textOutputMaxRows, canonical.length))
+    const ctx = canvas?.getContext('2d')
+    if (ctx == null) return Math.max(1, Math.min(canvasPaintTokens.node.textOutputMaxRows, canonical.length))
     ctx.save()
     ctx.font = `italic ${tokens.fontSize}px ${tokens.fontFamily}`
     const count = canonical.reduce((total, line) => total + wrapText(ctx, line, maxWidth).length, 0)
@@ -2142,8 +2142,8 @@ export class CanvasRenderer {
     return CanvasRenderer.sceneWithBodyRegions(scene, this.canvas, this.tokens, previews, outputTexts, this.scene)
   }
 
-  /** Measure body regions before a renderer exists, including during workflow import. */
-  static sceneWithBodyRegions(scene: Scene, canvas: HTMLCanvasElement, baseTokens: DesignTokens, previews: PreviewMap = {}, outputTexts: OutputTextMap = {}, previousScene?: Scene): Scene {
+  /** Measure body regions before a renderer exists, including in command workers. */
+  static sceneWithBodyRegions(scene: Scene, canvas: HTMLCanvasElement | undefined, baseTokens: DesignTokens, previews: PreviewMap = {}, outputTexts: OutputTextMap = {}, previousScene?: Scene): Scene {
     if (Object.keys(previews).length === 0 && Object.keys(outputTexts).length === 0 &&
         !scene.nodes.some((node) => node.previewCapable === true || node.textResultRow === true)) return scene
     const previousLayouts = new Map(previousScene?.nodes.map((node) => [node.id, node.layout]))
