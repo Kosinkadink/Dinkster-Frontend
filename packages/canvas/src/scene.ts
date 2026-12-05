@@ -3576,6 +3576,8 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
       const toPin = to.kind === 'boundary' ? layout.pins.find((pin) => pin.portId === to.item &&
         (pin.direction === 'out' || pin.repeatControl === 'until')) : undefined
       links.push({ ...link, id: scopedId('link', link.id), from: scopedEnd(link.from), to: scopedEnd(link.to),
+        // Keep ownership metadata, but never paint an entered-panel anchor where no frame socket exists.
+        ...(from.kind === 'boundary' && fromPin === undefined || to.kind === 'boundary' && toPin === undefined ? { hidden: true as const } : {}),
         source: { graphId: link.source?.graphId ?? graphId, id: link.source?.id ?? link.id,
           frameId: link.source === undefined ? node.id : scopedId('node', link.source.frameId),
           offsetX: (link.source?.offsetX ?? 0) + offsetX, offsetY: (link.source?.offsetY ?? 0) + offsetY },
