@@ -2360,6 +2360,7 @@
   "outputs.backendDisconnected": "执行后端已被移除或断开连接。输出媒体可用时会显示。",
   "regionInspector.ownerUnavailable": "执行后端不可用。",
   "regionInspector.progress": "进度: {percent}%",
+  "regionInspector.state.cancelled": "已取消",
   "regionInspector.state.error": "失败",
   "regionInspector.state.pending": "待处理",
   "regionInspector.state.running": "运行",

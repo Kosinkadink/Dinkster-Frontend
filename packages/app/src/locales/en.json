@@ -2334,6 +2334,7 @@
   "outputs.backendDisconnected": "Execution backend removed or disconnected. Output media is shown when available.",
   "regionInspector.ownerUnavailable": "The execution backend is unavailable.",
   "regionInspector.progress": "Progress: {percent}%",
+  "regionInspector.state.cancelled": "Cancelled",
   "regionInspector.state.error": "Failed",
   "regionInspector.state.pending": "Pending",
   "regionInspector.state.running": "Running",
