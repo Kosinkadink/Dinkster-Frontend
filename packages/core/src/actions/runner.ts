@@ -1091,6 +1091,7 @@ class Press {
   nodeAdded = false
   view: View
   context: FormulaContext
+  readonly previousView: View | undefined
   readonly signal: AbortSignal
 
   /** Runs on `store`, a scratch copy shared by every part of one run, so a later part sees what an earlier one staged. */
@@ -1106,6 +1107,7 @@ class Press {
     this.view = viewOf(store.doc, target, host) ?? refuse('The node is not in the workflow.')
     if (options.onEdit === true) {
       const previous = viewOf(session.doc, target, host)
+      this.previousView = previous
       this.view = { ...this.view, contexts: new Map([...this.view.contexts].map(([key, context]) => [key, {
         ...context, scope: { ...context.scope, inOnEdit: true },
         values: { ...context.values, previous: previous?.contexts.get(key)?.values ?? {} },
@@ -1203,6 +1205,8 @@ class Press {
     if (path === undefined) return context.values.values?.get(name)
     if (this.automaticValues.has(path)) return this.automaticValues.get(path)
     const field = inputAt(this.view, path)
+    // A Choice transition can convert the fields it just hid into the newly shown fields.
+    if (field === undefined && this.previousView !== undefined && inputAt(this.previousView, path) !== undefined) return context.values.previous?.values?.get(name)
     if (field?.spec.automatic !== undefined && !this.wired(path) && !Object.hasOwn(this.view.node.values, path)) {
       // A setting found upstream is never worked out here.
       if (this.resolvingAutomatic.has(path) || isUpstreamSpec(field.spec.automatic)) return UNKNOWN
@@ -1363,6 +1367,8 @@ class Press {
   async run(step: Step): Promise<void> {
     switch (step.step) {
       case 'set':
+        if (this.options.onEdit === true && this.context.scope.inputs?.has(step.field) &&
+          inputAt(this.view, this.pathOf(step.field)) === undefined) return
         this.stage(this.write(step.field, await this.value(step.value)))
         return
       case 'toggle': {

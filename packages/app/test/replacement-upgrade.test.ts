@@ -521,12 +521,14 @@ describe('native open-time replacement', () => {
     const backend = app.backends.get()[0]!
     backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: { Current: { body: [
       { kind: 'state', id: 'last_width', type: { kind: 'concrete', types: ['INT'] }, partOfRun: false },
-      { kind: 'choice', id: 'mode', default: 'mask', shared: [
-        { kind: 'input', id: 'amount', type: { kind: 'concrete', types: ['INT'] }, default: 7, widget: { type: 'NUMBER', min: 0 } },
-      ], options: [{ key: 'mask', rows: [{ kind: 'use', id: 'amount' }] },
-        { key: 'edges', rows: [{ kind: 'use', id: 'amount' }] },
+      { kind: 'choice', id: 'mode', default: 'mask', shared: [], options: [
+        { key: 'mask', rows: [{ kind: 'input', id: 'amount', type: { kind: 'concrete', types: ['INT'] }, default: 7, widget: { type: 'NUMBER', min: 0 } }] },
+        { key: 'edges', rows: [{ kind: 'input', id: 'remaining', type: { kind: 'concrete', types: ['INT'] }, default: 0, widget: { type: 'NUMBER', min: 0 } }] },
         { key: 'other', rows: [{ kind: 'input', id: 'unavailable', type: { kind: 'concrete', types: ['INT'] } }] }],
-      onEdit: [{ step: 'set', field: 'mode.amount', value: { formula: 'last_width - previous(mode.amount) if last_width != None else mode.unavailable' } }] },
+      onEdit: [
+        { step: 'set', field: 'mode.remaining', value: { formula: "(last_width - mode.amount if last_width != None else mode.unavailable) if previous(mode) == 'mask' and mode == 'edges' else mode.remaining" } },
+        { step: 'set', field: 'mode.amount', value: { formula: "last_width - mode.remaining if previous(mode) == 'edges' and mode == 'mask' else mode.amount" } },
+      ] },
     ] } } }))
     for (const background of [false, true]) {
       for (const width of [320, undefined]) {
@@ -552,7 +554,8 @@ describe('native open-time replacement', () => {
         expect(app.problems.get().filter((problem) => problem.code === 'onEdit.result')).toEqual([])
         const after = tab.store.doc
         expect(after.graphs.g0!.nodes.first!.dynamic?.choice?.selected).toBe('edges')
-        expect(after.graphs.g0!.nodes.first!.values['choice.amount']).toBe(width === undefined ? 19 : 301)
+        expect(after.graphs.g0!.nodes.first!.values['choice.amount']).toBe(19)
+        expect(after.graphs.g0!.nodes.first!.values['choice.remaining']).toBe(width === undefined ? undefined : 301)
         expect(after.graphs.g0!.nodes.second).toEqual(before.graphs.g0!.nodes.second)
         expect(after.graphs.outer).toEqual(before.graphs.outer)
         expect(after.graphs.inner).toEqual(before.graphs.inner)
@@ -560,6 +563,16 @@ describe('native open-time replacement', () => {
         expect(tab.store.doc).toEqual(before)
         expect(tab.store.redo()).toBe(true)
         expect(tab.store.doc).toEqual(after)
+        if (width !== undefined) {
+          await app.dispatchEditTo(tab, { command: 'node.setValue', params: {
+            graphId: 'g0', nodeId: 'first', inputId: 'choice.remaining', value: 113,
+          } })
+          await app.dispatchEditTo(tab, { command: 'dynamic.selectOption', params: {
+            graphId: 'g0', nodeId: 'first', construct: 'choice', option: 'mask',
+          } })
+          expect(tab.store.doc.graphs.g0!.nodes.first!.values['choice.amount']).toBe(207)
+          expect(tab.store.doc.graphs.g0!.nodes.first!.values['choice.remaining']).toBe(113)
+        }
       }
     }
     backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: { Current: { body: [
