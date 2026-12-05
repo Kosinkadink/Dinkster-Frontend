@@ -7,8 +7,8 @@
  * shows. Badges are pure view state; they never touch the document.
  */
 
-import { subgraphDefIdOf, t, type NodeProgress, type NodeRunState, type WorkflowDocument } from '@dinkster/core'
-import { frameOccludedAt, type Scene, type SceneNode } from './scene.js'
+import { asNodeId, subgraphDefIdOf, t, type NodeProgress, type NodeRunState, type WorkflowDocument } from '@dinkster/core'
+import { boundarySceneId, frameOccludedAt, type Scene, type SceneBoundaryNode, type SceneNode } from './scene.js'
 import { CANVAS_DETAIL_MIN_SCALE, canvasPaintTokens, defaultTokens, type DesignTokens } from './tokens.js'
 import type { CanvasIconName } from './toolbox.js'
 
@@ -33,6 +33,9 @@ export interface NodeBadge {
   readonly neutralGround?: true
   /** Vector icon before the words. */
   readonly icon?: CanvasIconName
+  /** Arrow spaces around the iteration label. */
+  readonly iterationArrows?: true
+  readonly iteration?: { readonly runtimeId: string; readonly index: number; readonly count: number }
   /** A number a title mark paints after its icon; a bare mark paints it before, as "x24". */
   readonly count?: number
   /**
@@ -225,13 +228,19 @@ export const mediaDiagnosticBadge = (id: string, glyph: string): NodeBadge => ({
   neutralGround: true,
 })
 /** Which pass of a repeating region the node's shown result came from. */
-export const regionIterationBadge = (label: string): NodeBadge => ({
+export const regionIterationBadge = (label: string, iteration?: NodeBadge['iteration'], failed = false, enabled = true): NodeBadge => ({
   id: 'core.region.iteration',
   glyph: label,
   icon: 'repeat',
+  ...(iteration === undefined || iteration.count <= 1 ? {} : { iterationArrows: true as const }),
+  ...(iteration === undefined ? {} : { iteration }),
+  ...(iteration === undefined || !enabled ? { interactive: false as const } : {}),
   placement: 'below',
-  interactive: false,
-  color: canvasPaintTokens.badge.colors.expanded,
+  color: failed ? canvasPaintTokens.badge.colors.executionError : canvasPaintTokens.badge.colors.expanded,
+})
+export const regionLimitBadge = (count: number): NodeBadge => ({
+  ...regionIterationBadge(`stopped at limit ${count}`),
+  id: 'core.region.limit',
 })
 /** Deprecated node type; popover shows the successor + apply-replacement. */
 export const DEPRECATED_BADGE: NodeBadge = { id: 'core.deprecated', glyph: 'Deprecated', icon: 'archive', color: canvasPaintTokens.badge.colors.warning, neutralGround: true }
@@ -296,9 +305,11 @@ export function layoutNodeBadges(
   const available = Math.max(0, right - left)
   const strip = paint.padding * 2 + paint.iconSize
   const fullWidth = (badge: NodeBadge): number => Math.min(available, paint.padding * 2 +
-    (badge.icon === undefined ? 0 : paint.iconSize + paint.iconGap) + Math.min(paint.maxLabelWidth, labelWidth(badge.glyph)))
+    (badge.icon === undefined ? 0 : paint.iconSize + paint.iconGap) +
+    (badge.iterationArrows === true ? 2 * (paint.iconSize + paint.iconGap) : 0) +
+    Math.min(paint.maxLabelWidth, labelWidth(badge.glyph)))
   for (const placement of ['above', 'below'] as const) {
-    const lane = badges.filter((badge) => (badge.placement ?? 'above') === placement)
+    const lane = badges.filter((badge) => (badge.placement ?? 'above') === placement && badge.id !== 'core.region.limit')
     if (lane.length === 0 || available <= 0) continue
     const total = (widths: readonly number[]) => widths.reduce((sum, width) => sum + width, 0) + Math.max(0, widths.length - 1) * paint.gap
     let visible = lane
@@ -346,6 +357,13 @@ export function layoutNodeBadges(
         ...(folded ? { overflow } : {}),
       }
     })
+    const limit = placement === 'below' ? badges.find((badge) => badge.id === 'core.region.limit') : undefined
+    if (limit !== undefined) {
+      const width = fullWidth(limit)
+      const fits = cursor + width <= right
+      entries.push({ badge: limit, x: fits ? cursor : left,
+        y: fits ? y : y + paint.height + paint.gap, width, height: paint.height, compact: false })
+    }
     const hovered = entries.find((entry) => entry.badge.id === options.hoveredId)
     if (hovered && !hovered.overflow) {
       const width = fullWidth(hovered.badge)
@@ -380,13 +398,24 @@ export interface BadgeHit {
   readonly overflow?: readonly NodeBadge[]
 }
 
+export function boundaryBadgeNode(panel: SceneBoundaryNode): SceneNode {
+  const id = boundarySceneId(panel.side)
+  const paint = canvasPaintTokens.badge.tab
+  const iconWidth = paint.iconSize + paint.iconGap
+  const arrowsWidth = iconWidth * 2
+  const width = Math.max(panel.layout.width, paint.maxLabelWidth + paint.padding * 2 + iconWidth + arrowsWidth)
+  return { id, x: panel.x, y: panel.y, layout: { ...panel.layout, width }, isSubgraph: true,
+    node: panel.fields?.node ?? { id: asNodeId(id), type: '@boundary', values: {} } }
+}
+
 /** Topmost badge under a world point (nodes drawn later win, like hitTest). */
 export function hitTestBadge(scene: Scene, badges: BadgeMap, wx: number, wy: number,
   layout: (node: SceneNode, badges: readonly NodeBadge[]) => readonly BadgePlacement[],
   includePresentation = false,
 ): BadgeHit | undefined {
-  for (let i = scene.nodes.length - 1; i >= 0; i--) {
-    const node = scene.nodes[i]!
+  const nodes = [...scene.nodes, ...scene.boundaryNodes.map(boundaryBadgeNode)]
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const node = nodes[i]!
     if (frameOccludedAt(scene, node, wx, wy)) continue
     const list = badges[node.id]
     if (list) {

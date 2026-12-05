@@ -26,6 +26,7 @@ import {
   PROBLEM_WARNING_BADGE,
   problemBadge,
   regionIterationBadge,
+  regionLimitBadge,
   subgraphBadge,
   subgraphOccurrenceCounts,
   UNAVAILABLE_BADGE,
@@ -63,6 +64,7 @@ import {
   occurrencesForView,
   runtimeIdsFor,
   subgraphDefIdOf,
+  t,
   type CompanionSourceMap,
   type CompileArtifact,
   type Diagnostic,
@@ -83,7 +85,8 @@ import { imageAssetRefsOf, type DinksterValuesClient, type ExecutionLogEntry, ty
 import { pictureDescriptorFacts } from './video-frames.js'
 import { deriveCompanions, liveExactnessFor, recordedProducerDisplay } from './companion-display.js'
 import { displayCompanionSources, type DisplayCompanionSnapshot } from './display-companion-sources.js'
-import { projectExecutionNodeStates, projectRegionIterationLabels } from './execution-projection.js'
+import { projectExecutionNodeStates, projectRegionIterationLabels, regionRuntimeIdForNode } from './execution-projection.js'
+import { cancelledIterationMessage, iterationForView, selectedRegionIteration } from './region-iteration.js'
 import {
   mirrorImageEstimateIdentity,
   type MirrorImageEstimate,
@@ -872,8 +875,16 @@ export function deriveSceneOverlays(args: {
   readonly outputPreviewIndex?: (key: string) => number
   /** Native peek client for terminal runs; undefined = no peeking. */
   readonly values: DinksterValuesClient | undefined
+  readonly iterationSelections?: Readonly<Record<string, number>>
+  readonly enteredRegionRuntimeId?: string
 }): SceneOverlayModel {
   const { scene, exec, graphId: gid, instancePath } = args
+  const regionExact = (runtimeId: string): boolean => {
+    if (args.frozen) return true
+    const source = runtimeId.replace(/\[\d+\]/g, '').replaceAll('/', '.')
+    return args.exactProducer?.(source) === true && Object.keys(exec?.artifact?.prompt ?? {})
+      .filter((id) => id.startsWith(`${source}.`)).every((id) => args.exactProducer?.(id) === true)
+  }
   const executionToSource = { ...exec?.artifact?.provenance.toSource }
   const executionDisplayIds = [
     ...Object.entries(exec?.nodes ?? {}).map(([runtimeId, progress]) => [runtimeId, progress.displayRuntimeNodeId] as const),
@@ -929,6 +940,8 @@ export function deriveSceneOverlays(args: {
         scene,
         instancePath,
         toSource: exec.artifact?.provenance.toSource,
+        terminal: exec.status !== 'queued' && exec.status !== 'running',
+        selections: args.iterationSelections ?? {},
       })
     : {}
 
@@ -988,12 +1001,15 @@ export function deriveSceneOverlays(args: {
       const anchor = d.anchor?.occurrence
       if (anchor === undefined) continue
       const path = anchor.instancePath
-      if (path.length < instancePath.length) continue
-      if (!instancePath.every((segment, i) => path[i] === segment)) continue
-      const visible = path.length > instancePath.length ? path[instancePath.length]! : anchor.node
-      const list = runErrorsByNode.get(visible)
-      if (list === undefined) runErrorsByNode.set(visible, [d])
-      else list.push(d)
+      for (const node of scene.nodes) {
+        const viewedPath = node.source?.instancePath ?? instancePath
+        if (path.length < viewedPath.length || !viewedPath.every((segment, i) => path[i] === segment)) continue
+        const visible = path.length > viewedPath.length ? path[viewedPath.length]! : anchor.node
+        if ((node.source?.nodeId ?? node.id) !== visible) continue
+        const list = runErrorsByNode.get(node.id)
+        if (list === undefined) runErrorsByNode.set(node.id, [d])
+        else list.push(d)
+      }
     }
   }
 
@@ -1024,7 +1040,7 @@ export function deriveSceneOverlays(args: {
   const runtimeRows: Record<string, Record<string, ProblemKind>> = {}
   for (const node of scene.nodes) {
     if (lastRunNodes.has(node.id) || args.dismissedErrorNodes?.has(node.id)) continue
-    const errors = (runErrorsByNode.get(node.id) ?? []).filter((diagnostic) => diagnostic.anchor?.occurrence?.node === node.id)
+    const errors = (runErrorsByNode.get(node.id) ?? []).filter((diagnostic) => diagnostic.anchor?.occurrence?.node === (node.source?.nodeId ?? node.id))
     if (errors.length === 0) continue
     for (const line of runtimeProblemBoxLines(errors, [], 'error', problemBoxRows(node))) {
       if (line.row !== undefined) (runtimeRows[node.id] ??= {})[line.row] = 'error'
@@ -1247,7 +1263,19 @@ export function deriveSceneOverlays(args: {
     }
     else if (args.reviewReplacements === true && (args.replacementNodes?.has(n.id) || s !== undefined && isDeprecated(s))) list.push(DEPRECATED_BADGE)
     const iterationLabel = regionIterationLabels[n.id]
-    if (iterationLabel !== undefined) list.push(regionIterationBadge(iterationLabel))
+    if (iterationLabel !== undefined && exec !== undefined) {
+      const runtimeId = regionRuntimeIdForNode(n, {
+        regions: exec.regions, instancePath, toSource: exec.artifact?.provenance.toSource,
+      })
+      const region = runtimeId === undefined ? undefined : exec.regions[runtimeId]
+      const index = region === undefined ? undefined : selectedRegionIteration(region, args.iterationSelections?.[runtimeId!])
+      const terminal = exec.status !== 'queued' && exec.status !== 'running'
+      const exact = runtimeId !== undefined && regionExact(runtimeId)
+      const iteration = !terminal || runtimeId === undefined || index === undefined || region === undefined
+        ? undefined : { runtimeId, index, count: region.iterations ?? Math.max(index + 1, region.finishedIterations ?? 0) }
+      list.push(regionIterationBadge(iterationLabel, iteration, region?.iterationStates?.[index!] === 'failed', exact))
+      if (region?.stoppedAtLimit === true && region.finishedIterations !== undefined) list.push(regionLimitBadge(region.finishedIterations))
+    }
     if (list.length > 0) badges[n.id] = list
   }
 
@@ -1271,6 +1299,7 @@ export function deriveSceneOverlays(args: {
       previewOccurrences.set(key, view)
     }
     const ids = own ? view.own.get(id) ?? [] : runtimeIdsFor(view, id)
+    if (args.iterationSelections !== undefined && exec.status !== 'queued' && exec.status !== 'running') return ids
     const rounds = ids.map((runtimeId) => {
       const path = parseDinksterRuntimePath(runtimeId)
       const roundIndex = path?.reduce((last, segment, index) => segment.iteration === undefined ? last : index, -1) ?? -1
@@ -1305,11 +1334,24 @@ export function deriveSceneOverlays(args: {
     return source !== undefined && args.exactProducer?.(source) === true
   }
   for (const n of scene.nodes) {
+    const iteration = exec === undefined || args.iterationSelections === undefined || exec.status === 'queued' || exec.status === 'running'
+      ? undefined : iterationForView(exec, n.source?.instancePath ?? instancePath ?? [], args.iterationSelections)
+    const runtimeIds = previewRuntimeIds(n, false)
+    if (iteration !== undefined && n.previewCapable === true &&
+        !runtimeIds.some((id) => exec?.nodes[id]?.state === 'done' || exec?.nodes[id]?.state === 'cached')) {
+      const state = iteration.region.iterationStates?.[iteration.index]
+      if (state === 'cancelled' || runtimeIds.length === 0 && state !== 'completed' && iteration.index >= (iteration.region.finishedIterations ?? 0)) {
+        previews[n.id] = { status: 'unavailable', reservePanel: true,
+          statusCaption: t(state === 'cancelled' ? 'repeatHistory.cancelledCaption' : 'repeatHistory.notRunCaption'),
+          statusMessage: state === 'cancelled'
+          ? cancelledIterationMessage(iteration.region) : t('repeatHistory.notRun') }
+        continue
+      }
+    }
     if (blockedByNode.has(n.id) && n.previewCapable === true) {
       previews[n.id] = { status: 'unavailable', statusMessage: 'blocked' }
       continue
     }
-    const runtimeIds = previewRuntimeIds(n, false)
     const previewRuntimeIdsOf = (nodeId: string): readonly string[] =>
       previewRuntimeIds(n, true, nodeId === n.id ? n.source?.nodeId ?? n.id : nodeId)
     const previewProducerValue = (outputId: string): Json | undefined => {
@@ -1348,7 +1390,8 @@ export function deriveSceneOverlays(args: {
     if (surface.preview !== undefined) {
       previews[n.id] = surface.refusal === undefined || surface.preview.statusMessage !== undefined
         ? surface.preview
-        : { ...surface.preview, statusMessage: surface.refusal }
+        : { ...surface.preview, statusMessage: surface.refusal,
+          ...(surface.refusal === t('repeatHistory.notKept') ? { reservePanel: true, statusCaption: t('repeatHistory.notKeptCaption') } : {}) }
     }
     if (surface.source !== undefined) previewSources[n.id] = surface.source
     if (surface.executedOutput !== undefined) executedImages[n.id] = surface.executedOutput
@@ -1497,6 +1540,19 @@ export function deriveSceneOverlays(args: {
         }
       }
     }
+  }
+
+  const enteredId = args.enteredRegionRuntimeId
+  const enteredRegion = enteredId === undefined ? undefined : exec?.regions[enteredId]
+  const enteredIndex = enteredRegion === undefined ? undefined : selectedRegionIteration(enteredRegion, args.iterationSelections?.[enteredId!])
+  if (enteredId !== undefined && enteredRegion !== undefined && enteredIndex !== undefined) {
+    const count = enteredRegion.iterations ?? enteredRegion.finishedIterations ?? enteredIndex + 1
+    const exact = regionExact(enteredId)
+    const iteration = exec?.status === 'queued' || exec?.status === 'running' ? undefined
+      : { runtimeId: enteredId, index: enteredIndex, count }
+    badges['@boundary:inputs'] = [regionIterationBadge(`iteration ${enteredIndex + 1} of ${count}`,
+      iteration, enteredRegion.iterationStates?.[enteredIndex] === 'failed', exact),
+      ...(enteredRegion.stoppedAtLimit === true && enteredRegion.finishedIterations !== undefined ? [regionLimitBadge(enteredRegion.finishedIterations)] : [])]
   }
 
   return {

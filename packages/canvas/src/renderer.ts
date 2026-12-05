@@ -9,6 +9,7 @@
 import { atomNamesOf, canonicalTypeIdOf, cardinalityOf, effectiveWidgetDefault, formatReadOnlyValue, formatReadOnlyWidgetValue, formatWidgetValue, isComboWidgetInput, t as translate, type CanvasLayerContribution, type CanvasLayerNode, type CommandInvocation, type Json, type NodeDecoration, type NodeProgress, type NodeRunState, type TypeExpr } from '@dinkster/core'
 import {
   BYPASSED_BADGE,
+  boundaryBadgeNode,
   LAST_RUN_BADGE,
   layoutNodeBadges,
   MUTED_BADGE,
@@ -1884,7 +1885,8 @@ export class CanvasRenderer {
     const ctx = this.canvas.getContext('2d')!
     const paint = { ...canvasPaintTokens.badge.tab, ...this.tokens.badgeTab }
     const width = entry.overflow ? entry.width : Math.max(0, entry.width - paint.padding * 2 -
-      (badge.icon === undefined ? 0 : paint.iconSize + paint.iconGap))
+      (badge.icon === undefined ? 0 : paint.iconSize + paint.iconGap) -
+      (badge.iterationArrows === true && !entry.compact ? 2 * (paint.iconSize + paint.iconGap) : 0))
     ctx.save()
     ctx.font = `${canvasPaintTokens.type.semiboldWeight} ${paint.fontSize}px ${this.tokens.fontFamily}`
     const text = fitText(ctx, badge.glyph, width)
@@ -3958,6 +3960,11 @@ export class CanvasRenderer {
         continue
       }
       this.drawBoundaryNode(ctx, bnode, detailLevel, o.dx, o.dy)
+      const face = boundaryBadgeNode(bnode)
+      ctx.save()
+      ctx.translate(o.dx, o.dy)
+      this.drawBadgeTabs(ctx, face, this.getNodeBadgeLayout(face))
+      ctx.restore()
     }
 
     if (layer === 'all') {
@@ -4698,6 +4705,20 @@ export class CanvasRenderer {
         ctx.fillText(this.getBadgeText(entry), x + width / 2, textY)
       } else {
         let textX = x + paint.padding
+        if (badge.iterationArrows === true && !entry.compact) {
+          ctx.save()
+          if (badge.interactive === false || badge.iteration?.index === 0) ctx.globalAlpha = canvasPaintTokens.node.modeOpacity
+          ctx.translate(textX + paint.iconSize, y + (height - paint.iconSize) / 2)
+          ctx.scale(-1, 1)
+          paintToolboxIcon(ctx, 'chevron-right', 0, 0, paint.iconSize, words)
+          ctx.restore()
+          textX += paint.iconSize + paint.iconGap
+          ctx.save()
+          if (badge.interactive === false || badge.iteration !== undefined && badge.iteration.index >= badge.iteration.count - 1) ctx.globalAlpha = canvasPaintTokens.node.modeOpacity
+          paintToolboxIcon(ctx, 'chevron-right', x + width - paint.padding - paint.iconSize,
+            y + (height - paint.iconSize) / 2, paint.iconSize, words)
+          ctx.restore()
+        }
         if (badge.icon !== undefined) {
           paintToolboxIcon(ctx, badge.icon, textX, y + (height - paint.iconSize) / 2, paint.iconSize, words)
           textX += paint.iconSize + paint.iconGap
@@ -5628,8 +5649,10 @@ export class CanvasRenderer {
           ctx.textBaseline = 'middle'
           const alpha = ctx.globalAlpha
           ctx.globalAlpha = alpha * canvasPaintTokens.preview.placeholderOpacity
-          ctx.fillText(fitText(ctx, statusLabel, Math.max(0, mediaRect.width - canvasPaintTokens.preview.labelPadding)),
-            mediaRect.x + mediaRect.width / 2, mediaRect.y + mediaRect.height / 2)
+          const width = Math.max(0, mediaRect.width - canvasPaintTokens.preview.labelPadding)
+          const lines = preview.statusCaption === undefined ? [fitText(ctx, statusLabel, width)] : wrapText(ctx, statusLabel, width)
+          lines.forEach((line, index) => ctx.fillText(line,
+            mediaRect.x + mediaRect.width / 2, mediaRect.y + mediaRect.height / 2 + (index - (lines.length - 1) / 2) * t.rowHeight))
           ctx.globalAlpha = alpha
         }
         // A ready video or audio player is DOM the host mounts over the media area.
@@ -5655,7 +5678,8 @@ export class CanvasRenderer {
         this.paintPreviewCaption(ctx, panel?.caption ?? (captionBox ? { ...rect, width: rect.width - lens.previewSize - lens.previewInset } : rect), {
           arrow: panel !== undefined ? 'open' : folded ? 'folded' : undefined,
           label: 'Preview',
-          detail: panel !== undefined && this.previewHeadingControls[node.id] === true
+          detail: preview.statusCaption !== undefined ? preview.statusCaption
+            : panel !== undefined && this.previewHeadingControls[node.id] === true
             ? ''
             : panel !== undefined || folded
             ? [stateLabel, countLabel, dimensionsLabel, colorLabel].filter((label) => label !== undefined).join(' | ')

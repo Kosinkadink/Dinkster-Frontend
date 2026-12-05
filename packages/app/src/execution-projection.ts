@@ -17,6 +17,7 @@ import {
   type NodeProgress,
   type RegionProgress,
 } from '@dinkster/core'
+import { selectedRegionIteration } from './region-iteration.js'
 
 export function projectExecutionNodeStates(args: {
   readonly states: Readonly<Record<string, NodeProgress>>
@@ -38,11 +39,16 @@ export function projectExecutionNodeStates(args: {
     toSource,
   })
   const sceneNodes = new Map(args.scene.nodes.map((node) => [node.id, node]))
-  return nodeStatesForGraph(args.states, args.scene, (id, isSubgraph) =>
-    sceneNodes.get(id)?.regionKind !== undefined
-      ? (occurrences.own.get(id) ?? [])
-      : isSubgraph ? (occurrences.inner.get(id) ?? []) : (occurrences.own.get(id) ?? []),
-  )
+  return nodeStatesForGraph(args.states, args.scene, (id, isSubgraph) => {
+    const node = sceneNodes.get(id)
+    const source = node?.source
+    const viewed = source === undefined ? occurrences : occurrencesForView({
+      instancePath: source.instancePath, runtimeIds: Object.keys(args.states), toSource,
+    })
+    const ownId = source?.nodeId ?? id
+    return node?.regionKind !== undefined || !isSubgraph
+      ? (viewed.own.get(ownId) ?? []) : (viewed.inner.get(ownId) ?? [])
+  })
 }
 
 function iterationForRegion(runtimeId: string, regionRuntimeId: string): number | undefined {
@@ -63,35 +69,42 @@ export function projectRegionIterationLabels(args: {
   readonly scene: Scene
   readonly instancePath: readonly string[] | undefined
   readonly toSource?: Readonly<Record<string, string>> | undefined
+  readonly selections?: Readonly<Record<string, number>>
+  readonly terminal?: boolean
 }): Readonly<Record<string, string>> {
   if (args.instancePath === undefined || Object.keys(args.regions).length === 0) return {}
-  const occurrences = occurrencesForView({
-    instancePath: args.instancePath,
-    runtimeIds: Object.keys(args.regions),
-    toSource: args.toSource,
-  })
   const labels: Record<string, string> = {}
   for (const node of args.scene.nodes) {
     if (node.regionKind === undefined) continue
-    // Only the node's own undecorated lifecycle record is authoritative; a
-    // decorated descendant (a nested region such as `outer[0]/inner`) must
-    // never supply the outer occurrence's counter.
-    const regionRuntimeId = (occurrences.own.get(node.id) ?? [])[0]
-    if (regionRuntimeId === undefined || regionRuntimeId.includes('/') || /\[\d+\]$/.test(regionRuntimeId)) {
-      continue
-    }
+    const regionRuntimeId = regionRuntimeIdForNode(node, args)
+    if (regionRuntimeId === undefined) continue
     const region = args.regions[regionRuntimeId]
     if (region === undefined) continue
     const running = Object.entries(args.states)
       .filter(([, progress]) => progress.state === 'running')
       .map(([runtimeId]) => iterationForRegion(runtimeId, regionRuntimeId))
       .filter((iteration): iteration is number => iteration !== undefined)
-    const index = running.length > 0 ? Math.max(...running) + 1 : region.finishedIterations
+    const selected = args.terminal ? selectedRegionIteration(region, args.selections?.[regionRuntimeId]) : undefined
+    const index = selected === undefined
+      ? running.length > 0 ? Math.max(...running) + 1 : region.finishedIterations
+      : selected + 1
     if (index === undefined) continue
-    labels[node.id] = region.iterations === null
+    const count = region.iterations ?? region.finishedIterations
+    labels[node.id] = count === undefined
       ? `iteration ${index}`
-      : `iteration ${index} of ${region.iterations}`
-    if (region.stoppedAtLimit === true) labels[node.id] = `stopped at limit ${index}`
+      : `iteration ${index} of ${count}`
   }
   return labels
+}
+
+export function regionRuntimeIdForNode(node: Scene['nodes'][number], args: {
+  readonly regions: Readonly<Record<string, RegionProgress>>
+  readonly instancePath: readonly string[] | undefined
+  readonly toSource?: Readonly<Record<string, string>> | undefined
+}): string | undefined {
+  const path = node.source?.instancePath ?? args.instancePath
+  if (path === undefined) return undefined
+  const occurrences = occurrencesForView({ instancePath: path, runtimeIds: Object.keys(args.regions), toSource: args.toSource })
+  return (occurrences.own.get(node.source?.nodeId ?? node.id) ?? [])
+    .find((id) => !/\[\d+\]$/.test(id))
 }
