@@ -458,6 +458,32 @@ function sceneOf(workflow: string, graphId = 'g0') {
 }
 
 describe('buildScene', () => {
+  it('keeps a detached retained-output warning on its definition, not a same-named root node', () => {
+    const wire = readJson('test/fixtures/flow_schemas.json') as Record<string, Parameters<typeof parseDinksterSchema>[1]>
+    const unpack = parseDinksterSchema('dinkster.utilities.unpack', wire['dinkster.utilities.unpack']!).schema!
+    const sink = parseDinksterSchema('dinkster.utilities.has_value', wire['dinkster.utilities.has_value']!).schema!
+    const graph = (id: string, count: number) => ({ id, name: id, nextOrdinal: 2, nets: {}, reroutes: {},
+      nodes: { unpack: { id: 'unpack', type: unpack.type, values: { count } },
+        sink: { id: 'sink', type: sink.type, values: {} } },
+      links: { tail: { id: 'tail', from: { node: 'unpack', port: 'items.2' }, to: { node: 'sink', port: 'value' } } },
+    })
+    const document = loadDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'detached-warning', root: 'root',
+      graphs: { root: graph('root', 3), body: graph('body', 1) }, view: { graphs: {} },
+    }).document!
+    const scene = (doc: WorkflowDocument, graphId: string) => buildScene({ document: doc, graphId,
+      resolve: (type) => type === unpack.type ? unpack : type === sink.type ? sink : undefined,
+      tokens: defaultTokens, measure, widgetMeasure })
+    const warning = (result: Scene) => result.diagnostics.filter((d) => d.code === 'elab.group.retainedOutputs')
+    const detached = warning(scene(document, 'body'))
+    expect(detached).toHaveLength(1)
+    expect(detached[0]!.refs).toEqual([{ graphId: 'body', nodeId: 'unpack' }])
+    expect(detached[0]!.anchor).toBeUndefined()
+    expect(warning(scene(document, 'root'))).toEqual([])
+    expect(warning(scene({ ...document, root: asGraphDefId('body') }, 'body'))[0]!.anchor)
+      .toEqual({ occurrence: { instancePath: [], node: 'unpack' } })
+  })
+
   it.each([1, 2] as const)('keeps renamed shared fields equivalent to their plain declaration through fallback and links at depth %s', (depth) => {
     const leaf = ['red', 'green', 'blue', 'alpha']
     const middle = ['r', 'g', 'b', 'a']
@@ -2019,6 +2045,15 @@ describe('buildScene', () => {
           tokens: defaultTokens, measure, widgetMeasure, occurrenceView: occurrenceDynamicView(doc, resolve, path),
           occurrence: { owner: { instancePath: path.slice(0, -1), node: path.at(-1)! }, plannerAvailable: true } })
         expect(scene.diagnostics).toEqual([])
+        const panel = scene.boundaryNodes.find((node) => node.side === 'inputs')!
+        for (const link of scene.links) {
+          if (link.from.kind !== 'boundary' || link.from.item !== 'rows' || link.to.kind !== 'port') continue
+          const port = `rows${link.to.port.slice('items'.length)}`
+          const row = panel.layout.rows.find((row) => row.kind === 'ports' && row.input?.portId === port)
+          expect(link.from.port).toBe(port)
+          expect(row).toBeDefined()
+          expect(link.y1).toBe(panel.y + row!.y + row!.height / 2)
+        }
         const members = scene.nodes.find((item) => item.id === 'members')!
         const match = scene.nodes.find((item) => item.id === 'match')!
         return [...['items.a.in', 'items.a.out', 'items.b.in', 'items.b.out'].map((port) => members.layout.pins.find((pin) => pin.portId === port)?.type),

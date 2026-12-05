@@ -520,6 +520,21 @@ export function validateOccurrenceTopologyShape(json: unknown): readonly Diagnos
   return c.diags
 }
 
+function checkOccurrenceListCounts(c: ShapeChecker, state: unknown, path: string): void {
+  if (!c.obj(state, path)) return
+  checkOccurrenceRef(c, state['owner'], `${path}.owner`)
+  c.str(state['graphId'], `${path}.graphId`, { nonEmpty: true })
+  if (c.obj(state['counts'], `${path}.counts`)) {
+    for (const [field, count] of Object.entries(state['counts'])) c.int(count, `${path}.counts.${field}`, 0)
+  }
+}
+
+export function validateOccurrenceListCountsShape(json: unknown): readonly Diagnostic[] {
+  const c = new ShapeChecker()
+  checkOccurrenceListCounts(c, json, '$.occurrenceListCounts')
+  return c.diags
+}
+
 function checkReroute(c: ShapeChecker, v: unknown, path: string): void {
   if (!c.obj(v, path)) return
   c.str(v['id'], `${path}.id`, { nonEmpty: true })
@@ -621,6 +636,9 @@ function checkNodeView(c: ShapeChecker, v: unknown, path: string): void {
   }
   if (v['textLines'] !== undefined && c.obj(v['textLines'], `${path}.textLines`)) {
     for (const [k, lines] of Object.entries(v['textLines'])) c.num(lines, `${path}.textLines.${k}`)
+  }
+  if (v['listCountAnswers'] !== undefined && c.obj(v['listCountAnswers'], `${path}.listCountAnswers`)) {
+    for (const [k, count] of Object.entries(v['listCountAnswers'])) c.int(count, `${path}.listCountAnswers.${k}`, 0)
   }
   c.optBool(v['previewFolded'], `${path}.previewFolded`)
   c.optBool(v['minimizedPreviewOpen'], `${path}.minimizedPreviewOpen`)
@@ -842,6 +860,11 @@ export function validateDocumentShape(
       c.obj(json['occurrenceTopologies'], '$.occurrenceTopologies')) {
     for (const [key, topology] of Object.entries(json['occurrenceTopologies']))
       checkOccurrenceTopology(c, topology, `$.occurrenceTopologies.${key}`)
+  }
+  if (json['occurrenceListCounts'] !== undefined && c.obj(json['occurrenceListCounts'], '$.occurrenceListCounts')) {
+    for (const [key, state] of Object.entries(json['occurrenceListCounts'])) {
+      checkOccurrenceListCounts(c, state, `$.occurrenceListCounts.${key}`)
+    }
   }
   if (json['surfaces'] !== undefined && c.obj(json['surfaces'], '$.surfaces')) {
     for (const [k, s] of Object.entries(json['surfaces'])) checkSurface(c, s, `$.surfaces.${k}`)
