@@ -1320,7 +1320,14 @@ export function deriveBoundarySchema(
       continue
     }
     if (item.binds.kind === 'unbound') {
-      items.push({ kind: 'output', id: item.id, ...(item.displayName !== undefined ? { displayName: item.displayName } : {}), ...tooltipOf(item), type: item.binds.type })
+      const fromInput = item.binds.fromInput ?? (item.binds.viaReroute === undefined
+        ? undefined : rerouteBoundaryInput(graph, item.binds.viaReroute)?.id)
+      const input = fromInput === undefined ? undefined : items.find((row) => row.kind === 'input' && row.id === fromInput)
+      if (item.binds.fromInput !== undefined && input?.kind !== 'input') {
+        fail('boundary.missingInput', `boundary output '${item.id}' passes through a missing input '${item.binds.fromInput}'`)
+        continue
+      }
+      items.push({ kind: 'output', id: item.id, ...(item.displayName !== undefined ? { displayName: item.displayName } : {}), ...tooltipOf(item), type: input?.kind === 'input' ? input.type : item.binds.type })
       continue
     }
     if (item.alsoBinds !== undefined) {

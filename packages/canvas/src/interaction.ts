@@ -170,10 +170,28 @@ export function commandForScene(
   document?: WorkflowDocument,
   addedSources: ReadonlyMap<string, NonNullable<SceneNode['source']>> = new Map(),
 ): CommandInvocation {
+  const object = (value: Json | undefined): value is JsonObject => value !== null && typeof value === 'object' && !Array.isArray(value)
+  if (object(invocation.params) && invocation.params.graphId === scene.graphId) {
+    const params = invocation.params
+    if (invocation.command === 'reroute.insert' && object(params.position) &&
+        typeof params.position.x === 'number' && typeof params.position.y === 'number') {
+      const link = scene.links.find((link) => link.id === params.linkId)
+      invocation = { ...invocation, params: { ...params,
+        position: innerReroutePosition(scene, params.position as { x: number; y: number }, link?.source?.frameId),
+      } }
+    }
+    const key = invocation.command === 'reroute.move' ? 'positions' : invocation.command === 'selection.move' ? 'reroutes' : undefined
+    if (key !== undefined && object(params[key])) {
+      invocation = { ...invocation, params: { ...params, [key]: Object.fromEntries(Object.entries(params[key]).map(([id, position]) => [id,
+        object(position) && typeof position.x === 'number' && typeof position.y === 'number'
+          ? innerReroutePosition(scene, position as { x: number; y: number }, scene.reroutes.find((dot) => dot.id === id)?.source?.frameId)
+          : position,
+      ])) } }
+    }
+  }
   const routed = routeCommandForScene(scene, invocation, document, addedSources)
   if (document === undefined) return routed
   const params = invocation.params
-  const object = (value: Json | undefined): value is JsonObject => value !== null && typeof value === 'object' && !Array.isArray(value)
   if (!object(params) || params.graphId !== scene.graphId) return routed
   const roles: CommandInvocation[] = []
   const choose = (from: Json | undefined, to: Json | undefined) => {
@@ -204,6 +222,26 @@ export function commandForScene(
   const invocations = routed.command === 'batch' && object(routed.params) && Array.isArray(routed.params.invocations)
     ? routed.params.invocations : [routed as unknown as Json]
   return { command: 'batch', params: { invocations: [...invocations, ...roles] as unknown as Json[] } }
+}
+
+function innerReroutePosition(scene: Scene, point: { x: number; y: number }, frameId?: string): { x: number; y: number } {
+  const frame = scene.nodes.find((node) => node.id === frameId)
+  const margin = REROUTE_RADIUS * 2
+  if (frame?.frame !== undefined) {
+    const wall = frame.regionKind === 'repeat' ? canvasPaintTokens.region.wallWidth : 0
+    const left = frame.x + wall + margin
+    const right = frame.x + frame.layout.width - wall - margin
+    return { x: Math.max(left, Math.min(right, point.x)),
+      y: Math.max(frame.y + frame.layout.headerHeight + frame.frame.stripHeight + margin,
+        Math.min(frame.y + frame.layout.height - margin, point.y)) }
+  }
+  let x = point.x
+  for (const panel of scene.boundaryNodes) {
+    if (point.y < panel.y - margin || point.y > panel.y + panel.layout.height + margin) continue
+    if (x < panel.x - margin || x > panel.x + panel.layout.width + margin) continue
+    x = panel.side === 'inputs' ? panel.x + panel.layout.width + margin : panel.x - margin
+  }
+  return { x, y: point.y }
 }
 
 function sceneEndpointType(scene: Scene, end: JsonObject, visited = new Set<string>()): TypeExpr | undefined {
@@ -299,6 +337,63 @@ function routeCommandForScene(
     } }
   }
   if (params.graphId !== scene.graphId) return invocation
+  if (((command === 'reroute.move' || command === 'selection.move') && object(params[command === 'reroute.move' ? 'positions' : 'reroutes'])) ||
+      ((command === 'reroute.remove' || command === 'graph.deleteItems') && Array.isArray(params.rerouteIds))) {
+    const key = command === 'reroute.move' ? 'positions' : command === 'selection.move' ? 'reroutes' : 'rerouteIds'
+    const entries = params[key]
+    const ids = Array.isArray(entries) ? entries : Object.keys(entries as JsonObject)
+    const local = scene.reroutes.filter((dot) => dot.occurrenceOwner !== undefined && ids.includes(dot.id))
+    if (local.length > 0) {
+      const owners = new Map<string, SceneReroute[]>()
+      for (const dot of local) {
+        const owner = JSON.stringify(dot.occurrenceOwner)
+        owners.set(owner, [...owners.get(owner) ?? [], dot])
+      }
+      const invocations: CommandInvocation[] = [...owners.values()].map((dots) => ({
+        command: Array.isArray(entries) ? 'occurrence.reroute.remove' : 'occurrence.reroute.move',
+        params: { owner: dots[0]!.occurrenceOwner as unknown as Json,
+          ...(Array.isArray(entries) ? { rerouteIds: dots.map((dot) => dot.source?.id ?? dot.id),
+            reconnect: command === 'graph.deleteItems' ? false : params.reconnect ?? true,
+          } : { positions: Object.fromEntries(dots.map((dot) => {
+            const point = (entries as JsonObject)[dot.id] as JsonObject
+            return [dot.source?.id ?? dot.id, { x: Number(point.x) - (dot.source?.offsetX ?? 0),
+              y: Number(point.y) - (dot.source?.offsetY ?? 0) }]
+          })) }),
+        },
+      }))
+      const remaining = Array.isArray(entries) ? entries.filter((id) => !local.some((dot) => dot.id === id))
+        : Object.fromEntries(Object.entries(entries as JsonObject).filter(([id]) => !local.some((dot) => dot.id === id)))
+      if (command === 'selection.move' || command === 'graph.deleteItems' || Object.keys(remaining).length > 0)
+        invocations.push(commandForScene(scene, { command, params: { ...params, [key]: remaining } }, document, addedSources))
+      return invocations.length === 1 ? invocations[0]! : { command: 'batch', params: { invocations: invocations as unknown as Json[] } }
+    }
+  }
+  if (command === 'reroute.insert' && typeof params.linkId === 'string') {
+    const link = scene.links.find((link) => link.id === params.linkId)
+    if (link?.effectiveIdentity?.kind === 'occurrence') {
+      const position = params.position
+      return { command: 'occurrence.reroute.insert', params: {
+        owner: link.effectiveIdentity.owner as unknown as Json, linkId: link.effectiveIdentity.linkId,
+        position: object(position) && typeof position.x === 'number' && typeof position.y === 'number'
+          ? { x: position.x - (link.source?.offsetX ?? 0), y: position.y - (link.source?.offsetY ?? 0) } : position ?? null,
+      } }
+    }
+    const binding = link?.boundaryBinding
+    const boundary = link?.to.kind === 'boundary' ? link.to : link?.from.kind === 'boundary' ? link.from : undefined
+    const frameEnd = link?.to.kind === 'port' && link.to.node === link.source?.frameId ? link.to
+      : link?.from.kind === 'port' && link.from.node === link.source?.frameId ? link.from : undefined
+    const itemId = boundary?.item ?? frameEnd?.port
+    if (link?.boundary && binding !== undefined && itemId !== undefined) {
+      const position = params.position
+      return { command: 'boundary.insertReroute', params: {
+        graphId: link.source?.graphId ?? scene.graphId,
+        side: boundary?.side ?? (frameEnd === link.from ? 'inputs' : 'outputs'), itemId,
+        binding: binding as unknown as Json,
+        position: object(position) && typeof position.x === 'number' && typeof position.y === 'number'
+          ? { x: position.x - (link.source?.offsetX ?? 0), y: position.y - (link.source?.offsetY ?? 0) } : position ?? null,
+      } }
+    }
+  }
   if (command === 'link.connect' && document !== undefined && object(params.from) && object(params.to) &&
       params.to.port === BOUNDARY_ADD_SLOT) {
     const { from, to } = params
@@ -333,14 +428,14 @@ function routeCommandForScene(
   if (command === 'link.disconnect' && typeof params.linkId === 'string') {
     const link = scene.links.find((link) => link.id === params.linkId)
     const binding = link?.boundaryBinding
-    const boundary = link?.from.kind === 'boundary' ? link.from : link?.to.kind === 'boundary' ? link.to : undefined
-    const frameEnd = link?.from.kind === 'port' && link.from.node === link.source?.frameId ? link.from
-      : link?.to.kind === 'port' && link.to.node === link.source?.frameId ? link.to : undefined
+    const boundary = link?.to.kind === 'boundary' ? link.to : link?.from.kind === 'boundary' ? link.from : undefined
+    const frameEnd = link?.to.kind === 'port' && link.to.node === link.source?.frameId ? link.to
+      : link?.from.kind === 'port' && link.from.node === link.source?.frameId ? link.from : undefined
     const item = boundary?.item ?? frameEnd?.port
     const graphId = link?.source?.graphId ?? scene.graphId
     if (link?.boundary && (document !== undefined ||
         link.effectiveIdentity === undefined && link.effectiveIdentities === undefined) &&
-        binding !== undefined && binding.kind !== 'unbound' && item !== undefined)
+        binding !== undefined && (binding.kind !== 'unbound' || boundary?.side === 'outputs' || frameEnd === link.to) && item !== undefined)
       return { command: 'boundary.unbind', params: { graphId,
         ...(document?.graphs[graphId]?.keepUnusedPins ? { keepItem: true } : {}),
         side: boundary?.side ?? (frameEnd === link.from ? 'inputs' : 'outputs'), itemId: item, ...binding,
@@ -1256,6 +1351,7 @@ export function linkDropDestination(
 /** Existing ordinary link double-clicked at a splice position. */
 export interface LinkDoubleClickContext {
   readonly linkId: string
+  readonly boundary?: true
   readonly position: { readonly x: number; readonly y: number }
   readonly fromType: TypeExpr
   readonly toType: TypeExpr
@@ -1278,6 +1374,7 @@ function linkMenuContext(link: SceneLink, position: { x: number; y: number }): L
   }
   return {
     linkId: link.id,
+    ...(link.boundary === true ? { boundary: true as const } : {}),
     position: { x: snap(position.x), y: snap(position.y) },
     fromType: link.fromType ?? { kind: 'wildcard' },
     toType: link.toType ?? { kind: 'wildcard' },
@@ -3558,11 +3655,27 @@ export class InteractionController {
     let id = reroute
     while (!visited.has(id)) {
       visited.add(id)
-      const from = scene.links.find((link) => link.to.kind === 'reroute' && link.to.reroute === id)?.from
+      const link = scene.links.find((link) => link.to.kind === 'reroute' && link.to.reroute === id)
+      const from = link?.from
+      if (link?.boundary && from?.kind === 'port' && from.node === link.source?.frameId) return undefined
       if (from?.kind === 'port') return { node: from.node, port: from.port, viaReroute: reroute }
       if (from?.kind === 'widgetTap') return { node: from.node, tap: from.input, viaReroute: reroute }
       if (from?.kind !== 'reroute') return undefined
       id = from.reroute
+    }
+    return undefined
+  }
+
+  private rerouteBoundarySource(scene: Scene, reroute: string): SceneLink | undefined {
+    const visited = new Set<string>()
+    let id = reroute
+    while (!visited.has(id)) {
+      visited.add(id)
+      const link = scene.links.find((link) => link.to.kind === 'reroute' && link.to.reroute === id)
+      if (link?.boundary && (link.from.kind === 'boundary' && link.from.side === 'inputs' ||
+          link.from.kind === 'port' && link.from.node === link.source?.frameId)) return link
+      if (link?.from.kind !== 'reroute') return undefined
+      id = link.from.reroute
     }
     return undefined
   }
@@ -3699,7 +3812,7 @@ export class InteractionController {
       anchorType,
       ...(reroute.typeName ? { anchorTypeName: reroute.typeName } : {}),
       fromReroute: reroute.id,
-      dropTargets: this.rerouteOutputEndpoint(scene, reroute.id) === undefined
+      dropTargets: this.rerouteOutputEndpoint(scene, reroute.id) === undefined && this.rerouteBoundarySource(scene, reroute.id) === undefined
         ? this.compatibleTargets(scene, anchorType, 'in', '', reroute.id)
         : this.withBoundaryTargets(scene, this.compatibleTargets(scene, anchorType, 'in', '', reroute.id), anchorType, 'in'),
       moved: false,
@@ -4887,7 +5000,7 @@ export class InteractionController {
         if (!g.moved && g.linkId !== undefined) {
           const link = scene.links.find((candidate) => candidate.id === g.linkId)
           if (link === undefined) return
-          if (!g.modified && g.midpoint && link.boundary !== true && link.hidden !== true && link.netId === undefined)
+          if (!g.modified && g.midpoint && link.hidden !== true && link.netId === undefined)
             this.host.onLinkDoubleClick?.(linkMenuContext(link, w), clientX, clientY)
           else this.host.onLinkClick?.(link, clientX, clientY)
         }
@@ -5593,7 +5706,7 @@ export class InteractionController {
       scene.reroutes.find((dot) => dot.id === g.fromReroute)?.source?.frameId !==
         (pinLegal ? hit.node.source?.frameId : rerouteLegal ? hit.reroute.source?.frameId : undefined)
     if (g.moved && g.fromReroute !== undefined && crossesFrame &&
-        this.rerouteOutputEndpoint(scene, g.fromReroute) === undefined) {
+        this.rerouteOutputEndpoint(scene, g.fromReroute) === undefined && this.rerouteBoundarySource(scene, g.fromReroute) === undefined) {
       this.host.onLinkDropRefused?.('wire.rerouteUnfed', {
         x: w.x, y: w.y,
         nodeTop: pinLegal ? hit.node.y : w.y,
@@ -5602,7 +5715,7 @@ export class InteractionController {
       return
     }
     if (g.moved && g.fromReroute !== undefined && hit.kind === 'boundary-pin' && hit.bnode.side === 'outputs' &&
-        this.rerouteOutputEndpoint(scene, g.fromReroute) === undefined) {
+        this.rerouteOutputEndpoint(scene, g.fromReroute) === undefined && this.rerouteBoundarySource(scene, g.fromReroute) === undefined) {
       this.host.onLinkDropRefused?.('wire.rerouteUnfed', {
         x: hit.x, y: hit.y, nodeTop: hit.bnode.y, nodeBottom: hit.bnode.y + hit.bnode.layout.height,
       })
@@ -5906,11 +6019,28 @@ export class InteractionController {
             : ({ command: 'boundary.addBinding', params: { graphId, itemId: hit.item, ...endParams(g.intoPort) } } as CommandInvocation)
         dispatch(composeBatch(graphId, [g.fixedMaterialize], [op]))
       } else if (hit.bnode.side === 'outputs' && g.seeking === 'in') {
+        const entering = g.fromReroute === undefined ? undefined : this.rerouteBoundarySource(scene, g.fromReroute)
+        if (entering?.from.kind === 'boundary' && hit.item === BOUNDARY_ADD_SLOT) {
+          const sourceItem = entering.from.item
+          const panel = scene.boundaryNodes.find((panel) => panel.side === 'inputs')
+          const pin = panel?.layout.pins.find((pin) => pin.portId === sourceItem)
+          const taken = scene.boundaryNodes.flatMap((panel) => panel.layout.pins.map((pin) => pin.portId))
+          let itemId = sourceItem
+          for (let suffix = 2; taken.includes(itemId); suffix++) itemId = `${sourceItem}_${suffix}`
+          this.host.dispatch({ command: 'boundary.addItem', params: { graphId, side: 'outputs', kind: 'unbound',
+            itemId, displayName: pin?.label ?? sourceItem, type: g.anchorType as unknown as Json,
+            viaReroute: g.fromReroute!,
+          } })
+          return
+        }
         const source = g.fromPort ?? g.fromTap ?? (g.fromReroute === undefined ? undefined : this.rerouteOutputEndpoint(scene, g.fromReroute))
         if (source === undefined) return
+        const junctionOwner = scene.reroutes.find((dot) => dot.id === g.fromReroute)?.occurrenceOwner
         const op: CommandInvocation =
           hit.item === BOUNDARY_ADD_SLOT
-            ? ({ command: 'boundary.addItem', params: { graphId, side: 'outputs', ...endParams(source) } } as CommandInvocation)
+            ? ({ command: 'boundary.addItem', params: { graphId, side: 'outputs', ...endParams(source),
+                ...(junctionOwner === undefined ? {} : { occurrenceOwner: junctionOwner as unknown as Json }),
+              } } as CommandInvocation)
             : ({
                 command: 'boundary.setBinding',
                 params: { graphId, side: 'outputs', itemId: hit.item, ...endParams(source) },
@@ -6105,6 +6235,32 @@ export class InteractionController {
         } }]))
         return
       }
+      const junction = g.fromReroute === undefined ? undefined : scene.reroutes.find((dot) => dot.id === g.fromReroute)
+      const junctionFrame = scene.nodes.find((node) => node.id === junction?.source?.frameId)
+      if (g.moved && junction?.source !== undefined && junctionFrame?.frame !== undefined &&
+          Math.abs(w.x - junctionFrame.x - junctionFrame.layout.width) <= PIN_HIT_RADIUS &&
+          w.y > junctionFrame.y + junctionFrame.layout.headerHeight && w.y < junctionFrame.y + junctionFrame.layout.height &&
+          (hit.kind === 'empty' || (hit.kind === 'body' || hit.kind === 'resize') && hit.node.id === junctionFrame.id) &&
+          (this.rerouteOutputEndpoint(scene, junction.id) !== undefined || this.rerouteBoundarySource(scene, junction.id) !== undefined)) {
+        const endpoint = this.rerouteOutputEndpoint(scene, junction.id)
+        const source = endpoint && scene.nodes.find((node) => node.id === endpoint.node)?.source
+        if (endpoint !== undefined && source !== undefined) {
+          this.host.dispatch({ command: 'boundary.addItem', params: {
+            graphId: junction.source.graphId, side: 'outputs', ...endParams(endpoint),
+            node: source.nodeId, viaReroute: junction.source.id,
+            ...(junction.occurrenceOwner === undefined ? {} : { occurrenceOwner: junction.occurrenceOwner as unknown as Json }),
+          } })
+          return
+        }
+        const entering = this.rerouteBoundarySource(scene, junction.id)!
+        const sourceItem = entering.from.kind === 'port' ? entering.from.port : 'value'
+        const pin = junctionFrame.layout.pins.find((pin) => pin.portId === sourceItem)
+        this.host.dispatch({ command: 'boundary.addItem', params: {
+          graphId: junction.source.graphId, side: 'outputs', kind: 'unbound', displayName: pin?.label ?? sourceItem,
+          type: g.anchorType as unknown as Json, viaReroute: junction.source.id,
+        } })
+        return
+      }
       const fixed = g.seeking === 'in' ? g.fromPort ?? g.fromTap : g.intoPort
       const source = fixed && scene.nodes.find((node) => node.id === fixed.node)?.source
       const frame = source && scene.nodes.find((node) => node.id === source.frameId)
@@ -6157,6 +6313,32 @@ export class InteractionController {
     const from = g.seeking === 'in' ? fixedFrom : dropEnd
     const to = g.seeking === 'in' ? dropEnd : fixedInto
     if (!from || !to) return
+    const localDot = scene.reroutes.find((dot) => dot.occurrenceOwner !== undefined &&
+      ('reroute' in from && dot.id === from.reroute || 'reroute' in to && dot.id === to.reroute))
+    if (localDot?.occurrenceOwner !== undefined) {
+      const endpoint = (end: JsonObject): OccurrenceLinkEndpoint | undefined => {
+        if (typeof end.reroute === 'string') {
+          const dot = scene.reroutes.find((dot) => dot.id === end.reroute)
+          return dot !== undefined && dot.source?.frameId === localDot.source?.frameId &&
+            (dot.occurrenceOwner === undefined || JSON.stringify(dot.occurrenceOwner) === JSON.stringify(localDot.occurrenceOwner))
+            ? this.occurrenceEndpoint({ reroute: dot.source?.id ?? dot.id }) : undefined
+        }
+        if (this.repeatFrame(scene, end, 'until')?.id === localDot.source?.frameId && localDot.source !== undefined)
+          return this.occurrenceEndpoint({ node: '$region', port: 'until' })
+        if (this.repeatFrame(scene, end)?.id === localDot.source?.frameId && localDot.source !== undefined)
+          return this.occurrenceEndpoint({ node: '$region', port: 'index' })
+        const node = scene.nodes.find((node) => node.id === end.node)
+        if (node === undefined || node.source?.frameId !== localDot.source?.frameId) return
+        return this.occurrenceEndpoint({ ...end, node: node.source?.nodeId ?? node.id })
+      }
+      const localFrom = endpoint(from)
+      const localTo = endpoint(to)
+      if (localFrom !== undefined && localTo !== undefined) this.host.dispatchOccurrenceMutation?.({
+        kind: 'connect', owner: localDot.occurrenceOwner,
+        bodyGraph: asGraphDefId(localDot.source?.graphId ?? scene.graphId), from: localFrom, to: localTo,
+      })
+      return
+    }
     const until = this.repeatFrame(scene, to, 'until')
     if (until?.frame !== undefined) {
       const source = 'node' in from ? scene.nodes.find((node) => node.id === from.node)?.source : undefined
@@ -6495,10 +6677,8 @@ export class InteractionController {
     } else if (hit.kind === 'boundary-pin' && hit.item !== BOUNDARY_ADD_SLOT && !hit.regionIndex && !hit.regionUntil) {
       // Double-click a boundary slot: rename its exposed port.
       this.host.onBoundaryRenameRequest?.(hit.bnode.side, hit.item, e.clientX, e.clientY)
-    } else if (hit.kind === 'link' && hit.link.boundary !== true && hit.link.netId === undefined) {
-      // The host offers reroute vs node splice. Boundary binding and net
-      // delivery noodles are excluded because their ids are synthetic and
-      // splicing them has no document command to lower to.
+    } else if (hit.kind === 'link' && hit.link.netId === undefined) {
+      // Boundary bindings support bends, but not node splicing.
       this.host.onLinkDoubleClick?.(linkMenuContext(hit.link, w), e.clientX, e.clientY)
     } else if ((hit.kind === 'empty' || hit.kind === 'body' && hit.node.frame !== undefined &&
       placementDestination(scene, w).frameId === hit.node.id) && !this.clickMoved && !this.previousClickMoved) {

@@ -908,6 +908,7 @@ export async function flattenSubgraphThroughBridge(args: {
       tokens: defaultTokens,
       measure: args.measure,
       widgetMeasure: args.widgetMeasure,
+      occurrence: { owner: { instancePath: args.instancePath.map(asNodeId), node: asNodeId(args.nodeId) }, plannerAvailable: true },
       occurrenceView: occurrenceDynamicView(args.document, resolve, [...args.instancePath, args.nodeId]),
     })
     invocation = flattenInvocation(
@@ -4330,11 +4331,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const targetSceneNode = 'nodeId' in target ? menuScene.nodes.find((node) => node.id === target.nodeId) : undefined
       const source = targetSceneNode?.source
       const groupSource = target.kind === 'group' ? menuScene.groups.find((group) => group.id === target.groupId)?.source : undefined
+      const rerouteSource = target.kind === 'reroute' ? menuScene.reroutes.find((dot) => dot.id === target.rerouteId)?.source : undefined
       const netLinkSource = target.kind === 'link' && target.netId !== undefined
         ? menuScene.links.find((link) => link.id === target.linkId)?.source : undefined
-      const editGraphId = source?.graphId ?? groupSource?.graphId ?? netLinkSource?.graphId ?? currentGraphId(tab)
+      const editGraphId = source?.graphId ?? groupSource?.graphId ?? rerouteSource?.graphId ?? netLinkSource?.graphId ?? currentGraphId(tab)
       let editTarget = source !== undefined && 'nodeId' in target ? { ...target, nodeId: source.nodeId }
-        : groupSource !== undefined && target.kind === 'group' ? { ...target, groupId: groupSource.id } : target
+        : groupSource !== undefined && target.kind === 'group' ? { ...target, groupId: groupSource.id }
+        : rerouteSource !== undefined && target.kind === 'reroute' ? { ...target, rerouteId: rerouteSource.id } : target
       if (netLinkSource !== undefined && editTarget.kind === 'link') {
         const to = editTarget.to
         editTarget = { ...editTarget, linkId: netLinkSource.id,
@@ -4377,7 +4380,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             return (node?.source?.graphId ?? currentGraphId(tab)) === editGraphId ? [node?.source?.nodeId ?? id] : []
           }))],
           links: source === undefined ? [...controller.getLinkSelection()] : [],
-          reroutes: source === undefined ? [...controller.getRerouteSelection()] : [],
+          reroutes: [...controller.getRerouteSelection()].flatMap((id) => {
+            const dot = menuScene.reroutes.find((dot) => dot.id === id)
+            return dot?.source?.frameId === rerouteSource?.frameId ? [dot?.source?.id ?? id] : []
+          }),
         },
         worldX: worldX - (source?.offsetX ?? 0),
         worldY: worldY - (source?.offsetY ?? 0),
@@ -4416,10 +4422,20 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           selectionGroupInvocation(menuScene, currentGraphId(tab), {
             nodes: controller.getSelection(), reroutes: controller.getRerouteSelection(), groups: controller.getGroupSelection(),
           }) !== undefined,
-        ).map((group): ResolvedMenuGroup => ({ ...group, items: group.items.map((item) => item.id === 'core.link.delete' && item.children === undefined && item.action.kind === 'command'
-          ? { ...item, ...(deletedLink?.effectiveIdentities !== undefined && deleteCommand?.command !== 'boundary.unbind' && deletePlan?.ok !== true ? { disabled: true } : {}),
-            action: { kind: 'command' as const, invocation: deletePlan?.ok === true ? deletePlan.invocation
-              : deleteCommand?.command === 'boundary.unbind' ? deleteCommand : commandForScene(menuScene, item.action.invocation, tab.store.doc) } }
+        ).map((group): ResolvedMenuGroup => ({ ...group, items: group.items.map((item) => target.kind === 'reroute' &&
+          menuScene.reroutes.find((dot) => dot.id === target.rerouteId)?.occurrenceOwner !== undefined &&
+          item.id.startsWith('core.reroute.') && item.children === undefined && item.action.kind === 'command'
+          ? { ...item, action: { kind: 'command' as const, invocation: commandForScene(menuScene, {
+            ...item.action.invocation, params: { ...(item.action.invocation.params as JsonObject), graphId: menuScene.graphId,
+              rerouteIds: ((item.action.invocation.params as JsonObject).rerouteIds as string[]).map((id) =>
+                menuScene.reroutes.find((dot) => (dot.source?.id ?? dot.id) === id && dot.source?.frameId === rerouteSource?.frameId)?.id ?? id),
+            },
+          }, tab.store.doc) } }
+          : (item.id === 'core.link.delete' || item.id === 'core.link.addReroute') && item.children === undefined && item.action.kind === 'command'
+          ? { ...item, ...(item.id === 'core.link.delete' && deletedLink?.effectiveIdentities !== undefined && deleteCommand?.command !== 'boundary.unbind' && deletePlan?.ok !== true ? { disabled: true } : {}),
+            action: { kind: 'command' as const, invocation: item.id === 'core.link.delete' && deletePlan?.ok === true ? deletePlan.invocation
+              : item.id === 'core.link.delete' && deleteCommand?.command === 'boundary.unbind' ? deleteCommand
+                : commandForScene(menuScene, item.action.invocation, tab.store.doc) } }
           : item.id !== 'core.node.mode' || item.children === undefined ? item : {
           ...item,
           children: item.children.map((child) => {
@@ -9355,8 +9371,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const nodes = scene.nodes.filter((node) => node.source?.frameId === source?.frameId)
         const reroutes = scene.reroutes.filter((point) => point.source?.frameId === source?.frameId)
         const groups = scene.groups.filter((group) => group.source?.frameId === source?.frameId)
+        const path = scene.nodes.find((node) => node.id === source?.frameId)?.frame?.instancePath ?? viewInstancePath(tab) ?? []
         return {
           graphId: surfaceGraphId,
+          ...(path.length > 0 ? { occurrenceOwner: {
+            instancePath: path.slice(0, -1) as never, node: path.at(-1)! as never,
+          } } : {}),
           ...(surfaceInstancePath === undefined ? {} : { instancePath: surfaceInstancePath }),
           nodes: surface.nodes.map((node) => node.source?.nodeId ?? node.id),
           reroutes: surface.reroutes.map((point) => point.source?.id ?? point.id),
@@ -9374,6 +9394,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         nodes: selection.nodeIds,
         reroutes: selection.rerouteIds,
         groups: selection.groupIds,
+        ...(selection.instancePath.length > 0 ? { occurrenceOwner: {
+          instancePath: selection.instancePath.slice(0, -1) as never, node: selection.instancePath.at(-1)! as never,
+        } } : {}),
       }, scopeToken, membership, instancePath)
       if (!envelope) return
       const graph = tab.store.doc.graphs[graphId]!
@@ -11212,10 +11235,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 setLinkDoubleClickMenu(undefined)
                 void insertRerouteAt(linkMenu.context)
               }}>Add reroute</ProductButton>
+              <Show when={linkMenu.context.boundary !== true}>
               <ProductButton icon={Plus} variant="ghost" size="compact" type="button" onClick={() => {
                 setLinkDoubleClickMenu(undefined)
                 openSplicePalette(linkMenu.context)
               }}>Insert node...</ProductButton>
+              </Show>
             </div>
           </div>
         )}

@@ -146,7 +146,9 @@ function checkBoundaryBinding(c: ShapeChecker, v: unknown, path: string): void {
   const kind = binding['kind']
   if (kind === 'unbound') {
     checkTypeExpr(c, binding['type'], `${path}.type`)
+    if (binding['fromInput'] !== undefined) c.str(binding['fromInput'], `${path}.fromInput`, { nonEmpty: true })
     if (binding['viaReroute'] !== undefined) c.str(binding['viaReroute'], `${path}.viaReroute`, { nonEmpty: true })
+    if (binding['fromInput'] !== undefined && binding['viaReroute'] !== undefined) c.fail(path, 'cannot source both an input and a junction')
     for (const field of ['node', 'port', 'tap']) {
       if (binding[field] !== undefined) c.fail(`${path}.${field}`, `invalid on kind '${kind}'`)
     }
@@ -177,6 +179,7 @@ function checkBoundaryItem(c: ShapeChecker, v: unknown, path: string, side: 'inp
   const primaryBinding = typeof v['binds'] === 'object' && v['binds'] !== null
     ? v['binds'] as Record<string, unknown>
     : undefined
+  if (primaryBinding?.['fromInput'] !== undefined && side !== 'outputs') c.fail(`${path}.binds.fromInput`, 'only boundary outputs can pass through an input')
   if (primaryBinding?.['kind'] === 'unbound') {
     if (v['alsoBinds'] !== undefined) c.fail(`${path}.alsoBinds`, 'an unattached boundary cannot fan out')
     if (v['promoted'] !== undefined) c.fail(`${path}.promoted`, 'an unattached boundary has no widget to promote')
@@ -467,6 +470,9 @@ function checkOccurrenceTopology(c: ShapeChecker, v: unknown, path: string): voi
   if (!c.obj(v, path)) return
   checkOccurrenceRef(c, v['owner'], `${path}.owner`)
   c.str(v['bodyGraph'], `${path}.bodyGraph`, { nonEmpty: true })
+  if (v['reroutes'] !== undefined && c.obj(v['reroutes'], `${path}.reroutes`)) {
+    for (const [key, reroute] of Object.entries(v['reroutes'])) checkReroute(c, reroute, `${path}.reroutes.${key}`)
+  }
   if (c.obj(v['links'], `${path}.links`)) {
     for (const [key, link] of Object.entries(v['links'])) {
       const p = `${path}.links.${key}`
@@ -751,6 +757,12 @@ function checkView(c: ShapeChecker, v: unknown, path: string): void {
   if (!c.obj(v, path)) return
   if (c.obj(v['graphs'], `${path}.graphs`)) {
     for (const [k, g] of Object.entries(v['graphs'])) checkGraphView(c, g, `${path}.graphs.${k}`)
+  }
+  if (v['occurrenceReroutes'] !== undefined && c.obj(v['occurrenceReroutes'], `${path}.occurrenceReroutes`)) {
+    for (const [owner, reroutes] of Object.entries(v['occurrenceReroutes'])) {
+      const p = `${path}.occurrenceReroutes.${owner}`
+      if (c.obj(reroutes, p)) for (const [id, view] of Object.entries(reroutes)) checkRerouteView(c, view, `${p}.${id}`)
+    }
   }
   if (v['surfaces'] !== undefined && c.obj(v['surfaces'], `${path}.surfaces`)) {
     for (const [k, s] of Object.entries(v['surfaces'])) c.obj(s, `${path}.surfaces.${k}`)
