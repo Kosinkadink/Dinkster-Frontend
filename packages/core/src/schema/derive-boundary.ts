@@ -1194,6 +1194,11 @@ export function deriveBoundarySchema(
     }
     if (route.terminal.kind !== 'port') continue
     const inner = route.terminal.slot as InputSpec
+    const origin = elabInputsOf(interfaceOf(node)).find((input) => input.address.port === item.binds.port)?.origin
+    const sharedKind = inner.sharedKind ?? (origin?.kind === 'slot' && origin.variants !== undefined
+      ? { graphId: def.id, nodeId: node.id, construct: origin.construct,
+          variants: origin.variants, ...(origin.selected === undefined ? {} : { selected: origin.selected }) }
+      : undefined)
     const promoted = (item.promoted === true || inner.secret === true) && inner.widget !== undefined
     const primaryType = inner.type.kind === 'concrete' ? inner.type :
       definitionTypes().portTypeOf(node.id, 'input', item.binds.port, true) ??
@@ -1275,6 +1280,7 @@ export function deriveBoundarySchema(
     items.push({
       ...inherited,
       id: item.id,
+      ...(sharedKind === undefined ? {} : { sharedKind }),
       // An unlabelled row reads as its pin reads on the inner node: `a`, not its path `values.a`.
       ...displayNameOf(item, inner, elabInputsOf(interfaceOf(node)).find((input) => input.spec.id === item.binds.port)?.spec.displayName),
       ...tooltipOf(item, inner),
@@ -1462,7 +1468,12 @@ export function deriveBoundarySchema(
           if (item.widget !== undefined) {
             fail('doc.region.elementPromoted', `region element input '${item.id}' cannot promote a scalar widget`)
           }
-          projected.push({ ...named, type: { kind: 'list', element: item.type } })
+          projected.push({ ...named, type: { kind: 'list', element: item.type },
+            ...(named.sharedKind === undefined ? {} : { sharedKind: { ...named.sharedKind,
+              variants: named.sharedKind.variants.map((variant) => ({ ...variant,
+                type: { kind: 'list' as const, element: variant.type } })),
+            } }),
+          })
         } else {
           // State and broadcast ports retain the ordinary boundary contract.
           projected.push(named)
