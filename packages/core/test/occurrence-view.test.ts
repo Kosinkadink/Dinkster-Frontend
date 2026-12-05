@@ -155,6 +155,17 @@ describe('occurrenceDynamicView', () => {
       const entry = repeatedRun.artifact.dinksterGraph!.nodes[id!]!
       expect(entry).toMatchObject({ region: { body: { nodes: { crop: { slotVariants: { input: kind } } } } } })
     }
+    const roles = createLocalSession(repeated, coreCommandRegistry(), { schemaResolverFor: () => resolver })
+    const broadcast = roles.dispatch({ command: 'region.setPortRole', params: {
+      graphId: 'g0', nodeId: 'a', side: 'input', portId: 'feed', role: 'broadcast',
+    } })
+    expect(broadcast.ok, JSON.stringify(broadcast)).toBe(true)
+    expect(roles.doc.graphs.g0!.nodes.a!.dynamic?.feed?.selected).toBe('images')
+    const element = roles.dispatch({ command: 'region.setPortRole', params: {
+      graphId: 'g0', nodeId: 'a', side: 'input', portId: 'feed', role: 'element',
+    } })
+    expect(element.ok, JSON.stringify(element)).toBe(true)
+    expect(roles.doc.graphs.g0!.nodes.a!.dynamic?.feed?.selected).toBe('image')
     const session = createLocalSession(doc, coreCommandRegistry(), { schemaResolverFor: () => resolver })
     const removed = session.dispatch({ command: 'boundary.unbind', params: { graphId: 'outer', side: 'inputs', itemId: 'feed', removeItem: true } })
     expect(removed.ok, JSON.stringify(removed)).toBe(true)
