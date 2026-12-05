@@ -63,9 +63,11 @@ const mount = (peek: DinksterValuesClient['peek'] | undefined, currentExecution 
     execution={currentExecution}
     regionOccurrence={{ instancePath: [], node: asNodeId('outer') }}
     document={workflow}
-    resolveSchema={(type) => type === 'Sink' ? { displayName: 'Output sink' } : {
-      displayName: 'Source',
-      body: [{ kind: 'output', id: 'value', displayName: 'Result', type: { kind: 'concrete', name: 'INT' } }],
+    resolveSchema={(type) => type === 'Sink' ? {
+      type, displayName: 'Output sink', category: '', source: 'v3', isOutputNode: false, body: [],
+    } : {
+      type, displayName: 'Source', category: '', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'output', id: 'value', displayName: 'Result', labelFormula: { formula: '"Selected result"' }, type: { kind: 'concrete', name: 'INT' } }],
     }}
     values={peek === undefined ? undefined : { peek } as DinksterValuesClient}
   />, root)
@@ -84,7 +86,7 @@ describe('RegionIterationInspector', () => {
     expect(root.textContent).toContain('2 observed of 2 iterations')
     expect(root.textContent).toContain('Renamed source')
     expect(root.querySelector('.region-iteration-summary')?.textContent).toBe('Body')
-    expect(root.querySelector('[role="combobox"][aria-label="Output"]')?.textContent).toBe('Result')
+    expect(root.querySelector('[role="combobox"][aria-label="Output"]')?.textContent).toBe('Selected result')
     expect(root.textContent).toContain('Running')
     expect(root.textContent).toContain('Progress: 38%')
     expect(root.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('0.375')

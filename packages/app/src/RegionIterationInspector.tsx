@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
 import type { DinksterValuesClient, ExecutionState, ValuePeekResult } from '@dinkster/client'
-import { allRowsOf, typeExprFromTypeId, typeProblemWords, type NodeSchema, type Occurrence, type TypeDisplayNames, type WorkflowDocument } from '@dinkster/core'
+import { buildGraphConnectivity, elabOutputsOf, elaborateInterface, typeExprFromTypeId, typeProblemWords, type NodeSchema, type Occurrence, type TypeDisplayNames, type WorkflowDocument } from '@dinkster/core'
 import { useAppMessage } from './locale.js'
 import { resolveNodeOccurrence } from './problem-display.js'
 import { regionIterationInventory, regionValuePresentation, type RegionIteration, type RegionIterationNode } from './region-iteration.js'
@@ -11,7 +11,7 @@ export function RegionIterationInspector(props: {
   readonly execution: ExecutionState
   readonly regionOccurrence: Occurrence
   readonly document: WorkflowDocument
-  readonly resolveSchema: (type: string) => { readonly displayName: string; readonly body?: NodeSchema['body'] } | undefined
+  readonly resolveSchema: (type: string) => NodeSchema | undefined
   readonly typeDisplayNames?: TypeDisplayNames | undefined
   readonly values: DinksterValuesClient | undefined
 }) {
@@ -89,11 +89,13 @@ export function RegionIterationInspector(props: {
   })
   const outputLabel = (id: string): string => {
     const resolved = selectedNode()
-    const stored = resolved === undefined ? undefined : props.document.graphs[resolved.graphId]?.nodes[resolved.nodeId]
-    const body = stored === undefined ? undefined : props.resolveSchema(stored.type)?.body
-    const output = allRowsOf(body ?? []).filter((row) => row.kind === 'output').find((row) => row.id === id)
-    return output?.displayName ?? (output?.type.kind === 'concrete' && id === output.type.name
-      ? typeProblemWords(output.type, 'name', props.typeDisplayNames) : id)
+    const graph = resolved === undefined ? undefined : props.document.graphs[resolved.graphId]
+    const stored = resolved === undefined ? undefined : graph?.nodes[resolved.nodeId]
+    const schema = stored === undefined ? undefined : props.resolveSchema(stored.type)
+    const output = graph === undefined || stored === undefined || schema === undefined ? undefined
+      : elabOutputsOf(elaborateInterface(schema, stored, buildGraphConnectivity(graph)(stored.id)))
+        .find((row) => row.spec.id === id)
+    return output?.spec.displayName ?? id.replaceAll('_', ' ').toLowerCase()
   }
   const iterationLabel = (entry: RegionIteration): string => entry.path
     .map((segment, index) => index === 0
