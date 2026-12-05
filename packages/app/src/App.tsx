@@ -1683,7 +1683,7 @@ export function App(props: {
   const runtimeNodeTitle = (exec: ExecutionState, runtimeId: string): string => {
     const identity = documentIdentityOf(runtimeId, exec.artifact?.provenance.toSource)
     const tab = liveTabOf(exec) ?? activeTab()
-    const doc = tab?.store.doc
+    const doc = exec.artifact?.snapshot ?? tab?.store.doc
     if (identity === undefined || tab === undefined || doc === undefined) return runtimeId
     const resolved = resolveNodeOccurrence(doc, identity.occurrence)
     const node = resolved === undefined ? undefined : doc.graphs[resolved.graphId]?.nodes[resolved.nodeId]
@@ -1705,7 +1705,8 @@ export function App(props: {
       event.stopPropagation()
       app.selectRegionIteration(p.execution, repeat.runtimeId, repeat.index)
       if (await app.openExecutionView(p.execution.ref)) focusRuntimeNode(p.execution, repeat.runtimeId)
-    }}>{message('repeatHistory.stopped', { index: repeat.index + 1, count: repeat.count })}</ProductButton>
+    }}>{message('repeatHistory.stopped', { name: runtimeNodeTitle(p.execution, repeat.runtimeId) === repeat.runtimeId
+      ? message('canvas.hover.region.repeatTitle') : runtimeNodeTitle(p.execution, repeat.runtimeId), index: repeat.index + 1, count: repeat.count })}</ProductButton>
   }</For>
   const executionLogFocus = useSignal(app.executionLogFocus)
   const [resourcesBackend, setResourcesBackend] = createSolidSignal<{ readonly id: string }>()

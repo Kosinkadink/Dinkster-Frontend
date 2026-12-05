@@ -461,7 +461,7 @@ describe('executed image paging overlay', () => {
 })
 
 describe('region execution feedback overlay', () => {
-  it('renders the projected iteration counter as a non-interactive bottom tab', () => {
+  it('keeps running and stale iteration counters non-interactive', () => {
     const model = deriveSceneOverlays({
       ...base,
       scene: scene([{ id: 'r', isSubgraph: true, regionKind: 'map' }]),
@@ -481,6 +481,19 @@ describe('region execution feedback overlay', () => {
         interactive: false,
       }),
     ]))
+    for (const entered of [false, true]) {
+      const shown = (bodyExact: boolean) => deriveSceneOverlays({
+        ...base, scene: entered ? scene([]) : scene([{ id: 'r', isSubgraph: true, regionKind: 'map' }]),
+        exec: exec({ status: 'completed',
+          artifact: { prompt: { r: {}, 'r.body': {}, sibling: {} }, provenance: { toSource: {} } },
+          regions: { r: { kind: 'repeat', iterations: 3, finishedIterations: 3 } },
+        }),
+        exactProducer: (id) => id === 'r' || id === 'r.body' && bodyExact,
+        ...(entered ? { enteredRegionRuntimeId: 'r' } : {}),
+      }).badges[entered ? '@boundary:inputs' : 'r']?.find((badge) => badge.id === 'core.region.iteration')
+      expect(shown(true)?.iterationArrows).toBe(true)
+      expect(shown(false)?.iterationArrows).not.toBe(true)
+    }
   })
 })
 

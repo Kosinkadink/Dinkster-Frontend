@@ -2327,7 +2327,7 @@
   "repeatHistory.notKeptCaption": "not kept",
   "repeatHistory.notRun": "This iteration did not run.",
   "repeatHistory.notRunCaption": "not run",
-  "repeatHistory.stopped": "Repeat stopped in iteration {index} of {count}",
+  "repeatHistory.stopped": "{name} stopped in iteration {index} of {count}",
   "outputs.backendDisconnected": "Execution backend removed or disconnected. Output media is shown when available.",
   "runtimeSettings.access.editable": "Editable",
   "runtimeSettings.access.grantRequired": "Grant required",

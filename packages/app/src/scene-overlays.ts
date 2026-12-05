@@ -879,6 +879,12 @@ export function deriveSceneOverlays(args: {
   readonly enteredRegionRuntimeId?: string
 }): SceneOverlayModel {
   const { scene, exec, graphId: gid, instancePath } = args
+  const regionExact = (runtimeId: string): boolean => {
+    if (args.frozen) return true
+    const source = runtimeId.replace(/\[\d+\]/g, '').replaceAll('/', '.')
+    return args.exactProducer?.(source) === true && Object.keys(exec?.artifact?.prompt ?? {})
+      .filter((id) => id.startsWith(`${source}.`)).every((id) => args.exactProducer?.(id) === true)
+  }
   const executionToSource = { ...exec?.artifact?.provenance.toSource }
   const executionDisplayIds = [
     ...Object.entries(exec?.nodes ?? {}).map(([runtimeId, progress]) => [runtimeId, progress.displayRuntimeNodeId] as const),
@@ -1264,7 +1270,7 @@ export function deriveSceneOverlays(args: {
       const region = runtimeId === undefined ? undefined : exec.regions[runtimeId]
       const index = region === undefined ? undefined : selectedRegionIteration(region, args.iterationSelections?.[runtimeId!])
       const terminal = exec.status !== 'queued' && exec.status !== 'running'
-      const exact = args.frozen || runtimeId !== undefined && args.exactProducer?.(runtimeId.replace(/\[\d+\]/g, '').replaceAll('/', '.')) === true
+      const exact = runtimeId !== undefined && regionExact(runtimeId)
       const iteration = !terminal || !exact || runtimeId === undefined || index === undefined || region === undefined
         ? undefined : { runtimeId, index, count: region.iterations ?? Math.max(index + 1, region.finishedIterations ?? 0) }
       list.push(regionIterationBadge(iterationLabel, iteration, region?.iterationStates?.[index!] === 'failed'))
@@ -1541,7 +1547,7 @@ export function deriveSceneOverlays(args: {
   const enteredIndex = enteredRegion === undefined ? undefined : selectedRegionIteration(enteredRegion, args.iterationSelections?.[enteredId!])
   if (enteredId !== undefined && enteredRegion !== undefined && enteredIndex !== undefined) {
     const count = enteredRegion.iterations ?? enteredRegion.finishedIterations ?? enteredIndex + 1
-    const exact = args.frozen || args.exactProducer?.(enteredId.replace(/\[\d+\]/g, '').replaceAll('/', '.')) === true
+    const exact = regionExact(enteredId)
     const iteration = !exact || exec?.status === 'queued' || exec?.status === 'running' ? undefined
       : { runtimeId: enteredId, index: enteredIndex, count }
     badges['@boundary:inputs'] = [regionIterationBadge(`iteration ${enteredIndex + 1} of ${count}`,
