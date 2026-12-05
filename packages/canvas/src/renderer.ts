@@ -29,7 +29,6 @@ import { memberSpans, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPi
 import {
   boundaryFieldNode,
   boundarySceneId,
-  frameBoundsForMoves,
   GROUP_HEADER_HEIGHT,
   previewFoldedOf,
   REROUTE_RADIUS,
@@ -654,6 +653,8 @@ export interface OverlayState {
   readonly groupDragOffset?: { readonly groupId: string; readonly dx: number; readonly dy: number }
   /** Groups that directly dragged nodes would join on release. */
   readonly receivingGroups?: ReadonlySet<string>
+  /** Innermost open frame under the dragged selection's pointer. */
+  readonly receivingFrame?: string
   /** Live group-resize preview; committed as view.setGroupBounds on release. */
   readonly groupResizeGhost?: { readonly groupId: string; readonly x: number; readonly y: number; readonly width: number; readonly height: number }
   /** Pending node placement preview, centered near the live pointer in world coordinates. */
@@ -967,6 +968,23 @@ function sameLinkTilePaintWithoutPosition(a: Scene['links'][number], b: Scene['l
   return structuralEqual(sourceA, sourceB)
 }
 
+function isMutablePreviewImage(image: CanvasImageSource | undefined): boolean {
+  if (image === undefined) return false
+  if (typeof ImageBitmap !== 'undefined' && image instanceof ImageBitmap) return false
+  if (typeof HTMLImageElement !== 'undefined' && image instanceof HTMLImageElement) return false
+  return true
+}
+
+function stripPreviewCallbacks(preview: PreviewMap[string] | undefined): unknown {
+  if (preview === undefined) return undefined
+  const { audio, download, ...rest } = preview
+  return {
+    ...rest,
+    ...(audio === undefined ? {} : { audio: { identity: audio.identity, meta: audio.meta, canScrub: audio.canScrub, canSelectBatch: audio.canSelectBatch, initialBatch: audio.initialBatch } }),
+    ...(download === undefined ? {} : { download: { src: download.src, name: download.name, previewOnly: download.previewOnly } }),
+  }
+}
+
 export class CanvasRenderer {
   private baseScene: Scene = { graphId: '', nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
   private pendingEdits: readonly CommandInvocation[] = []
@@ -1012,10 +1030,14 @@ export class CanvasRenderer {
   private readonly foldPaint = new Map<string, FoldPaint>()
   private previewChecker: CanvasPattern | null | undefined
   private readonly graphTiles = new Map<string, ImageBitmap | null>()
+  private readonly graphTileBins = new Map<string, { readonly nodes: readonly SceneNode[]; readonly links: readonly Scene['links'][number][]; readonly hasStaticNodesOrBoundaries: boolean }>()
   private graphTileTransform = ''
   private graphTileSurface: OffscreenCanvas | undefined
+  private dynamicTileSurface: OffscreenCanvas | undefined
   private paintedTileScene: Scene | undefined
-  private paintedTileDragOffsets: ReadonlyMap<string, { readonly dx: number; readonly dy: number }> | undefined
+  private paintedTileDynamicIds: ReadonlySet<string> = new Set()
+  private scaleSettleTimer: ReturnType<typeof setTimeout> | undefined
+  private readonly beforePaintCallbacks = new Set<() => void>()
   private canvasLayers: readonly CanvasLayerContribution[] = []
   private readonly frameGrid: CanvasLayerContribution
   private canvasLayerNodes: readonly CanvasLayerNode[] = []
@@ -1034,13 +1056,27 @@ export class CanvasRenderer {
   }
 
   private replacePaintScene(scene: Scene): void {
-    const { nodes: beforeNodes, links: beforeLinks, ...before } = this.scene
-    const { nodes: afterNodes, links: afterLinks, ...after } = scene
+    const {
+      nodes: beforeNodes, links: beforeLinks, groups: beforeGroups, reroutes: beforeReroutes,
+      diagnostics: _beforeDiagnostics, typeAcceptance: _beforeAcceptance,
+      groupMembership: _beforeMembership, occurrence: _beforeOccurrence,
+      ...before
+    } = this.scene
+    const {
+      nodes: afterNodes, links: afterLinks, groups: afterGroups, reroutes: afterReroutes,
+      diagnostics: _afterDiagnostics, typeAcceptance: _afterAcceptance,
+      groupMembership: _afterMembership, occurrence: _afterOccurrence,
+      ...after
+    } = scene
     if (!structuralEqual(before, after) ||
         beforeNodes.length !== afterNodes.length ||
         beforeNodes.some((node, index) => node.id !== afterNodes[index]?.id) ||
         beforeLinks.length !== afterLinks.length ||
-        beforeLinks.some((link, index) => link.id !== afterLinks[index]?.id)) {
+        beforeLinks.some((link, index) => link.id !== afterLinks[index]?.id) ||
+        beforeGroups.length !== afterGroups.length ||
+        beforeGroups.some((group, index) => group.id !== afterGroups[index]?.id) ||
+        beforeReroutes.length !== afterReroutes.length ||
+        beforeReroutes.some((reroute, index) => reroute.id !== afterReroutes[index]?.id)) {
       this.scene = scene
       this.invalidate()
       return
@@ -1165,7 +1201,6 @@ export class CanvasRenderer {
   }
 
   private overlay: OverlayState = {}
-  private frameDragBounds: ReturnType<typeof frameBoundsForMoves> = new Map()
 
   /** Hold the wire and optional outlined preview until the placement's edit reaches the scene. */
   setPlacementWire(nodeId: string, wire: GhostLink | { readonly linkId: string } | undefined, ghost?: PlacementGhost): void {
@@ -1262,13 +1297,6 @@ export class CanvasRenderer {
 
   setOverlay(overlay: OverlayState): void {
     const previous = this.overlay
-    const previousFrameBounds = this.frameDragBounds
-    this.frameDragBounds = frameBoundsForMoves(this.scene, overlay.dragOffsets ?? new Map())
-    if (previousFrameBounds.size > 0 || this.frameDragBounds.size > 0) {
-      this.overlay = overlay
-      this.invalidate()
-      return
-    }
     if (this.getDetailLevel() === 'overview' &&
         (((this.scene.links.length >= 256 || this.scene.reroutes.length >= 256) &&
           (previous.dragOffsets === undefined) !== (overlay.dragOffsets === undefined)) ||
@@ -1280,9 +1308,17 @@ export class CanvasRenderer {
     }
     const nodes = new Set<string>()
     const local = new Set<keyof OverlayState>([
-      'selection', 'dragOffsets', 'resizePreview', 'bodyDropNode', 'dropRow', 'hoveredNode',
-      'hoveredPin', 'hoveredWidget', 'hoveredBox', 'hoveredButton', 'pressedButton', 'hoveredMember', 'hoveredGrip', 'memberDrag', 'hoveredBadge', 'hoveredMinimize', 'textBoxLines', 'pictureHeight', 'textBoxEdge', 'hoveredPreviewCaption',
-      'previewEdge',
+      'selection', 'dragOffsets', 'groupDragOffset', 'receivingGroups', 'resizePreview',
+      'marquee', 'ghostLink', 'ghostLinks', 'groupResizeGhost', 'placementGhost', 'hoveredLine',
+      'bodyDropNode', 'dropRow', 'hoveredNode', 'hoveredPin', 'hoveredWidget', 'hoveredBox',
+      'hoveredButton', 'pressedButton', 'hoveredMember', 'hoveredGrip', 'memberDrag',
+      'hoveredBadge', 'hoveredMinimize', 'textBoxLines', 'pictureHeight', 'textBoxEdge',
+      'hoveredPreviewCaption', 'previewEdge',
+    ])
+    const transient = new Set<keyof OverlayState>([
+      'dragOffsets', 'groupDragOffset', 'receivingGroups', 'resizePreview',
+      'textBoxLines', 'pictureHeight',
+      'marquee', 'ghostLink', 'ghostLinks', 'groupResizeGhost', 'placementGhost',
     ])
     const keys = new Set([...Object.keys(previous), ...Object.keys(overlay)] as (keyof OverlayState)[])
     for (const key of keys) {
@@ -1291,14 +1327,21 @@ export class CanvasRenderer {
       if (before === after) continue
       // The keyboard ring is painted above retained imagery, not into node tiles.
       if (key === 'focusedTarget') continue
+      if (key === 'hoveredLine' &&
+          previous.hoveredLine !== undefined && overlay.hoveredLine !== undefined &&
+          previous.hoveredLine.nodeId === overlay.hoveredLine.nodeId &&
+          previous.hoveredLine.key === overlay.hoveredLine.key) {
+        continue
+      }
       if (key === 'selection' || key === 'linkSelection' || key === 'rerouteSelection' ||
-          key === 'groupSelection' ||
+          key === 'groupSelection' || key === 'receivingGroups' ||
           key === 'netViewSelection' || key === 'dropTargets' || key === 'hiddenLinkIds') {
         const left = previous[key]
         const right = overlay[key]
         const changed = [...left ?? [], ...right ?? []].filter((id) => !!left?.has(id) !== !!right?.has(id))
         if (changed.length === 0) continue
-        if (key === 'selection') {
+        if (key === 'receivingGroups') continue
+        if (key === 'selection' || key === 'groupSelection' || key === 'rerouteSelection' || key === 'netViewSelection') {
           for (const id of changed) nodes.add(id)
           continue
         }
@@ -1308,7 +1351,7 @@ export class CanvasRenderer {
         this.invalidate()
         return
       }
-      if (key === 'dragOffsets') {
+      if (transient.has(key)) {
         continue
       } else {
         for (const state of [previous, overlay]) {
@@ -1381,6 +1424,10 @@ export class CanvasRenderer {
 
   private updateNodePaint(before: Readonly<Record<string, unknown>>, after: Readonly<Record<string, unknown>>, apply: () => void): void {
     const ids = new Set([...Object.keys(before), ...Object.keys(after)].filter((id) => !structuralEqual(before[id], after[id])))
+    if (ids.size === 0) {
+      apply()
+      return
+    }
     this.invalidateNodeTiles(ids)
     apply()
     this.invalidateNodeTiles(ids)
@@ -1482,8 +1529,10 @@ export class CanvasRenderer {
     ).length : 0
     const threshold = this.automaticDetails ? count <= 40 ? 0.15 : count <= 150 ? 0.22 : 0.3 : this.fixedDetailMinScale
     if (this.tokens.detailMinScale === threshold) return
+    const previousDetailLevel = this.getDetailLevel()
     this.tokens = { ...this.tokens, detailMinScale: threshold }
-    this.invalidate()
+    if (this.getDetailLevel() !== previousDetailLevel) this.invalidate()
+    else this.requestRender()
     for (const listener of this.detailScaleListeners) listener(threshold)
   }
 
@@ -1726,6 +1775,7 @@ export class CanvasRenderer {
   }
 
   setTypeDisplayNames(typeDisplayNames: DesignTokens['typeDisplayNames']): void {
+    if (structuralEqual(this.tokens.typeDisplayNames, typeDisplayNames)) return
     this.tokens = { ...this.tokens, typeDisplayNames }
     this.invalidate()
   }
@@ -1854,15 +1904,16 @@ export class CanvasRenderer {
 
   /** Selection toolbox rows (host-derived, like badges). */
   setToolbox(rows: readonly ToolboxRow[]): void {
+    if (this.toolbox.length === 0 && rows.length === 0) return
     this.toolbox = rows
     this.requestRender()
   }
 
   /**
    * Live toolbox placement, or undefined when hidden: no buttons, no node
-   * selection, or a marquee, wire or resize in flight - chrome must never
-   * sit under an active gesture. It stays through node drags and follows
-   * the selection where this frame paints it: drag offsets, open-in-place
+   * selection, or a marquee, wire, node drag or resize in flight - chrome
+   * must never cover the drop target. It follows the selection where this
+   * frame paints it: open-in-place
    * and fold morphs, and the grow-in of placed nodes. One shared answer for
    * drawing AND hit-testing, so a click can never land on an invisible button.
    */
@@ -1870,7 +1921,7 @@ export class CanvasRenderer {
     if (this.toolbox.length === 0) return undefined
     if (this.getDetailLevel() === 'overview') return undefined
     const o = this.overlay
-    if (o.marquee || o.ghostLink || o.ghostLinks || o.resizePreview) return undefined
+    if (o.marquee || o.ghostLink || o.ghostLinks || o.resizePreview || o.dragOffsets?.size) return undefined
     if (!o.selection || o.selection.size === 0) return undefined
     const union = this.selectionUnionOutlineRect()
     const unionOuterTop = union
@@ -2215,8 +2266,18 @@ export class CanvasRenderer {
 
   /** Preview imagery/placeholders per node, allocated inside the node body. */
   setNodePreviews(previews: PreviewMap): void {
-    // Canvas/video pixels can change without replacing their source object.
-    this.invalidateNodeTiles(new Set(Object.keys(previews)))
+    // Canvas/video pixels can change without replacing their source object;
+    // immutable decoded images and status-only entries invalidate only when changed.
+    const mutableIds = new Set<string>()
+    for (const [id, preview] of Object.entries(previews)) {
+      if (isMutablePreviewImage(preview.image) || preview.animation?.frames.some((frame) => isMutablePreviewImage(frame))) {
+        mutableIds.add(id)
+      }
+    }
+    if (mutableIds.size > 0) {
+      this.invalidateNodeTiles(mutableIds)
+      this.requestRender()
+    }
     // Body regions follow which nodes have a preview and what each minimized
     // node has to show; caption contents do not change the node's width.
     const regionSignature = (map: PreviewMap): string => [
@@ -2230,7 +2291,9 @@ export class CanvasRenderer {
     ].join('\u0000')
     const before = regionSignature(this.previews)
     const after = regionSignature(previews)
-    this.updateNodePaint(this.previews, previews, () => {
+    const beforeStripped = Object.fromEntries(Object.entries(this.previews).map(([id, p]) => [id, stripPreviewCallbacks(p)]))
+    const afterStripped = Object.fromEntries(Object.entries(previews).map(([id, p]) => [id, stripPreviewCallbacks(p)]))
+    this.updateNodePaint(beforeStripped, afterStripped, () => {
       this.previews = previews
       if (before !== after) {
         this.replacePaintScene(this.sceneWithBodyRegions(withPendingSceneEdits(this.baseScene, this.pendingEdits)))
@@ -2318,16 +2381,24 @@ export class CanvasRenderer {
   private gridVisible = true
 
   setGridVisible(visible: boolean): void {
+    if (this.gridVisible === visible) return
     this.gridVisible = visible
-    this.invalidate()
+    this.requestRender()
   }
 
   getGridVisible(): boolean {
     return this.gridVisible
   }
 
-  setViewport(viewport: Viewport): void {
+  setViewport(viewport: Viewport, options?: { readonly interactiveZoom?: boolean }): void {
+    const scaleChanged = viewport.scale !== this.viewport.scale
     this.cancelViewportAnimation()
+    if (options?.interactiveZoom === true || (this.viewportGesture && scaleChanged)) {
+      if (scaleChanged) this.markScaleChanging()
+    } else {
+      clearTimeout(this.scaleSettleTimer)
+      this.scaleSettleTimer = undefined
+    }
     this.applyViewport(viewport)
     this.scheduleFrame()
   }
@@ -2337,10 +2408,11 @@ export class CanvasRenderer {
     const target = this.viewportAnimation?.to ?? this.viewport
     const to = update(target)
     if (this.reducedMotion) {
-      this.setViewport(to)
+      this.setViewport(to, { interactiveZoom: to.scale !== this.viewport.scale })
       return
     }
     if (to.x === target.x && to.y === target.y && to.scale === target.scale) return
+    if (to.scale !== target.scale || to.scale !== this.viewport.scale) this.markScaleChanging()
     if (!this.viewportAnimation) this.paintEnded = -Infinity
     // Retarget from the last visible frame without discarding its elapsed time.
     const sampled = this.viewportAnimation?.sampled ?? performance.now()
@@ -2352,9 +2424,40 @@ export class CanvasRenderer {
     this.viewportAnimation = undefined
   }
 
+  private markScaleChanging(): void {
+    this.clearGraphTiles()
+    clearTimeout(this.scaleSettleTimer)
+    this.scaleSettleTimer = setTimeout(() => {
+      this.scaleSettleTimer = undefined
+      if (!this.disposed) this.requestRender()
+    }, canvasPaintTokens.graphCache.scaleSettleMs)
+  }
+
+  hasActiveZoomAnimation(): boolean {
+    return this.viewportAnimation !== undefined && this.viewportAnimation.from.scale !== this.viewportAnimation.to.scale
+  }
+
+  isScaleChanging(): boolean {
+    return this.hasActiveZoomAnimation() || this.scaleSettleTimer !== undefined
+  }
+
+  scheduleBeforePaint(callback: () => void): void {
+    if (this.disposed) return
+    this.beforePaintCallbacks.add(callback)
+    this.scheduleFrame()
+  }
+
+  cancelBeforePaint(callback: () => void): void {
+    this.beforePaintCallbacks.delete(callback)
+  }
+
   private applyViewport(viewport: Viewport): void {
+    const previousScale = this.viewport.scale
     this.viewport = viewport
     this.dirty = true
+    if (this.viewportGesture && viewport.scale !== previousScale) {
+      this.markScaleChanging()
+    }
     for (const cb of this.viewportListeners) cb(viewport)
     clearTimeout(this.detailSettleTimer)
     this.detailSettleTimer = undefined
@@ -2376,81 +2479,117 @@ export class CanvasRenderer {
     return this.viewport
   }
 
+  private dynamicOverlayIds(overlay: OverlayState = this.overlay): Set<string> {
+    const ids = new Set<string>()
+    if (overlay.dragOffsets !== undefined) {
+      for (const id of overlay.dragOffsets.keys()) ids.add(id)
+    }
+    if (overlay.groupDragOffset !== undefined) ids.add(overlay.groupDragOffset.groupId)
+    if (overlay.resizePreview !== undefined) ids.add(overlay.resizePreview.nodeId)
+    if (overlay.textBoxLines !== undefined) ids.add(overlay.textBoxLines.nodeId)
+    if (overlay.pictureHeight !== undefined) ids.add(overlay.pictureHeight.nodeId)
+    return ids
+  }
+
   private clearGraphTiles(): void {
     for (const tile of this.graphTiles.values()) tile?.close()
     this.graphTiles.clear()
+    this.graphTileBins.clear()
     this.graphTileTransform = ''
     this.paintedTileScene = undefined
-    this.paintedTileDragOffsets = undefined
+    this.paintedTileDynamicIds = new Set()
   }
 
-  private reconcilePaintedSceneTiles(): void {
+  private reconcilePaintedSceneTiles(nextDynamicIds: ReadonlySet<string>): void {
     const prevScene = this.paintedTileScene
-    const prevOffsets = this.paintedTileDragOffsets
+    const prevDynamicIds = this.paintedTileDynamicIds
     const nextScene = this.scene
-    const nextOffsets = this.overlay.dragOffsets
-    if (this.graphTiles.size === 0 || prevScene === undefined ||
-        (prevScene === nextScene && prevOffsets === nextOffsets)) return
-    if (prevScene.nodes.length !== nextScene.nodes.length || prevScene.links.length !== nextScene.links.length) {
+    if (this.graphTiles.size === 0 || prevScene === undefined) return
+    const sameDynamic = prevDynamicIds.size === nextDynamicIds.size &&
+      [...prevDynamicIds].every((id) => nextDynamicIds.has(id))
+    if (prevScene === nextScene && sameDynamic) return
+    if (prevScene.nodes.length !== nextScene.nodes.length ||
+        prevScene.links.length !== nextScene.links.length ||
+        prevScene.groups.length !== nextScene.groups.length ||
+        prevScene.reroutes.length !== nextScene.reroutes.length) {
       this.clearGraphTiles()
       return
     }
-    const changedIds = new Set<string>()
-    if (prevOffsets !== undefined || nextOffsets !== undefined) {
-      const nodeIds = new Set(nextScene.nodes.map((node) => node.id))
-      for (const id of new Set([...prevOffsets?.keys() ?? [], ...nextOffsets?.keys() ?? []])) {
-        if (nodeIds.has(id)) continue
-        const a = prevOffsets?.get(id)
-        const b = nextOffsets?.get(id)
-        if ((a?.dx ?? 0) !== (b?.dx ?? 0) || (a?.dy ?? 0) !== (b?.dy ?? 0)) changedIds.add(id)
-      }
+    const prevInvalidateIds = new Set<string>()
+    const nextInvalidateIds = new Set<string>()
+    for (const id of nextDynamicIds) {
+      if (!prevDynamicIds.has(id)) prevInvalidateIds.add(id)
+    }
+    for (const id of prevDynamicIds) {
+      if (!nextDynamicIds.has(id)) nextInvalidateIds.add(id)
     }
     for (let index = 0; index < nextScene.nodes.length; index++) {
       const prevNode = prevScene.nodes[index]!
       const nextNode = nextScene.nodes[index]!
-      const prevOff = prevOffsets?.get(nextNode.id) ?? ZERO_OFFSET
-      const nextOff = nextOffsets?.get(nextNode.id) ?? ZERO_OFFSET
-      if (prevNode === nextNode && prevOff.dx === nextOff.dx && prevOff.dy === nextOff.dy) continue
-      const moved = Math.abs((nextNode.x + nextOff.dx) - (prevNode.x + prevOff.dx)) > 1e-2 ||
-        Math.abs((nextNode.y + nextOff.dy) - (prevNode.y + prevOff.dy)) > 1e-2
-      if (moved || !sameNodeTilePaintWithoutPosition(prevNode, nextNode)) changedIds.add(nextNode.id)
+      if (nextDynamicIds.has(nextNode.id) && prevDynamicIds.has(nextNode.id)) continue
+      if (prevNode === nextNode) continue
+      const moved = Math.abs(nextNode.x - prevNode.x) > 1e-2 || Math.abs(nextNode.y - prevNode.y) > 1e-2
+      if (moved || !sameNodeTilePaintWithoutPosition(prevNode, nextNode)) {
+        if (!prevDynamicIds.has(prevNode.id)) prevInvalidateIds.add(prevNode.id)
+        if (!nextDynamicIds.has(nextNode.id)) nextInvalidateIds.add(nextNode.id)
+      }
+    }
+    for (let index = 0; index < nextScene.groups.length; index++) {
+      const prevGroup = prevScene.groups[index]!
+      const nextGroup = nextScene.groups[index]!
+      if (nextDynamicIds.has(nextGroup.id) && prevDynamicIds.has(nextGroup.id)) continue
+      if (prevGroup === nextGroup || structuralEqual(prevGroup, nextGroup)) continue
+      if (!prevDynamicIds.has(prevGroup.id)) prevInvalidateIds.add(prevGroup.id)
+      if (!nextDynamicIds.has(nextGroup.id)) nextInvalidateIds.add(nextGroup.id)
+    }
+    for (let index = 0; index < nextScene.reroutes.length; index++) {
+      const prevReroute = prevScene.reroutes[index]!
+      const nextReroute = nextScene.reroutes[index]!
+      if (nextDynamicIds.has(nextReroute.id) && prevDynamicIds.has(nextReroute.id)) continue
+      if (prevReroute === nextReroute || structuralEqual(prevReroute, nextReroute)) continue
+      if (!prevDynamicIds.has(prevReroute.id)) prevInvalidateIds.add(prevReroute.id)
+      if (!nextDynamicIds.has(nextReroute.id)) nextInvalidateIds.add(nextReroute.id)
     }
     for (let index = 0; index < nextScene.links.length; index++) {
       const prevLink = prevScene.links[index]!
       const nextLink = nextScene.links[index]!
-      const prevFrom = prevOffsets?.get(sceneEndId(prevLink.from)) ?? ZERO_OFFSET
-      const prevTo = prevOffsets?.get(sceneEndId(prevLink.to)) ?? ZERO_OFFSET
-      const nextFrom = nextOffsets?.get(sceneEndId(nextLink.from)) ?? ZERO_OFFSET
-      const nextTo = nextOffsets?.get(sceneEndId(nextLink.to)) ?? ZERO_OFFSET
-      if (prevLink === nextLink &&
-          prevFrom.dx === nextFrom.dx && prevFrom.dy === nextFrom.dy &&
-          prevTo.dx === nextTo.dx && prevTo.dy === nextTo.dy) continue
+      const prevFromId = sceneEndId(prevLink.from)
+      const prevToId = sceneEndId(prevLink.to)
+      const nextFromId = sceneEndId(nextLink.from)
+      const nextToId = sceneEndId(nextLink.to)
+      const wasDynamic = prevDynamicIds.has(prevFromId) || prevDynamicIds.has(prevToId) ||
+        (prevLink.source?.frameId !== undefined && prevDynamicIds.has(prevLink.source.frameId))
+      const isDynamic = nextDynamicIds.has(nextFromId) || nextDynamicIds.has(nextToId) ||
+        (nextLink.source?.frameId !== undefined && nextDynamicIds.has(nextLink.source.frameId))
+      if (wasDynamic && isDynamic) continue
+      if (prevLink === nextLink && wasDynamic === isDynamic) continue
       const moved =
-        Math.abs((nextLink.x1 + nextFrom.dx) - (prevLink.x1 + prevFrom.dx)) > 1e-2 ||
-        Math.abs((nextLink.y1 + nextFrom.dy) - (prevLink.y1 + prevFrom.dy)) > 1e-2 ||
-        Math.abs((nextLink.x2 + nextTo.dx) - (prevLink.x2 + prevTo.dx)) > 1e-2 ||
-        Math.abs((nextLink.y2 + nextTo.dy) - (prevLink.y2 + prevTo.dy)) > 1e-2
-      if (moved || !sameLinkTilePaintWithoutPosition(prevLink, nextLink)) {
-        changedIds.add(sceneEndId(prevLink.from))
-        changedIds.add(sceneEndId(prevLink.to))
-        changedIds.add(sceneEndId(nextLink.from))
-        changedIds.add(sceneEndId(nextLink.to))
+        Math.abs(nextLink.x1 - prevLink.x1) > 1e-2 ||
+        Math.abs(nextLink.y1 - prevLink.y1) > 1e-2 ||
+        Math.abs(nextLink.x2 - prevLink.x2) > 1e-2 ||
+        Math.abs(nextLink.y2 - prevLink.y2) > 1e-2
+      if (wasDynamic !== isDynamic || moved || !sameLinkTilePaintWithoutPosition(prevLink, nextLink)) {
+        if (!wasDynamic) {
+          prevInvalidateIds.add(prevFromId)
+          prevInvalidateIds.add(prevToId)
+        }
+        if (!isDynamic) {
+          nextInvalidateIds.add(nextFromId)
+          nextInvalidateIds.add(nextToId)
+        }
       }
     }
-    if (changedIds.size === 0) return
-    const liveOverlay = this.overlay
-    const prevOverlay: OverlayState = prevOffsets === undefined
-      ? (() => { const { dragOffsets: _dragOffsets, ...rest } = liveOverlay; return rest })()
-      : { ...liveOverlay, dragOffsets: prevOffsets }
-    this.scene = prevScene
-    this.overlay = prevOverlay
-    try {
-      this.invalidateNodeTiles(changedIds)
-    } finally {
-      this.scene = nextScene
-      this.overlay = liveOverlay
+    if (prevInvalidateIds.size > 0) {
+      this.scene = prevScene
+      try {
+        this.invalidateNodeTiles(prevInvalidateIds)
+      } finally {
+        this.scene = nextScene
+      }
     }
-    this.invalidateNodeTiles(changedIds)
+    if (nextInvalidateIds.size > 0) {
+      this.invalidateNodeTiles(nextInvalidateIds)
+    }
   }
 
   private invalidateGraphBounds(bounds: ReturnType<typeof linkBounds>): void {
@@ -2469,45 +2608,139 @@ export class CanvasRenderer {
     }
   }
 
-  private nodePaintBounds(entry: SceneNode): ReturnType<typeof linkBounds> {
-    const node = this.nodeForPaint(entry)
-    const offset = this.overlay.dragOffsets?.get(node.id) ?? ZERO_OFFSET
+  private staticNodePaintBounds(node: SceneNode): ReturnType<typeof linkBounds> {
     const layout = node.layout
     const pad = structureCullPad(this.viewport.scale, this.tokens.pinRadius, this.getDetailLevel())
     const badges = this.getDetailLevel() !== 'overview' ? this.badgedNodeBounds(node) : undefined
     return {
-      minX: Math.min(node.x - pad, badges?.x ?? node.x) + offset.dx,
-      maxX: Math.max(node.x + layout.width + pad, badges ? badges.x + badges.width : node.x + layout.width) + offset.dx,
-      minY: Math.min(node.y - pad, badges?.y ?? node.y) + offset.dy,
-      maxY: Math.max(node.y + layout.height + pad, badges ? badges.y + badges.height : node.y + layout.height) + offset.dy,
+      minX: Math.min(node.x - pad, badges?.x ?? node.x),
+      maxX: Math.max(node.x + layout.width + pad, badges ? badges.x + badges.width : node.x + layout.width),
+      minY: Math.min(node.y - pad, badges?.y ?? node.y),
+      maxY: Math.max(node.y + layout.height + pad, badges ? badges.y + badges.height : node.y + layout.height),
     }
   }
 
-  private linkPaintBounds(link: Scene['links'][number]): ReturnType<typeof linkBounds> {
-    const from = this.linkEndForPaint(link.from, 'out', link.x1, link.y1, link.source?.frameId)
-    const to = this.linkEndForPaint(link.to, 'in', link.x2, link.y2, link.source?.frameId)
-    const a = this.overlay.dragOffsets?.get(sceneEndId(link.from)) ?? ZERO_OFFSET
-    const b = this.overlay.dragOffsets?.get(sceneEndId(link.to)) ?? ZERO_OFFSET
-    const bounds = linkBounds(from.x + a.dx, from.y + a.dy, to.x + b.dx, to.y + b.dy)
+  private staticLinkPaintBounds(link: Scene['links'][number]): ReturnType<typeof linkBounds> {
+    const from = this.staticLinkEndForPaint(link.from, 'out', link.x1, link.y1, link.source?.frameId)
+    const to = this.staticLinkEndForPaint(link.to, 'in', link.x2, link.y2, link.source?.frameId)
+    const bounds = linkBounds(from.x, from.y, to.x, to.y)
     const pad = linkCullPad(this.viewport.scale)
     return { minX: bounds.minX - pad, maxX: bounds.maxX + pad, minY: bounds.minY - pad, maxY: bounds.maxY + pad }
   }
 
+  private staticLinkEndForPaint(
+    end: SceneLinkEnd,
+    direction: 'in' | 'out',
+    fallbackX: number,
+    fallbackY: number,
+    frameId?: string,
+  ): { readonly x: number; readonly y: number } {
+    if ((end.kind !== 'port' && end.kind !== 'widgetTap') ||
+        (end.node !== this.overlay.textBoxLines?.nodeId &&
+          end.node !== this.overlay.pictureHeight?.nodeId && !this.folds.has(end.node) && !this.placements.has(end.node))) {
+      return { x: fallbackX, y: fallbackY }
+    }
+    return this.linkEndForPaint(end, direction, fallbackX, fallbackY, frameId)
+  }
+
+  private staticGroupPaintBounds(group: Scene['groups'][number]): ReturnType<typeof linkBounds> {
+    const scale = this.viewport.scale
+    const paint = canvasPaintTokens.group
+    const stroke = Math.max(paint.selectedStroke, paint.stroke)
+    const groupStroke = screenAwareStroke(stroke, scale, stroke)
+    const pad = paint.selectionOutset + groupStroke / 2 + paint.cullScreenPadding / finiteScale(scale)
+    return { minX: group.x - pad, maxX: group.x + group.width + pad, minY: group.y - pad, maxY: group.y + group.height + pad }
+  }
+
+  private staticReroutePaintBounds(reroute: Scene['reroutes'][number]): ReturnType<typeof linkBounds> {
+    const scale = this.viewport.scale
+    const detailLevel = this.getDetailLevel()
+    const rerouteRadius = detailRadius(REROUTE_RADIUS, scale, detailLevel)
+    const pad = Math.max(
+      REROUTE_SOCKET_OFFSET + REROUTE_SOCKET_RADIUS + canvasPaintTokens.reroute.cullPadding,
+      rerouteRadius + canvasPaintTokens.reroute.cullPadding,
+      statusRingCullPad(rerouteRadius, scale),
+    )
+    return { minX: reroute.x - pad, maxX: reroute.x + pad, minY: reroute.y - pad, maxY: reroute.y + pad }
+  }
+
+  private staticStubPaintBounds(stub: SceneNetStub): ReturnType<typeof linkBounds> {
+    const paint = canvasPaintTokens.net
+    const out = paint.selectionOutset + paint.leadCullPadding
+    return {
+      minX: Math.min(stub.x, stub.pinX) - out,
+      maxX: Math.max(stub.x + stub.width, stub.pinX) + out,
+      minY: Math.min(stub.y, stub.pinY) - out,
+      maxY: Math.max(stub.y + stub.height, stub.pinY) + out,
+    }
+  }
+
+  private staticBoundaryNodePaintBounds(bnode: Scene['boundaryNodes'][number]): ReturnType<typeof linkBounds> {
+    const pad = structureCullPad(this.viewport.scale, this.tokens.pinRadius, this.getDetailLevel())
+    return {
+      minX: bnode.x - pad,
+      maxX: bnode.x + bnode.layout.width + pad,
+      minY: bnode.y - pad,
+      maxY: bnode.y + bnode.layout.height + pad,
+    }
+  }
+
   private invalidateNodeTiles(ids: ReadonlySet<string>): void {
     if (ids.size === 0 || this.graphTiles.size === 0) return
-    const nodes = this.scene.nodes.filter((node) => ids.has(node.id))
-    if (nodes.length !== ids.size || this.scene.netStubs.some((stub) => ids.has(stub.nodeId))) {
+    const matched = new Set<string>()
+    for (const node of this.scene.nodes) {
+      if (!ids.has(node.id)) continue
+      matched.add(node.id)
+      this.invalidateGraphBounds(this.staticNodePaintBounds(node))
+    }
+    for (const group of this.scene.groups) {
+      if (!ids.has(group.id)) continue
+      matched.add(group.id)
+      this.invalidateGraphBounds(this.staticGroupPaintBounds(group))
+    }
+    for (const reroute of this.scene.reroutes) {
+      if (!ids.has(reroute.id)) continue
+      matched.add(reroute.id)
+      this.invalidateGraphBounds(this.staticReroutePaintBounds(reroute))
+    }
+    for (const bnode of this.scene.boundaryNodes) {
+      const id = boundarySceneId(bnode.side)
+      if (!ids.has(id)) continue
+      matched.add(id)
+      this.invalidateGraphBounds(this.staticBoundaryNodePaintBounds(bnode))
+    }
+    const movedNetIds = new Set<string>()
+    for (const stub of this.scene.netStubs) {
+      if (!ids.has(stub.id) && !ids.has(stub.nodeId)) continue
+      if (ids.has(stub.id)) matched.add(stub.id)
+      this.invalidateGraphBounds(this.staticStubPaintBounds(stub))
+      if (stub.guide === true) movedNetIds.add(stub.netId)
+    }
+    if (movedNetIds.size > 0) {
+      const pad = linkCullPad(this.viewport.scale)
+      const sources = new Map<string, { x: number; y: number }>()
+      for (const stub of this.scene.netStubs) {
+        if (stub.guide === true && stub.role === 'source') {
+          sources.set(stub.netId, { x: stub.x + stub.width, y: stub.y + stub.height / 2 })
+        }
+      }
+      for (const stub of this.scene.netStubs) {
+        if (stub.guide !== true || stub.role !== 'sink' || !movedNetIds.has(stub.netId)) continue
+        const source = sources.get(stub.netId)
+        if (!source) continue
+        const bounds = linkBounds(source.x, source.y, stub.x, stub.y + stub.height / 2)
+        this.invalidateGraphBounds({ minX: bounds.minX - pad, maxX: bounds.maxX + pad, minY: bounds.minY - pad, maxY: bounds.maxY + pad })
+      }
+    }
+    if (matched.size !== ids.size) {
       this.clearGraphTiles()
       return
     }
-    for (const node of nodes) this.invalidateGraphBounds(this.nodePaintBounds(node))
     for (const link of this.scene.links) {
-      if (ids.has(sceneEndId(link.from)) || ids.has(sceneEndId(link.to))) this.invalidateGraphBounds(this.linkPaintBounds(link))
-    }
-    const union = this.selectionUnionOutlineRect()
-    if (union) {
-      const pad = MULTI_SELECTION_OUTLINE_STROKE_WIDTH / this.viewport.scale
-      this.invalidateGraphBounds({ minX: union.x - pad, minY: union.y - pad, maxX: union.x + union.width + pad, maxY: union.y + union.height + pad })
+      if (ids.has(sceneEndId(link.from)) || ids.has(sceneEndId(link.to)) ||
+          (link.source?.frameId !== undefined && ids.has(link.source.frameId))) {
+        this.invalidateGraphBounds(this.staticLinkPaintBounds(link))
+      }
     }
   }
 
@@ -2559,6 +2792,9 @@ export class CanvasRenderer {
   dispose(): void {
     this.cancelViewportAnimation()
     clearTimeout(this.detailSettleTimer)
+    clearTimeout(this.scaleSettleTimer)
+    this.scaleSettleTimer = undefined
+    this.beforePaintCallbacks.clear()
     this.detailScaleListeners.clear()
     this.disposed = true
     if (this.rafId !== undefined) cancelAnimationFrame(this.rafId)
@@ -2568,6 +2804,7 @@ export class CanvasRenderer {
     this.viewportListeners.clear()
     this.clearGraphTiles()
     this.graphTileSurface = undefined
+    this.dynamicTileSurface = undefined
   }
 
   private scheduleFrame(): void {
@@ -2579,9 +2816,10 @@ export class CanvasRenderer {
     if (this.disposed) return
     this.rafId = undefined
     const animation = this.viewportAnimation
-    if (animation && !this.dirty && performance.now() - animation.started < 100 && performance.now() - this.paintEnded < this.paintDuration / 2) {
-      // Leave input delivery time between expensive animated paints. Publish
-      // the unchanged visible camera so host overlays and frame work stay live.
+    if (animation && !this.dirty && this.beforePaintCallbacks.size === 0 &&
+        performance.now() - animation.started < 100 &&
+        this.paintDuration > 16.7 && performance.now() - this.paintEnded < 4) {
+      // Yield one frame for input delivery only after an over-budget paint.
       for (const cb of this.viewportListeners) cb(this.viewport)
       this.scheduleFrame()
       return
@@ -2598,6 +2836,13 @@ export class CanvasRenderer {
         y: animation.from.y + (animation.to.y - animation.from.y) * eased,
         scale: animation.from.scale + (animation.to.scale - animation.from.scale) * eased,
       })
+    }
+    if (this.beforePaintCallbacks.size > 0) {
+      for (const cb of [...this.beforePaintCallbacks]) {
+        if (!this.beforePaintCallbacks.delete(cb)) continue
+        cb()
+        if (this.disposed) return
+      }
     }
     const animateExecution = (this.hasRunningNodes || this.hasBusyButtons || this.hasAnimatedCarryLines()) && !this.reducedMotion
     if (animateExecution) {
@@ -2750,10 +2995,8 @@ export class CanvasRenderer {
       this.canvas.width = pixelWidth
       this.canvas.height = pixelHeight
     }
-    // Map CSS pixels exactly onto the rounded store (not the raw dpr), so
-    // fills spanning [0, w] cover every backing pixel edge to edge.
-    ctx.setTransform(pixelWidth / w, 0, 0, pixelHeight / h, 0, 0)
     const t = this.tokens
+    ctx.setTransform(pixelWidth / w, 0, 0, pixelHeight / h, 0, 0)
     ctx.fillStyle = t.colors.canvasBackground
     ctx.fillRect(0, 0, w, h)
 
@@ -2768,25 +3011,33 @@ export class CanvasRenderer {
     // Visible world rect for culling.
     const view = { x: -vx / scale, y: -vy / scale, w: w / scale, h: h / scale }
     this.drawCanvasLayers('background', ctx, view, scale)
-    if (this.graphTileSurface?.getContext('2d')?.isContextLost()) {
+    if (this.graphTileSurface?.getContext('2d')?.isContextLost() || this.dynamicTileSurface?.getContext('2d')?.isContextLost()) {
       this.clearGraphTiles()
       this.graphTileSurface = undefined
+      this.dynamicTileSurface = undefined
     }
     const animateCarry = this.hasAnimatedCarryLines()
+    const scaleChanging = this.isScaleChanging()
+    const dynamicFrameActive = this.overlay.resizePreview !== undefined &&
+      this.scene.nodes.some((n) => n.id === this.overlay.resizePreview?.nodeId && n.frame !== undefined)
     if (
+      !scaleChanging && !dynamicFrameActive &&
       typeof OffscreenCanvas !== 'undefined' &&
       typeof OffscreenCanvas.prototype.transferToImageBitmap === 'function' &&
       !animateCarry && !this.hasRunningNodes && !this.hasBusyButtons && !this.placements.size && !this.wirePlacements.size && !this.folds.size
     ) {
+      const dynamicIds = this.dynamicOverlayIds()
       ctx.save()
       ctx.setTransform(1, 0, 0, 1, 0, 0)
-      this.drawGraphTiles(ctx, pixelWidth, pixelHeight, pixelWidth / w, pixelHeight / h)
+      this.drawGraphTiles(ctx, pixelWidth, pixelHeight, dpr, dpr, dynamicIds)
       ctx.restore()
-    } else if (typeof OffscreenCanvas !== 'undefined' && !animateCarry && !this.hasRunningNodes && !this.hasBusyButtons && !this.placements.size && !this.wirePlacements.size && !this.folds.size) {
+      this.drawTopGraphOverlays(ctx, scale)
+    } else if (!scaleChanging && typeof OffscreenCanvas !== 'undefined' && !animateCarry && !this.hasRunningNodes && !this.hasBusyButtons && !this.placements.size && !this.wirePlacements.size && !this.folds.size) {
       ctx.save()
       ctx.setTransform(1, 0, 0, 1, 0, 0)
-      this.drawGraphUncached(ctx, pixelWidth, pixelHeight, pixelWidth / w, pixelHeight / h)
+      this.drawGraphUncached(ctx, pixelWidth, pixelHeight, dpr, dpr)
       ctx.restore()
+      this.drawTopGraphOverlays(ctx, scale)
     } else {
       this.drawGraph(ctx, view, scale)
     }
@@ -2825,10 +3076,34 @@ export class CanvasRenderer {
           y: -originY / (densityY * scale),
           w: (size + bleed * 2) / (densityX * scale),
           h: (size + bleed * 2) / (densityY * scale),
-        }, scale)
+        }, scale, this.scene, 'tile-merged')
         ctx.drawImage(surface, bleed, bleed, size, size, column * size + pixelX, row * size + pixelY, size, size)
       }
     }
+  }
+
+  private dynamicNodePaintBounds(entry: SceneNode): ReturnType<typeof linkBounds> {
+    const node = this.nodeForPaint(entry)
+    const offset = this.overlay.dragOffsets?.get(node.id) ?? ZERO_OFFSET
+    const layout = node.layout
+    const pad = structureCullPad(this.viewport.scale, this.tokens.pinRadius, this.getDetailLevel())
+    const badges = this.getDetailLevel() !== 'overview' ? this.badgedNodeBounds(node) : undefined
+    return {
+      minX: Math.min(node.x - pad, badges?.x ?? node.x) + offset.dx,
+      maxX: Math.max(node.x + layout.width + pad, badges ? badges.x + badges.width : node.x + layout.width) + offset.dx,
+      minY: Math.min(node.y - pad, badges?.y ?? node.y) + offset.dy,
+      maxY: Math.max(node.y + layout.height + pad, badges ? badges.y + badges.height : node.y + layout.height) + offset.dy,
+    }
+  }
+
+  private dynamicLinkPaintBounds(link: Scene['links'][number]): ReturnType<typeof linkBounds> {
+    const from = this.linkEndForPaint(link.from, 'out', link.x1, link.y1, link.source?.frameId)
+    const to = this.linkEndForPaint(link.to, 'in', link.x2, link.y2, link.source?.frameId)
+    const a = this.overlay.dragOffsets?.get(sceneEndId(link.from)) ?? ZERO_OFFSET
+    const b = this.overlay.dragOffsets?.get(sceneEndId(link.to)) ?? ZERO_OFFSET
+    const bounds = linkBounds(from.x + a.dx, from.y + a.dy, to.x + b.dx, to.y + b.dy)
+    const pad = linkCullPad(this.viewport.scale)
+    return { minX: bounds.minX - pad, maxX: bounds.maxX + pad, minY: bounds.minY - pad, maxY: bounds.maxY + pad }
   }
 
   private drawGraphTiles(
@@ -2837,33 +3112,54 @@ export class CanvasRenderer {
     pixelHeight: number,
     densityX: number,
     densityY: number,
+    dynamicIds: ReadonlySet<string>,
   ): void {
     const cache = canvasPaintTokens.graphCache
     const { tilePixels: size, bleedPixels: bleed } = cache
     const { x, y, scale } = this.viewport
-    const overlay = this.overlay
-    // Node/link bins prove transparency only when nothing else can paint
-    // between them. Overlay transitions also invalidate cached empty tiles.
-    const skipEmpty = scale <= cache.detailMaxScale && this.getDetailLevel() !== 'overview' &&
-      this.scene.groups.length === 0 && this.scene.reroutes.length === 0 && this.scene.netStubs.length === 0 && this.scene.boundaryNodes.length === 0 &&
-      !this.placementWires.size && !overlay.selection?.size && !overlay.ghostLink && !overlay.ghostLinks && !overlay.hoveredLine &&
-      !overlay.marquee && !overlay.groupResizeGhost && !overlay.placementGhost
+    const detailLevel = this.getDetailLevel()
     const pixelX = Math.round(x * densityX)
     const pixelY = Math.round(y * densityY)
-    const transform = `${scale}/${densityX}/${densityY}/${skipEmpty}`
+    const overviewUnbatched = detailLevel === 'overview' &&
+      (this.scene.links.length >= 256 || this.scene.reroutes.length >= 256) &&
+      (this.overlay.dragOffsets !== undefined || this.overlay.resizePreview !== undefined)
+    const transform = `${scale}/${densityX}/${densityY}/${detailLevel}/${overviewUnbatched}`
     if (transform !== this.graphTileTransform) {
       this.clearGraphTiles()
       this.graphTileTransform = transform
     } else {
-      this.reconcilePaintedSceneTiles()
+      this.reconcilePaintedSceneTiles(dynamicIds)
     }
     const used = new Set<string>()
     const firstColumn = Math.floor(-pixelX / size)
     const lastColumn = Math.ceil((pixelWidth - pixelX) / size) - 1
     const firstRow = Math.floor(-pixelY / size)
     const lastRow = Math.ceil((pixelHeight - pixelY) / size) - 1
-    type TileScene = { nodes: SceneNode[]; links: Scene['links'][number][] }
+    type TileScene = { nodes: SceneNode[]; links: Scene['links'][number][]; hasOtherContent: boolean; hasStaticNodesOrBoundaries: boolean }
     let scenes: Map<string, TileScene> | undefined
+    const assignToGrid = <T>(
+      grid: Map<string, T>,
+      bounds: ReturnType<typeof linkBounds>,
+      append: (bin: T) => void,
+    ): void => {
+      const left = Math.max(firstColumn, Math.floor((bounds.minX * densityX * scale - bleed) / size) - 1)
+      const right = Math.min(lastColumn, Math.floor((bounds.maxX * densityX * scale + bleed) / size) + 1)
+      const top = Math.max(firstRow, Math.floor((bounds.minY * densityY * scale - bleed) / size) - 1)
+      const bottom = Math.min(lastRow, Math.floor((bounds.maxY * densityY * scale + bleed) / size) + 1)
+      for (let r = top; r <= bottom; r++) {
+        for (let c = left; c <= right; c++) {
+          const bin = grid.get(`${c}/${r}`)
+          if (!bin) continue
+          const tx = (c * size - bleed) / (densityX * scale)
+          const ty = (r * size - bleed) / (densityY * scale)
+          const tw = (size + bleed * 2) / (densityX * scale)
+          const th = (size + bleed * 2) / (densityY * scale)
+          if (bounds.maxX < tx || bounds.minX > tx + tw || bounds.maxY < ty || bounds.minY > ty + th) continue
+          append(bin)
+        }
+      }
+    }
+
     for (let row = firstRow; row <= lastRow; row++) {
       for (let column = firstColumn; column <= lastColumn; column++) {
         const key = `${column}/${row}`
@@ -2875,40 +3171,66 @@ export class CanvasRenderer {
             for (let r = firstRow; r <= lastRow; r++) {
               for (let c = firstColumn; c <= lastColumn; c++) {
                 const id = `${c}/${r}`
-                if (!this.graphTiles.has(id)) scenes.set(id, { nodes: [], links: [] })
-              }
-            }
-            // Bin once, including paint padding and bleed. Each tile keeps its
-            // canonical origin, clipping and original scene order.
-            const assign = (bounds: ReturnType<typeof linkBounds>, append: (scene: TileScene) => void) => {
-              // Include neighboring bins before applying the painter's exact
-              // world-space comparisons: multiplication can round an edge out.
-              const left = Math.max(firstColumn, Math.floor((bounds.minX * densityX * scale - bleed) / size) - 1)
-              const right = Math.min(lastColumn, Math.floor((bounds.maxX * densityX * scale + bleed) / size) + 1)
-              const top = Math.max(firstRow, Math.floor((bounds.minY * densityY * scale - bleed) / size) - 1)
-              const bottom = Math.min(lastRow, Math.floor((bounds.maxY * densityY * scale + bleed) / size) + 1)
-              for (let r = top; r <= bottom; r++) {
-                for (let c = left; c <= right; c++) {
-                  const scene = scenes!.get(`${c}/${r}`)
-                  if (!scene) continue
-                  const x = (c * size - bleed) / (densityX * scale)
-                  const y = (r * size - bleed) / (densityY * scale)
-                  const w = (size + bleed * 2) / (densityX * scale)
-                  const h = (size + bleed * 2) / (densityY * scale)
-                  if (bounds.maxX < x || bounds.minX > x + w || bounds.maxY < y || bounds.minY > y + h) continue
-                  append(scene)
+                if (!this.graphTiles.has(id)) {
+                  scenes.set(id, { nodes: [], links: [], hasOtherContent: false, hasStaticNodesOrBoundaries: false })
                 }
               }
             }
             for (const entry of this.scene.nodes) {
-              assign(this.nodePaintBounds(entry), (scene) => scene.nodes.push(entry))
+              if (dynamicIds.has(entry.id)) continue
+              assignToGrid(scenes, this.staticNodePaintBounds(entry), (scene) => {
+                scene.nodes.push(entry)
+                scene.hasStaticNodesOrBoundaries = true
+              })
             }
             for (const link of this.scene.links) {
-              assign(this.linkPaintBounds(link), (scene) => scene.links.push(link))
+              if (dynamicIds.has(sceneEndId(link.from)) || dynamicIds.has(sceneEndId(link.to)) ||
+                  (link.source?.frameId !== undefined && dynamicIds.has(link.source.frameId))) continue
+              assignToGrid(scenes, this.staticLinkPaintBounds(link), (scene) => scene.links.push(link))
+            }
+            for (const group of this.scene.groups) {
+              if (dynamicIds.has(group.id)) continue
+              assignToGrid(scenes, this.staticGroupPaintBounds(group), (scene) => { scene.hasOtherContent = true })
+            }
+            for (const reroute of this.scene.reroutes) {
+              if (dynamicIds.has(reroute.id)) continue
+              assignToGrid(scenes, this.staticReroutePaintBounds(reroute), (scene) => { scene.hasOtherContent = true })
+            }
+            const staticGuideSources = new Map<string, { x: number; y: number; dynamic: boolean }>()
+            for (const stub of this.scene.netStubs) {
+              const stubDynamic = dynamicIds.has(stub.id) || dynamicIds.has(stub.nodeId)
+              if (stub.guide === true && stub.role === 'source') {
+                staticGuideSources.set(stub.netId, { x: stub.x + stub.width, y: stub.y + stub.height / 2, dynamic: stubDynamic })
+              }
+              if (stubDynamic) continue
+              assignToGrid(scenes, this.staticStubPaintBounds(stub), (scene) => { scene.hasOtherContent = true })
+            }
+            if (staticGuideSources.size > 0) {
+              const pad = linkCullPad(scale)
+              for (const stub of this.scene.netStubs) {
+                if (stub.guide !== true || stub.role !== 'sink') continue
+                const source = staticGuideSources.get(stub.netId)
+                if (!source || source.dynamic || dynamicIds.has(stub.id) || dynamicIds.has(stub.nodeId)) continue
+                const bounds = linkBounds(source.x, source.y, stub.x, stub.y + stub.height / 2)
+                assignToGrid(scenes, { minX: bounds.minX - pad, maxX: bounds.maxX + pad, minY: bounds.minY - pad, maxY: bounds.maxY + pad },
+                  (scene) => { scene.hasOtherContent = true })
+              }
+            }
+            for (const bnode of this.scene.boundaryNodes) {
+              if (dynamicIds.has(boundarySceneId(bnode.side))) continue
+              assignToGrid(scenes, this.staticBoundaryNodePaintBounds(bnode), (scene) => {
+                scene.hasOtherContent = true
+                scene.hasStaticNodesOrBoundaries = true
+              })
             }
           }
           const tileScene = scenes.get(key)!
-          if (skipEmpty && tileScene.nodes.length === 0 && tileScene.links.length === 0) {
+          this.graphTileBins.set(key, {
+            nodes: tileScene.nodes,
+            links: tileScene.links,
+            hasStaticNodesOrBoundaries: tileScene.hasStaticNodesOrBoundaries,
+          })
+          if (tileScene.nodes.length === 0 && tileScene.links.length === 0 && !tileScene.hasOtherContent) {
             this.graphTiles.set(key, null)
             continue
           }
@@ -2924,21 +3246,152 @@ export class CanvasRenderer {
             y: -originY / (densityY * scale),
             w: (size + bleed * 2) / (densityX * scale),
             h: (size + bleed * 2) / (densityY * scale),
-          }, scale, { ...this.scene, ...tileScene })
+          }, scale, { ...this.scene, nodes: tileScene.nodes, links: tileScene.links }, 'static', dynamicIds)
           tile = surface.transferToImageBitmap()
           this.graphTiles.set(key, tile)
         }
-        if (tile !== null) ctx.drawImage(tile, bleed, bleed, size, size, column * size + pixelX, row * size + pixelY, size, size)
       }
     }
+
+    // Bin dynamic moving items onto the visible tile grid without creating ImageBitmaps.
+    type DynBin = { nodes: SceneNode[]; links: Scene['links'][number][]; active: boolean }
+    let dynBins: Map<string, DynBin> | undefined
+    if (dynamicIds.size > 0 || (this.overlay.receivingGroups?.size ?? 0) > 0) {
+      dynBins = new Map()
+      for (let r = firstRow; r <= lastRow; r++) {
+        for (let c = firstColumn; c <= lastColumn; c++) {
+          dynBins.set(`${c}/${r}`, { nodes: [], links: [], active: false })
+        }
+      }
+      const off = (id: string) => this.overlay.dragOffsets?.get(id) ?? ZERO_OFFSET
+      for (const entry of this.scene.nodes) {
+        if (!dynamicIds.has(entry.id)) continue
+        assignToGrid(dynBins, this.dynamicNodePaintBounds(entry), (bin) => {
+          bin.nodes.push(entry)
+          bin.active = true
+        })
+      }
+      for (const link of this.scene.links) {
+        if (!dynamicIds.has(sceneEndId(link.from)) && !dynamicIds.has(sceneEndId(link.to)) &&
+            !(link.source?.frameId !== undefined && dynamicIds.has(link.source.frameId))) continue
+        assignToGrid(dynBins, this.dynamicLinkPaintBounds(link), (bin) => {
+          bin.links.push(link)
+          bin.active = true
+        })
+      }
+      for (const group of this.scene.groups) {
+        const groupMoving = dynamicIds.has(group.id) || this.overlay.groupDragOffset?.groupId === group.id
+        const receiving = this.overlay.receivingGroups?.has(group.id) === true
+        if (!groupMoving && !receiving) continue
+        const gOff = this.overlay.groupDragOffset
+        const sOff = off(group.id)
+        const dx = sOff.dx + (gOff?.groupId === group.id ? gOff.dx : 0)
+        const dy = sOff.dy + (gOff?.groupId === group.id ? gOff.dy : 0)
+        const base = this.staticGroupPaintBounds(group)
+        assignToGrid(dynBins, { minX: base.minX + dx, maxX: base.maxX + dx, minY: base.minY + dy, maxY: base.maxY + dy },
+          (bin) => { bin.active = true })
+      }
+      for (const reroute of this.scene.reroutes) {
+        if (!dynamicIds.has(reroute.id)) continue
+        const o = off(reroute.id)
+        const base = this.staticReroutePaintBounds(reroute)
+        assignToGrid(dynBins, { minX: base.minX + o.dx, maxX: base.maxX + o.dx, minY: base.minY + o.dy, maxY: base.maxY + o.dy },
+          (bin) => { bin.active = true })
+      }
+      const guideSources = new Map<string, { x: number; y: number; moving: boolean }>()
+      for (const stub of this.scene.netStubs) {
+        const bodyOff = this.overlay.netViewSelection?.has(stub.id) ? off(stub.id) : stub.authoredAbsolute === true ? ZERO_OFFSET : off(stub.nodeId)
+        const pinOff = off(stub.nodeId)
+        const moving = dynamicIds.has(stub.id) || dynamicIds.has(stub.nodeId)
+        if (stub.guide === true && stub.role === 'source') {
+          guideSources.set(stub.netId, { x: stub.x + bodyOff.dx + stub.width, y: stub.y + bodyOff.dy + stub.height / 2, moving })
+        }
+        if (!moving) continue
+        const out = canvasPaintTokens.net.selectionOutset + canvasPaintTokens.net.leadCullPadding
+        assignToGrid(dynBins, {
+          minX: Math.min(stub.x + bodyOff.dx, stub.pinX + pinOff.dx) - out,
+          maxX: Math.max(stub.x + bodyOff.dx + stub.width, stub.pinX + pinOff.dx) + out,
+          minY: Math.min(stub.y + bodyOff.dy, stub.pinY + pinOff.dy) - out,
+          maxY: Math.max(stub.y + bodyOff.dy + stub.height, stub.pinY + pinOff.dy) + out,
+        }, (bin) => { bin.active = true })
+      }
+      if (guideSources.size > 0) {
+        const pad = linkCullPad(scale)
+        for (const stub of this.scene.netStubs) {
+          if (stub.guide !== true || stub.role !== 'sink') continue
+          const source = guideSources.get(stub.netId)
+          if (!source) continue
+          const moving = source.moving || dynamicIds.has(stub.id) || dynamicIds.has(stub.nodeId)
+          if (!moving) continue
+          const bodyOff = this.overlay.netViewSelection?.has(stub.id) ? off(stub.id) : stub.authoredAbsolute === true ? ZERO_OFFSET : off(stub.nodeId)
+          const bounds = linkBounds(source.x, source.y, stub.x + bodyOff.dx, stub.y + bodyOff.dy + stub.height / 2)
+          assignToGrid(dynBins, { minX: bounds.minX - pad, maxX: bounds.maxX + pad, minY: bounds.minY - pad, maxY: bounds.maxY + pad },
+            (bin) => { bin.active = true })
+        }
+      }
+      for (const bnode of this.scene.boundaryNodes) {
+        const bId = boundarySceneId(bnode.side)
+        if (!dynamicIds.has(bId)) continue
+        const o = off(bId)
+        const base = this.staticBoundaryNodePaintBounds(bnode)
+        assignToGrid(dynBins, { minX: base.minX + o.dx, maxX: base.maxX + o.dx, minY: base.minY + o.dy, maxY: base.maxY + o.dy },
+          (bin) => { bin.active = true })
+      }
+    }
+
+    const fullTileSize = size + bleed * 2
+    for (let row = firstRow; row <= lastRow; row++) {
+      for (let column = firstColumn; column <= lastColumn; column++) {
+        const key = `${column}/${row}`
+        const tile = this.graphTiles.get(key) ?? null
+        const dynBin = dynBins?.get(key)
+        if (!dynBin?.active) {
+          if (tile !== null) ctx.drawImage(tile, bleed, bleed, size, size, column * size + pixelX, row * size + pixelY, size, size)
+          continue
+        }
+        const dynSurface = this.dynamicTileSurface ??= new OffscreenCanvas(fullTileSize, fullTileSize)
+        if (dynSurface.width !== fullTileSize || dynSurface.height !== fullTileSize) {
+          dynSurface.width = fullTileSize
+          dynSurface.height = fullTileSize
+        }
+        const target = dynSurface.getContext('2d')! as unknown as CanvasRenderingContext2D
+        target.setTransform(1, 0, 0, 1, 0, 0)
+        if (typeof target.clearRect === 'function') target.clearRect(0, 0, fullTileSize, fullTileSize)
+        else dynSurface.width = dynSurface.height = fullTileSize
+        const originX = -column * size + bleed
+        const originY = -row * size + bleed
+        const tileView = {
+          x: -originX / (densityX * scale),
+          y: -originY / (densityY * scale),
+          w: fullTileSize / (densityX * scale),
+          h: fullTileSize / (densityY * scale),
+        }
+        const staticBin = this.graphTileBins.get(key)
+        if (tile === null || !staticBin) {
+          target.setTransform(densityX * scale, 0, 0, densityY * scale, originX, originY)
+          this.drawGraph(target, tileView, scale, { ...this.scene, nodes: dynBin.nodes, links: dynBin.links }, 'dynamic', dynamicIds)
+        } else {
+          // Preserve exact scene z-order and alpha composition where moving items share a tile with static content.
+          const nodeSet = new Set([...staticBin.nodes, ...dynBin.nodes])
+          const linkSet = new Set([...staticBin.links, ...dynBin.links])
+          const mergedNodes = this.scene.nodes.filter((n) => nodeSet.has(n))
+          const mergedLinks = this.scene.links.filter((l) => linkSet.has(l))
+          target.setTransform(densityX * scale, 0, 0, densityY * scale, originX, originY)
+          this.drawGraph(target, tileView, scale, { ...this.scene, nodes: mergedNodes, links: mergedLinks }, 'tile-merged')
+        }
+        ctx.drawImage(dynSurface, bleed, bleed, size, size, column * size + pixelX, row * size + pixelY, size, size)
+      }
+    }
+
     // Retain only the visible working set, independent of total graph size or pan distance.
     for (const [key, tile] of this.graphTiles) {
       if (used.has(key)) continue
       tile?.close()
       this.graphTiles.delete(key)
+      this.graphTileBins.delete(key)
     }
     this.paintedTileScene = this.scene
-    this.paintedTileDragOffsets = this.overlay.dragOffsets
+    this.paintedTileDynamicIds = dynamicIds
   }
 
   private drawGraph(
@@ -2946,6 +3399,8 @@ export class CanvasRenderer {
     view: Readonly<{ x: number; y: number; w: number; h: number }>,
     scale: number,
     scene: Scene = this.scene,
+    layer: 'all' | 'tile-merged' | 'static' | 'dynamic' = 'all',
+    dynamicIds?: ReadonlySet<string>,
   ): void {
     const t = this.tokens
     const detailLevel = this.getDetailLevel()
@@ -2953,12 +3408,20 @@ export class CanvasRenderer {
     const paintPad = linkCullPad(scale)
     const rerouteRadius = detailRadius(REROUTE_RADIUS, scale, detailLevel)
     const structurePad = structureCullPad(scale, t.pinRadius, detailLevel)
-    const offsets = this.overlay.dragOffsets
+    const offsets = layer === 'static' ? undefined : this.overlay.dragOffsets
     const off = (nodeId: string) => offsets?.get(nodeId) ?? ZERO_OFFSET
+    const isDynamic = (id: string): boolean => dynamicIds?.has(id) === true
+    const linkIsDynamic = (link: Scene['links'][number]): boolean =>
+      isDynamic(sceneEndId(link.from)) || isDynamic(sceneEndId(link.to)) ||
+      (link.source?.frameId !== undefined && isDynamic(link.source.frameId))
+    const dynamicPass = layer === 'dynamic'
 
     // Open bodies sit below their wires and children, like their parent canvas.
     for (const sceneNode of scene.nodes) {
       if (sceneNode.frame === undefined) continue
+      const moving = isDynamic(sceneNode.id)
+      if (layer === 'static' && moving) continue
+      if (dynamicPass && !moving) continue
       const node = this.nodeForPaint(sceneNode)
       const o = off(node.id)
       this.drawNode(ctx, node, detailLevel, view, o.dx, o.dy)
@@ -2967,7 +3430,11 @@ export class CanvasRenderer {
 
     // Groups draw first: rectangles UNDER links and nodes.
     for (const group of this.scene.groups) {
-      const gOff = this.overlay.groupDragOffset
+      const gOff = layer === 'static' ? undefined : this.overlay.groupDragOffset
+      const groupMoving = isDynamic(group.id) || this.overlay.groupDragOffset?.groupId === group.id
+      const receiving = this.overlay.receivingGroups?.has(group.id) === true
+      if (layer === 'static' && groupMoving) continue
+      if (dynamicPass && !groupMoving && !receiving) continue
       const selectedOff = off(group.id)
       const gx = group.x + selectedOff.dx + (gOff?.groupId === group.id ? gOff.dx : 0)
       const gy = group.y + selectedOff.dy + (gOff?.groupId === group.id ? gOff.dy : 0)
@@ -2980,7 +3447,18 @@ export class CanvasRenderer {
         gy + group.height + groupPad < view.y || gy - groupPad > view.y + view.h) {
         continue
       }
-      this.drawGroup(ctx, group, gx, gy, detailLevel)
+      if (dynamicPass && !groupMoving) {
+        ctx.save()
+        ctx.globalAlpha = 1
+        ctx.beginPath()
+        ctx.roundRect(gx, gy, group.width, group.height, t.cornerRadius)
+        ctx.strokeStyle = t.colors.label
+        ctx.lineWidth = screenAwareStroke(paint.stroke, scale, paint.stroke)
+        ctx.stroke()
+        ctx.restore()
+        continue
+      }
+      this.drawGroup(ctx, group, gx, gy, detailLevel, layer === 'static' ? false : receiving)
       if (selected) {
         ctx.save()
         ctx.strokeStyle = this.tokens.colors.nodeSelectedBorder
@@ -2992,10 +3470,12 @@ export class CanvasRenderer {
     }
 
     const batchedOverviewLinks = new Set<string>()
-    if (detailLevel === 'overview' && this.scene.links.length >= 256 && !this.folds.size && !this.wirePlacements.size && offsets === undefined &&
-        this.overlay.resizePreview === undefined && this.scopeHighlight === undefined && this.inactiveNodes === undefined) {
+    if (!dynamicPass && detailLevel === 'overview' && this.scene.links.length >= 256 && !this.folds.size && !this.wirePlacements.size &&
+        this.overlay.dragOffsets === undefined && this.overlay.resizePreview === undefined &&
+        this.scopeHighlight === undefined && this.inactiveNodes === undefined) {
       const batches = new Map<string | undefined, Array<readonly [number, number, number, number]>>()
       for (const link of scene.links) {
+        if (layer === 'static' && linkIsDynamic(link)) continue
         if (link.hidden === true || this.overlay.hiddenLinkIds?.has(link.id) === true ||
             this.overlay.linkSelection?.has(link.id) === true || link.maybeAbsent === true || this.nothingLinks.has(link.id) || link.dimmed === true || link.sourceMuted === true || link.mismatch === true) continue
         const bounds = linkBounds(link.x1, link.y1, link.x2, link.y2)
@@ -3019,6 +3499,9 @@ export class CanvasRenderer {
 
     for (const link of scene.links) {
       if (batchedOverviewLinks.has(link.id)) continue
+      const moving = linkIsDynamic(link)
+      if (layer === 'static' && moving) continue
+      if (dynamicPass && !moving) continue
       // Collapsed-net noodles exist for connectivity only; endpoint tags
       // are their visual form.
       if (link.hidden === true) continue
@@ -3128,10 +3611,12 @@ export class CanvasRenderer {
     }
 
     const batchedOverviewReroutes = new Set<string>()
-    if (detailLevel === 'overview' && this.scene.reroutes.length >= 256 && offsets === undefined &&
+    if (!dynamicPass && detailLevel === 'overview' && this.scene.reroutes.length >= 256 &&
+        this.overlay.dragOffsets === undefined &&
         this.scopeHighlight === undefined) {
       const batches = new Map<string | undefined, Array<readonly [number, number]>>()
       for (const reroute of this.scene.reroutes) {
+        if (layer === 'static' && isDynamic(reroute.id)) continue
         if (reroute.dimmed === true || reroute.sourceMuted === true || this.overlay.rerouteSelection?.has(reroute.id) === true ||
             this.overlay.dropTargets?.has(rerouteTargetKey(reroute.id)) === true ||
             this.overlay.hoveredReroute === reroute.id) continue
@@ -3163,6 +3648,9 @@ export class CanvasRenderer {
     // effective type so a whole chain reads as one wire.
     for (const r of this.scene.reroutes) {
       if (batchedOverviewReroutes.has(r.id)) continue
+      const moving = isDynamic(r.id)
+      if (layer === 'static' && moving) continue
+      if (dynamicPass && !moving) continue
       const o = off(r.id)
       const rx = r.x + o.dx
       const ry = r.y + o.dy
@@ -3223,6 +3711,9 @@ export class CanvasRenderer {
     // name tag. Same band as links (under nodes never matters: tags sit
     // outside node bounds by construction).
     for (const stub of this.scene.netStubs) {
+      const moving = isDynamic(stub.id) || isDynamic(stub.nodeId)
+      if (layer === 'static' && moving) continue
+      if (dynamicPass && !moving) continue
       const viewOffset = off(stub.id)
       const pinOffset = off(stub.nodeId)
       // Tags ride along with a dragged owning node (offset geometry follows
@@ -3302,12 +3793,13 @@ export class CanvasRenderer {
         // The tag's free edge: the lead line owns the pin-facing edge.
         return { x: stub.role === 'source' ? sx + stub.width : sx, y: sy + stub.height / 2 }
       }
-      const sources = new Map<string, { point: { x: number; y: number }; color: string }>()
+      const sources = new Map<string, { point: { x: number; y: number }; color: string; moving: boolean }>()
       for (const stub of guideStubs) {
         if (stub.role !== 'source') continue
         sources.set(stub.netId, {
           point: anchorOf(stub),
           color: stub.typeName ? typeColor(t, stub.typeName) : t.colors.linkDefault,
+          moving: isDynamic(stub.id) || isDynamic(stub.nodeId),
         })
       }
       ctx.save()
@@ -3315,6 +3807,9 @@ export class CanvasRenderer {
         if (stub.role !== 'sink') continue
         const source = sources.get(stub.netId)
         if (source === undefined) continue
+        const guideMoving = source.moving || isDynamic(stub.id) || isDynamic(stub.nodeId)
+        if (layer === 'static' && guideMoving) continue
+        if (dynamicPass && !guideMoving) continue
         const to = anchorOf(stub)
         const cdx = linkControlOffset(source.point.x, to.x)
         const trace = (): void => {
@@ -3336,6 +3831,9 @@ export class CanvasRenderer {
     // Frame sockets and names stay under ordinary nodes, like the frame itself.
     for (const sceneNode of scene.nodes) {
       if (sceneNode.frame === undefined) continue
+      const moving = isDynamic(sceneNode.id)
+      if (layer === 'static' && moving) continue
+      if (dynamicPass && !moving) continue
       const node = this.nodeForPaint(sceneNode)
       const o = off(node.id)
       ctx.save()
@@ -3413,6 +3911,9 @@ export class CanvasRenderer {
 
     for (const sceneNode of scene.nodes) {
       if (sceneNode.frame !== undefined) continue
+      const moving = isDynamic(sceneNode.id)
+      if (layer === 'static' && moving) continue
+      if (dynamicPass && !moving) continue
       const node = this.nodeForPaint(sceneNode)
       const o = off(node.id)
       const badges = contentDetail ? this.badgedNodeBounds(node) : undefined
@@ -3441,7 +3942,11 @@ export class CanvasRenderer {
     // Boundary pseudo-nodes: drawn after regular nodes (they sit at the
     // periphery and must never be buried under a dragged-over node).
     for (const bnode of this.scene.boundaryNodes) {
-      const o = off(boundarySceneId(bnode.side))
+      const bId = boundarySceneId(bnode.side)
+      const moving = isDynamic(bId)
+      if (layer === 'static' && moving) continue
+      if (dynamicPass && !moving) continue
+      const o = off(bId)
       if (
         bnode.x + o.dx + bnode.layout.width + structurePad < view.x ||
         bnode.x + o.dx - structurePad > view.x + view.w ||
@@ -3453,6 +3958,13 @@ export class CanvasRenderer {
       this.drawBoundaryNode(ctx, bnode, detailLevel, o.dx, o.dy)
     }
 
+    if (layer === 'all') {
+      this.drawTopGraphOverlays(ctx, scale)
+    }
+  }
+
+  private drawTopGraphOverlays(ctx: CanvasRenderingContext2D, scale: number): void {
+    const t = this.tokens
     // One enclosure makes a heterogeneous selection read as a group before
     // the drag begins; individual halos still preserve exact membership.
     const union = this.selectionUnionOutlineRect()
@@ -3892,6 +4404,7 @@ export class CanvasRenderer {
     x: number,
     y: number,
     detailLevel: CanvasDetailLevel,
+    receiving: boolean = this.overlay.receivingGroups?.has(group.id) === true,
   ): void {
     const t = this.tokens
     const color = group.color ?? t.colors.groupDefault
@@ -3908,7 +4421,6 @@ export class CanvasRenderer {
     ctx.globalAlpha = canvasPaintTokens.group.headerOpacity
     ctx.fill()
     // Border.
-    const receiving = this.overlay.receivingGroups?.has(group.id) === true
     ctx.globalAlpha = receiving ? 1 : canvasPaintTokens.group.borderOpacity
     ctx.beginPath()
     ctx.roundRect(x, y, group.width, group.height, t.cornerRadius)
@@ -3985,8 +4497,7 @@ export class CanvasRenderer {
   ): { readonly x: number; readonly y: number } {
     if ((end.kind !== 'port' && end.kind !== 'widgetTap') ||
         (end.node !== this.overlay.resizePreview?.nodeId && end.node !== this.overlay.textBoxLines?.nodeId &&
-          end.node !== this.overlay.pictureHeight?.nodeId && !this.folds.has(end.node) && !this.placements.has(end.node) &&
-          !this.frameDragBounds.has(end.node))) {
+          end.node !== this.overlay.pictureHeight?.nodeId && !this.folds.has(end.node) && !this.placements.has(end.node))) {
       return { x: fallbackX, y: fallbackY }
     }
     const sceneNode = this.scene.nodes.find((candidate) => candidate.id === end.node)
@@ -4012,7 +4523,7 @@ export class CanvasRenderer {
   nodeForPaint(node: SceneNode): SceneNode {
     const preview = this.overlay.resizePreview
     const frameBounds = node.frame !== undefined && preview?.nodeId === node.id
-      ? preview : this.frameDragBounds.get(node.id)
+      ? preview : undefined
     if (frameBounds !== undefined) {
       const dx = node.x - frameBounds.x
       const dy = node.y - frameBounds.y
@@ -4449,7 +4960,8 @@ export class CanvasRenderer {
               ? t.colors.nodeOutline
               : progress
                 ? t.stateColors[progress.state]
-                : selected ? t.colors.nodeSelectedEdge : t.colors.nodeIdleOutline
+                : this.overlay.receivingFrame === node.id ? t.colors.label
+                  : selected ? t.colors.nodeSelectedEdge : t.colors.nodeIdleOutline
     // Running and, in the frozen view, done and cached draw quieter than an
     // error: 2 px, the running colour at 90%, done at half strength, cached
     // dashed in the neutral outline.
@@ -4827,8 +5339,7 @@ export class CanvasRenderer {
       // A skipped node's fields are quiet; its problem marks keep contrast.
       const skippedRows = progress?.state === 'skipped'
       this.problemMarkAlpha = rowsAlpha
-      const cache = canvasPaintTokens.graphCache
-      const cullFields = scale <= cache.detailMaxScale
+      const cullFields = view !== undefined && this.nodePresentationForPaint(sceneNode.id).scale === 1
       const rowPad = structureCullPad(scale, t.pinRadius, detailLevel)
       for (const row of l.rows) {
         const rowY = node.y + row.y

@@ -17,6 +17,7 @@ import {
 import {
   isOccurrenceAncestorOrSelf,
   isPortEndpoint,
+  isRerouteRef,
   occurrenceKey,
   portAddressKey,
   portRefKey,
@@ -509,6 +510,21 @@ function buildEffectiveOccurrenceTopology(
       } : { anchor: { occurrence: owner } }))
     else drivers.set(key, link)
   }
+  for (const link of links) {
+    if (!isPortEndpoint(link.to.endpoint) || link.to.endpoint.node !== '$region' || link.to.endpoint.port !== 'until') continue
+    let source = link.from
+    const seen = new Set<string>()
+    while (isRerouteRef(source.endpoint) && !seen.has(source.endpoint.reroute)) {
+      seen.add(source.endpoint.reroute)
+      const driver = drivers.get(JSON.stringify(source.endpoint))
+      if (driver === undefined) break
+      source = driver.from
+    }
+    if (source.graphId !== at.bodyGraph.id || source.instancePath.length !== at.bodyPath.length ||
+        source.instancePath.some((node, index) => node !== at.bodyPath[index]) ||
+        source.source.kind === 'occurrence' && source.source.endpoint.kind === 'boundary')
+      diagnostics.push(diag('error', 'compile', 'occurrence.topology.regionUntil', 'Until accepts only a source inside its own body'))
+  }
   if (topology) {
     // Local endpoint validation needs the same state as the drilled view.
     const dynamicView = occurrenceDynamicView(document, resolver, at.bodyPath)
@@ -526,7 +542,8 @@ function buildEffectiveOccurrenceTopology(
       occupied.add(id)
       return [id, { id: id as LinkId, from: link.from.endpoint, to: link.to.endpoint }]
     })) as GraphDef['links']
-    const validationGraph: GraphDef = { ...at.bodyGraph, links: validationLinks, nets: {} }
+    const validationGraph: GraphDef = { ...at.bodyGraph,
+      reroutes: { ...at.bodyGraph.reroutes, ...topology.reroutes }, links: validationLinks, nets: {} }
     const effectiveValidationCodes = new Set([
       'doc.link.dangling',
       'doc.link.tapTarget',
@@ -617,7 +634,9 @@ function buildEffectiveOccurrenceTopology(
         : undefined
     return { link, ...(delivery ? { delivery } : {}), route: [] }
   })
-  return { bodyGraph: at.bodyGraph, links, projectedParentLinks, diagnostics, projectable: [...localProjectable, ...projectedProjectable] }
+  return { bodyGraph: topology?.reroutes === undefined ? at.bodyGraph
+    : { ...at.bodyGraph, reroutes: { ...at.bodyGraph.reroutes, ...topology.reroutes } },
+    links, projectedParentLinks, diagnostics, projectable: [...localProjectable, ...projectedProjectable] }
 }
 
 export function effectiveOccurrenceTopology(

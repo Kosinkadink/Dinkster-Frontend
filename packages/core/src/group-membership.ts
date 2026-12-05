@@ -98,7 +98,7 @@ export function groupMembershipAfter(
   const afterView = after.view.graphs[graphId]
   const hasOpenFrame = (view: typeof beforeView): boolean =>
     Object.values(view?.nodes ?? {}).some((node) => node.frame?.open === true && node.collapsed !== true)
-  const canInspectGraphDirectly = beforeView?.groupMembership !== undefined &&
+  const canInspectGraphDirectly = (beforeView?.groupMembership !== undefined || !authored) &&
     beforeDef !== undefined && afterDef !== undefined &&
     !hasOpenFrame(beforeView) && !hasOpenFrame(afterView)
 
@@ -118,7 +118,7 @@ export function groupMembershipAfter(
     })
     const oldLive = directIds(beforeDef, beforeView)
     const live = directIds(afterDef, afterView)
-    previous = afterView?.groupMembership ?? beforeView.groupMembership!
+    previous = afterView?.groupMembership ?? beforeView?.groupMembership ?? initialGroupMembership(geometryFor(before, graphId))
     const anyCreated = !authored && kinds.some((kind) => [...live[kind]].some((id) => !oldLive[kind].has(id)))
     const anyMoved = kinds.some((kind) => moved[kind].size > 0)
     if (!anyCreated && !drawsGroup && !anyMoved) {

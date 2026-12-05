@@ -97,7 +97,7 @@ nativeTest('frame corners move without resizing and entered breadcrumbs follow r
   await expect(page.getByTestId('graph-canvas')).toBeVisible()
 })
 
-nativeTest('entered Repeat leaving choices edit only that occurrence and undo in one step', async ({ page }) => {
+nativeTest('frame Repeat ignores leaving lists and entered choices edit only that occurrence', async ({ page }) => {
   await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'leaving-choice-fixture', schemaWire: 2 }, nodes: {},
   } }))
@@ -111,7 +111,7 @@ nativeTest('entered Repeat leaving choices edit only that occurrence and undo in
     }])
     return app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'leaving-choices', root: 'root', graphs: {
       root: { id: 'root', name: 'Root', nextOrdinal: 2, links: {}, nets: {}, reroutes: {}, nodes: {
-        loop: { id: 'loop', type: '#body', values: { $times: 2 }, region: { kind: 'repeat', countPort: '$times' } },
+        loop: { id: 'loop', type: '#body', values: { $times: 2 } },
         other: { id: 'other', type: '#body', values: { $times: 2 }, region: { kind: 'repeat', countPort: '$times' } },
       } },
       body: { id: 'body', name: 'Repeated values', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
@@ -121,9 +121,32 @@ nativeTest('entered Repeat leaving choices edit only that occurrence and undo in
         { kind: 'output', id: 'list', binds: { kind: 'port', node: 'values', port: 'list' } },
       ] } },
     }, view: { graphs: { root: { nodes: {
-      loop: { position: { x: 100, y: 100 } }, other: { position: { x: 500, y: 100 } },
+      loop: { position: { x: 100, y: 100 }, frame: { open: true } }, other: { position: { x: 1100, y: 100 } },
     } }, body: { nodes: { values: { position: { x: 300, y: 100 } } } } } } }, 'Leaving choices')
   })).toEqual([])
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'loop')?.frame !== undefined)).toBe(true)
+  await page.getByTestId('canvas-fit-view').click()
+  const header = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((node) => node.id === 'loop')!
+    const viewport = renderer.getViewport()
+    const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    return { x: rect.left + viewport.x + (node.x + 50) * viewport.scale,
+      y: rect.top + viewport.y + (node.y + 15) * viewport.scale }
+  })
+  await page.mouse.click(header.x, header.y, { button: 'right' })
+  await page.locator('[data-item-id="core.repeat"]').click()
+  const repeat = () => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs['root']!.nodes['loop']!.region)
+  await expect.poll(repeat).toEqual({ kind: 'repeat', countPort: '$times' })
+  await page.keyboard.press('Control+z')
+  await expect.poll(repeat).toBeUndefined()
+  await page.keyboard.press('Control+Shift+z')
+  await expect.poll(repeat).toEqual({ kind: 'repeat', countPort: '$times' })
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    return app.dispatchTo(app.activeTab()!, { command: 'view.setSubgraphFrame', params: { graphId: 'root', nodeId: 'loop', open: false } })
+  })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'loop')?.frame)).toBeUndefined()
   const badge = await subgraphMarkPoint(page, 'loop')
   await page.mouse.dblclick(badge.x, badge.y)
   await expect(page.getByTestId('graph-breadcrumb')).toBeVisible()

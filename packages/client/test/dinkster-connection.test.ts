@@ -260,14 +260,18 @@ it('decodes and revalidates static registry import metadata without backend cred
   let status = 200
   let etag = '"first"'
   const calls: { url: string; etag: string | null }[] = []
+  const packCalls: string[] = []
   const connection = new DinksterConnection({ id: C0, baseUrl: '/selected', clientId: 'importer', token: 'backend-only',
     registryStaticUrl: () => 'https://mirror.example/static',
     fetchFn: async (url, init) => {
       expect(new Headers(init?.headers).has('Authorization')).toBe(false)
       expect(init?.credentials).toBe('omit')
-      if (url.endsWith('/schemas.json')) return jsonResponse(200, { packName: row.pack,
-        version: url.includes('/0.0.2/') ? '0.0.2' : '0.0.1', schemas: [{ nodeType: row.schema.nodeType,
-          schemaWireVersion: DINKSTER_SCHEMA_WIRE_VERSION, schema: row.schema }] })
+      if (url.endsWith('/schemas.json')) {
+        packCalls.push(url)
+        return jsonResponse(200, { packName: row.pack,
+          version: url.includes('/0.0.2/') ? '0.0.2' : '0.0.1', schemas: [{ nodeType: row.schema.nodeType,
+            schemaWireVersion: DINKSTER_SCHEMA_WIRE_VERSION, schema: row.schema }] })
+      }
       calls.push({ url, etag: new Headers(init?.headers).get('If-None-Match') })
       return new Response(status === 304 ? null : JSON.stringify(payload), { status, headers: { ETag: etag } })
     }, webSocketFactory: () => ({}) as WebSocketLike })
@@ -301,6 +305,8 @@ it('decodes and revalidates static registry import metadata without backend cred
   expect((await connection.fetchComfyTranslations())[0]!.version).toBe('0.0.2')
   expect(calls.map((call) => call.etag)).toEqual([null, '"first"', '"first"', '"second"', '"second"'])
   expect(calls.every((call) => call.url === 'https://mirror.example/static/replacements/index.json')).toBe(true)
+  expect(packCalls).toEqual(['https://mirror.example/static/packs/dinkster-text/0.0.1/schemas.json',
+    'https://mirror.example/static/packs/dinkster-text/0.0.2/schemas.json'])
   payload = { schemaVersion: 1, items: [{ from: 'DiscoveredAlias', candidates: [
     { ...row, target: row.schema.nodeType }, { ...row, target: row.schema.nodeType },
   ] }] }

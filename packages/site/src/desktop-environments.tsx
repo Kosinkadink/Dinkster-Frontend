@@ -669,6 +669,7 @@ function Environments() {
             >
               {(environment) => (
                 <ProductListRow
+                  dataAttributes={{ 'data-environment': '' }}
                   title={environment.name}
                   description={
                     environment.sourceStatus === 'unpublished'

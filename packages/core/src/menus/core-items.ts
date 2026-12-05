@@ -12,7 +12,7 @@ import type { NodeMode, PreviewMode } from '../format/document.js'
 import { isExposed } from '../format/exposed.js'
 import { isPreviewExposed } from '../format/exposed-previews.js'
 import { netViewPositions } from '../format/net-views.js'
-import { asNodeId, asPortId, samePortRef, type PortRef } from '../ids.js'
+import { asNodeId, asPortId, occurrenceKey, samePortRef, type PortRef } from '../ids.js'
 import { subgraphDefIdOf } from '../invariants.js'
 import { constructsAround } from '../schema/derive-boundary.js'
 import { boundaryFieldState } from '../commands/boundary-commands.js'
@@ -457,7 +457,10 @@ const rerouteDissolve: MenuContribution = {
     if (ctx.target.kind !== 'reroute') return []
     const def = ctx.doc.graphs[ctx.graphId]
     if (!def) return []
-    const ids = targetRerouteIds(ctx, ctx.target.rerouteId).filter((id) => def.reroutes[id])
+    const target = ctx.target
+    const local = target.occurrenceOwner === undefined ? undefined : ctx.doc.occurrenceTopologies?.[occurrenceKey(target.occurrenceOwner)]?.reroutes
+    const ids = targetRerouteIds(ctx, target.rerouteId).filter((id) => def.reroutes[id] ||
+      local?.[id] !== undefined)
     if (ids.length === 0) return []
     return [
       {
@@ -495,7 +498,7 @@ const linkAddReroute: MenuContribution = {
     // Net noodles are synthetic (no real link to split); reroute a net by
     // materializing the link first (net.disconnectInput + link.connect).
     if (ctx.target.netId !== undefined) return []
-    if (!ctx.doc.graphs[ctx.graphId]?.links[ctx.target.linkId]) return []
+    if (ctx.target.boundary !== true && ctx.target.occurrenceOwner === undefined && !ctx.doc.graphs[ctx.graphId]?.links[ctx.target.linkId]) return []
     return [
       {
         id: 'core.link.addReroute',
@@ -970,17 +973,28 @@ const widgetSubgraphNode: MenuContribution = {
   resolve(ctx) {
     if (ctx.target.kind !== 'widget') return []
     const t = ctx.target
-    // Synthetic and forwarded rows have no field of this node to bind, and a
-    // choice's or type choice's own row is refused by the command.
-    if (t.synthetic === true || t.construct === true || t.owner !== undefined || t.address === undefined || ctx.graphId === ctx.doc.root) return []
+    // A choice's own selector is shown with its whole construct.
+    if (t.synthetic === true || t.construct === true || t.address === undefined || ctx.graphId === ctx.doc.root) return []
     const def = ctx.doc.graphs[ctx.graphId]
     if (def?.nodes[t.nodeId] === undefined) return []
     const target = portParams({ node: t.nodeId, port: t.address.port })
     // A row of a construct shown whole is that construct's.
     const wholly = [...(boundaryItems(def.boundary, 'inputs') ?? []), ...(boundaryItems(def.boundary, 'outputs') ?? [])]
       .flatMap((item) => [item.binds, ...(item.alsoBinds ?? [])])
-      .some((binding) => binding.kind === 'construct' && binding.node === target.node && target.port.startsWith(`${binding.port}.`))
-    if (wholly) return []
+      .find((binding) => binding.kind === 'construct' && binding.node === target.node && target.port.startsWith(`${binding.port}.`))
+    const node = def.nodes[t.nodeId]!
+    const schema = ctx.resolve?.(node.type)
+    const wholeLabel = schema && wholly?.kind === 'construct'
+      ? constructsAround(schema, wholly.port).at(-1)?.label : undefined
+    if (wholly?.kind === 'construct') return [{
+      id: 'core.widget.subgraphNode.show',
+      label: 'Show on subgraph node',
+      disabled: true,
+      keepWhenDisabled: true,
+      disabledReason: `This field is already shown as part of "${wholeLabel ?? wholly.port.replaceAll('_', ' ').toLowerCase()}". Remove that first.`,
+      action: { kind: 'command', invocation: { command: 'boundary.showOnSubgraphNode', params: { graphId: ctx.graphId, ...target } } },
+    }]
+    if (t.owner !== undefined) return []
     const state = boundaryFieldState(def, { node: asNodeId(target.node), port: asPortId(target.port) })
     if (state.item === undefined) {
       return state.driven ? [] : [{
@@ -1053,7 +1067,7 @@ const showConstructOnSubgraphNode: MenuContribution = {
       .flatMap((item) => [item.binds, ...(item.alsoBinds ?? [])].map((binding) => ({ item: item.id, side, binding }))))
       .filter(({ binding }) => (binding.kind === 'port' || binding.kind === 'construct') && binding.node === node.id)
       .map(({ item, side, binding }) => ({ item, side, port: (binding as { port: string }).port, whole: binding.kind === 'construct' }))
-    return constructsAround(schema, port).flatMap((construct) => {
+    return constructsAround(schema, port).flatMap<MenuItem>((construct) => {
       const whole = shown.find((other) => other.whole && other.port === construct.path)
       if (whole !== undefined) {
         return [{
@@ -1068,11 +1082,13 @@ const showConstructOnSubgraphNode: MenuContribution = {
           },
         }]
       }
-      if (shown.some((other) => other.port.startsWith(`${construct.path}.`) ||
-        (other.whole && construct.path.startsWith(`${other.port}.`)))) return []
+      const overlapping = shown.some((other) => other.port.startsWith(`${construct.path}.`) ||
+        (other.whole && construct.path.startsWith(`${other.port}.`)))
       return [{
         id: `core.boundary.showWhole.${construct.path}`,
         label: `Show ${construct.label} on subgraph node`,
+        ...(overlapping ? { disabled: true, keepWhenDisabled: true,
+          disabledReason: `Part of "${construct.label}" is already shown on the subgraph node. Remove that first.` } : {}),
         action: {
           kind: 'command' as const,
           invocation: {

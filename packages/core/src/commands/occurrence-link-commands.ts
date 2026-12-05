@@ -3,7 +3,7 @@ import { documentNodeResolver } from '../compile/compile.js'
 import { canonicalJson } from '../compile/hash.js'
 import { diag, type Diagnostic } from '../diagnostics.js'
 import { suppressedDeliveryKey, type DynamicPortState, type Json, type JsonObject, type OccurrenceLinkData, type OccurrenceLinkEndpoint, type OccurrenceTopology, type SuppressedDelivery, type WorkflowDocument } from '../format/document.js'
-import { actorCursorOf, asLinkId, formatAllocatedId, guardOrdinal, isPortEndpoint, occurrenceKey, sameEndpoint, type OccurrenceRef } from '../ids.js'
+import { actorCursorOf, asLinkId, asRerouteId, formatAllocatedId, guardOrdinal, isPortEndpoint, isRerouteRef, occurrenceKey, sameEndpoint, type OccurrenceRef } from '../ids.js'
 import { lifecycleCanonicalHash } from '../lifecycle/planner.js'
 import { isComboValue } from '../schema/combo-options.js'
 import type { SchemaResolver } from '../schema/derive-boundary.js'
@@ -618,11 +618,11 @@ function removeIdentity(tx: TransactionBuilder, owner: OccurrenceRef, bodyGraph:
   return suppressIdentity(tx, owner, bodyGraph, identity)
 }
 
-function allocateLocalLink(tx: TransactionBuilder, owner: OccurrenceRef, bodyGraph: string): string {
+function allocateLocalId(tx: TransactionBuilder, owner: OccurrenceRef, bodyGraph: string, prefix: 'l' | 'or' = 'l'): string {
   const topology = ensureTopology(tx, owner, bodyGraph)
   const actor = tx.actor
   const ordinal = actor === undefined ? topology.nextOrdinal : actorCursorOf(topology.actorCursors, actor)
-  const id = formatAllocatedId('l', guardOrdinal(ordinal), actor)
+  const id = formatAllocatedId(prefix, guardOrdinal(ordinal), actor)
   if (actor === undefined) tx.set([...topologyPath(owner), 'nextOrdinal'], ordinal + 1)
   else if (topology.actorCursors === undefined) tx.set([...topologyPath(owner), 'actorCursors'], { [actor]: ordinal + 1 })
   else tx.set([...topologyPath(owner), 'actorCursors', actor], ordinal + 1)
@@ -630,7 +630,7 @@ function allocateLocalLink(tx: TransactionBuilder, owner: OccurrenceRef, bodyGra
 }
 
 function addLocalLink(tx: TransactionBuilder, owner: OccurrenceRef, bodyGraph: string, from: OccurrenceLinkEndpoint, to: OccurrenceLinkEndpoint): void {
-  const id = allocateLocalLink(tx, owner, bodyGraph)
+  const id = allocateLocalId(tx, owner, bodyGraph)
   const link: OccurrenceLinkData = { id: asLinkId(id), from, to }
   tx.set([...topologyPath(owner), 'links', id], link as unknown as Json)
 }
@@ -681,7 +681,10 @@ function executeMutation(
       if (failure) return [failure]
     }
     if (unsuppressExactBodyDelivery(tx, owner, bodyGraph, from, to)) return []
-    if (from.kind === 'body' && to.kind === 'body' && !isRegionIndexSource(from) && !isRegionUntilTarget(to))
+    const localJunction = (endpoint: OccurrenceLinkEndpoint) => endpoint.kind === 'body' && isRerouteRef(endpoint.endpoint) &&
+      topologyFor(tx.current, owner)?.reroutes?.[endpoint.endpoint.reroute] !== undefined
+    if (from.kind === 'body' && to.kind === 'body' && !isRegionIndexSource(from) && !isRegionUntilTarget(to) &&
+        !localJunction(from) && !localJunction(to))
       return [err('occurrence.link.sharedDefinition', `${command}: definition-only connections use link.connect`)]
     addLocalLink(tx, owner, bodyGraph, from, to)
     return []
@@ -741,6 +744,86 @@ function commandOf(command: OccurrenceCommand): CommandDefinition {
 }
 
 export const OCCURRENCE_LINK_COMMANDS: readonly CommandDefinition[] = [
+  {
+    id: 'occurrence.reroute.insert',
+    run(doc, params, tx) {
+      if (!isObj(params) || typeof params.linkId !== 'string' || !isObj(params.position) ||
+          !Number.isFinite(params.position.x) || !Number.isFinite(params.position.y))
+        return [err('params.invalid', 'occurrence.reroute.insert: identify a local wire and position')]
+      const owner = ownerFromJson(params.owner)
+      const topology = owner === undefined ? undefined : topologyFor(doc, owner)
+      const link = topology?.links[params.linkId]
+      if (owner === undefined || topology === undefined || link === undefined)
+        return [err('link.missing', 'occurrence.reroute.insert: local wire is missing')]
+      const definition = doc.graphs[topology.bodyGraph]!
+      let id: string
+      do { id = allocateLocalId(tx, owner, topology.bodyGraph, 'or') }
+      while (definition.nodes[id] !== undefined || definition.reroutes[id] !== undefined || topology.reroutes?.[id] !== undefined)
+      const path = topologyPath(owner)
+      if (topology.reroutes === undefined) tx.set([...path, 'reroutes'], {})
+      tx.set([...path, 'reroutes', id], { id })
+      tx.set([...path, 'links', link.id, 'from'], { kind: 'body', endpoint: { reroute: id } })
+      addLocalLink(tx, owner, topology.bodyGraph, link.from, { kind: 'body', endpoint: { reroute: asRerouteId(id) } })
+      if (doc.view.occurrenceReroutes === undefined) tx.set(['view', 'occurrenceReroutes'], {})
+      const key = occurrenceKey(owner)
+      if (doc.view.occurrenceReroutes?.[key] === undefined) tx.set(['view', 'occurrenceReroutes', key], {})
+      tx.set(['view', 'occurrenceReroutes', key, id], { position: params.position })
+      return []
+    },
+  },
+  {
+    id: 'occurrence.reroute.move',
+    run(doc, params, tx) {
+      if (!isObj(params) || !isObj(params.positions)) return [err('params.invalid', 'occurrence.reroute.move: positions are required')]
+      const owner = ownerFromJson(params.owner)
+      const topology = owner === undefined ? undefined : topologyFor(doc, owner)
+      if (owner === undefined || topology === undefined) return [err('reroute.missing', 'occurrence.reroute.move: owner is missing')]
+      const key = occurrenceKey(owner)
+      if (doc.view.occurrenceReroutes === undefined) tx.set(['view', 'occurrenceReroutes'], {})
+      if (doc.view.occurrenceReroutes?.[key] === undefined) tx.set(['view', 'occurrenceReroutes', key], {})
+      for (const [id, position] of Object.entries(params.positions)) {
+        if (topology.reroutes?.[id] === undefined || !isObj(position) || !Number.isFinite(position.x) || !Number.isFinite(position.y))
+          return [err('params.invalid', 'occurrence.reroute.move: identify an existing junction and finite position')]
+        tx.set(['view', 'occurrenceReroutes', key, id], { ...doc.view.occurrenceReroutes?.[key]?.[id], position } as unknown as Json)
+      }
+      return []
+    },
+  },
+  {
+    id: 'occurrence.reroute.remove',
+    run(doc, params, tx) {
+      if (!isObj(params) || !Array.isArray(params.rerouteIds) || !params.rerouteIds.every(nonEmptyString))
+        return [err('params.invalid', 'occurrence.reroute.remove: junction ids are required')]
+      const owner = ownerFromJson(params.owner)
+      const topology = owner === undefined ? undefined : topologyFor(doc, owner)
+      if (owner === undefined || topology === undefined || params.rerouteIds.some((id) => topology.reroutes?.[id] === undefined))
+        return [err('reroute.missing', 'occurrence.reroute.remove: junction is missing')]
+      const removed = new Set(params.rerouteIds)
+      const inRemoved = (end: OccurrenceLinkEndpoint) => end.kind === 'body' && isRerouteRef(end.endpoint) && removed.has(end.endpoint.reroute)
+      const links = Object.values(topology.links)
+      for (const link of links) {
+        if (inRemoved(link.to)) tx.remove([...topologyPath(owner), 'links', link.id])
+        else if (inRemoved(link.from)) {
+          let source: OccurrenceLinkEndpoint | undefined = link.from
+          const seen = new Set<string>()
+          while (source?.kind === 'body' && isRerouteRef(source.endpoint) && removed.has(source.endpoint.reroute)) {
+            const id: string = source.endpoint.reroute
+            if (seen.has(id)) { source = undefined; break }
+            seen.add(id)
+            source = links.find((candidate) => candidate.to.kind === 'body' && isRerouteRef(candidate.to.endpoint) && candidate.to.endpoint.reroute === id)?.from
+          }
+          if (source === undefined || params.reconnect === false) tx.remove([...topologyPath(owner), 'links', link.id])
+          else tx.set([...topologyPath(owner), 'links', link.id, 'from'], source as unknown as Json)
+        }
+      }
+      for (const id of removed) {
+        tx.remove([...topologyPath(owner), 'reroutes', id])
+        if (doc.view.occurrenceReroutes?.[occurrenceKey(owner)]?.[id] !== undefined)
+          tx.remove(['view', 'occurrenceReroutes', occurrenceKey(owner), id])
+      }
+      return []
+    },
+  },
   commandOf('occurrence.link.connect'),
   commandOf('occurrence.link.disconnect'),
   commandOf('occurrence.link.restore'),
