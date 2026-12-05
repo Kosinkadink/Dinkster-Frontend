@@ -336,7 +336,7 @@ describe('SettingsDialog search', () => {
     unmount()
   })
 
-  it('waits for both storage answers and keeps the loaded answer through refresh failure and retry', async () => {
+  it('publishes storage accounting before preferences and keeps both answers through refresh failure and retry', async () => {
     const preferences = readingPreferences()
     const enabled = { ...await preferences.fetchModelSettings(), settings: {
       version: 1 as const, locations: [], downloadLocation: null, readFoldersWhileRunning: true,
@@ -359,9 +359,8 @@ describe('SettingsDialog search', () => {
     const button = (name: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === name)!
     const reading = () => root.querySelector<HTMLButtonElement>('#library-storage-reading')
     try {
-      await vi.waitFor(() => expect(root.textContent).toContain('Loading storage sizes'))
+      await vi.waitFor(() => expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('37 bytes'))
       expect(reading()).toBeNull()
-      expect(root.querySelector('#library-storage-temporaryBytes')).toBeNull()
       finishSettings(enabled)
       await vi.waitFor(() => expect(reading()?.getAttribute('aria-checked')).toBe('true'))
       expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('37 bytes')
@@ -395,7 +394,7 @@ describe('SettingsDialog search', () => {
       settingsRead = Promise.resolve({ ...enabled, settings: { ...enabled.settings, readFoldersWhileRunning: false } })
       preferences.principalGeneration.set(1)
       await vi.waitFor(() => expect(root.textContent).toContain('Loading storage sizes'))
-      expect(reading()).toBeNull()
+      expect(reading()?.getAttribute('aria-checked')).toBe('false')
       expect(root.querySelector('#library-storage-temporaryBytes')).toBeNull()
       finishStorage({ ...status, temporaryBytes: 149 })
       await vi.waitFor(() => expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('149 bytes'))

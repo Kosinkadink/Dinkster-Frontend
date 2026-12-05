@@ -25,6 +25,7 @@ import {
   ProductProjectSection,
   ProductProjectsView,
   ProductToast,
+  useProductStrings,
 } from '@dinkster/ui'
 import { activeLocale, formatByteSize } from '@dinkster/core'
 import { requestFailure, requestFetch } from '@dinkster/client'
@@ -148,6 +149,7 @@ function SelectedInstallationHistory(props: { readonly root: string; readonly re
 
 function SelectedInstallationFacts(props: { readonly root: string; readonly revision?: number | undefined; readonly openFolder: boolean; readonly disabled: boolean; readonly onUpdate: (planId: string) => void }) {
   const message = useAppMessage()
+  const strings = useProductStrings()
   const bridge = desktopBridge()
   const page = createPageLoad<InstallationFacts>()
   const space = createPageLoad<InstallationSpace>()
@@ -204,27 +206,28 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
     onCleanup(() => globalThis.removeEventListener('focus', refresh))
   })
 
-  const facts = () => page.value()!
-  return <>
-    <Show when={folderError()}>{(error) => <ProductErrorBanner onDismiss={() => setFolderError(undefined)}>{error()}</ProductErrorBanner>}</Show>
-    <ProductPageLoad page={page} read={read()} loadingLabel={message('installations.factsLoading')}>
-    {() => <ProductProjectFacts label={message('installations.facts')} columns={[
-      [
+  const facts = page.value
+  const FactProblem = (props: { compact?: boolean }) => <Show when={page.error()}>
+    {(error) => <ProductInlineProblem message={error().message} compact={props.compact === true}
+      onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? () => { void page.load(read()) } : undefined}
+      retryDisabled={page.pending()} />}
+  </Show>
+  const FactValue = (props: { children: (value: InstallationFacts) => JSX.Element }) => <ProductPageAnswer page={page} arrival="none" fallback={
+    <Show when={page.error()} fallback={<span class="dinkster-project-fact-detail" role="status">{strings.loading}</span>}><FactProblem /></Show>
+  }>{(value) => <>{props.children(value)}<Show when={page.error()}>{' '}<FactProblem compact /></Show></>}</ProductPageAnswer>
+  const primaryFacts = createMemo(() => [
         { label: message('installations.folder'), value: <ProductPath value={props.root} />, action: <Show when={props.openFolder && !openingFolder()}>
           <ProductButton density="panel" icon={ExternalLink} onClick={() => { void openFolder() }}>{message('projects.facts.showInFolder')}</ProductButton>
         </Show> },
-        { label: message('installations.host'), value: facts().host.kind === 'wsl' ? message('wsl.hostDescription') : message('resources.thisComputer') },
-        { label: message('setup.build'), value: facts().build?.label ?? message('installations.noSelectedBuild') },
-        ...(facts().host.kind === 'wsl' && copyModels ? [{
-          label: message('wsl.models'), value: message('wsl.modelsOnLinux'),
-          note: copyModels, noteAlign: 'value' as const,
-        }] : []),
-      ],
-      [
-        { label: message('installations.version'), value: facts().build?.version ?? message('installations.noSelectedBuild'),
-          action: <Show when={facts().build?.source === 'published' && !props.disabled && !page.pending() && !page.error()
+        { label: message('installations.host'), value: <FactValue>{(facts) => facts.host.kind === 'wsl' ? message('wsl.hostDescription') : message('resources.thisComputer')}</FactValue> },
+        { label: message('setup.build'), value: <FactValue>{(facts) => facts.build?.label ?? message('installations.noSelectedBuild')}</FactValue> },
+  ])
+  const modelCopyFact = createMemo(() => ({ label: message('wsl.models'), value: message('wsl.modelsOnLinux'), note: copyModels, noteAlign: 'value' as const }))
+  const secondaryFacts = createMemo(() => [
+        { label: message('installations.version'), value: <FactValue>{(facts) => facts.build?.version ?? message('installations.noSelectedBuild')}</FactValue>,
+          action: <Show when={facts()?.build?.source === 'published' && !props.disabled && !page.pending() && !page.error()
             && !update.pending() && !update.error() && !update.value()?.plan.refusal && !setupJobActive(update.value()?.activeJob)
-            && update.value() && (update.value()!.plan.engineRelease !== facts().build!.release || update.value()!.plan.baseId !== facts().build!.baseId)}>
+            && update.value() && (update.value()!.plan.engineRelease !== facts()!.build!.release || update.value()!.plan.baseId !== facts()!.build!.baseId)}>
             <ProductButton density="panel" icon={CircleArrowUp}
               onClick={() => props.onUpdate(update.value()!.plan.id)}>{message('installations.update.to', { version: update.value()!.plan.version })}</ProductButton>
           </Show> },
@@ -237,9 +240,14 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
             onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? () => { void space.load(readSpace()) } : undefined}
             retryDisabled={space.pending()} />}
         </Show>, info: message('installations.sizeInfo') },
-      ],
-    ]} />}
-  </ProductPageLoad>
+  ])
+  return <>
+    <Show when={folderError()}>{(error) => <ProductErrorBanner onDismiss={() => setFolderError(undefined)}>{error()}</ProductErrorBanner>}</Show>
+    <div aria-busy={page.pending() || space.pending()}>
+    <ProductProjectFacts label={message('installations.facts')} columns={[
+      [...primaryFacts(), ...(facts()?.host.kind === 'wsl' && copyModels ? [modelCopyFact()] : [])], secondaryFacts(),
+    ]} />
+    </div>
   </>
 }
 

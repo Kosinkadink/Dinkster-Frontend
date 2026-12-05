@@ -354,6 +354,8 @@ it('keeps recorded facts with their selected installation through late replies, 
   const summary = () => document.querySelector('.dinkster-project-header')!
   expect(summary().textContent).not.toContain('Reading project usage')
   expect(summary().textContent).not.toContain('used by')
+  expect(document.querySelector('[aria-label="About this installation"]')?.textContent).toContain(stable.root)
+  expect(document.querySelector('[aria-label="About this installation"]')?.textContent).not.toContain('No selected build')
   document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()
   await settle()
   expect(summary().textContent).toContain('Stoppedused by 23 projects')
@@ -418,7 +420,7 @@ it('keeps recorded facts with their selected installation through late replies, 
   expect(facts().textContent).not.toContain('0.1.2')
   nightlyUnavailable = false
   noBuild = true
-  ;[...document.querySelectorAll('button')].find((button) => button.textContent === 'Try again')!.click()
+  facts().querySelector<HTMLButtonElement>('[aria-label="Try again"]')!.click()
   await settle()
   expect(facts().textContent).toContain('No selected build')
   expect(facts().textContent).not.toContain('0.3.7')
