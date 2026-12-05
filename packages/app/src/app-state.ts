@@ -101,7 +101,7 @@ import {
   type FrontendPrivilege,
   stampEnvironment,
   t,
-  importLitegraph,
+  importLitegraphAsync,
   type ComfyTranslation,
   isImportRule,
   isExecutionEvent,
@@ -257,7 +257,7 @@ import { layoutGroups, moveTabToGroup, repairEditorLayout } from './editor-layou
 import pkg from '../package.json'
 import { WorkflowPersistenceCodec } from './workflow-persistence-codec.js'
 import { WorkflowProblemWorker } from './workflow-problem-worker.js'
-import { boundaryFrameGrowth, commandGeometry } from './command-geometry.js'
+import { frameEditGeometry, commandGeometry } from './command-geometry.js'
 import { WorkflowCommandWorker } from './workflow-command-worker.js'
 import type { WorkflowEditAnalysis } from './workflow-command.js'
 import { WorkflowViewWorker, type ViewRead } from './workflow-view-worker.js'
@@ -4936,13 +4936,26 @@ export class AppState {
           })
       }))
       if (!isCurrent()) return
-      await Promise.all([...new Set(rows.filter((row) => row.status === 'available').map((row) => row.digest))].map((digest) =>
-        backend.connection.fetchAssetLocations(digest, signal).then((paths) => {
-          if (!isCurrent() || signal.aborted || paths.length === 0) return
-          let observed = this.workflowAssetLocations.get(tab.store)
-          if (!observed) this.workflowAssetLocations.set(tab.store, observed = new Map())
-          observed.set(digest, { machine: backend.label, paths: [...paths] })
-        }).catch(() => undefined))) // Operator location access is optional; presence remains authoritative.
+      const availableDigests = [...new Set(rows.filter((row) => row.status === 'available').map((row) => row.digest))]
+      if (availableDigests.length === 0) return
+      const recordLocations = (digest: string, paths: readonly string[]) => {
+        if (!isCurrent() || signal.aborted || paths.length === 0) return
+        let observed = this.workflowAssetLocations.get(tab.store)
+        if (!observed) this.workflowAssetLocations.set(tab.store, observed = new Map())
+        observed.set(digest, { machine: backend.label, paths: [...paths] })
+      }
+      if (availableDigests.length > 1 && typeof backend.connection.fetchAssetLocationsBatch === 'function') {
+        await backend.connection.fetchAssetLocationsBatch(availableDigests, signal).then((batch) => {
+          for (const [digest, locations] of batch) {
+            recordLocations(digest, locations.map((location) => location.path))
+          }
+        }).catch(() => undefined) // Operator location access is optional; presence remains authoritative.
+      } else {
+        await Promise.all(availableDigests.map((digest) =>
+          backend.connection.fetchAssetLocations(digest, signal).then((paths) => {
+            recordLocations(digest, paths)
+          }).catch(() => undefined))) // Operator location access is optional; presence remains authoritative.
+      }
     }, unchecked)
     // Cancellation also settles saves when a transport ignores its signal.
     check.completion = new Promise<void>((resolve) => {
@@ -5528,7 +5541,10 @@ export class AppState {
       // unconditionally: staleGen counts connects, freshGen the newest
       // server life a committed fetch was issued under, and while freshGen
       // lags the gate is bypassed so no ping is swallowed by a stale epoch.
-      let refreshing = false
+      let refreshing: Promise<void> | undefined
+      let connectedOnce = false
+      let publishedBase: SchemaRegistry | undefined
+      let publishedRegistry: SchemaRegistry | undefined
       let targetEpoch = 0
       let staleGen = 0 // bumped on every connected transition
       let freshGen = 0 // server life the held registry is known to satisfy
@@ -5564,9 +5580,8 @@ export class AppState {
         }).catch(() => undefined)
       }
       refreshDiagnostics = () => requestCurrentDiagnostics(staleGen)
-      const startRefresh = (why: string): void => {
-        if (refreshing) return
-        refreshing = true
+      const startRefresh = (why: string): Promise<void> => {
+        if (refreshing) return refreshing
         let request: object
         const current = (): boolean =>
           !this.disposed && this.backends.get().includes(nativeBackend) &&
@@ -5599,7 +5614,10 @@ export class AppState {
               this.pruneExtensionWorlds()
               return targetEpoch
             }
-            const layered = this.layerExtraSchemas(fresh)
+            const layered = fresh === publishedBase && publishedRegistry !== undefined
+              ? publishedRegistry : this.layerExtraSchemas(fresh)
+            publishedBase = fresh
+            publishedRegistry = layered
             registry.set(layered)
             base.invalidateRemoteChoices()
             this.refreshWorkerCatalog(nativeBackend, layered)
@@ -5617,9 +5635,9 @@ export class AppState {
             }
           }
         }
-        run().then(
+        refreshing = run().then(
           (attempted) => {
-            refreshing = false
+            refreshing = undefined
             // Only a genuinely newer ping swallowed by the refreshing gate
             // needs a re-check; a stale response must not retry itself.
             // (Reconnects mid-run are handled inside the loop: every commit
@@ -5632,7 +5650,7 @@ export class AppState {
             // a tight loop. The next ping (or reconnect) tries again - and
             // while freshGen lags staleGen the epoch gate stays bypassed, so
             // that retry cannot be swallowed by a stale held epoch.
-            refreshing = false
+            refreshing = undefined
             // ...unless a reconnect landed while THIS attempt was in flight:
             // the failure belongs to the previous server life and the new
             // life still owes its unconditional fetch. Exactly one follow-up
@@ -5656,6 +5674,7 @@ export class AppState {
             this.log('error', label, `node types could not be refreshed: ${e instanceof Error ? e.message : String(e)}`)
           },
         )
+        return refreshing
       }
       const refreshForEpoch = (epoch: number): void => {
         if (freshGen >= staleGen && (registry.get()?.epoch ?? 0) >= epoch) return
@@ -5669,12 +5688,17 @@ export class AppState {
         startRefresh(`schema change (epoch ${epoch})`)
       }
       const refreshOnConnect = (): void => {
+        if (!connectedOnce && this.startingBackends.has(nativeBackend)) {
+          connectedOnce = true
+          if (registry.get() === undefined) void startRefresh('startup')
+          return
+        }
+        connectedOnce = true
         staleGen += 1
         // Retire startup/manual results even when a coalesced refresh is
         // already in flight; its next loop owns the new server's health.
         this.schemaRequests.delete(nativeBackend)
         base.templatesEnabled.set(false)
-        requestCurrentDiagnostics(staleGen)
         // graphFeatures and the extension snapshot pair are load-bearing and
         // belong to one server lifetime. Strip both from every observable
         // registry SYNCHRONOUSLY, so no work inside the refresh window uses
@@ -5706,6 +5730,7 @@ export class AppState {
         if (status === 'connected') {
           refreshOnConnect()
         } else {
+          if (status !== 'connecting') this.startingBackends.delete(nativeBackend)
           staleGen += 1
           base.templatesEnabled.set(false)
           this.invalidateWorkerCatalog(nativeBackend)
@@ -5817,6 +5842,7 @@ export class AppState {
           lookups.dispose()
         },
       }
+      this.schemaRefreshes.set(nativeBackend, () => startRefresh('requested'))
       return nativeBackend
     }
   }
@@ -6787,7 +6813,7 @@ export class AppState {
   }
 
   /** Node replacements found on open are applied in one batch and reported in the tab's notice. */
-  private upgradeOnOpen(tab: Tab): Promise<void> | undefined {
+  private upgradeOnOpen(tab: Tab, yieldControl?: () => Promise<void>): Promise<void> | undefined {
     if (this.settings.get<boolean>('execution.reviewUpgrades')) return
     const registry = this.registryForTab(tab)
     const items = this.scanTabReplacements(tab).filter((item) => item.hops.length > 0)
@@ -6795,8 +6821,12 @@ export class AppState {
     if (registry === undefined || invocation === undefined) return
     const store = tab.store
     const document = store.doc
-    return Promise.resolve(this.dispatchTo(tab, invocation)).then((outcome) => {
-      if (!outcome.ok || tab.store !== store) return
+    const dispatch = () => this.tabs.get().includes(tab) && tab.store === store && store.doc === document
+      ? this.dispatchTo(tab, invocation) : undefined
+    const dispatched = yieldControl === undefined ? dispatch() : yieldControl().then(dispatch)
+    return Promise.resolve(dispatched).then(async (outcome) => {
+      if (yieldControl !== undefined) await yieldControl()
+      if (!outcome?.ok || !this.tabs.get().includes(tab) || tab.store !== store) return
       // A shared definition has one line; it goes to its first reachable
       // occurrence, not an arbitrary sibling's instance path.
       const paths = firstOccurrencePaths(tab.store.doc)
@@ -6886,8 +6916,9 @@ export class AppState {
   }
 
   /** Report once when both the document and its target schemas are available. */
-  private drainSchemaDiagnostics(): void {
-    if (this.schemaDiagnosticsPending.size === 0) return
+  private drainSchemaDiagnostics(yieldControl?: () => Promise<void>): Promise<void> {
+    const completions: Promise<void>[] = []
+    if (this.schemaDiagnosticsPending.size === 0) return Promise.resolve()
     for (const tab of this.tabs.get()) {
       if (!this.schemaDiagnosticsPending.has(tab.id)) continue
       if (isReadOnlyTab(tab)) {
@@ -6899,20 +6930,25 @@ export class AppState {
       this.reportEnvironmentDrift(tab)
       const store = tab.store
       const adjustment = this.adjustRemovedPartsOnOpen(tab)
-      const upgrade = adjustment === undefined
+      const upgrade = adjustment === undefined && yieldControl === undefined
         ? this.upgradeOnOpen(tab)
-        : adjustment.then(() => {
-          if (this.tabs.get().includes(tab) && tab.store === store) return this.upgradeOnOpen(tab)
+        : Promise.resolve(adjustment).then(async () => {
+          if (yieldControl !== undefined) await yieldControl()
+          if (this.tabs.get().includes(tab) && tab.store === store) return this.upgradeOnOpen(tab, yieldControl)
         })
-      const finish = (): void => {
+      const finish = async (): Promise<void> => {
         if (!this.tabs.get().includes(tab) || tab.store !== store) return
         this.reportUnresolvedTypes(tab)
-        if (this.settings.get<string>('automaticFixes.numberOutsideLimits') === 'apply')
-          void this.applyProblemFixes(tab, this.scanTabNumberFixes(tab), true)
+        if (this.settings.get<string>('automaticFixes.numberOutsideLimits') === 'apply') {
+          const document = store.doc
+          const scanned = await this.scanTabProblemsInBackground(tab, document)
+          if (this.tabs.get().includes(tab) && tab.store === store && store.doc === document)
+            await this.applyProblemFixes(tab, scanned.fixes.filter((fix): fix is StoredNumberFix => fix.kind === 'number'), true)
+        }
       }
-      if (upgrade === undefined) finish()
-      else void upgrade.then(finish)
+      completions.push(upgrade === undefined ? finish() : upgrade.then(finish))
     }
+    return Promise.all(completions).then(() => undefined)
   }
 
   /**
@@ -7155,7 +7191,7 @@ export class AppState {
     while (this.tabs.get().some((tab) => tab.id === lineage))
     const backend = this.backendForTab(source)
     const stillWanted = this.beginDocumentOpen()
-    const prepared = this.prepareDocumentOpen({ ...source.store.doc, lineage }, copyTitle, backend)
+    const prepared = await this.prepareDocumentOpen({ ...source.store.doc, lineage }, copyTitle, backend)
     if (!prepared.ok) return undefined
     const copy = await this.publishOpenedDocument(prepared, backend, stillWanted, backend, true,
       replaceFrozen && isReadOnlyTab(source) ? source : undefined)
@@ -7189,7 +7225,7 @@ export class AppState {
     do lineage = asLineageId(`${source.store.doc.lineage}-copy-${Date.now()}-${++newWorkflowOrdinal}`)
     while (this.tabs.get().some((tab) => tab.id === lineage))
     const stillWanted = this.beginDocumentOpen()
-    const prepared = this.prepareDocumentOpen({ ...source.store.doc, lineage }, title, backend)
+    const prepared = await this.prepareDocumentOpen({ ...source.store.doc, lineage }, title, backend)
     if (!prepared.ok) return SAVE_AS_UNAVAILABLE
     // A later open can supersede the promotion wait after the copy already took the tab's place.
     const copy = await this.publishOpenedDocument(prepared, backend, stillWanted, backend, true, source) ??
@@ -7655,20 +7691,20 @@ export class AppState {
   }
 
   /** Dispatch to the tab's session; ordinary command failures append to Problems. */
-  dispatchTo(tab: Tab, invocation: CommandInvocation, reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics), origin: 'edit' | 'automatic' = 'edit'): CommandOutcome | Promise<CommandOutcome> {
+  dispatchTo(tab: Tab, invocation: CommandInvocation, reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics),
+    origin: 'edit' | 'automatic' = 'edit', yieldControl?: () => Promise<void>): CommandOutcome | Promise<CommandOutcome> {
     if (isReadOnlyTab(tab) && !this.frozenPresentationCommand(invocation)) return this.refuseFrozenEdit(tab)
     if (origin === 'edit') invocation = this.withListCountAnswers(tab, invocation)
-    const editsBoundary = (edit: CommandInvocation): boolean => edit.command.startsWith('boundary.') ||
+    const editsFrame = (edit: CommandInvocation): boolean => edit.command.startsWith('boundary.') || edit.command === 'view.setSubgraphFrame' ||
       edit.command === 'batch' && Array.isArray((edit.params as JsonObject)?.invocations) &&
-        ((edit.params as JsonObject).invocations as unknown as CommandInvocation[]).some(editsBoundary)
+        ((edit.params as JsonObject).invocations as unknown as CommandInvocation[]).some(editsFrame)
     const before = tab.store.doc
-    if (editsBoundary(invocation) && Object.values(before.view.graphs).some((graph) =>
-      Object.values(graph.nodes).some((node) => node.frame?.open === true))) {
+    if (editsFrame(invocation)) {
       const prepared = tab.store.prepareDispatch?.(invocation)
       if (prepared?.ok) {
         const resolve = this.resolverWithVirtualNodes((this.registryForTab(tab) ?? this.keptRegistryForTab(tab))?.resolve ?? (() => undefined))
         const measures = canvasMeasures(() => this.widgetRegistryForTab(tab), () => this.backendForTab(tab).protocol !== 'dinkster')
-        const growth = boundaryFrameGrowth(before, prepared.document, invocation, (document, graphId) => ({
+        const growth = frameEditGeometry(before, prepared.document, invocation, (document, graphId) => ({
           document, graphId, resolve: documentResolver(document, resolve), tokens: defaultTokens, ...measures,
           seedControllerEnabled: this.settings.get<boolean>('features.seedController.enabled'),
         }))
@@ -7679,9 +7715,21 @@ export class AppState {
         }
       }
     }
-    const outcome = tab.store.dispatch(invocation)
-    if (!outcome.ok) reportFailure(outcome.diagnostics)
-    return this.acceptPendingRedoBranch(tab, invocation, outcome)
+    const store = tab.store
+    const prepared = yieldControl === undefined ? undefined : store.prepareDispatch?.(invocation)
+    const backend = prepared === undefined ? undefined : this.backendForTab(tab)
+    const registry = backend?.registry.get()
+    const dispatch = (): CommandOutcome => {
+      const outcome: CommandOutcome = prepared !== undefined &&
+        (this.disposed || !this.tabs.get().includes(tab) || tab.store !== store ||
+          this.backendForTab(tab) !== backend || backend?.registry.get() !== registry ||
+          isReadOnlyTab(tab) && !this.frozenPresentationCommand(invocation))
+        ? { ok: false, diagnostics: [diag('error', 'command', 'command.candidate.stale', 'Command context changed')] }
+        : prepared === undefined ? store.dispatch(invocation) : prepared.ok ? prepared.commit() : prepared
+      if (!outcome.ok) reportFailure(outcome.diagnostics)
+      return this.acceptPendingRedoBranch(tab, invocation, outcome)
+    }
+    return prepared?.ok ? yieldControl!().then(dispatch) : dispatch()
   }
 
   /**
@@ -8373,15 +8421,17 @@ export class AppState {
     const records = backend !== undefined
       ? await savedDocumentNames(backend.connection, WORKFLOW_MEDIA_TYPE) : []
     if (this.disposed || activeProjectId() !== project) throw new Error('The project is closed')
-    this.workflowOpenIntent += 1
+    const intent = ++this.workflowOpenIntent
     const title = lowestFreeName('Untitled', [...records.map((record) => record.name),
       ...this.tabs.get().filter((tab) => !isReadOnlyTab(tab)).map((tab) => tab.title)])
     if (backend !== undefined && !this.backends.get().includes(backend)) throw new Error('The backend is no longer connected')
-    const prepared = this.prepareDocumentOpen(emptyWorkflowJson(), title, backend)
+    const prepared = await this.prepareDocumentOpen(emptyWorkflowJson(), title, backend)
     if (!prepared.ok) throw new Error('internal empty workflow did not validate')
+    if (this.disposed || activeProjectId() !== project || intent !== this.workflowOpenIntent)
+      throw new Error('The workspace changed while creating the workflow')
     this.workflowTitleAllocations.set(prepared.document.lineage, { base: 'Untitled', unavailable: records.map((record) => record.name) })
     try {
-      const tab = prepared.publish(backend)
+      const tab = await prepared.publish(backend)
       await this.workspaceOperationSubmission
       const current = this.tabs.get().find((candidate) => candidate.id === tab.id)
       if (!current) throw new Error('The workflow was closed while creating it')
@@ -8890,7 +8940,7 @@ export class AppState {
    */
   async openDocument(json: unknown, title: string, importVia?: Backend, forkOnCollision = false, originalPrompt?: JsonObject): Promise<readonly Diagnostic[]> {
     const stillWanted = this.beginDocumentOpen()
-    const prepared = this.prepareDocumentOpen(json, title, importVia, forkOnCollision, originalPrompt)
+    const prepared = await this.prepareDocumentOpen(json, title, importVia, forkOnCollision, originalPrompt)
     if (!prepared.ok) return prepared.diagnostics
     const backend = importVia ?? this.backends.get()[0]!
     const opened = await this.publishOpenedDocument(prepared, backend, stillWanted, null, false)
@@ -8908,7 +8958,7 @@ export class AppState {
     const project = activeProjectId()
     const backend = this.backendForTab(source)
     const stillWanted = this.beginDocumentOpen()
-    const prepared = this.prepareDocumentOpen(source.store.doc, title, backend, true)
+    const prepared = await this.prepareDocumentOpen(source.store.doc, title, backend, true)
     if (!prepared.ok) return false
     const recovered = await this.publishOpenedDocument(prepared, backend, stillWanted, backend)
     if (!recovered) return false
@@ -8943,30 +8993,32 @@ export class AppState {
     forkOnCollision = false, originalPrompt?: JsonObject, target: Backend | null = backend,
   ): Promise<Tab | undefined> {
     if (this.disposed || !stillWanted()) return undefined
-    const prepared = this.prepareDocumentOpen(json, title, backend, forkOnCollision, originalPrompt)
+    const prepared = await this.prepareDocumentOpen(json, title, backend, forkOnCollision, originalPrompt)
     if (!prepared.ok) throw new Error('invalid workflow document')
     return this.publishOpenedDocument(prepared, backend, stillWanted, target)
   }
 
   private async publishOpenedDocument(
-    prepared: Extract<ReturnType<AppState['prepareDocumentOpen']>, { readonly ok: true }>,
+    prepared: Extract<Awaited<ReturnType<AppState['prepareDocumentOpen']>>, { readonly ok: true }>,
     backend: Backend, stillWanted: () => boolean, target: Backend | null, awaitPromotion = true, replaceFrozen?: Tab,
   ): Promise<Tab | undefined> {
     const destination = target ?? this.backends.get()[0]!
     if (this.disposed || !stillWanted() || !this.backends.get().includes(backend) ||
       !this.backends.get().includes(destination)) return undefined
-    const tab = prepared.publish(target ?? undefined, replaceFrozen)
-    if (!awaitPromotion) return tab
+    const publishing = prepared.publish(target ?? undefined, replaceFrozen)
     const intent = this.workflowOpenIntent
+    const tab = await publishing
+    if (this.disposed || intent !== this.workflowOpenIntent || this.liveTabContinuing(tab.store) === undefined) return undefined
+    if (!awaitPromotion) return tab
     if (this.workspaceAuthorityEnabled) await this.startWorkspaceTabPromotion(tab)
     if (this.disposed || intent !== this.workflowOpenIntent || !this.backends.get().includes(destination)) return undefined
     const current = this.liveTabContinuing(tab.store)
     return current && this.backendForTab(current) === destination ? current : undefined
   }
 
-  private prepareDocumentOpen(json: unknown, title: string, importVia?: Backend, forkOnCollision = false, originalPrompt?: JsonObject):
+  private async prepareDocumentOpen(json: unknown, title: string, importVia?: Backend, forkOnCollision = false, originalPrompt?: JsonObject): Promise<
     { readonly ok: false; readonly diagnostics: readonly Diagnostic[] } |
-    { readonly ok: true; readonly document: WorkflowDocument; readonly publish: (target?: Backend, replaceFrozen?: Tab) => Tab } {
+    { readonly ok: true; readonly document: WorkflowDocument; readonly publish: (target?: Backend, replaceFrozen?: Tab) => Promise<Tab> }> {
     const legacy = detectFormat(json) === 'litegraph-workflow'
     const digestHints = legacy ? legacyAssetDigestHints(json) : []
     // A legacy document is translated through the schemas of the backend it
@@ -8978,7 +9030,7 @@ export class AppState {
       ? importVia ?? (active !== undefined ? this.backendForTab(active) : this.backends.get()[0])
       : undefined
     const importRegistry = importBackend?.registry.get()
-    const legacyLoaded = legacy ? this.importLegacy(json, importRegistry, importBackend?.comfyTranslations.get(), importBackend?.comfyTranslationsUnavailable.get()) : undefined
+    const legacyLoaded = legacy ? await this.importLegacy(json, importRegistry, importBackend?.comfyTranslations.get(), importBackend?.comfyTranslationsUnavailable.get()) : undefined
     const loaded = legacyLoaded ?? loadDocument(json)
     if (!loaded.document) {
       // No tab exists to own a failed load; the errors are app-scoped
@@ -9006,7 +9058,7 @@ export class AppState {
       while (this.tabs.get().some((tab) => tab.id === lineage))
       document = { ...document, lineage }
     }
-    return { ok: true, document, publish: (target, replaceFrozen) => {
+    return { ok: true, document, publish: async (target, replaceFrozen) => {
       const replacesExisting = this.tabs.get().some((candidate) => !isReadOnlyTab(candidate) && candidate.id === document.lineage)
       if (replacesExisting) {
         this.markDocumentPersistenceDirty(document.lineage)
@@ -9049,10 +9101,14 @@ export class AppState {
           : [...tabs, tab])
         this.activeTabId.set(tab.id)
       })
+      if (legacy) await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      if (this.disposed || this.liveTabContinuing(tab.store) === undefined) return tab
       this.schemaDiagnosticsPending.add(tab.id)
       this.legacyBooleanPending.add(tab.id)
       this.drainLegacyBooleans() // immediate when schemas are already loaded
-      this.drainSchemaDiagnostics()
+      const diagnostics = this.drainSchemaDiagnostics(legacy ? () => new Promise((resolve) => setTimeout(resolve, 0)) : undefined)
+      if (legacy) await diagnostics
+      if (this.disposed || this.liveTabContinuing(tab.store) === undefined) return tab
       if (legacy && importBackend?.protocol === 'dinkster') void this.offerImportAssetResolution(tab, importBackend, digestHints)
       const needsBackend = importVia ?? this.backendForTab(tab)
       if (needsBackend.protocol === 'dinkster' && needsBackend.connection.status.get() === 'connected' &&
@@ -9473,7 +9529,8 @@ export class AppState {
       const appliedNames = new Set<string>()
       if (invocations.length > 0) {
         const store = current.store
-        const outcome = await this.dispatchTo(current, { command: 'batch', params: { invocations } as unknown as Json })
+        const outcome = await this.dispatchTo(current, { command: 'batch', params: { invocations } as unknown as Json },
+          undefined, 'automatic', () => new Promise<void>((resolve) => setTimeout(resolve, 0)))
         if (liveTab() !== current || current.store !== store || this.backendForTab(current) !== backend || backend.registry.get() !== registry) return
         if (outcome.ok) {
           for (const name of liveNames) if (Object.prototype.hasOwnProperty.call(plan.auto, name)) appliedNames.add(name)
@@ -9816,7 +9873,7 @@ export class AppState {
             const loaded = text === undefined ? undefined : loadDocument(JSON.parse(text)).document
             available = loaded !== undefined
             if (loaded !== undefined && !this.disposed) {
-              const prepared = this.prepareDocumentOpen(loaded, record.name, backend)
+              const prepared = await this.prepareDocumentOpen(loaded, record.name, backend)
               if (!prepared.ok) throw new Error('invalid workflow document')
               const sourceDigest = persistedWorkflowDigest(prepared.document)
               const tab = await this.publishOpenedDocument(prepared, backend, ownsCached, backend)
@@ -10230,7 +10287,7 @@ export class AppState {
       if (!record) return false
       const text = await backend.connection.fetchAssetText(record.digest)
       if (!this.ownerStillLive(backend) || !stillWanted() || text === undefined) return false
-      const prepared = this.prepareDocumentOpen(JSON.parse(text) as unknown, record.name, backend)
+      const prepared = await this.prepareDocumentOpen(JSON.parse(text) as unknown, record.name, backend)
       if (!prepared.ok) throw new Error('invalid workflow document')
       const sourceDigest = persistedWorkflowDigest(prepared.document)
       const tab = await this.publishOpenedDocument(prepared, backend, stillWanted, backend)
@@ -10495,10 +10552,10 @@ export class AppState {
     })
   }
 
-  private importLegacy(json: unknown, registry: SchemaRegistry | undefined, translations: readonly ComfyTranslation[] = [], unavailable = false): {
+  private async importLegacy(json: unknown, registry: SchemaRegistry | undefined, translations: readonly ComfyTranslation[] = [], unavailable = false): Promise<{
     readonly document?: WorkflowDocument
     readonly diagnostics: readonly Diagnostic[]
-  } {
+  }> {
     if (!registry) {
       return {
         diagnostics: [
@@ -10516,24 +10573,32 @@ export class AppState {
       }))
     })
     const installedSources = new Set(installed.map((record) => record.rule.from))
-    const measures = canvasMeasures(() => this.widgetRegistryForTab(undefined))
+    const widgets = this.widgetRegistryForTab(undefined)
+    const measures = canvasMeasures(() => widgets)
+    const seedControllerEnabled = this.settings.get<boolean>('features.seedController.enabled')
+    const mirrorPreviews = this.settings.get<boolean>('execution.mirrorPreviews')
     let canvas: HTMLCanvasElement | undefined
     const sceneOf = (document: WorkflowDocument, graphId: string) => {
       const resolve = documentResolver(document, registry.resolve)
       const scene = buildScene({
         document, graphId, resolve, tokens: defaultTokens, ...measures,
-        seedControllerEnabled: this.settings.get<boolean>('features.seedController.enabled'),
+        seedControllerEnabled,
         renderVirtualNode: (node) => this.virtualNodeKinds.get(node.type)?.render(node),
       })
       // Live formula mirrors reserve their result row even before they have a value.
-      const outputTexts = this.settings.get<boolean>('execution.mirrorPreviews') ? Object.fromEntries(scene.nodes.flatMap((node) => {
+      const outputTexts = mirrorPreviews ? Object.fromEntries(scene.nodes.flatMap((node) => {
         const schema = resolve(node.node.type)
         return schema !== undefined && supportsFormulaMirror(schema) ? [[node.id, { text: '' }]] : []
       })) : {}
       return CanvasRenderer.sceneWithBodyRegions(scene, canvas ??= globalThis.document.createElement('canvas'), defaultTokens, {}, outputTexts)
     }
     const repeatHelpers: { bodyId: string; helpers: string[]; selection: ReturnType<typeof sceneOf>['nodes'] }[] = []
-    const result = importLitegraph(json as JsonObject, registry.resolve, undefined, [
+    let deadline = performance.now() + 8
+    const result = await importLitegraphAsync(async () => {
+      if (performance.now() < deadline) return
+      await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      deadline = performance.now() + 8
+    }, json as JsonObject, registry.resolve, undefined, [
       ...translations.filter((record) => !installedSources.has(record.source ?? record.rule.from)),
       // A rule that renames inputs must name the source's inputs, so the saved
       // node is not read through the target's interface.
@@ -10550,6 +10615,7 @@ export class AppState {
     })
     let importedDocument = result.document
     if (importedDocument !== undefined) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0))
       for (const { bodyId, helpers, selection } of repeatHelpers) {
         // An enclosing loop may move this frame, or refuse the entire nested conversion.
         for (const [graphId, graph] of Object.entries(importedDocument.graphs)) {
@@ -10557,11 +10623,13 @@ export class AppState {
           if (frame !== undefined) importedDocument = layoutImportedRepeatHelpers(importedDocument, graphId, frame.id, helpers, sceneOf, selection)
         }
       }
+      const { boundaryPositionsFor } = this.geometryResolvers(registry.resolve)
+      for (const graphId of Object.keys(importedDocument.graphs)) {
+        importedDocument = initializeBoundaryViews(importedDocument, boundaryPositionsFor, [graphId]).doc
+        await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      }
     }
-    const imported = importedDocument === undefined ? result : {
-      ...result,
-      document: initializeBoundaryViews(importedDocument, this.geometryResolvers(registry.resolve).boundaryPositionsFor).doc,
-    }
+    const imported = importedDocument === undefined ? result : { ...result, document: importedDocument }
     if (!unavailable) return imported
     return { ...imported, diagnostics: result.diagnostics.map((entry) => entry.code === 'import.schema.missing'
       ? { ...entry, code: 'import.registry.unreachable', message: `registry could not be reached; ${entry.message}`, data: { detail: entry.message } }
@@ -10666,14 +10734,19 @@ export class AppState {
    * answers: this browser's copy or the table the always-on process recorded
    * from the engine, whichever was recorded last.
    */
-  async loadKeptSchemas(readyToBuild?: Promise<unknown>): Promise<void> {
+  async loadKeptSchemas(readyToBuild?: Promise<unknown>, started?: Promise<unknown>): Promise<void> {
     const project = activeProjectId()
     await Promise.all(this.backends.get().map(async (backend) => {
-      const kept = newerKeptTable(...await Promise.all([
-        readKeptSchemas(backend.baseUrl, project),
-        backend.connection.fetchProvisionalSchemas(),
-      ]))
+      const provisional = (async () => {
+        await started
+        if (this.disposed || activeProjectId() !== project || !this.backends.get().includes(backend) || backend.registry.get() !== undefined) return undefined
+        return backend.connection.fetchProvisionalSchemas()
+      })()
+      const browser = await readKeptSchemas(backend.baseUrl, project)
       await readyToBuild
+      if (this.disposed || activeProjectId() !== project || !this.backends.get().includes(backend)) return
+      if (browser !== undefined && backend.registry.get() === undefined) backend.keptRegistry.set(keptRegistry(backend.id, browser))
+      const kept = newerKeptTable(browser, await provisional)
       if (this.disposed || activeProjectId() !== project || !this.backends.get().includes(backend) ||
           kept === undefined || backend.registry.get() !== undefined) return
       backend.keptRegistry.set(keptRegistry(backend.id, kept))
@@ -10689,9 +10762,11 @@ export class AppState {
 
   /** Connect a backend and load its schema registry; failures land in Problems. */
   async startBackend(backend: Backend): Promise<void> {
+    this.startingBackends.add(backend)
     backend.connection.connect()
     if (backend.protocol === 'dinkster') this.superviseBackend(backend)
-    await this.loadBackendSchemas(backend)
+    if (backend.protocol === 'dinkster') await this.schemaRefreshes.get(backend)?.()
+    else await this.loadBackendSchemas(backend)
   }
 
   private executionResultIdentity(
@@ -10911,6 +10986,8 @@ export class AppState {
 
   /** Latest schema request per backend; older completions cannot replace it. */
   private readonly schemaRequests = new WeakMap<Backend, object>()
+  private readonly schemaRefreshes = new WeakMap<Backend, () => Promise<void>>()
+  private readonly startingBackends = new WeakSet<Backend>()
 
   private readonly comfyTranslationRequests = new WeakMap<Backend, object>()
 
@@ -11039,7 +11116,7 @@ export class AppState {
         // The 503 gate or a library pause may have deferred schema loading;
         // the engine answering healthy without a pause retries it.
         if (backend.registry.get() === undefined || backend.schemaState.get().status !== 'ready') {
-          void this.loadBackendSchemas(backend)
+          void this.schemaRefreshes.get(backend)?.()
         }
       },
     })
@@ -11078,9 +11155,9 @@ export class AppState {
     if (!graph || !resolve) return undefined
     const backend = this.backendForTab(tab)
     const chosen = videoInputFacts(graph, resolve, backend.fileFacts.read, nodeId, path)
-    if (chosen) return chosen
+    if (chosen && !chosen.pending?.length) return chosen
     const execution = this.executionForTab(tab)
-    if (execution?.status !== 'completed' || !execution.artifact) return undefined
+    if (execution?.status !== 'completed' || !execution.artifact) return chosen
     const recorded = execution.artifact
     const source = editorInputSource(this, tab, { graphId, nodeId, inputId: path }, undefined, () => {
       const registry = this.registryForTab(tab)
@@ -11104,11 +11181,11 @@ export class AppState {
       this.videoFactCompiles.set(tab, { document: tab.store.doc, registry, connection: backend.id, generation, extensions, recorded, result })
       return result
     })
-    if (source?.kind !== 'producer') return undefined
+    if (source?.kind !== 'producer') return chosen
     const descriptor = execution.outputs[source.query.nodeId]?.[source.query.outputId]
     const picture = pictureDescriptorFacts(descriptor)
     if (picture) return picture
-    if (!workspaceRecord(descriptor) || descriptor['typeId'] !== 'VIDEO' || !workspaceRecord(descriptor['meta'])) return undefined
+    if (!workspaceRecord(descriptor) || descriptor['typeId'] !== 'VIDEO' || !workspaceRecord(descriptor['meta'])) return chosen
     const facts = videoTiming(descriptor['meta'])
     const { frameCount, frameCountKind: _kind, ...numeric } = facts
     return { ...numeric, ...(frameCount === undefined ? {} : { frames: frameCount }) }

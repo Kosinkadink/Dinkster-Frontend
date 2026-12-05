@@ -1,6 +1,55 @@
 
 import { expect, nativeTest, openRailPanel, test, waitForWorkspaceReady, subgraphMarkPoint, type Page } from './fixtures.js'
 
+nativeTest('the Open in place toolbox makes room and undoes with its frame', async ({ page }) => {
+  await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$))).*/, (route) => route.fulfill({ status: 503, json: {} }))
+  await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'opening-fixture', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await ready(page)
+  expect(await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{ type: 'Value', displayName: 'Value', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'output', id: 'int', type: { kind: 'concrete', name: 'INT' } }] }])
+    return app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'toolbox-opening-room', root: 'root',
+      graphs: {
+        root: { id: 'root', name: 'Root', nextOrdinal: 3, nodes: {
+          first: { id: 'first', type: '#sub', values: {} }, second: { id: 'second', type: '#sub', values: {} },
+        }, links: {}, nets: {}, reroutes: {} },
+        sub: { id: 'sub', name: 'Shared values', nextOrdinal: 3, nodes: {
+          a: { id: 'a', type: 'Value', values: {} }, b: { id: 'b', type: 'Value', values: {} },
+        }, links: {}, nets: {}, reroutes: {}, boundary: { body: [
+          { kind: 'output', id: 'int', binds: { kind: 'port', node: 'b', port: 'int' } },
+        ] } },
+      }, view: { graphs: {
+        root: { nodes: { first: { position: { x: 200, y: 100 } }, second: { position: { x: 380, y: 100 } } } },
+        sub: { nodes: { a: { position: { x: 0, y: 0 } }, b: { position: { x: 200, y: 90 } } } },
+      } } }, 'Toolbox opening')
+  })).toEqual([])
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(2)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 }))
+  await selectNode(page, 0)
+  const button = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const entry = renderer.getToolboxLayout()!.buttons.find((entry) => entry.button.id === 'core.toggleSubgraphFrame')!
+    const viewport = renderer.getViewport()
+    const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    return { x: rect.left + viewport.x + (entry.x + entry.size / 2) * viewport.scale,
+      y: rect.top + viewport.y + (entry.y + entry.size / 2) * viewport.scale }
+  })
+  await page.mouse.click(button.x, button.y)
+  await expect.poll(() => page.evaluate(() => {
+    const nodes = window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.root!.nodes!
+    return { first: nodes.first!.position, second: nodes.second!.position, open: nodes.first!.frame?.open }
+  })).toEqual({ first: { x: 200, y: 100 }, second: { x: 380, y: 25 }, open: true })
+  await page.evaluate(async () => window.__dinksterTest!.app.activeTab()!.store.undo())
+  await expect.poll(() => page.evaluate(() => {
+    const nodes = window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.root!.nodes!
+    return { second: nodes.second!.position, open: nodes.first!.frame?.open ?? false }
+  })).toEqual({ second: { x: 380, y: 100 }, open: false })
+})
+
 nativeTest('frame corners move without resizing and entered breadcrumbs follow rename Undo', async ({ page }) => {
   await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$))).*/, (route) => route.fulfill({ status: 503, json: {} }))
   await page.route('**/api/nodes*', (route) => route.fulfill({ json: {

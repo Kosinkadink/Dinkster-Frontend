@@ -229,9 +229,60 @@ function routeCommandForScene(
   const object = (value: Json | undefined): value is JsonObject => value !== null && typeof value === 'object' && !Array.isArray(value)
   const { command, params } = invocation
   if (!object(params)) return invocation
+  if (command === 'node.drop' && object(params.positions) && object(params.point) &&
+      typeof params.point.x === 'number' && typeof params.point.y === 'number') {
+    const destination = nodeDropDestination(scene, { x: params.point.x, y: params.point.y }, Object.keys(params.positions))
+    if (destination === undefined) return { command: 'batch', params: { invocations: [] } }
+    const ids = Object.keys(params.positions)
+    const changesOwner = ids.some((id) => {
+      const node = scene.nodes.find((node) => node.id === id)
+      let parent = node?.source?.frameId
+      while (parent !== undefined) {
+        if (ids.includes(parent)) return false
+        parent = scene.nodes.find((node) => node.id === parent)?.source?.frameId
+      }
+      return (node?.source?.graphId ?? scene.graphId) !== destination.graphId || node?.source?.frameId !== destination.frameId
+    })
+    if (!changesOwner && params.reroutes === undefined && params.groups === undefined &&
+        params.boundary === undefined && params.netViews === undefined) return commandForScene(scene, { command: 'node.move', params: {
+      graphId: scene.graphId, positions: params.positions,
+    } }, document, addedSources)
+    return invocation
+  }
   if (command === 'batch' && Array.isArray(params.invocations)) {
-    const invocations = params.invocations.flatMap((item) => {
+    const original = params.invocations
+    const invocations = original.flatMap((item) => {
       if (!object(item) || typeof item.command !== 'string') return [item]
+      if (item.command === 'dynamic.materialize' && object(item.params) && Array.isArray(item.params.frames)) {
+        const materialize = item.params
+        const target = scene.nodes.find((node) => materialize.graphId === scene.graphId && node.id === materialize.nodeId ||
+          node.source?.graphId === materialize.graphId && node.source?.nodeId === materialize.nodeId)
+        const frame = scene.nodes.find((node) => node.id === target?.source?.frameId)
+        const child = frame?.frame === undefined ? undefined : document?.graphs[frame.frame.graphId]
+        const crossed = original.some((connection) => {
+          if (!object(connection) || connection.command !== 'link.connect' || !object(connection.params)) return false
+          const { from, to } = connection.params
+          if (!object(from) || !object(to)) return false
+          const other = from.node === target?.id ? to : to.node === target?.id ? from : undefined
+          if (other === undefined || frame === undefined) return false
+          let parent = scene.nodes.find((node) => node.id === other.node)?.source?.frameId
+          while (parent !== undefined) {
+            if (parent === frame.id) return false
+            parent = scene.nodes.find((node) => node.id === parent)?.source?.frameId
+          }
+          return true
+        })
+        // Keep the occurrence identity until the host can resolve its boundary ownership.
+        if (crossed && document === undefined) return [item]
+        if (crossed && child !== undefined) {
+          const frames = item.params.frames.filter((entry) => !object(entry) ||
+            ![...boundaryItems(child.boundary, 'inputs'), ...boundaryItems(child.boundary, 'outputs')].some((boundary) =>
+              boundary.binds.kind === 'construct' && boundary.binds.node === target?.source?.nodeId &&
+              boundary.binds.port === entry.construct))
+          if (frames.length === 0) return []
+          item = { ...item, params: { ...item.params, frames } }
+        }
+      }
       const routed = commandForScene(scene, item as unknown as CommandInvocation, document, addedSources)
       return routed.command === 'batch' && object(routed.params) && Array.isArray(routed.params.invocations)
         ? routed.params.invocations : [routed as unknown as Json]
@@ -298,7 +349,9 @@ function routeCommandForScene(
   }
   if (addedSources.size === 0 && !scene.nodes.some((node) => node.source !== undefined) &&
     !scene.groups.some((item) => item.source !== undefined) &&
-    !scene.reroutes.some((item) => item.source !== undefined) && !scene.links.some((item) => item.source !== undefined)) return invocation
+    !scene.reroutes.some((item) => item.source !== undefined) && !scene.links.some((item) => item.source !== undefined) &&
+    !(command === 'link.connect' && (object(params.from) && params.from.boundary === 'inputs' ||
+      object(params.to) && params.to.boundary === 'outputs'))) return invocation
   const sourceOf = (id: string) => addedSources.get(id) ?? scene.nodes.find((node) => node.id === id)?.source
   const endpointSource = (end: JsonObject) => typeof end.node === 'string' ? sourceOf(end.node)
     : typeof end.reroute === 'string' ? scene.reroutes.find((item) => item.id === end.reroute)?.source : undefined
@@ -446,11 +499,12 @@ function routeCommandForScene(
     : [{ from: fromEndpoint, to: params.to, movingLink }]
   if ((command === 'link.connect' || movingLink !== undefined || sourceLinks !== undefined) &&
     connections.every((connection) => object(connection.from) && object(connection.to) &&
-      (typeof connection.from.node === 'string' || typeof connection.from.reroute === 'string') &&
-      (typeof connection.to.node === 'string' || typeof connection.to.reroute === 'string'))) {
+      (typeof connection.from.node === 'string' || typeof connection.from.reroute === 'string' || connection.from.boundary === 'inputs') &&
+      (typeof connection.to.node === 'string' || typeof connection.to.reroute === 'string' || connection.to.boundary === 'outputs'))) {
     if (document !== undefined && connections.some((connection) =>
       endpointSource(connection.from as JsonObject) !== undefined ||
-      endpointSource(connection.to as JsonObject) !== undefined)) {
+      endpointSource(connection.to as JsonObject) !== undefined ||
+      (connection.from as JsonObject).boundary === 'inputs' || (connection.to as JsonObject).boundary === 'outputs')) {
       const ancestors = (frameId: string | undefined): string[] => {
         const ids: string[] = []
         while (frameId !== undefined) {
@@ -478,6 +532,8 @@ function routeCommandForScene(
         const key = endpointKey(end)
         if (visited.has(key)) return undefined
         visited.add(key)
+        if (end.boundary === 'inputs') return scene.boundaryNodes.find((node) => node.side === 'inputs')
+          ?.layout.pins.find((pin) => pin.portId === end.item)
         if (typeof end.reroute === 'string') {
           const link = scene.links.find((link) => link.to.kind === 'reroute' && link.to.reroute === end.reroute)
           return link === undefined ? undefined : sourcePinOf(endpointOf(link.from), visited)
@@ -574,9 +630,12 @@ function routeCommandForScene(
           }
           if (typeof end.node !== 'string') return undefined
           const items = itemsFor(graphId, side)
-          let item = items.find((item) => [item.binds, ...(item.alsoBinds ?? [])].some((binding) =>
-            (binding.kind === 'port' && binding.node === end.node && binding.port === end.port ||
-            binding.kind === 'widgetTap' && binding.node === end.node && binding.tap === end.tap) && binding.viaReroute === end.viaReroute))
+          const exposed = items.flatMap((item) => [item.binds, ...(item.alsoBinds ?? [])].map((binding) => ({ item, binding })))
+            .find(({ binding }) =>
+              (binding.kind === 'port' && binding.node === end.node && binding.port === end.port ||
+              binding.kind === 'construct' && binding.node === end.node && typeof end.port === 'string' && end.port.startsWith(`${binding.port}.`) ||
+              binding.kind === 'widgetTap' && binding.node === end.node && binding.tap === end.tap) && binding.viaReroute === end.viaReroute)
+          let item = exposed?.item
           const inputKey = JSON.stringify([frameId, sourceKey])
           if (side === 'inputs' && sourceKey !== undefined && item === undefined) {
             const driven = scene.links.find((link) => link.to.kind === 'port' && link.to.node === frameId &&
@@ -590,6 +649,27 @@ function routeCommandForScene(
               const binding = { kind: 'port' as const, node: asNodeId(end.node), port: asPortId(end.port) }
               item = shared.binds.kind === 'unbound' ? { ...shared, binds: binding }
                 : { ...shared, alsoBinds: [...(shared.alsoBinds ?? []), binding] }
+              pending.set(`${graphId}:${side}`, [...(pending.get(`${graphId}:${side}`) ?? []).filter((entry) => entry.id !== item!.id), item])
+            }
+          }
+          if (item === undefined && params.reuseEmptyPins === true) {
+            const emptied = Array.isArray(params.emptiedPins) ? params.emptiedPins : []
+            const emptiedHere = (entry: BoundaryItem): boolean => emptied.some((raw) => object(raw) &&
+              raw.graphId === graphId && raw.side === side && raw.itemId === entry.id)
+            const available = items.filter((entry) => entry.binds.kind === 'unbound' && entry.binds.viaReroute === undefined &&
+              entry.wireHidden !== true && (emptiedHere(entry) || !Object.values(document.graphs).some((parent) =>
+                Object.values(parent.nodes).some((use) => use.type === `#${graphId}` &&
+                  (Object.values(parent.links).some((link) => [link.from, link.to].some((end) =>
+                    'node' in end && end.node === use.id && 'port' in end && end.port === entry.id)) ||
+                  Object.values(parent.nets).some((net) => [net.source, ...net.sinks].some((end) => end.node === use.id && end.port === entry.id)))))))
+            const reusable = available.find(emptiedHere) ?? available[0]
+            if (reusable !== undefined) {
+              if (side === 'inputs') disconnectInput(graphId, end)
+              invocations.push({ command: 'boundary.setBinding', params: { graphId, side, itemId: reusable.id, ...end } })
+              const junction = typeof end.viaReroute === 'string' ? { viaReroute: asRerouteId(end.viaReroute) } : {}
+              item = { ...reusable, binds: typeof end.tap === 'string'
+                ? { kind: 'widgetTap', node: asNodeId(end.node), tap: asPortId(end.tap), ...junction }
+                : { kind: 'port', node: asNodeId(end.node), port: asPortId(String(end.port)), ...junction } }
               pending.set(`${graphId}:${side}`, [...(pending.get(`${graphId}:${side}`) ?? []).filter((entry) => entry.id !== item!.id), item])
             }
           }
@@ -621,7 +701,8 @@ function routeCommandForScene(
             } })
           }
           if (side === 'inputs' && sourceKey !== undefined) inputSources.set(inputKey, item.id)
-          end = { node: frame.source?.nodeId ?? frame.id, port: item.id }
+          const suffix = exposed?.binding.kind === 'construct' ? String(end.port).slice(exposed.binding.port.length) : ''
+          end = { node: frame.source?.nodeId ?? frame.id, port: `${item.id}${suffix}` }
         }
         return end
       }
@@ -647,8 +728,20 @@ function routeCommandForScene(
         const toEnd = expose(toEndpoint, toFrames, 'inputs', common, originalSource(fromEndpoint), sourcePin, eachFrames)
         if (fromEnd === undefined || toEnd === undefined) return invocation
         const graphId = common === undefined ? scene.graphId : scene.nodes.find((node) => node.id === common)!.frame!.graphId
+        for (const [end, direction] of [[fromEnd, 'out'], [toEnd, 'in']] as const) {
+          const owner = scene.nodes.find((node) => (node.source?.graphId ?? scene.graphId) === graphId &&
+            (node.source?.nodeId ?? node.id) === end.node)
+          const pin = owner?.layout.pins.find((pin) => pin.direction === direction && pin.portId === end.port)
+          if (pin?.materialize !== undefined) invocations.push({ command: 'dynamic.materialize', params: {
+            graphId, nodeId: end.node!, frames: pin.materialize as unknown as Json,
+          } })
+        }
         const moving = connection.movingLink
-        if (moving !== undefined) {
+        if (fromEnd.boundary === 'inputs' && typeof fromEnd.item === 'string') {
+          invocations.push({ command: 'boundary.addBinding', params: { graphId, itemId: fromEnd.item, ...toEnd } })
+        } else if (toEnd.boundary === 'outputs' && typeof toEnd.item === 'string') {
+          invocations.push({ command: 'boundary.setBinding', params: { graphId, side: 'outputs', itemId: toEnd.item, ...fromEnd } })
+        } else if (moving !== undefined) {
           const oldGraphId = moving.source?.graphId ?? scene.graphId
           const linkId = moving.source?.id ?? moving.id
           if (oldGraphId === graphId) invocations.push(command === 'link.rewireSource'
@@ -827,11 +920,18 @@ export function frameInsertionGrowthCommands(scene: Scene, next: Scene): Command
     groups: next.groups.map(rebase),
     reroutes: next.reroutes.map(rebase),
   }
-  const bounds = frameBoundsForMoves(projected, new Map(), new Map([...frames].map(([id, node]) => [id, node.frame!.padding!])))
+  const bounds = frameBoundsForMoves(projected, new Map(), new Map([...frames].map(([id, node]) => {
+    const before = node.frame!.padding!
+    const after = next.nodes.find((node) => node.id === id)?.frame?.padding ?? before
+    return [id, { x: Math.max(before.x, after.x), y: Math.max(before.y, after.y),
+      bottom: Math.max(before.bottom ?? before.y, after.bottom ?? after.y) }]
+  })))
   const changed = new Map([...bounds].filter(([id, box]) => {
     const before = frames.get(id)
+    const after = next.nodes.find((node) => node.id === id)
     return before !== undefined && (box.x !== before.x || box.y !== before.y ||
-      box.width !== before.layout.width || box.height !== before.layout.height)
+      box.width !== before.layout.width || box.height !== before.layout.height ||
+      after !== undefined && (after.layout.width < box.width || after.layout.height < box.height))
   }))
   return commandsForFrameBounds(scene, changed)
 }
@@ -1097,6 +1197,32 @@ export function placementDestination(
     ? { graphId: scene.graphId }
     : { graphId: body.frame.graphId, frameId: body.id }
   return { ...destination, ...(side === undefined ? {} : { outside: { frameId: frame.id, side } }) }
+}
+
+/** A dragged frame cannot be dropped into its own body or another use of it. */
+export function nodeDropDestination(
+  scene: Scene,
+  point: { readonly x: number; readonly y: number },
+  nodeIds: readonly string[],
+): ReturnType<typeof placementDestination> | undefined {
+  const destination = placementDestination({ ...scene, nodes: scene.nodes.filter((node) => {
+    if (nodeIds.includes(node.id)) return false
+    let parent = node.source?.frameId
+    while (parent !== undefined) {
+      if (nodeIds.includes(parent)) return false
+      parent = scene.nodes.find((node) => node.id === parent)?.source?.frameId
+    }
+    return true
+  }) }, point)
+  let frame = scene.nodes.find((node) => node.id === destination.frameId)
+  while (frame !== undefined) {
+    if (nodeIds.some((id) => {
+      const moving = scene.nodes.find((node) => node.id === id)
+      return moving?.id === frame!.id || moving?.node.type === `#${frame!.frame!.graphId}`
+    })) return undefined
+    frame = scene.nodes.find((node) => node.id === frame!.source?.frameId)
+  }
+  return destination
 }
 
 /** A blank-edge drop belongs to the far side from its fixed end. */
@@ -1733,6 +1859,17 @@ export class InteractionController {
     | undefined
   private lastResizePreview: OverlayState['resizePreview']
   private lastLinkDragPresence: LinkDragPresenceOrigin | undefined
+  private pendingDragMove: (() => void) | undefined
+  private cachedGroupDragGeometry: {
+    readonly scene: Scene
+    readonly geometry: ReturnType<typeof groupItemGeometry>
+    readonly membership: NonNullable<Scene['groupMembership']>
+  } | undefined
+  private readonly flushPendingDragMove = (): void => {
+    const run = this.pendingDragMove
+    this.pendingDragMove = undefined
+    run?.()
+  }
   private readonly pointerTrace = new PointerTrace()
   private clickPress: { pointerId: number; x: number; y: number } | undefined
   private clickMoved = false
@@ -2053,15 +2190,7 @@ export class InteractionController {
         // replaces the WHOLE overlay, so carry the live marquee, drag
         // ghosts, and resize previews through (ids stayed same-graph valid;
         // the next pointermove refreshes them anyway).
-        const live = this.renderer.getOverlay()
-        this.pushOverlay({
-          ...(live.marquee !== undefined ? { marquee: live.marquee } : {}),
-          ...(live.dragOffsets !== undefined ? { dragOffsets: live.dragOffsets } : {}),
-          ...(live.receivingGroups !== undefined ? { receivingGroups: live.receivingGroups } : {}),
-          ...(live.resizePreview !== undefined ? { resizePreview: live.resizePreview } : {}),
-          ...(live.groupDragOffset !== undefined ? { groupDragOffset: live.groupDragOffset } : {}),
-          ...(live.groupResizeGhost !== undefined ? { groupResizeGhost: live.groupResizeGhost } : {}),
-        })
+        this.pushOverlay(this.liveGestureOverlay())
       }
     })
     canvas.addEventListener('wheel', onWheel, { passive: false })
@@ -2081,6 +2210,7 @@ export class InteractionController {
     window.addEventListener('keyup', onKeyUp)
     window.addEventListener('blur', onBlur)
     this.detach = () => {
+      this.clearPendingDragMove()
       detachScene()
       canvas.removeEventListener('wheel', onWheel)
       canvas.removeEventListener('pointerdown', onPointerDown)
@@ -2141,7 +2271,23 @@ export class InteractionController {
    * cancellation triggers (Escape, blur, an invalid terminal event, scene
    * replacement, disposal) in any order.
    */
+  private clearPendingDragMove(): void {
+    this.pendingDragMove = undefined
+    this.cachedGroupDragGeometry = undefined
+    this.renderer.cancelBeforePaint?.(this.flushPendingDragMove)
+  }
+
+  private scheduleDragMove(apply: () => void): void {
+    if (typeof requestAnimationFrame === 'function' && typeof this.renderer.scheduleBeforePaint === 'function') {
+      this.pendingDragMove = apply
+      this.renderer.scheduleBeforePaint(this.flushPendingDragMove)
+      return
+    }
+    apply()
+  }
+
   cancelGesture(reason: PointerTraceReason = 'pointercancel-cancel'): void {
+    this.clearPendingDragMove()
     this.lineDrop = undefined
     this.hoveredLine = undefined
     this.hoveredTextEdge = undefined
@@ -2354,20 +2500,20 @@ export class InteractionController {
    */
   setPaletteGhost(ghost: GhostLink | undefined): void {
     this.paletteGhost = ghost
-    this.pushOverlay()
+    this.pushOverlay(this.liveGestureOverlay())
   }
 
   /** Set or clear the persistent paint-only preview for an armed node placement. */
   setPlacementGhost(ghost: PlacementGhost | undefined): void {
     this.placementGhost = ghost
-    this.pushOverlay()
+    this.pushOverlay(this.liveGestureOverlay())
   }
 
   /** Set or clear the node field a file dragged in from outside would fill. */
   setFileDropTarget(target: { readonly nodeId: string; readonly valueKey: string } | undefined): void {
     if (target?.nodeId === this.fileDropTarget?.nodeId && target?.valueKey === this.fileDropTarget?.valueKey) return
     this.fileDropTarget = target
-    this.pushOverlay()
+    this.pushOverlay(this.liveGestureOverlay())
   }
 
   /** Set or clear the paint-only keyboard-list location. */
@@ -2377,7 +2523,7 @@ export class InteractionController {
         target?.pin?.direction === this.focusedTarget?.pin?.direction &&
         target?.pin?.widgetTap === this.focusedTarget?.pin?.widgetTap) return
     this.focusedTarget = target
-    this.pushOverlay()
+    this.pushOverlay(this.liveGestureOverlay())
   }
 
   getLinkSelection(): ReadonlySet<string> {
@@ -2446,8 +2592,16 @@ export class InteractionController {
       groups.length !== this.groupSelection.size ||
       netViews.length !== this.netViewSelection.size
     ) {
-      this.setSelection(nodes, links, reroutes, groups, netViews)
-    } else this.pushOverlay()
+      this.selection = new Set(nodes)
+      this.linkSelection = new Set(links)
+      this.rerouteSelection = new Set(reroutes)
+      this.groupSelection = new Set(groups)
+      this.netViewSelection = new Set(netViews)
+      this.notifySelection()
+      this.pushOverlay(this.liveGestureOverlay())
+    } else {
+      this.pushOverlay(this.liveGestureOverlay())
+    }
   }
 
   private notifySelection(): void {
@@ -4405,49 +4559,72 @@ export class InteractionController {
       case 'node': {
         if (!passed && !g.moved) return
         g.moved = true
-        const w = this.renderer.toWorld(sx, sy)
-        const dx = w.x - g.startWX
-        const dy = w.y - g.startWY
-        const ids = [...g.nodeIds, ...g.rerouteIds, ...g.boundarySides.map(boundarySceneId), ...g.groupIds, ...g.netViewIds]
-        const offsets = new Map(ids.map((id) => [id, { dx, dy }]))
-        const scene = this.renderer.getScene()
-        for (const node of scene.nodes) {
-          let parent = node.source?.frameId
-          while (parent !== undefined) {
-            if (offsets.has(parent)) { offsets.set(node.id, { dx, dy }); break }
-            parent = scene.nodes.find((candidate) => candidate.id === parent)?.source?.frameId
+        this.scheduleDragMove(() => {
+          if (this.gesture !== g) return
+          const w = this.renderer.toWorld(sx, sy)
+          const dx = w.x - g.startWX
+          const dy = w.y - g.startWY
+          const ids = [...g.nodeIds, ...g.rerouteIds, ...g.boundarySides.map(boundarySceneId), ...g.groupIds, ...g.netViewIds]
+          const offsets = new Map(ids.map((id) => [id, { dx, dy }]))
+          const scene = this.renderer.getScene()
+          for (const node of scene.nodes) {
+            let parent = node.source?.frameId
+            while (parent !== undefined) {
+              if (offsets.has(parent)) { offsets.set(node.id, { dx, dy }); break }
+              parent = scene.nodes.find((candidate) => candidate.id === parent)?.source?.frameId
+            }
           }
-        }
-        const geometry = groupItemGeometry(scene)
-        const membership = scene.groupMembership ?? initialGroupMembership(geometry)
-        const snap = (v: number) => Math.round(v * 100) / 100
-        const preview = geometry.map((item) => (item.kind === 'nodes' && g.nodeIds.includes(item.id)) || (item.kind === 'groups' && g.groupIds.includes(item.id))
-          ? { ...item, x: snap(item.x + dx), y: snap(item.y + dy) } : item)
-        const receivingGroups = new Set(preview.flatMap((item) => {
-          if (item.kind !== 'nodes' || !g.nodeIds.includes(item.id) ||
-            g.groupIds.some((group) => belongsToGroup(membership, 'nodes', item.id, group))) return []
-          const parent = containingGroup(item, preview, membership)
-          return parent === undefined ? [] : [parent]
-        }))
-        this.pushOverlay({ dragOffsets: offsets, receivingGroups })
+          let receivingGroups: Set<string>
+          if (scene.groups.length === 0) {
+            receivingGroups = new Set()
+          } else {
+            let cached = this.cachedGroupDragGeometry
+            if (cached?.scene !== scene) {
+              const geometry = groupItemGeometry(scene)
+              const membership = scene.groupMembership ?? initialGroupMembership(geometry)
+              cached = { scene, geometry, membership }
+              this.cachedGroupDragGeometry = cached
+            }
+            const { geometry, membership } = cached
+            const snap = (v: number) => Math.round(v * 100) / 100
+            const preview = geometry.map((item) => (item.kind === 'nodes' && g.nodeIds.includes(item.id)) || (item.kind === 'groups' && g.groupIds.includes(item.id))
+              ? { ...item, x: snap(item.x + dx), y: snap(item.y + dy) } : item)
+            receivingGroups = new Set(preview.flatMap((item) => {
+              if (item.kind !== 'nodes' || !g.nodeIds.includes(item.id) ||
+                g.groupIds.some((group) => belongsToGroup(membership, 'nodes', item.id, group))) return []
+              const parent = containingGroup(item, preview, membership)
+              return parent === undefined ? [] : [parent]
+            }))
+          }
+          const destination = nodeDropDestination(scene, w, g.nodeIds)
+          this.pushOverlay({ dragOffsets: offsets, receivingGroups,
+            ...(destination?.frameId === undefined ? {} : { receivingFrame: destination.frameId }),
+          })
+        })
         return
       }
       case 'reroute-move': {
         if (!passed && !g.moved) return
         g.moved = true
-        const w = this.renderer.toWorld(sx, sy)
-        const dx = w.x - g.startWX
-        const dy = w.y - g.startWY
-        this.pushOverlay({ dragOffsets: new Map(g.rerouteIds.map((id) => [id, { dx, dy }])) })
+        this.scheduleDragMove(() => {
+          if (this.gesture !== g) return
+          const w = this.renderer.toWorld(sx, sy)
+          const dx = w.x - g.startWX
+          const dy = w.y - g.startWY
+          this.pushOverlay({ dragOffsets: new Map(g.rerouteIds.map((id) => [id, { dx, dy }])) })
+        })
         return
       }
       case 'boundary-move': {
         if (!passed && !g.moved) return
         g.moved = true
-        const w = this.renderer.toWorld(sx, sy)
-        const dx = w.x - g.startWX
-        const dy = w.y - g.startWY
-        this.pushOverlay({ dragOffsets: new Map([[boundarySceneId(g.side), { dx, dy }]]) })
+        this.scheduleDragMove(() => {
+          if (this.gesture !== g) return
+          const w = this.renderer.toWorld(sx, sy)
+          const dx = w.x - g.startWX
+          const dy = w.y - g.startWY
+          this.pushOverlay({ dragOffsets: new Map([[boundarySceneId(g.side), { dx, dy }]]) })
+        })
         return
       }
       case 'link': {
@@ -4600,42 +4777,51 @@ export class InteractionController {
       case 'resize': {
         if (!passed && !g.moved) return
         g.moved = true
-        const w = this.renderer.toWorld(sx, sy)
-        const bounds = resizedNodeBounds(
-          g.start,
-          g.anchorX, g.anchorY, w.x + g.grabOffsetX, w.y + g.grabOffsetY,
-          g.handle, g.minW, g.minH,
-        )
-        this.pushOverlay({ resizePreview: { nodeId: g.nodeId, ...bounds } })
+        this.scheduleDragMove(() => {
+          if (this.gesture !== g) return
+          const w = this.renderer.toWorld(sx, sy)
+          const bounds = resizedNodeBounds(
+            g.start,
+            g.anchorX, g.anchorY, w.x + g.grabOffsetX, w.y + g.grabOffsetY,
+            g.handle, g.minW, g.minH,
+          )
+          this.pushOverlay({ resizePreview: { nodeId: g.nodeId, ...bounds } })
+        })
         return
       }
       case 'group': {
         if (!passed && !g.moved) return
         g.moved = true
-        const w = this.renderer.toWorld(sx, sy)
-        const dx = w.x - g.startWX
-        const dy = w.y - g.startWY
-        this.pushOverlay({
-          dragOffsets: new Map([
-            ...g.memberIds.map((id) => [id, { dx, dy }] as const),
-            ...g.rerouteIds.map((id) => [id, { dx, dy }] as const),
-            ...g.groupIds.map((id) => [id, { dx, dy }] as const),
-            ...g.boundarySides.map((side) => [boundarySceneId(side), { dx, dy }] as const),
-          ]),
-          groupDragOffset: { groupId: g.groupId, dx, dy },
+        this.scheduleDragMove(() => {
+          if (this.gesture !== g) return
+          const w = this.renderer.toWorld(sx, sy)
+          const dx = w.x - g.startWX
+          const dy = w.y - g.startWY
+          this.pushOverlay({
+            dragOffsets: new Map([
+              ...g.memberIds.map((id) => [id, { dx, dy }] as const),
+              ...g.rerouteIds.map((id) => [id, { dx, dy }] as const),
+              ...g.groupIds.map((id) => [id, { dx, dy }] as const),
+              ...g.boundarySides.map((side) => [boundarySceneId(side), { dx, dy }] as const),
+            ]),
+            groupDragOffset: { groupId: g.groupId, dx, dy },
+          })
         })
         return
       }
       case 'group-resize': {
         if (!passed && !g.moved) return
         g.moved = true
-        const w = this.renderer.toWorld(sx, sy)
-        const bounds = resizedNodeBounds(
-          g.start,
-          g.anchorX, g.anchorY, w.x + g.grabOffsetX, w.y + g.grabOffsetY,
-          g.handle, GROUP_MIN_SIZE, GROUP_MIN_SIZE,
-        )
-        this.pushOverlay({ groupResizeGhost: { groupId: g.groupId, ...bounds } })
+        this.scheduleDragMove(() => {
+          if (this.gesture !== g) return
+          const w = this.renderer.toWorld(sx, sy)
+          const bounds = resizedNodeBounds(
+            g.start,
+            g.anchorX, g.anchorY, w.x + g.grabOffsetX, w.y + g.grabOffsetY,
+            g.handle, GROUP_MIN_SIZE, GROUP_MIN_SIZE,
+          )
+          this.pushOverlay({ groupResizeGhost: { groupId: g.groupId, ...bounds } })
+        })
         return
       }
     }
@@ -4677,6 +4863,7 @@ export class InteractionController {
     requireLegalLinkTarget = false,
     reason: PointerTraceReason = 'pointerup',
   ): void {
+    this.clearPendingDragMove()
     const g = this.gesture
     const gestureGraphId = this.gestureGraphId
     this.gesture = { kind: 'idle' }
@@ -4952,6 +5139,7 @@ export class InteractionController {
             return [{
               netId: stub.netId,
               role: stub.role,
+              ...(scene.nodes.find((node) => node.id === stub.nodeId)?.source === undefined ? {} : { node: stub.nodeId }),
               ...(stub.role === 'sink' ? {
                 to: { node: stub.nodeId, port: stub.portId },
               } : {}),
@@ -4984,6 +5172,13 @@ export class InteractionController {
                   command: 'view.moveBoundaryNode',
                   params: { graphId: scene.graphId, side: soloBoundary[0], position: soloBoundary[1] },
                 }
+              : Object.keys(positions).length > 0 && scene.nodes.some((node) => node.frame !== undefined)
+                ? { command: 'node.drop', params: { graphId: scene.graphId, positions, point: w,
+                    ...(Object.keys(reroutes).length ? { reroutes } : {}),
+                    ...(Object.keys(groups).length ? { groups } : {}),
+                    ...(Object.keys(boundary).length ? { boundary } : {}),
+                    ...(netViews.length ? { netViews } : {}),
+                  } }
               : !onlyNodes
               ? {
                   command: 'selection.move',
@@ -4996,7 +5191,9 @@ export class InteractionController {
                     ...(netViews.length ? { netViews } : {}),
                   },
                 }
-              : { command: 'node.move', params: { graphId: scene.graphId, positions } },
+              : scene.nodes.some((node) => node.frame !== undefined)
+                ? { command: 'node.drop', params: { graphId: scene.graphId, positions, point: w } }
+                : { command: 'node.move', params: { graphId: scene.graphId, positions } },
           )
         }
         this.pushOverlay() // drop transient offsets; scene rebuild follows commit
@@ -6366,9 +6563,12 @@ export class InteractionController {
       ctrlKey: e.ctrlKey,
     }
     const update = (viewport: ReturnType<CanvasRenderer['getViewport']>) => wheelNavigationViewport(viewport, input, mode)
-    if ((mode === 'zoom' || e.ctrlKey) && this.host.smoothWheelZoom?.() === true)
-      this.renderer.animateViewport(update)
-    else this.renderer.setViewport(update(this.renderer.getViewport()))
+    if (mode === 'zoom' || e.ctrlKey) {
+      if (this.host.smoothWheelZoom?.() === true) this.renderer.animateViewport(update)
+      else this.renderer.setViewport(update(this.renderer.getViewport()), { interactiveZoom: true })
+    } else {
+      this.renderer.setViewport(update(this.renderer.getViewport()))
+    }
   }
 
   // -- helpers ---------------------------------------------------------------
@@ -6376,6 +6576,27 @@ export class InteractionController {
   private toScreen(e: MouseEvent): { sx: number; sy: number } {
     const rect = this.canvas.getBoundingClientRect()
     return { sx: e.clientX - rect.left, sy: e.clientY - rect.top }
+  }
+
+  private liveGestureOverlay(): Parameters<InteractionController['pushOverlay']>[0] {
+    if (this.gesture.kind === 'idle') return {}
+    const live = this.renderer.getOverlay()
+    return {
+      ...(live.marquee !== undefined ? { marquee: live.marquee } : {}),
+      ...(live.dragOffsets !== undefined ? { dragOffsets: live.dragOffsets } : {}),
+      ...(live.receivingGroups !== undefined ? { receivingGroups: live.receivingGroups } : {}),
+      ...(live.receivingFrame !== undefined ? { receivingFrame: live.receivingFrame } : {}),
+      ...(live.resizePreview !== undefined ? { resizePreview: live.resizePreview } : {}),
+      ...(live.textBoxLines !== undefined ? { textBoxLines: live.textBoxLines } : {}),
+      ...(live.groupDragOffset !== undefined ? { groupDragOffset: live.groupDragOffset } : {}),
+      ...(live.groupResizeGhost !== undefined ? { groupResizeGhost: live.groupResizeGhost } : {}),
+      ...(live.ghostLink !== undefined ? { ghostLink: live.ghostLink } : {}),
+      ...(live.ghostLinks !== undefined ? { ghostLinks: live.ghostLinks } : {}),
+      ...(live.hiddenLinkIds !== undefined ? { hiddenLinkIds: live.hiddenLinkIds } : {}),
+      ...(live.dropTargets !== undefined ? { dropTargets: live.dropTargets } : {}),
+      ...(live.memberDrag !== undefined ? { memberDrag: live.memberDrag } : {}),
+      ...(live.pressedButton !== undefined ? { pressedButton: live.pressedButton } : {}),
+    }
   }
 
   private pushOverlay(

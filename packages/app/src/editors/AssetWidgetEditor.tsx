@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, untrack, type Component } from 'solid-js'
 import { assetMultiSelect, formatByteSize, type CollectionEntry, type CollectionSource, type Json, type JsonObject, type ReadonlySignal } from '@dinkster/core'
-import { ProductLoading, ProductModelList, ProductPanelMessage, ProductProgress, ProductButton as SharedButton, type ProductModel, ProductScrollbar } from '@dinkster/ui'
+import { ProductInlineProblem, ProductLoading, ProductModelList, ProductPanelMessage, ProductProgress, ProductButton as SharedButton, type ProductModel, ProductScrollbar } from '@dinkster/ui'
 import type { AssetGuessCandidate, AssetUploadDestination, ModelDownloadJob } from '@dinkster/client'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { FileImportError } from '../desktop-bridge.js'
@@ -118,7 +118,7 @@ export { mediaAcceptsFile } from '../asset-browser/helpers.js'
 
 function assetPickerState(state: CollectionPanelState, noun: AssetPickerNoun) {
   const message = useAppMessage()
-  if (state.kind === 'loading') return <ProductLoading label={message('assets.state.loading.title')} />
+  if (state.kind === 'loading') return <ProductLoading label={message('assets.quickList.loading')} />
   return <ProductEmptyState title={message(`assets.picker.${state.query ? 'noMatch' : 'empty'}.${noun}`)} />
 }
 
@@ -388,6 +388,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   const models = usesLogicalModelSource() && uploadBackend.protocol === 'dinkster' ? createModelInventory({
     connection: () => props.backend().connection,
     folder: modelFolder,
+    kind: assetBrowseKind,
     ...(props.downloadJobs === undefined ? {} : { downloadJobs: props.downloadJobs }),
   }) : undefined
 
@@ -401,6 +402,34 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     return failure === undefined ? undefined : pageLoadFailure(failure, message('assets.picker.loadFailed'))
   })
   const loadAssetSources = () => discovery.load()
+  let discoveryWaiters: (() => void)[] = []
+  let thrownDiscoveryError: unknown
+  createEffect(() => {
+    const settled = assetSources() !== undefined || mountDiscoveryError() !== undefined || !mountDiscoveryLoading()
+    if (settled) {
+      const waiters = discoveryWaiters
+      discoveryWaiters = []
+      for (const wake of waiters) wake()
+    }
+  })
+  const waitForDiscovery = (signal?: AbortSignal): Promise<void> => new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) { reject(signal.reason); return }
+    const wake = () => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }
+    const onAbort = () => {
+      discoveryWaiters = discoveryWaiters.filter((entry) => entry !== wake)
+      reject(signal!.reason)
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    discoveryWaiters.push(wake)
+  })
+  onCleanup(() => {
+    const waiters = discoveryWaiters
+    discoveryWaiters = []
+    for (const wake of waiters) wake()
+  })
 
   createEffect(() => {
     const online = connected()
@@ -597,6 +626,42 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       filters: [],
     }))
   })
+  const filesPanelSources = createMemo((): readonly CollectionSource[] => {
+    const ready = assetPanelSources()
+    if (ready.length > 0) return ready
+    return [{
+      id: 'all-mounts',
+      label: message('assets.place.all'),
+      filters: [],
+      page: async (request) => {
+        if (assetSourcesError() !== undefined) throw new Error(assetSourcesError()!)
+        const currentError = mountDiscoveryError()
+        if (currentError !== undefined) {
+          if (thrownDiscoveryError === currentError) {
+            await loadAssetSources()
+            const retriedError = mountDiscoveryError()
+            if (retriedError !== undefined) {
+              thrownDiscoveryError = retriedError
+              throw retriedError
+            }
+          } else {
+            thrownDiscoveryError = currentError
+            throw currentError
+          }
+        }
+        if (assetSources() === undefined) {
+          await waitForDiscovery(request.signal)
+          if (assetSourcesError() !== undefined) throw new Error(assetSourcesError()!)
+          const nextError = mountDiscoveryError()
+          if (nextError !== undefined) {
+            thrownDiscoveryError = nextError
+            throw nextError
+          }
+        }
+        return { items: [] }
+      },
+    }]
+  })
   // Reopening the editor shows the CURRENT asset(s) selected: digest is
   // content identity; a stored virtualPath additionally pins the exact row
   // when the same bytes appear at several paths. Uploaded assets store
@@ -629,6 +694,14 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     const parts = /^mounts\/([^/]+)\/(.*)$/u.exec(ref.virtualPath)
     if (parts === null) return undefined
     return [assetPlaceLabel(parts[1]!, message), ...parts[2]!.split('/').slice(0, -1)].join(' / ')
+  }
+  /** Where a picked model is, using the readable model folder name once known (never the raw mount ID). */
+  const pickedModelPlace = (ref: AssetRef): string | undefined => {
+    const parts = /^mounts\/([^/]+)\/(.*)$/u.exec(ref.virtualPath)
+    if (parts === null) return undefined
+    const location = models?.locations().find((loc) => loc.mounts.includes(parts[1]!))
+    if (location === undefined) return undefined
+    return [assetPlaceLabel(location.id, message), ...parts[2]!.split('/').slice(0, -1)].join(' / ')
   }
   /** The picked file's path on the engine's machine. */
   const pickedPath = (ref: AssetRef): string | undefined => {
@@ -675,12 +748,16 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   }
   const modelKeyOf = (model: LogicalModel): string => JSON.stringify([model.kind, model.logicalId])
   const versionKeyOf = (variant: LogicalModelVariant): string => JSON.stringify([variant.variantId, variant.digest ?? null])
-  const selectedModelKeys = createMemo(() => modelsOfType().flatMap((model) => model.variants
-    .filter((variant) => {
-      const digest = models?.localRef(model, variant)?.digest
-      return digest !== undefined && assetSelection().some((ref) => ref.digest === digest)
-    })
-    .map((variant) => ({ modelId: modelKeyOf(model), versionId: versionKeyOf(variant) }))))
+  const selectedModelKeys = createMemo(() => {
+    const selectedDigests = new Set(assetSelection().map((ref) => ref.digest))
+    if (selectedDigests.size === 0) return []
+    return modelsOfType().flatMap((model) => model.variants
+      .filter((variant) => {
+        const digest = models?.localRef(model, variant)?.digest
+        return digest !== undefined && selectedDigests.has(digest)
+      })
+      .map((variant) => ({ modelId: modelKeyOf(model), versionId: versionKeyOf(variant) })))
+  })
   /** The version the right column shows: the one last pressed, else the picked one. */
   const shownModelKeys = (): { modelId: string; versionId: string } | undefined => inspectedModel() ?? selectedModelKeys()[0]
   const shownModel = createMemo(() => {
@@ -749,7 +826,14 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
               </div>}
             </Show>
           }>
-            {(ref) => <PickedFile entry={pickedEntry(ref)} assetUrl={assetUrl} measured={undefined} place={pickedPlace(ref)} path={pickedPath(ref)} />}
+            {(ref) => {
+              const path = pickedPath(ref)
+              return <PickedModel name={ref.name} type={modelTypeLabel(assetBrowseKind() ?? 'model/other')}
+                version={ref.size !== undefined ? formatByteSize(ref.size) : ''}
+                place={pickedModelPlace(ref)}
+                reservePlace
+                facts={path ? [{ label: message('assets.models.fileLabel'), value: <span class="asset-model-file" dir="ltr">{path}</span> }] : []} />
+            }}
           </Show>
         }>
           {(shown) => <PickedModel name={shown().name} type={shown().type} version={shown().version} place={shown().place} facts={shown().facts} />}
@@ -807,26 +891,19 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
 
   const FilesColumn = () => <section class="asset-chooser-files" aria-label={message(`assets.chooser.files.${noun()}`)}>
     <Show when={connected()} fallback={<ProductEmptyState title={message('choiceList.backendOffline')} />}>
-    <Show when={assetSourcesError()}>{(text) => <ProductPanelMessage tone="error" message={text()} />}</Show>
-    <Show when={mountDiscoveryError()}>{(failure) => <ProductPanelMessage tone="error" message={failure().message}
-      action={failure().retryable ? <SharedButton density="panel" icon={RotateCcw} disabled={mountDiscoveryLoading()} onClick={() => void loadAssetSources()}>{message('common.tryAgain')}</SharedButton> : undefined} />}</Show>
-    <Show when={discovery.page.loading()}>
-      <ProductLoading label={message('assets.state.loading.title')} />
-    </Show>
-    <Show when={!mountDiscoveryError() && assetSourcesStatus(assetSources(), assetSourcesError()) === 'empty'}>
-      <ProductEmptyState title={message('assets.picker.noFolders')} />
-    </Show>
-    <Show when={assetSourcesStatus(assetSources(), assetSourcesError()) === 'ready'}>
       <CollectionPanel
         variant="select"
         errorMessage={message('assets.picker.loadFailed')}
-        sources={assetPanelSources()}
+        sources={filesPanelSources()}
         pageSize={60}
         pagination="scroll"
+        virtualize
         recursive={recursive()}
         sort={sort()}
         hostFolders
         hideCount
+        keepControlsOnError
+        immediateLoading
         refreshTick={refreshTick}
         navigation={(controls) => { setBrowse(controls); return <></> }}
         toolbarActions={(sourceId) => <>
@@ -852,10 +929,14 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
         searchPriority="primary"
         searchLabel={message(`assets.chooser.search.${noun()}`)}
         searchPlaceholder={message(`assets.chooser.search.${noun()}`)}
-        renderState={(state) => mountDiscoveryError() && (state.kind === 'empty' || state.kind === 'no-match')
-          ? <></> : assetPickerState(state, noun())}
+        renderState={(state) => {
+          if (state.kind === 'empty' && assetSourcesStatus(assetSources(), assetSourcesError()) === 'empty') {
+            return <ProductEmptyState title={message('assets.picker.noFolders')} />
+          }
+          if (mountDiscoveryError() && (state.kind === 'empty' || state.kind === 'no-match')) return <></>
+          return assetPickerState(state, noun())
+        }}
       />
-    </Show>
     </Show>
   </section>
 
@@ -872,17 +953,16 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
         { label: message('assets.models.refresh'), icon: RotateCw, disabled: models?.loading() ?? true, onSelect: () => { void models?.load() } },
       ]} />
     </div>
-    <Show when={models?.reading()}>{(progress) => <div class="asset-scan-progress" role="status">
-      <span>{message('library.models.reading')}</span>
-      <ProductProgress label={message('library.models.reading')} value={progress().bytesTotal > 0 ? progress().bytesDone / progress().bytesTotal : undefined} />
-    </div>}</Show>
-    <Show when={models?.loadFailed() ?? models?.partialError()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
-      action={failure.retryable ? <SharedButton density="panel" icon={RotateCcw} onClick={() => { void models?.load() }}>{message('common.tryAgain')}</SharedButton> : undefined} />}</Show>
     <div class="collection-content asset-model-rows" id={modelResultsId}>
       <Show when={!(models?.loading() ?? true)} fallback={<Show when={models?.page.loading()}><ProductLoading label={message('library.models.loading')} /></Show>}>
-        <Show when={modelRows().length > 0} fallback={<Show when={!models?.loadFailed() && !models?.partialError() && !models?.reading()}>
-          <ProductEmptyState title={message(modelQuery().trim() ? 'library.models.noMatch' : 'library.models.empty')} />
-        </Show>}>
+        <Show when={modelRows().length > 0} fallback={
+          <Show when={models?.loadFailed() ?? models?.partialError()} keyed fallback={<Show when={!models?.reading()}>
+            <ProductEmptyState title={message(modelQuery().trim() ? 'library.models.noMatch' : 'library.models.empty')} />
+          </Show>}>
+            {(failure) => <ProductPanelMessage tone="error" message={failure.message}
+              action={failure.retryable ? <SharedButton density="panel" icon={RotateCcw} onClick={() => { void models?.load() }}>{message('common.tryAgain')}</SharedButton> : undefined} />}
+          </Show>
+        }>
           <ProductModelList label={message('assets.models.title')} models={modelRows()} icon={ASSET_FAMILY_ICONS.model} factsLine
             selected={selectedModelKeys()} inlineDetails={false} checkSelected
             onSelect={(modelId, versionId) => setInspectedModel({ modelId, versionId })}
@@ -892,6 +972,12 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
             }} />
         </Show>
       </Show>
+      <Show when={models?.reading()}>{(progress) => <div class="asset-scan-progress" role="status">
+        <span>{message('library.models.reading')}</span>
+        <ProductProgress label={message('library.models.reading')} value={progress().bytesTotal > 0 ? progress().bytesDone / progress().bytesTotal : undefined} />
+      </div>}</Show>
+      <Show when={modelRows().length > 0 ? (models?.loadFailed() ?? models?.partialError()) : undefined} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
+        action={failure.retryable ? <SharedButton density="panel" icon={RotateCcw} onClick={() => { void models?.load() }}>{message('common.tryAgain')}</SharedButton> : undefined} />}</Show>
     </div>
     <ProductScrollbar />
     </Show>
@@ -960,15 +1046,32 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
               onSelect={(id) => { setModelFolder(id); setModelSubfolder(''); setInspectedModel(undefined) }}
               onFolder={setModelSubfolder} onOpenFolder={setModelSubfolder} />
           }>
-            <Show when={browse()}>{(controls) => (
-              <ChooserPlaces label={message('assets.place.label')}
-                places={assetPanelSources().map((source) => ({ id: source.id, label: source.label, icon: source.id === 'all-mounts' ? LayoutGrid : Folder }))}
-                selectedId={controls().selectedId()} folder={controls().folder()}
-                folders={controls().selectedId() === 'all-mounts' ? [] : controls().folders().filter((entry) => entry.folder?.count !== 0).map((entry) => ({ id: entry.id, label: entry.title, tooltip: entry.folder?.path }))}
-                onSelect={(id) => { if (id === controls().selectedId()) controls().navigate(''); else { setRecursive(true); controls().select(id) } }}
-                onFolder={controls().navigate}
-                onOpenFolder={(id) => { const entry = controls().folders().find((candidate) => candidate.id === id); if (entry) controls().navigate(entry.folder?.path ?? '') }} />
-            )}</Show>
+            <ChooserPlaces label={message('assets.place.label')}
+              places={assetSources() !== undefined ? assetPanelSources().map((source) => ({ id: source.id, label: source.label, icon: source.id === 'all-mounts' ? LayoutGrid : Folder })) : []}
+              selectedId={browse()?.selectedId() ?? ''} folder={browse()?.folder() ?? ''}
+              folders={browse() && browse()!.selectedId() !== 'all-mounts'
+                ? browse()!.folders().filter((entry) => entry.folder?.count !== 0).map((entry) => ({ id: entry.id, label: entry.title, tooltip: entry.folder?.path }))
+                : []}
+              status={<>
+                <Show when={mountDiscoveryLoading() && assetSources() === undefined}>
+                  <span class="asset-chooser-places-note" role="status">{message('assets.place.loadingPlaces')}</span>
+                </Show>
+                <Show when={!mountDiscoveryLoading() && mountDiscoveryError() !== undefined && assetSources() === undefined}>
+                  <ProductInlineProblem message={message('assets.place.findFailed')} />
+                </Show>
+                <Show when={discovery.probing()}>
+                  <span class="asset-chooser-places-note" role="status">{message('assets.place.checkingMore')}</span>
+                </Show>
+                <Show when={discovery.probeFailures().length > 0}>
+                  <ProductInlineProblem
+                    message={message('assets.place.probeFailed', { places: discovery.probeFailures().map((f) => assetPlaceLabel(f.mountId, message)).join(', ') })}
+                    onRetry={() => discovery.retryProbes()}
+                    retryDisabled={discovery.probing()} />
+                </Show>
+              </>}
+              onSelect={(id) => { const controls = browse(); if (!controls) return; if (id === controls.selectedId()) controls.navigate(''); else { setRecursive(true); controls.select(id) } }}
+              onFolder={(path) => browse()?.navigate(path)}
+              onOpenFolder={(id) => { const controls = browse(); if (!controls) return; const entry = controls.folders().find((candidate) => candidate.id === id); if (entry) controls.navigate(entry.folder?.path ?? '') }} />
           </Show>
         </Show>
         <Show when={usesLogicalModelSource()} fallback={<FilesColumn />}><ModelsColumn /></Show>

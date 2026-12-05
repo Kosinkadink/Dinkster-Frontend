@@ -303,16 +303,18 @@ export function documentNodeResolver(
 ): DocumentNodeResolver & {
   /** Why a subgraph node's own interface did not derive; empty when it did or the node is not a subgraph. */
   readonly failureOf: (graphId: string, node: NodeData, instancePath?: readonly NodeId[]) => readonly Diagnostic[]
+  /** Includes the known controls of an incomplete region without making it executable. */
+  readonly displayOf: DocumentNodeResolver
 } {
   const definitionResolve = documentResolver(doc, base)
-  const cache = new Map<string, { readonly schema: NodeSchema | undefined; readonly diagnostics: readonly Diagnostic[] }>()
+  const cache = new Map<string, { readonly schema: NodeSchema | undefined; readonly displaySchema: NodeSchema | undefined; readonly diagnostics: readonly Diagnostic[] }>()
   const derive = (graphId: string, node: NodeData, instancePath: readonly NodeId[] | undefined, defId: string) => {
     const key = JSON.stringify([graphId, node.id, instancePath])
     const cached = cache.get(key)
     if (cached !== undefined) return cached
     const def = doc.graphs[defId]
     if (!def) {
-      const missing = { schema: undefined, diagnostics: [] }
+      const missing = { schema: undefined, displaySchema: undefined, diagnostics: [] }
       cache.set(key, missing)
       return missing
     }
@@ -327,6 +329,7 @@ export function documentNodeResolver(
     const shape = resolvePrimitive && derived.schema && primitiveOf(derived.schema)
     const effective = shape && resolvePrimitive(graphId, node, instancePath)
     const result = { schema: shape && effective ? withPrimitiveValue(derived.schema!, shape, effective) : derived.schema,
+      displaySchema: derived.displaySchema,
       diagnostics: derived.schema === undefined ? derived.diagnostics.filter((d) => d.severity === 'error') : [] }
     cache.set(key, result)
     return result
@@ -342,6 +345,12 @@ export function documentNodeResolver(
     return derive(graphId, node, instancePath, defId).schema
   }
   return Object.assign(resolveNode, {
+    displayOf: (graphId: string, node: NodeData, instancePath?: readonly NodeId[]): NodeSchema | undefined => {
+      const defId = subgraphDefIdOf(node.type)
+      if (defId === undefined) return resolveNode(graphId, node, instancePath)
+      const derived = derive(graphId, node, instancePath, defId)
+      return derived.schema ?? derived.displaySchema
+    },
     failureOf: (graphId: string, node: NodeData, instancePath?: readonly NodeId[]): readonly Diagnostic[] => {
       const defId = subgraphDefIdOf(node.type)
       return defId === undefined ? [] : derive(graphId, node, instancePath, defId).diagnostics
@@ -1249,10 +1258,15 @@ function compileImpl(
         if (b.kind === 'construct') {
           const port = innerConstructAddress(child, b, item.id, ref.port, (innerNode) => resolveNode(child.id, innerNode))
           if (port === undefined) {
-            sink.push(diag('error', 'compile', 'compile.boundary.missingInput', `subgraph '${childId}' has no row '${ref.port}' in '${item.id}'`, { anchor: anchorOf(path, node.id) }))
-            continue
+            if (missingSingleTarget) {
+              inner = { node: b.node, port: asPortId(`${b.port}${ref.port.slice(item.id.length)}`) }
+            } else {
+              sink.push(diag('error', 'compile', 'compile.boundary.missingInput', `subgraph '${childId}' has no row '${ref.port}' in '${item.id}'`, { anchor: anchorOf(path, node.id) }))
+              continue
+            }
+          } else {
+            inner = { node: b.node, port: asPortId(port) }
           }
-          inner = { node: b.node, port: asPortId(port) }
         }
         const r = resolveInputPort([...path, node.id], childId, inner, sink, delivery, route, openRegion, readField)
         if (r === 'muted') sawMuted = true
@@ -2365,17 +2379,21 @@ function compileImpl(
   for (const region of regions.values()) {
     const child = graphOf(region.childId)
     if (!child?.boundary) continue
-    for (const item of boundaryItems(child.boundary, 'inputs')) {
+    for (const input of flat.get(region.runtimeId)!.elab.inputs) {
+      if (input.apiName === undefined || input.spec.sent === false || input.spec.id === region.node.region?.countPort) continue
+      const port = input.address.port
       const targets = resolveInputPort(
         region.occ.instancePath,
         region.parentDefId,
-        { node: region.node.id, port: item.id as PortRef['port'] },
+        { node: region.node.id, port: port as PortRef['port'] },
         diags,
         undefined,
         [],
         region.runtimeId,
       )
-      const recovered = item.binds.kind === 'port'
+      const match = matchBoundaryItem(boundaryItems(child.boundary, 'inputs'), { port })
+      const item = match.ok ? match.item : undefined
+      const recovered = item?.binds.kind === 'port'
         ? tappedInputs(region.childPath, region.childId, item.binds.node, item.binds.port, [])
         : undefined
       const readers = targets && targets !== 'muted' && targets !== 'bypassed' ? targets
@@ -2383,7 +2401,7 @@ function compileImpl(
       for (const target of readers) {
         let inputs = regionInputs.get(target.runtimeId)
         if (!inputs) regionInputs.set(target.runtimeId, (inputs = new Map()))
-        inputs.set(target.inputId, { $link: { node: DINKSTER_REGION_PSEUDO_NODE, output: item.id } })
+        inputs.set(target.inputId, { $link: { node: DINKSTER_REGION_PSEUDO_NODE, output: port } })
       }
     }
   }
@@ -3494,14 +3512,15 @@ function compileImpl(
       }
       const contract = region.node.region!
       const child = graphOf(region.childId)!
-      const boundarySchema = deriveBoundarySchema(child, resolve, undefined, (inner) => resolveNode(child.id, inner)).schema
       const ports: Record<string, Json> = {}
       if (contract.countPort !== undefined) ports[contract.countPort] = { kind: 'concrete', types: ['INT'] }
-      for (const item of boundarySchema?.body ?? []) {
-        if (item.kind !== 'input') continue
+      for (const input of fn.elab.inputs) {
+        if (input.apiName === undefined || input.spec.sent === false || input.spec.id === contract.countPort) continue
+        const item = input.spec
         const incoming = nativeInputType(fn, item.id)
         const bodyType = contract.elementPorts?.includes(item.id) && incoming?.kind === 'list' ? incoming.element : incoming
-        const encoded = typeExprToDinksterWire(canonicalTypeIdOf(item.type) === undefined && bodyType !== undefined && canonicalTypeIdOf(bodyType) !== undefined ? bodyType : item.type)
+        const declared = contract.elementPorts?.includes(item.id) && item.type.kind === 'list' ? item.type.element : item.type
+        const encoded = typeExprToDinksterWire(canonicalTypeIdOf(declared) === undefined && bodyType !== undefined && canonicalTypeIdOf(bodyType) !== undefined ? bodyType : declared)
         if (encoded === undefined) {
           diags.push(diag('error', 'compile', 'compile.region.portTypeUnsupported', `region port '${item.id}' has a type expression that cannot be emitted`, { anchor: { occurrence: region.occ } }))
           continue

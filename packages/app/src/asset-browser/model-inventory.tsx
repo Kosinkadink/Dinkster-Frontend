@@ -25,50 +25,163 @@ export interface ModelInventoryOptions {
   readonly downloadJobs?: () => ReadonlySignal<readonly ModelDownloadJob[]> | undefined
   /** The model folder the rows are narrowed to; '' for every folder. */
   readonly folder: () => string
+  /** Optional single model kind to fetch (e.g. 'model/diffusion'); omitted fetches all model kinds. */
+  readonly kind?: () => string | undefined
   /** Runs when the connection or its principal changes, before the first load. */
   readonly onReset?: () => void
 }
 
-async function loadModelFiles(connection: DinksterConnection, settings: ModelSettingsState,
-  mounts: readonly MountDescriptor[], signal?: AbortSignal) {
-  const allowed = new Set(settings.locations.filter((location) => location.enabled).flatMap((location) => location.mounts))
-  const sources = mounts.filter((mount) => allowed.has(mount.id) && (mount.state === 'ready' || mount.state === 'scanning'))
-    .filter((mount) => mount.state !== 'ready' || mount.entryCount !== 0)
-    .map((mount) => mountAssetSource(connection, mount.id))
-  const failedSources = new Set<string>()
-  const cached: AssetSourceAdapter[] = []
-  const pending = sources.entries()
-  await Promise.all(Array.from({ length: Math.min(4, sources.length) }, async () => {
-    for (const [index, source] of pending) {
-      const items: AssetBrowserItem[] = []
-      let cursor: string | undefined
-      try {
-        do {
-          signal?.throwIfAborted()
-          const page = await source.page({ query: '', recursive: true, limit: 200,
-            ...(signal === undefined ? {} : { signal }), ...(cursor ? { cursor } : {}) })
-          items.push(...page.items)
-          cursor = page.cursor
-        } while (cursor !== undefined)
-      } catch {
-        signal?.throwIfAborted()
-        failedSources.add(source.id)
-      }
-      cached[index] = { ...source, page: async () => ({ items }) }
+async function groupLogicalModels(
+  collected: readonly AssetBrowserItem[],
+  kind: string | undefined,
+  signal?: AbortSignal,
+): Promise<readonly LogicalModel[]> {
+  const byKind = new Map<string, AssetBrowserItem[]>()
+  for (const item of collected) {
+    if (!item.kind?.startsWith('model/')) continue
+    if (kind && kind !== '' && item.kind !== kind) continue
+    const bucket = byKind.get(item.kind)
+    if (bucket) bucket.push(item)
+    else byKind.set(item.kind, [item])
+  }
+  const adapters = await Promise.all([...byKind.entries()].map(([value, kindItems]) => {
+    const inMemory: AssetSourceAdapter = {
+      id: `models:${value}`,
+      label: value,
+      sourceLabel: value,
+      capabilities: { folders: false, query: false, kindFilter: false, thumbnails: false, actions: false },
+      page: async () => ({ items: kindItems }),
     }
+    return localMountScanAdapter([inMemory], value, [], signal === undefined ? {} : { signal })
   }))
-  const items = (await Promise.all(cached.map((source) => source.page({ query: '', limit: 200 })))).flatMap((page) => page.items)
-  const kinds = [...new Set(items.flatMap((item) => item.kind?.startsWith('model/') ? [item.kind] : []))]
-  const adapters = await Promise.all(kinds.map((value) => localMountScanAdapter(cached, value, [],
-    signal === undefined ? {} : { signal })))
-  return { items, models: adapters.flatMap((adapter) => ingestLogicalModels([adapter]).models),
-    failedSources, sourceCount: sources.length }
+  return adapters.flatMap((adapter) => ingestLogicalModels([adapter]).models)
+}
+
+async function loadModelFiles(connection: DinksterConnection, settings: ModelSettingsState,
+  mounts: readonly MountDescriptor[], kind?: string, signal?: AbortSignal,
+  onProgress?: (partial: {
+    readonly items: readonly AssetBrowserItem[]
+    readonly models: readonly LogicalModel[]
+    readonly failedSources: ReadonlySet<string>
+    readonly sourceCount: number
+  }) => void) {
+  const allowed = new Set(settings.locations.filter((location) => location.enabled).flatMap((location) => location.mounts))
+  const candidates = mounts.filter((mount) => allowed.has(mount.id) && (mount.state === 'ready' || mount.state === 'scanning'))
+    .filter((mount) => mount.state !== 'ready' || mount.entryCount !== 0)
+    .filter((mount) => {
+      if (mount.state !== 'ready' || mount.kinds === undefined) return true
+      if (kind !== undefined && kind !== '') return mount.kinds.includes(kind)
+      return mount.kinds.some((entryKind) => entryKind.startsWith('model/'))
+    })
+  if (candidates.length === 0) {
+    return { items: [] as readonly AssetBrowserItem[], models: [] as readonly LogicalModel[],
+      failedSources: new Set<string>(), sourceCount: 0 }
+  }
+  const failedSources = new Set<string>()
+  const collected: AssetBrowserItem[] = []
+  const queryKind = kind && kind !== '' ? kind : 'model/*'
+  let fetchedAllMounts = false
+  try {
+    const singleMountId = candidates.length === 1 ? candidates[0]!.id : undefined
+    const queryMountIds = singleMountId === undefined && candidates.length <= 64
+      ? candidates.map((mount) => mount.id)
+      : undefined
+    const source = mountAssetSource(connection, singleMountId ?? (queryMountIds ?? []))
+    let cursor: string | undefined
+    do {
+      signal?.throwIfAborted()
+      const page = singleMountId !== undefined
+        ? await source.page({
+            query: '', kind: queryKind, recursive: true, limit: 500,
+            ...(signal === undefined ? {} : { signal }),
+            ...(cursor ? { cursor } : {}),
+          })
+        : await (async () => {
+            const raw = await connection.listMountEntries(undefined, {
+              ...(queryMountIds !== undefined ? { mountIds: queryMountIds } : {}),
+              kind: queryKind,
+              recursive: true,
+              limit: 500,
+              ...(signal === undefined ? {} : { signal }),
+              ...(cursor ? { cursor } : {}),
+            })
+            const items: AssetBrowserItem[] = []
+            for (const entry of raw.entries) {
+              const parts = entry.virtualPath.split('/')
+              const root = parts[0] === 'mounts' && parts[1] ? parts[1] : undefined
+              if (root === undefined || !allowed.has(root)) continue
+              items.push({
+                id: `mount:${root}:${entry.virtualPath}`,
+                name: entry.name,
+                digest: entry.digest,
+                size: entry.size,
+                mediaType: entry.mediaType,
+                ...(entry.kind ? { kind: entry.kind } : {}),
+                virtualPath: entry.virtualPath,
+                ...(entry.modifiedAt !== undefined ? { modifiedAt: entry.modifiedAt } : {}),
+                source: { id: `mount:${root}`, label: root, path: entry.virtualPath },
+                rawRef: entry,
+              })
+            }
+            return { items, ...(raw.cursor ? { cursor: raw.cursor } : {}) }
+          })()
+      collected.push(...page.items)
+      cursor = page.cursor
+    } while (cursor !== undefined)
+    fetchedAllMounts = true
+  } catch {
+    signal?.throwIfAborted()
+    collected.length = 0
+  }
+  if (!fetchedAllMounts) {
+    const sources = candidates.map((mount) => mountAssetSource(connection, mount.id))
+    const pending = sources.entries()
+    const perSource: AssetBrowserItem[][] = []
+    await Promise.all(Array.from({ length: Math.min(4, sources.length) }, async () => {
+      for (const [index, source] of pending) {
+        const items: AssetBrowserItem[] = []
+        let cursor: string | undefined
+        try {
+          do {
+            signal?.throwIfAborted()
+            const page = await source.page({
+              query: '',
+              ...(kind && kind !== '' ? { kind } : {}),
+              recursive: true,
+              limit: 500,
+              ...(signal === undefined ? {} : { signal }),
+              ...(cursor ? { cursor } : {}),
+            })
+            items.push(...page.items)
+            cursor = page.cursor
+          } while (cursor !== undefined)
+        } catch {
+          signal?.throwIfAborted()
+          failedSources.add(source.id)
+        }
+        perSource[index] = items
+        if (onProgress && !signal?.aborted) {
+          const snapshot: AssetBrowserItem[] = []
+          for (const chunk of perSource) if (chunk) snapshot.push(...chunk)
+          if (snapshot.length > 0) {
+            const partialModels = await groupLogicalModels(snapshot, kind, signal)
+            if (!signal?.aborted) {
+              onProgress({ items: snapshot, models: partialModels, failedSources: new Set(failedSources), sourceCount: candidates.length })
+            }
+          }
+        }
+      }
+    }))
+    for (const chunk of perSource) if (chunk) collected.push(...chunk)
+  }
+  const models = await groupLogicalModels(collected, kind, signal)
+  return { items: collected, models, failedSources, sourceCount: candidates.length }
 }
 
 /** The first installed version in a model field's unfiltered quick list. */
 export async function firstModelFile(connection: DinksterConnection, kind: string) {
   const [settings, mounts] = await Promise.all([connection.fetchModelSettings(), connection.listMounts()])
-  const { items, models } = await loadModelFiles(connection, settings, mounts)
+  const { items, models } = await loadModelFiles(connection, settings, mounts, kind)
   for (const model of models.filter((model) => model.kind === kind).sort((left, right) => left.displayName.localeCompare(right.displayName))) {
     for (const variant of model.variants) {
       const item = items.find((item) => item.kind === kind && item.digest === variant.digest &&
@@ -82,22 +195,25 @@ export async function firstModelFile(connection: DinksterConnection, kind: strin
 
 export function createModelInventory(options: ModelInventoryOptions) {
   const message = useAppMessage()
-  const page = createPageLoad<{
+  type InventorySnapshot = {
     settings: ModelSettingsState
     mounts: readonly MountDescriptor[]
     models: readonly LogicalModel[]
     observed: readonly AssetBrowserItem[]
     partialError: PageLoadError | undefined
-  }>()
-  const settings = () => page.value()?.settings
-  const mounts = () => page.value()?.mounts ?? []
-  const models = () => page.value()?.models ?? []
+  }
+  const page = createPageLoad<InventorySnapshot>()
+  const [progressive, setProgressive] = createSignal<InventorySnapshot>()
+  const active = () => page.value() ?? progressive()
+  const settings = () => active()?.settings
+  const mounts = () => active()?.mounts ?? []
+  const models = () => active()?.models ?? []
   const [jobs, setJobs] = createSignal<readonly ModelDownloadJob[]>([], {
     equals: (previous, next) => JSON.stringify(previous) === JSON.stringify(next),
   })
-  const observed = () => page.value()?.observed ?? []
-  const loading = () => page.value() === undefined && page.pending()
-  const partialError = () => page.value()?.partialError
+  const observed = () => active()?.observed ?? []
+  const loading = () => active() === undefined && page.pending()
+  const partialError = () => active()?.partialError
   const loadFailed = () => page.error() as PageLoadError | undefined
   let controller: AbortController | undefined
 
@@ -107,33 +223,53 @@ export function createModelInventory(options: ModelInventoryOptions) {
     if (inventory) onCleanup(inventory.subscribe(setJobs))
   })
 
-  const read = async (connection: DinksterConnection, abort: AbortController) => {
+  const read = async (connection: DinksterConnection, wantedKind: string | undefined, abort: AbortController) => {
+    const hadKnown = untrack(() => page.value() !== undefined)
+    const fallbackMessage = message(hadKnown ? 'assets.models.refreshFailed' : 'panel.modelsLoadFailed')
     try {
       const [nextSettings, discovered] = await Promise.all([connection.fetchModelSettings(), connection.listMounts()])
       abort.signal.throwIfAborted()
-      const { items, models, failedSources, sourceCount } = await loadModelFiles(connection, nextSettings, discovered, abort.signal)
+      const { items, models, failedSources, sourceCount } = await loadModelFiles(
+        connection, nextSettings, discovered, wantedKind, abort.signal,
+        (partial) => {
+          if (abort.signal.aborted || page.value() !== undefined) return
+          setProgressive({
+            settings: nextSettings, mounts: discovered, observed: partial.items,
+            models: partial.models, partialError: undefined,
+          })
+        },
+      )
       abort.signal.throwIfAborted()
-      const partialError = failedSources.size > 0 ? new PageLoadError(failedSources.size === sourceCount
-        ? message('panel.modelsLoadFailed')
-        : message('assets.models.partialFailure', { folders: nextSettings.locations
+      if (sourceCount > 0 && failedSources.size === sourceCount) {
+        throw new PageLoadError(fallbackMessage, true)
+      }
+      const partialError = failedSources.size > 0 ? new PageLoadError(
+        message('assets.models.partialFailure', { folders: nextSettings.locations
           .filter((location) => location.mounts.some((id) => failedSources.has(`mount:${id}`)))
           .map((location) => location.id).join(', ') }), true) : undefined
       return { settings: nextSettings, mounts: discovered, observed: items,
         models, partialError }
     } catch (cause) {
-      throw pageLoadFailure(cause, message('panel.modelsLoadFailed'))
+      throw pageLoadFailure(cause, fallbackMessage)
     }
   }
   const load = async (connection: DinksterConnection): Promise<void> => {
     controller?.abort()
     const abort = new AbortController()
     controller = abort
-    await page.load(retainedPageRead(connection, JSON.stringify(['model-inventory', connection.principalGeneration.get()]), () => read(connection, abort)),
-      { cacheable: (answer) => answer.partialError === undefined })
+    const wantedKind = options.kind?.()
+    try {
+      await page.load(retainedPageRead(connection, JSON.stringify(['model-inventory', connection.principalGeneration.get(), wantedKind ?? '']), () => read(connection, wantedKind, abort)),
+        { cacheable: (answer) => answer.partialError === undefined })
+    } finally {
+      if (controller === abort) setProgressive(undefined)
+    }
   }
   createEffect(() => {
     const connection = options.connection()
     useSignal(connection.principalGeneration)()
+    options.kind?.()
+    setProgressive(undefined)
     untrack(() => options.onReset?.())
     onCleanup(connection.onMountsChanged(() => { void load(connection) }))
     onCleanup(connection.onLibraryChanged((kinds) => {
@@ -167,8 +303,30 @@ export function createModelInventory(options: ModelInventoryOptions) {
       waitingForRun: sum.waitingForRun && mount.scanProgress?.waitingForRun === true,
     }), { filesDone: 0, filesTotal: 0, bytesDone: 0, bytesTotal: 0, waitingForRun: true })
   })
-  const providersFor = (variant: LogicalModelVariant) => locations().filter((location) =>
-    (options.folder() === '' || location.id === options.folder()) && variant.providers.some((provider) => location.mounts.some((mount) => provider.sourceId === `mount:${mount}`)))
+  const mountById = createMemo(() => new Map(mounts().map((mount) => [mount.id, mount])))
+  const locationByMount = createMemo(() => {
+    const index = new Map<string, (ReturnType<typeof locations>)[number]>()
+    for (const location of locations()) {
+      for (const mountId of location.mounts) {
+        if (!index.has(mountId)) index.set(mountId, location)
+      }
+    }
+    return index
+  })
+  const providersFor = (variant: LogicalModelVariant) => {
+    const selectedFolder = options.folder()
+    const index = locationByMount()
+    const seen = new Set<string>()
+    const matched: ((ReturnType<typeof locations>)[number])[] = []
+    for (const provider of variant.providers) {
+      if (!provider.sourceId.startsWith('mount:')) continue
+      const location = index.get(provider.sourceId.slice('mount:'.length))
+      if (!location || (selectedFolder !== '' && location.id !== selectedFolder) || seen.has(location.id)) continue
+      seen.add(location.id)
+      matched.push(location)
+    }
+    return matched
+  }
   const observedByDigest = createMemo(() => {
     const indexed = new Map<string, AssetBrowserItem[]>()
     for (const item of observed()) {
@@ -193,7 +351,7 @@ export function createModelInventory(options: ModelInventoryOptions) {
   const inventory = createMemo<readonly LogicalModel[]>(() => {
     const result = models().map((model) => ({ ...model, variants: [...model.variants] }))
     for (const job of currentJobs()) {
-      if (!locations().some((location) => location.mounts.includes(job.mount))) continue
+      if (!locationByMount().has(job.mount)) continue
       let model = result.find((candidate) => candidate.kind === job.kind &&
         (candidate.displayName === job.name || candidate.aliases.includes(job.name)))
       if (!model) {
@@ -232,15 +390,20 @@ export function createModelInventory(options: ModelInventoryOptions) {
   const versionFile = (model: LogicalModel, variant: LogicalModelVariant) =>
     localRef(model, variant)?.virtualPath.replace(/^(?:mounts|model-files)\/[^/]+\//, '') || jobFor(model, variant)?.file || logicalModelVariantName(variant)
   /** Every observed copy of a version, as its path inside the model location's folder, one each. */
-  const filePaths = (model: LogicalModel, variant: LogicalModelVariant) => [...new Set((observedByDigest().get(JSON.stringify([model.kind, variant.digest])) ?? []).map((item) => {
-    const mount = mounts().find((candidate) => item.source.id === `mount:${candidate.id}`)
-    const location = locations().find((candidate) => candidate.mounts.includes(mount?.id ?? ''))
-    const root = location?.path.replaceAll('\\', '/').replace(/\/$/, '')
-    const mounted = mount?.path?.replaceAll('\\', '/').replace(/\/$/, '')
-    const folder = root && mounted?.startsWith(`${root}/`) ? mounted.slice(root.length + 1) : ''
-    const relative = item.virtualPath?.replace(/^mounts\/[^/]+\//, '') ?? item.name
-    return folder ? `${folder}/${relative}` : relative
-  }))]
+  const filePaths = (model: LogicalModel, variant: LogicalModelVariant) => {
+    const byMount = mountById()
+    const byLocation = locationByMount()
+    return [...new Set((observedByDigest().get(JSON.stringify([model.kind, variant.digest])) ?? []).map((item) => {
+      const mountId = item.source.id.startsWith('mount:') ? item.source.id.slice('mount:'.length) : ''
+      const mount = byMount.get(mountId)
+      const location = byLocation.get(mountId)
+      const root = location?.path.replaceAll('\\', '/').replace(/\/$/, '')
+      const mounted = mount?.path?.replaceAll('\\', '/').replace(/\/$/, '')
+      const folder = root && mounted?.startsWith(`${root}/`) ? mounted.slice(root.length + 1) : ''
+      const relative = item.virtualPath?.replace(/^mounts\/[^/]+\//, '') ?? item.name
+      return folder ? `${folder}/${relative}` : relative
+    }))]
+  }
   /**
    * One list row per model. `age` names a version's file time when the row
    * shows it. The details are the file, each path with its full text in a
