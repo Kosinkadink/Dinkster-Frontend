@@ -536,7 +536,7 @@ it('waits for folder capability before publishing grant controls and distinguish
   )
   expect(document.querySelector('#folder-purpose')).not.toBeNull()
   expect(document.querySelector('#desktop-mount-path')).toBeNull()
-  expect(document.body.textContent).toContain('Could not load folder choice')
+  expect(document.body.textContent).toContain('Could not check folders')
   expect(document.body.textContent).not.toContain('/private/detail')
   document.querySelector<HTMLButtonElement>('button[aria-label="Try again"]')!.click()
   await vi.waitFor(() => expect(pending).toHaveLength(1))

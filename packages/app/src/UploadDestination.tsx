@@ -38,7 +38,7 @@ export function UploadDestination(props: {
         const [settings, locations] = await Promise.all([connection.fetchMountSettings(), connection.fetchMountLocations()])
         return { settings, locations }
       } catch (cause) {
-        throw pageLoadFailure(cause, message('request.storageLoadFailed'))
+        throw pageLoadFailure(cause, message('folders.choiceFailed'))
       }
     })
   })

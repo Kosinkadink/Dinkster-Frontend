@@ -530,12 +530,9 @@ export function StorageFolders(props: {
     const knownPath = () => place.location?.path ?? (place.mount ? path(place.mount) : undefined)
     return <span class="storage-place-facts">
       <Show when={knownPath()} fallback={
-        <Show when={place.mount && locationsPage.pending() && locations() === undefined} fallback={
-          <Show when={place.mount && locationsPage.error() && !isAccessRefusal(locationsPage.error()) && locations() === undefined}>
-            <ProductInlineProblem message={message('storagePanel.pathsFailed')} retryDisabled={locationsPage.pending()}
-              onRetry={() => { void locationsPage.load(locationsRead()) }} />
-          </Show>
-        }><span class="storage-folder-path dinkster-description">{message('storagePanel.readingPath')}</span></Show>
+        <Show when={place.mount && locationsPage.pending() && locations() === undefined}>
+          <span class="storage-folder-path dinkster-description">{message('storagePanel.readingPath')}</span>
+        </Show>
       }>{(value) => <FolderPath value={value()} />}</Show>
       <Show when={placeFiles(place) !== undefined}><span class="storage-place-files">{message('storagePanel.files', { count: placeFiles(place)! })}</span></Show>
     </span>
@@ -767,13 +764,21 @@ export function StorageFolders(props: {
 
   const hasKnown = () => settings() !== undefined || models() !== undefined
   const headingStatus = () => {
-    if (settingsPage.error() && settings() === undefined) {
-      return <ProductInlineProblem message={message('storagePanel.mountsFailed')} retryDisabled={settingsPage.pending()}
-        onRetry={() => { void settingsPage.load(settingsRead()) }} />
+    const settingsFailed = settingsPage.error() !== undefined && settings() === undefined
+    const modelsFailed = modelsPage.error() !== undefined && !isAccessRefusal(modelsPage.error()) && models() === undefined
+    const locationsFailed = locationsPage.error() !== undefined && !isAccessRefusal(locationsPage.error()) && locations() === undefined
+    if (settingsFailed || modelsFailed) {
+      return <ProductInlineProblem message={message('storagePanel.mountsFailed')}
+        retryDisabled={settingsPage.pending() || modelsPage.pending() || locationsPage.pending()}
+        onRetry={() => {
+          if (settingsFailed) void settingsPage.load(settingsRead())
+          if (modelsFailed) void modelsPage.load(modelsRead())
+          if (locationsFailed) void locationsPage.load(locationsRead())
+        }} />
     }
-    if (modelsPage.error() && !isAccessRefusal(modelsPage.error()) && models() === undefined) {
-      return <ProductInlineProblem message={message('storagePanel.modelsFailed')} retryDisabled={modelsPage.pending()}
-        onRetry={() => { void modelsPage.load(modelsRead()) }} />
+    if (locationsFailed) {
+      return <ProductInlineProblem message={message('storagePanel.pathsFailed')} retryDisabled={locationsPage.pending()}
+        onRetry={() => { void locationsPage.load(locationsRead()) }} />
     }
     if ((settingsPage.pending() && settings() === undefined) || (modelsPage.pending() && models() === undefined)) {
       return message('storagePanel.readingFolders')

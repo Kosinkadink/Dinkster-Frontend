@@ -1233,10 +1233,11 @@ it('draws known places before slower reads finish and retries failed location re
   expect(root.querySelector('[data-mount-id="outputs"]')?.textContent).toContain('Reading path...')
   rejectLocations(new Error('Could not read paths'))
   await vi.waitFor(() =>
-    expect(root.querySelector('[data-mount-id="outputs"]')?.textContent).toContain('Could not read paths'),
+    expect(root.querySelector('.storage-places-heading')?.textContent).toContain('Could not read paths'),
   )
   expect(root.querySelector('[data-mount-id="outputs"]')).not.toBeNull()
-  root.querySelector<HTMLButtonElement>('[data-mount-id="outputs"] button[aria-label="Try again"]')!.click()
+  expect(root.querySelector('[data-mount-id="outputs"]')?.textContent).not.toContain('Could not read paths')
+  root.querySelector<HTMLButtonElement>('.storage-places-heading button[aria-label="Try again"]')!.click()
   await vi.waitFor(() => expect(locationCalls).toBe(2))
   resolveLocations({ mounts: [{ ...mounts[0]!, path: '/data/outputs' }] })
   resolveModels({ settings: { locations: [] }, locations: [], changesAllowed: true })
