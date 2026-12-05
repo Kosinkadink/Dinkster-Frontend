@@ -795,6 +795,49 @@ it('morphs a fold with its wire attached while committed hit geometry changes im
   }
 })
 
+it('replaces a node type without painting the previous type during disclosure motion', () => {
+  let now = 0
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+  const { ctx, calls } = recordingCtx()
+  const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+  const scene = (type: string, collapsed = false) => {
+    const document = loadDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'replacement', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Replacement', nextOrdinal: 2,
+        nodes: { n: { id: 'n', type, values: type === 'PSection' ? { steps: 20 } : { value: 0, width: 640, height: 384 } } },
+        links: {}, nets: {}, reroutes: {} } },
+      view: { graphs: { g0: { nodes: { n: { position: { x: 40, y: 40 }, collapsed } } } } },
+    } as never).document!
+    return buildScene({ document, graphId: 'g0', resolve: (type) => synthetic.get(type), tokens: defaultTokens, measure, widgetMeasure })
+  }
+  try {
+    const known = scene('PSection')
+    const raw = scene('SolidMask')
+    for (const interrupted of [false, true]) {
+      renderer.setScene(known)
+      if (interrupted) {
+        renderer.setScene(scene('PSection', true), true)
+        now += 40
+        renderer.renderNow()
+      }
+      renderer.setScene(raw, true)
+      calls.length = 0
+      renderer.renderNow()
+      const painted = renderer.nodeForPaint(renderer.getScene().nodes[0]!)
+      expect(painted.layout).toEqual(raw.nodes[0]!.layout)
+      const text = calls.filter((call) => call.method === 'fillText').map((call) => String(call.args[0]))
+      expect(text).toEqual(expect.arrayContaining(['value', '0', 'width', '640', 'height', '384']))
+      expect(text).not.toContain('Sampling')
+      renderer.setScene(known, true)
+      renderer.renderNow()
+      expect(renderer.nodeForPaint(renderer.getScene().nodes[0]!).layout).toEqual(known.nodes[0]!.layout)
+    }
+  } finally {
+    renderer.dispose()
+    clock.mockRestore()
+  }
+})
+
 it('fades node, section and editor content during opening and finishes with the box', () => {
   let now = 0
   const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)

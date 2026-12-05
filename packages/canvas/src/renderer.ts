@@ -1117,6 +1117,7 @@ export class CanvasRenderer {
       for (const node of this.scene.nodes) {
         const before = oldNodes.get(node.id)
         if (before === undefined) this.placements.set(node.id, { started: now, fromWire: this.placementWires.has(node.id) })
+        else if (before.node.type !== node.node.type) this.folds.delete(node.id)
         else if (before.layout !== node.layout && foldChanged(before.layout, node.layout)) {
           const active = this.folds.get(node.id)
           const initial = active === undefined ? undefined : foldForPaint(active.from, active.to, now - active.started, active.initial)
