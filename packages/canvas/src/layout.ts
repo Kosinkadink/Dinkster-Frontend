@@ -2813,7 +2813,7 @@ export function layoutBoundaryNode(
       height,
       ...(direction === 'in' ? { input: portSlot } : { output: { ...portSlot, index: pins.length } }),
     })
-    if (slot.pinless !== true) pins.push({ address: { port: slot.id }, portId: slot.id, direction, y: y + height / 2, type, ...(slot.repeatChoice === undefined ? {} : { repeatChoice: slot.repeatChoice }), ...(slot.regionIndex ? { regionIndex: true } : {}), ...(slot.regionUntil ? { regionUntil: true } : {}), ...(slot.acceptsList ? { acceptsList: true } : {}) })
+    if (slot.pinless !== true) pins.push({ address: { port: slot.id }, portId: slot.id, label, direction, y: y + height / 2, type, ...(slot.repeatChoice === undefined ? {} : { repeatChoice: slot.repeatChoice }), ...(slot.regionIndex ? { regionIndex: true } : {}), ...(slot.regionUntil ? { regionUntil: true } : {}), ...(slot.acceptsList ? { acceptsList: true } : {}) })
     y += height
   }
   {

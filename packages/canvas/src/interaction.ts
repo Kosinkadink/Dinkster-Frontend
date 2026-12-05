@@ -76,6 +76,7 @@ import {
   type BoundaryItem,
   type Json,
   type JsonObject,
+  type DiagnosticRef,
   type MaterializeFrame,
   type EffectiveLinkIdentity,
   type LinkEndpoint,
@@ -1434,6 +1435,12 @@ export interface WireDropPin {
   readonly y: number
   readonly nodeTop: number
   readonly nodeBottom: number
+  readonly nodeId?: string
+  readonly sourceName?: string
+  readonly receiverName?: string
+  readonly inputName?: string
+  readonly receiver?: DiagnosticRef
+  readonly receiverInstancePath?: readonly string[]
 }
 
 export interface InteractionHost {
@@ -1498,7 +1505,7 @@ export interface InteractionHost {
     readonly to: JsonObject
     readonly acceptsList: boolean
     readonly materialize: readonly MaterializeStep[]
-    readonly input: { readonly x: number; readonly y: number; readonly nodeTop: number; readonly nodeBottom: number }
+    readonly input: WireDropPin
   }): void
   /** Double-click on an ordinary link; the host chooses reroute vs node splice. */
   onLinkDoubleClick?(context: LinkDoubleClickContext, screenX: number, screenY: number): void
@@ -5629,10 +5636,40 @@ export class InteractionController {
     const boundaryLegal =
       hit.kind === 'boundary-pin' && hit.regionIndex !== true && hit.regionUntil !== true && g.dropTargets.has(boundaryTargetKey(hit.bnode.side, hit.item))
     if (requireLegalTarget && dropEnd === undefined && !boundaryLegal) return false
+    const previousSource = g.rewireLinkId === undefined ? undefined : scene.links.find((link) => link.id === g.rewireLinkId)?.from
+    const sourceNodeId = g.fromPort?.node ?? g.fromTap?.node ?? g.netRewire?.source?.node ??
+      (previousSource !== undefined && 'node' in previousSource ? previousSource.node : undefined)
+    const sourceNode = g.seeking === 'out' && (hit.kind === 'pin' || hit.kind === 'widgetTap') ? hit.node
+      : scene.nodes.find((node) => node.id === sourceNodeId)
+    const receiverNode = g.seeking === 'in' && hit.kind === 'pin' ? hit.node
+      : scene.nodes.find((node) => node.id === g.intoPort?.node)
+    const receiverPin = g.seeking === 'in' && hit.kind === 'pin' ? hit.pin
+      : receiverNode?.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === g.intoPort?.port)
+    const sourceBoundary = g.seeking === 'out' && hit.kind === 'boundary-pin' ? hit.bnode
+      : g.boundaryRewire !== undefined ? scene.boundaryNodes.find((node) => node.side === 'inputs')
+      : g.boundarySource?.side === 'inputs' || previousSource?.kind === 'boundary' && previousSource.side === 'inputs'
+        ? scene.boundaryNodes.find((node) => node.side === 'inputs') : undefined
+    const receiverBoundary = g.seeking === 'in' && hit.kind === 'boundary-pin' ? hit.bnode
+      : g.boundarySource?.side === 'outputs' ? scene.boundaryNodes.find((node) => node.side === 'outputs') : undefined
+    const boundaryReceiverPin = receiverBoundary?.layout.pins.find((candidate) => candidate.portId ===
+      (g.seeking === 'in' && hit.kind === 'boundary-pin' ? hit.item : g.boundarySource?.item))
+    const sourceName = sourceNode?.layout.title ?? sourceBoundary?.layout.title
+    const receiverName = receiverNode?.layout.title ?? receiverBoundary?.layout.title
+    const inputName = receiverPin?.label ?? boundaryReceiverPin?.label
+    const names = {
+      ...(sourceName === undefined ? {} : { sourceName }),
+      ...(receiverName === undefined ? {} : { receiverName }),
+      ...(inputName === undefined ? {} : { inputName }),
+      ...(receiverNode?.source === undefined ? {} : { receiverInstancePath: receiverNode.source.instancePath }),
+      ...(receiverNode === undefined ? {} : { receiver: {
+        graphId: receiverNode.source?.graphId ?? scene.graphId, nodeId: receiverNode.source?.nodeId ?? receiverNode.id,
+        ...(receiverPin === undefined ? {} : { portId: receiverPin.portId, direction: 'input' as const }),
+      } }),
+    }
     const pin: WireDropPin | undefined = hit.kind === 'pin' || hit.kind === 'widgetTap'
-      ? { x: hit.x, y: hit.y, nodeTop: hit.node.y, nodeBottom: hit.node.y + hit.node.layout.height }
+      ? { ...names, nodeId: hit.node.id, x: hit.x, y: hit.y, nodeTop: hit.node.y, nodeBottom: hit.node.y + hit.node.layout.height }
       : hit.kind === 'boundary-pin'
-        ? { x: hit.x, y: hit.y, nodeTop: hit.bnode.y, nodeBottom: hit.bnode.y + hit.bnode.layout.height }
+        ? { ...names, x: hit.x, y: hit.y, nodeTop: hit.bnode.y, nodeBottom: hit.bnode.y + hit.bnode.layout.height }
         : undefined
     if (g.moved && pin !== undefined && dropEnd === undefined && !boundaryLegal) {
       if (g.fromTap !== undefined && hit.kind === 'boundary-pin' && hit.bnode.side === 'inputs') {
@@ -5669,7 +5706,7 @@ export class InteractionController {
         this.host.onLinkTypeRefused?.({
           fromType, toType, from: { ...from }, to: { ...to }, acceptsList: input.acceptsList === true,
           materialize: [g.fixedMaterialize, pinMaterialize(hit.node.id, hit.pin)].filter((step): step is MaterializeStep => step !== undefined),
-          input: { x: inputNode.x, y: inputNode.y + input.y, nodeTop: inputNode.y, nodeBottom: inputNode.y + inputNode.layout.height },
+          input: { ...names, nodeId: inputNode.id, x: inputNode.x, y: inputNode.y + input.y, nodeTop: inputNode.y, nodeBottom: inputNode.y + inputNode.layout.height },
         })
         return
       }

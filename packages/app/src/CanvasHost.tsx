@@ -1739,6 +1739,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const message = useAppMessage()
   const locale = useSignal(activeLocale)
   const tooltipOwner = Symbol('canvas-host')
+  const wireRefusalOwner = Symbol('wire-refusal')
   const [occurrencePlanner, setOccurrencePlanner] = createSolidSignal(props.occurrencePlanner)
   const [gestureRefusal, setGestureRefusal] = createSolidSignal<{
     readonly id: number
@@ -1748,6 +1749,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly maxHeight: number
     readonly contentMaxHeight: number
     readonly input?: WireDropPin
+    readonly document?: WorkflowDocument
     readonly read?: {
       readonly choices: readonly { readonly label: string; readonly invocation: CommandInvocation }[]
       readonly valid: () => boolean
@@ -1762,6 +1764,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const hadFocus = refusalElement?.contains(document.activeElement) === true
     setReaderMenu(undefined)
     setGestureRefusal(undefined)
+    props.app.clearProblems(wireRefusalOwner)
     if (restoreFocus && hadFocus && refusalFocus?.isConnected) refusalFocus.focus()
   }
   const closeReaderMenu = (): void => {
@@ -1792,6 +1795,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const [previewPointer, setPreviewPointer] = createSolidSignal<{ readonly x: number; readonly y: number }>()
   let canvasEl!: HTMLCanvasElement
   let minimapEl!: HTMLCanvasElement
+  let canvasRenderer: CanvasRenderer | undefined
   const tabs = useSignal(props.app.tabs)
   const globalActiveTabId = useSignal(props.app.activeTabId)
   // When hosted inside a split group, this editor shows the group's active
@@ -1851,6 +1855,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const y = Math.max(12, Math.min(point.y + 12, window.innerHeight - 120))
     setReaderMenu(undefined)
     refusalFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
+    const tab = activeTab()
     setGestureRefusal({
       id: ++gestureRefusalId,
       diagnostic,
@@ -1859,20 +1864,40 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       maxHeight: Math.max(0, window.innerHeight - y - 12),
       contentMaxHeight: Math.max(0, window.innerHeight - y - 34),
       ...(wire?.input === undefined ? {} : { input: wire.input }),
+      ...(wire === undefined || tab === undefined ? {} : { document: tab.store.doc }),
       ...(wire?.read === undefined ? {} : { read: wire.read }),
     })
+    const receiver = wire?.input?.receiver
+    props.app.replaceProblems(wireRefusalOwner, receiver?.nodeId === undefined || tab === undefined ? [] : [{
+      ...diagnostic,
+      refs: [receiver],
+      anchor: { occurrence: { instancePath: (wire?.input?.receiverInstancePath ?? viewInstancePath(tab) ?? []).map(asNodeId), node: asNodeId(receiver.nodeId) } },
+    }])
     if (gestureRefusalTimer !== undefined) clearTimeout(gestureRefusalTimer)
     if (wire?.read === undefined) gestureRefusalTimer = setTimeout(() => dismissRefusal(), 4_000)
+  }
+
+  const wireTypeRefusalText = (from: TypeExpr, to: TypeExpr, pin: WireDropPin): string => {
+    const tab = activeTab()
+    const names = tab === undefined ? undefined : props.app.registryForTab(tab)?.typeDisplayNames
+    if (pin.receiverName === undefined || pin.sourceName === undefined)
+      return `Expected ${typeProblemWords(to, 'value', names)}; got ${typeProblemWords(from, 'value', names)}.`
+    const fromList = cardinalityOf(from) === 'list'
+    const toList = cardinalityOf(to) === 'list'
+    return message('canvas.wire.typeRefused', {
+      receiver: pin.inputName === undefined ? pin.receiverName : `${pin.receiverName} ${pin.inputName}`,
+      sender: pin.sourceName,
+      expected: fromList && !toList ? 'one value' : typeProblemWords(to, 'value', names),
+      actual: fromList && !toList ? 'a list' : !fromList && toList ? 'one value' : typeProblemWords(from, 'value', names),
+    })
   }
 
   const showWireRefusal = (diagnostics: readonly Diagnostic[], pin: WireDropPin, types?: { readonly from: TypeExpr; readonly to: TypeExpr }): void => {
     const diagnostic = diagnostics[0]
     if (diagnostic === undefined) return
     if (diagnostic.code === 'Frozen') { showGestureRefusal(diagnostics); return }
-    const tab = activeTab()
-    const names = tab === undefined ? undefined : props.app.registryForTab(tab)?.typeDisplayNames
     const text = diagnostic.code === 'wire.typeRefused' && types !== undefined
-      ? `Expected ${typeProblemWords(types.to, 'value', names)}; got ${typeProblemWords(types.from, 'value', names)}.`
+      ? wireTypeRefusalText(types.from, types.to, pin)
       : diagnostic.code === 'boundary.tapUnsupported'
         ? diagnostic.message
       : message(diagnostic.code === 'wire.direction' ? 'canvas.wire.direction'
@@ -1886,6 +1911,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const rect = canvasEl.getBoundingClientRect()
     const viewport = editorViewport()
     showGestureRefusal([{ ...diagnostic, message: text }], { input: {
+      ...pin,
       x: rect.left + viewport.x + pin.x * viewport.scale,
       y: rect.top + viewport.y + pin.y * viewport.scale,
       nodeTop: rect.top + viewport.y + pin.nodeTop * viewport.scale,
@@ -1923,6 +1949,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
   onCleanup(() => {
     if (gestureRefusalTimer !== undefined) clearTimeout(gestureRefusalTimer)
+    props.app.clearProblems(wireRefusalOwner)
   })
 
   // The ACTIVE tab's backend schema registry (backends are never merged; a
@@ -1956,7 +1983,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   createEffect(() => {
     docTick(); registry(); tabTargets()
     const refusal = gestureRefusal()
-    if (refusal?.read !== undefined && !refusal.read.valid()) dismissRefusal()
+    if ((refusal?.document !== undefined && refusal.document !== activeTab()?.store.doc) ||
+        (refusal?.read !== undefined && !refusal.read.valid())) dismissRefusal()
   })
   onMount(() => {
     const outside = (event: PointerEvent): void => {
@@ -3653,6 +3681,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       defaultTokens,
       (args) => widgetPainter()(args),
     )
+    canvasRenderer = renderer
     const updateTheme = () => {
       const theme = document.documentElement.dataset['theme'] === 'light' ? 'light' : 'dark'
       renderer.setColors(canvasColorsForTheme(theme), canvasTypePaintForTheme(theme))
@@ -4709,6 +4738,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const rect = canvasEl.getBoundingClientRect()
         const viewport = renderer.getViewport()
         const input = {
+          ...context.input,
           x: rect.left + viewport.x + context.input.x * viewport.scale,
           y: rect.top + viewport.y + context.input.y * viewport.scale,
           nodeTop: rect.top + viewport.y + context.input.nodeTop * viewport.scale,
@@ -4716,7 +4746,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }
         let committing = false
         showGestureRefusal([diag('warning', 'command', 'wire.typeRefused',
-          `Expected ${typeProblemWords(context.toType, 'value', reg.typeDisplayNames)}; got ${typeProblemWords(context.fromType, 'value', reg.typeDisplayNames)}.`)], {
+          wireTypeRefusalText(context.fromType, context.toType, context.input))], {
           input,
           ...(choices.length === 0 ? {} : { read: {
             choices, valid,
@@ -7551,7 +7581,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           : undefined
       const currentDiagnostics = composeCanvasProblemDiagnostics({
         owned: problems().filter((diagnostic) =>
-          diagnostic.owner === tab.id && (diagnostic.origin === 'compile' || diagnostic.origin === 'validation' || diagnostic.origin === 'import' || diagnostic.code === 'schema.unreadableNode')),
+          diagnostic.owner === wireRefusalOwner ||
+          (diagnostic.owner === tab.id && (diagnostic.origin === 'compile' || diagnostic.origin === 'validation' || diagnostic.origin === 'import' || diagnostic.code === 'schema.unreadableNode'))),
         scene: instanceDiagnostics(),
         ...(tab.execution && exec?.artifact !== undefined ? { artifact: exec.artifact.diagnostics } : {}),
         ...(exec === undefined ? {} : { execution: executionProblemDiagnostics(exec) }),
@@ -10089,9 +10120,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                   element.style.width = `${element.getBoundingClientRect().width - Math.max(0, unusedWidth)}px`
                 }
                 const size = element.getBoundingClientRect()
+                const node = canvasRenderer?.getScene().nodes.find((node) => node.id === input.nodeId)
+                const bounds = node === undefined ? undefined : canvasRenderer?.getNodeBadgeBounds(node)
+                const viewport = editorViewport()
+                const nodeTop = bounds === undefined ? input.nodeTop : canvas.top + viewport.y + bounds.y * viewport.scale
+                const nodeBottom = bounds === undefined ? input.nodeBottom : canvas.top + viewport.y + (bounds.y + bounds.height) * viewport.scale
                 const placement = placeFloatingSurface({
                   surface: size,
-                  anchor: { left: input.x, right: input.x, top: input.nodeTop, bottom: input.nodeBottom },
+                  anchor: { left: input.x, right: input.x, top: nodeTop, bottom: nodeBottom },
                   bounds: canvas, direction: 'block', margin: 12, gap: 6,
                 })
                 const controls = [...(canvasEl.closest('.canvas-stage')?.querySelectorAll<HTMLElement>(
@@ -10100,7 +10136,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                   placement.left < box.right && placement.left + placement.width > box.left)
                 let top = placement.top
                 for (const box of controls.sort((a, b) => b.top - a.top)) {
-                  if (top < box.bottom && top + size.height > box.top) top = Math.min(input.nodeTop, box.top) - size.height - 6
+                  if (top < box.bottom && top + size.height > box.top) top = Math.min(nodeTop, box.top) - size.height - 6
                 }
                 element.style.left = `${placement.left}px`
                 element.style.top = `${Math.max(canvas.top + 12, top)}px`
