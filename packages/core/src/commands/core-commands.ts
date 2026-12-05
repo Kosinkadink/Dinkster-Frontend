@@ -2065,7 +2065,7 @@ const viewSetSubgraphFrame: CommandDefinition = {
       for (const [side, displaced] of Object.entries(previousBoundary ?? {})) {
         const current = tx.current.view.graphs[params.graphId]?.boundary?.[side as 'inputs' | 'outputs']
         if (current?.position?.x !== displaced.after.x || current.position.y !== displaced.after.y) continue
-        if (displaced.before === undefined) tx.remove(['view', 'graphs', params.graphId, 'boundary', side, 'position'])
+        if (displaced.before === undefined) tx.remove(['view', 'graphs', params.graphId, 'boundary', side])
         else tx.set(['view', 'graphs', params.graphId, 'boundary', side, 'position'], displaced.before)
       }
     }

@@ -52,9 +52,9 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
         else original.set(path, displacement.before)
       }
       for (const [side, displacement] of Object.entries(stored?.boundaryNeighbours ?? {})) {
-        const path = ['view', 'graphs', graphId, 'boundary', side, 'position']
+        const path = ['view', 'graphs', graphId, 'boundary', side]
         if (displacement.before === undefined) original.remove(path)
-        else original.set(path, displacement.before)
+        else original.set([...path, 'position'], displacement.before)
       }
       const scene = sceneOf(original.current, graphId)
       const frame = scene.nodes.find((node) => node.id === id && node.source === undefined)

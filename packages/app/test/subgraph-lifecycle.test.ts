@@ -83,6 +83,7 @@ describe('subgraph lifecycle app plans', () => {
       const dispatch = async (command: string, params: Json) => {
         const invocation = { command, params }
         expect((await (background ? app.dispatchEditInBackground(tab, invocation) : app.dispatchTo(tab, invocation))).ok).toBe(true)
+        expect(loadDocument(tab.store.doc).diagnostics).toEqual([])
       }
       const toggle = (nodeId: string, open: boolean) => dispatch('view.setSubgraphFrame', { graphId: 'body', nodeId, open })
       const rootScene = () => CanvasRenderer.sceneWithBodyRegions(buildScene({ document: tab.store.doc, graphId: 'root',
