@@ -153,7 +153,7 @@ export interface RegionProgress {
   readonly finishedIterations?: number
   readonly stoppedAtLimit?: boolean
   /** Per-iteration lifecycle keyed by zero-based iteration index. */
-  readonly iterationStates?: Readonly<Record<number, 'running' | 'completed'>>
+  readonly iterationStates?: Readonly<Record<number, 'running' | 'completed' | 'failed' | 'cancelled'>>
 }
 
 /**
@@ -230,7 +230,7 @@ export type NormalizedEvent =
       readonly timestamp: number
       readonly runtimeNodeId: string
       readonly iteration: number
-      readonly state: 'running' | 'completed'
+      readonly state: 'running' | 'completed' | 'failed' | 'cancelled'
     }
   | {
       readonly kind: 'regionFinished'
