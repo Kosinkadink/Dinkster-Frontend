@@ -179,6 +179,7 @@ export function ComboPicker(props: Omit<WidgetEditorImplementationProps, 'editor
   const ed = props.state
   const multi = props.multi
   const spec = ed.spec!
+  const remoteMulti = multi && spec.remote !== undefined
   const repeat = ed.target.kind === 'input' && ed.target.repeatPin !== undefined
   // A leaving value's choice shows the pin it gives: a list for collecting, one value for the last.
   const leavingPin = (value: string | number | boolean): { readonly color: string; readonly shape: 'circle' | 'diamond' } | undefined => {
@@ -280,10 +281,12 @@ export function ComboPicker(props: Omit<WidgetEditorImplementationProps, 'editor
     <Show when={repeat && props.commitError()}>{(error) => <ProductNotice tone="error" testId="widget-commit-error">{error()}</ProductNotice>}</Show>
     <Show when={multi}><div class="multi-combo-values" data-testid="multi-combo-values"><For each={values()} fallback={<span class="combo-status">{message('choiceList.noneSelected')}</span>}>{(value, valueIndex) => <button type="button" class="multi-combo-value" classList={{ chip: spec.options['chip'] === true }} data-testid="multi-combo-value" data-oov={oov(value)} aria-label={message('choiceList.remove', { label: label(value) })} onClick={() => mutateValues((current) => current.filter((_item, candidate) => candidate !== valueIndex()))}>{label(value)}</button>}</For></div><ProductScrollbar /></Show>
     <Show when={!repeat}><ProductTextInput id={multi ? 'multi-combo-search-control' : 'combo-search-control'} aria-label={message('choiceList.search')} spellcheck={false} data-testid={multi ? 'multi-combo-search' : 'combo-search'} placeholder={multi && typeof spec.options['placeholder'] === 'string' ? spec.options['placeholder'] : message('choiceList.searchPlaceholder')} ref={(el) => queueMicrotask(() => el.focus())} value={query()} onInput={(event) => { highlightSource = 'keyboard'; setQuery(event.currentTarget.value); setIndex(0) }} onKeyDown={onKeyDown} /></Show>
+    <div class="combo-results" classList={{ 'combo-results-fixed': remoteMulti }}>
     <Show when={folder().length > 0}><div class="combo-folder-navigation" data-testid="combo-folder-navigation"><ProductButton size="compact" aria-label={message('choiceList.parent')} onMouseDown={(event) => event.preventDefault()} onClick={() => openFolder(folder().slice(0, -1))}><Icon icon={ChevronLeft} />{message('choiceList.back')}</ProductButton><span>{folder().join(' / ')}</span></div></Show>
-    <Show when={remoteStatus()}>{(status) => <div class="combo-status" data-tone={retryRemote() && !refreshing() ? 'error' : 'busy'} role="status">{status()}</div>}</Show>
+    <Show when={!remoteMulti && remoteStatus()}>{(status) => <div class="combo-status" data-tone={retryRemote() && !refreshing() ? 'error' : 'busy'} role="status">{status()}</div>}</Show>
     <Show when={ed.target.kind === 'local' ? ed.target.list : undefined}>{(list) => <div class="combo-status" data-tone="error" role="status" data-testid="combo-lookup-state">{message(list().state === 'stale' ? 'choiceList.refreshFailed' : list().state === 'paused' ? 'choiceList.paused' : 'choiceList.loadFailed')}</div>}</Show>
     <div class="combo-options" role="listbox" aria-label={message('choiceList.options', { label: ed.label })} aria-multiselectable={multi ? 'true' : undefined}>
+      <Show when={remoteMulti && remoteStatus()}>{(status) => <div class="combo-status" data-tone={retryRemote() && !refreshing() ? 'error' : 'busy'} role="status">{status()}</div>}</Show>
       <Show when={window().hiddenBefore > 0}>
         <button type="button" class="combo-status combo-page" data-testid="combo-earlier" onMouseDown={(event) => event.preventDefault()} onClick={() => pageTo(window().start - 1)}>{message('choiceList.earlier', { count: window().hiddenBefore })}</button>
       </Show>
@@ -301,14 +304,15 @@ export function ComboPicker(props: Omit<WidgetEditorImplementationProps, 'editor
       </Show>
     </div>
     <ProductScrollbar />
-    <Show when={!refreshing() && (spec.remote?.refreshButton === true || retryRemote() || (ed.target.kind === 'local' && ed.target.list?.retry !== undefined))}>
+    </div>
+    <Show when={!remoteMulti && !refreshing() && (spec.remote?.refreshButton === true || retryRemote() || (ed.target.kind === 'local' && ed.target.list?.retry !== undefined))}>
       <ProductActionFooter>
         <Show when={ed.target.kind === 'local' ? ed.target.list?.retry : undefined}>{(retry) => <ProductButton icon={RotateCw} size="compact" data-testid="combo-try-again" onMouseDown={(event) => event.preventDefault()} onClick={() => { retry()(); props.close() }}>{message('common.tryAgain')}</ProductButton>}</Show>
         <Show when={spec.remote?.refreshButton === true || retryRemote()}><ProductButton icon={RotateCw} labels={[message('common.tryAgain'), message('choiceList.refresh')]} size="compact" disabled={refreshing()} data-testid={multi ? 'multi-combo-refresh' : 'remote-refresh'} onMouseDown={(event) => event.preventDefault()} onClick={() => load(true)}>{message(retryRemote() ? 'common.tryAgain' : 'choiceList.refresh')}</ProductButton></Show>
       </ProductActionFooter>
     </Show>
     <Show when={editable}><ProductActionFooter><ProductButton icon={Pencil} onClick={() => setAuthoring(true)}>{message('choiceList.edit')}</ProductButton></ProductActionFooter></Show>
-    <Show when={multi}><ProductActionFooter><ProductButton data-testid="multi-combo-cancel" onClick={props.close}><Icon icon={X} />{message('choiceList.cancel')}</ProductButton><ProductButton icon={CircleX} data-testid="multi-combo-clear" onClick={() => mutateValues(() => [])}>{message('choiceList.clear')}</ProductButton><ProductButton variant="primary" data-testid="multi-combo-apply" onClick={() => props.commitValue(values())}><Icon icon={Check} />{message('choiceList.apply')}</ProductButton></ProductActionFooter></Show>
+    <Show when={multi}><ProductActionFooter class={remoteMulti ? 'combo-action-footer' : undefined} status={<Show when={remoteMulti}><span class="combo-refresh-place"><Show when={spec.remote?.refreshButton === true || retryRemote()}><ProductButton icon={RotateCw} labels={[message('common.tryAgain'), message('choiceList.refresh')]} size="compact" disabled={refreshing() || props.commitPending() || remote() === undefined} data-testid="multi-combo-refresh" onMouseDown={(event) => event.preventDefault()} onClick={() => load(true)}>{message(retryRemote() ? 'common.tryAgain' : 'choiceList.refresh')}</ProductButton></Show></span></Show>}><ProductButton size={remoteMulti ? 'compact' : 'control'} data-testid="multi-combo-cancel" onClick={props.close}><Icon icon={X} />{message('choiceList.cancel')}</ProductButton><ProductButton size={remoteMulti ? 'compact' : 'control'} icon={CircleX} data-testid="multi-combo-clear" onClick={() => mutateValues(() => [])}>{message('choiceList.clear')}</ProductButton><ProductButton size={remoteMulti ? 'compact' : 'control'} variant="primary" data-testid="multi-combo-apply" onClick={() => props.commitValue(values())}><Icon icon={Check} />{message('choiceList.apply')}</ProductButton></ProductActionFooter></Show>
     <ProductScrollbar inside />
   </div></Show>
 }
