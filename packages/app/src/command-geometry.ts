@@ -60,9 +60,6 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
       const frame = scene.nodes.find((node) => node.id === id && node.source === undefined)
       if (frame?.frame === undefined) continue
       const gap = input(working, graphId).tokens.padX * 2
-      const uncoveredBoundaries = scene.boundaryNodes.filter((node) => node.x >= frame.x + frame.layout.width ||
-        node.x + node.layout.width <= frame.x || node.y >= frame.y + frame.layout.height ||
-        node.y + node.layout.height <= frame.y)
       const distances = { left: 0, right: 0, top: 0, bottom: 0 }
       const candidates = [
         ...scene.nodes.filter((node) => node.id !== id && node.source === undefined).map((node) => ({
@@ -70,10 +67,17 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
         })),
         ...scene.boundaryNodes.map((node) => ({ ...node, id: node.side, boundary: node.side, headerOffset: 0 })),
       ]
-      const displaced = candidates.flatMap((node) => {
-        if (node.x >= frame.x + frame.layout.width ||
-          node.x + node.layout.width <= frame.x || node.y >= frame.y + frame.layout.height ||
-          node.y + node.layout.height <= frame.y) return []
+      const uncovered = candidates.filter((node) => node.x >= frame.x + frame.layout.width ||
+        node.x + node.layout.width <= frame.x || node.y >= frame.y + frame.layout.height ||
+        node.y + node.layout.height <= frame.y)
+      const displaced: { node: typeof candidates[number]; side: keyof typeof distances; extraX: number }[] = []
+      const placed = ({ node, side, extraX }: typeof displaced[number], distance = distances[side]) => ({
+        x: node.x + extraX + (side === 'left' ? -distance : side === 'right' ? distance : 0),
+        y: node.y + (side === 'top' ? -distance : side === 'bottom' ? distance : 0),
+        layout: node.layout,
+      })
+      for (const node of candidates) {
+        if (uncovered.includes(node)) continue
         const wallSide = node.boundary ?? (scene.links.some((link) => link.from.kind === 'port' && link.from.node === id &&
           link.to.kind === 'port' && link.to.node === node.id) ? 'outputs' :
           scene.links.some((link) => link.to.kind === 'port' && link.to.node === id &&
@@ -84,35 +88,47 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
           { side: 'top' as const, distance: node.y + node.layout.height - frame.y + gap },
           { side: 'bottom' as const, distance: frame.y + frame.layout.height - node.y + gap },
         ].filter((choice) => wallSide === undefined || choice.side !== (wallSide === 'outputs' ? 'left' : 'right')).map((choice) => {
-          if (wallSide === undefined) return { ...choice, extraX: 0 }
           // Connected neighbours keep their wires outside the wall's contents and header.
-          const extraX = choice.side === 'top' || choice.side === 'bottom' ? wallSide === 'outputs'
+          const extraX = wallSide !== undefined && (choice.side === 'top' || choice.side === 'bottom') ? wallSide === 'outputs'
             ? Math.max(0, frame.x + frame.layout.width + gap - node.x)
             : Math.min(0, frame.x - node.layout.width - gap - node.x) : 0
-          let distance = node.boundary === undefined ? choice.distance : Math.max(choice.distance, distances[choice.side])
-          for (const other of uncoveredBoundaries) {
-            const x = node.x + extraX + (choice.side === 'left' ? -distance : choice.side === 'right' ? distance : 0)
-            const y = node.y + (choice.side === 'top' ? -distance : choice.side === 'bottom' ? distance : 0)
-            if (x >= other.x + other.layout.width || x + node.layout.width <= other.x ||
-              y >= other.y + other.layout.height || y + node.layout.height <= other.y) continue
-            // An uncovered box stays put; choose the shortest route that also clears it.
-            distance = choice.side === 'left' ? node.x + node.layout.width - other.x + gap :
-              choice.side === 'right' ? other.x + other.layout.width - node.x + gap :
-              choice.side === 'top' ? node.y + node.layout.height - other.y + gap :
-              other.y + other.layout.height - node.y + gap
+          const group = [...displaced.filter((entry) => entry.side === choice.side), { node, side: choice.side, extraX }]
+          const obstacles = [...uncovered, ...displaced.filter((entry) => entry.side !== choice.side).map((entry) => placed(entry))]
+          const minimum = Math.max(choice.distance, distances[choice.side])
+          let distance = minimum
+          const next = placed(group[group.length - 1]!, distance)
+          if (group.slice(0, -1).some((entry) => {
+            const other = placed(entry, distance)
+            return next.x < other.x + other.layout.width && next.x + node.layout.width > other.x &&
+              next.y < other.y + other.layout.height && next.y + node.layout.height > other.y
+          })) return { ...choice, distance, extraX, cost: Infinity }
+          let clear = false
+          // A larger shared shift can meet another obstacle; recheck the whole side.
+          while (!clear) {
+            clear = true
+            for (const entry of group) for (const other of obstacles) {
+              const position = placed(entry, distance)
+              if (position.x >= other.x + other.layout.width || position.x + entry.node.layout.width <= other.x ||
+                position.y >= other.y + other.layout.height || position.y + entry.node.layout.height <= other.y) continue
+              distance = choice.side === 'left' ? entry.node.x + entry.extraX + entry.node.layout.width - other.x + gap :
+                choice.side === 'right' ? other.x + other.layout.width - entry.node.x - entry.extraX + gap :
+                choice.side === 'top' ? entry.node.y + entry.node.layout.height - other.y + gap :
+                other.y + other.layout.height - entry.node.y + gap
+              clear = false
+            }
           }
-          return { ...choice, distance, extraX }
-        }).sort((a, b) => Math.hypot(a.distance, a.extraX) - Math.hypot(b.distance, b.extraX))
+          // Joining a side retains its arrangement; compare the new node's own clearance cost.
+          return { ...choice, distance, extraX, cost: Math.hypot(choice.distance + distance - minimum, extraX) }
+        }).sort((a, b) => a.cost - b.cost)
         const { side, distance, extraX } = choices[0]!
-        distances[side] = Math.max(distances[side], distance)
-        return [{ node, side, extraX }]
-      })
+        distances[side] = distance
+        displaced.push({ node, side, extraX })
+      }
       // As with Repeat, each side keeps its arrangement rather than packing individual nodes.
-      const position = ({ node, side, extraX }: typeof displaced[number]) => ({
-        x: node.x + extraX + (side === 'left' ? -distances.left : side === 'right' ? distances.right : 0),
-        y: node.y + node.headerOffset +
-          (side === 'top' ? -distances.top : side === 'bottom' ? distances.bottom : 0),
-      })
+      const position = (entry: typeof displaced[number]) => {
+        const { x, y } = placed(entry)
+        return { x, y: y + entry.node.headerOffset }
+      }
       const neighbours = Object.fromEntries([
         ...scene.nodes.filter((node) => node.source === undefined && stored?.neighbours?.[node.id] !== undefined)
           .map((node) => [node.id, { x: node.x, y: node.y + (node.frame?.stripHeight ?? 0) + (node.frame?.headerExtra ?? 0) }]),

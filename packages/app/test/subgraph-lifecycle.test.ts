@@ -36,7 +36,7 @@ const document = (): WorkflowDocument => ({
 })
 
 describe('subgraph lifecycle app plans', () => {
-  it.each([false, true])('nested openings clear ancestor neighbours and retain their original placements (background: %s)', async (background) => {
+  it.each([false, true].flatMap((background) => [false, true].map((obstacle) => ({ background, obstacle }))))('nested openings clear ancestor neighbours and retain their original placements ($background, obstacle: $obstacle)', async ({ background, obstacle }) => {
     const preview: NodeSchema = { ...schema, type: 'Preview', body: [
       { kind: 'input', id: 'source', type: { kind: 'concrete', name: 'STRING' }, optional: false },
       { kind: 'output', id: 'text', type: { kind: 'concrete', name: 'STRING' }, preview: true },
@@ -70,7 +70,7 @@ describe('subgraph lifecycle app plans', () => {
           root: { nodes: { outer: { position: { x: 200, y: 200 }, frame: { open: true } },
             above: { position: { x: 500, y: 140 } },
             unlinked: { position: { x: 700, y: 140 } },
-            outside: { position: { x: 900, y: 400 } }, untouched: { position: { x: 1600, y: 400 } } } },
+            outside: { position: { x: 900, y: 400 } }, untouched: { position: obstacle ? { x: 1100, y: 140 } : { x: 1600, y: 400 } } } },
           body: { nodes: { first: { position: { x: 0, y: 0 }, frame: { open: false, width: 700, height: 400 } },
             second: { position: { x: 70, y: 500 }, frame: { open: false, width: 700, height: 400 } } } },
           leaf: { nodes: { child: { position: { x: 0, y: 0 } } } },
@@ -88,29 +88,44 @@ describe('subgraph lifecycle app plans', () => {
       const rootScene = () => CanvasRenderer.sceneWithBodyRegions(buildScene({ document: tab.store.doc, graphId: 'root',
         resolve: documentResolver(tab.store.doc, resolve), tokens: defaultTokens,
         measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) }), undefined, defaultTokens)
-      const assertClear = () => {
+      const assertClear = (initialOpening = false) => {
         const nodes = rootScene().nodes
         const outer = nodes.find((node) => node.id === 'outer')!
         const outside = nodes.find((node) => node.id === 'outside')!
         const above = nodes.find((node) => node.id === 'above')!
+        const fixed = nodes.find((node) => node.id === 'untouched')!
+        const rootNodes = nodes.filter((node) => node.source === undefined)
+        for (const [index, node] of rootNodes.entries()) for (const other of rootNodes.slice(index + 1))
+          expect(node.x >= other.x + other.layout.width || node.x + node.layout.width <= other.x ||
+            node.y >= other.y + other.layout.height || node.y + node.layout.height <= other.y).toBe(true)
         // The connected consumer must clear the output wall, not pull its wire across the body.
         expect(above.x).toBe(outer.x + outer.layout.width + 20)
-        expect(above.y).toBe(140)
-        expect(outside.x - above.x).toBe(400)
+        if (initialOpening) {
+          if (obstacle) expect(above.y + above.layout.height).toBe(fixed.y - 20)
+          else expect(above.y).toBe(140)
+          expect(outside.x - above.x).toBe(obstacle ? 0 : 400)
+        }
+        expect(outside.x).toBeGreaterThanOrEqual(outer.x + outer.layout.width + 20)
         expect(outside.y).toBe(400)
         const unlinked = nodes.find((node) => node.id === 'unlinked')!
         // Its caption is painted below the raw row stack, and must clear the header too.
-        expect(unlinked.y + unlinked.layout.height).toBe(outer.y - 20)
+        expect(unlinked.y + unlinked.layout.height).toBeLessThanOrEqual(outer.y - 20)
         expect(tab.store.doc.view.graphs.root!.nodes.untouched).toEqual(initial.untouched)
         expect(tab.store.doc.view.graphs.root!.nodes.outer!.position).toEqual(initial.outer!.position)
       }
       await toggle('first', true)
-      assertClear()
+      assertClear(true)
       const first = tab.store.doc
       expect(tab.store.undo()).toBe(true)
       expect(tab.store.doc.view.graphs.root!.nodes).toEqual(initial)
       expect(tab.store.redo()).toBe(true)
       expect(tab.store.doc).toEqual(first)
+      if (obstacle) {
+        await toggle('first', false)
+        expect(tab.store.doc.view.graphs.root!.nodes.above).toEqual(initial.above)
+        expect(tab.store.doc.view.graphs.root!.nodes.untouched).toEqual(initial.untouched)
+        return
+      }
       await toggle('second', true)
       assertClear()
       await toggle('first', false)
