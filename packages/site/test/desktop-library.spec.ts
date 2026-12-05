@@ -1031,8 +1031,8 @@ test('leaving a slow project list immediately ignores its late failure', async (
   await page.goto('/desktop-library.html')
   await page.getByRole('button', { name: 'View projects', exact: true }).click()
   await expect(
-    page.getByRole('status').filter({ hasText: 'Loading projects' }),
-  ).toHaveText('Loading projects')
+    page.getByRole('status').filter({ hasText: 'Loading projects...' }),
+  ).toHaveText('Loading projects...')
   await page.screenshot({
     path: 'test-results/captures/desktop-library-loading.png',
     fullPage: true,

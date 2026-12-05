@@ -354,7 +354,7 @@ function SoftwareHistory(props: {
       <ProductPageLoad
         page={history}
         read={readHistory}
-        loadingLabel="Loading software history"
+        loadingLabel="Loading software history..."
         arrival="fade"
       >
         <Show when={history.value()}>
@@ -642,7 +642,7 @@ function Entries(props: {
       <ProductPageLoad
         page={page}
         read={read}
-        loadingLabel={`Loading ${props.title.toLowerCase()}`}
+        loadingLabel={`Loading ${props.title.toLowerCase()}...`}
         arrival="fade"
         more={
           <Show when={page.value()?.cursor}>
