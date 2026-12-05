@@ -6484,7 +6484,7 @@ export class InteractionController {
     return { sx: e.clientX - rect.left, sy: e.clientY - rect.top }
   }
 
-  private liveGestureOverlay(): Parameters<InteractionController['pushOverlay']>[0] {
+  private liveGestureOverlay() {
     if (this.gesture.kind === 'idle') return {}
     const live = this.renderer.getOverlay()
     return {
