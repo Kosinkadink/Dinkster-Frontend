@@ -36,6 +36,71 @@ const document = (): WorkflowDocument => ({
 })
 
 describe('subgraph lifecycle app plans', () => {
+  it.each([false, true])('opening makes room in one undo and closing restores only untouched neighbours (background: %s)', async (background) => {
+    const app = createWorkflowApp([schema])
+    try {
+      const loaded = loadDocument({
+        ...document(), lineage: `opening-room-${background}`,
+        graphs: {
+          root: { ...document().graphs.root, nodes: Object.fromEntries([
+            ['frame', '#body'], ['right', 'Plain'], ['fartherRight', 'Plain'], ['bottom', 'Plain'], ['untouched', 'Plain'],
+          ].map(([id, type]) => [id, { id, type, values: {} }])) },
+          body: { id: 'body', name: 'Body', nodes: { child: { id: 'child', type: 'Plain', values: {} } },
+            links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 },
+        },
+        view: { graphs: {
+          root: { nodes: {
+            frame: { position: { x: 200, y: 200 }, frame: { open: false, width: 700, height: 500 } },
+            right: { position: { x: 830, y: 300 } }, fartherRight: { position: { x: 850, y: 380 } },
+            bottom: { position: { x: 400, y: 650 } }, untouched: { position: { x: 1300, y: 300 } },
+          } }, body: { nodes: { child: { position: { x: 0, y: 0 } } } },
+        } },
+      })
+      expect(loaded.diagnostics).toEqual([])
+      expect(await app.openDocument(loaded.document!, 'Opening room')).toEqual([])
+      const tab = app.activeTab()!
+      const initial = tab.store.doc.view.graphs.root!.nodes
+      const dispatch = async (command: string, params: Json) => {
+        const invocation = { command, params }
+        const result = await (background ? app.dispatchEditInBackground(tab, invocation) : app.dispatchTo(tab, invocation))
+        expect(result.ok).toBe(true)
+      }
+      await dispatch('view.setSubgraphFrame', { graphId: 'root', nodeId: 'frame', open: true })
+      const opened = tab.store.doc.view.graphs.root!.nodes
+      expect(opened.frame!.position).toEqual({ x: 200, y: 200 })
+      expect(opened.right!.position).toEqual({ x: 920, y: 300 })
+      expect(opened.fartherRight!.position).toEqual({ x: 940, y: 380 })
+      expect(opened.bottom!.position!.y).toBeGreaterThan(650)
+      expect(opened.bottom!.position!.x).toBe(400)
+      expect(opened.untouched).toEqual(initial.untouched)
+      expect(tab.store.undo()).toBe(true)
+      expect(tab.store.doc.view.graphs.root!.nodes).toEqual(initial)
+      expect(tab.store.redo()).toBe(true)
+      expect(tab.store.doc.view.graphs.root!.nodes).toEqual(opened)
+      const envelope = serializeSelection(tab.store.doc, 'root', { nodes: ['frame'], reroutes: [] })!
+      const pasted = planClipboardPaste(tab.store.doc, 'root', envelope, { x: 1600, y: 800 }, tab.store.allocationActor)!
+      expect((await app.dispatchTo(tab, pasted.invocation)).ok).toBe(true)
+      await dispatch('view.setSubgraphFrame', { graphId: 'root', nodeId: pasted.nodeIds[0]!, open: false })
+      expect(tab.store.doc.view.graphs.root!.nodes.right!.position).toEqual(opened.right!.position)
+      expect(tab.store.doc.view.graphs.root!.nodes.bottom!.position).toEqual(opened.bottom!.position)
+      expect(tab.store.undo()).toBe(true)
+      expect(tab.store.undo()).toBe(true)
+      await dispatch('selection.move', { graphId: 'root', nodes: { bottom: { ...opened.bottom!.position! } } })
+      // Returning a deliberately moved node to its displaced position still keeps the user's placement.
+      await dispatch('selection.move', { graphId: 'root', nodes: { right: { x: 1100, y: 300 } } })
+      await dispatch('node.move', { graphId: 'root', positions: { right: { x: 920, y: 300 } } })
+      await dispatch('view.setSubgraphFrame', { graphId: 'root', nodeId: 'frame', open: false })
+      const closed = tab.store.doc.view.graphs.root!.nodes
+      expect(closed.right!.position).toEqual({ x: 920, y: 300 })
+      for (const id of ['fartherRight', 'bottom', 'untouched']) expect(closed[id]).toEqual(initial[id])
+      expect(closed.frame!.position).toEqual(initial.frame!.position)
+      expect(closed.frame!.frame?.open).toBe(false)
+      expect(tab.store.undo()).toBe(true)
+      expect(tab.store.doc.view.graphs.root!.nodes.bottom!.position).toEqual(opened.bottom!.position)
+      expect(tab.store.doc.view.graphs.root!.nodes.frame!.frame?.open).toBe(true)
+    } finally { app.dispose() }
+  })
+
   it.each([false, true])('makes room for Repeat without moving selected nodes and restores all neighbours in one undo (above needs room: %s)', (aboveNeedsRoom) => {
     const widgetMeasure: WidgetMeasure = () => ({ viewId: 'core.line', rows: 1 })
     const sceneOf = (doc: WorkflowDocument) => buildScene({ document: doc, graphId: 'root',

@@ -778,6 +778,10 @@ it('edits and moves shared inner nodes through their frame without moving the bo
   expect(store.undo()).toBe(true)
   expect(store.doc.view.graphs.body!.nodes.inner!.position).toEqual({ x: 45, y: 30 })
   expect(store.undo()).toBe(true)
+  expect(store.doc.view.graphs.root!.nodes.second!.frame?.open).toBe(true)
+  expect(store.undo()).toBe(true)
+  expect(store.doc.view.graphs.root!.nodes.second?.frame?.open).not.toBe(true)
+  expect(store.undo()).toBe(true)
   expect(store.doc.graphs.body!.nodes.inner!.values.amount).toBe(7)
   expect(store.dispatch(commandForScene(scene(), { command: 'graph.deleteItems', params: {
     graphId: 'root', nodeIds: [child.id], linkIds: [], rerouteIds: [], netSinks: [],

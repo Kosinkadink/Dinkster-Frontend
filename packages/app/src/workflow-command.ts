@@ -6,7 +6,7 @@ import {
   type ActionHost, type ActionSession, type CommandInvocation, type CommandOutcome, type DocumentCommandEvaluator,
   type Json, type JsonObject, type NodeSchema, type PressOutcome, type SchemaResolver, type StoredNumberFix, type StoredRuleFix, type WorkflowDocument,
 } from '@dinkster/core'
-import { boundaryFrameGrowth, commandGeometry } from './command-geometry.js'
+import { frameEditGeometry, commandGeometry } from './command-geometry.js'
 import { scanWorkflowProblems } from './workflow-problem-scan.js'
 import { sameExecutionDocument, type ViewRead } from './workflow-view-worker.js'
 
@@ -76,7 +76,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
   const dispatch = (command: CommandInvocation) => {
     let result = createStore().dispatch(command)
     if (result.ok) {
-      const growth = boundaryFrameGrowth(input.document, result.doc, command, sceneInput)
+      const growth = frameEditGeometry(input.document, result.doc, command, sceneInput)
       if (growth.length > 0) {
         const leading = command.command === 'batch'
           ? (command.params as JsonObject)['invocations'] as readonly Json[] : [command as unknown as Json]
