@@ -1812,7 +1812,7 @@
   "library.models.file": "文件",
   "library.models.folder": "模型文件夹",
   "library.models.aliases": "其他名称",
-  "library.models.loading": "正在读取模型",
+  "library.models.loading": "正在读取模型...",
   "library.models.empty": "没有模型文件夹",
   "library.models.addFolder": "添加模型文件夹",
   "library.models.reading": "正在读取模型文件夹",

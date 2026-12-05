@@ -1787,7 +1787,7 @@
   "library.models.file": "File",
   "library.models.folder": "Model folder",
   "library.models.aliases": "Other names",
-  "library.models.loading": "Reading models",
+  "library.models.loading": "Reading models...",
   "library.models.empty": "No model folders",
   "library.models.addFolder": "Add a model folder",
   "library.models.reading": "Reading model folders",
