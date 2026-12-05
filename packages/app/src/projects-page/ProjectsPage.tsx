@@ -796,7 +796,7 @@ export function ProjectsView(props: {
     createEffect(on(() => outputPage.value(), () => { void availabilityPage.refresh() }, { defer: true }))
     const outputAvailability = createMemo(() => new Map(availabilityPage.value()?.map(({ digest, status }) => [digest, status])))
     const usagePage = detailPage('usage', async (current, id) => ({ usage: await current.usage(id) }), 'projects.facts.usageFailed')
-    const definitionsPage = detailPage('definitions', (current, id) => current.definitions(id), 'projects.detail.failed')
+    const definitionsPage = detailPage('definitions', (current, id) => current.definitions(id), 'projects.workflows.unreadable')
     const needsPage = detailPage('needs', (current, id) => current.needs(id), 'projects.facts.packsFailed')
     const bindingPage = detailPage('installation', (current, id) => current.projectInstallation(id), 'projects.facts.unknownInstallation')
     onMount(() => {
@@ -989,7 +989,7 @@ export function ProjectsView(props: {
                 <For each={workflows()}>
                   {(workflow) => {
                     // Draw saved documents as the minimap does; unreadable documents keep the icon.
-                    const documentPage = detailPage(`document:${workflow.digest}`, (current) => current.workflowDocument(workflow.digest), 'projects.detail.failed')
+                    const documentPage = detailPage(`document:${workflow.digest}`, (current) => current.workflowDocument(workflow.digest), 'projects.workflows.unreadable')
                     setDocumentPages((pages) => [...pages, documentPage])
                     onCleanup(() => setDocumentPages((pages) => pages.filter((page) => page !== documentPage)))
                     const document = () => documentPage.value()

@@ -156,9 +156,10 @@ export function ProductInlineProblem(props: {
     <span class="dinkster-inline-problem" role={props.message ? 'alert' : undefined}
       aria-hidden={props.message ? undefined : true} data-empty={props.message ? undefined : ''}>
       <ProductIcon icon={CircleAlert} />
-      <span>{props.message}</span>
+      <span data-tooltip-label={props.message} data-tooltip-visible-label>{props.message}</span>
       <Show when={props.onRetry}>
         {(retry) => <ProductIconButton icon={RotateCcw} fill="outline" label={strings.tryAgain}
+          data-tooltip-label={props.message ? `${strings.tryAgain}: ${props.message}` : strings.tryAgain}
           disabled={props.retryDisabled} onClick={() => retry()()} />}
       </Show>
     </span>

@@ -1924,7 +1924,7 @@ it('draws a workflow tile from its saved document, and keeps the icon for one it
   await settle()
   expect(tile('Readable').querySelector('canvas')).not.toBeNull()
   const section = tile('Readable').closest('.dinkster-project-section')!
-  expect(section.querySelector('[role="alert"]')?.textContent).toContain('Could not load project')
+  expect(section.querySelector('[role="alert"]')?.textContent).toContain('Could not load workflows')
   failed = false
   section.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
   await settle()

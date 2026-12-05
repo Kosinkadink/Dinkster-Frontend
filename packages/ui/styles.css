@@ -1271,6 +1271,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-project-header-copy { display: grid; gap: var(--dinkster-space-4); min-width: 0; }
 .dinkster-project-header-copy > .dinkster-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dinkster-project-header-copy > .dinkster-description { min-height: var(--dinkster-type-body-line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dinkster-project-header-copy > .dinkster-description:has(> .dinkster-inline-problem) { overflow: visible; }
 .dinkster-project-header-copy > .dinkster-description > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .dinkster-project-header .dinkster-actions { flex: none; flex-wrap: nowrap; }
 .dinkster-project-header [data-installation-missing] { visibility: hidden; }
