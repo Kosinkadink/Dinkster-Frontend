@@ -3015,6 +3015,11 @@ describe('node chrome paint on the live renderer', () => {
     expect(caption('one\r\ntwo\n')).toEqual(['2 lines'])
     expect(caption(long)).toEqual(['1 line'])
     expect(caption('')).toEqual(['empty'])
+    const summary = paintWith(scene, (renderer) => renderer.setNodeOutputTexts({
+      [node.id]: { text: '1 latent', summary: true },
+    })).filter((call) => call.method === 'fillText').map((call) => call.args[0])
+    expect(summary).toContain('1 latent')
+    expect(summary).not.toContain('1 line')
     const { ctx, calls } = recordingCtx()
     const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
     renderer.setScene({ ...scene, nodes: scene.nodes.map((item) => item.id === node.id
@@ -3037,9 +3042,24 @@ describe('node chrome paint on the live renderer', () => {
       [node.id]: { text: 'one\ntwo\nthree\nfour\nfive\nsix\nseven\neight', stale: true },
     }))
     expect(calls.filter((call) => call.method === 'fillText' && ['one', 'two', 'three', 'four', 'five'].includes(String(call.args[0])))).toHaveLength(5)
-    expect(calls.some((call) => call.method === 'fillText' && call.args[0] === '+3 more')).toBe(true)
+    expect(calls.some((call) => call.method === 'fillText' && call.args[0] === '+3 more lines')).toBe(true)
     expect(calls.some((call) => call.method === 'fillText' && call.args[0] === 'one' && call.fillStyle === defaultTokens.colors.companionUnproven)).toBe(true)
     expect(calls.some((call) => call.method === 'setLineDash' && JSON.stringify(call.args[0]) === '[1,2]')).toBe(true)
+    const wrapped = paintWith(scene, (renderer) => renderer.setNodeOutputTexts({
+      [node.id]: { text: 'A single unbroken logical line that wraps many times. '.repeat(12) },
+    })).filter((call) => call.method === 'fillText').map((call) => call.args[0])
+    expect(wrapped).toContain('1 line')
+    expect(wrapped).toContain('Text continues')
+    const mixed = paintWith(scene, (renderer) => renderer.setNodeOutputTexts({
+      [node.id]: { text: `${'A long line that wraps many times. '.repeat(12)}\nlast\n` },
+    })).filter((call) => call.method === 'fillText').map((call) => call.args[0])
+    expect(mixed).toContain('2 lines')
+    expect(mixed).toContain('Text continues')
+    const trailingBreak = paintWith(scene, (renderer) => renderer.setNodeOutputTexts({
+      [node.id]: { text: 'one\ntwo\nthree\nfour\nfive\nsix\n' },
+    })).filter((call) => call.method === 'fillText').map((call) => call.args[0])
+    expect(trailingBreak).toContain('6 lines')
+    expect(trailingBreak).toContain('+1 more line')
   })
 
   it('honors a schema without a Preview section while keeping ordinary previews and output data', () => {

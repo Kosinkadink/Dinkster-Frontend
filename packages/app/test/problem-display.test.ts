@@ -145,7 +145,7 @@ describe('problemDisplay', () => {
         [{ key: outputRowKey('result'), name: 'value', field: false }], () => '',
         (line) => compilerProblemMessage(line.diagnostic, doc, { resolve }) ?? line.diagnostic.message)
       if (mode === 'bypass') expect(lines.map((line) => messagePlainText(line.message))).toContain('A repeating frame cannot be bypassed. Mute it instead.')
-      else expect(lines.map((line) => `${line.rowName?.text}: ${messagePlainText(line.message)}`)).toContain('value: Its type is not known yet, so it cannot be collected.')
+      else expect(lines.map((line) => `${line.rowName?.text}: ${messagePlainText(line.message)}`)).toContain('value: value has no type yet, so its items cannot be collected into a list.')
     }
   })
 

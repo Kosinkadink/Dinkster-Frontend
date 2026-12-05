@@ -68,7 +68,7 @@ import {
 } from '../ids.js'
 import { companionSourcesOf } from '../companion.js'
 import { subgraphDefIdOf } from '../invariants.js'
-import { buildRerouteIndex, rerouteDriverOf, rerouteInputTargets, type RerouteIndex, type TraceVia } from '../reroute.js'
+import { buildRerouteIndex, rerouteDriverOf, rerouteInputTargets, traceEndpointAll, type RerouteIndex, type TraceVia } from '../reroute.js'
 import { effectivePrimitiveSpec, explicitPrimitiveDefault, explicitPrimitiveLimits, primitiveOf, withPrimitiveValue, type EffectivePrimitiveSpec, type FedField } from '../primitive.js'
 import { buildBypassCandidates, matchBypassInput } from './bypass.js'
 import { deriveBoundarySchema, type SchemaResolver } from '../schema/derive-boundary.js'
@@ -308,6 +308,61 @@ export function documentNodeResolver(
 } {
   const definitionResolve = documentResolver(doc, base)
   const cache = new Map<string, { readonly schema: NodeSchema | undefined; readonly displaySchema: NodeSchema | undefined; readonly diagnostics: readonly Diagnostic[] }>()
+  const checkingAbsence = new Set<string>()
+  const incomingOf = (graphId: string, node: NodeData, instancePath: readonly NodeId[] | undefined) => {
+    const graph = doc.graphs[graphId]
+    if (graph === undefined) return []
+    const owner = instancePath?.at(-1)
+    const topology = owner === undefined ? undefined : effectiveOccurrenceTopology(doc, definitionResolve, {
+      instancePath: instancePath!.slice(0, -1), node: owner,
+    })
+    return topology === undefined ? [
+      ...Object.values(graph.links).filter((link) => isPortEndpoint(link.to) && link.to.node === node.id)
+        .map((link) => ({ port: (link.to as PortRef).port, from: { graphId, instancePath, endpoint: link.from } })),
+      ...Object.values(graph.nets).flatMap((net) => net.sinks.filter((sink) => sink.node === node.id)
+        .map((sink) => ({ port: sink.port, from: { graphId, instancePath, endpoint: net.source as LinkEndpoint } }))),
+    ] : [...topology.links, ...topology.projectedParentLinks].flatMap((link) =>
+      link.to.graphId === graphId && isPortEndpoint(link.to.endpoint) && link.to.endpoint.node === node.id
+        ? [{ port: link.to.endpoint.port, from: link.from }] : [])
+  }
+  const inputMayBeAbsent = (graphId: string, node: NodeData, instancePath: readonly NodeId[] | undefined, ports?: ReadonlySet<string>): boolean => {
+    const graph = doc.graphs[graphId]
+    const key = JSON.stringify([graphId, node.id, instancePath, ports === undefined ? undefined : [...ports]])
+    if (graph === undefined || checkingAbsence.has(key)) return false
+    checkingAbsence.add(key)
+    try {
+      const sources = incomingOf(graphId, node, instancePath).filter((link) => ports === undefined || ports.has(link.port)).map((link) => link.from)
+      return sources.some((source) => {
+        const sourceGraph = doc.graphs[source.graphId]
+        if (sourceGraph === undefined) return false
+        return traceEndpointAll(sourceGraph, source.endpoint, buildRerouteIndex(sourceGraph)).some((trace) => {
+          if (trace.kind !== 'output') return false
+          const producer = sourceGraph.nodes[trace.ref.node]
+          if (producer === undefined) return false
+          if (producer.mode === 'muted') return true
+          const schema = resolveNode(source.graphId, producer, source.instancePath)
+          if (schema === undefined) return false
+          const elaborated = elaborateInterface(schema, producer, buildGraphConnectivity(sourceGraph)(producer.id))
+          const outputs = elabOutputsOf(elaborated).filter((output) => output.wireable !== false)
+          const outputIndex = outputs.findIndex((output) => output.address.port === trace.ref.port)
+          const output = outputs[outputIndex]
+          if (output === undefined) return false
+          if (producer.mode === 'bypassed') {
+            const incoming = incomingOf(source.graphId, producer, source.instancePath)
+            const candidates = buildBypassCandidates(elabInputsOf(elaborated), (input) =>
+              incoming.some((link) => link.port === input.address.port) ? input.address.port : undefined)
+            const selected = matchBypassInput({ index: outputIndex, type: output.spec.type }, candidates)
+            return selected !== undefined && inputMayBeAbsent(source.graphId, producer, source.instancePath, new Set([selected.driver]))
+          }
+          if (output.spec.optional === true) return true
+          const skippedInputs = new Set(elabInputsOf(elaborated).filter((input) => effectiveAbsentPolicy(input.spec) === 'skip').map((input) => input.address.port))
+          return skippedInputs.size > 0 && inputMayBeAbsent(source.graphId, producer, source.instancePath, skippedInputs)
+        })
+      })
+    } finally {
+      checkingAbsence.delete(key)
+    }
+  }
   const derive = (graphId: string, node: NodeData, instancePath: readonly NodeId[] | undefined, defId: string) => {
     const key = JSON.stringify([graphId, node.id, instancePath])
     const cached = cache.get(key)
@@ -325,6 +380,7 @@ export function documentNodeResolver(
       node.region,
       (inner) => resolveNode(def.id, inner, childPath),
       node.region?.kind === 'repeat' && regionUntilSource(doc, { instancePath: instancePath ?? [], node: node.id }) !== undefined,
+      node.region !== undefined && inputMayBeAbsent(graphId, node, instancePath),
     )
     const shape = resolvePrimitive && derived.schema && primitiveOf(derived.schema)
     const effective = shape && resolvePrimitive(graphId, node, instancePath)
@@ -2556,7 +2612,7 @@ function compileImpl(
       const enclosingRegion = regionPseudoRef !== undefined
         ? [...regions.values()].find((region) => region.childId === defId && pathKey(region.childPath) === pathKey(path))
         : undefined
-      const regionIndexRef = regionPseudoRef?.port === 'index' && enclosingRegion !== undefined
+      const regionIndexRef = regionPseudoRef?.port === 'index' && path.length > 0
         ? regionPseudoRef
         : undefined
       if (regionPseudoRef !== undefined && regionIndexRef === undefined) {
@@ -2590,7 +2646,9 @@ function compileImpl(
         if (regionIndexRef !== undefined) {
           const consumer = flat.get(dst.runtimeId)
           if (!consumer) continue
-          consumer.inputs[dst.inputId] = { $link: { node: DINKSTER_REGION_PSEUDO_NODE, output: 'index' } }
+          consumer.inputs[dst.inputId] = enclosingRegion === undefined
+            ? typedLiteralWire('INT', 0)
+            : { $link: { node: DINKSTER_REGION_PSEUDO_NODE, output: 'index' } }
           consumer.linkedInputs.add(dst.inputId)
           recordSuccessfulDelivery(dst)
           continue

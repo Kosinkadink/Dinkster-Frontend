@@ -1681,6 +1681,8 @@ export async function dispatchOccurrenceIntention(args: {
   readonly resolver: Parameters<OccurrenceMutationPlanner['planOccurrenceLinkMutation']>[1]
   readonly intention: OccurrenceLinkIntention
   readonly planner: OccurrenceMutationPlanner | undefined
+  readonly scene?: Scene
+  readonly prepare?: Tab['store']['prepareDispatch']
   readonly dispatch: (invocation: CommandInvocation) => CommandOutcome | Promise<CommandOutcome>
   readonly report: (diagnostics: readonly Diagnostic[]) => void
 }): Promise<CommandOutcome> {
@@ -1694,17 +1696,70 @@ export async function dispatchOccurrenceIntention(args: {
     args.report(diagnostics)
     return { ok: false, diagnostics }
   }
-  const planned = args.planner.planOccurrenceLinkMutation(args.document, args.resolver, args.intention)
+  let document = args.document
+  let intention = args.intention
+  const before: CommandInvocation[] = []
+  let after: CommandInvocation[] = []
+  if (args.scene !== undefined && args.prepare !== undefined && intention.kind === 'connect' &&
+      intention.from.kind === 'body' && intention.to.kind === 'body') {
+    const endpoint = intention.to.endpoint
+    if ('node' in endpoint && 'port' in endpoint && args.scene.nodes.some((node) =>
+      node.id === endpoint.node && node.source !== undefined)) {
+      const driver = args.scene.links.find((link) => link.drivesValue !== false && link.to.kind === 'port' &&
+        link.to.node === endpoint.node && link.to.port === endpoint.port && link.effectiveIdentity?.kind === 'occurrence')
+      const identity = driver?.effectiveIdentity
+      if (identity?.kind === 'occurrence') {
+        const topology = effectiveOccurrenceTopology(document, args.resolver, identity.owner)
+        const disconnect = args.planner.planOccurrenceLinkMutation(document, args.resolver, {
+          kind: 'disconnect', owner: identity.owner, bodyGraph: topology.bodyGraph.id, link: identity,
+        })
+        if (!disconnect.ok) {
+          args.report(disconnect.diagnostics)
+          return { ok: false, diagnostics: disconnect.diagnostics }
+        }
+        before.push(disconnect.invocation)
+      }
+    }
+    const routed = commandForScene(args.scene, { command: 'link.connect', params: {
+      graphId: intention.bodyGraph, from: intention.from.endpoint as unknown as Json, to: intention.to.endpoint as unknown as Json,
+    } }, document)
+    const commands = routed.command === 'batch'
+      ? (routed.params as { invocations: unknown[] }).invocations as CommandInvocation[] : [routed]
+    const index = commands.findIndex((command) => command.command === 'link.connect')
+    if (index !== -1) {
+      before.push(...commands.slice(0, index))
+      after = commands.slice(index + 1)
+      if (before.length > 0) {
+        // Plan against exposed wall ports, then publish the ports and local wire as one edit.
+        const prepared = args.prepare({ command: 'batch', params: { invocations: before as unknown as Json[] } })
+        if (!prepared.ok) {
+          args.report(prepared.diagnostics)
+          return prepared
+        }
+        document = prepared.document
+      }
+      const params = commands[index]!.params as { from: Json; to: Json }
+      intention = { ...intention,
+        from: { kind: 'body', endpoint: params.from as unknown as typeof intention.from.endpoint },
+        to: { kind: 'body', endpoint: params.to as unknown as typeof intention.to.endpoint },
+      }
+    }
+  }
+  const resolver = documentResolver(document, args.resolver)
+  const planned = args.planner.planOccurrenceLinkMutation(document, resolver, intention)
   if (!planned.ok) {
     args.report(planned.diagnostics)
     return { ok: false, diagnostics: planned.diagnostics }
   }
-  return args.dispatch(occurrenceMutationInvocation({
-    document: args.document,
-    resolver: args.resolver,
-    intention: args.intention,
+  const invocation = occurrenceMutationInvocation({
+    document,
+    resolver,
+    intention,
     invocation: planned.invocation,
-  }))
+  })
+  return args.dispatch(before.length === 0 && after.length === 0 ? invocation : {
+    command: 'batch', params: { invocations: [...before, invocation, ...after] as unknown as Json[] },
+  })
 }
 
 /** A Load node being added by a file drop, drawn where it will go until its file is added. */
@@ -1812,6 +1867,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const settingsTick = useSignal(props.app.settings.changed)
   const problemFixesChanged = useSignal(props.app.problemFixes.changed)
   const adjustmentNotices = useSignal(props.app.adjustmentNotices)
+  const conversionNotices = useSignal(props.app.conversionNotices)
   const pendingEdits = useSignal(props.app.pendingEdits)
   const [detailMinScale, setDetailMinScale] = createSolidSignal(defaultTokens.detailMinScale)
   const extensionRevision = useSignal(props.app.extensionRevision)
@@ -1839,7 +1895,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const diagnostic = diagnostics[0]
     if (diagnostic === undefined) return
     if (diagnostic.code !== 'Frozen' && diagnostic.code !== 'subgraph.extract.mixedSurfaces' &&
-      diagnostic.code !== 'replacement.unstable' && wire === undefined) {
+      diagnostic.code !== 'replacement.unstable' && diagnostic.code !== 'compile.region.bypassUnsupported' && wire === undefined) {
       props.app.showTransientStatus((diagnostic?.code.startsWith('solve.') || diagnostic?.code === 'subgraph.flatten.repeatUnsupported' ||
         diagnostic?.code === 'subgraph.flatten.modeUnsupported' || diagnostic?.code === 'boundary.tapUnsupported' ||
         diagnostic?.code === 'boundary.choiceOptionsMismatch' || diagnostic?.code === 'clipboard.recursive' ||
@@ -1944,9 +2000,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     }
   }
 
-  const reportGestureRefusal = (diagnostics: readonly Diagnostic[]): void => {
+  const reportGestureRefusal = (diagnostics: readonly Diagnostic[], input?: WireDropPin): void => {
     logGestureRefusal(diagnostics)
-    showGestureRefusal(diagnostics)
+    showGestureRefusal(diagnostics, input === undefined ? undefined : { input })
   }
 
   onCleanup(() => {
@@ -3922,11 +3978,19 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const target = endpointPin(to, 'in')
       const slot = target?.pin.dynamicSlot
       if (!producer || !slot) return invocation
-      const type = frameCrossing(renderer.getScene(),
+      let type = frameCrossing(renderer.getScene(),
         { node: producer.nodeId, port: producer.pin.address.port },
         { node: target.nodeId, port: target.pin.address.port },
         oldLink?.fromType ?? producer.pin.type).type
-      const variant = autoSpecialization(type, slot.variants, slot.selected)
+      const region = renderer.getScene().nodes.find((node) => node.id === target.nodeId)?.node.region
+      const repeatInput = region?.kind === 'repeat' && region.countPort !== target.pin.portId &&
+        target.pin.repeatControl === undefined && !region.statePorts?.includes(target.pin.portId)
+      if (repeatInput && type.kind === 'list') type = type.element
+      const variants = repeatInput && region.elementPorts?.includes(target.pin.portId)
+        ? slot.variants.map((variant) => ({ ...variant,
+          type: variant.type.kind === 'list' ? variant.type.element : variant.type,
+        })) : slot.variants
+      const variant = autoSpecialization(type, variants, slot.selected)
       if (variant === undefined || variant === slot.selected) return invocation
       const specialization = {
         command: 'dynamic.specializeSlot',
@@ -4777,59 +4841,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const tab = activeTab()
         const reg = tab ? props.app.registryForTab(tab) : undefined
         if (!tab || refuseFrozenEdit() || !reg) return { ok: false }
-        let document = tab.store.doc
-        let preceding: CommandInvocation[] = []
-        const target = intention.kind === 'connect' && intention.to.kind === 'body' &&
-          isPortEndpoint(intention.to.endpoint) ? intention.to.endpoint : undefined
-        const source = renderer.getScene().nodes.find((node) => node.id === target?.node)?.source
-        if (intention.kind === 'connect' && intention.from.kind === 'body' &&
-            isPortEndpoint(intention.from.endpoint) && intention.from.endpoint.node === '$region' &&
-            intention.from.endpoint.port === 'index' && target !== undefined && source !== undefined) {
-          const routed = commandForScene(renderer.getScene(), { command: 'link.connect', params: {
-            graphId: renderer.getScene().graphId, from: { ...intention.from.endpoint }, to: { ...target },
-          } }, document)
-          const commands = routed.command === 'batch'
-            ? (routed.params as unknown as { invocations: CommandInvocation[] }).invocations : [routed]
-          const connection = commands.find((command) => command.command === 'link.connect')
-          if (connection !== undefined) {
-            preceding = commands.filter((command) => command !== connection)
-            const owner = { instancePath: source.instancePath.slice(0, -1).map(asNodeId),
-              node: asNodeId(source.instancePath.at(-1)!) }
-            const driver = effectiveOccurrenceTopology(document, reg.resolve, owner).links.find((link) =>
-              link.identity.kind === 'occurrence' && isPortEndpoint(link.to.endpoint) &&
-              link.to.endpoint.node === source.nodeId && link.to.endpoint.port === target.port)
-            if (driver !== undefined) {
-              const removal = occurrencePlanner()?.planOccurrenceLinkMutation(document, reg.resolve, {
-                kind: 'disconnect', owner, bodyGraph: asGraphDefId(source.graphId), link: driver.identity,
-              })
-              if (!removal?.ok) {
-                if (removal) reportGestureRefusal(removal.diagnostics)
-                return { ok: false }
-              }
-              preceding.unshift(removal.invocation)
-            }
-            if (preceding.length > 0) {
-              const prepared = tab.store.prepareDispatch?.({ command: 'batch', params: {
-                invocations: preceding as unknown as Json[],
-              } })
-              if (!prepared?.ok) {
-                if (prepared) reportGestureRefusal(prepared.diagnostics)
-                return { ok: false }
-              }
-              document = prepared.document
-            }
-            const params = connection.params as unknown as { from: LinkEndpoint; to: LinkEndpoint }
-            intention = { ...intention, from: { kind: 'body', endpoint: params.from }, to: { kind: 'body', endpoint: params.to } }
-          }
-        }
         return dispatchOccurrenceIntention({
-          document,
-          resolver: documentResolver(document, reg.resolve),
+          document: tab.store.doc,
+          resolver: documentResolver(tab.store.doc, reg.resolve),
           intention,
           planner: occurrencePlanner(),
-          dispatch: (invocation) => dispatchGesture(tab, preceding.length === 0 ? invocation : {
-            command: 'batch', params: { invocations: [...preceding, invocation] as unknown as Json[] },
-          }, undefined, pin),
+          scene: renderer.getScene(),
+          prepare: tab.store.prepareDispatch?.bind(tab.store),
+          dispatch: (invocation) => dispatchGesture(tab, invocation, undefined, pin),
           report: (diagnostics) => {
             logGestureRefusal(diagnostics)
             if (pin === undefined) showGestureRefusal(diagnostics)
@@ -6449,7 +6468,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     }
     buttonWorldRect = (place, notice) => {
       if (!shownOnThisGraph(place)) return undefined
-      const node = scene.nodes.find((candidate) => candidate.id === place.nodeId)
+      const node = renderer.getScene().nodes.find((candidate) => candidate.id === place.nodeId)
       if (node === undefined) return undefined
       if (place.menu) return { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height }
       const row = node.layout.rows.find((item) => item.kind === 'button' && item.buttonId === place.button)
@@ -7506,7 +7525,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
     createEffect(on(comparisonCompilesChanged, () => {
       const tab = activeTab()
-      if (tab) untrack(() => refreshSceneDiagnostics(tab))
+      if (tab) untrack(() => { if (!refreshSceneDiagnostics(tab)) refreshSceneOverlays(tab) })
     }, { defer: true }))
     createEffect(on(secretFacts, () => {
       const tab = activeTab()
@@ -9737,7 +9756,20 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           : toggledSelectionMode(selected.map((node) => node.node.mode ?? 'active'), mode)
         props.app.dispatchTo(tab, commandForScene(scene, { command: 'node.setMode', params: {
           graphId: currentGraphId(tab), nodeIds: selected.map((node) => node.id), mode: nextMode,
-        } }))
+        } }), (diagnostics) => {
+          if (diagnostics[0]?.code === 'compile.region.bypassUnsupported') {
+            const node = selected.find((node) => node.node.region?.kind === 'repeat')!
+            const rect = canvasEl.getBoundingClientRect()
+            const viewport = editorViewport()
+            const bottom = rect.top + viewport.y + (node.y + node.layout.height) * viewport.scale
+            reportGestureRefusal(diagnostics, {
+              x: rect.left + viewport.x + node.x * viewport.scale,
+              y: bottom,
+              nodeTop: rect.top + viewport.y + node.y * viewport.scale,
+              nodeBottom: bottom,
+            })
+          } else props.app.reportProblems(tab.id, diagnostics)
+        })
       },
       toggleSelectedCollapsed: () => {
         const tab = activeTab()
@@ -11616,6 +11648,21 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         )}
       </Show>
 
+      <For each={conversionNotices().filter((notice) => shownOnThisGraph({ ...notice, button: '', menu: true }))}>
+        {(notice) => <Show when={buttonScreenRect({ ...notice, button: '', menu: true })}>
+          {(rect) => <ButtonBoxView box={{ tone: 'info', message: [
+            ...(notice.labels.length === 0 ? [] : [message(notice.labels.length === 1
+            ? 'canvas.conversion.unavailable.one' : 'canvas.conversion.unavailable.many', {
+              fields: new Intl.ListFormat(locale().tag, { style: 'long', type: 'conjunction' }).format(notice.labels),
+            })]),
+            ...notice.kept.map(({ labels, reason }) => message(labels.length === 1
+              ? 'canvas.conversion.kept.one' : 'canvas.conversion.kept.many', {
+                fields: new Intl.ListFormat(locale().tag, { style: 'long', type: 'conjunction' }).format(labels), reason,
+              })),
+          ].join(' ') }}
+            under={rect()} testId="edit-conversion-note" />}
+        </Show>}
+      </For>
       <For each={[...buttonPresses.states().values()].filter((state) => state.box !== undefined && shownOnThisGraph(state.place))}>
         {(state) => (
           <Show when={buttonScreenRect(state.place, true)}>

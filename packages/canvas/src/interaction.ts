@@ -4024,16 +4024,22 @@ export class InteractionController {
         : frameCrossing(scene, from, to, direction === 'in' ? type : targetType).type
       const target = to === undefined ? undefined : scene.nodes.find((node) => node.id === to.node)
       const pin = target?.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === to?.port)
-      if (pin?.dynamicSlot !== undefined && crossed !== undefined) {
-        return pin.dynamicSlot.variants.some((variant) => linkTypesCompatible(scene, crossed, variant.type))
-      }
       if (target?.regionKind === 'repeat' && pin !== undefined && target.node.region?.countPort !== pin.portId &&
           pin.repeatControl === undefined && !target.node.region?.statePorts?.includes(pin.portId) && crossed !== undefined) {
+        if (pin.dynamicSlot !== undefined) {
+          return pin.dynamicSlot.variants.some((variant) => linkTypesCompatible(scene,
+            crossed.kind === 'list' ? crossed.element : crossed,
+            target.node.region?.elementPorts?.includes(pin.portId) && variant.type.kind === 'list'
+              ? variant.type.element : variant.type))
+        }
         const declared = target.elaborated === undefined ? pin.type
           : elabInputsOf(target.elaborated).find((input) => input.address.port === pin.portId)?.spec.type ?? pin.type
         const inner = target.node.region?.elementPorts?.includes(pin.portId) && declared.kind === 'list'
           ? declared.element : declared
         return linkTypesCompatible(scene, crossed.kind === 'list' ? crossed.element : crossed, inner, targetAcceptsList)
+      }
+      if (pin?.dynamicSlot !== undefined && crossed !== undefined) {
+        return pin.dynamicSlot.variants.some((variant) => linkTypesCompatible(scene, crossed, variant.type))
       }
       if (target?.source !== undefined && origin?.source?.frameId !== target.source.frameId &&
           scene.nodes.some((frame) => frame.id === target.source!.frameId && frame.regionKind === 'repeat') &&

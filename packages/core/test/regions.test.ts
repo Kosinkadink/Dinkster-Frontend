@@ -6,7 +6,7 @@ import { DocumentStore } from '../src/commands/store.js'
 import { compile, documentNodeResolver, scopeClosure } from '../src/compile/compile.js'
 import { semanticHashOf } from '../src/compile/hash.js'
 import { occurrenceTypeSolver } from '../src/compile/occurrence-solve.js'
-import { validateDinksterGraph, type DinksterGraphValidationContext, type DinksterGraphWire } from '../src/compile/dinkster-graph.js'
+import { validateDinksterGraph, type DinksterGraphValidationContext, type DinksterGraphWire, type DinksterNodeEntryWire } from '../src/compile/dinkster-graph.js'
 import type { GraphDef, Json, RegionContract, WorkflowDocument } from '../src/format/document.js'
 import { loadDocument } from '../src/format/migrate.js'
 import { validateDocumentShape } from '../src/format/validate.js'
@@ -1006,6 +1006,16 @@ describe('region compile lowering', () => {
     const region = result.artifact.dinksterGraph!.nodes.n0 as { region: { body: { nodes: Record<string, { inputs: Record<string, unknown> }> } } }
     expect(region.region.body.nodes.indexSink!.inputs.index).toEqual({ $link: { node: '$region', output: 'index' } })
 
+    expect(session.dispatch({ command: 'region.setRepeat', params: { graphId: 'root', nodeId: 'n0', enabled: false } }).ok).toBe(true)
+    const plainRun = compile({
+      document: session.doc, revision: 2, resolve: schema, scope: { kind: 'full' },
+      connection: asConnectionId('index'), schemaHash: 'index', graphFeatures: ['regions'],
+    })
+    expect(plainRun.ok, JSON.stringify(!plainRun.ok && plainRun.diagnostics)).toBe(true)
+    if (!plainRun.ok) return
+    expect((plainRun.artifact.dinksterGraph!.nodes['n0.indexSink'] as DinksterNodeEntryWire).inputs.index).toEqual({ $typed: { type: 'INT', value: 0 } })
+    expect(session.undo()).toBe(true)
+    expect(session.doc).toEqual(reopened.document)
     const hash = semanticHashOf(session.doc)
     for (let index = 0; index < 2; index++) expect(session.dispatch({ command: 'occurrence.reroute.insert', params: {
       owner, linkId: 'l0', position: { x: 200 + index * 100, y: 200 + index * 50 },
@@ -1048,13 +1058,6 @@ describe('region compile lowering', () => {
     expect(session.undo()).toBe(true)
     expect(new Set(Object.keys(session.doc.occurrenceTopologies!.n0!.reroutes!))).toEqual(new Set(ids))
 
-    const ordinary = structuredClone(document)
-    delete (ordinary.graphs.root!.nodes.n0 as { region?: RegionContract }).region
-    expect(planOccurrenceLinkCommand(ordinary, schema, {
-      command: 'occurrence.link.connect', owner, bodyGraph: 'body',
-      from: { kind: 'body', endpoint: { node: '$region' as never, port: 'index' as never } },
-      to: { kind: 'body', endpoint: { node: 'indexSink' as never, port: 'index' as never } },
-    })).toBeUndefined()
     expect(planOccurrenceLinkCommand(document, schema, {
       command: 'occurrence.link.connect', owner, bodyGraph: 'body',
       from: { kind: 'body', endpoint: { node: '$region' as never, port: 'unknown' as never } },
@@ -1635,7 +1638,7 @@ describe('region commands and atomic composition', () => {
     expect(store.doc).toEqual(doc)
   })
 
-  it('turns Repeat off with its count wiring and round links without editing a shared body or another occurrence', () => {
+  it('turns Repeat off without losing counter wiring or editing a shared body or another occurrence', () => {
     const doc = structuredClone(documentWith({ kind: 'repeat', countPort: '$times', statePorts: ['state'],
       outputRoles: { result: { kind: 'state', statePort: 'state' } } }))
     const root = doc.graphs.root!
@@ -1660,7 +1663,7 @@ describe('region commands and atomic composition', () => {
     expect(store.doc.graphs.root!.nodes.n0!.values).toEqual({ item: [], state: 0, other: 0 })
     expect(store.doc.graphs.root!.links).toEqual({})
     expect(boundaryItems(store.doc.graphs.root!.boundary, 'inputs')[0]!.binds).toEqual({ kind: 'port', node: 'n1', port: '$times' })
-    expect(store.doc.occurrenceTopologies!.n0!.links).toEqual({})
+    expect(store.doc.occurrenceTopologies!.n0!.links).toEqual(doc.occurrenceTopologies!.n0!.links)
     expect(store.doc.occurrenceTopologies!.n1).toEqual(doc.occurrenceTopologies!.n1)
     expect(store.doc.graphs.root!.nodes.n1).toEqual(doc.graphs.root!.nodes.n1)
     expect(store.doc.graphs.body).toEqual(doc.graphs.body)

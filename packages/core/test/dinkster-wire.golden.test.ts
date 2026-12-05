@@ -7,6 +7,7 @@ import { inputsOf, outputsOf } from '../src/schema/model.js'
 import { PRIMITIVE_SCHEMAS, withPrimitives } from './fixtures/primitive-schemas.js'
 import { elabInputsOf, elaborateInterface } from '../src/schema/elaborate.js'
 import utilitySeed from '../fixtures/utility-seed-declaration.json'
+import recordedEditsCatalog from '../fixtures/recorded-edits-catalog.json'
 
 const concrete = (name: string) => ({ kind: 'concrete', types: [name] })
 const SELECTION_DEFAULTS: Record<string, string> = {
@@ -14,6 +15,75 @@ const SELECTION_DEFAULTS: Record<string, string> = {
 }
 
 describe('Dinkster schema wire', () => {
+  it('keeps all captured catalog schemas and their recorded-edit input opt-ins', () => {
+    // Captured /api/nodes response from landed engine 0389d51d and nodes 00b54273;
+    // provenance: comfy-vibe-station#2246.
+    const result = parseDinksterNodes(recordedEditsCatalog)
+    expect(Object.keys(recordedEditsCatalog.nodes)).toHaveLength(623)
+    expect(result.schemas.size).toBe(623)
+    expect(result.diagnostics.filter(diagnostic => diagnostic.severity === 'error')).toEqual([])
+    const inputs = {
+      crop: 'input', edit_batch: 'batch', info: 'image',
+      pick_from_batch: 'batch', resize: 'input', transform: 'input',
+    }
+    for (const [name, input] of Object.entries(inputs)) {
+      const schema = result.schemas.get(`dinkster.image.${name}`)!
+      expect(schema.body[0]).toMatchObject({ id: input, acceptsEdits: true })
+      const effective = elabInputsOf(elaborateInterface(schema, {
+        values: {}, dynamic: { [input]: { selected: 'image' }, set_by: { selected: 'mask' }, to: { selected: 'match' } },
+      }))
+      expect(effective.find(row => row.spec.id === input)?.spec.acceptsEdits).toBe(true)
+      if (name === 'crop') expect(effective.find(row => row.spec.id === 'set_by.mask')?.spec.acceptsEdits).toBe(true)
+      if (name === 'resize') expect(effective.find(row => row.spec.id === 'to.match')?.spec.acceptsEdits).toBe(true)
+    }
+    for (const row of [recordedEditsCatalog.nodes['dinkster.image.crop'].body[0],
+      recordedEditsCatalog.nodes['dinkster.image.resize'].body[0]]) {
+      for (const acceptsEdits of [false, undefined]) {
+        const decoded = parseDinksterSchema('Default', { body: [{ ...row, acceptsEdits }] })
+        expect(decoded.schema?.body[0]).not.toHaveProperty('acceptsEdits')
+        expect(decoded.diagnostics).toEqual([])
+      }
+      for (const acceptsEdits of [null, 1, 'true']) {
+        expect(parseDinksterSchema('Invalid', { body: [{ ...row, acceptsEdits }] }).schema).toBeUndefined()
+      }
+      expect(parseDinksterSchema('Unknown', { body: [{ ...row, unexpected: true }] }).schema).toBeUndefined()
+    }
+    for (const name of ['preview_video', 'save_video'] as const) {
+      const schema = result.schemas.get(`dinkster.video.${name}`)!
+      const choice = schema.body[0]!
+      expect(choice).toMatchObject({ kind: 'typeChoice', variants: [
+        { key: 'video' }, { key: 'images', acceptsEdits: true },
+      ] })
+      for (const selected of ['video', 'images']) {
+        const effective = elabInputsOf(elaborateInterface(schema, {
+          values: {}, dynamic: { video: { selected } },
+        }))
+        expect(effective.find(row => row.spec.id === 'video')?.spec.acceptsEdits)
+          .toBe(selected === 'images' ? true : undefined)
+      }
+    }
+    const row = recordedEditsCatalog.nodes['dinkster.video.preview_video'].body[0]!
+    const sourceVariants = row.variants!
+    for (const acceptsEdits of [undefined, false, true]) {
+      const variants = sourceVariants.map(variant => ({ ...variant, acceptsEdits }))
+      for (const choiceAcceptsEdits of [false, true]) {
+        const decoded = parseDinksterSchema('Variant', { body: [{ ...row, variants, acceptsEdits: choiceAcceptsEdits }] })
+        expect(decoded.diagnostics).toEqual([])
+        const effective = elabInputsOf(elaborateInterface(decoded.schema!, {
+          values: {}, dynamic: { video: { selected: 'images' } },
+        }))
+        expect(effective.find(input => input.spec.id === 'video')?.spec.acceptsEdits)
+          .toBe(choiceAcceptsEdits || acceptsEdits ? true : undefined)
+      }
+    }
+    for (const acceptsEdits of [null, 1, 'true', {}, []]) {
+      const variants = sourceVariants.map(variant => ({ ...variant, acceptsEdits }))
+      expect(parseDinksterSchema('InvalidVariant', { body: [{ ...row, variants }] }).schema).toBeUndefined()
+    }
+    const variants = sourceVariants.map(variant => ({ ...variant, unexpected: true }))
+    expect(parseDinksterSchema('UnknownVariant', { body: [{ ...row, variants }] }).schema).toBeUndefined()
+  })
+
   it('compiles list-count declarations without sending metadata as execution inputs', () => {
     const list = { kind: 'list', element: concrete('INT') }
     const decode = (listCount: unknown, type: object = list) => parseDinksterSchema('Counted', {

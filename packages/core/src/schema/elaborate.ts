@@ -3114,6 +3114,7 @@ function elaboratePass(
       id: row.id,
       type: slotTypeOf(row),
       optional: true,
+      ...(row.acceptsEdits ? { acceptsEdits: true as const } : {}),
       displayName: label,
       ...(tooltip !== undefined ? { tooltip } : {}),
     }
@@ -3156,6 +3157,7 @@ function elaboratePass(
     if ((variant !== undefined && active) || row.required || view || census || linked(path)) {
       emitInput(
         { ...base, type: variant?.type ?? base.type,
+          ...(variant?.acceptsEdits ? { acceptsEdits: true as const } : {}),
           ...(variant === undefined && base.type.kind === 'concrete' && row.variants.some((item) => item.type.kind === 'list') ? { acceptsList: true } : {}),
           optional: variant === undefined || !active ? !row.required : false },
         path,

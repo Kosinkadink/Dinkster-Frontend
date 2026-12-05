@@ -142,11 +142,13 @@
   .library-backend-context > span:first-child { display: none; }
 }
 
+.modal-surface[data-modal='board-card-picker'] { width: min(560px, calc(100vw - var(--dinkster-space-32))); min-width: 0; margin-block-start: min(8vh, 64px); }
 .modal-surface[data-modal='board-card-picker'] .library-panel { height: auto; flex: 0 1 auto; }
 .modal-surface[data-modal='board-card-picker'] .collection-panel { flex: 0 1 auto; }
 .modal-surface[data-modal='board-card-picker'] .collection-content { flex: none; flex-direction: column; flex-wrap: nowrap; }
 .modal-surface[data-modal='board-card-picker'] .collection-content > .collection-items { flex: none; height: min(320px, 32vh); max-height: none; }
 .modal-surface[data-modal='board-card-picker'] .library-detail-rail { flex: 0 1 auto; max-height: min(320px, 32vh); box-sizing: border-box; }
+.collection-items > .collection-continuation-error { grid-column: 1 / -1; }
 
 .assets-panel {
   flex: 1;

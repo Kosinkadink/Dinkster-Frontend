@@ -86,6 +86,10 @@ for (const theme of ['dark'] as const) {
     await page.addInitScript((selected) => {
       localStorage.setItem('dinkster.settings', JSON.stringify({ v: 1, values: { 'dinkster.theme': selected } }))
     }, theme)
+    await page.route('/memory/status*', (route) => route.fulfill({ json: {
+      devices: {}, queue: { queued: 0, running: [], maxRunningJobs: 1, paused: false },
+      memoryGovernor: null, leases: null,
+    } }))
     await boot(page)
     await closeGallery(page)
     await page.getByTestId('bottom-panel-toggle').click()
@@ -1540,12 +1544,6 @@ test('Templates page presents loading error retry and empty search states', asyn
   expect((await gallery.getByRole('alert').boundingBox())!.x).toBe((await gallery.getByRole('searchbox').boundingBox())!.x)
   await capture('error')
   mode = 'settings-error'
-  await gallery.getByRole('button', { name: 'Try again', exact: true }).click()
-  await expect(gallery.getByRole('alert')).toContainText('Could not load templates')
-  await expect(gallery).not.toContainText('GET /api/models/settings')
-  await expect(gallery.getByRole('listbox', { name: 'Makes', exact: true })).toHaveCount(0)
-  await expect(gallery.getByText('No templates yet', { exact: true })).toHaveCount(0)
-  mode = 'empty'
   await gallery.getByRole('button', { name: 'Try again', exact: true }).click()
   await expect(gallery.getByRole('status')).toHaveText('No templates yet')
   await expect(gallery.getByRole('alert')).toHaveCount(0)

@@ -4727,8 +4727,10 @@ describe('workflow library wire', () => {
   })
 
   it('listDocs decodes the frozen grouped-locale fixture and sends every paging filter', async () => {
+    const fixture = structuredClone(docsPageFixture) as { docs: { locales: Record<string, { assets: Record<string, object> }> }[] }
+    Object.assign(fixture.docs[1]!.locales.en!.assets['assets/addition.mp4']!, { width: 640, height: 360 })
     const { conn, requests } = submitHarness((url) => url.includes('/api/docs?')
-      ? jsonResponse(200, docsPageFixture)
+      ? jsonResponse(200, fixture)
       : undefined)
     const page = await conn.listDocs({
       q: 'loops', kind: 'guide', pack: 'dinkster-nodes-foundation', id: 'loops-and-subgraphs', limit: 2, cursor: 'next',
@@ -4741,7 +4743,7 @@ describe('workflow library wire', () => {
     })
     expect(page.docs[1]).toMatchObject({
       kind: 'node', id: 'std.math.add_ints', defaultLocale: 'en',
-      locales: { en: { schemaVersion: 1, assets: { 'assets/addition.mp4': { mediaType: 'video/mp4' } } } },
+      locales: { en: { schemaVersion: 1, assets: { 'assets/addition.mp4': { mediaType: 'video/mp4', width: 640, height: 360 } } } },
     })
     const url = new URL(requests[0]!.url)
     expect(Object.fromEntries(url.searchParams)).toEqual({

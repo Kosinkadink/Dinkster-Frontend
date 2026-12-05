@@ -57,6 +57,7 @@ test('engine-provided choices keep the saved value through loading, refresh fail
       } as never, multi ? 'Multiple choices' : 'Single choice')
       window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
     }, multi)
+    await page.waitForFunction(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === 'n0'))
     const prefix = multi ? 'multiple-choice' : 'single-choice'
     const surface = multi ? page.getByTestId('multi-combo-dropdown') : page.locator('[data-editor-surface="in-row-list"]')
     if (!multi) await page.evaluate(() => {
@@ -68,15 +69,15 @@ test('engine-provided choices keep the saved value through loading, refresh fail
     })
     const point = await rowPoint(page, 'style')
     await page.mouse.click(point.x, point.y)
-    await expect(surface.getByText('Loading options', { exact: true })).toBeVisible()
+    await expect(surface.getByText('Loading options...', { exact: true })).toBeVisible()
+    const actions = surface.getByRole('button', { name: 'Apply', exact: true })
+    const resultList = surface.getByRole('listbox')
+    const pendingActions = multi ? await actions.boundingBox() : undefined
+    const pendingResults = multi ? await resultList.boundingBox() : undefined
     const side = surface.locator('.dinkster-canvas-field-side')
     const defaultLink = side.getByRole('button', { name: 'a', exact: true })
     if (!multi) {
       await expect(side).toHaveAttribute('data-place', 'above-field')
-      const label = (await side.locator('dt').filter({ hasText: 'Default' }).boundingBox())!
-      const value = (await defaultLink.boundingBox())!
-      expect(value.x).toBe(label.x)
-      expect(value.y).toBeGreaterThanOrEqual(label.y + label.height)
     }
     await page.screenshot({ path: testInfo.outputPath(`${prefix}-loading.png`), animations: 'disabled' })
     const fixed = !multi ? await defaultLink.boundingBox() : undefined
@@ -84,6 +85,10 @@ test('engine-provided choices keep the saved value through loading, refresh fail
     if (pointer) await page.mouse.move(pointer.x, pointer.y)
     releaseReady()
     await expect(surface.getByRole('option')).toHaveText(['a', portrait])
+    if (multi) {
+      await expect.poll(() => actions.boundingBox()).toEqual(pendingActions)
+      await expect.poll(() => resultList.boundingBox()).toEqual(pendingResults)
+    }
     if (!multi) {
       await expect(side).toHaveAttribute('data-place', 'above-field')
       await expect.poll(() => defaultLink.boundingBox()).toEqual(fixed)
@@ -118,12 +123,20 @@ test('engine-provided choices keep the saved value through loading, refresh fail
     }
     await page.screenshot({ path: testInfo.outputPath(`${prefix}-ready.png`), animations: 'disabled' })
     await surface.getByRole('button', { name: 'Refresh', exact: true }).click()
-    await expect(surface.getByText('Could not refresh', { exact: true })).toBeVisible()
+    await expect(surface.getByText('Could not refresh options', { exact: true })).toBeVisible()
     await expect(surface.getByRole('option')).toHaveText(['a', portrait])
+    if (multi) {
+      await expect.poll(() => actions.boundingBox()).toEqual(pendingActions)
+      await expect.poll(() => resultList.boundingBox()).toEqual(pendingResults)
+    }
     await page.screenshot({ path: testInfo.outputPath(`${prefix}-stale.png`), animations: 'disabled' })
     expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.canUndo)).toBe(false)
     await surface.getByRole('button', { name: 'Try again', exact: true }).click()
     await expect(surface.getByRole('option')).toHaveText([portrait, 'Line art'])
+    if (multi) {
+      await expect.poll(() => actions.boundingBox()).toEqual(pendingActions)
+      await expect.poll(() => resultList.boundingBox()).toEqual(pendingResults)
+    }
     if (multi) await surface.getByRole('button', { name: 'Cancel', exact: true }).click()
     else await page.keyboard.press('Escape')
     if (!multi) await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 }))

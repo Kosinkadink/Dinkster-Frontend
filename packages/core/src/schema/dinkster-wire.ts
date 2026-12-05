@@ -1711,8 +1711,8 @@ function wireSteps(value: unknown, where: string): readonly StepSpec[] {
 function wireOnEdit(value: unknown, where: string): readonly StepSpec[] {
   const steps = wireSteps(value, where)
   for (const step of steps) {
-    if (!['set', 'reset', 'swap', 'setEach'].includes(step.step)) throw new Error(`${where} only allows Set, Reset, Swap and SetEach`)
-    const value = step['value']
+    if (!['set', 'reset', 'swap', 'setEach', 'keep'].includes(step.step)) throw new Error(`${where} only allows Set, Reset, Swap, SetEach and Keep`)
+    const value = step.step === 'keep' ? step['when'] : step['value']
     if (typeof value === 'object' && value !== null && 'lookup' in value) throw new Error(`${where} cannot call a lookup`)
   }
   return steps
@@ -1765,7 +1765,7 @@ const COMMON_FIELDS = ['label', 'tooltip', 'visible'] as const
 
 const INPUT_FIELDS = [
   'kind', 'id', 'type', 'required', 'default', 'onAbsent', 'widget', 'tooltip', 'label', 'pinFirst', 'pin',
-  'afterRun', 'onEdit', 'hidden', 'lazy', 'acceptsStorage', 'acceptsStream', 'acceptsList', 'sourceFilename', 'fileReader', 'seed',
+  'afterRun', 'onEdit', 'hidden', 'lazy', 'acceptsStorage', 'acceptsStream', 'acceptsList', 'acceptsEdits', 'sourceFilename', 'fileReader', 'seed',
   'alphaPolicy', 'maskPolarity', 'maskSemantic', 'visible', 'automatic', 'automaticFallbackSafe', 'sent', 'readOnly', 'disabled', 'disabledReason', 'secret', 'listCountOf',
 ]
 
@@ -1884,6 +1884,7 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
     ...acceptsStorageOf({ role: 'input', acceptsStorage: entry['acceptsStorage'] }, where),
     ...acceptsStreamOf({ role: 'input', ...(Object.hasOwn(entry, 'acceptsStream') ? { acceptsStream: entry['acceptsStream'] } : {}) }, where),
     ...acceptsListOf({ role: 'input', ...(Object.hasOwn(entry, 'acceptsList') ? { acceptsList: entry['acceptsList'] } : {}) }, where),
+    ...(wireBoolean(entry['acceptsEdits'], `${where}.acceptsEdits`, false) ? { acceptsEdits: true as const } : {}),
     ...mediaPolicyOf(entry, where),
   }
 }
@@ -2165,7 +2166,7 @@ function decodeOptionRow(nodeType: string, raw: unknown, where: string, diags: D
       }
     }
     case 'typeChoice': {
-      rejectUnknownFields(entry, ['kind', 'id', 'variants', 'type', 'rows', 'required', 'typeVariable', 'default', ...COMMON_FIELDS], where)
+      rejectUnknownFields(entry, ['kind', 'id', 'variants', 'type', 'rows', 'required', 'typeVariable', 'default', 'acceptsEdits', ...COMMON_FIELDS], where)
       const id = wireRowId(entry['id'], `${where}.id`)
       if ((entry['variants'] === undefined) === (entry['type'] === undefined)) {
         throw new Error(`${where}: type choice ${id} declares exactly one of variants and type`)
@@ -2174,7 +2175,7 @@ function decodeOptionRow(nodeType: string, raw: unknown, where: string, diags: D
       const variants = entry['variants'] === undefined ? undefined : wireList(entry['variants'], `${where}.variants`).map((raw, index) => {
         const variantWhere = `${where}.variants[${index}]`
         const variant = wireObject(raw, variantWhere)
-        rejectUnknownFields(variant, ['key', 'type', 'rows', 'tooltip'], variantWhere)
+        rejectUnknownFields(variant, ['key', 'type', 'rows', 'tooltip', 'acceptsEdits'], variantWhere)
         const key = variant['key']
         if (!isVariantKey(key)) throw new Error(`${variantWhere}.key must match [A-Za-z0-9_-]+`)
         if (keys.has(key)) throw new Error(`${where}: type choice ${id} declares variant '${key}' twice`)
@@ -2184,6 +2185,7 @@ function decodeOptionRow(nodeType: string, raw: unknown, where: string, diags: D
           key,
           type: wireType(variant['type'], `${variantWhere}.type`),
           rows: decodeRows(nodeType, variant['rows'] ?? [], `${variantWhere}.rows`, diags),
+          ...(wireBoolean(variant['acceptsEdits'], `${variantWhere}.acceptsEdits`, false) ? { acceptsEdits: true as const } : {}),
           ...(tooltip !== undefined ? { tooltip } : {}),
         }
       })
@@ -2201,6 +2203,7 @@ function decodeOptionRow(nodeType: string, raw: unknown, where: string, diags: D
         ...(variants !== undefined ? { variants } : { type: wireType(entry['type'], `${where}.type`) }),
         rows: decodeRows(nodeType, entry['rows'] ?? [], `${where}.rows`, diags),
         required: entry['required'],
+        ...(wireBoolean(entry['acceptsEdits'], `${where}.acceptsEdits`, false) ? { acceptsEdits: true as const } : {}),
         ...(typeVariable !== undefined ? { typeVariable } : {}),
         ...(defaultKey !== undefined ? { default: defaultKey } : {}),
       }

@@ -410,6 +410,7 @@ export interface ProductTemplateModel {
   name: string
   size?: string | undefined
   here: boolean
+  pending?: boolean | undefined
   downloading?: boolean | undefined
 }
 
@@ -435,6 +436,7 @@ export function ProductTemplateDetail(props: {
         hereLabel: string
         missingLabel: string
         downloadingLabel: string
+        pendingLabel?: string
         models: readonly ProductTemplateModel[]
       }
     | undefined
@@ -519,17 +521,21 @@ export function ProductTemplateDetail(props: {
                     <span
                       class="dinkster-template-model-state"
                       data-state={
-                        model.downloading
+                        model.pending
+                          ? 'pending'
+                          : model.downloading
                           ? 'downloading'
                           : model.here
                             ? 'here'
                             : 'missing'
                       }
                     >
-                      <Show when={model.here && !model.downloading}>
+                      <Show when={!model.pending && model.here && !model.downloading}>
                         <ProductIcon icon={Check} />
                       </Show>
-                      {model.downloading
+                      {model.pending
+                        ? needs().pendingLabel
+                        : model.downloading
                         ? needs().downloadingLabel
                         : model.here
                           ? needs().hereLabel

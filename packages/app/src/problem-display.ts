@@ -45,6 +45,12 @@ export interface NodeProblemLine {
 /** Problem lines per node, strongest first; the host orders rows top to bottom. */
 export type NodeProblemMap = Readonly<Record<string, readonly NodeProblemLine[]>>
 
+/** Occurrence compilation resolves these again as the output's source changes. */
+export function isRepeatOutputTypeProblem(diagnostic: Diagnostic): boolean {
+  return diagnostic.code === 'dinksterGraph.gatherNonConcrete' ||
+    diagnostic.code === 'dinksterGraph.flattenNonConcrete' || diagnostic.code === 'dinksterGraph.lastNonConcrete'
+}
+
 /** An outer wire and its bound inner input can report the same mismatch. */
 function hasOuterInputProblem(diagnostic: Diagnostic, diagnostics: readonly Diagnostic[], document: WorkflowDocument): boolean {
   const occurrence = diagnostic.anchor?.occurrence
@@ -848,7 +854,13 @@ export function compilerProblemMessage(
   }
   if (diagnostic.origin !== 'compile' || typeof diagnostic.data?.['nodeMessage'] === 'string') return undefined
   if (diagnostic.code === 'dinksterGraph.gatherNonConcrete' || diagnostic.code === 'dinksterGraph.flattenNonConcrete') {
-    return tNames('problemBox.collectedTypeUnknown')
+    const occurrence = diagnostic.anchor?.occurrence
+    const resolved = occurrence === undefined || document === undefined ? undefined : resolveNodeOccurrence(document, occurrence)
+    const node = resolved === undefined ? undefined : document?.graphs[resolved.graphId]?.nodes[resolved.nodeId]
+    const child = node === undefined ? undefined : subgraphDefIdOf(node.type)
+    const port = diagnostic.anchor?.port?.port ?? String(diagnostic.data?.['inputId'] ?? '')
+    const output = boundaryItems(child === undefined ? undefined : document?.graphs[child]?.boundary, 'outputs').find((item) => item.id === port)
+    return tNames('problemBox.collectedOutputTypeUnknown', { output: messageName('output', output?.displayName ?? port) })
   }
   if (diagnostic.code === 'compile.region.bypassUnsupported') return tNames('problemBox.repeatCannotBypass')
   const cycle = diagnostic.data?.['cycle']

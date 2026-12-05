@@ -285,8 +285,8 @@ const regionSetRepeat: CommandDefinition = {
       }
       if (parent?.id !== graphId || topology.owner.node !== nodeId) continue
       for (const [id, link] of Object.entries(topology.links)) {
-        if ([link.from, link.to].some((endpoint) => endpoint.kind === 'body' &&
-            isPortEndpoint(endpoint.endpoint) && endpoint.endpoint.node === '$region'))
+        if (link.to.kind === 'body' && isPortEndpoint(link.to.endpoint) &&
+            link.to.endpoint.node === '$region' && link.to.endpoint.port === 'until')
           tx.remove(['occurrenceTopologies', key, 'links', id])
       }
     }
@@ -818,12 +818,14 @@ const graphDeleteItems: CommandDefinition = {
 // ---------------------------------------------------------------------------
 
 /** A deliberate move takes precedence over restoration when an open frame closes. */
-function keepMovedNeighbour(tx: TransactionBuilder, graphId: string, nodeId: string, position: { x: number; y: number }): void {
-  const current = tx.current.view.graphs[graphId]?.nodes[nodeId]?.position
+function keepMovedNeighbour(tx: TransactionBuilder, graphId: string, nodeId: string, position: { x: number; y: number }, boundary = false): void {
+  const current = boundary ? tx.current.view.graphs[graphId]?.boundary?.[nodeId as 'inputs' | 'outputs']?.position
+    : tx.current.view.graphs[graphId]?.nodes[nodeId]?.position
   if (current?.x === position.x && current.y === position.y) return
+  const key = boundary ? 'boundaryNeighbours' : 'neighbours'
   for (const [frameId, view] of Object.entries(tx.current.view.graphs[graphId]?.nodes ?? {})) {
-    if (view.frame?.neighbours?.[nodeId] !== undefined)
-      tx.remove(['view', 'graphs', graphId, 'nodes', frameId, 'frame', 'neighbours', nodeId])
+    if ((view.frame?.[key] as Readonly<Record<string, unknown>> | undefined)?.[nodeId] !== undefined)
+      tx.remove(['view', 'graphs', graphId, 'nodes', frameId, 'frame', key, nodeId])
   }
 }
 
@@ -948,6 +950,7 @@ const selectionMove: CommandDefinition = {
     }
     if (params.boundary !== undefined) {
       const entries = Object.entries(params.boundary as Record<string, { x: number; y: number }>)
+      for (const [side, pos] of entries) keepMovedNeighbour(tx, graphId, side, pos, true)
       if (!tx.current.view.graphs[graphId]?.boundary) {
         tx.set(['view', 'graphs', graphId, 'boundary'], Object.fromEntries(
           entries.map(([side, pos]) => [side, { position: { x: pos.x, y: pos.y } }]),
@@ -1364,6 +1367,8 @@ const nodeSetMode: CommandDefinition = {
     for (const nodeId of params.nodeIds) {
       if (typeof nodeId !== 'string' || !def.nodes[nodeId])
         return [err('node.missing', `node.setMode: unknown node '${String(nodeId)}'`)]
+      if (mode === 'bypassed' && def.nodes[nodeId]!.region?.kind === 'repeat')
+        return [err('compile.region.bypassUnsupported', 'A repeating frame cannot be bypassed. Mute it instead.')]
       tx.set(['graphs', graphId, 'nodes', nodeId, 'mode'], mode)
     }
     return []
@@ -2019,16 +2024,29 @@ const viewSetSubgraphFrame: CommandDefinition = {
       Object.entries(params.neighbours).some(([id, position]) => id === params.nodeId ||
         !doc.graphs[params.graphId as string]?.nodes[id] || !isVec2(position))))
       return [err('params.invalid', 'view.setSubgraphFrame: neighbours must be node positions while opening')]
-    if ((view?.frame?.open === true) === params.open && params.neighbours === undefined) return []
+    if (params.boundaryNeighbours !== undefined && (!params.open || !isObj(params.boundaryNeighbours) ||
+      !doc.graphs[params.graphId]?.boundary || Object.entries(params.boundaryNeighbours).some(([side, position]) =>
+        (side !== 'inputs' && side !== 'outputs') || !isVec2(position))))
+      return [err('params.invalid', 'view.setSubgraphFrame: boundaryNeighbours must be panel positions while opening')]
+    if ((view?.frame?.open === true) === params.open && params.neighbours === undefined && params.boundaryNeighbours === undefined) return []
     ensureViewGraph(tx, params.graphId)
-    const { neighbours: previous, ...frame } = view?.frame ?? {}
+    const { neighbours: previous, boundaryNeighbours: previousBoundary, ...frame } = view?.frame ?? {}
     const neighbours: Record<string, Json> = {}
+    const boundaryNeighbours: Record<string, Json> = {}
     if (params.open) {
       for (const [id, position] of Object.entries(params.neighbours ?? {})) {
         const current = tx.current.view.graphs[params.graphId]?.nodes[id]
         neighbours[id] = { ...(current?.position === undefined ? {} : { before: { ...current.position } }), after: position }
         if (current === undefined) tx.set(['view', 'graphs', params.graphId, 'nodes', id], { position })
         else tx.set(['view', 'graphs', params.graphId, 'nodes', id, 'position'], position)
+      }
+      for (const [side, position] of Object.entries(params.boundaryNeighbours ?? {})) {
+        const boundary = tx.current.view.graphs[params.graphId]?.boundary
+        const current = boundary?.[side as 'inputs' | 'outputs']
+        boundaryNeighbours[side] = { ...(current?.position === undefined ? {} : { before: { ...current.position } }), after: position }
+        if (boundary === undefined) tx.set(['view', 'graphs', params.graphId, 'boundary'], { [side]: { position } })
+        else if (current === undefined) tx.set(['view', 'graphs', params.graphId, 'boundary', side], { position })
+        else tx.set(['view', 'graphs', params.graphId, 'boundary', side, 'position'], position)
       }
     } else {
       for (const [id, displaced] of Object.entries(previous ?? {})) {
@@ -2038,8 +2056,15 @@ const viewSetSubgraphFrame: CommandDefinition = {
         if (displaced.before === undefined) tx.remove(['view', 'graphs', params.graphId, 'nodes', id, 'position'])
         else tx.set(['view', 'graphs', params.graphId, 'nodes', id, 'position'], displaced.before)
       }
+      for (const [side, displaced] of Object.entries(previousBoundary ?? {})) {
+        const current = tx.current.view.graphs[params.graphId]?.boundary?.[side as 'inputs' | 'outputs']
+        if (current?.position?.x !== displaced.after.x || current.position.y !== displaced.after.y) continue
+        if (displaced.before === undefined) tx.remove(['view', 'graphs', params.graphId, 'boundary', side, 'position'])
+        else tx.set(['view', 'graphs', params.graphId, 'boundary', side, 'position'], displaced.before)
+      }
     }
-    const next = { ...frame, open: params.open, ...(Object.keys(neighbours).length === 0 ? {} : { neighbours }) }
+    const next = { ...frame, open: params.open, ...(Object.keys(neighbours).length === 0 ? {} : { neighbours }),
+      ...(Object.keys(boundaryNeighbours).length === 0 ? {} : { boundaryNeighbours }) }
     if (view === undefined) tx.set(['view', 'graphs', params.graphId, 'nodes', params.nodeId], { frame: next })
     else tx.set(['view', 'graphs', params.graphId, 'nodes', params.nodeId, 'frame'], next)
     return []
@@ -2422,6 +2447,7 @@ const viewMoveBoundaryNode: CommandDefinition = {
     const graphId = params.graphId as string
     ensureViewGraph(tx, graphId)
     const position = { x: params.position.x, y: params.position.y }
+    keepMovedNeighbour(tx, graphId, params.side, position, true)
     if (tx.current.view.graphs[graphId]?.boundary?.[params.side]) {
       tx.set(['view', 'graphs', graphId, 'boundary', params.side, 'position'], position)
     } else if (tx.current.view.graphs[graphId]?.boundary) {
@@ -2739,6 +2765,7 @@ const viewMoveGroup: CommandDefinition = {
       for (const [side, pos] of Object.entries(params.boundary)) {
         if ((side !== 'inputs' && side !== 'outputs') || !isVec2(pos))
           return [err('params.invalid', 'view.moveGroup: boundary positions must be inputs/outputs {x,y}')]
+        keepMovedNeighbour(tx, graphId, side, pos, true)
         tx.set(['view', 'graphs', graphId, 'boundary', side, 'position'], { x: pos.x, y: pos.y })
       }
     }

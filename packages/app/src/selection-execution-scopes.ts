@@ -118,6 +118,12 @@ export function comparisonCompile(input: ComparisonCompileInput, read?: (query: 
   })
 }
 
+/** Full would-run projection without compiling on the page's rendering path. */
+export function fullScopeClosure(input: ComparisonCompileInput, read?: (query: ViewRead) => unknown) {
+  const { compileInput, inputFacts } = workerCompileContext(input, read)
+  return scopeClosure({ ...compileInput, scope: { kind: 'full' }, inputFacts }) ?? null
+}
+
 /** Availability and queue-time validation use the same target-backend closure rules. */
 export function selectionExecutionScopes(input: SelectionScopesInput, read?: (query: ViewRead) => unknown): SelectionExecutionScopes | undefined {
   const { document, base, compileInput, inputFacts } = workerCompileContext(input, read)
