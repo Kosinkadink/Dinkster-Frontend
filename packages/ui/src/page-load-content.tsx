@@ -60,7 +60,7 @@ export function ProductPageLoad<T>(props: {
   loadingLabel: string
   arrival?: 'fade' | 'rise' | 'none'
   /** Keep later siblings fixed while an answer arrives; excess content scrolls. */
-  reserve?: 'summary' | 'list' | 'action' | 'section'
+  reserve?: 'heading' | 'summary' | 'list' | 'action' | 'section' | undefined
   /** Retained content stays visually unchanged but cannot be activated. */
   inert?: boolean
   /** Known headings and facts stay mounted outside the arriving answer. */
@@ -82,9 +82,9 @@ export function ProductPageLoad<T>(props: {
                 void props.page.load(props.read)
               }
             : undefined
-        return props.reserve && (props.page.value() !== undefined || props.reserve === 'summary') ? (
+        return props.reserve && (props.page.value() !== undefined || props.reserve === 'summary' || props.reserve === 'heading') ? (
           <ProductInlineProblem
-            compact={props.reserve !== 'summary'}
+            compact={props.reserve !== 'summary' && props.reserve !== 'heading'}
             message={error.message}
             onRetry={retry}
             retryDisabled={props.page.pending()}

@@ -166,6 +166,15 @@ export function ReservedAnswerGallery() {
       <ProductPageLoad
         page={page}
         read={read}
+        reserve="heading"
+        arrival="none"
+        loadingLabel="Reading heading"
+      >
+        <strong>Entries</strong>
+      </ProductPageLoad>
+      <ProductPageLoad
+        page={page}
+        read={read}
         reserve="summary"
         arrival="none"
         loadingLabel="Reading summary"
