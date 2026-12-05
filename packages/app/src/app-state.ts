@@ -3225,6 +3225,7 @@ export class AppState {
   readonly conversionNotices = createSignal<readonly {
     readonly tab: Tab; readonly graphId: string; readonly nodeId: string; readonly instancePath: readonly string[]
     readonly labels: readonly string[]
+    readonly kept: readonly { readonly labels: readonly string[]; readonly reason: string }[]
     readonly owners: readonly { readonly graphId: string; readonly nodeId: string; readonly value: string | undefined }[]
   }[]>([])
   readonly queueRefusal = createSignal<Tab | undefined>(undefined)
@@ -8106,18 +8107,21 @@ export class AppState {
     tab = this.tabs.get().find((current) => current.id === tab.id && current.store.doc.lineage === tab.store.doc.lineage) ?? tab
     const graphId = currentGraphId(tab)
     const instancePath = viewInstancePath(tab) ?? []
-    const grouped = new Map<string, { labels: string[]; owners: { graphId: string; nodeId: string }[] }>()
-    for (const { target, label } of outcome?.unconverted ?? []) {
+    const grouped = new Map<string, { labels: string[]; kept: Map<string, string[]>; owners: { graphId: string; nodeId: string }[] }>()
+    for (const { target, label, reason } of outcome?.unconverted ?? []) {
       const path = target.instancePath ?? []
       const nodeId = path[instancePath.length] ?? target.nodeId
-      const entry = grouped.get(nodeId) ?? { labels: [], owners: [{ graphId, nodeId }] }
-      if (!entry.labels.includes(label)) entry.labels.push(label)
+      const entry = grouped.get(nodeId) ?? { labels: [], kept: new Map<string, string[]>(), owners: [{ graphId, nodeId }] }
+      const labels = reason === undefined ? entry.labels : entry.kept.get(reason) ?? []
+      if (!labels.includes(label)) labels.push(label)
+      if (reason !== undefined) entry.kept.set(reason, labels)
       entry.owners.push({ graphId: target.graphId, nodeId: target.nodeId })
       grouped.set(nodeId, entry)
     }
     if (grouped.size > 0) this.conversionNotices.update((notices) => [
       ...notices.filter((notice) => notice.tab.store !== tab.store || notice.graphId !== graphId || !grouped.has(notice.nodeId)),
       ...[...grouped].map(([nodeId, entry]) => ({ tab, graphId, nodeId, instancePath, labels: entry.labels,
+        kept: [...entry.kept].map(([reason, labels]) => ({ reason, labels })),
         owners: entry.owners.map((owner) => ({ ...owner, value: JSON.stringify(tab.store.doc.graphs[owner.graphId]?.nodes[owner.nodeId]) })),
       })),
     ])
