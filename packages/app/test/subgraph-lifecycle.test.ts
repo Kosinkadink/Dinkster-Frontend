@@ -85,8 +85,8 @@ describe('subgraph lifecycle app plans', () => {
       await dispatch('view.moveBoundaryNode', { graphId: 'outer', side: 'inputs', position: { x: 1040, y: 350 } })
       await dispatch('view.setSubgraphFrame', { graphId: 'outer', nodeId: 'frame', open: true })
       expect(boundary().inputs!.position).toEqual({ x: 1040, y: 350 })
-      // The 55px box clears the frame top at 161 by 20px; going above is shorter than past Inputs.
-      expect(boundary().outputs!.position).toEqual({ x: 830, y: 86 })
+      // The 55px box clears the frame top at 161 and right at 900 by 20px, avoiding the wall's pins.
+      expect(boundary().outputs!.position).toEqual({ x: 920, y: 86 })
       await dispatch('view.setSubgraphFrame', { graphId: 'outer', nodeId: 'frame', open: false })
       expect(boundary().outputs).toEqual(initial.outputs)
     } finally { app.dispose() }

@@ -43,10 +43,14 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
           { side: 'top' as const, distance: node.y + node.layout.height - frame.y + gap },
           { side: 'bottom' as const, distance: frame.y + frame.layout.height - node.y + gap },
         ].map((choice) => {
-          if (node.boundary === undefined) return choice
+          if (node.boundary === undefined) return { ...choice, extraX: 0 }
+          // Above/below boxes keep their wires outside the wall's unrelated pins and header.
+          const extraX = choice.side === 'top' || choice.side === 'bottom' ? node.boundary === 'outputs'
+            ? Math.max(0, frame.x + frame.layout.width + gap - node.x)
+            : Math.min(0, frame.x - node.layout.width - gap - node.x) : 0
           let distance = Math.max(choice.distance, distances[choice.side])
           for (const other of uncoveredBoundaries) {
-            const x = node.x + (choice.side === 'left' ? -distance : choice.side === 'right' ? distance : 0)
+            const x = node.x + extraX + (choice.side === 'left' ? -distance : choice.side === 'right' ? distance : 0)
             const y = node.y + (choice.side === 'top' ? -distance : choice.side === 'bottom' ? distance : 0)
             if (x >= other.x + other.layout.width || x + node.layout.width <= other.x ||
               y >= other.y + other.layout.height || y + node.layout.height <= other.y) continue
@@ -56,15 +60,15 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
               choice.side === 'top' ? node.y + node.layout.height - other.y + gap :
               other.y + other.layout.height - node.y + gap
           }
-          return { ...choice, distance }
-        }).sort((a, b) => a.distance - b.distance)
-        const { side, distance } = choices[0]!
+          return { ...choice, distance, extraX }
+        }).sort((a, b) => Math.hypot(a.distance, a.extraX) - Math.hypot(b.distance, b.extraX))
+        const { side, distance, extraX } = choices[0]!
         distances[side] = Math.max(distances[side], distance)
-        return [{ node, side }]
+        return [{ node, side, extraX }]
       })
       // As with Repeat, each side keeps its arrangement rather than packing individual nodes.
-      const position = ({ node, side }: typeof displaced[number]) => ({
-        x: node.x + (side === 'left' ? -distances.left : side === 'right' ? distances.right : 0),
+      const position = ({ node, side, extraX }: typeof displaced[number]) => ({
+        x: node.x + extraX + (side === 'left' ? -distances.left : side === 'right' ? distances.right : 0),
         y: node.y + node.headerOffset +
           (side === 'top' ? -distances.top : side === 'bottom' ? distances.bottom : 0),
       })
