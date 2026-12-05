@@ -176,6 +176,14 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
     await state.pending
   }
 
+  const DelegationRow = (row: { delegation: Delegation; sizing?: boolean }) => <div class="agent-permissions-identity" data-testid={row.sizing ? undefined : 'delegation'}>
+    <strong>{row.delegation.displayName}</strong>
+    <span>{row.delegation.expiresAt === undefined
+      ? message('agentPermissions.active', { scope: row.delegation.scope })
+      : message('agentPermissions.expires', { scope: row.delegation.scope, time: new Date(row.delegation.expiresAt * 1000).toLocaleString() })}</span>
+    <Show when={row.sizing || !busy()}><button type="button" disabled={row.sizing || authorityPending() || load().delegationsPage.pending() || !!load().delegationsPage.error()} onClick={() => void revoke(row.delegation.id)}>{message('agentPermissions.revoke')}</button></Show>
+  </div>
+
   return (
     <ProductPageLoad page={load().page} read={load().read} presentation="inline" arrival="none" loadingLabel={message('agentPermissions.loading')}>
     <Show when={(principals()?.length ?? 0) > 0}>
@@ -209,16 +217,9 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
                 })
               }}>{message('agentPermissions.copy')}</button>
             </Show>
-            <ProductPageLoad page={load().delegationsPage} read={load().readDelegations} reserve="list" presentation="inline" arrival="none" loadingLabel={message('agentPermissions.loading')}>
-            <For each={delegations()}>{(delegation) => (
-              <div class="agent-permissions-identity" data-testid="delegation">
-                <strong>{delegation.displayName}</strong>
-                <span>{delegation.expiresAt === undefined
-                  ? message('agentPermissions.active', { scope: delegation.scope })
-                  : message('agentPermissions.expires', { scope: delegation.scope, time: new Date(delegation.expiresAt * 1000).toLocaleString() })}</span>
-                <Show when={!busy()}><button type="button" disabled={authorityPending() || load().delegationsPage.pending() || !!load().delegationsPage.error()} onClick={() => void revoke(delegation.id)}>{message('agentPermissions.revoke')}</button></Show>
-              </div>
-            )}</For>
+            <ProductPageLoad page={load().delegationsPage} read={load().readDelegations} reserve="list" presentation="inline" arrival="none" loadingLabel={message('agentPermissions.loading')}
+              initialReservation={<For each={Array.from({ length: 5 }, () => ({}))}>{() => <DelegationRow sizing delegation={{ id: '', displayName: message('agentPermissions.defaultName'), scope: scope(), sessionId: null, kind: 'agent' }} />}</For>}>
+            <For each={delegations()}>{(delegation) => <DelegationRow delegation={delegation} />}</For>
             </ProductPageLoad>
             <Show when={notice()}><ProductNotice tone="error">{notice()}</ProductNotice></Show>
           </div>

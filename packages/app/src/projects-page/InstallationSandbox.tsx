@@ -111,6 +111,18 @@ export function InstallationSandbox(props: {
     }
   }
 
+  const PackTable = (table: { rows: readonly Pack[]; sizing?: boolean }) => <ProductTable variant="quiet" label={message('installations.sandbox.packs')} rows={table.rows} columns={[
+    { label: message('installations.sandbox.pack'), cell: (pack) => pack.pack },
+    { label: message('installations.sandbox.graphics'), cell: (pack) => message(pack.graphicsCard.requested === null
+      ? 'installations.sandbox.unknown' : pack.graphicsCard.requested ? 'installations.sandbox.usesGraphics' : 'installations.sandbox.noGraphics') },
+    { label: message('installations.sandbox.internet'), cell: (pack) => <Show when={pack.internetAddresses !== null}
+      fallback={message('installations.sandbox.unknown')}>
+      <ProductButton density="panel" icon={Globe}
+        disabled={table.sizing || changing() || packs.pending() || !!packs.error()}
+        ref={(button) => { if (!table.sizing) addressButtons.set(pack.pack, button) }} onClick={() => setOpened(pack.pack)}>{message('installations.sandbox.addresses', { count: pack.internetAddresses!.length })}</ProductButton>
+    </Show> },
+  ]} />
+
   return <ProductProjectSection title={message('installations.sandbox.title')}>
     <div class="dinkster-stack">
       <Show when={error()}>{(failure) => <ProductErrorBanner onDismiss={() => setError(undefined)}>{failure()}</ProductErrorBanner>}</Show>
@@ -170,19 +182,10 @@ export function InstallationSandbox(props: {
               <Show when={!changing() && !readiness.pending()}><ProductButton icon={RotateCw} onClick={() => { void refresh() }}>{message('setup.retry')}</ProductButton></Show>
             </Show>
             <Show when={status.sandboxPacks && !(windows && !status.available)}>
-              <ProductPageLoad page={packs} read={readPacks} reserve="list" presentation="inline" loadingLabel={message('installations.sandbox.packsLoading')}>
+              <ProductPageLoad page={packs} read={readPacks} reserve="list" presentation="inline" loadingLabel={message('installations.sandbox.packsLoading')}
+                initialReservation={<PackTable sizing rows={Array.from({ length: 5 }, () => ({ pack: message('installations.sandbox.pack'), graphicsCard: { requested: true, granted: true }, internetAddresses: [] }))} />}>
                 {() => <Show when={packs.value()?.length} fallback={<p class="dinkster-description">{message('installations.sandbox.noPacks')}</p>}>
-                  <ProductTable variant="quiet" label={message('installations.sandbox.packs')} rows={packs.value() ?? []} columns={[
-                    { label: message('installations.sandbox.pack'), cell: (pack) => pack.pack },
-                    { label: message('installations.sandbox.graphics'), cell: (pack) => message(pack.graphicsCard.requested === null
-                      ? 'installations.sandbox.unknown' : pack.graphicsCard.requested ? 'installations.sandbox.usesGraphics' : 'installations.sandbox.noGraphics') },
-                    { label: message('installations.sandbox.internet'), cell: (pack) => <Show when={pack.internetAddresses !== null}
-                      fallback={message('installations.sandbox.unknown')}>
-                      <ProductButton density="panel" icon={Globe}
-                        disabled={changing() || packs.pending() || !!packs.error()}
-                        ref={(button) => { addressButtons.set(pack.pack, button) }} onClick={() => setOpened(pack.pack)}>{message('installations.sandbox.addresses', { count: pack.internetAddresses!.length })}</ProductButton>
-                    </Show> },
-                  ]} />
+                  <PackTable rows={packs.value() ?? []} />
                 </Show>}
               </ProductPageLoad>
             </Show>
