@@ -5324,8 +5324,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const selectKind = (variant: string): CommandInvocation => ({
             command: 'dynamic.specializeSlot',
             params: {
-              graphId: currentGraphId(tab),
-              nodeId: hit.node.id,
+              graphId: hit.node.source?.graphId ?? currentGraphId(tab),
+              nodeId: hit.node.source?.nodeId ?? hit.node.id,
               construct: slot.construct,
               variant,
             },

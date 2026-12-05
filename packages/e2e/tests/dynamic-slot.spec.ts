@@ -228,6 +228,26 @@ test('fresh wall bindings select the image variant like ordinary wires and undo 
     }).toEqual({ nodes: before[graphId]!.nodes, links: before[graphId]!.links, boundary: before[graphId]!.boundary })
     await page.keyboard.press('Control+Shift+z')
     await expect.poll(async () => (await activeDoc(page)).graphs[graphId]!.nodes.slot!.dynamic?.slot?.selected).toBe('image')
+    const input = await page.evaluate(() => {
+      const renderer = window.__dinksterTest!.renderer!, vp = renderer.getViewport()
+      const node = renderer.getScene().nodes.find((node) => (node.source?.nodeId ?? node.id) === 'slot')!
+      const pin = node.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === 'slot')!
+      const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+      return { x: rect.left + vp.x + node.x * vp.scale, y: rect.top + vp.y + (node.y + pin.y) * vp.scale }
+    })
+    await page.mouse.click(input.x, input.y, { button: 'right' })
+    await page.locator('[data-item-id="core.slot.specialize.video"]').click()
+    await expect.poll(async () => (await activeDoc(page)).graphs[graphId]!.nodes.slot!.dynamic?.slot?.selected, { message: view }).toBe('video')
+    await expect(page.locator('[data-item-id="core.slot.specialize.video"]')).toBeHidden()
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+      .find((node) => (node.source?.nodeId ?? node.id) === 'slot')?.layout.pins
+      .find((pin) => pin.direction === 'in' && pin.portId === 'slot')?.dynamicSlot?.selected)).toBe('video')
+    await page.keyboard.press('Control+z')
+    await expect.poll(async () => (await activeDoc(page)).graphs[graphId]!.nodes.slot!.dynamic?.slot?.selected).toBe('image')
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+      .find((node) => (node.source?.nodeId ?? node.id) === 'slot')?.layout.pins
+      .find((pin) => pin.direction === 'in' && pin.portId === 'slot')?.dynamicSlot?.selected)).toBe('image')
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().diagnostics)).toEqual([])
   }
 })
 
