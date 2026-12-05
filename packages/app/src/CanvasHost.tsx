@@ -12,6 +12,7 @@ import { batch, createEffect, createMemo, createSignal as createSolidSignal, on,
 import { classifyLibraryChange, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PreviewData } from '@dinkster/client'
 import {
   autoSpecialization,
+  frameCrossing,
   buildScene,
   groupItemGeometry,
   GROUP_HEADER_HEIGHT,
@@ -232,7 +233,7 @@ import { pasteClipboardIntoTab } from './clipboard-paste.js'
 import { pastedImageName, readClipboardImage } from './clipboard-image.js'
 import { pendingClipboardText, writeClipboardText } from './clipboard-text.js'
 import { useAppMessage } from './locale.js'
-import { showUnusedPinNotices } from './unused-pin-notices.js'
+import { showInactiveKindNotices, showUnusedPinNotices } from './unused-pin-notices.js'
 import { useSignal } from './solid-adapter.js'
 import { catalogNodeKey, runSearchAction } from './universal-search.js'
 import { isNativeTextScopeTarget, shortcutSuppressed } from './settings.js'
@@ -3865,7 +3866,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const pin = node?.layout.pins.find((pin) =>
         pin.direction === direction && pin.address.port === e['port'] && pin.widgetTap !== true,
       )
-      return pin === undefined ? undefined : { pin, frame: node?.source?.frameId }
+      return pin === undefined ? undefined : { pin, nodeId: node!.id }
     }
     const selectConnectedKind = (invocation: CommandInvocation): CommandInvocation => {
       const params = invocation.params as JsonObject
@@ -3885,23 +3886,24 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const target = endpointPin(to, 'in')
       const slot = target?.pin.dynamicSlot
       if (!producer || !slot) return invocation
-      // A wire across a frame belongs to the use. Its solved type must not
-      // become a stored selection on the shared body node.
-      if (target.frame !== undefined && target.frame !== producer.frame) return invocation
-      const variant = autoSpecialization(oldLink?.fromType ?? producer.pin.type, slot.variants, slot.selected)
+      const type = frameCrossing(renderer.getScene(),
+        { node: producer.nodeId, port: producer.pin.address.port },
+        { node: target.nodeId, port: target.pin.address.port },
+        oldLink?.fromType ?? producer.pin.type).type
+      const variant = autoSpecialization(type, slot.variants, slot.selected)
       if (variant === undefined || variant === slot.selected) return invocation
       const specialization = {
         command: 'dynamic.specializeSlot',
         params: {
-          graphId: connectParams['graphId'],
-          nodeId: to['node'],
+          graphId: slot.owner?.graphId ?? connectParams['graphId'],
+          nodeId: slot.owner?.nodeId ?? to['node'],
           construct: slot.construct,
           variant,
         },
       }
       return {
         command: 'batch',
-        params: { invocations: [...invocations.slice(0, connectIndex + 1), specialization, ...invocations.slice(connectIndex + 1)] },
+        params: { invocations: [...invocations.slice(0, connectIndex), specialization, ...invocations.slice(connectIndex)] },
       } as CommandInvocation
     }
     createEffect(() => {
@@ -4083,8 +4085,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           if (pin === undefined) showGestureRefusal(outcome.diagnostics)
           else showWireRefusal(outcome.diagnostics, pin)
         }
-        if (outcome.ok && target.isCurrent())
+        if (outcome.ok && target.isCurrent()) {
           showUnusedPinNotices(props.app, tab, before, outcome.doc, path)
+          const resolve = props.app.registryForTab(tab)?.resolve
+          if (resolve !== undefined) showInactiveKindNotices(props.app, tab, before, outcome.doc, path, resolve)
+        }
         return outcome
       } finally {
         target.dispose()
@@ -5198,7 +5203,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             } },
           })) })
         }
-        if (hit.kind === 'pin' && hit.direction === 'in' && hit.pin.dynamicSlot !== undefined) {
+        if (hit.kind === 'pin' && hit.direction === 'in' && hit.pin.dynamicSlot !== undefined && hit.pin.dynamicSlot.owner === undefined) {
           const slot = hit.pin.dynamicSlot
           const selectKind = (variant: string): CommandInvocation => ({
             command: 'dynamic.specializeSlot',
