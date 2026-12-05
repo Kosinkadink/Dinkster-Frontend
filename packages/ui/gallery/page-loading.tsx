@@ -197,6 +197,18 @@ export function ReservedAnswerGallery() {
         )}
       </ProductPageLoad>
       <p class="dinkster-metadata">This known text stays in place.</p>
+      <ProductProjectsView>
+      <ProductProjectFacts label="Reserved project facts" columns={[
+        [{ label: 'Folder', value: '/studio/models' }, {
+          label: 'Models', value: 'On the Linux disk',
+          get visible() { return controlVisible() },
+          note: <ProductButton density="panel">Copy models</ProductButton>,
+        }],
+        [{ label: 'Version', value: '1.2', reserveAction: true,
+          action: <For each={controlVisible() ? [true] : []}>{() => <ProductButton density="panel">Update to 2.0</ProductButton>}</For>,
+        }],
+      ]} />
+      </ProductProjectsView>
       <div class="dinkster-actions">
         <ProductButton onClick={() => setControlVisible(!controlVisible())}>Show or hide action</ProductButton>
         <ProductReservedControl visible={controlVisible()} fallback="Waiting for action">
