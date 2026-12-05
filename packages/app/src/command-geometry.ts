@@ -24,8 +24,14 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
       if (frame?.frame === undefined) continue
       const gap = input(after, graphId).tokens.padX * 2
       const distances = { left: 0, right: 0, top: 0, bottom: 0 }
-      const displaced = scene.nodes.flatMap((node) => {
-        if (node.id === id || node.source !== undefined || node.x >= frame.x + frame.layout.width ||
+      const candidates = [
+        ...scene.nodes.filter((node) => node.id !== id && node.source === undefined).map((node) => ({
+          ...node, boundary: undefined, headerOffset: (node.frame?.stripHeight ?? 0) + (node.frame?.headerExtra ?? 0),
+        })),
+        ...scene.boundaryNodes.map((node) => ({ ...node, id: node.side, boundary: node.side, headerOffset: 0 })),
+      ]
+      const displaced = candidates.flatMap((node) => {
+        if (node.x >= frame.x + frame.layout.width ||
           node.x + node.layout.width <= frame.x || node.y >= frame.y + frame.layout.height ||
           node.y + node.layout.height <= frame.y) return []
         const choices = [
@@ -39,12 +45,15 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
         return [{ node, side }]
       })
       // As with Repeat, each side keeps its arrangement rather than packing individual nodes.
-      const neighbours = Object.fromEntries(displaced.map(({ node, side }) => [node.id, {
+      const position = ({ node, side }: typeof displaced[number]) => ({
         x: node.x + (side === 'left' ? -distances.left : side === 'right' ? distances.right : 0),
-        y: node.y + (node.frame?.stripHeight ?? 0) + (node.frame?.headerExtra ?? 0) +
+        y: node.y + node.headerOffset +
           (side === 'top' ? -distances.top : side === 'bottom' ? distances.bottom : 0),
-      }]))
-      if (displaced.length > 0) room.push({ command: 'view.setSubgraphFrame', params: { graphId, nodeId: id, open: true, neighbours } })
+      })
+      const neighbours = Object.fromEntries(displaced.filter(({ node }) => node.boundary === undefined).map((entry) => [entry.node.id, position(entry)]))
+      const boundaryNeighbours = Object.fromEntries(displaced.filter(({ node }) => node.boundary !== undefined).map((entry) => [entry.node.boundary!, position(entry)]))
+      if (displaced.length > 0) room.push({ command: 'view.setSubgraphFrame', params: { graphId, nodeId: id, open: true, neighbours,
+        ...(Object.keys(boundaryNeighbours).length === 0 ? {} : { boundaryNeighbours }) } })
     }
   }
   const editsBoundary = (edit: CommandInvocation): boolean => edit.command.startsWith('boundary.') ||
