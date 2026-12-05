@@ -559,7 +559,7 @@ nativeTest('Repeat bypass shortcut shows its refusal without adding a workflow P
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.root!.nodes.repeat!.mode)).toBe('muted')
 })
 
-nativeTest('an unresolved Repeat output can switch collection mode and undo it', async ({ page }, testInfo) => {
+nativeTest('an unresolved Repeat output can change collection mode and clears its error when typed', async ({ page }, testInfo) => {
   await page.goto('/')
   await waitForWorkspaceReady(page)
   await page.evaluate(async () => {
@@ -568,6 +568,7 @@ nativeTest('an unresolved Repeat output can switch collection mode and undo it',
       graphs: {
         root: { id: 'root', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
           repeat: { id: 'repeat', type: '#body', values: { $times: 2 }, region: { kind: 'repeat', countPort: '$times' } },
+          typed: { id: 'typed', type: 'dinkster.utilities.primitive_int', values: { value: 0 } },
         } },
         body: { id: 'body', name: 'Only if rounds', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
           nodes: { gate: { id: 'gate', type: 'dinkster.utilities.only_if', values: { condition: true } } },
@@ -578,10 +579,10 @@ nativeTest('an unresolved Repeat output can switch collection mode and undo it',
     if (diagnostics.length > 0) throw new Error(JSON.stringify(diagnostics))
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   })
-  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(1)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(2)
   const output = await page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
-    const node = renderer.getScene().nodes[0]!
+    const node = renderer.getScene().nodes.find((node) => node.id === 'repeat')!
     const pin = node.layout.pins.find((pin) => pin.direction === 'out' && !pin.widgetTap)!
     const viewport = renderer.getViewport()
     const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
@@ -599,6 +600,28 @@ nativeTest('an unresolved Repeat output can switch collection mode and undo it',
   await page.keyboard.press('Control+z')
   await expect.poll(() => page.evaluate(() =>
     window.__dinksterTest!.app.activeTab()!.store.doc.graphs.root!.nodes.repeat!.region?.outputRoles?.value)).toBeUndefined()
+  const collectionProblems = () => page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    return [...app.problems.get(), ...app.solveDiagnostics.get()].filter((problem) => problem.code === 'dinksterGraph.gatherNonConcrete').length
+  })
+  await expect.poll(collectionProblems).toBe(1)
+  await page.getByRole('button', { name: /^Run/ }).first().click()
+  await expect.poll(collectionProblems).toBe(1)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const tab = app.activeTab()!
+    const boundary = await app.dispatchTo(tab, { command: 'boundary.addItem', params: {
+      graphId: 'body', side: 'inputs', node: 'gate', port: 'value', itemId: 'source',
+    } })
+    if (!boundary.ok) throw new Error(JSON.stringify(boundary.diagnostics))
+    const wire = await app.dispatchTo(tab, { command: 'link.connect', params: {
+      graphId: 'root', from: { node: 'typed', port: 'INT' }, to: { node: 'repeat', port: 'source' },
+    } })
+    if (!wire.ok) throw new Error(JSON.stringify(wire.diagnostics))
+  })
+  await expect.poll(collectionProblems).toBe(0)
+  await page.keyboard.press('Control+z')
+  await expect.poll(collectionProblems).toBe(1)
 })
 
 async function ready(page: Page, mockLegacyDiscovery = false): Promise<void> {
