@@ -95,6 +95,7 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
   })
   createEffect(() => { const current = delegationOwner(); if (current) void current.delegationsPage.load(current.readDelegations) })
   createEffect(() => { const answer = load().delegationsPage.value(); if (answer !== undefined) setDelegations(answer) })
+  const authorityPending = () => load().page.pending() || !!load().page.error()
   const self = () => principals()?.find((principal) => principal.self && !principal.local)
   const categoryLabel = (category: string): string => {
     const key = CATEGORY_LABELS[category]
@@ -102,6 +103,7 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
   }
 
   const connectAgent = async (): Promise<void> => {
+    if (authorityPending()) return
     const owner = load()
     const current = generation
     invalidatePageReads(owner.connection)
@@ -123,7 +125,7 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
 
   const revoke = async (id: string): Promise<void> => {
     const owner = load()
-    if (owner.delegationsPage.pending() || owner.delegationsPage.error()) return
+    if (authorityPending() || owner.delegationsPage.pending() || owner.delegationsPage.error()) return
     const current = generation
     invalidatePageReads(owner.connection)
     setBusy(true)
@@ -137,6 +139,7 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
   }
 
   const toggle = async (principal: PrincipalSummary, category: string, value: boolean): Promise<void> => {
+    if (authorityPending()) return
     const current = generation
     const connection = props.connection
     invalidatePageReads(connection)
@@ -183,16 +186,16 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
           <div class="agent-permissions-row dinkster-list-row" data-testid="connect-agent">
             <h4>{message('agentPermissions.connect')}</h4>
             <ProductField controlId="delegate-name" label={message('agentPermissions.name')}>
-              <input id="delegate-name" spellcheck={false} value={name()} maxLength={64} onInput={(event) => setName(event.currentTarget.value)} />
+              <input id="delegate-name" spellcheck={false} value={name()} maxLength={64} disabled={authorityPending()} onInput={(event) => setName(event.currentTarget.value)} />
             </ProductField>
             <ProductField controlId="delegate-scope" label={message('agentPermissions.scope')}>
-              <ProductSelect id="delegate-scope" value={scope()} onChange={setScope}
+              <ProductSelect id="delegate-scope" value={scope()} onChange={setScope} disabled={authorityPending()}
                 options={(self()?.scopes ?? []).map((value) => ({ value, label: value }))} />
             </ProductField>
             <ProductField controlId="delegate-session" label={message('agentPermissions.session')}>
-              <input id="delegate-session" spellcheck={false} value={sessionId()} onInput={(event) => setSessionId(event.currentTarget.value)} />
+              <input id="delegate-session" spellcheck={false} value={sessionId()} disabled={authorityPending()} onInput={(event) => setSessionId(event.currentTarget.value)} />
             </ProductField>
-            <Show when={!busy() && scope() && name().trim()}><button type="button" onClick={() => void connectAgent()}>{message('agentPermissions.mint')}</button></Show>
+            <Show when={!busy() && scope() && name().trim()}><button type="button" disabled={authorityPending()} onClick={() => void connectAgent()}>{message('agentPermissions.mint')}</button></Show>
             <p>{message('agentPermissions.lifetime')}</p>
             <Show when={token()}>
               <ProductNotice tone="status">{message('agentPermissions.created')}</ProductNotice>
@@ -213,7 +216,7 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
                 <span>{delegation.expiresAt === undefined
                   ? message('agentPermissions.active', { scope: delegation.scope })
                   : message('agentPermissions.expires', { scope: delegation.scope, time: new Date(delegation.expiresAt * 1000).toLocaleString() })}</span>
-                <Show when={!busy()}><button type="button" disabled={load().delegationsPage.pending() || !!load().delegationsPage.error()} onClick={() => void revoke(delegation.id)}>{message('agentPermissions.revoke')}</button></Show>
+                <Show when={!busy()}><button type="button" disabled={authorityPending() || load().delegationsPage.pending() || !!load().delegationsPage.error()} onClick={() => void revoke(delegation.id)}>{message('agentPermissions.revoke')}</button></Show>
               </div>
             )}</For>
             </ProductPageLoad>
@@ -235,6 +238,7 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
                   <label>
                     <ProductCheckbox
                       checked={principal().categories[category] === true}
+                      disabled={authorityPending()}
                       testId="agent-permission-toggle"
                       dataAttributes={{ 'data-category': category }}
                       ariaLabel={message('agentPermissions.aria.category', { category: categoryLabel(category), principal: label() })}
