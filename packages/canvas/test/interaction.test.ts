@@ -5195,7 +5195,7 @@ describe('gesture ownership and cancellation', () => {
     expect(vanished.dispatched).toEqual([])
   })
 
-  it('keeps a Choice-row fan-out through rebuilds only while its same-graph source exists', () => {
+  it.each(['row', 'pin'] as const)('keeps a Choice %s fan-out through rebuilds only while its same-graph source exists', (surface) => {
     const schema: NodeSchema = { type: 'Mode', displayName: 'Mode', category: 'test', source: 'v3', isOutputNode: false,
       body: [{ kind: 'choice', id: 'mode', required: true, default: 'image', shared: [], options: [
         { key: 'image', rows: [] }, { key: 'text', rows: [] },
@@ -5219,7 +5219,7 @@ describe('gesture ownership and cancellation', () => {
         schemaResolverFor: (current) => documentResolver(current, (type) => type === 'Mode' ? schema : undefined),
       }))
       const harness = interactionHarness(scene, { dispatch: (invocation) => store.dispatch(invocation as CommandInvocation) })
-      const x = panel.x + panel.layout.width / 2
+      const x = panel.x + panel.layout.width * (surface === 'pin' ? 1 : 0.5)
       const y = panel.y + source.y + source.height / 2
       harness.fire('pointerdown', x, y)
       harness.fire('pointermove', x + 40, y + 40)
