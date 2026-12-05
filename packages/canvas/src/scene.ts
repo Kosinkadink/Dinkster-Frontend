@@ -1943,6 +1943,14 @@ export function buildScene(input: BuildSceneInput): Scene {
     const rawLayout = schema && input.occurrenceView
       ? {
           ...baseLayout,
+          pins: baseLayout.pins.map((pin) => {
+            const slot = pin.dynamicSlot
+            const owner = slot && input.occurrenceView!.valueOwners?.get(node.id)?.get(slot.construct)
+            return owner === undefined ? pin : { ...pin, dynamicSlot: {
+              ...slot!, construct: owner.valueKey,
+              owner: { graphId: owner.graphId, nodeId: owner.nodeId },
+            } }
+          }),
           rows: baseLayout.rows.map((row) => {
             if (row.kind !== 'widget') return row
             const optionsOwner = optionsOwnerFor(row)

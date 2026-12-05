@@ -759,10 +759,12 @@ export function deriveBoundarySchema(
   const def = { ...graph, boundary: mapBoundaryItems(graph.boundary, (_item, side, index) =>
     (side === 'inputs' ? inputs : outputs)[index]) }
 
-  // A choice forwarded whole is selected by each instance. Its stored
+  // An exposed choice is selected by each instance. Its stored
   // default is not a definition-wide constraint on the matching outputs.
   const forwardedSlots = new Set(inputs.flatMap((item) => [item.binds, ...(item.alsoBinds ?? [])]
-    .flatMap((binding) => binding.kind === 'construct' ? [JSON.stringify([binding.node, binding.port])] : [])))
+    .flatMap((binding) => binding.kind === 'construct' ||
+      (binding.kind === 'port' && !item.alsoBinds?.length)
+      ? [JSON.stringify([binding.node, binding.port])] : [])))
   const forwardedSlot = (node: string, port: string): boolean => forwardedSlots.has(JSON.stringify([node, port]))
   const definitionTypes = () => solved ??= solveGraphTypes(def, resolve, {
     resolveNode, connectivityOf: connectivityOf ??= buildGraphConnectivity(graph), unboundSlot: forwardedSlot,
@@ -1201,6 +1203,20 @@ export function deriveBoundarySchema(
       continue
     }
     if (route.terminal.kind !== 'port') continue
+    const constructRoute = resolveBoundaryRoute(resolveNode(node)!, { kind: 'construct', node: item.binds.node, port: item.binds.port }, 'input', node.values, node.dynamic)
+    const slot = constructRoute.ok ? constructRowOf(constructRoute.route) : undefined
+    if (region === undefined && !item.alsoBinds?.length && slot?.kind === 'typeChoice' && slot.variants !== undefined) {
+      const selected = node.dynamic?.[item.binds.port]?.selected ?? slot.default
+      const fresh = freshenRow(slot, item.binds.node, typeBindingsFor(node, route))
+      items.push({
+        ...fresh, id: item.id, rows: [],
+        variants: fresh.variants!.map((variant) => ({ ...variant, rows: [] })),
+        ...(selected !== undefined ? { default: selected } : {}),
+        ...(item.displayName !== undefined ? { displayName: item.displayName } : {}),
+        ...(item.tooltip !== undefined ? { tooltip: item.tooltip } : {}),
+      })
+      continue
+    }
     const inner = route.terminal.slot as InputSpec
     const origin = elabInputsOf(interfaceOf(node)).find((input) => input.address.port === item.binds.port)?.origin
     const sharedKind = inner.sharedKind ?? (origin?.kind === 'slot' && origin.variants !== undefined

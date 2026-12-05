@@ -3994,8 +3994,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         ? slot.variants.map((variant) => ({ ...variant,
           type: variant.type.kind === 'list' ? variant.type.element : variant.type,
         })) : slot.variants
-      const variant = autoSpecialization(type, variants, slot.selected)
-      if (variant === undefined || variant === slot.selected) return invocation
+      const variant = autoSpecialization(type, variants, undefined)
+      if (variant === undefined) return invocation
       const specialization = {
         command: 'dynamic.specializeSlot',
         params: {
