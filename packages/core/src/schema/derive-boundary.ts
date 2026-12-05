@@ -682,6 +682,7 @@ export function deriveBoundarySchema(
   region?: RegionContract,
   resolveInnerNode: (node: NodeData) => NodeSchema | undefined = (node) => resolve(node.type),
   untilConnected = false,
+  regionInputMayBeAbsent = false,
 ): DeriveResult {
   const schemas = new WeakMap<NodeData, NodeSchema | undefined>()
   const resolveNode = (node: NodeData): NodeSchema | undefined => {
@@ -1503,8 +1504,11 @@ export function deriveBoundarySchema(
           const roleName = role?.kind ?? 'gather'
           diags.push(diag('warning', 'schema', 'doc.region.gatherNonConcrete', `[${def.id}] region ${roleName} output '${item.id}' is not statically runtime-resolvable`))
         }
-        const { isList: _isList, ...withoutLegacyList } = named
-        projected.push({ ...withoutLegacyList, type: { kind: 'list', element: sourceType } })
+        const { isList: _isList, optional, ...withoutLegacyList } = named
+        // Repeat keeps absent rounds inside the list; compact omits them.
+        projected.push({ ...withoutLegacyList, type: { kind: 'list', element: sourceType },
+          optional: regionInputMayBeAbsent || (region.kind !== 'repeat' && role?.kind !== 'compact' && optional === true),
+        })
       } else if (role.kind === 'flatten') {
         // A template's list shape is checked after incoming occurrence types resolve.
         if (sourceType.kind !== 'list' && sourceType.kind !== 'variable') {

@@ -788,6 +788,10 @@ export interface NodeViewState {
       readonly before?: { readonly x: number; readonly y: number }
       readonly after: { readonly x: number; readonly y: number }
     }>>
+    readonly boundaryNeighbours?: Readonly<Partial<Record<'inputs' | 'outputs', {
+      readonly before?: { readonly x: number; readonly y: number }
+      readonly after: { readonly x: number; readonly y: number }
+    }>>>
   }
   readonly collapsed?: boolean
   /** Playback presentation only; absent preferences default to true. */

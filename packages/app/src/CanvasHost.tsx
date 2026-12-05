@@ -11654,10 +11654,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
       <For each={conversionNotices().filter((notice) => shownOnThisGraph({ ...notice, button: '', menu: true }))}>
         {(notice) => <Show when={buttonScreenRect({ ...notice, button: '', menu: true })}>
-          {(rect) => <ButtonBoxView box={{ tone: 'info', message: message(notice.labels.length === 1
+          {(rect) => <ButtonBoxView box={{ tone: 'info', message: [
+            ...(notice.labels.length === 0 ? [] : [message(notice.labels.length === 1
             ? 'canvas.conversion.unavailable.one' : 'canvas.conversion.unavailable.many', {
               fields: new Intl.ListFormat(locale().tag, { style: 'long', type: 'conjunction' }).format(notice.labels),
-            }) }}
+            })]),
+            ...notice.kept.map(({ labels, reason }) => message(labels.length === 1
+              ? 'canvas.conversion.kept.one' : 'canvas.conversion.kept.many', {
+                fields: new Intl.ListFormat(locale().tag, { style: 'long', type: 'conjunction' }).format(labels), reason,
+              })),
+          ].join(' ') }}
             under={rect()} testId="edit-conversion-note" />}
         </Show>}
       </For>

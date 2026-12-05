@@ -36,6 +36,62 @@ const document = (): WorkflowDocument => ({
 })
 
 describe('subgraph lifecycle app plans', () => {
+  it('opening inside a subgraph clears its boundary boxes and Close respects their deliberate moves', async () => {
+    const app = createWorkflowApp([schema])
+    try {
+      const loaded = loadDocument({
+        ...document(), graphs: {
+          root: { ...document().graphs.root, nodes: { outer: { id: 'outer', type: '#outer', values: {} } } },
+          outer: { id: 'outer', name: 'Outer', nodes: { frame: { id: 'frame', type: '#body', values: { $times: 3 },
+            region: { kind: 'repeat', countPort: '$times' } } }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2, boundary: { body: [] } },
+          body: { id: 'body', name: 'Body', nodes: { child: { id: 'child', type: 'Plain', values: {} } },
+            links: {}, nets: {}, reroutes: {}, nextOrdinal: 2, boundary: { body: [] } },
+        }, view: { graphs: {
+          root: { nodes: { outer: { position: { x: 0, y: 0 } } } },
+          outer: { nodes: { frame: { position: { x: 200, y: 200 }, frame: { open: false, width: 700, height: 500 } } },
+            boundary: { inputs: { position: { x: 100, y: 400 } }, outputs: { position: { x: 830, y: 350 } } } },
+          body: { nodes: { child: { position: { x: 0, y: 0 } } } },
+        } },
+      })
+      expect(loaded.diagnostics).toEqual([])
+      expect(await app.openDocument(loaded.document!, 'Entered room')).toEqual([])
+      const tab = app.activeTab()!
+      tab.instancePath.set(['outer'])
+      tab.graphStack.set(['root', 'outer'])
+      const dispatch = async (command: string, params: Json) => {
+        expect((await app.dispatchTo(tab, { command, params })).ok).toBe(true)
+      }
+      const boundary = () => tab.store.doc.view.graphs.outer!.boundary!
+      const initial = boundary()
+      await dispatch('view.setSubgraphFrame', { graphId: 'outer', nodeId: 'frame', open: true })
+      const opened = boundary()
+      expect(opened.outputs!.position).toEqual({ x: 920, y: 350 })
+      // Inputs has a 140px minimum width and clears the left edge by the normal 20px gap.
+      expect(opened.inputs!.position).toEqual({ x: 40, y: 400 })
+      expect(tab.store.doc.view.graphs.outer!.nodes.frame!.position).toEqual({ x: 200, y: 200 })
+      expect(tab.store.undo()).toBe(true)
+      expect(boundary()).toEqual(initial)
+      expect(tab.store.redo()).toBe(true)
+      expect(boundary()).toEqual(opened)
+      expect(loadDocument(JSON.parse(JSON.stringify(tab.store.doc))).diagnostics).toEqual([])
+      await dispatch('view.setSubgraphFrame', { graphId: 'outer', nodeId: 'frame', open: false })
+      expect(boundary()).toEqual(initial)
+      await dispatch('view.setSubgraphFrame', { graphId: 'outer', nodeId: 'frame', open: true })
+      await dispatch('selection.move', { graphId: 'outer', boundary: { inputs: { x: -50, y: 400 } } })
+      await dispatch('view.moveBoundaryNode', { graphId: 'outer', side: 'inputs', position: { ...opened.inputs!.position! } })
+      await dispatch('view.setSubgraphFrame', { graphId: 'outer', nodeId: 'frame', open: false })
+      expect(boundary().inputs!.position).toEqual(opened.inputs!.position)
+      expect(boundary().outputs).toEqual(initial.outputs)
+      await dispatch('view.moveBoundaryNode', { graphId: 'outer', side: 'inputs', position: { x: 1040, y: 350 } })
+      await dispatch('view.setSubgraphFrame', { graphId: 'outer', nodeId: 'frame', open: true })
+      expect(boundary().inputs!.position).toEqual({ x: 1040, y: 350 })
+      // The 55px box clears the frame top at 161 and right at 900 by 20px, avoiding the wall's pins.
+      expect(boundary().outputs!.position).toEqual({ x: 920, y: 86 })
+      await dispatch('view.setSubgraphFrame', { graphId: 'outer', nodeId: 'frame', open: false })
+      expect(boundary().outputs).toEqual(initial.outputs)
+    } finally { app.dispose() }
+  })
+
   it.each([false, true])('opening makes room in one undo and closing restores only untouched neighbours (background: %s)', async (background) => {
     const app = createWorkflowApp([schema])
     try {
