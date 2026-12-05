@@ -129,6 +129,7 @@ export function nodeHeaderTooltipImmediate(
 /** Resolve painted-canvas targets. Kept pure so provider content is unit-testable. */
 export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOptions, context: CanvasTooltipContext = {}): TooltipContent | undefined {
   const t = target as any
+  if (t.kind === 'preview-caption' && t.message !== undefined) return { lines: [t.message] }
   if (t.kind === 'badge' && t.tooltip) return {
     ...(t.tooltip.title === undefined ? {} : { title: t.tooltip.title }),
     lines: [t.tooltip.summary],

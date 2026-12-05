@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest'
 import type { Scene } from '@dinkster/canvas'
 import { asConnectionId, DinksterNormalizer, type NodeProgress } from '@dinkster/core'
 import { ExecutionStore } from '@dinkster/client'
+import { executionAtIterations } from '../src/region-iteration.js'
 import {
   projectExecutionNodeStates,
   projectRegionIterationLabels,
@@ -81,10 +82,44 @@ describe('execution occurrence projection', () => {
 })
 
 describe('region iteration counter projection', () => {
+  it('shows each selected occurrence without another iteration or linked use, defaults to failure or last completed after cancellation', () => {
+    const store = new ExecutionStore()
+    const execution = { connection: asConnectionId('local'), prompt: 'history' as never }
+    for (const id of ['left', 'right', 'left[0]/inner', 'left[1]/inner']) {
+      store.apply({ kind: 'regionExpanded', execution, timestamp: 1, runtimeNodeId: id, regionKind: 'repeat', binding: 'zip', iterations: 3 })
+      for (const iteration of [0, 1, 2]) {
+        store.apply({ kind: 'regionIteration', execution, timestamp: 2 + iteration, runtimeNodeId: id, iteration,
+          state: iteration === 2 ? id === 'right' ? 'failed' : 'cancelled' : 'completed' })
+      }
+    }
+    store.apply({ kind: 'nodeStates', execution, timestamp: 5, nodes: {
+      'left[0]/inner[0]/value': { state: 'done', outputs: { value: { typeId: 'INT', value: 7 } } },
+      'left[0]/inner[1]/value': { state: 'done', outputs: { value: { typeId: 'INT', value: 19 } } },
+      'left[1]/inner[1]/value': { state: 'done', outputs: { value: { typeId: 'INT', value: 41 } } },
+      'right[2]/value': { state: 'error' },
+    } })
+    const terminal = { ...[...store.executions.get().values()][0]!, status: 'cancelled' as const }
+    const toSource = { 'left/inner/value': 'left.inner.value', 'right/value': 'right.value' }
+    const projected = (selected: Record<string, number>) => projectExecutionNodeStates({
+      states: executionAtIterations(terminal, selected).nodes,
+      scene: scene({ id: 'value', isSubgraph: false }), instancePath: ['left', 'inner'], toSource,
+    })
+    expect(projected({})).toEqual({ value: { state: 'done', outputs: { value: { typeId: 'INT', value: 41 } } } })
+    expect(projected({ left: 0, 'left[0]/inner': 0 })).toEqual({ value: { state: 'done', outputs: { value: { typeId: 'INT', value: 7 } } } })
+    expect(projected({ left: 0 })).toEqual({ value: { state: 'done', outputs: { value: { typeId: 'INT', value: 19 } } } })
+    expect(projected({ left: 2 })).toEqual({})
+    expect(projectExecutionNodeStates({ states: executionAtIterations(terminal, { left: 0 }).nodes,
+      scene: scene({ id: 'value', isSubgraph: false }), instancePath: ['right'], toSource })).toEqual({ value: { state: 'error' } })
+    const opened = { ...scene(), nodes: [{ ...scene({ id: 'opened-value', isSubgraph: false }).nodes[0]!,
+      source: { graphId: 'body', nodeId: 'value', instancePath: ['right'], frameId: 'right', offsetX: 0, offsetY: 0 } }] }
+    expect(projectExecutionNodeStates({ states: executionAtIterations(terminal, {}).nodes,
+      scene: opened, instancePath: [], toSource })).toEqual({ 'opened-value': { state: 'error' } })
+  })
+
   const regionScene = (kind: 'map' | 'fold' | 'while'): Scene =>
     scene({ id: 'r', isSubgraph: true, regionKind: kind })
 
-  it('distinguishes a native Until limit from a condition stop at the same iteration', () => {
+  it('keeps the selected iteration visible after either native Until stop', () => {
     for (const stoppedAtLimit of [true, false]) {
       const normalizer = new DinksterNormalizer(asConnectionId('local'))
       const store = new ExecutionStore()
@@ -95,12 +130,14 @@ describe('region iteration counter projection', () => {
         for (const event of normalizer.normalize({ ...raw, nodeId: 'r', jobId: 'until-run', runId: 'until-run' })) store.apply(event)
       }
       const execution = [...store.executions.get().values()][0]!
-      expect(projectRegionIterationLabels({
-        regions: execution.regions,
-        states: execution.nodes,
-        scene: scene({ id: 'r', isSubgraph: true, regionKind: 'repeat' }),
-        instancePath: [],
-      })).toEqual({ r: stoppedAtLimit ? 'stopped at limit 5' : 'iteration 5' })
+      for (const index of [4, 1]) {
+        expect(projectRegionIterationLabels({
+          regions: execution.regions,
+          states: execution.nodes,
+          scene: scene({ id: 'r', isSubgraph: true, regionKind: 'repeat' }),
+          instancePath: [], terminal: true, selections: { r: index },
+        })).toEqual({ r: `iteration ${index + 1} of 5` })
+      }
     }
   })
 

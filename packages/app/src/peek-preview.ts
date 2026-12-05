@@ -170,6 +170,7 @@ export async function fetchPeekRendition(
   readonly audio?: { readonly descriptor: ValueDescriptor; readonly query: ValueQuery; readonly renditions: readonly RenditionInfo[] }
 }> {
   let negativeCache = candidates.length > 0
+  let missingValues = 0
   let videoNotice: string | undefined
   // One absolute deadline for ALL candidate validations, started when the
   // first validation begins (fetch time does not consume the budget).
@@ -200,6 +201,7 @@ export async function fetchPeekRendition(
     let query: ValueQuery = { jobId, nodeId: c.node, outputId: c.output }
     let peeked = await published(() => values.peek(query, options))
     if (!peeked.available) {
+      if (peeked.reason === 'not-retained' || peeked.reason === 'evicted') missingValues++
       if (!definitiveStatus(peeked.status)) negativeCache = false
       continue
     }
@@ -378,7 +380,10 @@ export async function fetchPeekRendition(
       }
     }
   }
-  throw Object.assign(new Error(videoNotice ?? 'no renderable output'), { transient: !negativeCache, negativeCache, videoNotice })
+  throw Object.assign(new Error(videoNotice ?? 'no renderable output'), {
+    transient: !negativeCache, negativeCache, videoNotice,
+    notKept: candidates.length > 0 && missingValues === candidates.length,
+  })
 }
 
 /** An inline scalar summary/descriptor renders as a companion, not imagery. */
