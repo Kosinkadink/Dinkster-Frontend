@@ -128,6 +128,12 @@ export function StorageFolders(props: {
   let locationsSeq = 0
   let modelsSeq = 0
   let removalsSeq = 0
+  let drawnUsedKeys: string[] = []
+  let pinTimer: ReturnType<typeof setTimeout> | undefined
+  const clearDrawnOrder = () => {
+    if (pinTimer !== undefined) { clearTimeout(pinTimer); pinTimer = undefined }
+    drawnUsedKeys = []
+  }
   const cancelReads = () => { settingsSeq++; locationsSeq++; modelsSeq++; removalsSeq++ }
   const readSettings = async () => {
     const request = ++settingsSeq
@@ -193,6 +199,7 @@ export function StorageFolders(props: {
     const connection = props.connection
     useSignal(connection.principalGeneration)()
     generation++
+    clearDrawnOrder()
     setError('')
     setNotification(undefined)
     setOpenedModels([])
@@ -206,7 +213,7 @@ export function StorageFolders(props: {
     setLeaving(undefined)
     setDeleting(undefined)
     onCleanup(connection.onMountsChanged(() => { invalidatePageReads(connection); void load() }))
-    onCleanup(() => { generation++; cancelReads() })
+    onCleanup(() => { generation++; cancelReads(); clearDrawnOrder() })
     untrack(() => { void load() })
   })
   createEffect(() => {
@@ -233,6 +240,7 @@ export function StorageFolders(props: {
     try {
       await action()
       if (owner !== generation) return
+      clearDrawnOrder()
       setLeaving(undefined)
       await load()
       if (owner === generation && notify && !settingsPage.error()) setNotification({ message: message('storagePanel.saved') })
@@ -484,12 +492,52 @@ export function StorageFolders(props: {
   const bySize = (places: readonly Place[]) => places.map((place) => ({ place, bytes: placeBytes(place) }))
     .sort((left, right) => (right.bytes ?? -1) - (left.bytes ?? -1))
     .map((row) => row.place)
+  const placeKey = (place: Place) => place.mount ? `mount:${place.mount.id}` : `model:${place.location!.id}`
   const places = createMemo(() => placesOf(models()?.locations.filter((row) => !parentOf(row)) ?? [],
     [...selected(), ...all().filter((row) => !selected().some((chosen) => chosen.id === row.id))]
       .filter((row) => !modelIds().has(row.id) && row.source !== 'shared-models')))
   const placeUsed = (place: Place) => place.location?.enabled || selected().some((row) => row.id === place.mount?.id)
-  const usedPlaces = createMemo(() => bySize(places().filter(placeUsed)))
+  const usedPlaces = createMemo(() => {
+    const current = bySize(places().filter(placeUsed))
+    if (drawnUsedKeys.length === 0) return current
+    const byKey = new Map(current.map((place) => [placeKey(place), place]))
+    const kept: Place[] = []
+    const seen = new Set<string>()
+    for (const key of drawnUsedKeys) {
+      const place = byKey.get(key)
+      if (!place) continue
+      kept.push(place)
+      seen.add(key)
+    }
+    for (const place of current) {
+      const key = placeKey(place)
+      if (!seen.has(key)) kept.push(place)
+    }
+    return kept
+  })
+  createEffect(() => {
+    const keys = usedPlaces().map(placeKey)
+    if (keys.length === 0) return
+    if (drawnUsedKeys.length > 0) {
+      const present = new Set(keys)
+      const next = drawnUsedKeys.filter((key) => present.has(key))
+      const seen = new Set(next)
+      for (const key of keys) if (!seen.has(key)) next.push(key)
+      drawnUsedKeys = next
+      return
+    }
+    if (pinTimer === undefined) {
+      pinTimer = setTimeout(() => {
+        pinTimer = undefined
+        drawnUsedKeys = usedPlaces().map(placeKey)
+      }, 0)
+    }
+  })
+  const usedPlaceByKey = createMemo(() => new Map(usedPlaces().map((place) => [placeKey(place), place])))
+  const usedPlaceKeys = createMemo(() => usedPlaces().map(placeKey))
   const unusedPlaces = createMemo(() => bySize(places().filter((place) => !placeUsed(place))))
+  const unusedPlaceByKey = createMemo(() => new Map(unusedPlaces().map((place) => [placeKey(place), place])))
+  const unusedPlaceKeys = createMemo(() => unusedPlaces().map(placeKey))
   const placeColor = (index: number) => canvasTypePaintForTheme(props.theme ?? 'dark').typeColors[placePalette[index % placePalette.length]!]!
   const placeTotal = () => {
     const places = usedPlaces()
@@ -715,25 +763,33 @@ export function StorageFolders(props: {
       <li class="dinkster-row" data-model-location={location.id}>{mount ? removalQuestion(mount.id, false, placeName(place)) : removalQuestion(location.id, true, placeName(place))}</li>
     </Show>
   }
-  const folderRow = (mount: MountDescriptor, used: boolean, color: string | undefined) => {
-    const place: Place = { mount }
-    const size = () => placeBytes(place)
-    return <Show when={leaving()?.model === false && leaving()?.id === mount.id} fallback={<ProductListRow dataAttributes={{ 'data-mount-id': mount.id }}
-      title={placeTitle(place, color)} {...(used ? { onActivate: () => props.onOpenAssets(mount.id) } : {})}
-      description={placeDescription(place)}
-      trailing={<Show when={reading([mount])} fallback={<Show when={size() !== undefined}>{formatByteSize(size()!)}</Show>}>
-        {(progress) => readingLabel(progress())}
+  const folderRow = (mount: () => MountDescriptor, used: boolean, color: () => string | undefined) => {
+    const place = (): Place => ({ mount: mount() })
+    const size = () => placeBytes(place())
+    return <Show when={leaving()?.model === false && leaving()?.id === mount().id} fallback={<ProductListRow dataAttributes={{ 'data-mount-id': mount().id }}
+      title={placeTitle(place(), color())} {...(used ? { onActivate: () => props.onOpenAssets(mount().id) } : {})}
+      description={placeDescription(place())}
+      trailing={<Show when={reading([mount()])} fallback={<Show when={size() !== undefined}>{formatByteSize(size()!)}</Show>}>
+        {(progress) => <>{readingLabel(progress())}</>}
       </Show>}
-      status={mount.state === 'failed' || mount.saveError || reading([mount]) ? <>{mountStatus(mount)}<Show when={reading([mount])}>{(progress) => scan(progress())}</Show></> : undefined}
-      action={<ProductMenu icon={Ellipsis} iconOnly fill="quiet" label={message('storagePanel.actions', { folder: placeName(place) })} items={used
-        ? [{ label: message('storagePanel.openAssets'), onSelect: () => props.onOpenAssets(mount.id) }, ...mountItems(mount)]
-        : [{ label: message('storagePanel.use'), intent: 'add', disabled: disabled(), onSelect: () => useFolder(mount.id) }, ...deleteItems(mount.id, placeName(place), true)]} />} />}>
-      <li class="dinkster-row" data-mount-id={mount.id}>{removalQuestion(mount.id, false, placeName(place))}</li>
+      status={mount().state === 'failed' || mount().saveError || reading([mount()]) ? <>{mountStatus(mount())}<Show when={reading([mount()])}>{(progress) => <>{scan(progress())}</>}</Show></> : undefined}
+      action={<ProductMenu icon={Ellipsis} iconOnly fill="quiet" label={message('storagePanel.actions', { folder: placeName(place()) })} items={used
+        ? [{ label: message('storagePanel.openAssets'), onSelect: () => props.onOpenAssets(mount().id) }, ...mountItems(mount())]
+        : [{ label: message('storagePanel.use'), intent: 'add', disabled: disabled(), onSelect: () => useFolder(mount().id) }, ...deleteItems(mount().id, placeName(place()), true)]} />} />}>
+      <li class="dinkster-row" data-mount-id={mount().id}>{removalQuestion(mount().id, false, placeName(place()))}</li>
     </Show>
   }
-  const placeRow = (place: Place, color: string | undefined, used: boolean) => place.location
-    ? modelRow(place.location, place.mount, color, used)
-    : folderRow(place.mount!, used, color)
+  const keyedPlaceRow = (lookup: () => Place | undefined, color: () => string | undefined, used: boolean) => {
+    const hasLocation = createMemo(() => lookup()?.location !== undefined)
+    return <Show when={lookup()}>
+      <Show when={hasLocation()} fallback={folderRow(() => lookup()!.mount!, used, color)}>
+        {(() => {
+          const place = lookup()!
+          return modelRow(place.location!, place.mount, color(), used)
+        })()}
+      </Show>
+    </Show>
+  }
   // The model downloads folder is read first whatever its place in the list, so it is pinned at the top.
   const modelOrder = createMemo(() => {
     const download = models()?.settings.downloadLocation
@@ -816,11 +872,11 @@ export function StorageFolders(props: {
         <Show when={usedPlaces().length > 0} fallback={<Show when={settings() && models()}><ProductPanelMessage message={message('storagePanel.noPlaces')} /></Show>}>
           <ProductCountStrip label={message('storagePanel.places')} segments={placeBar()} legend={false} />
           <ProductList label={message('storagePanel.places')} variant="plain">
-            <For each={usedPlaces()}>{(place, index) => placeRow(place, placeColor(index()), true)}</For>
+            <For each={usedPlaceKeys()}>{(key, index) => keyedPlaceRow(() => usedPlaceByKey().get(key), () => placeColor(index()), true)}</For>
           </ProductList>
         </Show>
         <Show when={unusedCount() > 0}><ProductDisclosure title={message('storagePanel.unused', { count: unusedCount() })}>
-          <ProductList label={message('storagePanel.unused', { count: unusedCount() })} variant="plain"><For each={unusedPlaces()}>{(place) => placeRow(place, undefined, false)}</For></ProductList>
+          <ProductList label={message('storagePanel.unused', { count: unusedCount() })} variant="plain"><For each={unusedPlaceKeys()}>{(key) => keyedPlaceRow(() => unusedPlaceByKey().get(key), () => undefined, false)}</For></ProductList>
         </ProductDisclosure></Show>
       </>}>
         {(editor) => <PanelPage title={message(pageTitles[editor()])} from={message(nested() ? pageTitles.models : 'storagePanel.title')}
