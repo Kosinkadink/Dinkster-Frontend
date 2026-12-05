@@ -1,5 +1,5 @@
-import { boundaryPositions, buildScene, frameBoundaryGrowthCommands, groupItemGeometry, type BuildSceneInput } from '@dinkster/canvas'
-import { jsonSameValue, subgraphDefIdOf, type BoundaryPositionResolver, type CommandInvocation, type GroupGeometryResolver, type Json, type JsonObject, type NodeHeightResolver, type WorkflowDocument } from '@dinkster/core'
+import { boundaryPositions, buildScene, CanvasRenderer, frameBoundaryGrowthCommands, groupItemGeometry, type BuildSceneInput } from '@dinkster/canvas'
+import { coreCommandRegistry, createTransactionBuilder, executeCommand, jsonSameValue, subgraphDefIdOf, type BoundaryPositionResolver, type CommandInvocation, type GroupGeometryResolver, type Json, type JsonObject, type NodeHeightResolver, type WorkflowDocument } from '@dinkster/core'
 
 /** Opening and boundary edits carry their geometry in the person's undo step. */
 export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocument,
@@ -8,21 +8,58 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
   const requested = new Set<string>()
   const visit = (edit: CommandInvocation): void => {
     const params = edit.params as JsonObject | undefined
-    if (edit.command === 'view.setSubgraphFrame' && params?.open === true)
+    if (edit.command === 'view.setSubgraphFrame' && typeof params?.graphId === 'string' && typeof params.nodeId === 'string' &&
+      (before.view.graphs[params.graphId]?.nodes[params.nodeId]?.frame?.open === true) !== params.open)
       requested.add(JSON.stringify([params.graphId, params.nodeId]))
     if (edit.command === 'batch' && Array.isArray(params?.invocations))
       (params.invocations as unknown as CommandInvocation[]).forEach(visit)
   }
   visit(invocation)
-  for (const [graphId, view] of Object.entries(after.view.graphs)) {
-    const opening = Object.keys(view.nodes).filter((id) => requested.has(JSON.stringify([graphId, id])) && view.nodes[id]?.frame?.open === true &&
-      before.view.graphs[graphId]?.nodes[id]?.frame?.open !== true)
-    if (opening.length === 0) continue
-    const scene = buildScene(input(after, graphId))
-    for (const id of opening) {
+  // Inner room-making can enlarge a parent's body too, so measure parents last.
+  const graphOrder: string[] = []
+  const visited = new Set<string>()
+  const orderGraph = (graphId: string): void => {
+    if (visited.has(graphId)) return
+    visited.add(graphId)
+    for (const node of Object.values(after.graphs[graphId]?.nodes ?? {})) {
+      const body = subgraphDefIdOf(node.type)
+      if (body !== undefined) orderGraph(body)
+    }
+    graphOrder.push(graphId)
+  }
+  if (requested.size > 0) Object.keys(after.view.graphs).forEach(orderGraph)
+  const commands = coreCommandRegistry()
+  const sceneOf = (document: WorkflowDocument, graphId: string) => {
+    const sceneInput = input(document, graphId)
+    return CanvasRenderer.sceneWithBodyRegions(buildScene(sceneInput), undefined, sceneInput.tokens)
+  }
+  let working = after
+  for (const graphId of graphOrder) {
+    const previousScene = sceneOf(before, graphId)
+    const frames = sceneOf(working, graphId).nodes.filter((node) => node.frame !== undefined && node.source === undefined)
+    for (const candidate of frames) {
+      const id = candidate.id
+      const old = previousScene.nodes.find((node) => node.id === id)
+      if (!requested.has(JSON.stringify([graphId, id])) && old?.frame !== undefined &&
+        old.layout.width === candidate.layout.width && old.layout.height === candidate.layout.height) continue
+      const stored = working.view.graphs[graphId]?.nodes[id]?.frame
+      // Reconcile an ancestor from its original placements when its body grows or shrinks.
+      const original = createTransactionBuilder(working)
+      for (const [nodeId, displacement] of Object.entries(stored?.neighbours ?? {})) {
+        if (!working.graphs[graphId]?.nodes[nodeId]) continue
+        const path = ['view', 'graphs', graphId, 'nodes', nodeId, 'position']
+        if (displacement.before === undefined) original.remove(path)
+        else original.set(path, displacement.before)
+      }
+      for (const [side, displacement] of Object.entries(stored?.boundaryNeighbours ?? {})) {
+        const path = ['view', 'graphs', graphId, 'boundary', side, 'position']
+        if (displacement.before === undefined) original.remove(path)
+        else original.set(path, displacement.before)
+      }
+      const scene = sceneOf(original.current, graphId)
       const frame = scene.nodes.find((node) => node.id === id && node.source === undefined)
       if (frame?.frame === undefined) continue
-      const gap = input(after, graphId).tokens.padX * 2
+      const gap = input(working, graphId).tokens.padX * 2
       const uncoveredBoundaries = scene.boundaryNodes.filter((node) => node.x >= frame.x + frame.layout.width ||
         node.x + node.layout.width <= frame.x || node.y >= frame.y + frame.layout.height ||
         node.y + node.layout.height <= frame.y)
@@ -72,10 +109,23 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
         y: node.y + node.headerOffset +
           (side === 'top' ? -distances.top : side === 'bottom' ? distances.bottom : 0),
       })
-      const neighbours = Object.fromEntries(displaced.filter(({ node }) => node.boundary === undefined).map((entry) => [entry.node.id, position(entry)]))
-      const boundaryNeighbours = Object.fromEntries(displaced.filter(({ node }) => node.boundary !== undefined).map((entry) => [entry.node.boundary!, position(entry)]))
-      if (displaced.length > 0) room.push({ command: 'view.setSubgraphFrame', params: { graphId, nodeId: id, open: true, neighbours,
-        ...(Object.keys(boundaryNeighbours).length === 0 ? {} : { boundaryNeighbours }) } })
+      const neighbours = Object.fromEntries([
+        ...scene.nodes.filter((node) => node.source === undefined && stored?.neighbours?.[node.id] !== undefined)
+          .map((node) => [node.id, { x: node.x, y: node.y + (node.frame?.stripHeight ?? 0) + (node.frame?.headerExtra ?? 0) }]),
+        ...displaced.filter(({ node }) => node.boundary === undefined).map((entry) => [entry.node.id, position(entry)]),
+      ])
+      const boundaryNeighbours = Object.fromEntries([
+        ...scene.boundaryNodes.filter((node) => stored?.boundaryNeighbours?.[node.side] !== undefined)
+          .map((node) => [node.side, { x: node.x, y: node.y }]),
+        ...displaced.filter(({ node }) => node.boundary !== undefined).map((entry) => [entry.node.boundary!, position(entry)]),
+      ])
+      if (Object.keys(neighbours).length === 0 && Object.keys(boundaryNeighbours).length === 0) continue
+      const command: CommandInvocation = { command: 'view.setSubgraphFrame', params: { graphId, nodeId: id, open: true, neighbours,
+        ...(Object.keys(boundaryNeighbours).length === 0 ? {} : { boundaryNeighbours }) } }
+      room.push(command)
+      const tx = createTransactionBuilder(working)
+      executeCommand(commands.get(command.command)!, working, command.params, tx, { kind: 'initial' })
+      working = tx.current
     }
   }
   const editsBoundary = (edit: CommandInvocation): boolean => edit.command.startsWith('boundary.') ||

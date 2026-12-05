@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { asConnectionId, checkDocument, compile, diag, DocumentStore, elaborateInterface, elabInputsOf, loadDocument, messagePlainText, occurrenceDynamicView, parseDinksterSchema, planClipboardPaste, serializeSelection, documentResolver, documentNodeResolver, runPress, coreCommandRegistry, createLocalSession, type ActionHost, type CommandOutcome, type Diagnostic, type Json, type NodeSchema, type WorkflowDocument, boundaryOf, boundaryItems } from '@dinkster/core'
-import { buildScene, defaultTokens, outputRowKey, type WidgetMeasure } from '@dinkster/canvas'
+import { buildScene, CanvasRenderer, defaultTokens, outputRowKey, type WidgetMeasure } from '@dinkster/canvas'
 import { extractSubgraphInvocationThroughBridge, flattenSubgraphThroughBridge } from '../src/CanvasHost.js'
 import { buildParamRows } from '../src/app-view-rows.js'
 import { activateProblem } from '../src/ProblemsPanel.js'
@@ -36,6 +36,80 @@ const document = (): WorkflowDocument => ({
 })
 
 describe('subgraph lifecycle app plans', () => {
+  it.each([false, true])('nested openings clear ancestor neighbours and retain their original placements (background: %s)', async (background) => {
+    const preview: NodeSchema = { ...schema, type: 'Preview', body: [
+      { kind: 'output', id: 'text', type: { kind: 'concrete', name: 'STRING' }, preview: true },
+    ] }
+    const resolve = (type: string) => type === 'Preview' ? preview : schema
+    const app = createWorkflowApp([schema, preview])
+    try {
+      const loaded = loadDocument({ ...document(), lineage: `nested-opening-${background}`,
+        graphs: {
+          root: { ...document().graphs.root, nodes: {
+            outer: { id: 'outer', type: '#body', values: {} },
+            outside: { id: 'outside', type: 'Plain', values: {} },
+            above: { id: 'above', type: 'Preview', values: {} },
+            untouched: { id: 'untouched', type: 'Plain', values: {} },
+          } },
+          body: { id: 'body', name: 'Outer', nodes: {
+            first: { id: 'first', type: '#leaf', values: {} }, second: { id: 'second', type: '#leaf', values: {} },
+          }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 3 },
+          leaf: { id: 'leaf', name: 'Shared inner', nodes: { child: { id: 'child', type: 'Plain', values: {} } },
+            links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 },
+        }, view: { graphs: {
+          root: { nodes: { outer: { position: { x: 200, y: 200 }, frame: { open: true } },
+            above: { position: { x: 500, y: 140 } },
+            outside: { position: { x: 900, y: 400 } }, untouched: { position: { x: 1600, y: 400 } } } },
+          body: { nodes: { first: { position: { x: 0, y: 0 }, frame: { open: false, width: 700, height: 400 } },
+            second: { position: { x: 70, y: 500 }, frame: { open: false, width: 700, height: 400 } } } },
+          leaf: { nodes: { child: { position: { x: 0, y: 0 } } } },
+        } },
+      })
+      expect(loaded.diagnostics).toEqual([])
+      expect(await app.openDocument(loaded.document!, 'Nested room')).toEqual([])
+      const tab = app.activeTab()!
+      const initial = tab.store.doc.view.graphs.root!.nodes
+      const dispatch = async (command: string, params: Json) => {
+        const invocation = { command, params }
+        expect((await (background ? app.dispatchEditInBackground(tab, invocation) : app.dispatchTo(tab, invocation))).ok).toBe(true)
+      }
+      const toggle = (nodeId: string, open: boolean) => dispatch('view.setSubgraphFrame', { graphId: 'body', nodeId, open })
+      const rootScene = () => CanvasRenderer.sceneWithBodyRegions(buildScene({ document: tab.store.doc, graphId: 'root',
+        resolve: documentResolver(tab.store.doc, resolve), tokens: defaultTokens,
+        measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) }), undefined, defaultTokens)
+      const assertClear = () => {
+        const nodes = rootScene().nodes
+        const outer = nodes.find((node) => node.id === 'outer')!
+        const outside = nodes.find((node) => node.id === 'outside')!
+        expect(outside.x).toBe(outer.x + outer.layout.width + 20)
+        expect(outside.y).toBe(400)
+        const above = nodes.find((node) => node.id === 'above')!
+        // Its caption is painted below the raw row stack, and must clear the header too.
+        expect(above.y + above.layout.height).toBe(outer.y - 20)
+        expect(tab.store.doc.view.graphs.root!.nodes.untouched).toEqual(initial.untouched)
+        expect(tab.store.doc.view.graphs.root!.nodes.outer!.position).toEqual(initial.outer!.position)
+      }
+      await toggle('first', true)
+      assertClear()
+      const first = tab.store.doc
+      expect(tab.store.undo()).toBe(true)
+      expect(tab.store.doc.view.graphs.root!.nodes).toEqual(initial)
+      expect(tab.store.redo()).toBe(true)
+      expect(tab.store.doc).toEqual(first)
+      await toggle('second', true)
+      assertClear()
+      await toggle('first', false)
+      assertClear()
+      await toggle('second', false)
+      expect(tab.store.doc.view.graphs.root!.nodes.outside).toEqual(initial.outside)
+      expect(tab.store.doc.view.graphs.root!.nodes.above).toEqual(initial.above)
+      await toggle('first', true)
+      await dispatch('node.move', { graphId: 'root', positions: { outside: { x: 1800, y: 400 } } })
+      await toggle('first', false)
+      expect(tab.store.doc.view.graphs.root!.nodes.outside!.position).toEqual({ x: 1800, y: 400 })
+    } finally { app.dispose() }
+  })
+
   it('opening inside a subgraph clears its boundary boxes and Close respects their deliberate moves', async () => {
     const app = createWorkflowApp([schema])
     try {

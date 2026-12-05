@@ -2031,19 +2031,25 @@ const viewSetSubgraphFrame: CommandDefinition = {
     if ((view?.frame?.open === true) === params.open && params.neighbours === undefined && params.boundaryNeighbours === undefined) return []
     ensureViewGraph(tx, params.graphId)
     const { neighbours: previous, boundaryNeighbours: previousBoundary, ...frame } = view?.frame ?? {}
-    const neighbours: Record<string, Json> = {}
-    const boundaryNeighbours: Record<string, Json> = {}
+    const neighbours: Record<string, Json> = params.open ? { ...previous } : {}
+    const boundaryNeighbours: Record<string, Json> = params.open ? { ...previousBoundary } : {}
     if (params.open) {
-      for (const [id, position] of Object.entries(params.neighbours ?? {})) {
+      for (const [id, position] of Object.entries(params.neighbours as Record<string, { x: number; y: number }> ?? {})) {
         const current = tx.current.view.graphs[params.graphId]?.nodes[id]
-        neighbours[id] = { ...(current?.position === undefined ? {} : { before: { ...current.position } }), after: position }
+        const original = previous?.[id]?.before ?? (previous?.[id] === undefined ? current?.position : undefined)
+        // Further openings keep the original placement, not an intermediate displacement.
+        if (original !== undefined && original.x === position.x && original.y === position.y) delete neighbours[id]
+        else neighbours[id] = { ...(original === undefined ? {} : { before: { ...original } }), after: position }
         if (current === undefined) tx.set(['view', 'graphs', params.graphId, 'nodes', id], { position })
         else tx.set(['view', 'graphs', params.graphId, 'nodes', id, 'position'], position)
       }
-      for (const [side, position] of Object.entries(params.boundaryNeighbours ?? {})) {
+      for (const [side, position] of Object.entries(params.boundaryNeighbours as Record<string, { x: number; y: number }> ?? {})) {
         const boundary = tx.current.view.graphs[params.graphId]?.boundary
         const current = boundary?.[side as 'inputs' | 'outputs']
-        boundaryNeighbours[side] = { ...(current?.position === undefined ? {} : { before: { ...current.position } }), after: position }
+        const old = previousBoundary?.[side as 'inputs' | 'outputs']
+        const original = old?.before ?? (old === undefined ? current?.position : undefined)
+        if (original !== undefined && original.x === position.x && original.y === position.y) delete boundaryNeighbours[side]
+        else boundaryNeighbours[side] = { ...(original === undefined ? {} : { before: { ...original } }), after: position }
         if (boundary === undefined) tx.set(['view', 'graphs', params.graphId, 'boundary'], { [side]: { position } })
         else if (current === undefined) tx.set(['view', 'graphs', params.graphId, 'boundary', side], { position })
         else tx.set(['view', 'graphs', params.graphId, 'boundary', side, 'position'], position)
