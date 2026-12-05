@@ -193,6 +193,9 @@ test('the native bridge opens Home without owning engine startup and retains its
   await page.route('**/supervisor/installations', (route) => route.fulfill({ json: {
     installations: [{ root: '/installs/native', frontend: { wire: 2, selected: null, available: true } }],
   } }))
+  await page.route(`**/supervisor/projects/${project.id}/installation`, (route) => route.fulfill({ json: {
+    root: '/installs/native',
+  } }))
   await page.route('**/supervisor/setup**', (route) => route.fulfill({ json: { activeJob: null } }))
   await page.route('**/api/**', (route) => {
     const path = new URL(route.request().url()).pathname
@@ -263,6 +266,9 @@ for (const initialState of ['stopped', 'starting'] as const) {
     await page.route('**/supervisor/installations', (route) => route.fulfill({ json: {
       installations: [{ root, frontend: { wire: 2, selected: null, available: true } }],
     } }))
+    for (const project of projects) {
+      await page.route(`**/supervisor/projects/${project.id}/installation`, (route) => route.fulfill({ json: { root } }))
+    }
     await page.route('**/supervisor/engine', (route) => {
       state = 'starting'
       return route.fulfill({ json: { protocol: 1, role: 'home', state, open: { root, engine: 'main' } } })
@@ -276,6 +282,7 @@ for (const initialState of ['stopped', 'starting'] as const) {
       if (path === '/api/principals' && state === 'ready') return route.fulfill({ json: [
         { principalId: 'local', kind: 'person', categories: {}, self: true },
       ] })
+      if (path === '/api/library' && state === 'ready') return route.fulfill({ json: { records: [], cursor: null } })
       if (path === '/api/nodes' && state === 'ready') return route.fulfill({ json: {
         schemaVersion: 1, epoch: 1, dinkster: { version: 'cold-open', schemaWire: 2 }, nodes: {},
       } })

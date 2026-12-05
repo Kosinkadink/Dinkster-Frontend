@@ -10,6 +10,7 @@ import type { NodePreview } from '@dinkster/canvas'
 import { DinksterValuesClient, type ExecutionState, type FetchLike } from '@dinkster/client'
 import { asConnectionId, asPromptId, elaborateInterface, hasPreviewSurface, type NodeSchema } from '@dinkster/core'
 import { createPreviewLoader, deriveNodePreviewSurface, type PreviewLoader, type PreviewSource } from '../src/node-previews.js'
+import '../src/locale.js'
 
 const exec = (over: {
   /** Flat one-frame-per-node shorthand, stored under the frame's stream key. */
@@ -596,6 +597,27 @@ describe('peekSource negative cache', () => {
     l.resolve({ key: s.key, load: () => Promise.reject(Object.assign(new Error('net'), { transient: true })) })
     await flush()
     expect(l.peekSource(values, exec({}), candidates, 'scene1')).toBeDefined()
+  })
+
+  it('explains missing iteration results without calling transport failures evictions or sharing another iteration\'s refusal', async () => {
+    const client = new DinksterValuesClient({ baseUrl: 'http://backend', clientId: 'client', fetchFn: async (url) => {
+      const node = new URL(url).searchParams.get('nodeId')
+      const unavailable = node === 'repeat[0]/image'
+      return new Response(JSON.stringify({ available: false,
+        reason: unavailable ? 'evicted' : 'http-error', error: 'unavailable',
+      }), { status: unavailable ? 410 : 503, headers: { 'Content-Type': 'application/json' } })
+    } })
+    const l = loader()
+    try {
+      const missing = l.peekSource(client, exec({}), [{ node: 'repeat[0]/image', output: 'IMAGE', declaredIntent: true }], 'image')!
+      l.resolve(missing)
+      await vi.waitFor(() => expect(missing.refusal).toBe("This iteration's result was not kept. Run again to see it."))
+      const transport = l.peekSource(client, exec({}), [{ node: 'repeat[1]/image', output: 'IMAGE', declaredIntent: true }], 'image')!
+      l.resolve(transport)
+      await flush()
+      expect(transport.refusal).toBeUndefined()
+      expect(l.unavailable!(transport)).toBe(false)
+    } finally { l.dispose() }
   })
 
   it.each([409, 404] as const)('retries a temporarily unavailable preferred output but keeps a permanent fallback: %s', async (status) => {

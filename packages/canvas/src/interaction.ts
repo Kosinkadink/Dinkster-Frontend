@@ -1520,7 +1520,7 @@ export interface InteractionHost {
    * claim the pointerdown BEFORE any other gesture, so a badge click never
    * selects or drags. `rect` is the badge's world-space rect (popover anchor).
    */
-  onBadgeClick?(node: SceneNode, badge: NodeBadge, rect: BadgeRect): void
+  onBadgeClick?(node: SceneNode, badge: NodeBadge, rect: BadgeRect, worldX?: number): void
   /**
    * Click on a selection-toolbox button. The toolbox claims the pointerdown
    * BEFORE any other gesture (like badges), so a button click never starts
@@ -1571,6 +1571,7 @@ export type CanvasHoverTarget =
   | { readonly kind: 'controller'; readonly hit: Extract<Hit, { kind: 'widget' }>; readonly x: number; readonly y: number }
   | { readonly kind: 'subgraphMark'; readonly mark: { readonly item: string; readonly label: string }; readonly x: number; readonly y: number }
   | { readonly kind: 'header'; readonly hit: Extract<Hit, { kind: 'header' }>; readonly x: number; readonly y: number }
+  | { readonly kind: 'preview-caption'; readonly hit: Extract<Hit, { kind: 'preview-caption' }>; readonly x: number; readonly y: number }
   | { readonly kind: 'reroute'; readonly hit: Extract<Hit, { kind: 'reroute' }>; readonly x: number; readonly y: number }
   | { readonly kind: 'link'; readonly hit: Extract<Hit, { kind: 'link' }>; readonly x: number; readonly y: number }
   | { readonly kind: 'toolbox'; readonly button: ToolboxButtonRect; readonly x: number; readonly y: number }
@@ -2902,7 +2903,7 @@ export class InteractionController {
       // (focus change) can't blur a popover the host just opened and focused.
       e.preventDefault()
       this.gesture = { kind: 'idle' }
-      this.host.onBadgeClick?.(badgeHit.node, badgeHit.badge, badgeHit.rect)
+      this.host.onBadgeClick?.(badgeHit.node, badgeHit.badge, badgeHit.rect, w.x)
       return
     }
 
@@ -4635,7 +4636,7 @@ export class InteractionController {
       : framePin
         ? { kind: 'pin', hit: framePin, x: clientX, y: clientY }
       : hit && (hit.kind === 'pin' || hit.kind === 'boundary-pin' && hit.item !== BOUNDARY_ADD_SLOT || hit.kind === 'widgetTap' || hit.kind === 'widget' && !hit.row.inert || hit.kind === 'button' || hit.kind === 'memberRemove' || hit.kind === 'header' || hit.kind === 'reroute' ||
-        hit.kind === 'link')
+        hit.kind === 'link' || hit.kind === 'preview-caption')
         ? { kind: hit.kind, hit, x: clientX, y: clientY } as CanvasHoverTarget
         : undefined)
   }
