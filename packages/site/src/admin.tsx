@@ -155,7 +155,7 @@ export function adminView(options: AdminOptions) {
       throw new PageLoadError(
         accessDenied
           ? 'You do not have access to administration'
-          : 'Could not load administration',
+          : `Could not load ${current}`,
         !accessDenied,
       )
     }
@@ -449,7 +449,8 @@ export function adminView(options: AdminOptions) {
                 <ProductPageLoad
                   page={current}
                   read={read}
-                  loadingLabel="Loading administration..."
+                  loadingLabel={`Loading ${section()}...`}
+                  loadingPlacement="start"
                   arrival="fade"
                   inert={current.pending() && current.value() !== undefined}
                   known={

@@ -92,9 +92,9 @@ test('administration waits for answers and retains controls while refreshing', a
   await expect(page.getByText('QA environment - test accounts and data. Not production.')).toBeVisible()
   await expect(page.getByText('No accounts yet')).toHaveCount(0)
   await page.clock.runFor(199)
-  await expect(page.getByRole('status').filter({ hasText: 'Loading administration' })).toHaveCount(0)
+  await expect(page.getByRole('status').filter({ hasText: 'Loading accounts' })).toHaveCount(0)
   await page.clock.runFor(1)
-  await expect(page.getByText('Loading administration...', { exact: true })).toBeVisible()
+  await expect(page.getByText('Loading accounts...', { exact: true })).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('administration-loading.png') })
   const account = {
     id: 'alice', kind: 'user', name: 'Alice', email: 'alice@example.test',
@@ -155,7 +155,7 @@ test('administration waits for answers and retains controls while refreshing', a
     state.reads[3]!.reject(Object.assign(new Error('Unavailable'), { status: 503 }))
     state.reads[2]!.resolve([{ email: 'stale@example.test', real_partner_access: true }])
   })
-  await expect(page.getByRole('alert')).toContainText('Could not load administration')
+  await expect(page.getByRole('alert')).toContainText('Could not load settings')
   await expect(page.getByText('stale@example.test')).toHaveCount(0)
   await expect(page.getByRole('textbox')).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('administration-failure.png') })
@@ -271,7 +271,7 @@ test('administration draws search and New invitation before lists answer and kee
     const state = window as unknown as { reads: { reject(reason: unknown): void }[] }
     state.reads[0]!.reject(Object.assign(new Error('Unavailable'), { status: 503 }))
   })
-  await expect(page.getByRole('alert')).toContainText('Could not load administration')
+  await expect(page.getByRole('alert')).toContainText('Could not load accounts')
   await expect(searchBox).toBeVisible()
   await expect(searchBox).toBeDisabled()
   await expect(searchButton).toBeDisabled()
@@ -301,7 +301,7 @@ test('administration draws search and New invitation before lists answer and kee
     const state = window as unknown as { reads: { reject(reason: unknown): void }[] }
     state.reads[2]!.reject(Object.assign(new Error('Unavailable'), { status: 503 }))
   })
-  await expect(page.getByRole('alert')).toContainText('Could not load administration')
+  await expect(page.getByRole('alert')).toContainText('Could not load invitations')
   await expect(newInvitation).toBeVisible()
   await expect(newInvitation).toBeDisabled()
   expect(await newInvitation.boundingBox()).toEqual(pendingInviteRect)
