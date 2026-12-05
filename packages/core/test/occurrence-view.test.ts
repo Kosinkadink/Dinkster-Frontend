@@ -47,7 +47,7 @@ describe('occurrenceDynamicView', () => {
           ] },
           { key: 'images', type: { kind: 'list', element: { kind: 'concrete', name: 'IMAGE' } }, rows: [] },
         ] },
-        { kind: 'output', id: 'output', type: { kind: 'variable', templateId: 'T' } },
+        { kind: 'output', id: 'input', type: { kind: 'variable', templateId: 'T' } },
       ] }
     const resolver = (type: string): NodeSchema | undefined => type === 'Crop' ? crop : type === 'Images' ? {
       type, displayName: type, category: 'test', source: 'v3', isOutputNode: false,
@@ -71,7 +71,7 @@ describe('occurrenceDynamicView', () => {
       inner: graph('inner', { crop: { id: 'crop', type: 'Crop', values: {}, dynamic: { input: { selected: 'image' } } } }, { body: [
         { kind: 'input', id: 'feed', binds: { kind: 'port', node: 'crop', port: 'input' } },
         { kind: 'input', id: 'gain', binds: { kind: 'port', node: 'crop', port: 'input.gain' } },
-        { kind: 'output', id: 'result', binds: { kind: 'port', node: 'crop', port: 'output' } },
+        { kind: 'output', id: 'result', binds: { kind: 'port', node: 'crop', port: 'input' } },
       ] }),
     })
     Object.assign(doc.graphs.g0!.links, {
