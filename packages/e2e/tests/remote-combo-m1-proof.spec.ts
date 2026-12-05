@@ -57,6 +57,7 @@ test('engine-provided choices keep the saved value through loading, refresh fail
       } as never, multi ? 'Multiple choices' : 'Single choice')
       window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
     }, multi)
+    await page.waitForFunction(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === 'n0'))
     const prefix = multi ? 'multiple-choice' : 'single-choice'
     const surface = multi ? page.getByTestId('multi-combo-dropdown') : page.locator('[data-editor-surface="in-row-list"]')
     if (!multi) await page.evaluate(() => {
