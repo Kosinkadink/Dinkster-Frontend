@@ -33,6 +33,8 @@ export interface NodeBadge {
   readonly neutralGround?: true
   /** Vector icon before the words. */
   readonly icon?: CanvasIconName
+  /** Arrow spaces around the iteration label. */
+  readonly iterationArrows?: true
   /** A number a title mark paints after its icon; a bare mark paints it before, as "x24". */
   readonly count?: number
   /**
@@ -229,6 +231,7 @@ export const regionIterationBadge = (label: string): NodeBadge => ({
   id: 'core.region.iteration',
   glyph: label,
   icon: 'repeat',
+  iterationArrows: true,
   placement: 'below',
   interactive: false,
   color: canvasPaintTokens.badge.colors.expanded,
@@ -296,7 +299,9 @@ export function layoutNodeBadges(
   const available = Math.max(0, right - left)
   const strip = paint.padding * 2 + paint.iconSize
   const fullWidth = (badge: NodeBadge): number => Math.min(available, paint.padding * 2 +
-    (badge.icon === undefined ? 0 : paint.iconSize + paint.iconGap) + Math.min(paint.maxLabelWidth, labelWidth(badge.glyph)))
+    (badge.icon === undefined ? 0 : paint.iconSize + paint.iconGap) +
+    (badge.iterationArrows === true ? 2 * (paint.iconSize + paint.iconGap) : 0) +
+    Math.min(paint.maxLabelWidth, labelWidth(badge.glyph)))
   for (const placement of ['above', 'below'] as const) {
     const lane = badges.filter((badge) => (badge.placement ?? 'above') === placement)
     if (lane.length === 0 || available <= 0) continue

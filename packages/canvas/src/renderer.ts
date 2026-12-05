@@ -1884,7 +1884,8 @@ export class CanvasRenderer {
     const ctx = this.canvas.getContext('2d')!
     const paint = { ...canvasPaintTokens.badge.tab, ...this.tokens.badgeTab }
     const width = entry.overflow ? entry.width : Math.max(0, entry.width - paint.padding * 2 -
-      (badge.icon === undefined ? 0 : paint.iconSize + paint.iconGap))
+      (badge.icon === undefined ? 0 : paint.iconSize + paint.iconGap) -
+      (badge.iterationArrows === true && !entry.compact ? 2 * (paint.iconSize + paint.iconGap) : 0))
     ctx.save()
     ctx.font = `${canvasPaintTokens.type.semiboldWeight} ${paint.fontSize}px ${this.tokens.fontFamily}`
     const text = fitText(ctx, badge.glyph, width)
@@ -4698,6 +4699,16 @@ export class CanvasRenderer {
         ctx.fillText(this.getBadgeText(entry), x + width / 2, textY)
       } else {
         let textX = x + paint.padding
+        if (badge.iterationArrows === true && !entry.compact) {
+          ctx.save()
+          ctx.translate(textX + paint.iconSize, y + (height - paint.iconSize) / 2)
+          ctx.scale(-1, 1)
+          paintToolboxIcon(ctx, 'chevron-right', 0, 0, paint.iconSize, words)
+          ctx.restore()
+          textX += paint.iconSize + paint.iconGap
+          paintToolboxIcon(ctx, 'chevron-right', x + width - paint.padding - paint.iconSize,
+            y + (height - paint.iconSize) / 2, paint.iconSize, words)
+        }
         if (badge.icon !== undefined) {
           paintToolboxIcon(ctx, badge.icon, textX, y + (height - paint.iconSize) / 2, paint.iconSize, words)
           textX += paint.iconSize + paint.iconGap
