@@ -6,7 +6,7 @@ import RotateCw from 'lucide-solid/icons/rotate-cw'
 import KeyRound from 'lucide-solid/icons/key-round'
 import Save from 'lucide-solid/icons/save'
 import type { DinksterConnection, ModelProviderSignIn, ModelProviderStatus } from '@dinkster/client'
-import { createPageLoad, ProductPageLoad, ProductReservedControl, ProductButton, ProductConfirmation, ProductField, ProductLink, ProductNotice, ProductTextInput, useProductStrings } from '@dinkster/ui'
+import { createPageLoad, PageLoadError, ProductInlineProblem, ProductPageAnswer, ProductReservedControl, ProductButton, ProductConfirmation, ProductField, ProductLink, ProductNotice, ProductTextInput, useProductStrings } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 import { pageLoadFailure } from './request-failure.js'
 
@@ -135,15 +135,21 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
     <ProductButton icon={KeyRound} disabled={busy()} onClick={() => { setFallback(!fallback()); setToken(''); setForgetting(false) }}>{message('modelProvider.fallback')}</ProductButton>
     <Show when={props.reserve || status()?.configured || status()?.expired}><ProductButton icon={LogOut} disabled={busy()} onClick={() => { setForgetting(true); setFallback(false); setToken('') }}>{message('modelProvider.forget')}</ProductButton></Show>
   </div>
+  const StatusProblem = () => <Show when={page.error()}>{(cause) => <ProductInlineProblem message={cause().message} retryPresentation="text"
+    onRetry={!(cause() instanceof PageLoadError) || (cause() as PageLoadError).retryable ? refresh : undefined} retryDisabled={busy()} />}</Show>
   return <section class="dinkster-stack dinkster-model-provider" data-testid="model-provider">
     <h4 class="dinkster-heading">{message('modelProvider.title')}</h4>
     <Show when={error()}><ProductNotice tone="error" dismissLabel={message('modelProvider.dismiss')} onDismiss={() => setError(false)}>{message('modelProvider.error')}</ProductNotice></Show>
-    <ProductReservedControl layout="block" visible={false} fallback={<ProductPageLoad page={page} read={() => readStatus()} loadingLabel={strings.loading} presentation="inline" inert={working() && !!page.error()}>
-    <p class="dinkster-description" role="status">{message(status()?.expired ? 'modelProvider.expired' : status()?.configured ? 'modelProvider.connected' : 'modelProvider.disconnected')}</p>
-    <Show when={!flow()}><Actions /></Show>
-    </ProductPageLoad>}>
-      <div><p class="dinkster-description">{message('modelProvider.expired')}</p><Actions reserve /></div>
+    <div>
+    <ProductReservedControl layout="block" visible={false} fallback={<ProductPageAnswer page={page} arrival="none" fallback={
+      <p class="dinkster-description"><Show when={page.error()} fallback={<Show when={page.loading()}><span class="dinkster-metadata" role="status">{strings.loading}</span></Show>}><StatusProblem /></Show></p>
+    }>
+    <p class="dinkster-description" role="status">{message(status()?.expired ? 'modelProvider.expired' : status()?.configured ? 'modelProvider.connected' : 'modelProvider.disconnected')}<Show when={page.error()}>{' '}<StatusProblem /></Show></p>
+    </ProductPageAnswer>}>
+      <p class="dinkster-description">{message('modelProvider.expired')}{' '}<ProductInlineProblem message={message('modelProvider.checkFailed')} retryPresentation="text" onRetry={refresh} /></p>
     </ProductReservedControl>
+    <ProductReservedControl layout="block" visible={false} fallback={<Show when={page.value() !== undefined && !flow()}><Actions /></Show>}><Actions reserve /></ProductReservedControl>
+    </div>
     <Show when={flow()}>{(current) => <>
       <ProductNotice tone="info">{message('modelProvider.pending')}</ProductNotice>
       <Show when={current().method === 'device'}><div class="dinkster-stack"><span class="dinkster-description">{message('modelProvider.code')}</span><code class="dinkster-mono">{current().method === 'device' ? (current() as Extract<ModelProviderSignIn, { method: 'device' }>).userCode : ''}</code></div></Show>

@@ -4,7 +4,8 @@ test('inline reads use quiet feedback and fit their known content without inner 
   const section = page.getByRole('region', { name: 'Reserved answers' })
   const inline = section.locator('[data-presentation="inline"]').last()
   const actions = section.locator('.dinkster-reserved-control[data-layout="block"]')
-  const reserved = await actions.boundingBox()
+  const reserved = (await actions.boundingBox())!
+  reserved.y += await page.evaluate(() => scrollY)
   await expect(section.getByRole('button', { name: 'Check entries', exact: true })).toHaveCount(0)
   await section.getByRole('button', { name: 'Read entries', exact: true }).click()
   await page.clock.runFor(220)
@@ -14,7 +15,9 @@ test('inline reads use quiet feedback and fit their known content without inner 
   await expect(pending.locator('svg')).toHaveCount(0)
   await page.clock.runFor(780)
   await expect(inline.getByText('Image tools', { exact: true })).toBeVisible()
-  expect(await actions.boundingBox()).toEqual(reserved)
+  const answered = (await actions.boundingBox())!
+  answered.y += await page.evaluate(() => scrollY)
+  expect(answered).toEqual(reserved)
   await expect(actions.getByRole('button', { name: 'Open entries', exact: true })).toBeVisible()
   const dimensions = await inline.evaluate((element) => ({
     viewport: element.clientHeight, full: element.scrollHeight,
