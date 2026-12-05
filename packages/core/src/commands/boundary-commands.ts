@@ -541,8 +541,13 @@ function appendItem(
   let id = fields.itemId
   if (id === undefined) {
     const base = binding.kind === 'unbound' ? 'value' : binding.kind === 'widgetTap' ? binding.tap : binding.port
+    // Suffix the root, not the leaf: every child of an existing construct id
+    // is reserved, so changing only the leaf can never escape that namespace.
+    const dot = base.indexOf('.')
+    const root = dot === -1 ? base : base.slice(0, dot)
+    const path = dot === -1 ? '' : base.slice(dot)
     id = base
-    for (let suffix = 2; idTaken(def, binding, id); suffix++) id = `${base}_${suffix}`
+    for (let suffix = 2; idTaken(def, binding, id); suffix++) id = `${root}_${suffix}${path}`
   }
   const { itemId: _itemId, ...rest } = fields
   const item = { id, ...(rest.displayName !== undefined ? { displayName: rest.displayName } : {}), binds: binding,

@@ -505,6 +505,28 @@ describe('boundary item lifecycle commands', () => {
     const beside = makeStore(subDoc([portItem('mode.strength')]))
     expect(beside.dispatch({ command: 'boundary.showOnSubgraphNode', params: { graphId: 'sub', node: 'n1', port: 'mode' } }).ok).toBe(true)
     expect(boundaryItems(beside.doc.graphs.sub!.boundary, 'inputs').map((item) => item.id)).toEqual(['mode.strength', 'mode_2'])
+
+    // Removing the primary fan-out target leaves the whole choice on the peer.
+    // Showing the first node's child must allocate outside that choice's namespace.
+    const linkedDoc = subDoc([])
+    const linked = makeStore({ ...linkedDoc, graphs: { ...linkedDoc.graphs,
+      sub: { ...linkedDoc.graphs.sub!, nodes: { n1: node('n1'), n2: node('n2') } },
+    } })
+    expect(linked.dispatch({ command: 'boundary.showOnSubgraphNode', params: { graphId: 'sub', node: 'n1', port: 'mode' } }).ok).toBe(true)
+    expect(linked.dispatch({ command: 'boundary.addBinding', params: { graphId: 'sub', itemId: 'mode', node: 'n2', port: 'mode', kind: 'construct' } }).ok).toBe(true)
+    expect(linked.dispatch({ command: 'boundary.unbind', params: { graphId: 'sub', side: 'inputs', itemId: 'mode', node: 'n1', port: 'mode' } }).ok).toBe(true)
+    const beforeChild = linked.doc
+    expect(linked.dispatch({ command: 'boundary.showOnSubgraphNode', params: { graphId: 'sub', node: 'n1', port: 'mode.strength' } }).ok).toBe(true)
+    const afterChild = linked.doc
+    expect(boundaryItems(afterChild.graphs.sub!.boundary, 'inputs')).toEqual([
+      expect.objectContaining({ id: 'mode', binds: { kind: 'construct', node: 'n2', port: 'mode' } }),
+      expect.objectContaining({ id: 'mode_2.strength', binds: { kind: 'port', node: 'n1', port: 'mode.strength' }, promoted: true, wireHidden: true }),
+    ])
+    expect(deriveBoundarySchema(afterChild.graphs.sub!, () => batch).diagnostics).toEqual([])
+    linked.undo()
+    expect(linked.doc).toEqual(beforeChild)
+    linked.redo()
+    expect(linked.doc).toEqual(afterChild)
   })
 
   it('adds items with deterministic IDs and creates an absent boundary', () => {
