@@ -919,8 +919,10 @@ const subgraphExtract: CommandDefinition = {
     const innerViewNodes: GraphViewState['nodes'] extends Readonly<Record<string, infer T>> ? Record<string, T> : never = {}
     for (const oldId of selection.nodeIds) {
       const oldView = parentViewState.nodes[oldId]
+      const { neighbours: _neighbours, boundaryNeighbours: _boundaryNeighbours, ...frame } = oldView?.frame ?? {}
       innerViewNodes[nodeIds.get(oldId)!] = {
         ...(oldView ?? {}),
+        ...(oldView?.frame === undefined ? {} : { frame }),
         position: translatedPosition(translatedGeometry, 'node', oldId),
       }
     }
