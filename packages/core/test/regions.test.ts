@@ -1759,6 +1759,34 @@ describe('region commands and atomic composition', () => {
     expect(store.doc.graphs.root!.nodes.n0!.values.$times).toBe(7)
   })
 
+  it('refuses a Repeat role change that would deliver a list as one value without changing the wire or Undo', () => {
+    for (const list of [true, false]) {
+      const doc = structuredClone(documentWith({ kind: 'repeat', elementPorts: ['item'] }))
+      const producer: NodeSchema = { ...producerSchema, body: [{ kind: 'output', id: 'value',
+        type: list ? { kind: 'list', element: TYPE } : TYPE }] }
+      ;(doc.graphs.root!.nodes as Record<string, unknown>).source = { id: 'source', type: 'Producer', values: {} }
+      ;(doc.graphs.root!.links as Record<string, unknown>).feed = {
+        id: 'feed', from: { node: 'source', port: 'value' }, to: { node: 'n0', port: 'item' },
+      }
+      const store = createLocalSession(doc, coreCommandRegistry(), {
+        schemaResolverFor: () => type => type === 'Producer' ? producer : resolve(type),
+      })
+      const original = store.doc
+      const outcome = store.dispatch({ command: 'region.setPortRole', params: {
+        graphId: 'root', nodeId: 'n0', side: 'input', portId: 'item', role: 'broadcast',
+      } })
+      expect(outcome.ok).toBe(!list)
+      expect(store.doc.graphs.root!.links).toEqual(original.graphs.root!.links)
+      expect(store.canUndo).toBe(!list)
+      if (list) {
+        expect(outcome.diagnostics.map(diagnostic => diagnostic.code)).toEqual(['region.listNeedsEachItem'])
+        expect(store.doc).toBe(original)
+      } else {
+        expect(store.doc.graphs.root!.nodes.n0!.region).toEqual({ kind: 'repeat', countPort: '$times' })
+      }
+    }
+  })
+
   it('edits binding, max iterations, and paired roles with atomic undo', () => {
     const store = new DocumentStore(documentWith({ kind: 'fold', elementPorts: ['item'], statePorts: ['state'], outputRoles: { result: { kind: 'state', statePort: 'state' } } }), coreCommandRegistry())
     expect(store.dispatch({ command: 'region.setBinding', params: { graphId: 'root', nodeId: 'n0', binding: 'broadcast' } }).ok).toBe(true)
