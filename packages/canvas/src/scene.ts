@@ -19,6 +19,8 @@ import {
   buildGraphConnectivity,
   buildRerouteIndex,
   canonicalTypeIdOf,
+  cardinalityOf,
+  combineListCountFacts,
   companionSourcesOf,
   DINKSTER_REGION_PSEUDO_NODE,
   defaultBoundaryLabels,
@@ -26,6 +28,7 @@ import {
   documentResolver,
   documentNodeResolver,
   documentPrimitiveResolver,
+  estimatedListCountValues,
   findUpstreamSetting,
   primitiveOf,
   effectiveOccurrenceTopology,
@@ -58,6 +61,7 @@ import {
   repeatPinChoices,
   resolveBoundaryRoute,
   resolveWidgetRepresentation,
+  rerouteInputTargets,
   outputsOf,
   allRowsOf,
   samePortRef,
@@ -80,6 +84,7 @@ import {
   type GraphDefId,
   type Json,
   type LinkEndpoint,
+  type ListCountFact,
   type LookupCallSpec,
   type MaterializeFrame,
   type NodeData,
@@ -88,6 +93,7 @@ import {
   type NodeSchema,
   type OccurrenceLinkEndpoint,
   type OccurrenceRef,
+  type OccurrenceSolveOptions,
   type OuterSource,
   type PortRef,
   type RegionContract,
@@ -497,6 +503,10 @@ export interface SceneLink {
   /** Declared endpoint types, retained for link-splice search. */
   readonly fromType?: TypeExpr
   readonly toType?: TypeExpr
+  /** Exact item count for a list wire; absent means unknown, not empty. */
+  readonly listCount?: number
+  /** Count and provenance held by the host; estimates never become exact counts. */
+  readonly listCountFact?: ListCountFact
   /** Concrete type name driving link color, when statically known. */
   readonly typeName?: string
   /**
@@ -751,6 +761,9 @@ export interface BuildSceneInput {
   /** What the editor holds for lookup calls; absent where lookups are off (frozen views, previews). */
   readonly lookupAnswers?: ElaborateOptions['lookupAnswers']
   readonly fileFacts?: ElaborateOptions['fileFacts']
+  readonly listCountEstimateOf?: OccurrenceSolveOptions['estimateOf']
+  readonly listCountFallback?: OccurrenceSolveOptions['fallbackCounts']
+  readonly listCountChoices?: import('@dinkster/core').ListCountChoices
   readonly inputFacts?: (nodeId: string, path: string) => ReturnType<NonNullable<ElaborateOptions['fileFacts']>>
   /** Ephemeral measured result boxes, by visible node and elaborated button id. */
   readonly buttonNoticeHeights?: Readonly<Record<string, Readonly<Record<string, number>>>>
@@ -1432,6 +1445,8 @@ export function buildScene(input: BuildSceneInput): Scene {
     const problemRows = new Set(solverProblems)
     const lookups = { ...(input.lookupAnswers === undefined ? {} : { lookupAnswers: input.lookupAnswers }),
       ...(input.fileFacts === undefined ? {} : { fileFacts: input.fileFacts }),
+      listCountOf: (port: string) => solvedTypes.listCountOf(asNodeId(nodeId), 'input', port),
+      ...(countValues.get(nodeId) === undefined ? {} : { listCountValues: countValues.get(nodeId)! }),
       ...(input.inputFacts === undefined ? {} : { inputFacts: (path: string) => input.inputFacts!(nodeId, path) }),
       incomingCardinality: (path: string, source?: OuterSource) => {
         if (source === undefined) return solvedTypes.incomingCardinalityOf(node.id, path)
@@ -1455,9 +1470,29 @@ export function buildScene(input: BuildSceneInput): Scene {
       const spec = resolveWidgetRepresentation(widget, representations?.[valueKey]).spec
       if (check({ nodeId, inputId: item.spec.id, valueKey, label: item.spec.displayName ?? item.spec.id, spec }, stored)) problemRows.add(item.address.port)
     }
-    return problemRows.size > (solverProblems?.size ?? 0)
+    const shown = problemRows.size > (solverProblems?.size ?? 0)
       ? elaborateInterface(schema, node, connectivity, { problemRows, ...lookups })
       : elaborated
+    const fields = elabInputsOf(shown)
+    const countedGroups = new Map<string, number | undefined>()
+    for (const [path, conditions] of Object.entries(shown.countPathConditions ?? {})) {
+      const condition = conditions.at(-1)
+      if (condition === undefined) continue
+      const fieldPath = condition.context.paths.get(condition.formula)
+      const field = fields.find(item => item.address.port === fieldPath)
+      if (field?.spec.listCountOf === undefined) continue
+      const source = condition.context.paths.get(field.spec.listCountOf)
+      countedGroups.set(path, source === undefined ? undefined : lookups.listCountOf(source))
+    }
+    // Known positions draw as present; declaration and run optionality stay unchanged.
+    return { ...shown, items: shown.items.map(item => {
+      if (item.kind !== 'output' || item.kept !== undefined || item.spec.optional !== true) return item
+      const counted = item.ancestry?.filter(member => countedGroups.has(member.construct)) ?? []
+      return counted.length > 0 && counted.every(member => {
+        const count = countedGroups.get(member.construct)
+        return count !== undefined && member.ordinal < count
+      }) ? { ...item, spec: { ...item.spec, optional: false } } : item
+    }) }
   }
   if (!def) return { graphId: input.graphId, nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
   const sourcePath = input.occurrence === undefined
@@ -1479,6 +1514,8 @@ export function buildScene(input: BuildSceneInput): Scene {
     return resolvePrimitive(graphId, node, path)
   })
   const view = input.document.view.graphs[input.graphId]
+  // Held providers can change their answers without changing layout generation or identity.
+  if (input.fileFacts !== undefined || input.listCountEstimateOf !== undefined || input.listCountChoices !== undefined || input.listCountFallback !== undefined) positionedSceneCache.delete(def)
   const positioned = positionedSceneCache.get(def)
   if (view !== undefined && input.layoutGeneration !== undefined && input.occurrence === undefined && input.occurrenceView === undefined &&
       !Object.values(view.nodes).some((node) => node.frame?.open === true) &&
@@ -1644,14 +1681,22 @@ export function buildScene(input: BuildSceneInput): Scene {
   // visible pin receives the solver's display type. Keeping this substitution
   // here (rather than teaching layout about graph constraints) preserves the
   // document -> elaboration -> solving -> rendering dependency direction.
-  const { constraints: parentConstraints, types: parentInputTypes, boundaryTypes } = effective === undefined
-    ? { constraints: [], types: new Map<EffectiveLinkIdentity, TypeExpr>(), boundaryTypes: [] }
-    : projectedParentTypes(input.document, input.resolve, effective, def.id, input.occurrence?.owner)
+  const { constraints: parentConstraints, types: parentInputTypes, boundaryTypes, outputListCountOf, outputListCountEstimateOf, outputListCountFilesOf, outputListCountEstimateReadOf } =
+    projectedParentTypes(input.document, input.resolve, effective, input.graphId, input.occurrence?.owner, {
+      ...(input.fileFacts === undefined ? {} : { fileFacts: input.fileFacts }),
+      ...(input.listCountEstimateOf === undefined ? {} : { estimateOf: input.listCountEstimateOf }),
+    })
+  typeSolver ??= occurrenceTypeSolver(input.document, input.resolve)
   const solveOptions = {
     resolveNode: (node: NodeData) => resolveNode(input.graphId, node, sourcePath),
     connectivityOf,
     projectedInputs: parentConstraints,
     boundaryTypes,
+    ...(input.fileFacts === undefined ? {} : { fileFacts: input.fileFacts }),
+    ...(outputListCountOf === undefined ? {} : { outputListCountOf }),
+    ...(outputListCountEstimateOf === undefined ? {} : { outputListCountEstimateOf }),
+    ...(outputListCountFilesOf === undefined ? {} : { outputListCountFilesOf }),
+    ...(outputListCountEstimateReadOf === undefined ? {} : { outputListCountEstimateReadOf }),
   }
   const solvedTypes = solveGraphTypes(effectiveGraph, input.resolve, solveOptions)
   parentConstraints.forEach((constraint, index) => {
@@ -1745,6 +1790,12 @@ export function buildScene(input: BuildSceneInput): Scene {
 
   const nodes: SceneNode[] = []
   const byId = new Map<string, SceneNode>()
+  const countValues = sourcePath === undefined ? new Map<string, Readonly<Record<string, number>>>()
+    : estimatedListCountValues(input.document, input.resolve, input.graphId, sourcePath, {
+      ...(input.fileFacts === undefined ? {} : { fileFacts: input.fileFacts }),
+      ...(input.listCountEstimateOf === undefined ? {} : { estimateOf: input.listCountEstimateOf }),
+      ...(input.listCountFallback === undefined ? {} : { fallbackCounts: input.listCountFallback }),
+    }, input.listCountChoices)
   const subgraphCounts = subgraphOccurrenceCounts(input.document)
   // Declared field warnings also belong in Problems, where picking one
   // moves to its field. Several projected ports can share one selection.
@@ -1794,6 +1845,16 @@ export function buildScene(input: BuildSceneInput): Scene {
           enclosingRuns && (node.mode ?? 'active') === 'active')
       : undefined
     for (const diagnostic of elaborated?.diagnostics ?? []) {
+      if (diagnostic.code === 'elab.group.retainedOutputs') {
+        const anchored = { ...diagnostic,
+          refs: [{ graphId: input.graphId, nodeId: node.id }],
+          ...(sourcePath === undefined ? {} : {
+            anchor: { occurrence: { instancePath: sourcePath, node: asNodeId(node.id) } },
+          }),
+        }
+        fieldDiagnostics.set(JSON.stringify(anchored), anchored)
+        continue
+      }
       const boundaryRef = diagnostic.refs?.find((ref) => ref.portId !== undefined && ref.direction !== undefined)
       if (diagnostic.code.startsWith('boundary.') && boundaryRef?.portId !== undefined) {
         const connectivity = connectivityOf(node.id)
@@ -1904,6 +1965,8 @@ export function buildScene(input: BuildSceneInput): Scene {
               pin.direction === 'in' ? 'input' : 'output',
               pin.portId,
             ) ?? pin.type
+            const listCountFact = solvedTypes.listCountFactOf(asNodeId(node.id),
+              pin.direction === 'in' || pin.widgetTap === true ? 'input' : 'output', pin.portId)
             const matchVariable = pin.type.kind === 'variable'
               ? pin.type.templateId
               : pin.type.kind === 'list' || pin.type.kind === 'asset' || pin.type.kind === 'stream'
@@ -1914,11 +1977,13 @@ export function buildScene(input: BuildSceneInput): Scene {
               return {
                 ...pin,
                 type,
+                ...(listCountFact === undefined ? {} : { listCountFact }),
               }
             }
             return {
               ...pin,
               type,
+              ...(listCountFact === undefined ? {} : { listCountFact }),
               matchVariable,
               ...(matchConstraint !== undefined
                 ? { matchConstraint }
@@ -2035,6 +2100,23 @@ export function buildScene(input: BuildSceneInput): Scene {
   const tracedTypeName = (from: LinkEndpoint): string | undefined => {
     const type = tracedType(from)
     return type === undefined ? undefined : canonicalTypeIdOf(type)
+  }
+  const countReroutes = buildRerouteIndex(effectiveGraph)
+  const tracedListCountFact = (from: LinkEndpoint): ListCountFact | undefined => {
+    if (isWidgetTapRef(from)) {
+      const count = solvedTypes.listCountFactOf(from.node, 'input', from.tap)
+      if (count !== undefined) return count
+    }
+    const counts = traceEndpointAll(effectiveGraph, from, countReroutes).flatMap((trace): (ListCountFact | undefined)[] => {
+      if (trace.kind === 'output') return [solvedTypes.listCountFactOf(trace.ref.node, 'output', trace.ref.port)]
+      if (trace.kind === 'tapValue') return [solvedTypes.listCountFactOf(trace.node, 'input', trace.input)]
+      if (trace.kind !== 'undriven') return [undefined]
+      const targets = rerouteInputTargets(effectiveGraph, trace.reroute) ?? []
+      const arrivals = parentConstraints.filter((input) => targets.some((target) => samePortRef(target, input.to)))
+      return arrivals.length === 0 ? [undefined] : arrivals.map((input) => cardinalityOf(input.type) !== 'list' ? undefined
+        : input.itemCount === undefined ? input.itemCountEstimate : { kind: 'known', count: input.itemCount })
+    })
+    return combineListCountFacts(counts)
   }
   const bypassInput = (ref: PortRef, consumerType?: TypeExpr) => {
     const node = byId.get(ref.node)
@@ -2291,6 +2373,7 @@ export function buildScene(input: BuildSceneInput): Scene {
     const to = endPoint(c.to, 'in')
     if (!from || !to) continue
     const typeName = tracedTypeName(c.from)
+    const listCountFact = tracedListCountFact(c.from)
     const types = consumerTypes(c.to)
     if (types.length === 0) types.push(undefined)
     links.push({
@@ -2304,6 +2387,8 @@ export function buildScene(input: BuildSceneInput): Scene {
       ...(from.type !== undefined ? { fromType: from.type } : typeName !== undefined ? { fromType: typeExprFromTypeId(typeName) } : {}),
       ...(to.type !== undefined ? { toType: to.type } : typeName !== undefined ? { toType: typeExprFromTypeId(typeName) } : {}),
       ...(typeName !== undefined ? { typeName } : {}),
+      ...(listCountFact === undefined ? {} : { listCountFact }),
+      ...(listCountFact?.kind === 'known' ? { listCount: listCountFact.count } : {}),
       ...(types.every((type) => tracedMaybeAbsent(c.from, type)) ? { maybeAbsent: true as const } : {}),
       ...(types.every((type) => tracedSourceMuted(c.from, type)) ? { sourceMuted: true as const } : {}),
       ...(from.kept === true || to.kept === true || c.inactive === true ? { dimmed: true as const, drivesValue: false as const } : {}),
@@ -2978,6 +3063,8 @@ export function buildScene(input: BuildSceneInput): Scene {
         targets.forEach(({ anchor: to, identities }, aliasIndex) => {
           const type = identities.map((identity) => parentInputTypes.get(identity)).find((value) => value !== undefined) ?? pinType
           const typeName = type === undefined ? undefined : canonicalTypeIdOf(type)
+          const listCountFact = to.end.kind === 'port' ? solvedTypes.listCountFactOf(asNodeId(to.end.node), 'input', to.end.port)
+            : to.end.kind === 'reroute' ? tracedListCountFact({ reroute: to.end.reroute as import('@dinkster/core').RerouteId }) : undefined
           const port = b.kind === 'construct' && to.end.kind === 'port'
             ? outerConstructAddress(def, b, item.id, to.end.port, (node) => resolveNode(def.id, node, sourcePath)) : undefined
           const row = port === undefined ? undefined : inputsNode.layout.rows.find((row) => row.kind === 'ports'
@@ -2992,6 +3079,8 @@ export function buildScene(input: BuildSceneInput): Scene {
             y2: to.y,
             ...(type === undefined ? {} : { fromType: type }),
             ...(typeName !== undefined ? { typeName } : {}),
+            ...(listCountFact === undefined ? {} : { listCountFact }),
+            ...(listCountFact?.kind === 'known' ? { listCount: listCountFact.count } : {}),
             boundary: true,
             boundaryBinding: b,
             ...(to.kept === true ? { dimmed: true as const } : {}),
@@ -3037,6 +3126,8 @@ export function buildScene(input: BuildSceneInput): Scene {
       const pinType = outputsNode.layout.pins.find((p) => p.portId === item.id)?.type
       const type = item.binds.kind === 'port' || item.binds.kind === 'widgetTap' ? tracedType(item.binds) ?? pinType : pinType
       const typeName = type === undefined ? undefined : canonicalTypeIdOf(type)
+      const listCountFact = item.binds.kind === 'port' ? tracedListCountFact({ node: item.binds.node, port: item.binds.port })
+        : item.binds.kind === 'widgetTap' ? tracedListCountFact({ node: item.binds.node, tap: item.binds.tap }) : undefined
       const maybeAbsent = item.binds.kind === 'port' && tracedMaybeAbsent({ node: item.binds.node, port: item.binds.port })
       const sourceMuted = item.binds.kind === 'port' && tracedSourceMuted({ node: item.binds.node, port: item.binds.port })
       const projected = projectedAnchors('out', item, item.binds)
@@ -3058,6 +3149,8 @@ export function buildScene(input: BuildSceneInput): Scene {
           y2: to.y,
           ...(type === undefined ? {} : { fromType: type }),
           ...(typeName !== undefined ? { typeName } : {}),
+          ...(listCountFact === undefined ? {} : { listCountFact }),
+          ...(listCountFact?.kind === 'known' ? { listCount: listCountFact.count } : {}),
           ...(maybeAbsent ? { maybeAbsent: true as const } : {}),
           ...(sourceMuted ? { sourceMuted: true as const } : {}),
           boundary: true,
@@ -3086,7 +3179,8 @@ export function buildScene(input: BuildSceneInput): Scene {
         }),
     } } : {}),
   }
-  if (input.layoutGeneration !== undefined && input.occurrence === undefined && input.occurrenceView === undefined && view !== undefined) {
+  if (input.layoutGeneration !== undefined && input.occurrence === undefined && input.occurrenceView === undefined && view !== undefined &&
+      input.fileFacts === undefined && input.listCountEstimateOf === undefined && input.listCountChoices === undefined && input.listCountFallback === undefined) {
     positionedSceneCache.set(def, {
       graph: def,
       graphSnapshot: snapshotGraph(def),

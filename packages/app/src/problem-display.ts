@@ -149,7 +149,8 @@ export function uniqueProblemDiagnostics(diagnostics: readonly Diagnostic[], doc
     const wireMismatch = diagnostic.code === 'solve.linkMismatch' || diagnostic.code === 'compile.inputTypeMismatch' ||
       diagnostic.code === 'solve.listIntoScalar' || diagnostic.code === 'solve.scalarIntoList'
     const rule = diagnostic.code === 'node.rule.failed' ? diagnostic.data?.['rule'] : undefined
-    if (!typeConflict && !wireMismatch && rule === undefined) return true
+    const retained = diagnostic.code === 'elab.group.retainedOutputs' ? diagnostic.data?.['construct'] : undefined
+    if (!typeConflict && !wireMismatch && rule === undefined && retained === undefined) return true
     const occurrence = diagnostic.anchor?.occurrence
     const ref = diagnostic.refs?.find((entry) => entry.nodeId !== undefined)
     const resolved = occurrence === undefined || document === undefined ? undefined : resolveNodeOccurrence(document, occurrence)
@@ -162,7 +163,7 @@ export function uniqueProblemDiagnostics(diagnostics: readonly Diagnostic[], doc
           diagnostic.anchor?.port?.port ?? ref?.portId,
           ...(wireMismatch ? [diagnostic.data?.['sourceNode'], diagnostic.data?.['sourcePort']] : []),
           diagnostic.data?.['nodeMessage'] ?? diagnostic.message]
-        : ['rule', rule])])
+        : retained !== undefined ? ['retained-outputs', retained] : ['rule', rule])])
     if (seen.has(key)) return false
     seen.add(key)
     return true
