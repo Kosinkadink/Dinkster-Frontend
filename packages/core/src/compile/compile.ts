@@ -303,16 +303,18 @@ export function documentNodeResolver(
 ): DocumentNodeResolver & {
   /** Why a subgraph node's own interface did not derive; empty when it did or the node is not a subgraph. */
   readonly failureOf: (graphId: string, node: NodeData, instancePath?: readonly NodeId[]) => readonly Diagnostic[]
+  /** Includes the known controls of an incomplete region without making it executable. */
+  readonly displayOf: DocumentNodeResolver
 } {
   const definitionResolve = documentResolver(doc, base)
-  const cache = new Map<string, { readonly schema: NodeSchema | undefined; readonly diagnostics: readonly Diagnostic[] }>()
+  const cache = new Map<string, { readonly schema: NodeSchema | undefined; readonly displaySchema: NodeSchema | undefined; readonly diagnostics: readonly Diagnostic[] }>()
   const derive = (graphId: string, node: NodeData, instancePath: readonly NodeId[] | undefined, defId: string) => {
     const key = JSON.stringify([graphId, node.id, instancePath])
     const cached = cache.get(key)
     if (cached !== undefined) return cached
     const def = doc.graphs[defId]
     if (!def) {
-      const missing = { schema: undefined, diagnostics: [] }
+      const missing = { schema: undefined, displaySchema: undefined, diagnostics: [] }
       cache.set(key, missing)
       return missing
     }
@@ -327,6 +329,7 @@ export function documentNodeResolver(
     const shape = resolvePrimitive && derived.schema && primitiveOf(derived.schema)
     const effective = shape && resolvePrimitive(graphId, node, instancePath)
     const result = { schema: shape && effective ? withPrimitiveValue(derived.schema!, shape, effective) : derived.schema,
+      displaySchema: derived.displaySchema,
       diagnostics: derived.schema === undefined ? derived.diagnostics.filter((d) => d.severity === 'error') : [] }
     cache.set(key, result)
     return result
@@ -342,6 +345,12 @@ export function documentNodeResolver(
     return derive(graphId, node, instancePath, defId).schema
   }
   return Object.assign(resolveNode, {
+    displayOf: (graphId: string, node: NodeData, instancePath?: readonly NodeId[]): NodeSchema | undefined => {
+      const defId = subgraphDefIdOf(node.type)
+      if (defId === undefined) return resolveNode(graphId, node, instancePath)
+      const derived = derive(graphId, node, instancePath, defId)
+      return derived.schema ?? derived.displaySchema
+    },
     failureOf: (graphId: string, node: NodeData, instancePath?: readonly NodeId[]): readonly Diagnostic[] => {
       const defId = subgraphDefIdOf(node.type)
       return defId === undefined ? [] : derive(graphId, node, instancePath, defId).diagnostics

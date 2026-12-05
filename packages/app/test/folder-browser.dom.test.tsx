@@ -494,9 +494,10 @@ it('waits for folder capability before publishing grant controls and distinguish
     document.body,
   )
   await vi.waitFor(() => expect(pending).toHaveLength(1))
-  expect(document.querySelector('input')).toBeNull()
+  expect(document.querySelector('#folder-purpose')).not.toBeNull()
   expect(button('Choose folder')).toBeUndefined()
   expect(button('Grant folder')).toBeUndefined()
+  expect(document.body.textContent).toContain('Checking folders...')
   pending
     .shift()!
     .resolve(
@@ -512,7 +513,7 @@ it('waits for folder capability before publishing grant controls and distinguish
   setBackend('/unavailable')
   await vi.waitFor(() => expect(pending).toHaveLength(1))
   expect(button('Choose folder')).toBeUndefined()
-  expect(document.querySelector('input')).toBeNull()
+  expect(document.querySelector('#desktop-mount-path')).toBeNull()
   pending.shift()!.resolve(Response.json({ places: [] }))
   await vi.waitFor(() =>
     expect(document.querySelector('#desktop-mount-path')).not.toBeNull(),
@@ -530,11 +531,14 @@ it('waits for folder capability before publishing grant controls and distinguish
   pending
     .shift()!
     .resolve(Response.json({ message: '/private/detail' }, { status: 503 }))
-  await vi.waitFor(() => expect(button('Try again')).toBeDefined())
-  expect(document.querySelector('input')).toBeNull()
-  expect(document.body.textContent).toContain('Could not load folder choice')
+  await vi.waitFor(() =>
+    expect(document.querySelector('button[aria-label="Try again"]')).not.toBeNull(),
+  )
+  expect(document.querySelector('#folder-purpose')).not.toBeNull()
+  expect(document.querySelector('#desktop-mount-path')).toBeNull()
+  expect(document.body.textContent).toContain('Could not check folders')
   expect(document.body.textContent).not.toContain('/private/detail')
-  button('Try again').click()
+  document.querySelector<HTMLButtonElement>('button[aria-label="Try again"]')!.click()
   await vi.waitFor(() => expect(pending).toHaveLength(1))
   pending
     .shift()!
@@ -542,7 +546,50 @@ it('waits for folder capability before publishing grant controls and distinguish
   await vi.waitFor(() =>
     expect(document.body.textContent).toContain('You do not have access'),
   )
-  expect(button('Try again')).toBeUndefined()
-  expect(document.querySelector('input')).toBeNull()
+  expect(document.querySelector('button[aria-label="Try again"]')).toBeNull()
+  expect(document.querySelector('#desktop-mount-path')).toBeNull()
   expect(button('Grant folder')).toBeUndefined()
+})
+
+it('keeps ProductFolderDialog initial listing failure inside the list area with Try again', async () => {
+  let attempt = 0
+  const source: ProductFolderSource = {
+    open: async (path) => {
+      attempt += 1
+      if (attempt === 1) throw new ProductFolderError('cannot-open')
+      return {
+        path,
+        parent: null,
+        folders: [{ name: 'projects', path: '/home/projects' }],
+      }
+    },
+    create: async () => {
+      throw new Error('unused')
+    },
+  }
+  dispose = render(
+    () => (
+      <ProductFolderDialog
+        places={[{ path: '/home', label: 'Home' }]}
+        source={source}
+        onChoose={() => undefined}
+        onDismiss={() => undefined}
+      />
+    ),
+    document.body,
+  )
+  await vi.waitFor(() =>
+    expect(document.querySelector('.dinkster-folder-list')?.textContent).toContain(
+      'Cannot open this folder.',
+    ),
+  )
+  expect(document.querySelector('.dinkster-folder-dialog > .dinkster-field-error')).toBeNull()
+  const retry = [...document.querySelectorAll('.dinkster-folder-list button')].find(
+    (entry) => entry.textContent?.trim() === 'Try again',
+  ) as HTMLButtonElement | undefined
+  expect(retry).toBeDefined()
+  retry!.click()
+  await vi.waitFor(() =>
+    expect(document.querySelector('.dinkster-folder-list')?.textContent).toContain('projects'),
+  )
 })

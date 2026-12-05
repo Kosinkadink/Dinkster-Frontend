@@ -4,6 +4,8 @@ import { expect, it, vi } from 'vitest'
 import { createSignal, setLocale } from '@dinkster/core'
 import type { Backend } from '../src/app-state.js'
 import { AssetFilePicker } from '../src/editors/AssetWidgetEditor.js'
+import { ImagePlacePicker } from '../src/editors/ImagePlacePicker.js'
+import type { DinksterConnection } from '@dinkster/client'
 
 it('previews selected sounds without autoplay and stops on selection changes and close', async () => {
   setLocale('en')
@@ -111,6 +113,106 @@ it('draws a stored 3D file as a 3D file when the chooser reopens', async () => {
     }} backend={() => backend} current={() => true} unchanged={() => true}
       close={() => dispose()} commitValue={async () => true} setDismissBlocked={() => {}} setRequestClose={() => {}} />, root)
     await vi.waitFor(() => expect(root.querySelector('[data-testid="asset-picked-file"]')?.getAttribute('data-family')).toBe('model3d'))
+  } finally {
+    dispose()
+    root.remove()
+  }
+})
+
+it('shows known typed places before slow generic probes finish and reports probe failures with retry', async () => {
+  setLocale('en')
+  let rejectProbe!: (e: Error) => void
+  let probeCalls = 0
+  const backend = {
+    id: 'test', protocol: 'dinkster', baseUrl: 'http://localhost',
+    connection: {
+      status: createSignal('connected'),
+      principalGeneration: createSignal(0),
+      listMounts: async () => [
+        { id: 'audio-typed', kind: 'media/audio', state: 'ready' },
+        { id: 'generic', state: 'scanning' },
+      ],
+      listMountEntries: (mountId: string | undefined, opts?: { limit?: number }) => {
+        if (mountId === 'generic' && opts?.limit === 1) {
+          probeCalls++
+          return new Promise((_res, rej) => { rejectProbe = rej })
+        }
+        return Promise.resolve({ entries: [
+          { name: 'clip.wav', digest: `blake3:${'d'.repeat(64)}`, size: 120, mediaType: 'audio/wav', kind: 'media/audio', virtualPath: 'mounts/audio-typed/clip.wav' },
+        ] })
+      },
+      fetchAssetBlob: async () => undefined,
+      assetUrl: () => 'blob:audio',
+      onMountsChanged: () => () => {},
+      fetchMountSettings: async () => ({ mounts: [] }),
+      fetchMountLocations: async () => ({ activeMounts: [] }),
+    },
+  } as unknown as Backend
+  const root = document.createElement('div')
+  document.body.append(root)
+  let dispose = () => {}
+  try {
+    dispose = render(() => <AssetFilePicker state={{
+      spec: { widgetType: 'ASSET', kind: 'media/audio', options: { accept: ['audio/*'] } }, initial: undefined,
+    }} backend={() => backend} current={() => true} unchanged={() => true}
+      close={() => dispose()} commitValue={async () => true} setDismissBlocked={() => {}} setRequestClose={() => {}} />, root)
+    expect(root.querySelector('[data-testid="asset-chooser-places"]')).not.toBeNull()
+    await vi.waitFor(() => expect(root.textContent).toContain('clip.wav'))
+    expect(probeCalls).toBe(1)
+    rejectProbe(new Error('probe failed'))
+    await vi.waitFor(() => expect(root.querySelector('[data-testid="asset-chooser-places"] .dinkster-inline-problem')).not.toBeNull())
+    expect(root.textContent).toContain('clip.wav')
+    root.querySelector<HTMLButtonElement>('[data-testid="asset-chooser-places"] .dinkster-inline-problem button')!.click()
+    expect(probeCalls).toBe(2)
+  } finally {
+    dispose()
+    root.remove()
+  }
+})
+
+it('ImagePlacePicker shows pending count instead of zero and retries count errors in the footer', async () => {
+  setLocale('en')
+  let resolveCount!: (v: { entries: unknown[]; total: number }) => void
+  let rejectCount!: (e: Error) => void
+  let countCalls = 0
+  const connection = {
+    status: createSignal('connected'),
+    principalGeneration: createSignal(0),
+    listMounts: async () => [{ id: 'inputs', kind: 'media/image', state: 'ready' }],
+    listMountEntries: (_mountId: string | undefined, opts?: { limit?: number }) => {
+      if (opts?.limit === 1) {
+        countCalls++
+        return new Promise((res, rej) => { resolveCount = res; rejectCount = rej })
+      }
+      return Promise.resolve({ entries: [
+        { name: 'alpha.png', digest: `blake3:${'e'.repeat(64)}`, size: 120, mediaType: 'image/png', kind: 'media/image', virtualPath: 'mounts/inputs/alpha.png' },
+      ] })
+    },
+    assetUrl: () => 'blob:image',
+    onMountsChanged: () => () => {},
+  } as unknown as DinksterConnection
+  const root = document.createElement('div')
+  document.body.append(root)
+  const dispose = render(() => <ImagePlacePicker connection={connection} initial={undefined} current={() => true} commit={() => {}} close={() => {}} />, root)
+  try {
+    await vi.waitFor(() => expect(root.textContent).toContain('alpha.png'))
+    const primary = () => [...root.querySelectorAll<HTMLButtonElement>('.product-action-footer button')]
+      .filter((b) => !b.closest('.dinkster-inline-problem')).at(-1)!
+    expect(primary().textContent).toBe('Counting images')
+    expect(primary().disabled).toBe(true)
+    expect(root.textContent).not.toContain('Use all 0 images')
+
+    rejectCount(new Error('count failed'))
+    await vi.waitFor(() => expect(root.querySelector('.product-action-footer .dinkster-inline-problem')).not.toBeNull())
+    expect(primary().textContent).toBe('Use all images')
+    expect(primary().disabled).toBe(true)
+    expect(root.textContent).toContain('alpha.png')
+
+    root.querySelector<HTMLButtonElement>('.product-action-footer .dinkster-inline-problem button')!.click()
+    expect(countCalls).toBe(2)
+    resolveCount({ entries: [], total: 7 })
+    await vi.waitFor(() => expect(primary().textContent).toBe('Use all 7 images'))
+    expect(primary().disabled).toBe(false)
   } finally {
     dispose()
     root.remove()
