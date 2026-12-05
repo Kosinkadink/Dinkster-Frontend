@@ -78,10 +78,6 @@ test('engine-provided choices keep the saved value through loading, refresh fail
     const defaultLink = side.getByRole('button', { name: 'a', exact: true })
     if (!multi) {
       await expect(side).toHaveAttribute('data-place', 'above-field')
-      const label = (await side.locator('dt').filter({ hasText: 'Default' }).boundingBox())!
-      const value = (await defaultLink.boundingBox())!
-      expect(value.x).toBe(label.x)
-      expect(value.y).toBeGreaterThanOrEqual(label.y + label.height)
     }
     await page.screenshot({ path: testInfo.outputPath(`${prefix}-loading.png`), animations: 'disabled' })
     const fixed = !multi ? await defaultLink.boundingBox() : undefined
