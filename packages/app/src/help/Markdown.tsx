@@ -1,10 +1,11 @@
 import { For, Match, Switch, createSignal, type JSX } from 'solid-js'
 import { ProductCommandBlock, ProductScrollbar } from '@dinkster/ui'
+import { t } from '@dinkster/core'
 import { VideoPreview } from '../VideoPreview.js'
 import type { MarkdownBlock, MarkdownInline } from './markdownParser.js'
 
 export interface MarkdownAssets {
-  readonly [source: string]: { readonly url: string; readonly mediaType: string }
+  readonly [source: string]: { readonly url?: string; readonly mediaType: string; readonly pending?: boolean }
 }
 
 const Inline = (props: { readonly value: MarkdownInline; readonly assets: MarkdownAssets }): JSX.Element => (
@@ -21,9 +22,15 @@ const Inline = (props: { readonly value: MarkdownInline; readonly assets: Markdo
     <Match when={props.value.kind === 'image' ? props.value : undefined}>{(value) => {
       const asset = () => props.assets[value().asset]
       const image = () => {
-        return asset()?.mediaType.startsWith('image/') === true ? asset() : undefined
+        return asset()?.url !== undefined && asset()?.mediaType.startsWith('image/') === true ? asset() : undefined
       }
-      return <Switch fallback={<span>{value().alt}</span>}><Match when={image()}>{(resolved) => <img src={resolved().url} alt={value().alt} loading="lazy" />}</Match></Switch>
+      return <Switch fallback={<span>{value().alt}</span>}><Match when={asset()}>
+        <span class="dinkster-markdown-media" aria-busy={asset()?.pending === true}>
+          <Switch fallback={<span>{value().alt}{' - '}{t(asset()?.pending ? 'nodeHelp.state.loadingMedia' : 'nodeHelp.state.mediaError')}</span>}>
+            <Match when={image()}>{(resolved) => <img src={resolved().url} alt={value().alt} loading="lazy" />}</Match>
+          </Switch>
+        </span>
+      </Match></Switch>
     }}</Match>
   </Switch>
 )
@@ -64,12 +71,18 @@ const Block = (props: { readonly value: MarkdownBlock; readonly assets: Markdown
     <Match when={props.value.kind === 'media' ? props.value : undefined}>{(value) => {
       const [preferences, setPreferences] = createSignal({ autoplay: false, muted: false, loop: false })
       const asset = () => props.assets[value().asset]
-      const video = () => asset()?.mediaType.startsWith('video/') === true ? asset() : undefined
+      const video = () => asset()?.url !== undefined && asset()?.mediaType.startsWith('video/') === true ? asset() : undefined
       const poster = () => {
         const resolved = value().poster === undefined ? undefined : props.assets[value().poster!]
         return resolved?.mediaType.startsWith('image/') === true ? resolved.url : undefined
       }
-      return <Switch fallback={<p>{value().caption ?? value().asset}</p>}><Match when={video()}>{(resolved) => <figure><div class="dinkster-markdown-video"><VideoPreview media={{ kind: 'video', src: resolved().url, mime: resolved().mediaType }} poster={poster()} preferences={preferences()} onPreferences={setPreferences} /></div><Switch><Match when={value().caption}>{(caption) => <figcaption>{caption()}</figcaption>}</Match></Switch></figure>}</Match></Switch>
+      return <Switch fallback={<p>{value().caption ?? value().asset}</p>}><Match when={asset()}>
+        <figure><div class="dinkster-markdown-video" aria-busy={asset()?.pending === true}>
+          <Switch fallback={<span>{t(asset()?.pending ? 'nodeHelp.state.loadingMedia' : 'nodeHelp.state.mediaError')}</span>}>
+            <Match when={video()}>{(resolved) => <VideoPreview media={{ kind: 'video', src: resolved().url!, mime: resolved().mediaType }} poster={poster()} preferences={preferences()} onPreferences={setPreferences} />}</Match>
+          </Switch>
+        </div><Switch><Match when={value().caption}>{(caption) => <figcaption>{caption()}</figcaption>}</Match></Switch></figure>
+      </Match></Switch>
     }}</Match>
   </Switch>
 )

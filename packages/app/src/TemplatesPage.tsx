@@ -8,11 +8,13 @@ import { classifyLibraryChange, type ModelDownloadRequirement } from '@dinkster/
 import {
   ProductButton,
   ProductErrorBanner,
+  ProductInlineProblem,
   ProductTemplateDetail,
   ProductTemplateDownload,
   ProductTemplatesPage,
   createPageLoad,
   retainedPageRead,
+  type PageLoadError,
   type ProductTemplateEntry,
 } from '@dinkster/ui'
 import type { AppState, Backend } from './app-state.js'
@@ -69,23 +71,31 @@ export function TemplatesPage(props: {
   const load = createMemo(() => {
     const current = owner()
     const principal = current ? useSignal(current.connection.principalGeneration)() : undefined
-    const page = createPageLoad<{ entries: readonly CollectionEntry[]; noFolders: boolean }>()
+    const page = createPageLoad<{ entries: readonly CollectionEntry[] }>()
     const read = async () => {
-      if (!current) return { entries: [], noFolders: false }
+      if (!current) return { entries: [] }
       try {
-        const [catalog, settings] = await Promise.all([
-          templatesSource(props.app, () => current).page({ query: '', limit: Number.MAX_SAFE_INTEGER }),
-          current.connection.fetchModelSettings(),
-        ])
-        return { entries: catalog.items, noFolders: settings.locations.length === 0 }
+        const catalog = await templatesSource(props.app, () => current).page({ query: '', limit: Number.MAX_SAFE_INTEGER })
+        return { entries: catalog.items }
       } catch (reason) {
         throw pageLoadFailure(reason, message('templatesPage.loadFailed'))
       }
     }
     return { page, read: current ? retainedPageRead(current.connection, JSON.stringify(['templates', principal]), read) : read }
   })
+  const folders = createMemo(() => {
+    const current = owner()
+    const principal = current ? useSignal(current.connection.principalGeneration)() : undefined
+    const page = createPageLoad<boolean>()
+    const read = async () => {
+      if (!current) return false
+      try { return (await current.connection.fetchModelSettings()).locations.length === 0 }
+      catch (reason) { throw pageLoadFailure(reason, message('templatesPage.foldersFailed')) }
+    }
+    return { page, read: current ? retainedPageRead(current.connection, JSON.stringify(['template-folders', principal]), read) : read }
+  })
   const entries = () => load().page.value()?.entries ?? []
-  const noFolders = () => load().page.value()?.noFolders
+  const noFolders = () => folders().page.value()
   createEffect(() => {
     load().page.value()
     setRequirements(new Map())
@@ -154,6 +164,7 @@ export function TemplatesPage(props: {
       if (classifyLibraryChange(kinds) !== 'authority') setRefresh((value) => value + 1)
     }))
     void load().page.load(load().read)
+    void folders().page.load(folders().read)
   })
 
   createEffect(() => {
@@ -266,7 +277,7 @@ export function TemplatesPage(props: {
     family: family(entry),
     picture: entry.thumbUrl ?? pictures().get(entry.id),
     progress: progress(entry),
-    missing: missing(entry).length === 0 ? undefined : amount(entry) ?? message('templatesPage.missingCount', { count: missing(entry).length }),
+    missing: noFolders() === undefined || missing(entry).length === 0 ? undefined : amount(entry) ?? message('templatesPage.missingCount', { count: missing(entry).length }),
   })
   const drawing = (entry: ProductTemplateEntry) => {
     return <Show when={documents().get(entry.id)} keyed>{(document) =>
@@ -369,11 +380,14 @@ export function TemplatesPage(props: {
           description={entry().description}
           needs={models(entry()).length === 0 ? undefined : {
             label: message('templatesPage.needs'),
-            summary: message('templatesPage.hereCount', { count: models(entry()).length - missing(entry()).length, total: models(entry()).length }),
+            summary: noFolders() === undefined ? ''
+              : message('templatesPage.hereCount', { count: models(entry()).length - missing(entry()).length, total: models(entry()).length }),
             hereLabel: message('templatesPage.here'),
             missingLabel: message('templatesPage.missing'),
             downloadingLabel: message('templatesPage.downloadingModel'),
+            pendingLabel: message(folders().page.error() ? 'templatesPage.unknown' : 'templatesPage.checking'),
             models: models(entry()).map((model) => ({ name: model.name, here: model.here,
+              pending: noFolders() === undefined,
               downloading: activeDownloads(entry()).some((row) => row.requirement.name === model.name),
               size: model.size === undefined ? undefined : formatByteSize(model.size) })),
           }}
@@ -382,6 +396,10 @@ export function TemplatesPage(props: {
             { label: message('templatesPage.from'), value: message(ref(entry()).kind === 'remote' ? 'templateGallery.source.remote' : 'templateGallery.source.builtIn') },
           ]}
           actions={<>
+            <span class="templates-page-folder-status">
+            <Show when={models(entry()).length > 0}>
+            <span class="templates-page-folder-answer">
+            <Show when={noFolders() !== undefined}>
             <Show when={missing(entry()).length > 0}>
               <Show when={progress(entry()) !== undefined} fallback={<Show when={noFolders()} fallback={
                 <ProductButton icon={Download} disabled={opening() || noFolders() === undefined} onClick={() => { void download(entry()) }}>
@@ -401,6 +419,14 @@ export function TemplatesPage(props: {
                 />
               </Show>
             </Show>
+            </Show>
+            </span>
+            <Show when={folders().page.error()}>{(problem) =>
+              <ProductInlineProblem message={problem().message}
+                onRetry={(problem() as PageLoadError).retryable ? () => { void folders().page.load(folders().read) } : undefined} />
+            }</Show>
+            </Show>
+            </span>
             <ProductButton icon={LayoutTemplate} fill="solid" pending={opening()} onClick={() => { void open(entry().id) }}>{message('templatesPage.use')}</ProductButton>
           </>}
         />}

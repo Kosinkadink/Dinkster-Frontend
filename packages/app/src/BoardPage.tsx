@@ -550,7 +550,8 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
     <Show when={picking()} keyed>{(request) => <ModalSurface title={t(request.kind === 'workflow' ? 'board.chooseWorkflow' : 'board.chooseBlueprint')}
       modalId="board-card-picker" testId="board-card-picker" onRequestClose={cancelPicker}>
       <div class="library-panel">
-      <CollectionPanel sources={[request.source]} variant="select" defaultMode="list" searchPriority="primary"
+      <CollectionPanel sources={[request.source]} variant="select" defaultMode="list" searchPriority="primary" keepControlsOnError
+        {...(request.kind === 'blueprint' ? { errorMessage: t('board.savedBlueprintsFailed') } : {})}
         renderState={(state) => state.kind === 'empty' ? <ProductEmptyState
           title={t(request.kind === 'workflow' ? 'board.noWorkflows' : 'board.noBlueprints')} /> : undefined}
         detailRail={(entry) => <Show when={entry}>{(selected) => <><aside class="library-detail-rail" data-selected="true">

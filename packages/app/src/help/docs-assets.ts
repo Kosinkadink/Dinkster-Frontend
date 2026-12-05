@@ -6,19 +6,26 @@ export async function loadDocsAssets(
   pack: string,
   assets: DocsLocaleDescriptor['assets'],
   signal: AbortSignal,
+  publish: (assets: MarkdownAssets) => void,
 ): Promise<MarkdownAssets> {
   signal.throwIfAborted()
-  const entries = await Promise.all(Object.entries(assets).map(async ([source, asset]) => {
+  let result: MarkdownAssets = Object.fromEntries(Object.entries(assets).map(([source, asset]) =>
+    [source, { mediaType: asset.mediaType, pending: true }]))
+  publish(result)
+  await Promise.all(Object.entries(assets).map(async ([source, asset]) => {
     let blob: Blob
     try { blob = await connection.fetchDocsAsset(pack, asset.digest, signal) }
     catch {
       signal.throwIfAborted()
-      return []
+      result = { ...result, [source]: { mediaType: asset.mediaType } }
+      publish(result)
+      return
     }
     signal.throwIfAborted()
     const url = URL.createObjectURL(blob)
     signal.addEventListener('abort', () => URL.revokeObjectURL(url), { once: true })
-    return [[source, { url, mediaType: asset.mediaType }]]
+    result = { ...result, [source]: { url, mediaType: asset.mediaType } }
+    publish(result)
   }))
-  return Object.fromEntries(entries.flat())
+  return result
 }

@@ -131,6 +131,8 @@ export interface CollectionPageRequest {
   /** Optional source-owned folder depth and ordering; omission keeps source defaults. */
   readonly recursive?: boolean
   readonly sort?: 'path' | 'name' | 'newest'
+  /** Independent known entries may arrive before the complete page. The page remains pending. */
+  readonly onPage?: (page: CollectionPage) => void
   /**
    * Cancellation for the request. The shared browser aborts superseded
    * requests; sources SHOULD honor it (pass it to fetch) but a source
@@ -149,6 +151,8 @@ export interface CollectionSource {
   readonly readRevision?: ReadonlySignal<number> | undefined
   /** Tab label in collection UIs. */
   readonly label: string
+  /** Explains a pending part below entries already published by onPage. */
+  readonly loadingLabel?: string
   /**
    * Declares folder navigation: the browser renders a breadcrumb, sends
    * CollectionPageRequest.folder, and treats entry.folder rows as
@@ -202,13 +206,18 @@ export function localCollectionSource(args: {
   readonly corpus: () => readonly CollectionEntry[]
   /** Weighted searchable fields; defaults to title/subtitle/badges. */
   readonly fieldsOf?: (e: CollectionEntry) => readonly SearchField[]
+  /** Filter without reordering entries that have already been published. */
+  readonly preserveOrder?: boolean
 }): CollectionSource {
   const fieldsOf = args.fieldsOf ?? defaultEntryFields
   return {
     id: args.id,
     label: args.label,
     page: (req) => {
-      const matches = rankSearch(req.query, args.corpus(), fieldsOf)
+      const corpus = args.corpus()
+      const ranked = rankSearch(req.query, corpus, fieldsOf)
+      const included = new Set(ranked)
+      const matches = args.preserveOrder ? corpus.filter((entry) => included.has(entry)) : ranked
       const offset = decodeCursor(req.cursor, req.query)
       const items = matches.slice(offset, offset + req.limit)
       const next = offset + items.length

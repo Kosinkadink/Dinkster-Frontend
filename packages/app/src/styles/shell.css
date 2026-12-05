@@ -257,7 +257,14 @@
   max-width: 100%;
 }
 
+.dinkster-markdown-media,
 .dinkster-markdown-video {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 9;
+  width: 100%;
+  box-sizing: border-box;
   background: var(--dinkster-surface-inset);
   border: 1px solid var(--dinkster-border-subtle);
   border-radius: var(--dinkster-radius-control);
@@ -265,16 +272,26 @@
   padding: var(--dinkster-space-8);
 }
 
-.dinkster-markdown-video:has(.video-preview[data-unavailable='true']) {
-  background: transparent;
-  border: 0;
-  padding: 0;
+.dinkster-markdown-media > img,
+.dinkster-markdown-video > .video-preview {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  max-height: 100%;
+  max-width: 100%;
+  object-fit: contain;
+}
+
+.dinkster-markdown-video > .video-preview {
+  width: 100%;
+  height: 100%;
 }
 
 .dinkster-markdown-video .video-preview-picture {
   aspect-ratio: 16 / 9;
   border-radius: var(--dinkster-radius-control);
-  min-height: 12rem;
+  min-height: 0;
+  height: 100%;
   width: 100%;
 }
 
