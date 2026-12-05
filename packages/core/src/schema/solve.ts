@@ -1691,7 +1691,7 @@ export function solveGraphTypes(
       if (first === undefined) first = { port, count }
       else if (count !== first.count) {
         diagnostics.push(problem('error', 'solve.region.unequalCounts', { node: node.id, port: asPortId(port) }, 'input',
-          names`Side by side needs equal list lengths: ${rowName({ node: node.id, port: asPortId(first.port) }, 'input')} has ${first.count} items, but ${rowName({ node: node.id, port: asPortId(port) }, 'input')} has ${count}.`))
+          names`Side by side needs equal list lengths: ${rowName({ node: node.id, port: asPortId(first.port) }, 'input')} has ${String(first.count)} items, but ${rowName({ node: node.id, port: asPortId(port) }, 'input')} has ${String(count)}.`))
         break
       }
     }
