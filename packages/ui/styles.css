@@ -75,12 +75,10 @@
 .dinkster-content:has(> .dinkster-page-load) { min-height: calc(100dvh - var(--dinkster-top-bar-height) - 2 * var(--dinkster-page-padding)); grid-template-rows: auto minmax(0, 1fr); }
 .dinkster-page-load { position: relative; height: 100%; min-height: 0; overflow: auto; }
 .dinkster-page-load-loading { display: grid; place-items: center; height: 100%; }
-.dinkster-page-load-loading[data-placement='start'] { position: static; height: auto; place-items: start; }
-section.dinkster-stack > .dinkster-page-load > .dinkster-page-load-loading { justify-items: start; }
-.dinkster-page-load-loading > .dinkster-actions { justify-content: center; }
+.dinkster-page-load-loading:has(> .dinkster-loading) { height: auto; align-items: start; justify-items: stretch; }
+.dinkster-loading { color: var(--dinkster-text-secondary); text-align: start; }
 .dinkster-page-load[data-known] { display: flex; flex-direction: column; gap: var(--dinkster-space-16); }
 .dinkster-page-load-known { display: grid; gap: inherit; flex: none; }
-.dinkster-page-load[data-known] > .dinkster-page-load-loading { position: absolute; inset: 0; height: auto; pointer-events: none; }
 .dinkster-page-load-content { display: grid; align-content: start; gap: var(--dinkster-space-16); }
 .dinkster-page-load-answer { overflow: inherit; text-overflow: inherit; animation: dinkster-page-arrival 200ms var(--dinkster-motion-easing); }
 .dinkster-page-load-answer[data-arrival='rise'] { animation-name: dinkster-page-rise; animation-duration: 240ms; animation-timing-function: cubic-bezier(.2, .7, .2, 1); }
@@ -89,7 +87,7 @@ section.dinkster-stack > .dinkster-page-load > .dinkster-page-load-loading { jus
 @keyframes dinkster-page-rise { from { opacity: 0; transform: translateY(calc(var(--dinkster-space-12) / 2)); } to { opacity: 1; transform: translateY(0); } }
 @media (prefers-reduced-motion: reduce) { .dinkster-page-load-answer[data-arrival] { animation: none; } }
 .dinkster-page-load-example { height: calc(var(--dinkster-space-32) * 10); padding: var(--dinkster-space-16); border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-card); background: var(--dinkster-surface-frame); }
-/* Leave room for centered loading at desktop width and below-facts loading on narrow screens. */
+/* Keep the known project facts and arriving answer visible at narrow widths. */
 .dinkster-project-detail-load-example { height: calc(var(--dinkster-space-32) * 23); }
 .storage-folders { display: grid; gap: var(--dinkster-space-8); min-width: 0; padding: var(--dinkster-space-12); }
 .storage-places-heading { display: flex; justify-content: space-between; align-items: center; gap: var(--dinkster-space-8); min-width: 0; margin-bottom: var(--dinkster-space-8); }

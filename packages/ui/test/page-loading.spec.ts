@@ -159,7 +159,7 @@ test('replacing a pending read keeps an already visible loading sign until its m
   ).toBeVisible()
 })
 
-test('the content frame stays fixed, centres loading, and retains the last answer above a failed refresh and retry', async ({
+test('the content frame stays fixed, starts with quiet loading, and retains the last answer above a failed refresh and retry', async ({
   page,
 }) => {
   const section = page.getByRole('region', { name: 'Page loading' })
@@ -171,14 +171,18 @@ test('the content frame stays fixed, centres loading, and retains the last answe
   await page.clock.runFor(200)
   const loading = await section.getByRole('status').boundingBox()
   expect(loading).not.toBeNull()
-  expect(
-    Math.abs(loading!.x + loading!.width / 2 - (bounds!.x + bounds!.width / 2)),
-  ).toBeLessThan(1)
-  expect(
-    Math.abs(
-      loading!.y + loading!.height / 2 - (bounds!.y + bounds!.height / 2),
-    ),
-  ).toBeLessThan(1)
+  const content = await frame.evaluate((element) => {
+    const box = element.getBoundingClientRect()
+    const style = getComputedStyle(element)
+    return {
+      x: box.x + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft),
+      y: box.y + parseFloat(style.borderTopWidth) + parseFloat(style.paddingTop),
+    }
+  })
+  expect(loading!.x).toBeCloseTo(content.x, 0)
+  expect(loading!.y).toBeCloseTo(content.y, 0)
+  await expect(section.getByRole('status').locator('.dinkster-spinner')).toHaveCount(0)
+  await expect(section.getByRole('status')).toHaveCSS('text-align', 'start')
   await page.clock.runFor(800)
   await expect(section.locator('.dinkster-page-load-answer')).toHaveCSS(
     'animation-name',
@@ -337,10 +341,10 @@ test('project headings and actions stay mounted while rows and facts arrive and 
   ).toHaveScreenshot('project-answer-facts-narrow.png')
 })
 
-test('known project detail stays fixed while loading is centered without covering it', async ({
+test('known project detail stays fixed while quiet loading starts where the answer will appear', async ({
   page,
 }, testInfo) => {
-  for (const width of [1280, 390]) {
+  for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 })
     await page.emulateMedia({
       reducedMotion: width === 390 ? 'reduce' : 'no-preference',
@@ -375,23 +379,10 @@ test('known project detail stays fixed while loading is centered without coverin
     const sign = section.getByRole('status')
     await expect(sign).toHaveCount(1)
     const knownBottom = before!.y + before!.height
-    const middle = (content.top + content.bottom) / 2
-    expect(width === 1280 ? knownBottom < middle : knownBottom > middle).toBe(
-      true,
-    )
-    const expectedY =
-      width === 1280 ? middle : (knownBottom + content.bottom) / 2
-    await expect
-      .poll(async () => {
-        const box = (await sign.boundingBox())!
-        return Math.abs(box.y + box.height / 2 - expectedY)
-      })
-      .toBeLessThan(1)
     const box = (await sign.boundingBox())!
-    expect(
-      Math.abs(box.x + box.width / 2 - (content.left + content.right) / 2),
-    ).toBeLessThan(1)
-    expect(box.y).toBeGreaterThanOrEqual(knownBottom)
+    expect(box.x).toBeCloseTo(content.left, 0)
+    expect(box.y - knownBottom).toBe(12)
+    await expect(sign.locator('.dinkster-spinner')).toHaveCount(0)
     expect(await known.boundingBox()).toEqual(before)
     await panel.screenshot({
       path: testInfo.outputPath(`${width}-waiting.png`),
@@ -414,6 +405,7 @@ test('known project detail stays fixed while loading is centered without coverin
     await panel.screenshot({ path: testInfo.outputPath(`${width}-answer.png`) })
     const answerBox = (await answer.boundingBox())!
     expect.soft(answerBox.y - knownBottom).toBe(12)
+    expect.soft(answerBox.y).toBe(box.y)
     await section.getByRole('button', { name: 'Read project detail' }).click()
     await page.clock.runFor(220)
     await expect(sign).toHaveCount(0)

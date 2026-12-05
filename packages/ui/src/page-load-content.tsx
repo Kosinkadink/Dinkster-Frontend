@@ -57,7 +57,6 @@ export function ProductPageLoad<T>(props: {
   page: ReturnType<typeof createPageLoad<T>>
   read: () => Promise<T>
   loadingLabel: string
-  loadingPlacement?: 'center' | 'start'
   arrival?: 'fade' | 'rise' | 'none'
   /** Retained content stays visually unchanged but cannot be activated. */
   inert?: boolean
@@ -94,25 +93,6 @@ export function ProductPageLoad<T>(props: {
     </Show>
   )
   let host!: HTMLDivElement
-  let known: HTMLDivElement | undefined
-  let loading: HTMLDivElement | undefined
-  let observer: ResizeObserver | undefined
-  const placeLoading = () => {
-    if (!host || !known || !loading) return
-    const padding = getComputedStyle(host)
-    const contentTop = parseFloat(padding.paddingTop)
-    const contentBottom = host.clientHeight - parseFloat(padding.paddingBottom)
-    const bottom = known.offsetTop + known.offsetHeight
-    const top =
-      bottom + loading.offsetHeight / 2 > (contentTop + contentBottom) / 2
-        ? bottom
-        : contentTop
-    const region = loading.parentElement!
-    region.style.top = `${top}px`
-    region.style.bottom = padding.paddingBottom
-    region.style.left = padding.paddingLeft
-    region.style.right = padding.paddingRight
-  }
   onMount(() => {
     const guard = (event: Event) => {
       if (!props.inert) return
@@ -124,13 +104,7 @@ export function ProductPageLoad<T>(props: {
     onCleanup(() => {
       for (const event of events) host.removeEventListener(event, guard, true)
     })
-    if (!known) return
-    observer = new ResizeObserver(placeLoading)
-    observer.observe(host)
-    if (known) observer.observe(known)
-    if (loading) observer.observe(loading)
   })
-  onCleanup(() => observer?.disconnect())
   return (
     <><div
       ref={host}
@@ -141,30 +115,13 @@ export function ProductPageLoad<T>(props: {
       aria-busy={props.page.pending()}
     >
       <Show when={knownContent()}>
-        <div ref={known} class="dinkster-page-load-known">
+        <div class="dinkster-page-load-known">
           {knownContent()}
         </div>
       </Show>
-      <Show when={props.loadingPlacement !== 'start' && props.page.loading()}>
-        <div class="dinkster-page-load-loading">
-          <div
-            ref={(element) => {
-              if (loading) observer?.unobserve(loading)
-              loading = element
-              observer?.observe(element)
-              onCleanup(() => {
-                observer?.unobserve(element)
-                loading = undefined
-              })
-            }}
-          >
-            <ProductLoading label={props.loadingLabel} />
-          </div>
-        </div>
-      </Show>
       <div class="dinkster-page-load-content">
-        <Show when={props.loadingPlacement === 'start' && props.page.loading()}>
-          <div class="dinkster-page-load-loading" data-placement="start">
+        <Show when={props.page.loading()}>
+          <div class="dinkster-page-load-loading">
             <ProductLoading label={props.loadingLabel} />
           </div>
         </Show>

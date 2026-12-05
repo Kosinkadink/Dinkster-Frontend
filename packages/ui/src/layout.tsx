@@ -766,9 +766,8 @@ export function ProductDialogEmptyState(props: {
 
 export function ProductLoading(props: { label: string }) {
   return (
-    <div class="dinkster-actions" role="status">
-      <span class="dinkster-spinner" aria-hidden="true" />
-      <span>{props.label}</span>
+    <div class="dinkster-loading" role="status">
+      {props.label}
     </div>
   )
 }
