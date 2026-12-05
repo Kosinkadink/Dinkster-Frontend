@@ -142,7 +142,7 @@ describe('RegionIterationInspector', () => {
 
   it('does not invent a failed sibling for cancellation and keeps retained completed and cached values selectable', async () => {
     mount(async (query: ValueQuery): Promise<ValuePeekResult> => query.nodeId.includes('[1]') || query.nodeId.includes('[2]')
-      ? { available: true, descriptor: { typeId: 'INT', value: query.nodeId.includes('[1]') ? 19 : 7 }, renditions: [] }
+      ? { available: true, descriptor: { typeId: 'INT', fingerprint: query.nodeId, value: query.nodeId.includes('[1]') ? 19 : 7 }, renditions: [] }
       : { available: false, reason: 'not-retained', status: 410, error: 'Value is no longer retained' }, {
       ...execution,
       status: 'cancelled',
