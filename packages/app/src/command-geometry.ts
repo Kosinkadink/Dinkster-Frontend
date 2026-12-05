@@ -23,6 +23,9 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
       const frame = scene.nodes.find((node) => node.id === id && node.source === undefined)
       if (frame?.frame === undefined) continue
       const gap = input(after, graphId).tokens.padX * 2
+      const uncoveredBoundaries = scene.boundaryNodes.filter((node) => node.x >= frame.x + frame.layout.width ||
+        node.x + node.layout.width <= frame.x || node.y >= frame.y + frame.layout.height ||
+        node.y + node.layout.height <= frame.y)
       const distances = { left: 0, right: 0, top: 0, bottom: 0 }
       const candidates = [
         ...scene.nodes.filter((node) => node.id !== id && node.source === undefined).map((node) => ({
@@ -39,7 +42,22 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
           { side: 'right' as const, distance: frame.x + frame.layout.width - node.x + gap },
           { side: 'top' as const, distance: node.y + node.layout.height - frame.y + gap },
           { side: 'bottom' as const, distance: frame.y + frame.layout.height - node.y + gap },
-        ].sort((a, b) => a.distance - b.distance)
+        ].map((choice) => {
+          if (node.boundary === undefined) return choice
+          let distance = Math.max(choice.distance, distances[choice.side])
+          for (const other of uncoveredBoundaries) {
+            const x = node.x + (choice.side === 'left' ? -distance : choice.side === 'right' ? distance : 0)
+            const y = node.y + (choice.side === 'top' ? -distance : choice.side === 'bottom' ? distance : 0)
+            if (x >= other.x + other.layout.width || x + node.layout.width <= other.x ||
+              y >= other.y + other.layout.height || y + node.layout.height <= other.y) continue
+            // An uncovered box stays put; choose the shortest route that also clears it.
+            distance = choice.side === 'left' ? node.x + node.layout.width - other.x + gap :
+              choice.side === 'right' ? other.x + other.layout.width - node.x + gap :
+              choice.side === 'top' ? node.y + node.layout.height - other.y + gap :
+              other.y + other.layout.height - node.y + gap
+          }
+          return { ...choice, distance }
+        }).sort((a, b) => a.distance - b.distance)
         const { side, distance } = choices[0]!
         distances[side] = Math.max(distances[side], distance)
         return [{ node, side }]
