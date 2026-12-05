@@ -24,6 +24,7 @@ import type {
   MissingAsset,
   DinksterConnection,
   ModelDownloadRequirement,
+  ModelLicenseDecision,
 } from '@dinkster/client'
 import type { ImportAssetPromptReason } from './import-asset-autoresolve.js'
 import type { ModelProviderConnection } from './ModelProvider.js'
@@ -39,6 +40,7 @@ export interface RequestSlot<T> {
 export type ModelConsentState = ModelDownloadState
 
 export interface AssetConsentRequest {
+  readonly licensesRequired?: readonly ModelLicenseDecision[]
   readonly workflowTitle?: string
   readonly focusedModel?: ModelDownloadRequirement
   readonly modelDownloadController?: ModelDownloadsController
@@ -103,6 +105,8 @@ export function assetGuessCandidateToRef(candidate: AssetGuessCandidate): Import
 }
 
 type AssetsMissingResult = Extract<DinksterSubmitResult, { assetsMissing: unknown }>
+type LicenseRequiredResult = Extract<DinksterSubmitResult, { licensesRequired: unknown }>
+type ReviewRequiredResult = AssetsMissingResult | LicenseRequiredResult
 type SubmitOk = Extract<DinksterSubmitResult, { ok: true }>
 
 /**
@@ -141,7 +145,7 @@ export function installAssetConsent(p: {
     readonly backendUrl?: string
   }
 } & ({
-  readonly result: AssetsMissingResult
+  readonly result: ReviewRequiredResult
   readonly onSubmitted: (submitted: SubmitOk) => void
   readonly onRejected: (diagnostics: readonly Diagnostic[]) => void
   readonly onTransportError: (message: string) => void
@@ -177,7 +181,7 @@ export function installAssetConsent(p: {
     settle()
   }
   p.signal?.addEventListener('abort', cancel, { once: true })
-  const install = (assets: readonly MissingAsset[], models: readonly ModelDownloadRequirement[] | undefined, result?: AssetsMissingResult, includeModels = true): void => {
+  const install = (assets: readonly MissingAsset[], models: readonly ModelDownloadRequirement[] | undefined, result?: ReviewRequiredResult, includeModels = true): void => {
     // This STAGE's own request (advanced to its busy copy). `chain` alone
     // is not enough: a retained retry closure from an earlier stage of the
     // same chain would otherwise see the reopened request as "current" and
@@ -298,11 +302,15 @@ export function installAssetConsent(p: {
           if (!owned() || p.signal?.aborted) return
           if (p.beforeRetry !== undefined && !p.beforeRetry()) { clearIfOwned(); return }
         }
-        const retried = await result.retryWithAssets(digests.filter((digest) =>
+        const retried = 'retryWithLicenses' in result ? await result.retryWithLicenses(() =>
+          owned() && !p.signal?.aborted && (p.beforeRetry?.() ?? true)) : await result.retryWithAssets(digests.filter((digest) =>
           !exact.some((requirement) => requirement.asset?.digest === digest)))
         if (retried.ok) {
           clearIfOwned()
           p.onSubmitted(retried)
+        } else if ('licensesRequired' in retried) {
+          if (owned()) install([], undefined, retried)
+          else { chain = undefined; p.onRejected(retried.diagnostics) }
         } else if ('assetsMissing' in retried) {
           if (owned()) {
             install(retried.assetsMissing.assets, retried.assetsMissing.models, retried)
@@ -323,6 +331,7 @@ export function installAssetConsent(p: {
       }
     }
     const request: AssetConsentRequest = { assets: requirements.length ? [] : remainingAssets, busy: false,
+      ...(result !== undefined && 'licensesRequired' in result ? { licensesRequired: result.licensesRequired } : {}),
       ...(p.workflowTitle === undefined ? {} : { workflowTitle: p.workflowTitle }),
       ...(p.focusedModel === undefined ? {} : { focusedModel: p.focusedModel }),
       ...(transfers ? { modelDownloadController: transfers } : {}),
@@ -354,7 +363,10 @@ export function installAssetConsent(p: {
     unsubscribeModels = transfers?.rows.subscribe(update)
   }
   if (p.signal?.aborted) settle()
-  else if (p.result) install(p.result.assetsMissing.assets, p.result.assetsMissing.models, p.result)
+  else if (p.result) {
+    if ('licensesRequired' in p.result) install([], undefined, p.result)
+    else install(p.result.assetsMissing.assets, p.result.assetsMissing.models, p.result)
+  }
   else install([], p.models)
   if (!owned()) settle()
   else unsubscribe = p.slot.subscribe(() => { if (!owned()) settle() })
