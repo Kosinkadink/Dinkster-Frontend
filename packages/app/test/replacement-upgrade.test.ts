@@ -666,6 +666,17 @@ describe('native open-time replacement', () => {
           expect(tab.store.doc.graphs.g0!.nodes.first!.values['choice.amount']).toBe(207)
           expect(tab.store.doc.graphs.g0!.nodes.first!.values['choice.remaining']).toBe(113)
         }
+        if (background) {
+          restoreNavigation(tab, ['g0', 'outer', 'inner'], ['first', 'use'])
+          const pending = app.dispatchEditInBackground(tab, edit)
+          expect(tab.store.dispatch({ command: 'node.remove', params: { graphId: 'g0', nodeIds: ['first'] } }).ok).toBe(true)
+          const removed = tab.store.doc
+          expect((await pending).ok).toBe(false)
+          expect(tab.store.doc).toBe(removed)
+          expect(app.editFailure.get()?.message).toBe('Could not apply that change. Nothing changed. Try again.')
+          expect(app.problems.get().some((problem) => problem.code === 'command.candidate.stale')).toBe(false)
+          restoreNavigation(tab, ['g0'], [])
+        }
       }
     }
     backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: { Current: { body: [

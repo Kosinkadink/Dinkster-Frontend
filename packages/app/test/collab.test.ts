@@ -989,7 +989,7 @@ describe('background edit authority', () => {
     expect(refused.ok).toBe(false)
     expect(tab.store.doc).toEqual(before)
     expect(app.editFailure.get()).toEqual({ tabId: tab.id,
-      message: 'This edit could not be applied. Nothing changed. Check the workflow and try again.' })
+      message: 'Could not apply that change. Nothing changed. Try again.' })
     expect(app.problems.get().filter((problem) => problem.code.startsWith('command.'))).toEqual([])
     app.reportProblems(tab.id, [{ severity: 'error', origin: 'command', code: 'command.candidate.stale', message: 'Prepared command is stale or already consumed' }])
     expect((await app.dispatchEditInBackground(tab, invocation)).ok).toBe(true)

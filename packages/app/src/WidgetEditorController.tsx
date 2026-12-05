@@ -355,13 +355,21 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
   const commitCommand = async (invocation: CommandInvocation, closeOnAccept = true): Promise<boolean> => {
     if (!live || commitPending() || isReadOnlyTab(ed.tab)) return false
     const store = ed.tab.store
+    const params = invocation.params
+    const value = params !== null && typeof params === 'object' && !Array.isArray(params)
+      ? invocation.command === 'dynamic.selectOption' ? params['option'] : invocation.command === 'node.setValue' ? params['value'] : undefined
+      : undefined
+    const refused = () => ['string', 'number', 'boolean'].includes(typeof value)
+      ? message('widgetEditor.changeRefused', { field: ed.label, value: String(value) }) : message('workflow.editRefused')
     setCommitPending(true)
     setCommitError(undefined)
     try {
-      const outcome = await (props.dispatchEdit?.(invocation, () => undefined) ?? props.app.dispatchEditTo(ed.tab, invocation, () => undefined))
+      const outcome = await (props.dispatchEdit?.(invocation, () => undefined) ?? props.app.dispatchEditTo(ed.tab, invocation))
+      if (props.dispatchEdit === undefined && (!live || ed.tab.store !== store)) return false
       if (!outcome.ok) {
         if (outcome.diagnostics.length === 0) return false
-        const refusal = outcome.diagnostics[0]?.message ?? message('widgetEditor.commitRefused')
+        const failure = outcome.diagnostics[0]!
+        const refusal = failure.code === 'command.edit.refused' ? refused() : failure.message
         if (live && ed.tab.store === store) setCommitError(refusal)
         else props.app.editFailure.set({ tabId: ed.tab.id, message: refusal })
         return false
@@ -370,9 +378,9 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
       if (closeOnAccept) close()
       return true
     } catch (reason) {
-      const refusal = reason instanceof RequestFailure ? failureMessage(reason) : message('workflow.editRefused')
+      const refusal = reason instanceof RequestFailure ? failureMessage(reason) : refused()
       if (live && ed.tab.store === store) setCommitError(refusal)
-      else props.app.editFailure.set({ tabId: ed.tab.id, message: refusal })
+      else if (props.dispatchEdit !== undefined) props.app.editFailure.set({ tabId: ed.tab.id, message: refusal })
       return false
     } finally {
       if (live) {
