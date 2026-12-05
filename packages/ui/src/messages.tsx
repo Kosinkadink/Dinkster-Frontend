@@ -144,14 +144,15 @@ export function ProductPanelMessage(props: {
  */
 export function ProductInlineProblem(props: {
   message: string
+  compact?: boolean
   onRetry?: (() => void) | undefined
   retryDisabled?: boolean
 }) {
   const strings = useProductStrings()
   return (
-    <span class="dinkster-inline-problem" role="alert">
+    <span class="dinkster-inline-problem" role="alert" data-tooltip-label={props.compact ? props.message : undefined}>
       <ProductIcon icon={CircleAlert} />
-      <span>{props.message}</span>
+      <span class={props.compact ? 'dinkster-visually-hidden' : undefined}>{props.message}</span>
       <Show when={props.onRetry}>
         {(retry) => <ProductIconButton icon={RotateCcw} fill="outline" label={strings.tryAgain}
           disabled={props.retryDisabled} onClick={() => retry()()} />}

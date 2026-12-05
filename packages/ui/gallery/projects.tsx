@@ -1004,7 +1004,7 @@ export function ProjectsGallery() {
                     problem={<Show when={installation() === 'nightly'}><ProductInlineProblem message="Could not read usage"
                       onRetry={() => setActivity('Project usage retry requested')} /></Show>} />
                   <ProductProjectFacts label="About this installation" columns={[
-                    [{ label: 'Engine host', value: 'This computer' }],
+                    [{ label: 'Engine host', value: <>This computer<Show when={installation() === 'nightly'}>{' '}<ProductInlineProblem compact message="Could not refresh installation facts" onRetry={() => setActivity('Installation facts retry requested')} /></Show></> }],
                     [installation() === 'nightly'
                       ? { label: 'Size', value: <ProductInlineProblem message="Could not measure" onRetry={() => setActivity('Installation size retry requested')} />, info: sizeInfo }
                       : { label: 'Size', value: '3 GB', info: sizeInfo }],

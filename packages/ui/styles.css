@@ -627,7 +627,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-panel-message[data-kind='warning'] > .dinkster-icon { color: var(--dinkster-warning-foreground); }
 .dinkster-panel-message[data-kind='error'] > .dinkster-icon { color: var(--dinkster-danger-foreground); }
 .dinkster-panel-message-copy { min-width: 0; overflow-wrap: anywhere; }
-.dinkster-inline-problem { display: inline-flex; align-items: center; gap: var(--dinkster-space-4); max-width: 100%; vertical-align: top; color: var(--dinkster-danger-foreground); }
+.dinkster-inline-problem { display: inline-flex; align-items: center; gap: var(--dinkster-space-4); height: 1lh; max-width: 100%; vertical-align: top; color: var(--dinkster-danger-foreground); }
 .dinkster-inline-problem > .dinkster-icon { flex: none; width: 1em; height: 1em; }
 .dinkster-inline-problem > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dinkster-inline-problem > .dinkster-button > .dinkster-icon { width: 12px; height: 12px; }
