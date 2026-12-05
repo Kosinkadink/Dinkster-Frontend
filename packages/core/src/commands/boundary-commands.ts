@@ -117,6 +117,18 @@ const boundaryAddBinding: CommandDefinition = {
       .filter((d) => d.severity === 'error')
     const before = new Set(errorsOf(def).map((d) => JSON.stringify([d.code, d.message])))
     const errors = errorsOf(withTarget).filter((d) => !before.has(JSON.stringify([d.code, d.message])))
+    if (errors.length > 0 && found.item.binds.kind === 'construct' && binding.kind === 'construct') {
+      const primaryPort = found.item.binds.port
+      const primary = def.nodes[found.item.binds.node]
+      const target = def.nodes[binding.node]
+      const primarySchema = primary && resolveNode(primary)
+      const targetSchema = target && resolveNode(target)
+      if (primarySchema && targetSchema &&
+          constructsAround(primarySchema, primaryPort).some((row) => row.path === primaryPort && row.kind === 'choice') &&
+          constructsAround(targetSchema, binding.port).some((row) => row.path === binding.port && row.kind === 'choice'))
+        return errors.map((diagnostic) => diagnostic.code === 'boundary.constructShapeMismatch'
+          ? err('boundary.choiceOptionsMismatch', 'These choices have different options, so one choice cannot set both.') : diagnostic)
+    }
     if (errors.length > 0) return errors
     // A new target can narrow a group's capacity on every containing boundary.
     // Check stored members there too, before changing any definition or instance.
@@ -369,8 +381,28 @@ function idTaken(def: GraphDef, binding: BoundaryBinding, id: string): boolean {
     (item.binds.kind === 'construct' && id.startsWith(`${item.id}.`)))
 }
 
+function validateOutputTap(doc: WorkflowDocument, params: Json, context: CommandExecutionContext): readonly Diagnostic[] {
+  if (!isObj(params) || params.side !== 'outputs' || typeof params.tap !== 'string') return []
+  const def = graphOf(doc, params.graphId)
+  const node = typeof params.node === 'string' ? def?.nodes[params.node] : undefined
+  const resolve = schemaResolverForCommand(doc, context)
+  const schema = node && def && resolve && documentNodeResolver(doc, resolve)(def.id, node)
+  if (!schema || !node || !def) return []
+  const enclosing = constructsAround(schema, params.tap).find((entry) => entry.kind === 'group' || entry.kind === 'choice')
+  const elaborated = elaborateInterface(schema, node, buildGraphConnectivity(def)(node.id))
+  const input = elabInputsOf(elaborated).find((input) => input.address.port === params.tap)?.spec
+  const sectionId = input?.section
+  const section = elaborated.items.find((item) => item.kind === 'section' && item.spec.id === sectionId)
+  const label = enclosing?.label ?? (section?.kind === 'section' ? section.spec.displayName ?? section.spec.id : undefined)
+  const field = input?.displayName ?? params.tap.split('.').at(-1)!.replaceAll('_', ' ').toLowerCase()
+  return label === undefined ? [] : [err('boundary.tapUnsupported', enclosing?.kind === 'choice'
+    ? `${field} is part of the ${label} choice, so it cannot be a subgraph output on its own.`
+    : `${field} is inside ${label}, so it cannot be a subgraph output on its own.`)]
+}
+
 const boundaryAddItem: CommandDefinition = {
   id: 'boundary.addItem',
+  validateDispatch: validateOutputTap,
   prepareForSharedReplay(doc, params, context) {
     return isObj(params) ? { ok: true, params: newBindingParams(doc, params, context) } : undefined
   },
@@ -839,6 +871,7 @@ const boundaryRenameItem: CommandDefinition = {
 
 const boundarySetBinding: CommandDefinition = {
   id: 'boundary.setBinding',
+  validateDispatch: validateOutputTap,
   run(doc, params, tx) {
     if (!isObj(params) || typeof params.graphId !== 'string' || !isSide(params.side) || typeof params.itemId !== 'string' || bindingFromParams(params, params.side) === undefined ||
         (params.construct !== undefined && typeof params.construct !== 'boolean') ||
