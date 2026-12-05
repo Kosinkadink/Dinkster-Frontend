@@ -492,7 +492,9 @@ describe('region execution feedback overlay', () => {
         ...(entered ? { enteredRegionRuntimeId: 'r' } : {}),
       }).badges[entered ? '@boundary:inputs' : 'r']?.find((badge) => badge.id === 'core.region.iteration')
       expect(shown(true)?.iterationArrows).toBe(true)
-      expect(shown(false)?.iterationArrows).not.toBe(true)
+      expect(shown(true)?.interactive).not.toBe(false)
+      expect(shown(false)?.iterationArrows).toBe(true)
+      expect(shown(false)?.interactive).toBe(false)
     }
   })
 })

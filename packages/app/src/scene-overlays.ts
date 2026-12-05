@@ -1271,9 +1271,9 @@ export function deriveSceneOverlays(args: {
       const index = region === undefined ? undefined : selectedRegionIteration(region, args.iterationSelections?.[runtimeId!])
       const terminal = exec.status !== 'queued' && exec.status !== 'running'
       const exact = runtimeId !== undefined && regionExact(runtimeId)
-      const iteration = !terminal || !exact || runtimeId === undefined || index === undefined || region === undefined
+      const iteration = !terminal || runtimeId === undefined || index === undefined || region === undefined
         ? undefined : { runtimeId, index, count: region.iterations ?? Math.max(index + 1, region.finishedIterations ?? 0) }
-      list.push(regionIterationBadge(iterationLabel, iteration, region?.iterationStates?.[index!] === 'failed'))
+      list.push(regionIterationBadge(iterationLabel, iteration, region?.iterationStates?.[index!] === 'failed', exact))
       if (region?.stoppedAtLimit === true && region.finishedIterations !== undefined) list.push(regionLimitBadge(region.finishedIterations))
     }
     if (list.length > 0) badges[n.id] = list
@@ -1548,10 +1548,10 @@ export function deriveSceneOverlays(args: {
   if (enteredId !== undefined && enteredRegion !== undefined && enteredIndex !== undefined) {
     const count = enteredRegion.iterations ?? enteredRegion.finishedIterations ?? enteredIndex + 1
     const exact = regionExact(enteredId)
-    const iteration = !exact || exec?.status === 'queued' || exec?.status === 'running' ? undefined
+    const iteration = exec?.status === 'queued' || exec?.status === 'running' ? undefined
       : { runtimeId: enteredId, index: enteredIndex, count }
     badges['@boundary:inputs'] = [regionIterationBadge(`iteration ${enteredIndex + 1} of ${count}`,
-      iteration, enteredRegion.iterationStates?.[enteredIndex] === 'failed'),
+      iteration, enteredRegion.iterationStates?.[enteredIndex] === 'failed', exact),
       ...(enteredRegion.stoppedAtLimit === true && enteredRegion.finishedIterations !== undefined ? [regionLimitBadge(enteredRegion.finishedIterations)] : [])]
   }
 

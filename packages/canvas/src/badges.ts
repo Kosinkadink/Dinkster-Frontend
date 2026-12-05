@@ -228,12 +228,13 @@ export const mediaDiagnosticBadge = (id: string, glyph: string): NodeBadge => ({
   neutralGround: true,
 })
 /** Which pass of a repeating region the node's shown result came from. */
-export const regionIterationBadge = (label: string, iteration?: NodeBadge['iteration'], failed = false): NodeBadge => ({
+export const regionIterationBadge = (label: string, iteration?: NodeBadge['iteration'], failed = false, enabled = true): NodeBadge => ({
   id: 'core.region.iteration',
   glyph: label,
   icon: 'repeat',
   ...(iteration === undefined || iteration.count <= 1 ? {} : { iterationArrows: true as const }),
-  ...(iteration === undefined ? { interactive: false as const } : { iteration }),
+  ...(iteration === undefined ? {} : { iteration }),
+  ...(iteration === undefined || !enabled ? { interactive: false as const } : {}),
   placement: 'below',
   color: failed ? canvasPaintTokens.badge.colors.executionError : canvasPaintTokens.badge.colors.expanded,
 })

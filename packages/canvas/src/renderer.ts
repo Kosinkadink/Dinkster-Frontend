@@ -4707,14 +4707,14 @@ export class CanvasRenderer {
         let textX = x + paint.padding
         if (badge.iterationArrows === true && !entry.compact) {
           ctx.save()
-          if (badge.iteration?.index === 0) ctx.globalAlpha = canvasPaintTokens.node.modeOpacity
+          if (badge.interactive === false || badge.iteration?.index === 0) ctx.globalAlpha = canvasPaintTokens.node.modeOpacity
           ctx.translate(textX + paint.iconSize, y + (height - paint.iconSize) / 2)
           ctx.scale(-1, 1)
           paintToolboxIcon(ctx, 'chevron-right', 0, 0, paint.iconSize, words)
           ctx.restore()
           textX += paint.iconSize + paint.iconGap
           ctx.save()
-          if (badge.iteration !== undefined && badge.iteration.index >= badge.iteration.count - 1) ctx.globalAlpha = canvasPaintTokens.node.modeOpacity
+          if (badge.interactive === false || badge.iteration !== undefined && badge.iteration.index >= badge.iteration.count - 1) ctx.globalAlpha = canvasPaintTokens.node.modeOpacity
           paintToolboxIcon(ctx, 'chevron-right', x + width - paint.padding - paint.iconSize,
             y + (height - paint.iconSize) / 2, paint.iconSize, words)
           ctx.restore()
