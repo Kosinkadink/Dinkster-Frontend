@@ -47,6 +47,20 @@ function widgetValueLines(readout: readonly string[], context: CanvasTooltipCont
 
 const joinedPorts = (ports: readonly string[] | undefined): string => ports?.join(', ') || translate('canvas.hover.region.inputs')
 
+function repeatMarkTooltip(pin: PinLayout): TooltipContent | undefined {
+  const choice = pin.repeatChoice
+  if (choice === undefined) return undefined
+  return {
+    title: `${pin.label ?? pin.portId}: ${choice.choices.find((item) => item.value === choice.value)?.label ?? choice.value}`,
+    lines: [
+      translate(`canvas.repeat.markHelp.${choice.value}`),
+      ...(pin.direction === 'out' && (choice.value === 'gather' || choice.value === 'compact' || choice.value === 'flatten') &&
+        canonicalTypeIdOf(pin.wallType ?? pin.type) === undefined
+        ? [translate('canvas.repeat.markHelp.typeUnknown')] : []),
+    ],
+  }
+}
+
 /** The row a flattened port id names on this node, as its elaborated interface shows it. */
 const portSpecOf = (schema: NodeSchema | undefined, node: NodeData, side: 'input' | 'output', port: string): InputSpec | OutputSpec | undefined => {
   if (schema === undefined) return undefined
@@ -197,6 +211,7 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
       row.kind === 'ports' && (row.input ?? row.output)?.portId === t.hit.item) : undefined
     const boundaryPin = boundary ? t.hit.bnode.layout.pins?.find((pin: any) => pin.portId === t.hit.item) : undefined
     const pin = boundary ? { ...boundaryPin, label: boundaryPin?.label ?? (row?.input ?? row?.output)?.label ?? t.hit.item } : t.hit.pin
+    if (pin.repeatChoice !== undefined) return repeatMarkTooltip(pin)
     const type = presentedType({ ...defaultTokens, typeDisplayNames: context.typeDisplayNames }, t.hit.type)
     const matchVariable: string | undefined = pin.matchVariable
     const matchConstraint = pin.matchConstraint as TypeExpr | undefined
@@ -247,19 +262,7 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
     const row = t.hit.row
     if (row.repeatPin !== undefined) {
       const pin = (t.hit.node.layout.pins as readonly PinLayout[]).find((pin) => pin.portId === row.repeatPin!.port && pin.direction === row.repeatPin!.side)
-      const choice = pin?.repeatChoice
-      const sentences: Readonly<Record<string, string>> = {
-        element: translate('canvas.repeat.markHelp.element'),
-        broadcast: translate('canvas.repeat.markHelp.broadcast'),
-        gather: translate('canvas.repeat.markHelp.gather'),
-        compact: translate('canvas.repeat.markHelp.compact'),
-        flatten: translate('canvas.repeat.markHelp.flatten'),
-        last: translate('canvas.repeat.markHelp.last'),
-      }
-      return choice === undefined ? undefined : {
-        title: `${pin?.label ?? row.repeatPin.port}: ${choice.choices.find((item) => item.value === choice.value)?.label ?? choice.value}`,
-        lines: [sentences[choice.value] ?? ''],
-      }
+      return pin === undefined ? undefined : repeatMarkTooltip(pin)
     }
     const options = row.spec.options ?? {}
     const values = t.hit.node.node.values ?? {}
