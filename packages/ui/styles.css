@@ -123,7 +123,7 @@
 .storage-order-size { flex: none; font-variant-numeric: tabular-nums; }
 .storage-place-title { display: inline-flex; align-items: center; gap: var(--dinkster-space-8); min-width: 0; }
 .storage-place-color { flex: none; width: var(--dinkster-space-8); height: var(--dinkster-space-8); }
-.storage-place-facts { display: flex; justify-content: space-between; align-items: center; gap: var(--dinkster-space-8); min-width: 0; min-height: var(--dinkster-type-body-line); }
+.storage-place-facts { display: flex; justify-content: space-between; align-items: center; gap: var(--dinkster-space-8); min-width: 0; min-height: var(--dinkster-type-metadata-line); }
 .storage-place-facts > .storage-folder-path { flex: 1; }
 .storage-place-files { flex: none; font-variant-numeric: tabular-nums; }
 .storage-folder-role { display: inline-flex; align-items: center; gap: var(--dinkster-space-4); }
