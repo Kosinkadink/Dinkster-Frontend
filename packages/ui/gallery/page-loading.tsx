@@ -117,6 +117,13 @@ function RememberedListGallery() {
         read={read}
         reserve="list"
         reserveKey={{ owner, key: 'entries' }}
+        initialReservation={
+          <ProductList label="Initial entries" variant="plain">
+            <For each={Array.from({ length: 5 }, (_, index) => index)}>
+              {(index) => <ProductListRow title={`Entry ${index + 1}`} />}
+            </For>
+          </ProductList>
+        }
         presentation="inline"
         arrival="none"
         loadingLabel="Reading remembered entries"
@@ -141,6 +148,14 @@ function RememberedListGallery() {
           }}
         >
           Visit one entry
+        </ProductButton>
+        <ProductButton
+          onClick={() => {
+            setRows(5)
+            setVisit(visit() + 1)
+          }}
+        >
+          Visit five entries
         </ProductButton>
         <ProductButton
           onClick={() => {

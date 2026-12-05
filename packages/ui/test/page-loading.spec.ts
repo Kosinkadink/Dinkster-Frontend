@@ -8,6 +8,9 @@ test('returning to a list reserves its last answered height and changed lists gr
   const height = () =>
     place.evaluate((element) => element.getBoundingClientRect().height)
   const first = await height()
+  await expect(
+    section.getByRole('list', { name: 'Initial entries' }),
+  ).toHaveCount(0)
   await page.clock.runFor(1000)
   await expect(
     section.getByRole('list', { name: 'Remembered entries' }),
@@ -33,6 +36,9 @@ test('returning to a list reserves its last answered height and changed lists gr
   expect(await height()).toBe(eight)
   await page.clock.runFor(1000)
   expect(await height()).toBe(one)
+  await section.getByRole('button', { name: 'Visit five entries' }).click()
+  await page.clock.runFor(1000)
+  expect(await height()).toBe(first)
 })
 
 test('inline reads use quiet feedback and fit their known content without inner scrolling', async ({

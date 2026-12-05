@@ -71,6 +71,8 @@ export function ProductPageLoad<T>(props: {
   reserve?: 'heading' | 'summary' | 'list' | undefined
   /** Distinguish lists sharing a read; defaults to the retained read's scope. */
   reserveKey?: PageReadKey
+  /** Hidden representative rows size a list's first visit at its current width. */
+  initialReservation?: JSX.Element
   /** A section fills normal page flow with quiet, left-aligned read feedback. */
   presentation?: 'inline'
   /** Another place for the same read owns its pending and failure feedback. */
@@ -131,30 +133,33 @@ export function ProductPageLoad<T>(props: {
   )
   let host!: HTMLDivElement
   let content!: HTMLDivElement
+  let sizing: HTMLDivElement | undefined
   let known: HTMLDivElement | undefined
   let loading: HTMLDivElement | undefined
   let observer: ResizeObserver | undefined
   const scope = () => props.reserveKey ?? props.read.retained
   const sizeList = () => {
     if (!host || props.reserve !== 'list') return
-    host.style.height = props.page.value() !== undefined ? 'auto' : ''
     const key = scope()
-    if (!key) return
-    let sizes = listHeights.get(key.owner)
-    if (!sizes) listHeights.set(key.owner, (sizes = new Map()))
-    let widths = sizes.get(key.key)
-    if (!widths) sizes.set(key.key, (widths = new Map()))
-    const width = host.clientWidth
-    if (
-      props.page.value() !== undefined &&
-      !props.page.pending() &&
-      !props.page.error()
-    ) {
-      widths.set(width, content.getBoundingClientRect().height)
+    let widths: Map<number, number> | undefined
+    if (key) {
+      let sizes = listHeights.get(key.owner)
+      if (!sizes) listHeights.set(key.owner, (sizes = new Map()))
+      widths = sizes.get(key.key)
+      if (!widths) sizes.set(key.key, (widths = new Map()))
     }
-    const remembered = widths.get(width)
-    if (props.page.value() === undefined && remembered !== undefined) {
-      host.style.height = `${Math.max(remembered, content.getBoundingClientRect().height)}px`
+    const width = host.clientWidth
+    const answered = props.page.value() !== undefined
+    const remembered = widths?.get(width)
+    if (sizing) sizing.hidden = answered || remembered !== undefined
+    const reserved = remembered ?? sizing?.getBoundingClientRect().height
+    host.style.height = answered
+      ? 'auto'
+      : reserved === undefined
+        ? ''
+        : `${Math.max(reserved, content.getBoundingClientRect().height)}px`
+    if (answered && !props.page.pending() && !props.page.error()) {
+      widths?.set(width, content.getBoundingClientRect().height)
     }
   }
   createEffect(() => {
@@ -197,6 +202,7 @@ export function ProductPageLoad<T>(props: {
     })
     observer.observe(host)
     observer.observe(content)
+    if (sizing) observer.observe(sizing)
     sizeList()
     if (known) observer.observe(known)
     if (loading) observer.observe(loading)
@@ -214,6 +220,16 @@ export function ProductPageLoad<T>(props: {
         inert={props.inert}
         aria-busy={props.page.pending()}
       >
+        <Show when={props.initialReservation}>
+          <div
+            ref={sizing}
+            class="dinkster-page-load-sizing"
+            aria-hidden="true"
+            inert
+          >
+            {props.initialReservation}
+          </div>
+        </Show>
         <Show when={knownContent()}>
           <div ref={known} class="dinkster-page-load-known">
             {knownContent()}

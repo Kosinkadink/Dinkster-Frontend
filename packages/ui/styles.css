@@ -83,6 +83,7 @@
 .dinkster-page-load[data-reserve='heading'] { height: calc(var(--dinkster-control-compact-height) + var(--dinkster-space-8)); }
 .dinkster-page-load[data-reserve='summary'] { height: calc(var(--dinkster-control-compact-height) * 2); }
 .dinkster-page-load[data-reserve='list'] { overflow: visible; }
+.dinkster-page-load-sizing { position: absolute; inset: 0 0 auto; visibility: hidden; pointer-events: none; }
 .dinkster-page-load[data-reserve] > .dinkster-page-load-loading { position: absolute; inset: 0; height: auto; pointer-events: none; }
 .dinkster-page-load[data-presentation='inline']:not([data-reserve]) { height: auto; overflow: visible; }
 .dinkster-page-load:is([data-presentation='inline'], [data-reserve='list']) > .dinkster-page-load-loading { display: grid; place-items: start; height: auto; text-align: left; }
