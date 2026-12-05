@@ -229,7 +229,7 @@ export function expandDynamicPromptsInGraph(
     const inputs = expandInputs(entry.inputs, dynamicInputs)
     return [nodeId, { ...entry, inputs }]
   }))
-  return { nodes }
+  return { ...graph, nodes }
 }
 
 export function dynamicPromptInputsForArtifact(

@@ -1679,6 +1679,8 @@ export async function dispatchOccurrenceIntention(args: {
   readonly resolver: Parameters<OccurrenceMutationPlanner['planOccurrenceLinkMutation']>[1]
   readonly intention: OccurrenceLinkIntention
   readonly planner: OccurrenceMutationPlanner | undefined
+  readonly scene?: Scene
+  readonly prepare?: Tab['store']['prepareDispatch']
   readonly dispatch: (invocation: CommandInvocation) => CommandOutcome | Promise<CommandOutcome>
   readonly report: (diagnostics: readonly Diagnostic[]) => void
 }): Promise<CommandOutcome> {
@@ -1692,17 +1694,70 @@ export async function dispatchOccurrenceIntention(args: {
     args.report(diagnostics)
     return { ok: false, diagnostics }
   }
-  const planned = args.planner.planOccurrenceLinkMutation(args.document, args.resolver, args.intention)
+  let document = args.document
+  let intention = args.intention
+  const before: CommandInvocation[] = []
+  let after: CommandInvocation[] = []
+  if (args.scene !== undefined && args.prepare !== undefined && intention.kind === 'connect' &&
+      intention.from.kind === 'body' && intention.to.kind === 'body') {
+    const endpoint = intention.to.endpoint
+    if ('node' in endpoint && 'port' in endpoint && args.scene.nodes.some((node) =>
+      node.id === endpoint.node && node.source !== undefined)) {
+      const driver = args.scene.links.find((link) => link.drivesValue !== false && link.to.kind === 'port' &&
+        link.to.node === endpoint.node && link.to.port === endpoint.port && link.effectiveIdentity?.kind === 'occurrence')
+      const identity = driver?.effectiveIdentity
+      if (identity?.kind === 'occurrence') {
+        const topology = effectiveOccurrenceTopology(document, args.resolver, identity.owner)
+        const disconnect = args.planner.planOccurrenceLinkMutation(document, args.resolver, {
+          kind: 'disconnect', owner: identity.owner, bodyGraph: topology.bodyGraph.id, link: identity,
+        })
+        if (!disconnect.ok) {
+          args.report(disconnect.diagnostics)
+          return { ok: false, diagnostics: disconnect.diagnostics }
+        }
+        before.push(disconnect.invocation)
+      }
+    }
+    const routed = commandForScene(args.scene, { command: 'link.connect', params: {
+      graphId: intention.bodyGraph, from: intention.from.endpoint as unknown as Json, to: intention.to.endpoint as unknown as Json,
+    } }, document)
+    const commands = routed.command === 'batch'
+      ? (routed.params as { invocations: unknown[] }).invocations as CommandInvocation[] : [routed]
+    const index = commands.findIndex((command) => command.command === 'link.connect')
+    if (index !== -1) {
+      before.push(...commands.slice(0, index))
+      after = commands.slice(index + 1)
+      if (before.length > 0) {
+        // Plan against exposed wall ports, then publish the ports and local wire as one edit.
+        const prepared = args.prepare({ command: 'batch', params: { invocations: before as unknown as Json[] } })
+        if (!prepared.ok) {
+          args.report(prepared.diagnostics)
+          return prepared
+        }
+        document = prepared.document
+      }
+      const params = commands[index]!.params as { from: Json; to: Json }
+      intention = { ...intention,
+        from: { kind: 'body', endpoint: params.from as unknown as typeof intention.from.endpoint },
+        to: { kind: 'body', endpoint: params.to as unknown as typeof intention.to.endpoint },
+      }
+    }
+  }
+  const resolver = documentResolver(document, args.resolver)
+  const planned = args.planner.planOccurrenceLinkMutation(document, resolver, intention)
   if (!planned.ok) {
     args.report(planned.diagnostics)
     return { ok: false, diagnostics: planned.diagnostics }
   }
-  return args.dispatch(occurrenceMutationInvocation({
-    document: args.document,
-    resolver: args.resolver,
-    intention: args.intention,
+  const invocation = occurrenceMutationInvocation({
+    document,
+    resolver,
+    intention,
     invocation: planned.invocation,
-  }))
+  })
+  return args.dispatch(before.length === 0 && after.length === 0 ? invocation : {
+    command: 'batch', params: { invocations: [...before, invocation, ...after] as unknown as Json[] },
+  })
 }
 
 /** A Load node being added by a file drop, drawn where it will go until its file is added. */
@@ -1837,7 +1892,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const diagnostic = diagnostics[0]
     if (diagnostic === undefined) return
     if (diagnostic.code !== 'Frozen' && diagnostic.code !== 'subgraph.extract.mixedSurfaces' &&
-      diagnostic.code !== 'replacement.unstable' && wire === undefined) {
+      diagnostic.code !== 'replacement.unstable' && diagnostic.code !== 'compile.region.bypassUnsupported' && wire === undefined) {
       props.app.showTransientStatus((diagnostic?.code.startsWith('solve.') || diagnostic?.code === 'subgraph.flatten.repeatUnsupported' ||
         diagnostic?.code === 'subgraph.flatten.modeUnsupported' || diagnostic?.code === 'boundary.tapUnsupported' ||
         diagnostic?.code === 'boundary.choiceOptionsMismatch' || diagnostic?.code === 'clipboard.recursive' ||
@@ -1942,9 +1997,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     }
   }
 
-  const reportGestureRefusal = (diagnostics: readonly Diagnostic[]): void => {
+  const reportGestureRefusal = (diagnostics: readonly Diagnostic[], input?: WireDropPin): void => {
     logGestureRefusal(diagnostics)
-    showGestureRefusal(diagnostics)
+    showGestureRefusal(diagnostics, input === undefined ? undefined : { input })
   }
 
   onCleanup(() => {
@@ -4780,6 +4835,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           resolver: documentResolver(tab.store.doc, reg.resolve),
           intention,
           planner: occurrencePlanner(),
+          scene: renderer.getScene(),
+          prepare: tab.store.prepareDispatch?.bind(tab.store),
           dispatch: (invocation) => dispatchGesture(tab, invocation, undefined, pin),
           report: (diagnostics) => {
             logGestureRefusal(diagnostics)
@@ -9688,7 +9745,20 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           : toggledSelectionMode(selected.map((node) => node.node.mode ?? 'active'), mode)
         props.app.dispatchTo(tab, commandForScene(scene, { command: 'node.setMode', params: {
           graphId: currentGraphId(tab), nodeIds: selected.map((node) => node.id), mode: nextMode,
-        } }))
+        } }), (diagnostics) => {
+          if (diagnostics[0]?.code === 'compile.region.bypassUnsupported') {
+            const node = selected.find((node) => node.node.region?.kind === 'repeat')!
+            const rect = canvasEl.getBoundingClientRect()
+            const viewport = editorViewport()
+            const bottom = rect.top + viewport.y + (node.y + node.layout.height) * viewport.scale
+            reportGestureRefusal(diagnostics, {
+              x: rect.left + viewport.x + node.x * viewport.scale,
+              y: bottom,
+              nodeTop: rect.top + viewport.y + node.y * viewport.scale,
+              nodeBottom: bottom,
+            })
+          } else props.app.reportProblems(tab.id, diagnostics)
+        })
       },
       toggleSelectedCollapsed: () => {
         const tab = activeTab()

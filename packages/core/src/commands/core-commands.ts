@@ -285,8 +285,8 @@ const regionSetRepeat: CommandDefinition = {
       }
       if (parent?.id !== graphId || topology.owner.node !== nodeId) continue
       for (const [id, link] of Object.entries(topology.links)) {
-        if ([link.from, link.to].some((endpoint) => endpoint.kind === 'body' &&
-            isPortEndpoint(endpoint.endpoint) && endpoint.endpoint.node === '$region'))
+        if (link.to.kind === 'body' && isPortEndpoint(link.to.endpoint) &&
+            link.to.endpoint.node === '$region' && link.to.endpoint.port === 'until')
           tx.remove(['occurrenceTopologies', key, 'links', id])
       }
     }
@@ -1364,6 +1364,8 @@ const nodeSetMode: CommandDefinition = {
     for (const nodeId of params.nodeIds) {
       if (typeof nodeId !== 'string' || !def.nodes[nodeId])
         return [err('node.missing', `node.setMode: unknown node '${String(nodeId)}'`)]
+      if (mode === 'bypassed' && def.nodes[nodeId]!.region?.kind === 'repeat')
+        return [err('compile.region.bypassUnsupported', 'A repeating frame cannot be bypassed. Mute it instead.')]
       tx.set(['graphs', graphId, 'nodes', nodeId, 'mode'], mode)
     }
     return []

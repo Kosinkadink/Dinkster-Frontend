@@ -137,6 +137,37 @@ describe('createMenuRegistry', () => {
 })
 
 describe('core contributions', () => {
+  it('does not offer or apply bypass to a selection containing Repeat, but still mutes it', () => {
+    const original = docWith()
+    const doc: WorkflowDocument = { ...original, graphs: { ...original.graphs,
+      g0: { ...original.graphs.g0!, nodes: { ...original.graphs.g0!.nodes,
+        s1: { ...original.graphs.g0!.nodes.s1!, region: { kind: 'repeat', countPort: '$times' } },
+      } },
+      sub1: { ...original.graphs.sub1!, nodes: { inner: node('inner') }, boundary: { body: [
+        { kind: 'output', id: 'result', binds: { kind: 'port', node: asNodeId('inner'), port: 'value' as never } },
+      ] } },
+    } }
+    const groups = coreRegistry().resolve(ctx({ kind: 'node', nodeId: 's1' }, {
+      doc, selection: { nodes: ['n1', 's1'], links: [], reroutes: [] },
+    }))
+    const mode = groups.find((group) => group.group === '20-mode')!.items[0]!
+    expect(mode.children?.map((item) => item.id)).toEqual(['core.node.mode.active', 'core.node.mode.muted'])
+    const store = new DocumentStore(doc, coreCommandRegistry())
+    expect(store.dispatch({ command: 'node.setMode', params: {
+      graphId: 'g0', nodeIds: ['n1', 's1'], mode: 'bypassed',
+    } }).ok).toBe(false)
+    expect(store.doc).toEqual(doc)
+    const mute = requireAction(mode.children![1]!).action
+    if (mute.kind !== 'command') throw new Error('Mute must dispatch a command')
+    const muted = store.dispatch(mute.invocation)
+    expect(muted.diagnostics).toEqual([])
+    expect(muted.ok).toBe(true)
+    expect(store.doc.graphs.g0!.nodes.s1!.mode).toBe('muted')
+    expect(store.doc.graphs.g0!.nodes.n1!.mode).toBe('muted')
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(doc)
+  })
+
   it('node menu offers modes with the current mode checked', () => {
     const groups = coreRegistry().resolve(ctx({ kind: 'node', nodeId: 'n2' }))
     const mode = groups.find((g) => g.group === '20-mode')!.items[0]!

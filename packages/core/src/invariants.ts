@@ -396,8 +396,7 @@ function checkOccurrenceTopologies(doc: WorkflowDocument, diags: Diagnostic[]): 
       for (const [side, endpoint] of [['from', link.from], ['to', link.to]] as const) {
         if (endpoint.kind === 'body') {
           if (side === 'from' && isPortEndpoint(endpoint.endpoint) &&
-              endpoint.endpoint.node === '$region' && endpoint.endpoint.port === 'index' &&
-              chain[chain.length - 1]!.node.region !== undefined) continue
+              endpoint.endpoint.node === '$region' && endpoint.endpoint.port === 'index') continue
           if (side === 'to' && isPortEndpoint(endpoint.endpoint) &&
               endpoint.endpoint.node === '$region' && endpoint.endpoint.port === 'until' &&
               chain[chain.length - 1]!.node.region?.kind === 'repeat') continue
