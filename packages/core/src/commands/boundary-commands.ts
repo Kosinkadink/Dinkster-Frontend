@@ -70,6 +70,13 @@ function findItem(
 
 const bindingTargetKey = (node: string, port: string): string => JSON.stringify([node, port])
 
+function inputWithLiveBinding(def: GraphDef, item: BoundaryItem, binding: BoundaryBinding): BoundaryItem {
+  const targets = [...[item.binds, ...(item.alsoBinds ?? [])].filter((target) =>
+    target.kind !== 'unbound' && (!isNodeBoundaryBinding(target) || def.nodes[target.node] !== undefined)), binding]
+  const { alsoBinds: _previous, ...rest } = item
+  return { ...rest, binds: targets[0]!, ...(targets.length > 1 ? { alsoBinds: targets.slice(1) } : {}) }
+}
+
 const boundaryAddBinding: CommandDefinition = {
   id: 'boundary.addBinding',
   validateDispatch(doc, params, context) {
@@ -81,6 +88,8 @@ const boundaryAddBinding: CommandDefinition = {
     const resolve = schemaResolverForCommand(doc, context)
     if (binding === undefined || resolve === undefined) return []
     const resolveNode = (node: typeof def.nodes[string]) => documentNodeResolver(doc, resolve)(def.id, node)
+    const withTarget = { ...def, boundary: withBoundaryItems(def.boundary, 'inputs', boundaryItems(def.boundary, 'inputs').map((item) =>
+      item.id === params.itemId ? inputWithLiveBinding(def, item, binding) : item)) }
     if ((found.item.binds.kind === 'port' || found.item.binds.kind === 'unbound') && binding.kind === 'port') {
       const resolver = documentResolver(doc, resolve)
       // Adding a branch checks the authored field contract, not requirements
@@ -111,8 +120,6 @@ const boundaryAddBinding: CommandDefinition = {
       }
       return []
     }
-    const withTarget = { ...def, boundary: withBoundaryItems(def.boundary, 'inputs', boundaryItems(def.boundary, 'inputs').map((item) =>
-      item.id === params.itemId ? { ...item, alsoBinds: [...(item.alsoBinds ?? []), binding] } : item)) }
     const errorsOf = (graph: GraphDef) => deriveBoundarySchema(graph, documentResolver(doc, resolve), undefined, resolveNode).diagnostics
       .filter((d) => d.severity === 'error')
     const before = new Set(errorsOf(def).map((d) => JSON.stringify([d.code, d.message])))
@@ -199,14 +206,7 @@ const boundaryAddBinding: CommandDefinition = {
     const conflict = itemConflict('boundary.addBinding', def, entry)
     if (conflict !== undefined) return [conflict]
     if (entry.kind === 'port') removeDriver(def, def.id, entry.viaReroute === undefined ? entry : { reroute: entry.viaReroute }, tx)
-    if (found.item.binds.kind === 'unbound') {
-      tx.set([...found.path, 'binds'], entry as unknown as Json)
-      return []
-    }
-    tx.set(
-      [...found.path, 'alsoBinds'],
-      [...(found.item.alsoBinds ?? []), entry] as unknown as Json,
-    )
+    tx.set(found.path, inputWithLiveBinding(def, found.item, entry) as unknown as Json)
     return []
   },
 }
