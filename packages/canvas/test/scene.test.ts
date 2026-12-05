@@ -2116,6 +2116,21 @@ describe('buildScene', () => {
     } } }
     expectType(occurrencePins('first', outputOnly), 'IMAGE')
     expectType(occurrencePins('second', outputOnly), 'LATENT')
+
+    // The outside wire stays plugged in when only its delivery inside is detached.
+    const detached: WorkflowDocument = { ...document, occurrenceTopologies: { first: {
+      owner: { instancePath: [], node: asNodeId('first') }, bodyGraph: asGraphDefId('outer'), links: {}, nextOrdinal: 0,
+      suppressedDeliveries: [{ kind: 'projectedLeg', delivery: { kind: 'link', graph: document.root, linkId: asLinkId('first') },
+        route: [{ graph: asGraphDefId('outer'), boundaryId: 'input', binding: { kind: 'port', node: asNodeId('inner'), port: asPortId('input') } }] }],
+    } }, graphs: { ...document.graphs, root: { ...document.graphs.root!,
+      nodes: { ...document.graphs.root!.nodes, outside: { id: asNodeId('outside'), type: match.type, values: {} } },
+      links: { ...document.graphs.root!.links, consumer: { id: asLinkId('consumer'), from: { node: asNodeId('first'), port: asPortId('output') },
+        to: { node: asNodeId('outside'), port: asPortId('in') } } },
+    } } }
+    const reset = occurrencePins('first', detached)
+    expect(reset.find((pin) => pin.portId === 'in')?.type).toEqual(variable)
+    expect(reset.find((pin) => pin.portId === 'out')?.type).toEqual(variable)
+    expectType(occurrencePins('second', detached), 'LATENT')
   })
 
   it('keeps independent member and inner-node types through renamed boundaries and history', () => {
