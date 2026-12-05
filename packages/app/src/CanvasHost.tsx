@@ -1865,6 +1865,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const settingsTick = useSignal(props.app.settings.changed)
   const problemFixesChanged = useSignal(props.app.problemFixes.changed)
   const adjustmentNotices = useSignal(props.app.adjustmentNotices)
+  const conversionNotices = useSignal(props.app.conversionNotices)
   const pendingEdits = useSignal(props.app.pendingEdits)
   const [detailMinScale, setDetailMinScale] = createSolidSignal(defaultTokens.detailMinScale)
   const extensionRevision = useSignal(props.app.extensionRevision)
@@ -11645,6 +11646,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         )}
       </Show>
 
+      <For each={conversionNotices().filter((notice) => shownOnThisGraph({ ...notice, button: '', menu: true }))}>
+        {(notice) => <Show when={buttonScreenRect({ ...notice, button: '', menu: true })}>
+          {(rect) => <ButtonBoxView box={{ tone: 'info', message: message(notice.labels.length === 1
+            ? 'canvas.conversion.unavailable.one' : 'canvas.conversion.unavailable.many', {
+              fields: new Intl.ListFormat(locale().tag, { style: 'long', type: 'conjunction' }).format(notice.labels),
+            }) }}
+            under={rect()} testId="edit-conversion-note" />}
+        </Show>}
+      </For>
       <For each={[...buttonPresses.states().values()].filter((state) => state.box !== undefined && shownOnThisGraph(state.place))}>
         {(state) => (
           <Show when={buttonScreenRect(state.place, true)}>

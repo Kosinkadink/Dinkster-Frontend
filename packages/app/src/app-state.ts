@@ -3222,6 +3222,11 @@ export class AppState {
   readonly problemReveal = createSignal<Diagnostic | undefined>(undefined)
   /** Session-only reports of the editor's own changes, per tab; never stored in documents. */
   readonly adjustmentNotices = createSignal<ReadonlyMap<string, AdjustmentNotice>>(new Map())
+  readonly conversionNotices = createSignal<readonly {
+    readonly tab: Tab; readonly graphId: string; readonly nodeId: string; readonly instancePath: readonly string[]
+    readonly labels: readonly string[]
+    readonly owners: readonly { readonly graphId: string; readonly nodeId: string; readonly value: string | undefined }[]
+  }[]>([])
   readonly queueRefusal = createSignal<Tab | undefined>(undefined)
   homeRecovery: HomeRecovery | undefined
   readonly frozenEditRefusal = createSignal<{ readonly tabId: string } | undefined>(undefined)
@@ -5005,6 +5010,10 @@ export class AppState {
   /** Rebind document watchers when a tab id starts naming a different session. */
   private watchTabDocuments(): void {
     const live = new Map(this.tabs.get().filter((t) => !isReadOnlyTab(t)).map((t) => [t.id, t]))
+    this.conversionNotices.update((notices) => notices.flatMap((notice) => {
+      const tab = live.get(notice.tab.id)
+      return tab?.store.doc.lineage === notice.tab.store.doc.lineage ? [{ ...notice, tab }] : []
+    }))
     for (const [id, watcher] of this.persistWatchers) {
       if (live.get(id) === watcher.tab) continue // same session, still good
       watcher.unsubscribe()
@@ -5022,6 +5031,9 @@ export class AppState {
       if (this.persistWatchers.has(id)) continue
       const stopNoticeEdits = tab.store.onOp((op) => {
         if (this.tabs.get().find((candidate) => candidate.id === id) !== tab) return
+        // A shared acknowledgement repeats the stored edit, but is not another edit of the node.
+        this.conversionNotices.update((notices) => notices.filter((notice) => notice.tab.id !== id ||
+          !notice.owners.some(({ graphId, nodeId, value }) => JSON.stringify(tab.store.doc.graphs[graphId]?.nodes[nodeId]) !== value)))
         if (op.actorId !== tab.store.actorId) {
           // Returning a confirmed correction to its old value is an intentional
           // edit, even when this peer learns the limit only afterwards.
@@ -8062,6 +8074,7 @@ export class AppState {
           this.reportNumberAdjustments(tab, numberFixes, outcome, outcome.doc, true)
         const parts = editAnalysis?.parts ?? []
         const steps = editAnalysis?.edit?.stepsOutcome
+        this.reportUnconvertedEdit(tab, steps)
         const message = steps?.kind === 'failed'
           ? steps.message?.replace(/^Nothing was changed\. /, 'The field changed, but its steps were not applied. ') : steps?.message
         const diagnostics = message === undefined ? [] : parts.map((part) => diag('warning', 'command', 'onEdit.result', message,
@@ -8087,6 +8100,27 @@ export class AppState {
         reportFailure(diagnostics)
         return { ok: false as const, diagnostics }
       })
+  }
+
+  private reportUnconvertedEdit(tab: Tab, outcome: PressOutcome | undefined): void {
+    tab = this.tabs.get().find((current) => current.id === tab.id && current.store.doc.lineage === tab.store.doc.lineage) ?? tab
+    const graphId = currentGraphId(tab)
+    const instancePath = viewInstancePath(tab) ?? []
+    const grouped = new Map<string, { labels: string[]; owners: { graphId: string; nodeId: string }[] }>()
+    for (const { target, label } of outcome?.unconverted ?? []) {
+      const path = target.instancePath ?? []
+      const nodeId = path[instancePath.length] ?? target.nodeId
+      const entry = grouped.get(nodeId) ?? { labels: [], owners: [{ graphId, nodeId }] }
+      if (!entry.labels.includes(label)) entry.labels.push(label)
+      entry.owners.push({ graphId: target.graphId, nodeId: target.nodeId })
+      grouped.set(nodeId, entry)
+    }
+    if (grouped.size > 0) this.conversionNotices.update((notices) => [
+      ...notices.filter((notice) => notice.tab.store !== tab.store || notice.graphId !== graphId || !grouped.has(notice.nodeId)),
+      ...[...grouped].map(([nodeId, entry]) => ({ tab, graphId, nodeId, instancePath, labels: entry.labels,
+        owners: entry.owners.map((owner) => ({ ...owner, value: JSON.stringify(tab.store.doc.graphs[owner.graphId]?.nodes[owner.nodeId]) })),
+      })),
+    ])
   }
 
   private dispatchEditorEditTo(tab: Tab, invocation: CommandInvocation, reportFailure: (diagnostics: readonly Diagnostic[]) => void): CommandOutcome | Promise<CommandOutcome> {
@@ -8124,6 +8158,7 @@ export class AppState {
         if (stored === undefined && tab.store === store && store.doc === prepared.currentDocument && this.tabs.get().includes(tab)) {
           result = await this.dispatchCorrectedEditTo(tab, invocation, reportFailure)
         }
+        if (result.ok) this.reportUnconvertedEdit(tab, outcome)
         const message = outcome.kind === 'failed' && result.ok
           ? outcome.message?.replace(/^Nothing was changed\. /, 'The field changed, but its steps were not applied. ') : outcome.message
         const diagnostics = outcome.message === undefined ? [] : parts.map((part) => diag(

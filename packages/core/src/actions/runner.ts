@@ -233,6 +233,8 @@ export interface PressOutcome {
   /** Fields and members the press left as they were, and why. */
   readonly skipped: readonly Skip[]
   readonly notes: readonly string[]
+  /** Edit conversions left unchanged because their source values are not known. */
+  readonly unconverted?: readonly { readonly target: StepPlace; readonly label: string }[]
 }
 
 /** A field or member left unchanged because of its owner, a wire, or an edit while the press waited. */
@@ -268,6 +270,7 @@ const refuse = (message: string, own = false): never => {
 }
 
 class Cancelled extends Error {}
+class UnavailableEditValue extends Error {}
 
 class AutomaticNeeded extends Error {
   constructor(readonly field: ElaboratedInput) { super() }
@@ -1087,10 +1090,12 @@ class Press {
   readonly actions: Action[] = []
   readonly notes: string[] = []
   readonly skipped: Skip[] = []
+  readonly unconverted: string[] = []
   readonly sharedWrites: { readonly graphId: string; readonly nodeId: string; readonly valueKey: string; readonly store: 'values' | 'controllers' }[] = []
   nodeAdded = false
   view: View
   context: FormulaContext
+  readonly previousView: View | undefined
   readonly signal: AbortSignal
 
   /** Runs on `store`, a scratch copy shared by every part of one run, so a later part sees what an earlier one staged. */
@@ -1106,6 +1111,7 @@ class Press {
     this.view = viewOf(store.doc, target, host) ?? refuse('The node is not in the workflow.')
     if (options.onEdit === true) {
       const previous = viewOf(session.doc, target, host)
+      this.previousView = previous
       this.view = { ...this.view, contexts: new Map([...this.view.contexts].map(([key, context]) => [key, {
         ...context, scope: { ...context.scope, inOnEdit: true },
         values: { ...context.values, previous: previous?.contexts.get(key)?.values ?? {} },
@@ -1203,6 +1209,10 @@ class Press {
     if (path === undefined) return context.values.values?.get(name)
     if (this.automaticValues.has(path)) return this.automaticValues.get(path)
     const field = inputAt(this.view, path)
+    // A Choice transition can convert the fields it just hid into the newly shown fields.
+    if (field === undefined && this.previousView !== undefined && inputAt(this.previousView, path) !== undefined) return context.values.previous?.values?.get(name)
+    if (field === undefined && this.options.onEdit === true && context.scope.inputs?.has(name) &&
+      Object.hasOwn(this.view.node.values, path)) return localOf(this.view.node.values[path], context.scope.names.get(name)!)
     if (field?.spec.automatic !== undefined && !this.wired(path) && !Object.hasOwn(this.view.node.values, path)) {
       // A setting found upstream is never worked out here.
       if (this.resolvingAutomatic.has(path) || isUpstreamSpec(field.spec.automatic)) return UNKNOWN
@@ -1235,7 +1245,13 @@ class Press {
     for (;;) {
       let pending: ElaboratedInput
       try {
-        const outcome = evaluateIn(context, locals, text, (name, availability) => this.formulaRead(name, context, availability), (name, fact) => {
+        const outcome = evaluateIn(context, locals, text, (name, availability) => {
+          const value = this.formulaRead(name, context, availability)
+          const kind = context.scope.names.get(name)
+          // An unset numeric State is None in ordinary formulas, but cannot supply an edit conversion.
+          return this.options.onEdit === true && !availability && value === null &&
+            !context.scope.inputs?.has(name) && (kind === 'int' || kind === 'float') ? UNKNOWN : value
+        }, (name, fact) => {
           if (locals.values.has(name)) return
           const path = context.paths.get(name)
           if (path !== undefined) {
@@ -1246,6 +1262,7 @@ class Press {
         if (outcome.kind === 'value') return outcome.value
         if (fallback !== undefined) return fallback
         if (outcome.kind === 'failed') return refuse(`A formula of this button failed: ${outcome.reason}`)
+        if (this.options.onEdit === true) throw new UnavailableEditValue()
         const needs = unknownWired(context, locals, text)
         return refuse(needs.length > 0 ? `Needs ${needs[0]}, which is not known until a run.` : 'A value this button needs is not known yet.')
       } catch (error) {
@@ -1361,6 +1378,8 @@ class Press {
   async run(step: Step): Promise<void> {
     switch (step.step) {
       case 'set':
+        if (this.options.onEdit === true && this.context.scope.inputs?.has(step.field) &&
+          inputAt(this.view, this.pathOf(step.field)) === undefined) return
         this.stage(this.write(step.field, await this.value(step.value)))
         return
       case 'toggle': {
@@ -1605,7 +1624,12 @@ class Press {
     const shownMembers = contexts.map((context) => context.values.memberKey!)
     for (const [index, context] of contexts.entries()) {
       const shown = this.shownWrites === undefined ? context : shownMemberContext(context, group.path, index, shownMembers)
-      evaluated.push([context, await this.value(value, shown)])
+      try {
+        evaluated.push([context, await this.value(value, shown)])
+      } catch (error) {
+        if (!(error instanceof UnavailableEditValue)) throw error
+        this.unconverted.push(this.fieldOf(row, context).field.spec.displayName ?? row)
+      }
     }
     this.stage(evaluated.flatMap(([context, item]) => this.write(row, item, context)))
   }
@@ -1941,10 +1965,26 @@ export function onEditParts(before: WorkflowDocument, after: WorkflowDocument, i
   const targets = new Map<string, { place: StepPlace; fields: Set<string> }>()
   const wireGraphs = new Set<string>()
   const paths = new Map<string, readonly string[]>()
-  const add = (graphId: string, nodeId: string, field: string): void => {
-    const key = JSON.stringify([graphId, nodeId])
+  const add = (graphId: string, nodeId: string, field: string,
+    path: readonly string[] = graphId === after.root ? [] : paths.get(graphId) ?? instancePath): void => {
+    const node = after.graphs[graphId]?.nodes[nodeId]
+    const child = node && subgraphDefIdOf(node.type)
+    const definition = child === undefined ? undefined : after.graphs[child]
+    if (definition !== undefined) {
+      const match = matchBoundaryItem(boundaryItems(definition.boundary, 'inputs'), { port: field })
+      if (!match.ok) return
+      for (const binding of [match.item.binds, ...(match.item.alsoBinds ?? [])]) {
+        const inner = binding.kind === 'construct'
+          ? innerConstructAddress(definition, binding, match.item.id, field,
+            (node) => host.schemaOf(after, definition.id, node, [...path, nodeId]))
+          : binding.kind === 'port' ? binding.port : undefined
+        if (inner !== undefined && 'node' in binding) add(definition.id, binding.node, inner, [...path, nodeId])
+      }
+      return
+    }
+    const key = JSON.stringify([graphId, path, nodeId])
     const target = targets.get(key) ?? { place: { graphId, nodeId,
-      ...(graphId === after.root ? {} : { instancePath: paths.get(graphId) ?? instancePath }) }, fields: new Set<string>() }
+      ...(path.length === 0 ? {} : { instancePath: path }) }, fields: new Set<string>() }
     target.fields.add(field)
     targets.set(key, target)
   }
@@ -2098,7 +2138,15 @@ async function run(session: ActionSession, parts: readonly StepPart[], host: Act
       for (const step of part.steps) {
         if (isOutsideStep(step)) break
         press.checkAbort()
-        await press.run(step)
+        try {
+          await press.run(step)
+        } catch (error) {
+          if (!(error instanceof UnavailableEditValue)) throw error
+          for (const name of targetsOf([step]).fields) {
+            const field = press.fieldOf(name).field
+            press.unconverted.push(field.spec.displayName ?? name)
+          }
+        }
       }
     }
     presses[0]?.checkAbort()
@@ -2201,7 +2249,9 @@ async function run(session: ActionSession, parts: readonly StepPart[], host: Act
       notes,
     }
   }
-  return { kind: 'done', ...(message !== undefined ? { message } : {}), skipped, notes }
+  const unconverted = presses.flatMap((press) => press.unconverted.map((label) => ({ target: press.target, label })))
+  return { kind: 'done', ...(message !== undefined ? { message } : {}), skipped, notes,
+    ...(unconverted.length === 0 ? {} : { unconverted }) }
 }
 
 // ---------------------------------------------------------------------------
