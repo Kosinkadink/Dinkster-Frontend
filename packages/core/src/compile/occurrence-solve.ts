@@ -138,7 +138,9 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
     if (at === undefined || at.node.region !== undefined || effective === undefined) return []
     return effective.projectedParentLinks.flatMap(({ from, to }) => {
       if (from.graphId !== at.bodyGraph.id || !isPortEndpoint(from.endpoint) || !isPortEndpoint(to.endpoint) || to.instancePath.length >= at.bodyPath.length) return []
-      const consumer = solveProjectionGraph(to.graphId, to.instancePath)
+      // A consumer can constrain the producer, but not with a type it learned
+      // from that same delivery (the producer's input may be detached inside).
+      const consumer = solveProjectionGraph(to.graphId, to.instancePath, to.endpoint)
       const type = consumer?.result.portTypeOf(to.endpoint.node, 'input', to.endpoint.port)
       return type === undefined ? [] : [{ ...from.endpoint, side: 'output' as const, type }]
     })
@@ -193,8 +195,8 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
     outputListCountFactOf(graph, path, node, port, undefined, estimate)
     return estimate.read
   }
-  const solveProjectionGraph = (sourceGraphId: string, instancePath: readonly NodeId[]): ProjectionSolve | undefined => {
-    const key = JSON.stringify([sourceGraphId, instancePath])
+  const solveProjectionGraph = (sourceGraphId: string, instancePath: readonly NodeId[], withoutDriver?: PortRef): ProjectionSolve | undefined => {
+    const key = JSON.stringify([sourceGraphId, instancePath, withoutDriver?.node, withoutDriver?.port])
     const cached = cache.get(key)
     if (cached !== undefined) return cached
     const graph = document.graphs[sourceGraphId]
@@ -251,11 +253,16 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
         outputPorts: () => [...new Set([...(base.outputPorts?.() ?? []), ...(projectedOutputKeys.get(nodeId) ?? [])])],
       }
     }
-    const result = solveGraphTypes(solveGraph, resolve, {
+    const keepDriver = (to: LinkEndpoint) => !isPortEndpoint(to) || to.node !== withoutDriver?.node || to.port !== withoutDriver.port
+    const constraints = withoutDriver === undefined ? projectedInputs : projectedInputs.filter(({ to }) => keepDriver(to))
+    const result = solveGraphTypes(withoutDriver === undefined ? solveGraph : { ...solveGraph,
+      links: Object.fromEntries(Object.entries(solveGraph.links).filter(([, link]) => keepDriver(link.to))),
+      nets: Object.fromEntries(Object.entries(solveGraph.nets).map(([id, net]) => [id, { ...net, sinks: net.sinks.filter(keepDriver) }])),
+    }, resolve, {
       ...(options.fileFacts === undefined ? {} : { fileFacts: options.fileFacts }),
       resolveNode: (node) => resolveDocumentNode(sourceGraphId, node),
       connectivityOf,
-      projectedInputs,
+      projectedInputs: constraints,
       boundaryTypes: boundaryTypesOf(owner, effective),
       outputListCountOf: outputListCountOf(solveGraph, instancePath),
       outputListCountEstimateOf: outputListCountEstimateOf(solveGraph, instancePath),
@@ -266,7 +273,7 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
     const solved = {
       graph: solveGraph,
       result,
-      projectedInputs: projectedInputs.map((constraint, index) => ({ ...constraint, type: result.projectedInputTypeOf(index) ?? constraint.type })),
+      projectedInputs: constraints.map((constraint, index) => ({ ...constraint, type: result.projectedInputTypeOf(index) ?? constraint.type })),
       variableSources,
     }
     cache.set(key, solved)
