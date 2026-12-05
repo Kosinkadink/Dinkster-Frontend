@@ -4153,7 +4153,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         enabled: node.node.region?.kind !== 'repeat',
         elementPorts: [...new Set(renderer.getScene().links.flatMap((link) =>
           link.drivesValue !== false && link.fromType?.kind === 'list' && link.to.kind === 'port' && link.to.node === node.id
-            ? [link.to.port] : []))],
+            ? [link.to.port] : []).filter((port) => node.elaborated !== undefined &&
+              elabInputsOf(node.elaborated).some((input) => input.address.port === port)))],
       },
     })
     const beginExtractSubgraph = async (repeat = false): Promise<boolean> => {
