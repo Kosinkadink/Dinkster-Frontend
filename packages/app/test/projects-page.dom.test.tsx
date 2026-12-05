@@ -128,11 +128,11 @@ function source(projects: readonly LibraryProject[]): ProjectsSource {
       id === 'p-valley'
         ? [{
             asset: { digest: 'blake3:1', name: 'valley.png', size: 1, mediaType: 'image/png', virtualPath: 'valley.png' },
-            availability: 'available',
             aliases: [],
             observations: [],
           }]
         : [],
+    outputAvailability: async (digests) => digests.map((digest) => ({ digest, status: 'available' })),
     usage: async () => undefined,
     installations: async () => ({ all: [stable, nightly], open: stable, openFolder: true, projectsFolder: '/configured/projects' }),
     openFolder: async () => {},
@@ -164,6 +164,28 @@ const projects = [
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 const rows = () => [...document.querySelectorAll('[data-project-selection]')].map((row) => row.textContent)
 const loading = (label: string) => [...document.querySelectorAll('[role="status"]')].find((node) => node.textContent === label)
+
+it('shows known projects before installation and unsaved-workflow reads finish', async () => {
+  let finishInstallations!: (value: Awaited<ReturnType<ProjectsSource['installations']>>) => void
+  let finishUnsaved!: (value: ReadonlyMap<string, number>) => void
+  const data = source(projects)
+  data.installations = () => new Promise((resolve) => { finishInstallations = resolve })
+  data.unsavedWorkflows = () => new Promise((resolve) => { finishUnsaved = resolve })
+  const dispose = render(() => <ProjectsView source={data} shell={shell()} />, document.body)
+  try {
+    await vi.waitFor(() => expect(rows()).toHaveLength(3))
+    expect(rows().join(' ')).toContain('Valley matte paintings')
+    expect(rows().join(' ')).toContain('Reading unsaved workflows')
+    const row = [...document.querySelectorAll('[data-project-selection]')].find((node) => node.textContent?.includes('Valley matte paintings'))!
+    finishInstallations({ all: [stable], open: stable, engine: 'ready' })
+    await settle()
+    expect(rows()).toHaveLength(3)
+    expect(rows().join(' ')).toContain('Reading unsaved workflows')
+    finishUnsaved(new Map([['p-valley', 2]]))
+    await vi.waitFor(() => expect(rows().join(' ')).toContain('2 unsaved workflows'))
+    expect(row.isConnected).toBe(true)
+  } finally { dispose() }
+})
 
 it('shows recorded history newest first and keeps current generations, imports and failures distinct across roots', async () => {
   let finishStable: (response: Response) => void = () => {}
@@ -940,31 +962,6 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
-it.each(['projects', 'installations'] as const)('waits for both deciding reads when %s answers first, without a fast loading flash', async (first) => {
-  const projectsRead = deferred<readonly LibraryProject[]>()
-  const installationsRead = deferred<Awaited<ReturnType<ProjectsSource['installations']>>>()
-  const counted = vi.fn()
-  render(() => <ProjectsView shell={shell()} onCount={counted} source={{
-    ...source([]), listProjects: () => projectsRead.promise, installations: () => installationsRead.promise,
-  }} />, document.body)
-  expect(document.querySelector('h1')?.textContent).toBe('Projects')
-  expect(document.querySelector('button')?.textContent).toContain('New')
-  if (first === 'projects') projectsRead.resolve([])
-  else installationsRead.resolve({ all: [] })
-  await settle()
-  expect(document.querySelector('h1')?.textContent).toBe('Projects')
-  expect(document.querySelector('[role="option"]')).toBeNull()
-  expect(counted).not.toHaveBeenCalled()
-  projectsRead.resolve([])
-  installationsRead.resolve({ all: [] })
-  await settle()
-  expect(document.querySelector('[data-testid="projects-first-run"]')).not.toBeNull()
-  expect(loading('Loading projects')).toBeUndefined()
-  const firstPaint = document.body.textContent
-  await settle()
-  expect(document.body.textContent).toBe(firstPaint)
-})
-
 it('shows slow loading at 200 ms and retains it for at least 300 ms', async () => {
   vi.useFakeTimers({ now: NOW })
   const read = deferred<readonly LibraryProject[]>()
@@ -983,7 +980,7 @@ it('shows slow loading at 200 ms and retains it for at least 300 ms', async () =
   expect(loading('Loading projects')).toBeUndefined()
 })
 
-it('shows only the known project name before slow project facts arrive', async () => {
+it('shows independent project facts before workflows arrive', async () => {
   vi.useFakeTimers({ now: NOW })
   const workflows = deferred<readonly never[]>()
   render(() => <ProjectsView shell={shell()} source={{
@@ -992,12 +989,13 @@ it('shows only the known project name before slow project facts arrive', async (
   await vi.advanceTimersByTimeAsync(199)
   expect(loading('Loading project...')).toBeUndefined()
   await vi.advanceTimersByTimeAsync(1)
-  expect(loading('Loading project...')).toBeDefined()
+  expect(loading('Loading project...')).toBeUndefined()
   expect(loading('Loading projects')).toBeUndefined()
   expect(document.querySelector('h2')?.textContent).toBe('Film grain tests')
-  expect(document.querySelector('h3')).toBeNull()
+  expect(document.querySelector('h3')?.textContent).toBe('Workflows')
   expect(document.body.textContent).not.toContain('Latest outputs')
-  expect(document.querySelector('[data-testid="projects-open"]')).toBeNull()
+  expect(document.querySelector('[data-testid="projects-open"]')).not.toBeNull()
+  expect(document.body.textContent).toContain('Reading workflows')
   expect(document.body.textContent).not.toContain('No workflows yet')
   workflows.resolve([])
   await vi.advanceTimersByTimeAsync(300)
@@ -1032,30 +1030,31 @@ it('isolates project details immediately, restores known answers, and retries fa
     expect(detail().querySelector('h2')?.textContent).toBe('Valley matte paintings')
     expect(detail().textContent).not.toContain('0 B')
     expect(oldOpen.isConnected).toBe(false)
-    expect(document.querySelector('[data-testid="projects-open"]')).toBeNull()
+    expect(document.querySelector('[data-testid="projects-open"]')).not.toBeNull()
     expect(navigation.openProject).not.toHaveBeenCalled()
     expect(openFolder).not.toHaveBeenCalled()
     expect(document.querySelector('[role="menu"]')).toBeNull()
     expect(loading('Loading project...')).toBeUndefined()
     await vi.advanceTimersByTimeAsync(100)
-    expect(loading('Loading project...')).toBeDefined()
+    expect(loading('Loading project...')).toBeUndefined()
     expect(detail().textContent).not.toContain('Film grain tests')
     expect(detail().textContent).not.toContain('/projects/p-film')
     expect(detail().textContent).not.toContain('0 B')
     expect(detail().querySelector('form')).toBeNull()
-    expect(detail().textContent).not.toContain('Workflows')
-    expect(detail().textContent).not.toContain('Latest outputs')
+    expect(detail().textContent).toContain('Workflows')
+    expect(detail().textContent).toContain('Latest outputs')
+    expect(detail().textContent).toContain('1.5 KB')
     await vi.advanceTimersByTimeAsync(300)
     reject(new Error('Private needs failure'))
     await vi.advanceTimersByTimeAsync(0)
     expect(loading('Loading project...')).toBeUndefined()
     expect(detail().querySelector('h2')?.textContent).toBe('Valley matte paintings')
-    expect(detail().querySelector('[role="alert"]')?.textContent).toContain('Could not load project')
+    expect(detail().querySelector('[role="alert"]')?.textContent).toContain('Could not read packs')
     expect(detail().textContent).not.toContain('Private needs failure')
     answer = pending()
-    button('Try again')!.click()
+    detail().querySelector<HTMLButtonElement>('[aria-label="Try again"]')!.click()
     await vi.advanceTimersByTimeAsync(500)
-    expect(loading('Loading project...')).toBeDefined()
+    expect(loading('Loading project...')).toBeUndefined()
     finish({ packs: [{ pack: 'valley-tools', version: null }], extra: [], unknown: [] })
     await vi.advanceTimersByTimeAsync(0)
     expect(loading('Loading project...')).toBeUndefined()
@@ -1084,7 +1083,7 @@ it('isolates project details immediately, restores known answers, and retries fa
     reject(new Error('Fast failure'))
     await vi.advanceTimersByTimeAsync(0)
     expect(detail().querySelector('h2')?.textContent).toBe('Valley matte paintings')
-    expect(detail().querySelector('[role="alert"]')?.textContent).toContain('Could not load project')
+    expect(detail().querySelector('[role="alert"]')?.textContent).toContain('Could not read packs')
     expect(detail().textContent).not.toContain('0 B')
   } finally { dispose() }
 })
@@ -1129,13 +1128,17 @@ it('shows the opening line on the opening row and cancels through the shell', as
 it('loads Default details and distinguishes missing output bytes from installation and preview failures', async () => {
   let finishAccount!: (response: Response) => void
   let finishNeeds!: (response: Response) => void
+  let finishAvailability!: (response: Response) => void
   const account = new Promise<Response>((resolve) => { finishAccount = resolve })
   const needs = new Promise<Response>((resolve) => { finishNeeds = resolve })
+  const availability = new Promise<Response>((resolve) => { finishAvailability = resolve })
+  let availabilityRead = () => availability
   let needsReads = 0
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     const path = new URL(url, 'http://localhost').pathname
     if (path === '/api/account') return account
     if (path === '/api/projects/default/needs') { needsReads++; return needs }
+    if (path === '/api/assets/availability') return availabilityRead()
     return Response.json(path === '/supervisor/status' ? { state: 'stopped' }
       : path === '/supervisor/installations' ? { installations: [{ root: stable.root }] }
       : path === '/supervisor/setup/active' ? { activeJob: null }
@@ -1146,11 +1149,6 @@ it('loads Default details and distinguishes missing output bytes from installati
         { asset: { digest: `blake3:${'b'.repeat(64)}`, name: 'gone.wav', size: 4, mediaType: 'audio/wav', virtualPath: 'gone.wav' }, aliases: [], observations: [] },
         { asset: { digest: `blake3:${'c'.repeat(64)}`, name: 'here.png', size: 5, mediaType: 'image/png', virtualPath: 'here.png' }, aliases: [], observations: [] },
       ], cursor: null }
-      : path === '/api/assets/availability' ? { assets: [
-        { digest: `blake3:${'a'.repeat(64)}`, status: 'missing' },
-        { digest: `blake3:${'b'.repeat(64)}`, status: 'missing' },
-        { digest: `blake3:${'c'.repeat(64)}`, status: 'available' },
-      ] }
       : path === '/api/projects/default/usage' ? { outputs: 0, bytes: 0 }
       : path === '/supervisor/projects/default/installation' ? { root: stable.root }
       : {}, { status: path === '/api/nodes/provisional' ? 404 : 200 })
@@ -1168,6 +1166,25 @@ it('loads Default details and distinguishes missing output bytes from installati
     expect(document.body.textContent).not.toContain('Could not load project')
     expect(button('Try again')).toBeUndefined()
     expect(needsReads).toBe(1)
+    await vi.waitFor(() => expect(document.querySelector('button[aria-label="gone.png"]')).not.toBeNull())
+    const knownOutput = document.querySelector<HTMLButtonElement>('button[aria-label="gone.png"]')!
+    expect(knownOutput.disabled).toBe(true)
+    expect(knownOutput.textContent).toContain('Reading...')
+    expect(knownOutput.textContent).not.toContain('File missing')
+    expect(knownOutput.querySelector('img')).toBeNull()
+    finishAvailability(Response.json({ detail: 'File check unavailable' }, { status: 503 }))
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Could not check output files'))
+    expect(knownOutput.textContent).toContain('gone.png')
+    expect(knownOutput.textContent).not.toContain('Reading...')
+    expect(knownOutput.textContent).not.toContain('File missing')
+    availabilityRead = async () => Response.json({ assets: [
+      { digest: `blake3:${'a'.repeat(64)}`, status: 'missing' },
+      { digest: `blake3:${'b'.repeat(64)}`, status: 'missing' },
+      { digest: `blake3:${'c'.repeat(64)}`, status: 'available' },
+    ] })
+    document.querySelector<HTMLButtonElement>('[aria-label="Try again"]')!.click()
+    await vi.waitFor(() => expect(knownOutput.textContent).toContain('File missing'))
+    expect(knownOutput.isConnected).toBe(true)
     for (const name of ['gone.png', 'gone.wav']) {
       const tile = document.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!
       expect(tile.disabled).toBe(true)
@@ -1641,8 +1658,11 @@ it('does not open a project when the process cannot say which installation it ru
   render(() => <ProjectsView shell={navigation} source={data} />, document.body)
   await settle()
   expect(document.querySelector('[data-testid="projects-first-run"]')).toBeNull()
-  expect(document.querySelector('[data-testid="projects-open"]')).toBeNull()
+  const open = document.querySelector<HTMLButtonElement>('[data-testid="projects-open"]')!
+  expect(open.disabled).toBe(true)
+  expect(open.getAttribute('aria-hidden')).toBe('true')
   expect(document.body.textContent).not.toContain('No installation')
+  expect(document.body.textContent).toContain('Could not read installations')
   expect(navigation.openProject).not.toHaveBeenCalled()
 })
 
@@ -1660,7 +1680,14 @@ it('offers setup for each selected project and offers Open only after setup comp
     row.click()
     await settle()
     expect(document.querySelector('h2')?.textContent).toBe(row.textContent?.split(/Opened|Never opened/)[0])
-    expect(document.querySelector('[data-testid="setup-form"]')?.textContent).toContain('Set up Dinkster')
+    expect(document.querySelector('[data-testid="setup-form"]')).toBeNull()
+    button('Set up Dinkster')!.click()
+    await settle()
+    expect(document.querySelector('dialog h2')?.textContent).toBe('Set up Dinkster')
+    expect(document.querySelector('[data-testid="setup-form"]')).not.toBeNull()
+    document.querySelector<HTMLButtonElement>('dialog button[aria-label="Close"]')!.click()
+    await settle()
+    expect(document.querySelector('dialog')).toBeNull()
     expect(document.querySelector('[data-testid="projects-open"]')).toBeNull()
     expect(document.querySelector('[aria-label="Project actions"]')).not.toBeNull()
   }
@@ -1668,7 +1695,7 @@ it('offers setup for each selected project and offers Open only after setup comp
   settingUp = true
   window.dispatchEvent(new Event('focus'))
   await settle()
-  expect(document.querySelector('[data-testid="setup-form"]')).not.toBeNull()
+  expect(button('Set up Dinkster')).not.toBeUndefined()
   expect(document.querySelector('[data-testid="projects-open"]')).toBeNull()
   settingUp = false
   window.dispatchEvent(new Event('focus'))
@@ -1743,18 +1770,29 @@ it('shows unlabeled workflows across library pages without including tagged non-
 it('keeps projects readable without an installation, but cannot open an editor from a workflow tile', async () => {
   const navigation = shell()
   const deleted = { ...project('p-old', 'Old storyboard', hoursAgo(48)), deleted: true }
+  let finishInstallations!: (value: { all: readonly PageInstallation[] }) => void
+  let failBinding!: (error: Error) => void
   const data = {
     ...source([...projects, deleted]),
-    installations: async () => ({ all: [] }),
+    installations: () => new Promise<{ all: readonly PageInstallation[] }>((resolve) => { finishInstallations = resolve }),
+    projectInstallation: () => new Promise<string | null>((_resolve, reject) => { failBinding = reject }),
     listWorkflows: async () => [{ id: 'w1', scope: 'local', name: 'Kitchen still life', digest: 'blake3:1',
       mediaType: 'application/x-dinkster-workflow+json', labels: ['workflow'], created: 1, modified: 1, revision: 1 }],
   }
   render(() => <ProjectsView shell={navigation} source={data} />, document.body)
   await settle()
+  const runsOn = () => [...document.querySelectorAll('.dinkster-project-fact')].find((fact) => fact.querySelector('dt')?.textContent === 'Runs on')!
+  expect(runsOn().textContent).toContain('Reading...')
+  expect(runsOn().textContent).not.toContain('No installation')
+  finishInstallations({ all: [] })
+  await settle()
+  expect(runsOn().textContent).toContain('No installation')
+  expect(runsOn().textContent).not.toContain('Reading...')
   expect(document.querySelector('[data-testid="projects-first-run"]')).toBeNull()
   expect(rows()).toHaveLength(3)
   expect(document.querySelector('h2')?.textContent).toBe('Film grain tests')
-  expect(document.querySelector('[data-testid="setup-form"]')).not.toBeNull()
+  expect(document.querySelector('[data-testid="setup-form"]')).toBeNull()
+  expect(runsOn().textContent).toContain('Set up Dinkster')
   expect(document.querySelector('[data-testid="projects-open"]')).toBeNull()
   const tile = document.querySelector<HTMLButtonElement>('.dinkster-tile')!
   expect(tile.disabled).toBe(true)
@@ -1762,6 +1800,11 @@ it('keeps projects readable without an installation, but cannot open an editor f
   tile.click()
   expect(navigation.openProject).not.toHaveBeenCalled()
   expect(button('Restore')).toBeUndefined()
+  failBinding(new Error('Binding unavailable'))
+  await settle()
+  expect(runsOn().textContent).toContain('No installation')
+  expect(runsOn().querySelector('[role="alert"]')).toBeNull()
+  expect(tile.getAttribute('data-tooltip-label')).toBe('No installation yet')
 })
 
 it('keeps failed, empty and deleted-only project lists distinct without a detail message', async () => {
@@ -1809,7 +1852,7 @@ it('keeps selection working when the process cannot list workflows or outputs', 
   render(() => <ProjectsView shell={shell()} source={data} />, document.body)
   await settle()
   expect(document.body.textContent).toContain('Could not load workflows')
-  expect(document.body.textContent).toContain('Could not load outputs')
+  expect(document.body.textContent).not.toContain('Latest outputs')
   expect(document.body.textContent).not.toContain('No workflows yet')
   expect(document.body.textContent).not.toContain('No outputs yet')
   ;[...document.querySelectorAll('[role="option"]')].find((row) => row.textContent?.startsWith('Bookshop'))!
@@ -1818,9 +1861,19 @@ it('keeps selection working when the process cannot list workflows or outputs', 
   expect(document.querySelector('h2')?.textContent).toBe('Bookshop diorama')
   expect(document.querySelector('[role="option"][aria-selected="true"]')?.textContent).toContain('Bookshop diorama')
   unavailable = false
-  button('Try again')!.click()
+  for (const retry of document.querySelectorAll<HTMLButtonElement>('[aria-label="Try again"]')) retry.click()
+  await settle()
+  expect(document.body.textContent).toContain('Could not load outputs')
+  for (const retry of document.querySelectorAll<HTMLButtonElement>('[aria-label="Try again"]')) retry.click()
   await settle()
   expect(document.querySelector('[role="alert"]')).toBeNull()
+  expect(document.body.textContent).toContain('No workflows yet')
+  expect(document.body.textContent).toContain('No outputs yet')
+  unavailable = true
+  window.dispatchEvent(new Event('focus'))
+  await settle()
+  expect(document.body.textContent).toContain('Could not load workflows')
+  expect(document.body.textContent).toContain('Could not load outputs')
   expect(document.body.textContent).toContain('No workflows yet')
   expect(document.body.textContent).toContain('No outputs yet')
 })
@@ -1869,10 +1922,15 @@ it('draws a workflow tile from its saved document, and keeps the icon for one it
   const saved = { format: 'dinkster-workflow', formatVersion: 1, lineage: 'l', root: 'g0',
     graphs: { g0: { id: 'g0', name: 'root', nodes: {}, links: {}, nets: {}, reroutes: {}, nextOrdinal: 0 } },
     view: { graphs: { g0: { nodes: {} } } } } as unknown as import('@dinkster/core').WorkflowDocument
+  let failed = false
+  const originalFetch = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => String(input).includes('/api/assets/')
+    ? failed ? new Response('Unavailable', { status: 503 }) : Response.json(saved)
+    : originalFetch(input, init)))
   const data = {
     ...source(projects),
     listWorkflows: async () => [record('Readable', 'blake3:read'), record('Unreadable', 'blake3:gone')],
-    workflowDocument: async (digest: string) => (digest === 'blake3:read' ? saved : undefined),
+    workflowDocument: async (digest: string) => (digest === 'blake3:read' ? processSource().workflowDocument(digest) : undefined),
   }
   render(() => <ProjectsView shell={shell()} source={data} />, document.body)
   await settle()
@@ -1881,6 +1939,17 @@ it('draws a workflow tile from its saved document, and keeps the icon for one it
   expect(tile('Readable').querySelector('.dinkster-tile-picture canvas')).not.toBeNull()
   expect(tile('Unreadable').querySelector('canvas')).toBeNull()
   expect(tile('Unreadable').querySelector('.dinkster-tile-empty svg')).not.toBeNull()
+  failed = true
+  window.dispatchEvent(new Event('focus'))
+  await settle()
+  expect(tile('Readable').querySelector('canvas')).not.toBeNull()
+  const section = tile('Readable').closest('.dinkster-project-section')!
+  expect(section.querySelector('[role="alert"]')?.textContent).toContain('Could not load workflows')
+  failed = false
+  section.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
+  await settle()
+  expect(tile('Readable').querySelector('canvas')).not.toBeNull()
+  expect(section.querySelector('[role="alert"]')).toBeNull()
 })
 
 it('keeps the project name and exact template choice through picker cancellation, then creates from that document', async () => {

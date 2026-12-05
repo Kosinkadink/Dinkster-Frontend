@@ -260,14 +260,18 @@ it('decodes and revalidates static registry import metadata without backend cred
   let status = 200
   let etag = '"first"'
   const calls: { url: string; etag: string | null }[] = []
+  const packCalls: string[] = []
   const connection = new DinksterConnection({ id: C0, baseUrl: '/selected', clientId: 'importer', token: 'backend-only',
     registryStaticUrl: () => 'https://mirror.example/static',
     fetchFn: async (url, init) => {
       expect(new Headers(init?.headers).has('Authorization')).toBe(false)
       expect(init?.credentials).toBe('omit')
-      if (url.endsWith('/schemas.json')) return jsonResponse(200, { packName: row.pack,
-        version: url.includes('/0.0.2/') ? '0.0.2' : '0.0.1', schemas: [{ nodeType: row.schema.nodeType,
-          schemaWireVersion: DINKSTER_SCHEMA_WIRE_VERSION, schema: row.schema }] })
+      if (url.endsWith('/schemas.json')) {
+        packCalls.push(url)
+        return jsonResponse(200, { packName: row.pack,
+          version: url.includes('/0.0.2/') ? '0.0.2' : '0.0.1', schemas: [{ nodeType: row.schema.nodeType,
+            schemaWireVersion: DINKSTER_SCHEMA_WIRE_VERSION, schema: row.schema }] })
+      }
       calls.push({ url, etag: new Headers(init?.headers).get('If-None-Match') })
       return new Response(status === 304 ? null : JSON.stringify(payload), { status, headers: { ETag: etag } })
     }, webSocketFactory: () => ({}) as WebSocketLike })
@@ -301,6 +305,8 @@ it('decodes and revalidates static registry import metadata without backend cred
   expect((await connection.fetchComfyTranslations())[0]!.version).toBe('0.0.2')
   expect(calls.map((call) => call.etag)).toEqual([null, '"first"', '"first"', '"second"', '"second"'])
   expect(calls.every((call) => call.url === 'https://mirror.example/static/replacements/index.json')).toBe(true)
+  expect(packCalls).toEqual(['https://mirror.example/static/packs/dinkster-text/0.0.1/schemas.json',
+    'https://mirror.example/static/packs/dinkster-text/0.0.2/schemas.json'])
   payload = { schemaVersion: 1, items: [{ from: 'DiscoveredAlias', candidates: [
     { ...row, target: row.schema.nodeType }, { ...row, target: row.schema.nodeType },
   ] }] }
@@ -2058,11 +2064,11 @@ describe('targetsForArtifact', () => {
 // Submit
 // ---------------------------------------------------------------------------
 
-function submitHarness(respond: (url: string, init?: RequestInit) => Response | undefined, project?: string) {
+function submitHarness(respond: (url: string, init?: RequestInit) => Response | Promise<Response> | undefined, project?: string, jobIdFactory = () => 'job-fixed') {
   const requests: { url: string; init?: RequestInit }[] = []
   const fetchFn: FetchLike = async (url, init) => {
     requests.push({ url, ...(init ? { init } : {}) })
-    const res = respond(url, init)
+    const res = await respond(url, init)
     if (!res) throw new Error(`unexpected fetch: ${url}`)
     return res
   }
@@ -2071,7 +2077,7 @@ function submitHarness(respond: (url: string, init?: RequestInit) => Response | 
     baseUrl: 'http://test',
     clientId: 'cid',
     fetchFn,
-    jobIdFactory: () => 'job-fixed',
+    jobIdFactory,
     ...(project !== undefined ? { project } : {}),
   })
   return { conn, requests }
@@ -2623,6 +2629,37 @@ describe('fetchCompositionFailures', () => {
 
 describe('submit', () => {
 
+  it('submits repeating seed field readers without losing their shared binding', async () => {
+    const { conn, requests } = submitHarness((url, init) =>
+      regionNodesRoute(url) ?? (url.endsWith('/api/jobs') && init?.method === 'POST'
+        ? jsonResponse(202, { clientId: 'cid', jobId: 'job-fixed', state: 'queued' }) : undefined))
+    await conn.fetchSchemas()
+    const artifact: CompileArtifact = {
+      ...chainArtifact(),
+      schemaHash: buildDinksterRegistry(C0, regionNodesPayload).hash,
+      dinksterTargets: ['rounds'],
+      dinksterGraph: { nodes: { rounds: { region: {
+        kind: 'repeat', ports: { times: concrete('INT') }, countPort: 'times', inputs: { times: 3 },
+        body: {
+          nodes: {
+            seed: { nodeType: 'Seed', inputs: { seed: { $link: { node: '$seeds', output: 'shared-seed' } } } },
+            reader: { nodeType: 'std.math.add_ints', inputs: {
+              a: { $link: { node: '$seeds', output: 'shared-seed' } }, b: 7,
+            } },
+          },
+          seedFields: { 'shared-seed': { node: 'seed', nodeType: 'Seed', input: 'seed', value: 11 } },
+        },
+        outputs: { result: { source: { node: 'reader', output: 'sum' } } },
+      } } } },
+    }
+    const result = await conn.submit(artifact)
+    expect(result.ok).toBe(true)
+    const post = requests.find((request) => request.init?.method === 'POST')
+    expect(post).toBeDefined()
+    const body = JSON.parse(post!.init!.body as string)
+    expect(body.graph).toEqual(artifact.dinksterGraph)
+  })
+
   it('refuses placement locally when capability is absent or a hinted node is not top-level', async () => {
     const unsupported = submitHarness(nodesRoute)
     await unsupported.conn.fetchSchemas()
@@ -2686,6 +2723,91 @@ describe('submit', () => {
       { n1: 'render-box' },
       { n1: 'render-box' },
     ])
+  })
+
+  it.each([
+    { action: 'warn', runtime: false }, { action: 'refuse', runtime: false },
+    { action: 'warn', runtime: true }, { action: 'refuse', runtime: true },
+  ] as const)('retries reviewed licenses with a fresh identity only after runtime failure: $action, runtime=$runtime', async ({ action, runtime }) => {
+    let jobs = 0
+    let identities = 0
+    let acknowledged = false
+    const decision = { category: 'unknown', action, source: null, evidence: '', token: 'a'.repeat(64), acknowledged: false, permitted: false }
+    const failure = { type: 'job_state', jobId: 'job-fixed', runId: 'run-1', state: 'failed',
+      error: { kind: 'model-license', message: 'Review model license', models: [decision] } }
+    const { conn, requests } = submitHarness((url, init) => {
+      if (nodesRoute(url)) return nodesRoute(url)
+      if (url.includes('/api/models/licenses/acknowledge') && init?.method === 'POST') {
+        acknowledged = true
+        return jsonResponse(200, { acknowledged: true })
+      }
+      if (!url.endsWith('/api/jobs') || init?.method !== 'POST') return undefined
+      jobs++
+      if (jobs === 1 && !runtime) return jsonResponse(409, { error: 'model-license-required', models: [decision] })
+      if (jobs === 1 && runtime && action === 'warn') conn.ingest(failure)
+      return jsonResponse(202, { clientId: 'cid', jobId: JSON.parse(init.body as string).jobId, jobRef: `run-${jobs}`, state: 'queued' })
+    }, undefined, () => ++identities === 1 ? 'job-fixed' : 'job-retried')
+    await conn.fetchSchemas()
+    const completed: string[] = []
+    conn.onEvent((event) => { if (event.kind === 'completed') completed.push(event.execution.prompt) })
+    const reviews: Extract<Awaited<ReturnType<DinksterConnection['submit']>>, { licensesRequired: unknown }>[] = []
+    let result = await conn.submit(chainArtifact(), { onModelLicenseRequired: (review) => reviews.push(review) })
+    expect(result.ok).toBe(runtime)
+    expect(acknowledged).toBe(false)
+    if (runtime) {
+      conn.ingest({ ...failure, jobId: 'another-job' })
+      conn.ingest({ ...failure, runId: 'previous-run' })
+      await Promise.resolve()
+      expect(reviews).toHaveLength(action === 'warn' ? 1 : 0)
+      conn.ingest(failure)
+      conn.ingest(failure)
+      await Promise.resolve()
+      expect(reviews).toHaveLength(1)
+      result = reviews[0]!
+    }
+    if (result.ok || !('retryWithLicenses' in result)) throw new Error('expected model license review')
+    const retry = await result.retryWithLicenses()
+    expect(retry.ok).toBe(action === 'warn')
+    expect(acknowledged).toBe(action === 'warn')
+    const bodies = requests.filter((request) => request.url.endsWith('/api/jobs')).map((request) => JSON.parse(request.init!.body as string))
+    expect(bodies).toHaveLength(action === 'warn' ? 2 : 1)
+    if (action === 'warn') {
+      const expectedId = runtime ? 'job-retried' : 'job-fixed'
+      expect(bodies[1]).toEqual({ ...bodies[0], jobId: expectedId })
+      if (!retry.ok) throw new Error('expected accepted retry')
+      expect(retry.execution.prompt).toBe(expectedId)
+      conn.ingest({ type: 'job_state', jobId: expectedId, runId: 'run-2', state: 'completed' })
+      expect(completed).toEqual([expectedId])
+    }
+    if (runtime) {
+      conn.ingest({ type: 'job_state', jobId: 'job-fixed', runId: 'run-1', state: 'failed',
+        error: { kind: 'model-license', message: 'Old failure', models: [decision] } })
+      await Promise.resolve()
+      expect(reviews).toHaveLength(1)
+    }
+  })
+
+  it('does not submit a captured graph when ownership changes during license acknowledgement', async () => {
+    let owned = true
+    let finishAcknowledgement!: (response: Response) => void
+    const acknowledgement = new Promise<Response>((resolve) => { finishAcknowledgement = resolve })
+    const decision = { category: 'unknown', action: 'warn', source: null, evidence: '', token: 'a'.repeat(64), acknowledged: false, permitted: false }
+    const { conn, requests } = submitHarness((url, init) => {
+      if (nodesRoute(url)) return nodesRoute(url)
+      if (url.includes('/api/models/licenses/acknowledge')) return acknowledgement
+      if (url.endsWith('/api/jobs') && init?.method === 'POST')
+        return jsonResponse(409, { error: 'model-license-required', models: [decision] })
+      return undefined
+    })
+    await conn.fetchSchemas()
+    const result = await conn.submit(chainArtifact())
+    if (result.ok || !('retryWithLicenses' in result)) throw new Error('expected license warning')
+    const retry = result.retryWithLicenses(() => owned)
+    await vi.waitFor(() => expect(requests.some((request) => request.url.includes('/acknowledge'))).toBe(true))
+    owned = false
+    finishAcknowledgement(jsonResponse(200, { acknowledged: true }))
+    expect((await retry).ok).toBe(false)
+    expect(requests.filter((request) => request.url.endsWith('/api/jobs'))).toHaveLength(1)
   })
 
   it('POSTs the converted graph with explicit targets and client-owned job id', async () => {
@@ -4605,8 +4727,10 @@ describe('workflow library wire', () => {
   })
 
   it('listDocs decodes the frozen grouped-locale fixture and sends every paging filter', async () => {
+    const fixture = structuredClone(docsPageFixture) as { docs: { locales: Record<string, { assets: Record<string, object> }> }[] }
+    Object.assign(fixture.docs[1]!.locales.en!.assets['assets/addition.mp4']!, { width: 640, height: 360 })
     const { conn, requests } = submitHarness((url) => url.includes('/api/docs?')
-      ? jsonResponse(200, docsPageFixture)
+      ? jsonResponse(200, fixture)
       : undefined)
     const page = await conn.listDocs({
       q: 'loops', kind: 'guide', pack: 'dinkster-nodes-foundation', id: 'loops-and-subgraphs', limit: 2, cursor: 'next',
@@ -4619,7 +4743,7 @@ describe('workflow library wire', () => {
     })
     expect(page.docs[1]).toMatchObject({
       kind: 'node', id: 'std.math.add_ints', defaultLocale: 'en',
-      locales: { en: { schemaVersion: 1, assets: { 'assets/addition.mp4': { mediaType: 'video/mp4' } } } },
+      locales: { en: { schemaVersion: 1, assets: { 'assets/addition.mp4': { mediaType: 'video/mp4', width: 640, height: 360 } } } },
     })
     const url = new URL(requests[0]!.url)
     expect(Object.fromEntries(url.searchParams)).toEqual({

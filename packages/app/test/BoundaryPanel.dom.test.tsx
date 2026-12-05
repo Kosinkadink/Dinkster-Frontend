@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 
-import { buildScene, defaultTokens } from '@dinkster/canvas'
+import { buildScene, defaultTokens, layoutNodeBadges, minimizeArrowRect, subgraphBadge } from '@dinkster/canvas'
 import { asGraphDefId, asNodeId, asPortId, boundaryItems, documentResolver, registerCatalog, setLocale, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import { render } from 'solid-js/web'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -173,9 +173,14 @@ describe('BoundaryPanel rows and settings', () => {
     unmount()
   })
 
-  it.each(['direct', 'background'] as const)('keeps open shared frame contents fixed through %s wall-label edits and Undo', async (mode) => {
+  it.each((['direct', 'background'] as const).flatMap((mode) => [false, true].flatMap((repeat) =>
+    (['inputs', 'outputs'] as const).map((side) => ({ mode, repeat, side })))))(
+    'keeps open shared frame contents fixed through $mode $side wall edits and Undo with Repeat $repeat', async ({ mode, repeat, side }) => {
     const source = blendDocument()
-    const workflow = { ...source, graphs: { ...source.graphs, sub: { ...source.graphs.sub!,
+    const workflow = { ...source, graphs: { ...source.graphs,
+      g0: { ...source.graphs.g0!, nodes: Object.fromEntries(Object.entries(source.graphs.g0!.nodes).map(([id, node]) =>
+        [id, { ...node, ...(repeat ? { region: { kind: 'repeat' as const, countPort: asPortId('$times') } } : {}) }])) },
+      sub: { ...source.graphs.sub!,
       nodes: { ...source.graphs.sub!.nodes, nest: { id: asNodeId('nest'), type: '#inner', values: {} } }, boundary: {
       body: [{ kind: 'output' as const, id: asPortId('out'), displayName: 'value',
         binds: { kind: 'port' as const, node: asNodeId('n1'), port: asPortId('out') } }],
@@ -195,20 +200,39 @@ describe('BoundaryPanel rows and settings', () => {
       .map((node) => ({ id: node.id, x: node.x, y: node.y }))
     const before = tab.store.doc
     const original = positions()
+    const frames = () => scene().nodes.filter((node) => node.frame !== undefined)
+      .map((node) => ({ id: node.id, y: node.y, height: node.layout.height }))
+    const originalFrames = frames()
+    const headers = () => scene().nodes.filter((node) => node.source === undefined && node.frame !== undefined)
+      .map((node) => ({ id: node.id, arrow: minimizeArrowRect(node),
+        marks: layoutNodeBadges(node, [subgraphBadge(2)], { tokens: defaultTokens }),
+        controls: node.layout.pins.filter((pin) => pin.repeatControl !== undefined)
+          .map((pin) => ({ id: pin.portId, x: node.x + pin.x!, y: node.y + pin.y })),
+        rows: node.layout.rows.flatMap((row) => row.kind === 'widget' && row.repeatPin === undefined
+          ? [{ x: node.x + row.inset, y: node.y + row.y, width: row.width }] : []),
+      }))
+    const originalHeaders = headers()
+    const edges = () => scene().nodes.filter((node) => node.source === undefined && node.frame !== undefined)
+      .map((node) => side === 'inputs' ? node.x + node.layout.width : node.x)
+    const oppositeEdges = edges()
     expect(original).toHaveLength(10)
     expect((await dispatch(tab, { command: 'boundary.addItem', params: {
-      graphId: 'sub', side: 'outputs', node: 'n2', port: 'out', itemId: 'second', displayName: 'value 2',
+      graphId: 'sub', side, node: 'n2', port: side === 'inputs' ? 'image' : 'out', itemId: 'second', displayName: 'value 2',
     } })).ok).toBe(true)
     expect(positions()).toEqual(original)
+    expect(frames()).toEqual(originalFrames)
+    expect(edges()).toEqual(oppositeEdges)
+    expect(headers()).toEqual(originalHeaders)
     const added = tab.store.doc
     expect((await dispatch(tab, { command: 'boundary.renameItem', params: {
-      graphId: 'sub', side: 'outputs', itemId: 'second', displayName: 'a much longer wall label',
+      graphId: 'sub', side, itemId: 'second', displayName: 'a much longer wall label',
     } })).ok).toBe(true)
     expect(positions()).toEqual(original)
+    expect(frames()).toEqual(originalFrames)
     const renamed = tab.store.doc
     const widths = scene().nodes.filter((node) => node.frame !== undefined).map((node) => node.layout.width)
     const removed = await dispatch(tab, { command: 'boundary.unbind', params: {
-      graphId: 'sub', side: 'outputs', itemId: 'second', node: 'n2', port: 'out',
+      graphId: 'sub', side, itemId: 'second', node: 'n2', port: side === 'inputs' ? 'image' : 'out',
     } })
     expect(removed.ok, JSON.stringify(removed.diagnostics)).toBe(true)
     expect(positions()).toEqual(original)

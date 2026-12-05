@@ -251,25 +251,26 @@ test('sharing keeps a local edit undoable with Ctrl+Z', async ({ page }) => {
 
 test('management list distinguishes loading, empty, unavailable, and failure', async ({ page }) => {
   let release!: () => void
+  const loaded = new Promise<void>((resolve) => { release = resolve })
   let fail = false
   await routeSessions(page, async (route) => {
     if (fail) {
       await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'fixture unavailable' }) })
       return
     }
-    await new Promise<void>((resolve) => { release = resolve })
+    await loaded
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ sessions: [] }) })
   })
   await appReady(page)
   await openCollaboration(page)
-  await expect(page.getByTestId('collab-loading')).toBeVisible()
+  await expect(page.getByTestId('collab-loading')).toHaveText(['Loading shared workflows', 'Loading Boards'])
   release()
   await expect(page.getByTestId('collab-empty')).toBeVisible()
   await page.screenshot({ path: `${evidenceDir}/after-wide-empty.png`, fullPage: true })
 
   fail = true
   await page.getByTestId('collab-refresh').click()
-  await expect(page.getByTestId('collab-list-error')).toHaveText('Shared sessions could not be loaded')
+  await expect(page.getByTestId('collab-list-error')).toContainText(['Could not load shared workflows', 'Could not load Boards'])
   await expect(page.getByTestId('collab-empty')).toHaveCount(0)
   await page.screenshot({ path: `${evidenceDir}/after-wide-list-error.png`, fullPage: true })
 

@@ -86,6 +86,10 @@ for (const theme of ['dark'] as const) {
     await page.addInitScript((selected) => {
       localStorage.setItem('dinkster.settings', JSON.stringify({ v: 1, values: { 'dinkster.theme': selected } }))
     }, theme)
+    await page.route('/memory/status*', (route) => route.fulfill({ json: {
+      devices: {}, queue: { queued: 0, running: [], maxRunningJobs: 1, paused: false },
+      memoryGovernor: null, leases: null,
+    } }))
     await boot(page)
     await closeGallery(page)
     await page.getByTestId('bottom-panel-toggle').click()
@@ -562,7 +566,7 @@ test('App view and in-node value failures stay below their controls without noti
   await editor.locator('textarea').fill('A brighter lake')
   await editor.locator('textarea').press('Control+Enter')
   const error = editor.getByTestId('widget-commit-error')
-  await expect(error).toHaveText('This value could not be saved.')
+  await expect(error).toHaveText('Could not set notes to A brighter lake. Nothing changed. Try again.')
   const surface = editor.locator('.app-tooltip')
   for (const [width, height] of [[1440, 900], [900, 700]] as const) {
     await page.setViewportSize({ width, height })
@@ -893,7 +897,7 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
   await openDock(page, 'assets-toggle')
   await page.locator('[data-testid=asset-kind][data-kind=models]').click()
   const models = page.getByTestId('asset-models')
-  await expect(models.getByRole('alert')).toHaveText('Could not load models Try again')
+  await expect(models.getByRole('alert')).toHaveText('Could not read models Try again')
   await page.screenshot({ path: testInfo.outputPath('models-read-failed.png'), animations: 'disabled' })
   await page.unroute('**/collection-visual/api/models/settings?*')
   await models.getByRole('button', { name: 'Try again', exact: true }).click()
@@ -958,7 +962,9 @@ test('A reopened workflow shows no missing node until the node definitions arriv
   })
   await expect(page.getByTestId('graph-canvas')).toHaveCount(0)
   release()
-  await expect.poll(drawn).toEqual({
+  // Cold scene-worker readiness measured 3.171s hosted and 8.461s on one CPU;
+  // 30s leaves over 3x margin without changing the catalog-ordering assertions.
+  await expect.poll(drawn, { timeout: 30_000 }).toEqual({
     schemas: 'ready', nodes: { source: 'resolved', sink: 'resolved', absent: 'missing' }, problems: 1,
   })
 })
@@ -1414,7 +1420,7 @@ test('Collaboration discovery distinguishes unavailable loading empty and failed
     app.addBackend('/collab-visual', 'Collaboration visual', false, 'dinkster')
   })
   await openModal(page, 'collab')
-  await expect(page.getByTestId('collab-loading')).toContainText('Loading shared sessions')
+  await expect(page.getByTestId('collab-loading')).toHaveText(['Loading shared workflows', 'Loading Boards'])
   await capture('loading')
   mode = 'empty'
   release()
@@ -1422,7 +1428,7 @@ test('Collaboration discovery distinguishes unavailable loading empty and failed
   await capture('empty')
   mode = 'error'
   await page.getByTestId('collab-refresh').click()
-  await expect(page.getByTestId('collab-list-error')).toHaveText('Shared sessions could not be loaded')
+  await expect(page.getByTestId('collab-list-error')).toContainText(['Could not load shared workflows', 'Could not load Boards'])
   await expect(page.getByTestId('collab-refresh')).toHaveAttribute('aria-busy', 'false')
   await capture('error')
   mode = 'empty'
@@ -1540,12 +1546,6 @@ test('Templates page presents loading error retry and empty search states', asyn
   expect((await gallery.getByRole('alert').boundingBox())!.x).toBe((await gallery.getByRole('searchbox').boundingBox())!.x)
   await capture('error')
   mode = 'settings-error'
-  await gallery.getByRole('button', { name: 'Try again', exact: true }).click()
-  await expect(gallery.getByRole('alert')).toContainText('Could not load templates')
-  await expect(gallery).not.toContainText('GET /api/models/settings')
-  await expect(gallery.getByRole('listbox', { name: 'Makes', exact: true })).toHaveCount(0)
-  await expect(gallery.getByText('No templates yet', { exact: true })).toHaveCount(0)
-  mode = 'empty'
   await gallery.getByRole('button', { name: 'Try again', exact: true }).click()
   await expect(gallery.getByRole('status')).toHaveText('No templates yet')
   await expect(gallery.getByRole('alert')).toHaveCount(0)
@@ -1716,7 +1716,7 @@ test('Region iteration states keep unavailable, loading and retained refusal exp
     ['no-outputs', 'This body node has no inspectable outputs.'],
     ['unavailable', 'The execution backend is unavailable.'],
     ['loading', 'Loading retained value...'],
-    ['refused', 'This intermediate is no longer retained.'],
+    ['refused', 'This value is no longer kept.'],
   ] as const) {
     await page.evaluate(async (state) => {
       const target = window as unknown as { disposeRegionVisual?: () => void }

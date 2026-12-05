@@ -20,6 +20,7 @@ import {
   type AutomaticState,
   type CommandInvocation,
   type CommandOutcome,
+  type Diagnostic,
   type EditorSizing,
   type HostUiProviderV1,
   type Json,
@@ -218,7 +219,7 @@ export interface WidgetEditorState {
 export interface WidgetEditorProps {
   app: AppState
   /** An exposed host may store an editor's writes as private card overrides. */
-  dispatchEdit?: (invocation: CommandInvocation) => CommandOutcome | Promise<CommandOutcome>
+  dispatchEdit?: (invocation: CommandInvocation, reportFailure?: (diagnostics: readonly Diagnostic[]) => void) => CommandOutcome | Promise<CommandOutcome>
   /** Visible host region that floating child surfaces must not leave. */
   boundary?: HTMLElement
   /** Plain value: the host's keyed Show remounts this component per open. */
@@ -354,19 +355,33 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
   const commitCommand = async (invocation: CommandInvocation, closeOnAccept = true): Promise<boolean> => {
     if (!live || commitPending() || isReadOnlyTab(ed.tab)) return false
     const store = ed.tab.store
+    const params = invocation.params
+    const value = params !== null && typeof params === 'object' && !Array.isArray(params)
+      ? invocation.command === 'dynamic.selectOption' && 'option' in params ? params.option
+        : invocation.command === 'node.setValue' && 'value' in params ? params.value : undefined
+      : undefined
+    const refused = () => ['string', 'number', 'boolean'].includes(typeof value)
+      ? message('widgetEditor.changeRefused', { field: ed.label, value: String(value) }) : message('workflow.editRefused')
     setCommitPending(true)
     setCommitError(undefined)
     try {
-      const outcome = await (props.dispatchEdit?.(invocation) ?? props.app.dispatchEditTo(ed.tab, invocation))
-      if (!live || ed.tab.store !== store) return false
+      const outcome = await (props.dispatchEdit?.(invocation, () => undefined) ?? props.app.dispatchEditTo(ed.tab, invocation))
+      if (props.dispatchEdit === undefined && (!live || ed.tab.store !== store)) return false
       if (!outcome.ok) {
-        setCommitError(outcome.diagnostics[0]?.message ?? message('widgetEditor.commitRefused'))
+        if (outcome.diagnostics.length === 0) return false
+        const failure = outcome.diagnostics[0]!
+        const refusal = failure.code === 'command.edit.refused' ? refused() : failure.message
+        if (live && ed.tab.store === store) setCommitError(refusal)
+        else props.app.editFailure.set({ tabId: ed.tab.id, message: refusal })
         return false
       }
+      if (!live || ed.tab.store !== store) return false
       if (closeOnAccept) close()
       return true
     } catch (reason) {
-      if (live && ed.tab.store === store) setCommitError(reason instanceof RequestFailure ? failureMessage(reason) : reason instanceof Error ? reason.message : String(reason))
+      const refusal = reason instanceof RequestFailure ? failureMessage(reason) : refused()
+      if (live && ed.tab.store === store) setCommitError(refusal)
+      else if (props.dispatchEdit !== undefined) props.app.editFailure.set({ tabId: ed.tab.id, message: refusal })
       return false
     } finally {
       if (live) {

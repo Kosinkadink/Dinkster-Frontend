@@ -64,10 +64,11 @@ export function typeProblemWords(type: TypeExpr, form: 'value' | 'name' | 'plura
     return form === 'name' ? name : form === 'plural' ? plural : form === 'one'
       ? `one ${builtin === 'LATENT' ? 'latent value' : builtin === 'STRING' ? 'text value' : name}` : value
   }
-  if (type.kind === 'union') return type.names.map((name) => typeProblemWords(typeExprFromTypeId(name), form, names)).join(' or ')
-  if (type.kind === 'variable') return type.allowedTypes?.length
-    ? type.allowedTypes.map((allowed) => typeProblemWords(allowed, form, names)).join(' or ')
-    : 'any type'
+  if (type.kind === 'union' || type.kind === 'variable') {
+    const alternatives = type.kind === 'union' ? type.names.map(typeExprFromTypeId) : type.allowedTypes ?? []
+    const words = alternatives.map((allowed) => typeProblemWords(allowed, form, names))
+    return words.length > 1 ? `${words.slice(0, -1).join(', ')} or ${words.at(-1)}` : words[0] ?? 'any type'
+  }
   if (type.kind === 'wildcard') return 'any type'
   if (type.kind === 'record') {
     const label = recordTypeLabel(type)

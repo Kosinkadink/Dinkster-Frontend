@@ -17,13 +17,14 @@ import { useAppMessage, useModelKindLabel } from './locale.js'
 import { placeLabel } from './storage-places.js'
 import { desktopFileBridge } from './desktop-bridge.js'
 import { ModelProvider, type ModelProviderConnection } from './ModelProvider.js'
+import { ModelLicenseSettings } from './ModelLicenseSettings.js'
 import { createFolderChooser } from './ChooseFolder.js'
 import { copyText, createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductInlineProblem, ProductReservedControl, ProductPageLoad, ProductButton as SharedButton, ProductField as SharedField, ProductPathInput, ProductSelect as SharedSelect, ProductSwitch, ProductTextInput as SharedInput, useProductStrings } from '@dinkster/ui'
 import { failureMessage, folderFailureMessage, pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
 
 export function ModelSettings(props: {
-  readonly connection: Pick<DinksterConnection, 'fetchModelSettings' | 'updateModelSettings' | 'setModelLocationEnabled' | 'onMountsChanged' | 'principalGeneration'> & Partial<Pick<DinksterConnection, 'inspectModelFolder'>>
+  readonly connection: Pick<DinksterConnection, 'fetchModelSettings' | 'updateModelSettings' | 'setModelLocationEnabled' | 'onMountsChanged' | 'principalGeneration'> & Partial<Pick<DinksterConnection, 'inspectModelFolder' | 'fetchModelLicenseSettings' | 'updateModelLicenseSettings'>>
   readonly providerConnection?: ModelProviderConnection
   readonly visibilityConnection?: Pick<DinksterConnection, 'unhideModel'>
   readonly backendUrl?: string
@@ -292,6 +293,9 @@ export function ModelSettings(props: {
       <ProductPageLoad page={page} read={settingsRead()} loadingLabel={message('projectFolders.loading')}>
       <Show when={state()}>{(current) => <>
         <p>{message('modelSettings.project')}</p>
+        <Show when={props.connection.fetchModelLicenseSettings && props.connection.updateModelLicenseSettings}>
+          <ModelLicenseSettings connection={props.connection as Pick<DinksterConnection, 'fetchModelLicenseSettings' | 'updateModelLicenseSettings' | 'principalGeneration'>} />
+        </Show>
         <Show when={props.visibilityConnection}>
           <section data-testid="hidden-models" ref={(element) => {
             if (props.focusHiddenModels) queueMicrotask(() => { if (element.isConnected) element.scrollIntoView({ block: 'start' }) })

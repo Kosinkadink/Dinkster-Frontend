@@ -65,6 +65,30 @@ export function subgraphDefIdOf(nodeType: string): string | undefined {
   return nodeType.startsWith(SUBGRAPH_PREFIX) ? nodeType.slice(1) : undefined
 }
 
+/** Resolve a concrete instance path without falling back to a shared definition. */
+export function graphAtInstancePath(doc: WorkflowDocument, path: readonly string[]): GraphDef | undefined {
+  let graph = doc.graphs[doc.root]
+  for (const hop of path) {
+    const node = graph !== undefined && Object.hasOwn(graph.nodes, hop) ? graph.nodes[hop] : undefined
+    const childId = node && subgraphDefIdOf(node.type)
+    graph = childId !== undefined && Object.hasOwn(doc.graphs, childId) ? doc.graphs[childId] : undefined
+  }
+  return graph
+}
+
+/** Where a concrete owner passes through a definition; path.length names its terminal node. */
+export function occurrenceGraphDepth(doc: WorkflowDocument, owner: OccurrenceRef, graphId: string): number | undefined {
+  let graph = doc.graphs[doc.root]
+  for (let depth = 0; graph !== undefined; depth++) {
+    if (graph.id === graphId) return depth
+    const hop = owner.instancePath[depth]
+    const node = hop !== undefined && Object.hasOwn(graph.nodes, hop) ? graph.nodes[hop] : undefined
+    const childId = node && subgraphDefIdOf(node.type)
+    graph = childId !== undefined && Object.hasOwn(doc.graphs, childId) ? doc.graphs[childId] : undefined
+  }
+  return undefined
+}
+
 export function checkDocument(doc: WorkflowDocument): readonly Diagnostic[] {
   const diags: Diagnostic[] = []
 
@@ -279,6 +303,14 @@ function projectedDeliveryEndpoints(
 }
 
 function checkOccurrenceTopologies(doc: WorkflowDocument, diags: Diagnostic[]): void {
+  for (const [key, state] of Object.entries(doc.occurrenceListCounts ?? {})) {
+    const graph = graphAtInstancePath(doc, state.owner.instancePath)
+    if (key !== occurrenceKey(state.owner) || state.owner.instancePath.length === 0 ||
+        graph?.id !== state.graphId || graph.nodes[state.owner.node] === undefined) {
+      diags.push(diag('error', 'invariant', 'doc.occurrenceListCounts.ownerInvalid',
+        `stored list counts ${JSON.stringify(key)} do not resolve to their node occurrence`))
+    }
+  }
   for (const [key, topology] of Object.entries(doc.occurrenceTopologies ?? {})) {
     const where = `[occurrence topology ${JSON.stringify(key)}]`
     if (occurrenceKey(topology.owner) !== key) {
@@ -308,7 +340,16 @@ function checkOccurrenceTopologies(doc: WorkflowDocument, diags: Diagnostic[]): 
       ))
       continue
     }
-    const body = doc.graphs[topology.bodyGraph]!
+    const definition = doc.graphs[topology.bodyGraph]!
+    const body = { ...definition, reroutes: { ...definition.reroutes, ...topology.reroutes } }
+    for (const [id, reroute] of Object.entries(topology.reroutes ?? {})) {
+      const parsed = parseAllocatedId(id)
+      const cursor = parsed?.actor === undefined ? topology.nextOrdinal : actorCursorOf(topology.actorCursors, parsed.actor)
+      if (id !== reroute.id || containsNul(id) || definition.reroutes[id] !== undefined || definition.nodes[id] !== undefined ||
+          parsed !== undefined && parsed.ordinal >= cursor) {
+        diags.push(diag('error', 'invariant', 'doc.occurrenceTopology.rerouteIdentity', `${where} has an invalid or colliding junction '${id}'`))
+      }
+    }
     if (topologyIdentityContainsNul(key, topology)) {
       diags.push(diag(
         'error',
@@ -355,8 +396,7 @@ function checkOccurrenceTopologies(doc: WorkflowDocument, diags: Diagnostic[]): 
       for (const [side, endpoint] of [['from', link.from], ['to', link.to]] as const) {
         if (endpoint.kind === 'body') {
           if (side === 'from' && isPortEndpoint(endpoint.endpoint) &&
-              endpoint.endpoint.node === '$region' && endpoint.endpoint.port === 'index' &&
-              chain[chain.length - 1]!.node.region !== undefined) continue
+              endpoint.endpoint.node === '$region' && endpoint.endpoint.port === 'index') continue
           if (side === 'to' && isPortEndpoint(endpoint.endpoint) &&
               endpoint.endpoint.node === '$region' && endpoint.endpoint.port === 'until' &&
               chain[chain.length - 1]!.node.region?.kind === 'repeat') continue
@@ -641,6 +681,9 @@ function checkGraphDef(doc: WorkflowDocument, defId: string, def: GraphDef, diag
         }
         for (const b of [item.binds, ...(item.alsoBinds ?? [])]) {
           if (b.kind === 'unbound') {
+            if (b.fromInput !== undefined && (side !== 'outputs' ||
+                !boundaryItems(def.boundary, 'inputs').some((input) => input.id === b.fromInput)))
+              diags.push(diag('error', 'invariant', 'doc.boundary.missingInput', where(`boundary '${item.id}' passes through a missing input`)))
             if (item.alsoBinds !== undefined || item.promoted !== undefined) diags.push(diag('error', 'invariant', 'doc.boundary.unbound', where(`unattached boundary '${item.id}' cannot fan out or promote a widget`)))
             if (b.viaReroute !== undefined && (def.reroutes[b.viaReroute] === undefined ||
                 side === 'inputs' && (drivenReroutes.has(b.viaReroute) || boundaryReroutes.has(b.viaReroute))))

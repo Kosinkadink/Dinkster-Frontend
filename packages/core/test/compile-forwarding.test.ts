@@ -240,6 +240,21 @@ describe('unavailable boundary routes', () => {
     }
   })
 
+  it('reports a wired inactive boundary input once without calling its source muted', () => {
+    const doc = docOf({
+      g0: { nodes: { source: { type: 'Src' }, wired: { type: '#sub' }, unwired: { type: '#sub' } },
+        links: [[['source', 'out'], ['wired', 'in']]] },
+      sub: { nodes: { choice: { type: 'Choice', dynamic: { mode: { selected: 'off' } } } },
+        boundary: { inputs: [{ id: 'in', binds: { kind: 'port', node: 'choice', port: 'mode.in' } }] } },
+    })
+    const result = compile({ ...inputOf(doc), resolve: choiceResolve })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.artifact.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['boundary.branchInactive'])
+    expect(result.artifact.prompt['wired.choice']!.inputs).toEqual({})
+    expect(result.artifact.prompt['unwired.choice']!.inputs).toEqual({})
+  })
+
   it('preserves an inactive output explanation through a bypassed relay', () => {
     const doc = docOf({
       g0: { nodes: { sub: { type: '#sub' }, relay: { type: 'FallbackRelay', mode: 'bypassed' }, sink: { type: 'OptSink' } },

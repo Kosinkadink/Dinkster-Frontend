@@ -550,7 +550,8 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
     <Show when={picking()} keyed>{(request) => <ModalSurface title={t(request.kind === 'workflow' ? 'board.chooseWorkflow' : 'board.chooseBlueprint')}
       modalId="board-card-picker" testId="board-card-picker" onRequestClose={cancelPicker}>
       <div class="library-panel">
-      <CollectionPanel sources={[request.source]} variant="select" defaultMode="list" searchPriority="primary"
+      <CollectionPanel sources={[request.source]} variant="select" defaultMode="list" searchPriority="primary" keepControlsOnError
+        {...(request.kind === 'blueprint' ? { errorMessage: t('board.savedBlueprintsFailed') } : {})}
         renderState={(state) => state.kind === 'empty' ? <ProductEmptyState
           title={t(request.kind === 'workflow' ? 'board.noWorkflows' : 'board.noBlueprints')} /> : undefined}
         detailRail={(entry) => <Show when={entry}>{(selected) => <><aside class="library-detail-rail" data-selected="true">
@@ -575,8 +576,8 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
           value={destination()} disabled={busy()} onChange={setDestination} onAvailabilityChange={setDestinationAvailable} />
         <ProductActionFooter>
           <ProductButton icon={X} type="button" onClick={cancelImport}>{t('canvasImport.cancel')}</ProductButton>
-          <Show when={destinationAvailable()}><ProductButton icon={Images} labels={[t('board.import.busy'), t('board.import.confirm')]} type="button" variant="primary" data-testid="board-import-confirm" ref={focusOnArrival} loading={busy()}
-            onClick={() => void confirmImport()}>{t(busy() ? 'board.import.busy' : 'board.import.confirm')}</ProductButton></Show>
+          <ProductButton icon={Images} labels={[t('board.import.busy'), t('board.import.confirm')]} type="button" variant="primary" data-testid="board-import-confirm" ref={focusOnArrival} disabled={!destinationAvailable() || busy()} loading={busy()}
+            onClick={() => void confirmImport()}>{t(busy() ? 'board.import.busy' : 'board.import.confirm')}</ProductButton>
         </ProductActionFooter>
       </div>
       <ProductScrollbar />

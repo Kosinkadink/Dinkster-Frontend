@@ -146,7 +146,9 @@ function checkBoundaryBinding(c: ShapeChecker, v: unknown, path: string): void {
   const kind = binding['kind']
   if (kind === 'unbound') {
     checkTypeExpr(c, binding['type'], `${path}.type`)
+    if (binding['fromInput'] !== undefined) c.str(binding['fromInput'], `${path}.fromInput`, { nonEmpty: true })
     if (binding['viaReroute'] !== undefined) c.str(binding['viaReroute'], `${path}.viaReroute`, { nonEmpty: true })
+    if (binding['fromInput'] !== undefined && binding['viaReroute'] !== undefined) c.fail(path, 'cannot source both an input and a junction')
     for (const field of ['node', 'port', 'tap']) {
       if (binding[field] !== undefined) c.fail(`${path}.${field}`, `invalid on kind '${kind}'`)
     }
@@ -177,6 +179,7 @@ function checkBoundaryItem(c: ShapeChecker, v: unknown, path: string, side: 'inp
   const primaryBinding = typeof v['binds'] === 'object' && v['binds'] !== null
     ? v['binds'] as Record<string, unknown>
     : undefined
+  if (primaryBinding?.['fromInput'] !== undefined && side !== 'outputs') c.fail(`${path}.binds.fromInput`, 'only boundary outputs can pass through an input')
   if (primaryBinding?.['kind'] === 'unbound') {
     if (v['alsoBinds'] !== undefined) c.fail(`${path}.alsoBinds`, 'an unattached boundary cannot fan out')
     if (v['promoted'] !== undefined) c.fail(`${path}.promoted`, 'an unattached boundary has no widget to promote')
@@ -467,6 +470,9 @@ function checkOccurrenceTopology(c: ShapeChecker, v: unknown, path: string): voi
   if (!c.obj(v, path)) return
   checkOccurrenceRef(c, v['owner'], `${path}.owner`)
   c.str(v['bodyGraph'], `${path}.bodyGraph`, { nonEmpty: true })
+  if (v['reroutes'] !== undefined && c.obj(v['reroutes'], `${path}.reroutes`)) {
+    for (const [key, reroute] of Object.entries(v['reroutes'])) checkReroute(c, reroute, `${path}.reroutes.${key}`)
+  }
   if (c.obj(v['links'], `${path}.links`)) {
     for (const [key, link] of Object.entries(v['links'])) {
       const p = `${path}.links.${key}`
@@ -517,6 +523,21 @@ export function validateBoundaryBindingShape(json: unknown): readonly Diagnostic
 export function validateOccurrenceTopologyShape(json: unknown): readonly Diagnostic[] {
   const c = new ShapeChecker()
   checkOccurrenceTopology(c, json, '$.occurrenceTopology')
+  return c.diags
+}
+
+function checkOccurrenceListCounts(c: ShapeChecker, state: unknown, path: string): void {
+  if (!c.obj(state, path)) return
+  checkOccurrenceRef(c, state['owner'], `${path}.owner`)
+  c.str(state['graphId'], `${path}.graphId`, { nonEmpty: true })
+  if (c.obj(state['counts'], `${path}.counts`)) {
+    for (const [field, count] of Object.entries(state['counts'])) c.int(count, `${path}.counts.${field}`, 0)
+  }
+}
+
+export function validateOccurrenceListCountsShape(json: unknown): readonly Diagnostic[] {
+  const c = new ShapeChecker()
+  checkOccurrenceListCounts(c, json, '$.occurrenceListCounts')
   return c.diags
 }
 
@@ -614,6 +635,21 @@ function checkNodeView(c: ShapeChecker, v: unknown, path: string): void {
     if (v['frame']['width'] !== undefined) c.num(v['frame']['width'], `${path}.frame.width`)
     if (v['frame']['height'] !== undefined) c.num(v['frame']['height'], `${path}.frame.height`)
     if (v['frame']['origin'] !== undefined) checkVec2(c, v['frame']['origin'], `${path}.frame.origin`)
+    if (v['frame']['header'] !== undefined && c.obj(v['frame']['header'], `${path}.frame.header`)) {
+      c.num(v['frame']['header']['x'], `${path}.frame.header.x`)
+      c.num(v['frame']['header']['width'], `${path}.frame.header.width`)
+      c.num(v['frame']['header']['stripWidth'], `${path}.frame.header.stripWidth`)
+    }
+    for (const key of ['neighbours', 'boundaryNeighbours']) {
+      if (v['frame'][key] === undefined || !c.obj(v['frame'][key], `${path}.frame.${key}`)) continue
+      for (const [id, entry] of Object.entries(v['frame'][key])) {
+        const entryPath = `${path}.frame.${key}.${id}`
+        if (key === 'boundaryNeighbours' && id !== 'inputs' && id !== 'outputs') c.fail(entryPath, 'expected inputs or outputs')
+        if (!c.obj(entry, entryPath)) continue
+        if (entry['before'] !== undefined) checkVec2(c, entry['before'], `${entryPath}.before`)
+        checkVec2(c, entry['after'], `${entryPath}.after`)
+      }
+    }
   }
   c.optBool(v['collapsed'], `${path}.collapsed`)
   if (v['views'] !== undefined && c.obj(v['views'], `${path}.views`)) {
@@ -621,6 +657,9 @@ function checkNodeView(c: ShapeChecker, v: unknown, path: string): void {
   }
   if (v['textLines'] !== undefined && c.obj(v['textLines'], `${path}.textLines`)) {
     for (const [k, lines] of Object.entries(v['textLines'])) c.num(lines, `${path}.textLines.${k}`)
+  }
+  if (v['listCountAnswers'] !== undefined && c.obj(v['listCountAnswers'], `${path}.listCountAnswers`)) {
+    for (const [k, count] of Object.entries(v['listCountAnswers'])) c.int(count, `${path}.listCountAnswers.${k}`, 0)
   }
   c.optBool(v['previewFolded'], `${path}.previewFolded`)
   c.optBool(v['minimizedPreviewOpen'], `${path}.minimizedPreviewOpen`)
@@ -698,6 +737,8 @@ function checkGraphView(c: ShapeChecker, v: unknown, path: string): void {
       }
       if (!c.obj(b, p)) continue
       checkVec2(c, b['position'], `${p}.position`)
+      if (b['width'] !== undefined && c.num(b['width'], `${p}.width`) && b['width'] <= 0)
+        c.fail(`${p}.width`, 'expected width > 0')
       c.optExt(b['ext'], `${p}.ext`)
     }
   }
@@ -725,6 +766,12 @@ function checkView(c: ShapeChecker, v: unknown, path: string): void {
   if (!c.obj(v, path)) return
   if (c.obj(v['graphs'], `${path}.graphs`)) {
     for (const [k, g] of Object.entries(v['graphs'])) checkGraphView(c, g, `${path}.graphs.${k}`)
+  }
+  if (v['occurrenceReroutes'] !== undefined && c.obj(v['occurrenceReroutes'], `${path}.occurrenceReroutes`)) {
+    for (const [owner, reroutes] of Object.entries(v['occurrenceReroutes'])) {
+      const p = `${path}.occurrenceReroutes.${owner}`
+      if (c.obj(reroutes, p)) for (const [id, view] of Object.entries(reroutes)) checkRerouteView(c, view, `${p}.${id}`)
+    }
   }
   if (v['surfaces'] !== undefined && c.obj(v['surfaces'], `${path}.surfaces`)) {
     for (const [k, s] of Object.entries(v['surfaces'])) c.obj(s, `${path}.surfaces.${k}`)
@@ -842,6 +889,11 @@ export function validateDocumentShape(
       c.obj(json['occurrenceTopologies'], '$.occurrenceTopologies')) {
     for (const [key, topology] of Object.entries(json['occurrenceTopologies']))
       checkOccurrenceTopology(c, topology, `$.occurrenceTopologies.${key}`)
+  }
+  if (json['occurrenceListCounts'] !== undefined && c.obj(json['occurrenceListCounts'], '$.occurrenceListCounts')) {
+    for (const [key, state] of Object.entries(json['occurrenceListCounts'])) {
+      checkOccurrenceListCounts(c, state, `$.occurrenceListCounts.${key}`)
+    }
   }
   if (json['surfaces'] !== undefined && c.obj(json['surfaces'], '$.surfaces')) {
     for (const [k, s] of Object.entries(json['surfaces'])) checkSurface(c, s, `$.surfaces.${k}`)

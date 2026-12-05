@@ -567,3 +567,79 @@ test('region roles and continuation settings remain occurrence-owned', async ({ 
     reopened: { kind: 'compact' },
   })
 })
+
+test('an entered outer counter replaces an inner counter through an open frame with one Undo', async ({ page }) => {
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{
+      type: 'CounterInt', displayName: 'Counter int', category: 'test', source: 'v3', isOutputNode: true,
+      body: [
+        { kind: 'input', id: 'value', type: { kind: 'concrete', name: 'INT' }, optional: false,
+          widget: { widgetType: 'INT', default: 0, options: {} } },
+        { kind: 'output', id: 'result', type: { kind: 'concrete', name: 'INT' } },
+      ],
+    }])
+    const region = { kind: 'repeat', countPort: '$times' }
+    const graph = (id: string, nodes: unknown, output?: string) => ({
+      id, name: id, nodes, links: {}, nets: {}, reroutes: {}, nextOrdinal: 10,
+      boundary: { body: output === undefined ? [] : [
+        { kind: 'output', id: 'result', binds: { kind: 'port', node: output, port: 'result' } },
+      ] },
+    })
+    const diagnostics = await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'nested-counters', root: 'root',
+      graphs: {
+        root: graph('root', { outer: { id: 'outer', type: '#outer', values: { $times: 2 }, region } }),
+        outer: graph('outer', { inner: { id: 'inner', type: '#inner', values: { $times: 3 }, region } }, 'inner'),
+        inner: graph('inner', { int: { id: 'int', type: 'CounterInt', values: { value: 0 } } }, 'int'),
+      },
+      occurrenceTopologies: { 'outer.inner': {
+        owner: { instancePath: ['outer'], node: 'inner' }, bodyGraph: 'inner', nextOrdinal: 1,
+        links: { l0: { id: 'l0', from: { kind: 'body', endpoint: { node: '$region', port: 'index' } },
+          to: { kind: 'body', endpoint: { node: 'int', port: 'value' } } } },
+      } },
+      view: { graphs: {
+        root: { nodes: { outer: { position: { x: 100, y: 100 } } } },
+        outer: { nodes: { inner: { position: { x: 450, y: 120 }, frame: { open: true } } },
+          boundary: { inputs: { position: { x: 40, y: 120 } }, outputs: { position: { x: 950, y: 120 } } } },
+        inner: { nodes: { int: { position: { x: 30, y: 80 } } } },
+      } },
+    } as never, 'Nested counters')
+    if (diagnostics.length) throw new Error(JSON.stringify(diagnostics))
+  })
+  await expect.poll(() => page.evaluate(() => 'status' in window.__dinksterTest!.app.activeTab()!.store)).toBe(true)
+  await page.evaluate(() => {
+    const tab = window.__dinksterTest!.app.activeTab()!
+    tab.instancePath.set(['outer'])
+    tab.graphStack.set(['root', 'outer'])
+  })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .some((node) => node.source?.nodeId === 'int'))).toBe(true)
+  await identityViewport(page)
+  const before = await activeDoc(page)
+  const points = await page.evaluate(() => {
+    const scene = window.__dinksterTest!.renderer!.getScene()
+    const inputs = scene.boundaryNodes.find((node) => node.side === 'inputs')!
+    const counter = inputs.layout.pins.find((pin) => pin.portId === '@region:index')!
+    const int = scene.nodes.find((node) => node.source?.nodeId === 'int')!
+    const value = int.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === 'value')!
+    const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    return { from: { x: rect.left + inputs.x + inputs.layout.width, y: rect.top + inputs.y + counter.y },
+      to: { x: rect.left + int.x, y: rect.top + int.y + value.y } }
+  })
+  await page.mouse.move(points.from.x, points.from.y)
+  await page.mouse.down()
+  await page.mouse.move(points.to.x, points.to.y, { steps: 20 })
+  await page.mouse.up()
+  await expect.poll(async () => Object.keys((await activeDoc(page)).occurrenceTopologies?.outer?.links ?? {}).length).toBe(1)
+  expect(Object.values((await activeDoc(page)).occurrenceTopologies?.['outer.inner']?.links ?? {})).toEqual([])
+  const compiled = await page.evaluate(() => window.__dinksterTest!.app.compileTab(window.__dinksterTest!.app.activeTab()!))
+  expect(compiled?.ok, JSON.stringify(compiled)).toBe(true)
+  await page.keyboard.press('Control+z')
+  await expect.poll(async () => Object.keys((await activeDoc(page)).occurrenceTopologies?.outer?.links ?? {}).length).toBe(0)
+  const undone = await activeDoc(page)
+  expect(undone.graphs).toEqual(before.graphs)
+  expect(undone.occurrenceTopologies?.['outer.inner']?.links).toEqual(before.occurrenceTopologies?.['outer.inner']?.links)
+})

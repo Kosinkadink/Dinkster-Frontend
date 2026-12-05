@@ -12,6 +12,7 @@ test('a sandbox refusal opens its installation without changing settings and hid
   await page.route('**/supervisor/**', (route) => {
     const url = new URL(route.request().url())
     if (url.pathname === '/supervisor/status') return route.fulfill({ json: status })
+    if (url.pathname === '/supervisor/projects/default/installation') return route.fulfill({ json: { root } })
     if (url.pathname === '/supervisor/installations') return route.fulfill({ json: {
       installations: [{ root: '/installs/Stable' }, { root }],
     } })
@@ -82,6 +83,7 @@ test('project opening distinguishes unanswered Dinkster from an installation sta
   await page.route('**/supervisor/installations', route => route.fulfill({ json: {
     installations: [{ root, frontend: { wire: 2, selected: null, available: true } }],
   } }))
+  await page.route(`**/supervisor/projects/${project.id}/installation`, route => route.fulfill({ json: { root } }))
   await page.route('**/supervisor/setup**', route => route.fulfill({ json: { activeJob: null } }))
   await page.route('**/supervisor/engine', route => failure === 'start'
     ? route.abort('connectionrefused')
@@ -91,6 +93,7 @@ test('project opening distinguishes unanswered Dinkster from an installation sta
     const path = new URL(route.request().url()).pathname
     if (path === '/api/projects') return route.fulfill({ json: { items: [project], cursor: null } })
     if (path === `/api/projects/${project.id}`) return route.fulfill({ json: { project } })
+    if (path === `/api/projects/${project.id}/needs`) return route.fulfill({ json: { packs: [], extra: [], unknown: [] } })
     return route.fulfill({ status: 503, json: { error: 'engine-not-ready', state: 'stopped' } })
   })
   await page.goto('/')
@@ -100,7 +103,7 @@ test('project opening distinguishes unanswered Dinkster from an installation sta
     await page.getByTestId('projects-open').click()
     const sentence = stage === 'installation' ? 'nightly did not start' : 'Dinkster is not answering'
     await expect(page.locator('[role="option"][data-state="failed"]')).toContainText(sentence)
-    await expect(page.getByRole('alert')).toContainText(`${sentence}, so Mountain lanterns could not open.`)
+    await expect(page.getByRole('alert').filter({ hasText: project.name })).toContainText(`${sentence}, so Mountain lanterns could not open.`)
     await expect(page.getByTestId('projects-open')).toHaveText('Try again')
     const showLog = page.getByRole('button', { name: 'Show log', exact: true })
     if (stage === 'installation') {
@@ -115,19 +118,27 @@ test('project opening distinguishes unanswered Dinkster from an installation sta
   }
 })
 
-test('Projects and editor discovery stay usable while setup planning is unresolved', async ({ page }) => {
+test('Projects and editor discovery do not plan setup for inactive jobs', async ({ page }) => {
   const project = { id: 'default', name: 'Bookshop diorama', created: '2026-01-01T00:00:00Z', revision: 1, deleted: false }
   let retained: null | { state: string } = null
+  let planningRequests = 0
   let finishPlan!: () => void
   const planning = new Promise<void>((resolve) => { finishPlan = resolve })
   await page.route('**/supervisor/status', (route) => route.fulfill({ json: {
     protocol: 1, role: 'home', state: 'stopped', installations: 1,
   } }))
+  await page.route('**/supervisor/projects/default/installation', (route) => route.fulfill({ json: { root: '/installs/bookshop' } }))
+  await page.route('**/supervisor/engine', (route) => route.fulfill({ json: {
+    protocol: 1, role: 'home', state: 'stopped', open: { root: '/installs/bookshop', engine: 'main' },
+  } }))
   await page.route('**/supervisor/installations', (route) => route.fulfill({ json: {
     installations: [{ root: '/installs/bookshop' }],
   } }))
   await page.route('**/supervisor/setup**', async (route) => {
-    if (new URL(route.request().url()).pathname === '/supervisor/setup') await planning
+    if (new URL(route.request().url()).pathname === '/supervisor/setup') {
+      planningRequests++
+      await planning
+    }
     return route.fulfill({ json: { activeJob: retained } })
   })
   await page.route('**/api/**', (route) => {
@@ -146,6 +157,7 @@ test('Projects and editor discovery stay usable while setup planning is unresolv
       await page.goto('/?dinksterProject=default')
       await expect(page.getByTestId('engine-start')).toBeVisible()
       await expect(page.getByTestId('setup-form')).toBeHidden()
+      expect(planningRequests).toBe(0)
     }
   } finally {
     finishPlan()

@@ -111,12 +111,12 @@ export function ProjectImportDialog(props: {
     })()
     const read = () => fresh
     void page.load(read)
-    return { page, read }
+    return { page, projectsPage, read }
   })
   const page = () => load().page
   createEffect(() => {
-    const answer = page().value()
-    if (answer) setProjects(answer.projects)
+    const answer = load().projectsPage.value()
+    if (answer) setProjects(answer)
   })
   const records = () => page().value()?.records ?? []
   const projectId = () => page().value()?.project ?? (selected() || projects()?.[0]?.id || '')
@@ -137,8 +137,8 @@ export function ProjectImportDialog(props: {
   }
 
   return <div class="project-import" data-testid="project-import">
-    <Show when={projects()}>
     <div class="project-import-controls">
+      <Show when={projects()}>
       <ProductSelect options={projects()!.map((project) => ({ id: project.id, label: project.name, value: project.id }))}
         selectedId={projectId()} ariaLabel={message('projectImport.project')}
         selectedLabel={<span class="project-import-project"><ProductIcon icon={Folder} /><span>{projects()?.find((project) => project.id === projectId())?.name}</span></span>}
@@ -148,8 +148,8 @@ export function ProjectImportDialog(props: {
         <ProductSearchInput clearLabel={message('common.clearSearch')} aria-label={props.kind.searchLabel} placeholder={props.kind.searchLabel} value={query()}
           onInput={(event) => setQuery(event.currentTarget.value)} />
       </div>
+      </Show>
     </div>
-    </Show>
     <div class="project-import-results" aria-busy={page().pending()}>
       <ProductPageLoad page={page()} read={() => { setRetry((value) => value + 1); return load().read() }} loadingLabel={message('projectImport.loading')}>
         <div>

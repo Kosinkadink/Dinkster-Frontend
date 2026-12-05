@@ -9,7 +9,7 @@
  */
 import { mkdirSync, readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-import { expect, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, nativeTest as test, openRailPanel, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 const xy = (p: { x: number; y: number }): [number, number] => [p.x, p.y]
 const editorProofDir = process.env['DINKSTER_EXTENSION_EDITOR_PROOF_DIR']
@@ -462,6 +462,7 @@ test('declarative status failures surface once in Problems and clear independent
   await expect(page.locator('[data-host-ui-contribution="demo.broken.status"]')).toHaveCount(0)
   await expect(page.locator('[data-contribution="demo.vhs.preview-enabled"]')).toHaveAttribute('data-active', 'true')
   await expect(page.locator('[data-host-ui-contribution="demo.provider-failure.status"] [role=alert]')).toBeVisible()
+  await openRailPanel(page, 'Problems')
   const providerProblems = page.getByTestId('problems-panel').getByText(/Host UI provider proof failure/)
   await expect(providerProblems).toHaveCount(1)
 

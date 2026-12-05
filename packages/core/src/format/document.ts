@@ -315,8 +315,8 @@ export interface LinkData {
  * position in view state, NO type/values/mode (its effective type is derived
  * by tracing to the real producing output; the compiler lowers reroutes away
  * entirely). At most one link may target a reroute (its driver); any number
- * may leave it (fan-out). Scoped to one graph definition like links, so
- * reroute paths never cross subgraph boundaries by construction.
+ * may leave it (fan-out). Owned by one graph definition or concrete
+ * occurrence, like the links that reference it.
  */
 export interface RerouteData {
   readonly id: RerouteId
@@ -386,6 +386,8 @@ export interface WidgetTapBoundaryBinding {
 export interface UnboundBoundaryBinding {
   readonly kind: 'unbound'
   readonly type: TypeExpr
+  /** An output passing through the named input of this same boundary. */
+  readonly fromInput?: string
   readonly node?: never
   readonly port?: never
   readonly tap?: never
@@ -537,7 +539,9 @@ export const boundaryItems = (boundary: Boundary | undefined, side: 'inputs' | '
 /** An item without any wire to the subgraph's contents, regardless of outside wires. */
 export const isDisconnectedBoundaryItem = (graph: GraphDef, item: BoundaryItem): boolean =>
   ![item.binds, ...item.alsoBinds ?? []].some((binding) => binding.viaReroute !== undefined
-    ? graph.reroutes[binding.viaReroute] !== undefined : binding.kind !== 'unbound' && graph.nodes[binding.node] !== undefined)
+    ? graph.reroutes[binding.viaReroute] !== undefined : binding.kind === 'unbound'
+      ? binding.fromInput !== undefined && boundaryItems(graph.boundary, 'inputs').some((input) => input.id === binding.fromInput)
+      : graph.nodes[binding.node] !== undefined)
 
 /** Buttons in body order, including those inside layout sections. */
 export const boundaryButtons = (boundary: Boundary | undefined): readonly BoundaryButtonEntry[] =>
@@ -669,15 +673,23 @@ export interface OccurrenceTopology {
   readonly owner: OccurrenceRef
   readonly bodyGraph: GraphDefId
   readonly links: Readonly<Record<string, OccurrenceLinkData>>
+  readonly reroutes?: Readonly<Record<string, RerouteData>>
   readonly suppressedDeliveries?: readonly SuppressedDelivery[]
   readonly nextOrdinal: number
   readonly actorCursors?: Readonly<Record<string, number>>
   readonly ext?: ExtData
 }
 
+/** Counts retained by one concrete node, independently of its shared definition. */
+export interface OccurrenceListCounts {
+  readonly owner: OccurrenceRef
+  readonly graphId: GraphDefId
+  readonly counts: Readonly<Record<string, number>>
+}
+
 const boundaryBindingIdentity = (binding: BoundaryBinding): readonly Json[] =>
   binding.kind === 'unbound'
-    ? [binding.kind, binding.type as unknown as Json, ...(binding.viaReroute !== undefined ? [binding.viaReroute] : [])]
+    ? [binding.kind, binding.type as unknown as Json, ...(binding.viaReroute !== undefined ? [binding.viaReroute] : []), ...(binding.fromInput === undefined ? [] : [{ fromInput: binding.fromInput }])]
     : binding.kind === 'widgetTap'
     ? [binding.kind, binding.node, binding.tap, ...(binding.viaReroute !== undefined ? [binding.viaReroute] : [])]
     : [
@@ -764,7 +776,23 @@ export interface NodeViewState {
   /** Manual size override; absent = auto-sized from the row stack. */
   readonly size?: { readonly width: number; readonly height: number }
   /** The placed subgraph opens on its parent canvas; its closed node size stays separate. */
-  readonly frame?: { readonly open: boolean; readonly width?: number; readonly height?: number; readonly origin?: { readonly x: number; readonly y: number } }
+  readonly frame?: {
+    readonly open: boolean
+    readonly width?: number
+    readonly height?: number
+    readonly origin?: { readonly x: number; readonly y: number }
+    /** Header placement retained when adding a wall pin grows only that wall. */
+    readonly header?: { readonly x: number; readonly width: number; readonly stripWidth: number }
+    /** Positions displaced by opening; a person's subsequent move removes its entry. */
+    readonly neighbours?: Readonly<Record<string, {
+      readonly before?: { readonly x: number; readonly y: number }
+      readonly after: { readonly x: number; readonly y: number }
+    }>>
+    readonly boundaryNeighbours?: Readonly<Partial<Record<'inputs' | 'outputs', {
+      readonly before?: { readonly x: number; readonly y: number }
+      readonly after: { readonly x: number; readonly y: number }
+    }>>>
+  }
   readonly collapsed?: boolean
   /** Playback presentation only; absent preferences default to true. */
   readonly video?: { readonly loop: boolean; readonly muted: boolean; readonly autoplay: boolean }
@@ -775,6 +803,8 @@ export interface NodeViewState {
    * input/value key. Absent = the height the widget declares.
    */
   readonly textLines?: Readonly<Record<string, number>>
+  /** Estimate answered by hand, keyed by the concrete instance path and count field. */
+  readonly listCountAnswers?: Readonly<Record<string, number>>
   /** The open node's preview is folded to its caption row. */
   readonly previewFolded?: boolean
   /**
@@ -807,6 +837,10 @@ export interface NodeViewState {
   readonly ext?: ExtData
 }
 
+/** A count field is answered independently in each concrete instance. */
+export const listCountAnswerKey = (instancePath: readonly string[], input: string): string =>
+  JSON.stringify([instancePath, input])
+
 /** A visual grouping rectangle. Membership is stored separately in its graph view. */
 export interface GroupViewState {
   readonly id: string
@@ -834,6 +868,8 @@ export type BoundarySide = 'inputs' | 'outputs'
  */
 export interface BoundaryNodeViewState {
   readonly position: Vec2
+  /** Measured width at this position; Inputs keeps its pin-side edge as rows grow. */
+  readonly width?: number
   readonly ext?: ExtData
 }
 
@@ -917,6 +953,8 @@ export type ViewBookmark = ViewBookmarkBase & (
 
 export interface ViewState {
   readonly graphs: Readonly<Record<string, GraphViewState>>
+  /** Junction positions keyed by their concrete occurrence owner, in body coordinates. */
+  readonly occurrenceReroutes?: Readonly<Record<string, Readonly<Record<string, RerouteViewState>>>>
   /** Control surface placement (panel positions etc.). */
   readonly surfaces?: Readonly<Record<string, JsonObject>>
   /** Numbered camera shortcuts. Key: slot "1".."10". */
@@ -995,6 +1033,8 @@ export interface WorkflowDocument {
    * occurrenceKey(owner) values; validators regenerate rather than parse.
    */
   readonly occurrenceTopologies?: Readonly<Record<string, OccurrenceTopology>>
+  /** Stored list-count fields, keyed by occurrenceKey(owner). */
+  readonly occurrenceListCounts?: Readonly<Record<string, OccurrenceListCounts>>
   readonly surfaces?: Readonly<Record<string, ControlSurfaceData>>
   /**
    * Saved surface id allocation cursor. Retained even without a surface

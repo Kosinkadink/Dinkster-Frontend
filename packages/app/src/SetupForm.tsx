@@ -20,7 +20,7 @@ export type SetupStatus = 'not-set-up' | 'setting-up'
 
 /** The projects page and empty editor use the same process-owned setup job. */
 export function SetupForm(props: {
-  readonly surface: 'projects' | 'editor'
+  readonly surface: 'projects' | 'editor' | 'dialog'
   readonly initialHost?: 'wsl' | undefined
   readonly onInstallation?: (installation: NonNullable<SetupJob['installation']>) => void
   readonly onStatusChange?: ((status: SetupStatus | undefined) => void) | undefined
@@ -222,8 +222,10 @@ export function SetupForm(props: {
       <Show when={setup.plan()}>
         {(plan) => <section class="setup-form">
           <Show when={props.surface === 'editor'}><ProductBrandMark /></Show>
+          <Show when={props.surface !== 'dialog'}>
           <Show when={props.surface === 'projects'} fallback={<h1 class="dinkster-title">{message('setup.editorTitle')}</h1>}>
             <ProductProjectHeader title={message('projects.setup.title')} />
+          </Show>
           </Show>
           <Show when={wslSupported()}><ProductField label={message('installations.host')} layout="responsive">{() =>
             <Show when={!busy() && canChange()} fallback={<span>{isWsl() ? 'WSL2' : 'Windows'}</span>}>
@@ -263,8 +265,8 @@ export function SetupForm(props: {
           </Show>
           <Show when={hostReady()}>
           <ProductField label={message('setup.folder')} layout="responsive"
-            description={isWsl() ? message('wsl.folderDescription') : canChange() && !busy() && folderChooser.available()
-              ? <ProductButton density="panel" icon={Folder} onClick={() => { void chooseFolder() }}>{message('setup.chooseFolder')}</ProductButton> : undefined}>{(attributes) =>
+            description={isWsl() ? message('wsl.folderDescription') : canChange() && !busy() && (!folderChooser.ready() || folderChooser.available())
+              ? <folderChooser.Action label={message('setup.chooseFolder')} disabled={busy()} onClick={() => { void chooseFolder() }} /> : undefined}>{(attributes) =>
             <Show when={isWsl() || busy() || !canChange()} fallback={
             <ProductPathInput {...attributes} aria-label={message('setup.folder')} value={typedRoot() ?? plan().root}
               readOnly={folderChooser.available()}
@@ -338,7 +340,7 @@ export function SetupForm(props: {
               <>
                 <Show when={hostReady() && !busy() && (setup.error() || plan().refusal || canChange() && graphicsWarning() && repairable())}><ProductButton icon={RotateCw} onClick={checkAgain}>{message('setup.retry')}</ProductButton></Show>
                 <Show when={hostReady() && !busy() && canChange() && !plan().variant && !plan().refusal && cpuChoice()}>{(cpu) => <ProductButton icon={Cpu} onClick={() => { void setup.refresh({ root: plan().root, channel: plan().channel, variant: cpu().variant }) }}>{message('setup.useCpu')}</ProductButton>}</Show>
-                <Show when={hostReady() && (isWsl() || folderChooser.ready()) && setup.canStart() && !busy() && typedRoot() === plan().root}><ProductButton icon={Wrench} intent="add" fill="solid" onClick={() => { if (hostReady() && (isWsl() || folderChooser.ready())) void setup.start() }}>{message('setup.start')}</ProductButton></Show>
+                <Show when={hostReady() && setup.canStart() && !busy() && typedRoot() === plan().root}><ProductButton icon={Wrench} intent="add" fill="solid" onClick={() => { if (hostReady()) void setup.start() }}>{message('setup.start')}</ProductButton></Show>
               </>
             }><Show when={!setup.changing() && setup.job()?.state !== 'cancelling'}><ProductButton icon={X} onClick={() => void setup.cancel()}>{message('setup.cancel')}</ProductButton></Show></Show>
           </div>

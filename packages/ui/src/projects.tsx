@@ -428,7 +428,7 @@ export function ProductProjectHeader(props: {
         <h2 class="dinkster-title">{props.title}</h2>
         <Show when={props.subtitle}>
           <p class="dinkster-description">
-            {props.subtitle}
+            <span>{props.subtitle}</span>
             <Show when={props.detail}>
               <span class="dinkster-project-header-detail">{props.detail}</span>
             </Show>

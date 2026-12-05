@@ -20,7 +20,7 @@ import {
   elaborateInterface,
   elabOutputsOf,
 } from '@dinkster/core'
-import { recordedTextOutputForNode, type RecordedTextOutput } from './data-lens.js'
+import { recordedTextOutputForNode, recordedTextOutputTargetsForNode, type RecordedTextOutput } from './data-lens.js'
 import { isModel3dMime } from './model3d-mime.js'
 import { declaredPreviewCandidates, fetchPeekRendition, ImageBatchUnsupportedError, MEDIA_VALIDATION_BUDGET_MS, peekCandidatesFor, type PeekCandidate } from './peek-preview.js'
 import { executedImageInventory, type ExecutedImage, type ExecutedImageBatch } from './executed-image-inventory.js'
@@ -179,6 +179,11 @@ export interface PreviewLoader {
    * decode-once cache, so ring slots age out with everything else.
    */
   resolveFrame?(key: string, payload: Blob | ArrayBuffer): CanvasImageSource | undefined
+  /**
+   * Cached non-inline STRING output loaded through GET /api/values, or
+   * undefined while one is kicked off (deduped). Calls onDecoded when loaded.
+   */
+  resolveText?(key: string, load: (signal?: AbortSignal) => Promise<string | undefined>): string | undefined
   /** True after a content-addressed asset decode failed definitively. */
   unavailable?(source: PreviewSource): boolean
   dispose?(): void
@@ -334,6 +339,43 @@ function ringAnimationFor(
   return { frames, fps: ring.fps }
 }
 
+async function fetchRecordedText(
+  values: DinksterValuesClient,
+  jobId: string,
+  targets: readonly { readonly runtimeId: string; readonly outputId: string }[],
+  signal?: AbortSignal,
+): Promise<string | undefined> {
+  const texts = new Set<string>()
+  for (const target of targets) {
+    const query = { jobId, nodeId: target.runtimeId, outputId: target.outputId }
+    const peek = await values.peek(query, signal === undefined ? {} : { signal })
+    if (!peek.available) {
+      throw Object.assign(new Error(peek.error), {
+        negativeCache: [400, 404, 406, 410].includes(peek.status),
+      })
+    }
+    if (typeof peek.descriptor.value === 'string') {
+      texts.add(peek.descriptor.value)
+    } else {
+      const info = peek.renditions.find((entry) => entry.kind === 'text')
+      if (info === undefined) return undefined
+      const result = await values.rendition(query, info.kind, {
+        descriptor: peek.descriptor,
+        ...(info.version === undefined ? {} : { rendererVersion: info.version }),
+        ...(signal === undefined ? {} : { signal }),
+      })
+      if (!result.available) {
+        throw Object.assign(new Error(result.error), {
+          negativeCache: [400, 404, 406, 410].includes(result.status),
+        })
+      }
+      texts.add(new TextDecoder().decode(result.bytes))
+    }
+    if (texts.size > 1) return undefined
+  }
+  return texts.size === 1 ? [...texts][0]! : undefined
+}
+
 /**
  * Derives the preview surface shared by the graph and App views. Declared
  * text previews use recorded strings; otherwise media wins over automatic
@@ -361,15 +403,32 @@ export function deriveNodePreviewSurface(args: {
   readonly outputIndex?: (key: string) => number
 }): NodePreviewSurface {
   const { exec } = args
+  const resolveRecordedText = (selectedOutputIds?: readonly string[]): RecordedTextOutput | null => {
+    const context = {
+      execNodes: exec?.nodes,
+      runtimeIdsOf: args.runtimeIdsOf,
+      frozen: args.frozen,
+      exactProducer: args.exactProducer,
+    }
+    const inline = recordedTextOutputForNode({ id: args.nodeId, isSubgraph: args.isSubgraph }, context, selectedOutputIds)
+    if (inline !== null) return inline
+    if (args.running || args.values === undefined || exec === undefined || args.loader.resolveText === undefined) return null
+    const pending = recordedTextOutputTargetsForNode({ id: args.nodeId, isSubgraph: args.isSubgraph }, context, selectedOutputIds)
+    if (pending === null) return null
+    const values = args.values
+    const jobId = exec.ref.prompt
+    const key = `text:${JSON.stringify([exec.key, pending.targets])}`
+    const loaded = args.loader.resolveText(key, (signal) => fetchRecordedText(values, jobId, pending.targets, signal))
+    if (loaded === undefined) return null
+    return pending.stale ? { text: loaded, stale: true } : { text: loaded }
+  }
   const elaborated = args.elaborated ?? (args.schema === undefined ? undefined : elaborateInterface(args.schema, { values: {} }))
   const outputs = elaborated === undefined ? [] : elabOutputsOf(elaborated)
     .filter((item) => item.kept === undefined && item.wireable !== false).map((item) => item.spec)
   const textOutputs = outputs.filter((output) =>
     output.preview === true && output.type.kind === 'concrete' && output.type.name === 'STRING')
   if (textOutputs.length > 0) {
-    const text = recordedTextOutputForNode(
-      { id: args.nodeId, isSubgraph: args.isSubgraph },
-      { execNodes: exec?.nodes, runtimeIdsOf: args.runtimeIdsOf, frozen: args.frozen, exactProducer: args.exactProducer },
+    const text = resolveRecordedText(
       args.runtimeIds.flatMap((runtimeId) => textOutputs.map((output) =>
         exec?.artifact?.provenance.outputAliases?.[runtimeId]?.[output.id] ?? output.id)),
     )
@@ -479,15 +538,7 @@ export function deriveNodePreviewSurface(args: {
     }
   }
   if (source === undefined) {
-    const text = recordedTextOutputForNode(
-      { id: args.nodeId, isSubgraph: args.isSubgraph },
-      {
-        execNodes: exec?.nodes,
-        runtimeIdsOf: args.runtimeIdsOf,
-        frozen: args.frozen,
-        exactProducer: args.exactProducer,
-      },
-    )
+    const text = resolveRecordedText()
     return text === null ? {} : { text }
   }
   const decoded = args.loader.resolve(source)
@@ -563,6 +614,9 @@ export function createPreviewLoader(deps: {
 }): PreviewLoader & { dispose(): void } {
   const cache = new Map<string, NodePreview>()
   const pending = new Map<string, symbol>()
+  const textCache = new Map<string, string>()
+  const textMisses = new Set<string>()
+  const textPending = new Map<string, { readonly claim: symbol; readonly controller: AbortController }>()
   const peekMisses = new Set<string>()
   const imageMisses = new Set<string>()
   const imageBatches = new Map<string, ExecutedImageBatch>()
@@ -1157,6 +1211,39 @@ export function createPreviewLoader(deps: {
       return undefined
     },
 
+    resolveText(key, load) {
+      if (disposed) return undefined
+      const cached = textCache.get(key)
+      if (cached !== undefined) return cached
+      if (textMisses.has(key) || textPending.has(key)) return undefined
+      const claim = Symbol(key)
+      const controller = new AbortController()
+      textPending.set(key, { claim, controller })
+      load(controller.signal)
+        .then((value) => {
+          if (disposed || controller.signal.aborted) return
+          if (typeof value === 'string') {
+            if (textCache.size >= PREVIEW_CACHE_MAX) textCache.delete(textCache.keys().next().value!)
+            textCache.set(key, value)
+            deps.onDecoded()
+            return
+          }
+          if (textMisses.size >= PEEK_MISS_MAX) textMisses.clear()
+          textMisses.add(key)
+        })
+        .catch((e: unknown) => {
+          if (disposed || controller.signal.aborted) return
+          if ((e as { negativeCache?: boolean } | null)?.negativeCache === true) {
+            if (textMisses.size >= PEEK_MISS_MAX) textMisses.clear()
+            textMisses.add(key)
+          }
+        })
+        .finally(() => {
+          if (textPending.get(key)?.claim === claim) textPending.delete(key)
+        })
+      return undefined
+    },
+
     resolve(source) {
       if (disposed) return undefined
       const cancellationKey = source.cancellationKey ?? source.key
@@ -1216,6 +1303,10 @@ export function createPreviewLoader(deps: {
       disposed = true
       for (const request of requests.values()) request.controller.abort()
       requests.clear()
+      for (const request of textPending.values()) request.controller.abort()
+      textPending.clear()
+      textCache.clear()
+      textMisses.clear()
       imageBatches.clear()
       imageRefusals.clear()
       for (const old of cache.values()) release(old)

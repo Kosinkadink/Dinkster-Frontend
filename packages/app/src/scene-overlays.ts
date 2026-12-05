@@ -44,6 +44,7 @@ import {
   asPortId,
   boundaryItems,
   buildGraphConnectivity,
+  combineListCountFacts,
   diag,
   deriveGlslMirrorBindings,
   deriveMirrorEstimates,
@@ -53,6 +54,7 @@ import {
   isDeprecated,
   isMathExpressionGrammar,
   outputsOf,
+  parseListTypeId,
   parseDinksterRuntimePath,
   parseOccurrenceKey,
   supportsFormulaMirror,
@@ -62,12 +64,14 @@ import {
   runtimeIdsFor,
   subgraphDefIdOf,
   type CompanionSourceMap,
+  type CompileArtifact,
   type Diagnostic,
   type GraphDef,
   type Json,
   type RegionOutputMetadata,
   type NodeProgress,
   type NodeSchema,
+  type OccurrenceListCountEstimate,
   type NodeDecoration,
   type NodeDecorationContribution,
   type ValueDiagnostic,
@@ -76,6 +80,7 @@ import {
   inputsOf,
 } from '@dinkster/core'
 import { imageAssetRefsOf, type DinksterValuesClient, type ExecutionLogEntry, type ExecutionState } from '@dinkster/client'
+import { pictureDescriptorFacts } from './video-frames.js'
 import { deriveCompanions, liveExactnessFor, recordedProducerDisplay } from './companion-display.js'
 import { displayCompanionSources, type DisplayCompanionSnapshot } from './display-companion-sources.js'
 import { projectExecutionNodeStates, projectRegionIterationLabels } from './execution-projection.js'
@@ -207,6 +212,55 @@ function eachRecordedAutomaticRow(
       if (found !== undefined) visit(node, row, found.record)
     }
   }
+}
+
+/** Pruned producers have no summaries; their decisions need an unchanged execution document. */
+export function lastRunListCountChoices(
+  live: CompileArtifact | undefined,
+  execution: Pick<ExecutionState, 'artifact' | 'ref'> | undefined,
+): CompileArtifact['listCountChoices'] {
+  const ran = execution?.artifact
+  if (live === undefined || ran === undefined || execution === undefined ||
+      live.connection !== execution.ref.connection || ran.connection !== execution.ref.connection ||
+      live.snapshot.lineage !== ran.snapshot.lineage || live.schemaHash !== ran.schemaHash ||
+      live.semanticHash !== ran.semanticHash) return undefined
+  return ran.listCountChoices
+}
+
+/** Held output summaries remain estimates, and only for an unchanged producer recipe. */
+export function lastRunListCounts(
+  live: CompileArtifact | undefined,
+  execution: Pick<ExecutionState, 'artifact' | 'ref' | 'nodes'> | undefined,
+): Readonly<Record<string, Readonly<Record<string, NonNullable<ReturnType<OccurrenceListCountEstimate>>>>>> | undefined {
+  const ran = execution?.artifact
+  if (live === undefined || ran === undefined || execution === undefined ||
+      live.connection !== execution.ref.connection || ran.connection !== execution.ref.connection ||
+      live.snapshot.lineage !== ran.snapshot.lineage) return undefined
+  const current = liveExactnessFor(live, ran)
+  if (current === undefined) return undefined
+  const result: Record<string, Record<string, NonNullable<ReturnType<OccurrenceListCountEstimate>>>> = {}
+  for (const [key, ids] of Object.entries(ran.provenance.fromSource)) {
+    if (!ids.every((id) => current(id) && live.provenance.fromSource[key]?.includes(id))) continue
+    const ports = new Set(ids.flatMap((id) => {
+      const aliases = Object.entries(ran.provenance.outputAliases?.[id] ?? {})
+      return [...aliases.map(([port]) => port), ...Object.keys(execution.nodes[id]?.outputs ?? {})
+        .filter((output) => !aliases.some(([, runtime]) => runtime === output))]
+    }))
+    for (const port of ports) {
+      const fact = combineListCountFacts(ids.map((id) => {
+        const progress = execution.nodes[id]
+        if (progress?.state !== 'done' && progress?.state !== 'cached') return undefined
+        const output = ran.provenance.outputAliases?.[id]?.[port] ?? port
+        const summary = progress.outputs?.[output]
+        const count = summary?.length
+        return summary === undefined || parseListTypeId(summary.typeId) === undefined || count === undefined ||
+            !Number.isSafeInteger(count) || count < 0 ? undefined
+          : { kind: 'estimate', count, sources: ['last-run'] }
+      }))
+      if (fact?.kind === 'estimate') (result[key] ??= {})[port] = fact
+    }
+  }
+  return result
 }
 
 /**
@@ -653,6 +707,78 @@ export function representedPreviewAssetForNode(
     if (selected?.mediaKind === 'image') return { ...selected, outputId: output.id }
   }
   return undefined
+}
+
+const kindNoun = (typeId: string): string => {
+  const leaf = typeId.includes('.') ? typeId.slice(typeId.lastIndexOf('.') + 1) : typeId
+  return leaf.replaceAll('_', ' ').toLowerCase()
+}
+
+const shapeFromMeta = (typeId: string, meta: unknown): string | undefined => {
+  if (typeId === 'LATENT') {
+    const facts = pictureDescriptorFacts({ typeId, meta })
+    return facts === undefined ? undefined : `${facts.width} x ${facts.height} latent cells`
+  }
+  if (typeof meta !== 'object' || meta === null) return undefined
+  const shape = (meta as { readonly shape?: unknown }).shape
+  if (!Array.isArray(shape) || shape.length === 0 || !shape.every((dim) => typeof dim === 'number')) return undefined
+  return shape.join(' x ')
+}
+
+const formatRecordedNonInlineSummary = (
+  summary: { readonly typeId: string; readonly length?: number | undefined; readonly meta?: unknown },
+  detail: unknown,
+): string => {
+  const detailObj = typeof detail === 'object' && detail !== null ? detail as {
+    readonly meta?: unknown; readonly elements?: readonly unknown[]; readonly elementsTruncated?: boolean
+  } : undefined
+  const inner = parseListTypeId(summary.typeId)
+  if (inner !== undefined && summary.length !== undefined) {
+    const count = summary.length
+    const nested = parseListTypeId(inner) !== undefined
+    const noun = nested ? (count === 1 ? 'list' : 'lists') : `${kindNoun(inner)}${count === 1 ? '' : 's'}`
+    const elements = Array.isArray(detailObj?.elements) ? detailObj.elements : undefined
+    const shapes = elements === undefined || elements.length === 0
+      ? undefined
+      : new Set(elements.map((item) =>
+        typeof item === 'object' && item !== null ? shapeFromMeta(inner, (item as { readonly meta?: unknown }).meta) : undefined))
+    if (shapes !== undefined && !shapes.has(undefined)) {
+      if (shapes.size > 1) return `${count} ${noun}, sizes vary`
+      if (elements?.length === count && detailObj?.elementsTruncated !== true) {
+        return `${count} ${noun} (${[...shapes][0]})`
+      }
+    }
+    return `${count} ${noun}`
+  }
+  const noun = kindNoun(summary.typeId)
+  const shape = shapeFromMeta(summary.typeId, summary.meta) ?? shapeFromMeta(summary.typeId, detailObj?.meta)
+  return shape === undefined ? noun : `${noun} (${shape})`
+}
+
+const recordedNonInlineSummary = (
+  exec: ExecutionState | undefined,
+  runtimeIds: readonly string[],
+  portId: string,
+  frozen: boolean,
+  exactProducer: (runtimeId: string) => boolean,
+): { readonly text: string; readonly stale?: true } | undefined => {
+  if (exec === undefined || runtimeIds.length === 0) return undefined
+  const summaries: string[] = []
+  let exact = true
+  for (const runtimeId of runtimeIds) {
+    const progress = exec.nodes[runtimeId]
+    if (progress === undefined) continue
+    const outputId = exec.artifact?.provenance.outputAliases?.[runtimeId]?.[portId] ?? portId
+    if (progress.unmadeOutputs?.includes(outputId)) return undefined
+    const summary = progress.outputs?.[outputId]
+    if (summary === undefined || summary.value !== undefined) return undefined
+    summaries.push(formatRecordedNonInlineSummary(summary, exec.outputs[runtimeId]?.[outputId]))
+    if (!frozen && !exactProducer(runtimeId)) exact = false
+  }
+  if (summaries.length === 0) return undefined
+  const unique = new Set(summaries)
+  const text = [...unique].join('; ')
+  return exact ? { text } : { text, stale: true }
 }
 
 /** Mirrored nodes in dependency order; cyclic mirror components are omitted. */
@@ -1249,14 +1375,31 @@ export function deriveSceneOverlays(args: {
       ))
       const outputs = nodeInterface === undefined ? [] : elabOutputsOf(nodeInterface)
         .filter((output) => output.spec.mirror !== undefined && output.kept === undefined && output.wireable !== false)
+      const ownIds = previewRuntimeIdsOf(n.id)
+      let staleSummary = false
+      let hasSummary = false
       const lines = outputs.flatMap((output) => {
         const recorded = previewProducerValue(output.address.port)
         const value = recorded !== undefined ? recorded : estimate?.outputs[output.address.port]
-        if (value === undefined) return []
-        const text = typeof value === 'string' ? value : companionText(value)
-        return [outputs.length === 1 ? text : `${output.spec.displayName ?? output.spec.id}: ${text}`]
+        if (value !== undefined) {
+          const text = typeof value === 'string' ? value : companionText(value)
+          return [outputs.length === 1 ? text : `${output.spec.displayName ?? output.spec.id}: ${text}`]
+        }
+        if (!draftAffected.has(n.id)) {
+          const summary = recordedNonInlineSummary(exec, ownIds, output.address.port, args.frozen, exactPreviewProducer)
+          if (summary !== undefined) {
+            hasSummary = true
+            if (summary.stale === true) staleSummary = true
+            return [outputs.length === 1 ? summary.text : `${output.spec.displayName ?? output.spec.id}: ${summary.text}`]
+          }
+        }
+        return []
       })
-      if (lines.length > 0) outputTexts[n.id] = { text: lines.join('\n') }
+      if (lines.length > 0) outputTexts[n.id] = {
+        text: lines.join('\n'),
+        ...(hasSummary ? { summary: true as const } : {}),
+        ...(staleSummary ? { stale: true as const } : {}),
+      }
       else if (mirrorsOn) outputTexts[n.id] = { text: '', unknown: true }
       continue
     }

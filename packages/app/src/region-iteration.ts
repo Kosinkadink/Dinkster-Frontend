@@ -31,23 +31,19 @@ export interface RegionIterationInventory {
 export interface RegionValuePresentation {
   readonly available: boolean
   readonly typeId: string
-  readonly fingerprint: string
   readonly value?: string
   readonly reason: string
-  readonly error: string
 }
 
 export function regionValuePresentation(result: ValuePeekResult): RegionValuePresentation {
   if (!result.available) {
-    return { available: false, typeId: '', fingerprint: '', reason: result.reason, error: result.error }
+    return { available: false, typeId: '', reason: result.reason }
   }
   return {
     available: true,
     typeId: result.descriptor.typeId,
-    fingerprint: result.descriptor.fingerprint,
     ...(result.descriptor.value === undefined ? {} : { value: String(result.descriptor.value) }),
     reason: '',
-    error: '',
   }
 }
 
