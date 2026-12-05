@@ -115,7 +115,7 @@ describe('region iteration counter projection', () => {
   const regionScene = (kind: 'map' | 'fold' | 'while'): Scene =>
     scene({ id: 'r', isSubgraph: true, regionKind: kind })
 
-  it('distinguishes a native Until limit from a condition stop at the same iteration', () => {
+  it('keeps the selected iteration visible after either native Until stop', () => {
     for (const stoppedAtLimit of [true, false]) {
       const normalizer = new DinksterNormalizer(asConnectionId('local'))
       const store = new ExecutionStore()
@@ -126,12 +126,14 @@ describe('region iteration counter projection', () => {
         for (const event of normalizer.normalize({ ...raw, nodeId: 'r', jobId: 'until-run', runId: 'until-run' })) store.apply(event)
       }
       const execution = [...store.executions.get().values()][0]!
-      expect(projectRegionIterationLabels({
-        regions: execution.regions,
-        states: execution.nodes,
-        scene: scene({ id: 'r', isSubgraph: true, regionKind: 'repeat' }),
-        instancePath: [],
-      })).toEqual({ r: stoppedAtLimit ? 'stopped at limit 5' : 'iteration 5' })
+      for (const index of [4, 1]) {
+        expect(projectRegionIterationLabels({
+          regions: execution.regions,
+          states: execution.nodes,
+          scene: scene({ id: 'r', isSubgraph: true, regionKind: 'repeat' }),
+          instancePath: [], terminal: true, selections: { r: index },
+        })).toEqual({ r: `iteration ${index + 1} of 5` })
+      }
     }
   })
 

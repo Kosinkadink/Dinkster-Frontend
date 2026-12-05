@@ -237,6 +237,10 @@ export const regionIterationBadge = (label: string, iteration?: NodeBadge['itera
   placement: 'below',
   color: failed ? canvasPaintTokens.badge.colors.executionError : canvasPaintTokens.badge.colors.expanded,
 })
+export const regionLimitBadge = (count: number): NodeBadge => ({
+  ...regionIterationBadge(`stopped at limit ${count}`),
+  id: 'core.region.limit',
+})
 /** Deprecated node type; popover shows the successor + apply-replacement. */
 export const DEPRECATED_BADGE: NodeBadge = { id: 'core.deprecated', glyph: 'Deprecated', icon: 'archive', color: canvasPaintTokens.badge.colors.warning, neutralGround: true }
 
@@ -304,7 +308,7 @@ export function layoutNodeBadges(
     (badge.iterationArrows === true ? 2 * (paint.iconSize + paint.iconGap) : 0) +
     Math.min(paint.maxLabelWidth, labelWidth(badge.glyph)))
   for (const placement of ['above', 'below'] as const) {
-    const lane = badges.filter((badge) => (badge.placement ?? 'above') === placement)
+    const lane = badges.filter((badge) => (badge.placement ?? 'above') === placement && badge.id !== 'core.region.limit')
     if (lane.length === 0 || available <= 0) continue
     const total = (widths: readonly number[]) => widths.reduce((sum, width) => sum + width, 0) + Math.max(0, widths.length - 1) * paint.gap
     let visible = lane
@@ -352,6 +356,13 @@ export function layoutNodeBadges(
         ...(folded ? { overflow } : {}),
       }
     })
+    const limit = placement === 'below' ? badges.find((badge) => badge.id === 'core.region.limit') : undefined
+    if (limit !== undefined) {
+      const width = fullWidth(limit)
+      const fits = cursor + width <= right
+      entries.push({ badge: limit, x: fits ? cursor : left,
+        y: fits ? y : y + paint.height + paint.gap, width, height: paint.height, compact: false })
+    }
     const hovered = entries.find((entry) => entry.badge.id === options.hoveredId)
     if (hovered && !hovered.overflow) {
       const width = fullWidth(hovered.badge)
@@ -389,7 +400,9 @@ export interface BadgeHit {
 export function boundaryBadgeNode(panel: SceneBoundaryNode): SceneNode {
   const id = boundarySceneId(panel.side)
   const paint = canvasPaintTokens.badge.tab
-  const width = Math.max(panel.layout.width, paint.maxLabelWidth + paint.padding * 2 + 3 * (paint.iconSize + paint.iconGap))
+  const iconWidth = paint.iconSize + paint.iconGap
+  const arrowsWidth = iconWidth * 2
+  const width = Math.max(panel.layout.width, paint.maxLabelWidth + paint.padding * 2 + iconWidth + arrowsWidth)
   return { id, x: panel.x, y: panel.y, layout: { ...panel.layout, width }, isSubgraph: true,
     node: panel.fields?.node ?? { id: asNodeId(id), type: '@boundary', values: {} } }
 }

@@ -84,10 +84,10 @@ export function projectRegionIterationLabels(args: {
       ? running.length > 0 ? Math.max(...running) + 1 : region.finishedIterations
       : selected + 1
     if (index === undefined) continue
-    labels[node.id] = region.iterations === null
+    const count = region.iterations ?? region.finishedIterations
+    labels[node.id] = count === undefined
       ? `iteration ${index}`
-      : `iteration ${index} of ${region.iterations}`
-    if (region.stoppedAtLimit === true) labels[node.id] = `stopped at limit ${region.finishedIterations ?? index}`
+      : `iteration ${index} of ${count}`
   }
   return labels
 }

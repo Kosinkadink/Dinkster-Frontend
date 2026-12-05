@@ -26,6 +26,7 @@ import {
   PROBLEM_WARNING_BADGE,
   problemBadge,
   regionIterationBadge,
+  regionLimitBadge,
   subgraphBadge,
   subgraphOccurrenceCounts,
   UNAVAILABLE_BADGE,
@@ -1264,6 +1265,7 @@ export function deriveSceneOverlays(args: {
       const iteration = !terminal || !exact || runtimeId === undefined || index === undefined || region === undefined
         ? undefined : { runtimeId, index, count: region.iterations ?? Math.max(index + 1, region.finishedIterations ?? 0) }
       list.push(regionIterationBadge(iterationLabel, iteration, region?.iterationStates?.[index!] === 'failed'))
+      if (region?.stoppedAtLimit === true && region.finishedIterations !== undefined) list.push(regionLimitBadge(region.finishedIterations))
     }
     if (list.length > 0) badges[n.id] = list
   }
@@ -1537,7 +1539,8 @@ export function deriveSceneOverlays(args: {
     const iteration = !exact || exec?.status === 'queued' || exec?.status === 'running' ? undefined
       : { runtimeId: enteredId, index: enteredIndex, count }
     badges['@boundary:inputs'] = [regionIterationBadge(`iteration ${enteredIndex + 1} of ${count}`,
-      iteration, enteredRegion.iterationStates?.[enteredIndex] === 'failed')]
+      iteration, enteredRegion.iterationStates?.[enteredIndex] === 'failed'),
+      ...(enteredRegion.stoppedAtLimit === true && enteredRegion.finishedIterations !== undefined ? [regionLimitBadge(enteredRegion.finishedIterations)] : [])]
   }
 
   return {
