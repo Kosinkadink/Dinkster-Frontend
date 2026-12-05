@@ -5724,7 +5724,7 @@ export class CanvasRenderer {
             ctx.font = smallFont
             ctx.fillStyle = t.colors.label
             ctx.textAlign = 'right'
-            ctx.fillText(`+${lines.length - shown.length} more`, body.x + body.width - padding, textY)
+            ctx.fillText('Text continues', body.x + body.width - padding, textY)
           }
         }
         ctx.restore()
