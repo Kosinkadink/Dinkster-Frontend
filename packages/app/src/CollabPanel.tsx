@@ -19,6 +19,8 @@ type SessionListState = 'loading' | 'ready' | 'unavailable' | 'error'
 type SessionSource = 'workflow' | 'board'
 type ActiveMembership = CollabTabState | (NonNullable<BoardEntry['shared']> & { readonly baseUrl: string })
 
+const sessionListHeights = new WeakMap<AppState, Map<string, number>>()
+
 const statusLabel = (status: SharedSessionStatus): string => {
   switch (status) {
     case 'live': return 'Live'
@@ -77,6 +79,11 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
   const closedSessions = new Set<string>()
   const pages = { workflow: createPageLoad<readonly CollabSessionDescriptor[]>(), board: createPageLoad<readonly CollabSessionDescriptor[]>() }
   const sources = createMemo<readonly SessionSource[]>(() => boardsEnabled() ? ['workflow', 'board'] : ['workflow'])
+  const displayScope = createMemo(() => JSON.stringify([activeProjectId(), backend()?.baseUrl, principal()(), boardsEnabled()]))
+  const heights = sessionListHeights.get(props.app) ?? new Map<string, number>()
+  sessionListHeights.set(props.app, heights)
+  const [listWidth, setListWidth] = createSignal(0)
+  const heightKey = () => `${displayScope()}:${listWidth()}`
   const read = createMemo(() => {
     const owner = backend()
     const key = JSON.stringify(['collab-sessions', activeProjectId(), owner?.baseUrl, principal()(), boardsEnabled()])
@@ -93,6 +100,7 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
   const [announcement, setAnnouncement] = createSignal('')
   const [sessions, setSessions] = createSignal<readonly CollabSessionDescriptor[]>([])
   const [listStates, setListStates] = createSignal<Readonly<Record<SessionSource, SessionListState>>>({ workflow: 'loading', board: 'loading' })
+  const reserveWorkflow = () => boardsEnabled() && listStates().workflow === 'loading' && sessions().some((session) => session.documentKind === 'board')
   const setListState = (state: SessionListState, source?: SessionSource): void => {
     setListStates((current) => source ? { ...current, [source]: state } : { workflow: state, board: state })
   }
@@ -102,6 +110,7 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
   let currentSessionCard: HTMLElement | undefined
   let endButton: HTMLButtonElement | undefined
   let panel: HTMLDivElement | undefined
+  let workflowSource: HTMLDivElement | undefined
   let refreshRevision = 0
   let refreshQueued = false
   let live = true
@@ -328,6 +337,21 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
   }
 
   onMount(() => {
+    const rememberHeight = (): void => {
+      if (!live || !workflowSource?.isConnected) return
+      setListWidth(workflowSource.clientWidth)
+      if (listStates().workflow !== 'loading') heights.set(heightKey(), workflowSource.offsetHeight)
+    }
+    const listObserver = new ResizeObserver(rememberHeight)
+    if (workflowSource) listObserver.observe(workflowSource)
+    createEffect(() => {
+      displayScope()
+      listStates().workflow
+      queueMicrotask(() => {
+        if (workflowSource?.isConnected) listObserver.observe(workflowSource)
+        rememberHeight()
+      })
+    })
     const fitPanelToViewport = (): void => {
       if (panel === undefined) return
       const zoom = Number.parseFloat(getComputedStyle(document.documentElement).zoom) || 1
@@ -342,6 +366,7 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
     onCleanup(() => {
       live = false
       refreshRevision += 1
+      listObserver.disconnect()
       rootStyleObserver.disconnect()
       window.removeEventListener('resize', fitPanelToViewport)
     })
@@ -590,8 +615,12 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
         <Show when={backend() === undefined}>
           <ProductEmptyState testId="collab-no-backend" title="No collaboration backend" hint="Connect a Dinkster backend to discover and host shared sessions." />
         </Show>
+        <Show when={backend() !== undefined}><div class="collab-sources">
         <For each={backend() === undefined ? [] : sources()}>{(source) => (
-        <div class="collab-source" data-source={source} data-reserved={boardsEnabled() || undefined}>
+        <div ref={(element) => { if (source === 'workflow') workflowSource = element }} class="collab-source" data-source={source}
+          data-reserved={source === 'workflow' && reserveWorkflow() || undefined}
+          style={source === 'workflow' && reserveWorkflow() && heights.has(heightKey())
+            ? { 'min-height': `${heights.get(heightKey())}px` } : undefined}>
         <div class="collab-source-status">
         <Show when={listStates()[source] === 'loading' && pages[source].loading()}>
           <div class="collab-source-feedback" data-testid="collab-loading" aria-live="polite"><span class="dinkster-description" role="status">{message(source === 'board' ? 'collab.loadingBoards' : 'collab.loading')}</span></div>
@@ -642,10 +671,10 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
               }}
             </For>
           </ul>
-          <ProductScrollbar />
         </Show>
         </div>
         )}</For>
+        </div></Show>
       </section>
     </div><ProductScrollbar /></>
   )
