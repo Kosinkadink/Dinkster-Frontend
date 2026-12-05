@@ -309,22 +309,29 @@ export function documentNodeResolver(
   const definitionResolve = documentResolver(doc, base)
   const cache = new Map<string, { readonly schema: NodeSchema | undefined; readonly displaySchema: NodeSchema | undefined; readonly diagnostics: readonly Diagnostic[] }>()
   const checkingAbsence = new Set<string>()
-  const regionInputMayBeAbsent = (graphId: string, node: NodeData, instancePath: readonly NodeId[] | undefined): boolean => {
+  const incomingOf = (graphId: string, node: NodeData, instancePath: readonly NodeId[] | undefined) => {
     const graph = doc.graphs[graphId]
-    const key = JSON.stringify([graphId, node.id, instancePath])
+    if (graph === undefined) return []
+    const owner = instancePath?.at(-1)
+    const topology = owner === undefined ? undefined : effectiveOccurrenceTopology(doc, definitionResolve, {
+      instancePath: instancePath!.slice(0, -1), node: owner,
+    })
+    return topology === undefined ? [
+      ...Object.values(graph.links).filter((link) => isPortEndpoint(link.to) && link.to.node === node.id)
+        .map((link) => ({ port: (link.to as PortRef).port, from: { graphId, instancePath, endpoint: link.from } })),
+      ...Object.values(graph.nets).flatMap((net) => net.sinks.filter((sink) => sink.node === node.id)
+        .map((sink) => ({ port: sink.port, from: { graphId, instancePath, endpoint: net.source as LinkEndpoint } }))),
+    ] : [...topology.links, ...topology.projectedParentLinks].flatMap((link) =>
+      link.to.graphId === graphId && isPortEndpoint(link.to.endpoint) && link.to.endpoint.node === node.id
+        ? [{ port: link.to.endpoint.port, from: link.from }] : [])
+  }
+  const inputMayBeAbsent = (graphId: string, node: NodeData, instancePath: readonly NodeId[] | undefined, ports?: ReadonlySet<string>): boolean => {
+    const graph = doc.graphs[graphId]
+    const key = JSON.stringify([graphId, node.id, instancePath, ports === undefined ? undefined : [...ports]])
     if (graph === undefined || checkingAbsence.has(key)) return false
     checkingAbsence.add(key)
     try {
-      const owner = instancePath?.at(-1)
-      const topology = owner === undefined ? undefined : effectiveOccurrenceTopology(doc, definitionResolve, {
-        instancePath: instancePath!.slice(0, -1), node: owner,
-      })
-      const sources = topology === undefined ? [
-        ...Object.values(graph.links).filter((link) => isPortEndpoint(link.to) && link.to.node === node.id).map((link) => link.from),
-        ...Object.values(graph.nets).filter((net) => net.sinks.some((sink) => sink.node === node.id)).map((net) => net.source),
-      ].map((endpoint) => ({ graphId, instancePath, endpoint })) : [...topology.links, ...topology.projectedParentLinks]
-        .filter((link) => link.to.graphId === graphId && isPortEndpoint(link.to.endpoint) && link.to.endpoint.node === node.id)
-        .map((link) => link.from)
+      const sources = incomingOf(graphId, node, instancePath).filter((link) => ports === undefined || ports.has(link.port)).map((link) => link.from)
       return sources.some((source) => {
         const sourceGraph = doc.graphs[source.graphId]
         if (sourceGraph === undefined) return false
@@ -335,7 +342,20 @@ export function documentNodeResolver(
           const schema = resolveNode(source.graphId, producer, source.instancePath)
           if (schema === undefined) return false
           const elaborated = elaborateInterface(schema, producer, buildGraphConnectivity(sourceGraph)(producer.id))
-          return elabOutputsOf(elaborated).some((output) => output.address.port === trace.ref.port && output.spec.optional === true)
+          const outputs = elabOutputsOf(elaborated).filter((output) => output.wireable !== false)
+          const outputIndex = outputs.findIndex((output) => output.address.port === trace.ref.port)
+          const output = outputs[outputIndex]
+          if (output === undefined) return false
+          if (producer.mode === 'bypassed') {
+            const incoming = incomingOf(source.graphId, producer, source.instancePath)
+            const candidates = buildBypassCandidates(elabInputsOf(elaborated), (input) =>
+              incoming.some((link) => link.port === input.address.port) ? input.address.port : undefined)
+            const selected = matchBypassInput({ index: outputIndex, type: output.spec.type }, candidates)
+            return selected !== undefined && inputMayBeAbsent(source.graphId, producer, source.instancePath, new Set([selected.driver]))
+          }
+          if (output.spec.optional === true) return true
+          const skippedInputs = new Set(elabInputsOf(elaborated).filter((input) => effectiveAbsentPolicy(input.spec) === 'skip').map((input) => input.address.port))
+          return skippedInputs.size > 0 && inputMayBeAbsent(source.graphId, producer, source.instancePath, skippedInputs)
         })
       })
     } finally {
@@ -359,7 +379,7 @@ export function documentNodeResolver(
       node.region,
       (inner) => resolveNode(def.id, inner, childPath),
       node.region?.kind === 'repeat' && regionUntilSource(doc, { instancePath: instancePath ?? [], node: node.id }) !== undefined,
-      node.region !== undefined && regionInputMayBeAbsent(graphId, node, instancePath),
+      node.region !== undefined && inputMayBeAbsent(graphId, node, instancePath),
     )
     const shape = resolvePrimitive && derived.schema && primitiveOf(derived.schema)
     const effective = shape && resolvePrimitive(graphId, node, instancePath)

@@ -317,18 +317,26 @@ it('draws collected lists as present unless an incoming region value may be abse
     { kind: 'input', id: 'in', type: integer, optional: false },
     { kind: 'output', id: 'out', type: integer, optional: true },
   ] }
-  const resolve = (type: string) => type === 'Source' ? source : type === 'Gate' ? gate : undefined
+  const pass: NodeSchema = { ...source, type: 'Pass', body: [
+    { kind: 'input', id: 'in', type: integer, optional: false },
+    { kind: 'output', id: 'out', type: integer },
+  ] }
+  const resolve = (type: string) => [source, gate, pass].find((schema) => schema.type === type)
   for (const kind of ['repeat', 'map'] as const) for (const role of ['gather', 'compact', 'last'] as const) {
     const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'collection-presence', root: 'root', graphs: {
-      root: { id: 'root', name: 'Root', nextOrdinal: 5, nets: {}, reroutes: {}, nodes: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 7, nets: {}, reroutes: {}, nodes: {
         source: { id: 'source', type: 'Source', values: {} },
         gate: { id: 'gate', type: 'Gate', values: {} },
+        bypass: { id: 'bypass', type: 'Gate', values: {}, mode: 'bypassed' },
+        pass: { id: 'pass', type: 'Pass', values: {} },
         present: { id: 'present', type: '#body', values: {}, region: { kind, ...(kind === 'repeat' ? { countPort: '$times' } : { elementPorts: ['input'] }), outputRoles: { result: { kind: role } } } },
         missing: { id: 'missing', type: '#body', values: {}, region: { kind, ...(kind === 'repeat' ? { countPort: '$times' } : { elementPorts: ['input'] }), outputRoles: { result: { kind: role } } } },
         sink: { id: 'sink', type: 'Gate', values: {} },
       }, links: {
-        incoming: { id: 'incoming', from: { node: 'source', port: 'out' }, to: { node: 'present', port: 'input' } },
-        maybe: { id: 'maybe', from: { node: 'gate', port: 'out' }, to: { node: 'missing', port: 'input' } },
+        beforeBypass: { id: 'beforeBypass', from: { node: 'source', port: 'out' }, to: { node: 'bypass', port: 'in' } },
+        incoming: { id: 'incoming', from: { node: 'bypass', port: 'out' }, to: { node: 'present', port: 'input' } },
+        beforePass: { id: 'beforePass', from: { node: 'gate', port: 'out' }, to: { node: 'pass', port: 'in' } },
+        maybe: { id: 'maybe', from: { node: 'pass', port: 'out' }, to: { node: 'missing', port: 'input' } },
         result: { id: 'result', from: { node: 'present', port: 'result' }, to: { node: 'sink', port: 'in' } },
       } },
       body: { id: 'body', name: 'Body', nextOrdinal: 1, nets: {}, reroutes: {}, links: {},
