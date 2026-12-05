@@ -2,6 +2,7 @@ import { ProductScrollbar } from './scroll.js'
 import {
   Show,
   children,
+  createEffect,
   createMemo,
   onCleanup,
   onMount,
@@ -10,9 +11,16 @@ import {
 import { ProductButton } from './controls.js'
 import { ProductLoading } from './layout.js'
 import { ProductInlineProblem, ProductPanelMessage } from './messages.js'
-import { createPageLoad, PageLoadError } from './page-load.js'
+import {
+  createPageLoad,
+  PageLoadError,
+  type PageRead,
+  type PageReadKey,
+} from './page-load.js'
 import { useProductStrings } from './strings.js'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+
+const listHeights = new WeakMap<object, Map<string, Map<number, number>>>()
 
 /** An additional region shares its main region's read, without duplicate feedback. */
 export function ProductPageAnswer<T>(props: {
@@ -56,11 +64,13 @@ export function ProductPageAnswer<T>(props: {
 
 export function ProductPageLoad<T>(props: {
   page: ReturnType<typeof createPageLoad<T>>
-  read: () => Promise<T>
+  read: PageRead<T>
   loadingLabel: string
   arrival?: 'fade' | 'rise' | 'none'
-  /** Keep later siblings fixed while an answer arrives; excess content scrolls. */
+  /** Reserve only when known content follows. Lists take their real height on answer. */
   reserve?: 'heading' | 'summary' | 'list' | undefined
+  /** Distinguish lists sharing a read; defaults to the retained read's scope. */
+  reserveKey?: PageReadKey
   /** A section fills normal page flow with quiet, left-aligned read feedback. */
   presentation?: 'inline'
   /** Another place for the same read owns its pending and failure feedback. */
@@ -86,11 +96,15 @@ export function ProductPageLoad<T>(props: {
                 void props.page.load(props.read)
               }
             : undefined
-        return props.presentation === 'inline' || props.reserve && (props.page.value() !== undefined || props.reserve === 'summary' || props.reserve === 'heading') ? (
+        return props.presentation === 'inline' || props.reserve ? (
           <ProductInlineProblem
-            compact={props.presentation !== 'inline' && props.reserve !== 'summary' && props.reserve !== 'heading'}
+            compact={false}
             message={error.message}
-            retryPresentation={props.presentation === 'inline' ? 'text' : undefined}
+            retryPresentation={
+              props.presentation === 'inline' || props.reserve === 'list'
+                ? 'text'
+                : undefined
+            }
             onRetry={retry}
             retryDisabled={props.page.pending()}
           />
@@ -116,9 +130,40 @@ export function ProductPageLoad<T>(props: {
     </Show>
   )
   let host!: HTMLDivElement
+  let content!: HTMLDivElement
   let known: HTMLDivElement | undefined
   let loading: HTMLDivElement | undefined
   let observer: ResizeObserver | undefined
+  const scope = () => props.reserveKey ?? props.read.retained
+  const sizeList = () => {
+    if (!host || props.reserve !== 'list') return
+    host.style.height = props.page.value() !== undefined ? 'auto' : ''
+    const key = scope()
+    if (!key) return
+    let sizes = listHeights.get(key.owner)
+    if (!sizes) listHeights.set(key.owner, (sizes = new Map()))
+    let widths = sizes.get(key.key)
+    if (!widths) sizes.set(key.key, (widths = new Map()))
+    const width = host.clientWidth
+    if (
+      props.page.value() !== undefined &&
+      !props.page.pending() &&
+      !props.page.error()
+    ) {
+      widths.set(width, content.getBoundingClientRect().height)
+    }
+    const remembered = widths.get(width)
+    if (props.page.value() === undefined && remembered !== undefined) {
+      host.style.height = `${Math.max(remembered, content.getBoundingClientRect().height)}px`
+    }
+  }
+  createEffect(() => {
+    scope()
+    props.page.value()
+    props.page.pending()
+    props.page.error()
+    sizeList()
+  })
   const placeLoading = () => {
     if (!host || !known || !loading) return
     const padding = getComputedStyle(host)
@@ -146,9 +191,13 @@ export function ProductPageLoad<T>(props: {
     onCleanup(() => {
       for (const event of events) host.removeEventListener(event, guard, true)
     })
-    if (!known) return
-    observer = new ResizeObserver(placeLoading)
+    observer = new ResizeObserver(() => {
+      placeLoading()
+      sizeList()
+    })
     observer.observe(host)
+    observer.observe(content)
+    sizeList()
     if (known) observer.observe(known)
     if (loading) observer.observe(loading)
   })
@@ -183,14 +232,25 @@ export function ProductPageLoad<T>(props: {
                 })
               }}
             >
-              <Show when={props.presentation === 'inline'} fallback={<ProductLoading label={props.loadingLabel} />}>
-                <span class="dinkster-metadata" role="status">{props.loadingLabel}</span>
+              <Show
+                when={
+                  props.presentation === 'inline' || props.reserve === 'list'
+                }
+                fallback={<ProductLoading label={props.loadingLabel} />}
+              >
+                <span class="dinkster-metadata" role="status">
+                  {props.loadingLabel}
+                </span>
               </Show>
             </div>
           </div>
         </Show>
-        <div class="dinkster-page-load-content">
-          <Show when={!hasMore() && !props.reserve && props.presentation !== 'inline'}>
+        <div ref={content} class="dinkster-page-load-content">
+          <Show
+            when={
+              !hasMore() && !props.reserve && props.presentation !== 'inline'
+            }
+          >
             <Failure />
           </Show>
           <ProductPageAnswer
@@ -199,7 +259,11 @@ export function ProductPageLoad<T>(props: {
           >
             {props.children}
           </ProductPageAnswer>
-          <Show when={!hasMore() && (props.reserve || props.presentation === 'inline')}>
+          <Show
+            when={
+              !hasMore() && (props.reserve || props.presentation === 'inline')
+            }
+          >
             <Failure />
           </Show>
           <Show when={hasMore()}>

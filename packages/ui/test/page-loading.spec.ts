@@ -1,13 +1,58 @@
 import { expect, test } from '../../e2e/visual.js'
 
-test('inline reads use quiet feedback and fit their known content without inner scrolling', async ({ page }) => {
+test('returning to a list reserves its last answered height and changed lists grow without inner scrolling', async ({
+  page,
+}) => {
+  const section = page.getByRole('region', { name: 'Remembered list height' })
+  const place = section.locator('[data-reserve="list"]')
+  const height = () =>
+    place.evaluate((element) => element.getBoundingClientRect().height)
+  const first = await height()
+  await page.clock.runFor(1000)
+  await expect(
+    section.getByRole('list', { name: 'Remembered entries' }),
+  ).toBeVisible()
+  const one = await height()
+  expect(one).toBeLessThan(first)
+  await section.getByRole('button', { name: 'Visit one entry' }).click()
+  expect(await height()).toBe(one)
+  await page.clock.runFor(1000)
+  expect(await height()).toBe(one)
+  await section.getByRole('button', { name: 'Visit eight entries' }).click()
+  expect(await height()).toBe(one)
+  await page.clock.runFor(1000)
+  await expect(section.getByText('Entry 8', { exact: true })).toBeVisible()
+  const eight = await height()
+  expect(eight).toBeGreaterThan(first)
+  expect(
+    await place.evaluate(
+      (element) => element.scrollHeight - element.clientHeight,
+    ),
+  ).toBeLessThanOrEqual(1)
+  await section.getByRole('button', { name: 'Visit one entry' }).click()
+  expect(await height()).toBe(eight)
+  await page.clock.runFor(1000)
+  expect(await height()).toBe(one)
+})
+
+test('inline reads use quiet feedback and fit their known content without inner scrolling', async ({
+  page,
+}) => {
   const section = page.getByRole('region', { name: 'Reserved answers' })
   const inline = section.locator('[data-presentation="inline"]').last()
-  const actions = section.locator('.dinkster-reserved-control[data-layout="block"]')
+  const actions = section.locator(
+    '.dinkster-reserved-control[data-layout="block"]',
+  )
+  const list = section.locator('[data-reserve="list"]')
+  const listHeight = (await list.boundingBox())!.height
   const reserved = (await actions.boundingBox())!
   reserved.y += await page.evaluate(() => scrollY)
-  await expect(section.getByRole('button', { name: 'Check entries', exact: true })).toHaveCount(0)
-  await section.getByRole('button', { name: 'Read entries', exact: true }).click()
+  await expect(
+    section.getByRole('button', { name: 'Check entries', exact: true }),
+  ).toHaveCount(0)
+  await section
+    .getByRole('button', { name: 'Read entries', exact: true })
+    .click()
   await page.clock.runFor(220)
   const pending = inline.getByRole('status')
   await expect(pending).toHaveText('Reading section')
@@ -17,43 +62,69 @@ test('inline reads use quiet feedback and fit their known content without inner 
   await expect(inline.getByText('Image tools', { exact: true })).toBeVisible()
   const answered = (await actions.boundingBox())!
   answered.y += await page.evaluate(() => scrollY)
+  reserved.y += (await list.boundingBox())!.height - listHeight
   expect(answered).toEqual(reserved)
-  await expect(actions.getByRole('button', { name: 'Open entries', exact: true })).toBeVisible()
+  await expect(
+    actions.getByRole('button', { name: 'Open entries', exact: true }),
+  ).toBeVisible()
   const dimensions = await inline.evaluate((element) => ({
-    viewport: element.clientHeight, full: element.scrollHeight,
-    content: element.querySelector('.dinkster-page-load-content')!.getBoundingClientRect().height,
+    viewport: element.clientHeight,
+    full: element.scrollHeight,
+    content: element
+      .querySelector('.dinkster-page-load-content')!
+      .getBoundingClientRect().height,
     height: element.getBoundingClientRect().height,
   }))
   expect(dimensions.viewport).toBe(dimensions.full)
   expect(dimensions.height).toBe(dimensions.content)
   await section.getByRole('button', { name: 'Fail to read entries' }).click()
   await page.clock.runFor(1000)
-  await expect(inline.getByRole('alert')).toHaveText('The entries could not be read.Try again')
+  await expect(inline.getByRole('alert')).toHaveText(
+    'The entries could not be read.Try again',
+  )
   await expect(inline.getByText('Image tools', { exact: true })).toBeVisible()
   await expect(inline.getByRole('button', { name: 'Try again' })).toBeVisible()
 })
 
-test('conditional facts and actions keep known facts fixed and unavailable actions inaccessible', async ({ page }) => {
+test('conditional facts and actions keep known facts fixed and unavailable actions inaccessible', async ({
+  page,
+}) => {
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 })
     const section = page.getByRole('region', { name: 'Reserved answers' })
     const toggle = section.getByRole('button', { name: 'Show or hide action' })
     await toggle.scrollIntoViewIfNeeded()
-    const facts = section.getByRole('group', { name: 'Reserved project facts' })
+    const facts = section.getByRole('group', {
+      name: 'Reserved project facts',
+    })
     const before = await facts.boundingBox()
     const folder = await facts.getByText('/studio/models').boundingBox()
     const version = await facts.getByText('1.2', { exact: true }).boundingBox()
-    await expect(facts.getByRole('button', { name: 'Copy models' })).toHaveCount(0)
-    await expect(facts.getByRole('button', { name: 'Update to 2.0' })).toHaveCount(0)
+    await expect(
+      facts.getByRole('button', { name: 'Copy models' }),
+    ).toHaveCount(0)
+    await expect(
+      facts.getByRole('button', { name: 'Update to 2.0' }),
+    ).toHaveCount(0)
     await toggle.click()
-    await expect(facts.getByRole('button', { name: 'Copy models' })).toBeVisible()
-    await expect(facts.getByRole('button', { name: 'Update to 2.0' })).toBeVisible()
+    await expect(
+      facts.getByRole('button', { name: 'Copy models' }),
+    ).toBeVisible()
+    await expect(
+      facts.getByRole('button', { name: 'Update to 2.0' }),
+    ).toBeVisible()
     expect(await facts.boundingBox()).toEqual(before)
-    expect(await facts.getByText('/studio/models').boundingBox()).toEqual(folder)
-    expect(await facts.getByText('1.2', { exact: true }).boundingBox()).toEqual(version)
+    expect(await facts.getByText('/studio/models').boundingBox()).toEqual(
+      folder,
+    )
+    expect(await facts.getByText('1.2', { exact: true }).boundingBox()).toEqual(
+      version,
+    )
     await toggle.click()
     expect(await facts.boundingBox()).toEqual(before)
-    await expect(facts.getByRole('button', { name: 'Copy models' })).toHaveCount(0)
+    await expect(
+      facts.getByRole('button', { name: 'Copy models' }),
+    ).toHaveCount(0)
   }
 })
 
@@ -261,7 +332,9 @@ test('the content frame stays fixed, centres loading, and retains the last answe
   const retryBounds = await retry.boundingBox()
   const answerBounds = await answer.boundingBox()
   expect(retryBounds!.y).toBeGreaterThanOrEqual(alertBounds!.y)
-  expect(retryBounds!.y + retryBounds!.height).toBeLessThanOrEqual(alertBounds!.y + alertBounds!.height)
+  expect(retryBounds!.y + retryBounds!.height).toBeLessThanOrEqual(
+    alertBounds!.y + alertBounds!.height,
+  )
   expect(alertBounds!.y + alertBounds!.height).toBeLessThan(answerBounds!.y)
   expect(await frame.boundingBox()).toEqual(bounds)
   await retry.click()
@@ -336,8 +409,12 @@ test('project headings and actions stay mounted while rows and facts arrive and 
   await expect(list).toHaveCount(0)
   await read.click()
   await page.clock.runFor(200)
-  await expect(section.getByRole('status').filter({ hasText: 'Loading projects' })).toBeVisible()
-  await expect(section.getByRole('status').filter({ hasText: 'Reading' })).toHaveCount(2)
+  await expect(
+    section.getByRole('status').filter({ hasText: 'Loading projects' }),
+  ).toBeVisible()
+  await expect(
+    section.getByRole('status').filter({ hasText: 'Reading' }),
+  ).toHaveCount(2)
   await create.click()
   await expect(
     section.getByText('New project opened', { exact: true }),
@@ -469,7 +546,9 @@ test('known project detail stays fixed while loading is centered without coverin
     await answer.evaluate((element) => {
       for (const animation of element.getAnimations()) animation.finish()
     })
-    await panel.screenshot({ path: testInfo.outputPath(`${width}-answer.png`) })
+    await panel.screenshot({
+      path: testInfo.outputPath(`${width}-answer.png`),
+    })
     const answerBox = (await answer.boundingBox())!
     expect.soft(answerBox.y - knownBottom).toBe(12)
     await section.getByRole('button', { name: 'Read project detail' }).click()

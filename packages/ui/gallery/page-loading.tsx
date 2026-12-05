@@ -1,4 +1,4 @@
-import { createSignal, createUniqueId, For } from 'solid-js'
+import { createSignal, createUniqueId, For, Show } from 'solid-js'
 import {
   createPageLoad,
   ProductButton,
@@ -95,7 +95,70 @@ export function PageLoadingGallery(props: { activity: string }) {
         </ProductPageAnswer>
       </ProductSection>
       <ReservedAnswerGallery />
+      <RememberedListGallery />
     </>
+  )
+}
+
+function RememberedListGallery() {
+  const owner = {}
+  const [visit, setVisit] = createSignal(0)
+  const [rows, setRows] = createSignal(1)
+  const List = () => {
+    const page = createPageLoad<readonly string[]>()
+    const read = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1000))
+      return Array.from({ length: rows() }, (_, index) => `Entry ${index + 1}`)
+    }
+    void page.load(read)
+    return (
+      <ProductPageLoad
+        page={page}
+        read={read}
+        reserve="list"
+        reserveKey={{ owner, key: 'entries' }}
+        presentation="inline"
+        arrival="none"
+        loadingLabel="Reading remembered entries"
+      >
+        {(entries) => (
+          <ProductList label="Remembered entries" variant="plain">
+            <For each={entries}>
+              {(entry) => <ProductListRow title={entry} />}
+            </For>
+          </ProductList>
+        )}
+      </ProductPageLoad>
+    )
+  }
+  return (
+    <ProductSection title="Remembered list height">
+      <div class="dinkster-actions">
+        <ProductButton
+          onClick={() => {
+            setRows(1)
+            setVisit(visit() + 1)
+          }}
+        >
+          Visit one entry
+        </ProductButton>
+        <ProductButton
+          onClick={() => {
+            setRows(8)
+            setVisit(visit() + 1)
+          }}
+        >
+          Visit eight entries
+        </ProductButton>
+      </div>
+      <Show when={{ visit: visit() }} keyed>
+        {(current) => {
+          void current
+          return <List />
+        }}
+      </Show>
+      <p class="dinkster-metadata">Known content after the list</p>
+    </ProductSection>
   )
 }
 
@@ -119,7 +182,8 @@ export function ReservedAnswerGallery() {
     <ProductSection title="Reserved answers">
       <p class="dinkster-description">
         Lists keep their reserved places while answers arrive. Other sections
-        fit their content and use quiet read feedback. Refresh failures follow the retained answer.
+        fit their content and use quiet read feedback. Refresh failures follow
+        the retained answer.
       </p>
       <div class="dinkster-actions">
         <ProductButton
@@ -154,16 +218,28 @@ export function ReservedAnswerGallery() {
           </ProductList>
         )}
       </ProductPageLoad>
-      <ProductReservedControl layout="block" visible={false} fallback={<ProductPageLoad
-        page={page}
-        read={read}
-        presentation="inline"
-        arrival="none"
-        loadingLabel="Reading action"
+      <ProductReservedControl
+        layout="block"
+        visible={false}
+        fallback={
+          <ProductPageLoad
+            page={page}
+            read={read}
+            presentation="inline"
+            arrival="none"
+            loadingLabel="Reading action"
+          >
+            <ProductButton>Open entries</ProductButton>
+          </ProductPageLoad>
+        }
       >
-        <ProductButton>Open entries</ProductButton>
-      </ProductPageLoad>}>
-        <div class="dinkster-stack"><p class="dinkster-description">Entries are available.</p><div class="dinkster-actions"><ProductButton>Open entries</ProductButton><ProductButton>Check entries</ProductButton></div></div>
+        <div class="dinkster-stack">
+          <p class="dinkster-description">Entries are available.</p>
+          <div class="dinkster-actions">
+            <ProductButton>Open entries</ProductButton>
+            <ProductButton>Check entries</ProductButton>
+          </div>
+        </div>
       </ProductReservedControl>
       <ProductPageLoad
         page={page}
@@ -200,20 +276,49 @@ export function ReservedAnswerGallery() {
       </ProductPageLoad>
       <p class="dinkster-metadata">This known text stays in place.</p>
       <ProductProjectsView>
-      <ProductProjectFacts label="Reserved project facts" columns={[
-        [{ label: 'Folder', value: '/studio/models' }, {
-          label: 'Models', value: 'On the Linux disk',
-          get visible() { return controlVisible() },
-          note: <ProductButton density="panel">Copy models</ProductButton>,
-        }],
-        [{ label: 'Version', value: '1.2', reserveAction: true,
-          action: <For each={controlVisible() ? [true] : []}>{() => <ProductButton density="panel">Update to 2.0</ProductButton>}</For>,
-        }],
-      ]} />
+        <ProductProjectFacts
+          label="Reserved project facts"
+          columns={[
+            [
+              { label: 'Folder', value: '/studio/models' },
+              {
+                label: 'Models',
+                value: 'On the Linux disk',
+                get visible() {
+                  return controlVisible()
+                },
+                note: (
+                  <ProductButton density="panel">Copy models</ProductButton>
+                ),
+              },
+            ],
+            [
+              {
+                label: 'Version',
+                value: '1.2',
+                reserveAction: true,
+                action: (
+                  <For each={controlVisible() ? [true] : []}>
+                    {() => (
+                      <ProductButton density="panel">
+                        Update to 2.0
+                      </ProductButton>
+                    )}
+                  </For>
+                ),
+              },
+            ],
+          ]}
+        />
       </ProductProjectsView>
       <div class="dinkster-actions">
-        <ProductButton onClick={() => setControlVisible(!controlVisible())}>Show or hide action</ProductButton>
-        <ProductReservedControl visible={controlVisible()} fallback="Waiting for action">
+        <ProductButton onClick={() => setControlVisible(!controlVisible())}>
+          Show or hide action
+        </ProductButton>
+        <ProductReservedControl
+          visible={controlVisible()}
+          fallback="Waiting for action"
+        >
           <ProductButton>Conditional action</ProductButton>
         </ProductReservedControl>
         <ProductButton>Known action</ProductButton>
