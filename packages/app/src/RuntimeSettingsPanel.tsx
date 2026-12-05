@@ -7,7 +7,7 @@ import RotateCw from 'lucide-solid/icons/rotate-cw'
 import Check from 'lucide-solid/icons/check'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
-import { createPageLoad, invalidatePageReads, PageLoadError, ProductPageLoad, ProductLoading, ProductIcon, ProductPanelMessage, ProductSelect as SharedProductSelect, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductButton as SharedButton, ProductScrollbar } from '@dinkster/ui'
+import { createPageLoad, retainedPageRead, retainedPageValue, invalidatePageReads, PageLoadError, ProductPageLoad, ProductLoading, ProductIcon, ProductPanelMessage, ProductSelect as SharedProductSelect, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductButton as SharedButton, ProductScrollbar } from '@dinkster/ui'
 import {
   RuntimeSettingsError,
   type DinksterConnection,
@@ -354,7 +354,7 @@ function CategoryEditor(props: {
   )
 }
 
-export function RuntimeSettingsPanel(props: { readonly connection: SettingsConnection; readonly backendLabel?: string; readonly categories?: readonly string[] | ((category: string) => boolean); readonly alwaysOpen?: boolean; readonly settingsPage?: boolean; readonly onCopyId?: (id: string) => void; readonly initialValue?: RuntimeSettings | undefined; readonly initialRead?: () => Promise<RuntimeSettings> }) {
+export function RuntimeSettingsPanel(props: { readonly connection: SettingsConnection; readonly backendLabel?: string; readonly categories?: readonly string[] | ((category: string) => boolean); readonly alwaysOpen?: boolean; readonly settingsPage?: boolean; readonly onCopyId?: (id: string) => void }) {
   const principal = createMemo(() => {
     const signal = props.connection.principalGeneration
     return signal ? useSignal(signal) : () => 0
@@ -366,12 +366,11 @@ export function RuntimeSettingsPanel(props: { readonly connection: SettingsConne
 function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0]) {
   const message = useAppMessage()
   const [open, setOpen] = createSignal(props.alwaysOpen === true)
-  const page = createPageLoad<{ settings?: RuntimeSettings; failure?: PageLoadError; request: number }>(props.initialValue ? { settings: props.initialValue, request: 0 } : undefined)
+  const page = createPageLoad<{ settings?: RuntimeSettings; failure?: PageLoadError; request: number }>()
   const loading = page.pending
-  const [data, setData] = createSignal<RuntimeSettings | undefined>(props.initialValue)
+  const [data, setData] = createSignal<RuntimeSettings>()
   let requestSequence = 0
   let activeSaves = 0
-  let initialRead = props.initialRead
   onCleanup(() => { requestSequence++ })
   const invalidateLoad = (): (() => void) => {
     const connection = props.connection
@@ -380,12 +379,10 @@ function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0])
     activeSaves++
     return () => { activeSaves--; requestSequence++; invalidatePageReads(connection) }
   }
-  const read = async () => {
+  const fetchSettings = async () => {
     const request = ++requestSequence
     try {
-      const initial = initialRead
-      initialRead = undefined
-      return { settings: await (initial ? initial() : props.connection.fetchRuntimeSettings()), request }
+      return { settings: await props.connection.fetchRuntimeSettings(), request }
     } catch (cause) {
       const current = data()
       if ((request !== requestSequence || activeSaves > 0) && current) return { settings: current, request: requestSequence }
@@ -394,6 +391,9 @@ function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0])
         : pageLoadFailure(cause, message('request.settingsLoadFailed')), request }
     }
   }
+  const read = props.settingsPage ? retainedPageRead(props.connection, JSON.stringify(['runtime-settings', props.connection.principalGeneration?.get() ?? 0]), fetchSettings, (answer) => answer.settings !== undefined) : fetchSettings
+  const known = retainedPageValue(read)
+  if (known?.settings) setData(known.settings)
   const retry = createPageLoad<Awaited<ReturnType<typeof read>>>()
   const retryFailure = async () => {
     await retry.load(read, { retainValue: false })
@@ -487,12 +487,7 @@ function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0])
       </Show>
     </section>}>
       <section class="dinkster-stack dinkster-engine-settings" data-testid="runtime-settings" data-empty={page.value()?.settings && categories().length === 0 ? '' : undefined} aria-label={message('runtimeSettings.panel.ariaLabel', { backend: props.backendLabel ?? message('runtimeSettings.backend') })}>
-        <ProductPageLoad page={page} read={read} loadingLabel={message('runtimeSettings.engine.loading')}>
-        <Show when={page.value()?.failure} keyed>{(failure) => <div class="dinkster-engine-settings-failure" data-loading={retry.loading() ? '' : undefined}>
-          <ProductPanelMessage tone="error" message={failure.message}
-            action={failure.retryable ? <SharedButton density="panel" icon={RotateCcw} disabled={retry.pending()} onClick={() => void retryFailure()}>{message('common.tryAgain')}</SharedButton> : undefined} />
-          <Show when={retry.loading()}><ProductLoading label={message('runtimeSettings.engine.loading')} /></Show>
-        </div>}</Show>
+        <ProductPageLoad page={page} read={read} reserve="section" arrival="none" loadingLabel={message('runtimeSettings.engine.loading')}>
         <Show when={data()}>
           <For each={[true, false, null]}>{(workers) => <Show when={pageCategories(workers).length > 0}>
             <ProductSettingsSection title={<><Show when={workers === null}><ProductIcon icon={LockKeyhole} /></Show>{props.backendLabel ?? message('runtimeSettings.backend')}<Show when={workers !== null}>{` - ${message(workers ? 'runtimeSettings.page.workerNotice' : 'runtimeSettings.page.immediate')}`}</Show></>}>
@@ -503,6 +498,11 @@ function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0])
             </ProductSettingsSection>
           </Show>}</For>
         </Show>
+        <Show when={page.value()?.failure} keyed>{(failure) => <div class="dinkster-engine-settings-failure" data-loading={retry.loading() ? '' : undefined}>
+          <ProductPanelMessage tone="error" message={failure.message}
+            action={failure.retryable ? <SharedButton density="panel" icon={RotateCcw} disabled={retry.pending()} onClick={() => void retryFailure()}>{message('common.tryAgain')}</SharedButton> : undefined} />
+          <Show when={retry.loading()}><ProductLoading label={message('runtimeSettings.engine.loading')} /></Show>
+        </div>}</Show>
         </ProductPageLoad>
       </section>
     </Show>

@@ -14,7 +14,7 @@ import { registerAutomaticFixSettings } from '../src/automatic-fixes.js'
 
 const isolatedSettings = (): SettingsRegistry => new SettingsRegistry({ getItem: () => null, setItem: () => {} })
 
-it.each(['runtime', 'principals'])('waits for %s before publishing either engine settings region', async (late) => {
+it.each(['runtime', 'principals'])('publishes independent engine settings while %s waits', async (late) => {
   let release!: () => void
   let held = new Promise<void>((resolve) => { release = resolve })
   let maximum = 3
@@ -34,11 +34,11 @@ it.each(['runtime', 'principals'])('waits for %s before publishing either engine
   try {
     root.querySelector<HTMLAnchorElement>('a[href="#engine"]')!.click()
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
-    expect(root.textContent).not.toContain('Maximum running jobs')
-    expect(root.textContent).not.toContain('Agent permissions')
+    expect(root.textContent?.includes('Maximum running jobs')).toBe(late === 'principals')
+    expect(root.textContent?.includes('Agent permissions')).toBe(late === 'runtime')
     release()
     await vi.waitFor(() => expect(root.querySelector('[aria-label="Maximum running jobs"]')).not.toBeNull())
-    expect(root.querySelector('[data-testid="agent-permissions"]')?.textContent).toContain('Agent permissions')
+    await vi.waitFor(() => expect(root.querySelector('[data-testid="agent-permissions"]')?.textContent).toContain('Agent permissions'))
     expect(root.querySelector<HTMLInputElement>('[aria-label="Maximum running jobs"]')?.value).toBe('3')
     expect(fetchFn.mock.calls.map(([url]) => String(url)).sort()).toEqual(['/api/principals', '/api/settings'])
     root.querySelector<HTMLAnchorElement>('a[href="#general"]')!.click()

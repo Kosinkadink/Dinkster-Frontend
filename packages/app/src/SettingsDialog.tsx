@@ -6,7 +6,7 @@
  * while a keybinding capture is active or a nonempty search is cleared.
  * Controls that own Escape handle it before the body fallback.
  */
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import FolderOpen from 'lucide-solid/icons/folder-open'
 import { activeLocale, type MessageParams } from '@dinkster/core'
@@ -22,7 +22,7 @@ import { ProductNumberInput } from './ProductNumberInput.js'
 import { LibraryStorageSettings } from './LibraryStorageSettings.js'
 import { MachineTrustSettings } from './MachineTrustSettings.js'
 import { copyText, createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductPageLoad, ProductButton, ProductShortcutBindings, ProductShortcutText, productShortcutKeys, ProductSwitch, ProductSelect, ProductTextInput, ProductSettingRow, ProductSettingsPage, ProductSettingsSection, ProductToast, ProductErrorBanner, ProductSearchText, productSearchMarks, type ProductSearchGroup } from '@dinkster/ui'
-import { AgentPermissionsPanel, readAgentPermissions } from './AgentPermissionsPanel.js'
+import { AgentPermissionsPanel } from './AgentPermissionsPanel.js'
 import { RuntimeSettingsPanel } from './RuntimeSettingsPanel.js'
 import type { Backend } from './app-state.js'
 import { failureMessage, pageLoadFailure } from './request-failure.js'
@@ -329,38 +329,11 @@ function EngineSettingsPage(props: {
   readonly backends: readonly Pick<Backend, 'label' | 'connection'>[]
   readonly onCopyId: (id: string) => void
 }) {
-  const message = useAppMessage()
-  const principals = createMemo(() => props.backends.map((backend) => useSignal(backend.connection.principalGeneration)))
-  const load = createMemo(() => {
-    const backends = props.backends
-    const readers = backends.map((backend, index) => {
-      const read = retainedPageRead(backend.connection, JSON.stringify(['engine-settings', principals()[index]!()]), async () => {
-        const [runtime, permissions] = await Promise.allSettled([
-          backend.connection.fetchRuntimeSettings(), readAgentPermissions(backend.connection),
-        ])
-        return { runtime, permissions }
-      }, (answer) => answer.runtime.status === 'fulfilled' && answer.permissions.status === 'fulfilled')
-      return { page: createPageLoad<Awaited<ReturnType<typeof read>>>(), read }
-    })
-    const fresh = Promise.all(readers.map(async ({ page, read }) => { await page.load(read); return page.value()! }))
-    const known = untrack(() => readers.every(({ page }) => page.value() !== undefined) ? readers.map(({ page }) => page.value()!) : undefined)
-    const read = () => fresh
-    return { backends, page: createPageLoad<Awaited<typeof fresh>>(known), read }
-  })
-  createEffect(() => { const current = load(); void current.page.load(current.read) })
-  return <Show when={load()} keyed>{(current) => <Show when={current.page.value()} fallback={<ProductPageLoad page={current.page} read={current.read} loadingLabel={message('runtimeSettings.engine.loading')}>{null}</ProductPageLoad>}>
-    <For each={current.backends}>{(backend, index) => {
-      const { runtime, permissions } = current.page.value()![index()]!
-      return <>
+  return <For each={props.backends}>{(backend) => <>
       <RuntimeSettingsPanel connection={backend.connection} backendLabel={backend.label}
-        categories={(category) => !['memory-budgets', 'memory-headroom', 'aimdo-policy'].includes(category)} alwaysOpen settingsPage onCopyId={props.onCopyId}
-        initialValue={runtime.status === 'fulfilled' ? runtime.value : undefined}
-        initialRead={async () => { const answer = (await current.read())[index()]!.runtime; if (answer.status === 'rejected') throw answer.reason; return answer.value }} />
-      <AgentPermissionsPanel connection={backend.connection} backendLabel={backend.label}
-        initialValue={permissions.status === 'fulfilled' ? permissions.value : undefined}
-        initialRead={async () => { const answer = (await current.read())[index()]!.permissions; if (answer.status === 'rejected') throw answer.reason; return answer.value }} />
-    </>}}</For>
-  </Show>}</Show>
+        categories={(category) => !['memory-budgets', 'memory-headroom', 'aimdo-policy'].includes(category)} alwaysOpen settingsPage onCopyId={props.onCopyId} />
+      <AgentPermissionsPanel connection={backend.connection} backendLabel={backend.label} />
+    </>}</For>
 }
 
 export function SettingsDialog(props: {
