@@ -1624,6 +1624,7 @@ it('does not open a project when the process cannot say which installation it ru
   expect(open.disabled).toBe(true)
   expect(open.getAttribute('aria-hidden')).toBe('true')
   expect(document.body.textContent).not.toContain('No installation')
+  expect(document.body.textContent).toContain('Could not read installations')
   expect(navigation.openProject).not.toHaveBeenCalled()
 })
 
@@ -1756,6 +1757,7 @@ it('keeps projects readable without an installation, but cannot open an editor f
   failBinding(new Error('Binding unavailable'))
   await settle()
   expect(runsOn().textContent).toContain('No installation')
+  expect(runsOn().querySelector('[role="alert"]')).toBeNull()
   expect(tile.getAttribute('data-tooltip-label')).toBe('No installation yet')
 })
 

@@ -856,7 +856,7 @@ export function ProjectsView(props: {
         value: <><Show when={installation() || noInstallations() || !bindingPage.error() && !installationPage.error()}>
           {installation()?.name ?? message(installationPending() ? 'projects.facts.reading' : 'projects.facts.noInstallation')}
           <Show when={installation()}><span class="dinkster-project-fact-detail">{' - '}{message('projects.facts.thisComputer')}</span></Show>
-        </Show>{problem(bindingPage)}<Show when={installationPage.error()}><ProductInlineProblem
+        </Show><Show when={!noInstallations()}>{problem(bindingPage)}</Show><Show when={installationPage.error()}><ProductInlineProblem
           message={message('projects.facts.unknownInstallation')} onRetry={() => { void installationPage.load(installationRead()) }} retryDisabled={installationPage.pending()} /></Show></>,
         action: <Show when={(installations()?.all.length ?? 0) > 1}>
           <ProductMenu label={message('projects.facts.change')} disabled={installationChanging()} items={(installations()?.all ?? []).map((row) => ({
