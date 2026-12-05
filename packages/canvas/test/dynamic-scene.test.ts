@@ -885,19 +885,35 @@ describe('dynamic layout on plain nodes', () => {
   })
 
   it('draws a retained wire inactive when the input uses another declared kind', () => {
-    const docWith = (selected: string) => docOf({
+    const docWith = (selected: string, shared: boolean) => docOf({
       g0: {
-        nodes: { s: { type: 'Slot', dynamic: { slot: { selected } } }, p: { type: 'Src' } },
+        nodes: { s: shared ? { type: '#sub' } : { type: 'Slot', dynamic: { slot: { selected } } }, p: { type: 'Src' } },
         links: [[['p', 'out'], ['s', 'slot']]],
       },
+      ...(shared ? { sub: {
+        nodes: { inner: { type: 'Slot', dynamic: { slot: { selected } } } },
+        boundary: { inputs: [{ id: 'slot', binds: { kind: 'port' as const, node: 'inner', port: 'slot' } }] },
+      } } : {}),
     })
-    const stale = sceneOf(docWith('latent'))
-    expect(stale.diagnostics).toEqual([])
-    expect(stale.links).toHaveLength(1)
-    expect(stale.links[0]?.drivesValue).toBe(false)
-    const fixed = sceneOf(docWith('image'))
-    expect(fixed.diagnostics).toEqual([])
-    expect(fixed.links[0]?.drivesValue).not.toBe(false)
+    for (const shared of [false, true]) {
+      const stale = sceneOf(docWith('latent', shared))
+      expect(stale.diagnostics).toEqual([])
+      expect(stale.links).toHaveLength(1)
+      expect(stale.links[0]?.drivesValue).toBe(false)
+      const fixed = sceneOf(docWith('image', shared))
+      expect(fixed.diagnostics).toEqual([])
+      expect(fixed.links[0]?.drivesValue).not.toBe(false)
+      if (shared) {
+        for (const selected of ['latent', 'image']) {
+          const doc = docWith(selected, true)
+          const open = sceneOf({ ...doc, view: { graphs: { g0: { nodes: { s: { frame: { open: true } } } } } } })
+          expect(open.diagnostics).toEqual([])
+          const binding = open.links.find((link) => link.boundary)
+          expect(binding).toBeDefined()
+          expect(binding?.drivesValue).toBe(selected === 'latent' ? false : undefined)
+        }
+      }
+    }
   })
 })
 

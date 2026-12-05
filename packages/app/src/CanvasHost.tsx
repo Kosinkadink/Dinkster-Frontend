@@ -12,6 +12,7 @@ import { batch, createEffect, createMemo, createSignal as createSolidSignal, on,
 import { classifyLibraryChange, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PreviewData } from '@dinkster/client'
 import {
   autoSpecialization,
+  frameCrossing,
   buildScene,
   groupItemGeometry,
   GROUP_HEADER_HEIGHT,
@@ -232,7 +233,7 @@ import { pasteClipboardIntoTab } from './clipboard-paste.js'
 import { pastedImageName, readClipboardImage } from './clipboard-image.js'
 import { pendingClipboardText, writeClipboardText } from './clipboard-text.js'
 import { useAppMessage } from './locale.js'
-import { showUnusedPinNotices } from './unused-pin-notices.js'
+import { showInactiveKindNotices, showUnusedPinNotices } from './unused-pin-notices.js'
 import { useSignal } from './solid-adapter.js'
 import { catalogNodeKey, runSearchAction } from './universal-search.js'
 import { isNativeTextScopeTarget, shortcutSuppressed } from './settings.js'
@@ -907,6 +908,7 @@ export async function flattenSubgraphThroughBridge(args: {
       tokens: defaultTokens,
       measure: args.measure,
       widgetMeasure: args.widgetMeasure,
+      occurrence: { owner: { instancePath: args.instancePath.map(asNodeId), node: asNodeId(args.nodeId) }, plannerAvailable: true },
       occurrenceView: occurrenceDynamicView(args.document, resolve, [...args.instancePath, args.nodeId]),
     })
     invocation = flattenInvocation(
@@ -3865,7 +3867,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const pin = node?.layout.pins.find((pin) =>
         pin.direction === direction && pin.address.port === e['port'] && pin.widgetTap !== true,
       )
-      return pin === undefined ? undefined : { pin, frame: node?.source?.frameId }
+      return pin === undefined ? undefined : { pin, nodeId: node!.id }
     }
     const selectConnectedKind = (invocation: CommandInvocation): CommandInvocation => {
       const params = invocation.params as JsonObject
@@ -3885,23 +3887,24 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const target = endpointPin(to, 'in')
       const slot = target?.pin.dynamicSlot
       if (!producer || !slot) return invocation
-      // A wire across a frame belongs to the use. Its solved type must not
-      // become a stored selection on the shared body node.
-      if (target.frame !== undefined && target.frame !== producer.frame) return invocation
-      const variant = autoSpecialization(oldLink?.fromType ?? producer.pin.type, slot.variants, slot.selected)
+      const type = frameCrossing(renderer.getScene(),
+        { node: producer.nodeId, port: producer.pin.address.port },
+        { node: target.nodeId, port: target.pin.address.port },
+        oldLink?.fromType ?? producer.pin.type).type
+      const variant = autoSpecialization(type, slot.variants, slot.selected)
       if (variant === undefined || variant === slot.selected) return invocation
       const specialization = {
         command: 'dynamic.specializeSlot',
         params: {
-          graphId: connectParams['graphId'],
-          nodeId: to['node'],
+          graphId: slot.owner?.graphId ?? connectParams['graphId'],
+          nodeId: slot.owner?.nodeId ?? to['node'],
           construct: slot.construct,
           variant,
         },
       }
       return {
         command: 'batch',
-        params: { invocations: [...invocations.slice(0, connectIndex + 1), specialization, ...invocations.slice(connectIndex + 1)] },
+        params: { invocations: [...invocations.slice(0, connectIndex), specialization, ...invocations.slice(connectIndex)] },
       } as CommandInvocation
     }
     createEffect(() => {
@@ -4083,8 +4086,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           if (pin === undefined) showGestureRefusal(outcome.diagnostics)
           else showWireRefusal(outcome.diagnostics, pin)
         }
-        if (outcome.ok && target.isCurrent())
+        if (outcome.ok && target.isCurrent()) {
           showUnusedPinNotices(props.app, tab, before, outcome.doc, path)
+          const resolve = props.app.registryForTab(tab)?.resolve
+          if (resolve !== undefined) showInactiveKindNotices(props.app, tab, before, outcome.doc, path, resolve)
+        }
         return outcome
       } finally {
         target.dispose()
@@ -4148,7 +4154,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         enabled: node.node.region?.kind !== 'repeat',
         elementPorts: [...new Set(renderer.getScene().links.flatMap((link) =>
           link.drivesValue !== false && link.fromType?.kind === 'list' && link.to.kind === 'port' && link.to.node === node.id
-            ? [link.to.port] : []))],
+            ? [link.to.port] : []).filter((port) => node.elaborated !== undefined &&
+              elabInputsOf(node.elaborated).some((input) => input.address.port === port)))],
       },
     })
     const beginExtractSubgraph = async (repeat = false): Promise<boolean> => {
@@ -4324,11 +4331,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const targetSceneNode = 'nodeId' in target ? menuScene.nodes.find((node) => node.id === target.nodeId) : undefined
       const source = targetSceneNode?.source
       const groupSource = target.kind === 'group' ? menuScene.groups.find((group) => group.id === target.groupId)?.source : undefined
+      const rerouteSource = target.kind === 'reroute' ? menuScene.reroutes.find((dot) => dot.id === target.rerouteId)?.source : undefined
       const netLinkSource = target.kind === 'link' && target.netId !== undefined
         ? menuScene.links.find((link) => link.id === target.linkId)?.source : undefined
-      const editGraphId = source?.graphId ?? groupSource?.graphId ?? netLinkSource?.graphId ?? currentGraphId(tab)
+      const editGraphId = source?.graphId ?? groupSource?.graphId ?? rerouteSource?.graphId ?? netLinkSource?.graphId ?? currentGraphId(tab)
       let editTarget = source !== undefined && 'nodeId' in target ? { ...target, nodeId: source.nodeId }
-        : groupSource !== undefined && target.kind === 'group' ? { ...target, groupId: groupSource.id } : target
+        : groupSource !== undefined && target.kind === 'group' ? { ...target, groupId: groupSource.id }
+        : rerouteSource !== undefined && target.kind === 'reroute' ? { ...target, rerouteId: rerouteSource.id } : target
       if (netLinkSource !== undefined && editTarget.kind === 'link') {
         const to = editTarget.to
         editTarget = { ...editTarget, linkId: netLinkSource.id,
@@ -4371,7 +4380,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             return (node?.source?.graphId ?? currentGraphId(tab)) === editGraphId ? [node?.source?.nodeId ?? id] : []
           }))],
           links: source === undefined ? [...controller.getLinkSelection()] : [],
-          reroutes: source === undefined ? [...controller.getRerouteSelection()] : [],
+          reroutes: [...controller.getRerouteSelection()].flatMap((id) => {
+            const dot = menuScene.reroutes.find((dot) => dot.id === id)
+            return dot?.source?.frameId === rerouteSource?.frameId ? [dot?.source?.id ?? id] : []
+          }),
         },
         worldX: worldX - (source?.offsetX ?? 0),
         worldY: worldY - (source?.offsetY ?? 0),
@@ -4410,10 +4422,20 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           selectionGroupInvocation(menuScene, currentGraphId(tab), {
             nodes: controller.getSelection(), reroutes: controller.getRerouteSelection(), groups: controller.getGroupSelection(),
           }) !== undefined,
-        ).map((group): ResolvedMenuGroup => ({ ...group, items: group.items.map((item) => item.id === 'core.link.delete' && item.children === undefined && item.action.kind === 'command'
-          ? { ...item, ...(deletedLink?.effectiveIdentities !== undefined && deleteCommand?.command !== 'boundary.unbind' && deletePlan?.ok !== true ? { disabled: true } : {}),
-            action: { kind: 'command' as const, invocation: deletePlan?.ok === true ? deletePlan.invocation
-              : deleteCommand?.command === 'boundary.unbind' ? deleteCommand : commandForScene(menuScene, item.action.invocation, tab.store.doc) } }
+        ).map((group): ResolvedMenuGroup => ({ ...group, items: group.items.map((item) => target.kind === 'reroute' &&
+          menuScene.reroutes.find((dot) => dot.id === target.rerouteId)?.occurrenceOwner !== undefined &&
+          item.id.startsWith('core.reroute.') && item.children === undefined && item.action.kind === 'command'
+          ? { ...item, action: { kind: 'command' as const, invocation: commandForScene(menuScene, {
+            ...item.action.invocation, params: { ...(item.action.invocation.params as JsonObject), graphId: menuScene.graphId,
+              rerouteIds: ((item.action.invocation.params as JsonObject).rerouteIds as string[]).map((id) =>
+                menuScene.reroutes.find((dot) => (dot.source?.id ?? dot.id) === id && dot.source?.frameId === rerouteSource?.frameId)?.id ?? id),
+            },
+          }, tab.store.doc) } }
+          : (item.id === 'core.link.delete' || item.id === 'core.link.addReroute') && item.children === undefined && item.action.kind === 'command'
+          ? { ...item, ...(item.id === 'core.link.delete' && deletedLink?.effectiveIdentities !== undefined && deleteCommand?.command !== 'boundary.unbind' && deletePlan?.ok !== true ? { disabled: true } : {}),
+            action: { kind: 'command' as const, invocation: item.id === 'core.link.delete' && deletePlan?.ok === true ? deletePlan.invocation
+              : item.id === 'core.link.delete' && deleteCommand?.command === 'boundary.unbind' ? deleteCommand
+                : commandForScene(menuScene, item.action.invocation, tab.store.doc) } }
           : item.id !== 'core.node.mode' || item.children === undefined ? item : {
           ...item,
           children: item.children.map((child) => {
@@ -5198,7 +5220,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             } },
           })) })
         }
-        if (hit.kind === 'pin' && hit.direction === 'in' && hit.pin.dynamicSlot !== undefined) {
+        if (hit.kind === 'pin' && hit.direction === 'in' && hit.pin.dynamicSlot !== undefined && hit.pin.dynamicSlot.owner === undefined) {
           const slot = hit.pin.dynamicSlot
           const selectKind = (variant: string): CommandInvocation => ({
             command: 'dynamic.specializeSlot',
@@ -6615,8 +6637,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const [displayedSceneTick, setDisplayedSceneTick] = createSolidSignal(0)
     const displayedSceneWorker = new WorkflowViewWorker(
       () => new Worker(new URL('./workflow-scenes-worker-entry.ts', import.meta.url), { type: 'module' }),
-      buildWorkflowScenes, () => setDisplayedSceneTick((tick) => tick + 1))
+      buildWorkflowScenes, () => setDisplayedSceneTick((tick) => tick + 1), { immediate: true })
     let displayedRequest: { readonly sources: readonly unknown[]; readonly input: WorkflowScenesInput; readonly signature: string } | undefined
+    let displayedScenePending = false
     onCleanup(() => { workflowSceneWorker.dispose(); displayedSceneWorker.dispose() })
 
     // Scene: rebuilt when the tab, graph stack, document, or schemas change.
@@ -6775,13 +6798,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             occurrence: { owner: occurrenceOwner, plannerAvailable },
           } : {}),
         }
+        const widgetMeasureKey = `${extensionsGeneration}:${currentExtensionRevision}:${currentLocale}:${props.app.backendForTab(tab).protocol !== 'dinkster'}`
         const sources = [tab.store, doc, key, pathKey, currentLocale, shown, extensionsGeneration, currentExtensionRevision,
           seedControllerEnabled, plannerAvailable, recordedAutomatic, countEstimates, countFallback, inputFactsExecution, lookups, lookupGeneration,
-          keptRows, noticeHeights, fieldStatus, editorControls, reg === undefined]
+          keptRows, noticeHeights, fieldStatus, editorControls, reg === undefined, widgetMeasureKey]
         if (displayedRequest === undefined || sources.some((source, index) => source !== displayedRequest!.sources[index])) {
           displayedRequest = { sources, signature: String(++workflowSceneGeneration), input: {
             document: doc, schemas, typeDisplayNames: shown?.typeDisplayNames, typeAcceptance: shown?.resolve.typeAcceptance?.(),
             locale: currentLocale, seedControllerEnabled, schemasPending: reg === undefined, live: lookupBackend !== undefined,
+            widgetMeasureKey,
             ...(tab.execution === undefined ? {} : { listCountChoices: props.app.executionForTab(tab)?.artifact?.listCountChoices ?? {} }),
             ...(countFallback === undefined ? {} : { listCountFallback: countFallback }),
             onlyCurrent: true, current: { graphId, path, presentation: {
@@ -6801,6 +6826,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       })()
       if (built === undefined) {
         if (previousBuild?.key === key && previousBuild.pathKey === pathKey) {
+          displayedScenePending = true
           const baseDoc = presentedDocument ?? previousBuild.sourceDocument
           const interimEdits: CommandInvocation[] = Object.entries(doc.view.graphs).flatMap(([viewGraphId, view]) => {
             const baseView = baseDoc.view.graphs[viewGraphId]
@@ -6918,6 +6944,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             setSceneVersion((version) => version + 1)
           }
         } else if (!continuesFrozenView && (scene.nodes.length > 0 || scene.boundaryNodes.length > 0)) {
+          displayedScenePending = false
           scene = { graphId, nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
           renderer.setScene(scene)
           controller.setSelectionOwner(key)
@@ -6931,6 +6958,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         presentedDocument = doc
         return
       }
+      displayedScenePending = false
       presentedDocument = doc
       if (sceneBuildInput !== undefined) {
         const captured = sceneBuildInput
@@ -7287,6 +7315,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
     let previousSceneDiagnosticsKey = '[]'
     function refreshSceneDiagnostics(tab: Tab): boolean {
+      if (displayedScenePending && sceneBuildContext?.key === `${tab.id}:${currentGraphId(tab)}`) return false
       const reg = props.app.registryForTab(tab)
       const hasResidentMetadata = workflowScenes.some(({ scene }) => scene.nodes.some(({ node }) => {
         const schema = reg?.resolve(node.type)
@@ -7423,6 +7452,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       () => untrack(() => refreshSceneOverlays(activeTab())), { executionOnly: true })
     onCleanup(() => displayCompanionWorker.dispose())
     function refreshSceneOverlays(tab: Tab | undefined): void {
+      if (tab !== undefined && displayedScenePending && sceneBuildContext?.key === `${tab.id}:${currentGraphId(tab)}`) return
       if (!tab) {
         displayCompanionWorker.dispose()
         setBadgePopover(undefined)
@@ -9341,8 +9371,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const nodes = scene.nodes.filter((node) => node.source?.frameId === source?.frameId)
         const reroutes = scene.reroutes.filter((point) => point.source?.frameId === source?.frameId)
         const groups = scene.groups.filter((group) => group.source?.frameId === source?.frameId)
+        const path = scene.nodes.find((node) => node.id === source?.frameId)?.frame?.instancePath ?? viewInstancePath(tab) ?? []
         return {
           graphId: surfaceGraphId,
+          ...(path.length > 0 ? { occurrenceOwner: {
+            instancePath: path.slice(0, -1) as never, node: path.at(-1)! as never,
+          } } : {}),
           ...(surfaceInstancePath === undefined ? {} : { instancePath: surfaceInstancePath }),
           nodes: surface.nodes.map((node) => node.source?.nodeId ?? node.id),
           reroutes: surface.reroutes.map((point) => point.source?.id ?? point.id),
@@ -9360,6 +9394,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         nodes: selection.nodeIds,
         reroutes: selection.rerouteIds,
         groups: selection.groupIds,
+        ...(selection.instancePath.length > 0 ? { occurrenceOwner: {
+          instancePath: selection.instancePath.slice(0, -1) as never, node: selection.instancePath.at(-1)! as never,
+        } } : {}),
       }, scopeToken, membership, instancePath)
       if (!envelope) return
       const graph = tab.store.doc.graphs[graphId]!
@@ -11198,10 +11235,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 setLinkDoubleClickMenu(undefined)
                 void insertRerouteAt(linkMenu.context)
               }}>Add reroute</ProductButton>
+              <Show when={linkMenu.context.boundary !== true}>
               <ProductButton icon={Plus} variant="ghost" size="compact" type="button" onClick={() => {
                 setLinkDoubleClickMenu(undefined)
                 openSplicePalette(linkMenu.context)
               }}>Insert node...</ProductButton>
+              </Show>
             </div>
           </div>
         )}

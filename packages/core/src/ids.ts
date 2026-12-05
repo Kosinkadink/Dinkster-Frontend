@@ -277,8 +277,8 @@ export function actorCursorOf(cursors: Readonly<Record<string, number>> | undefi
   return cursors !== undefined && Object.hasOwn(cursors, actor) ? cursors[actor]! : 0
 }
 
-/** The prefixes the graph allocator mints (group ids `g` have their own cursor). */
-export type AllocatedIdPrefix = 'n' | 'l' | 'net' | 'r' | 'v' | 's' | 'c'
+/** Allocated identities; occurrence junctions use `or` to stay distinct from shared `r` junctions. */
+export type AllocatedIdPrefix = 'n' | 'l' | 'net' | 'r' | 'or' | 'v' | 's' | 'c'
 
 /** Compose one allocated id: solo `<prefix><ordinal>`, actor-scoped `<prefix><ordinal>-<actor>`. */
 export function formatAllocatedId(prefix: AllocatedIdPrefix, ordinal: number, actor?: string): string {

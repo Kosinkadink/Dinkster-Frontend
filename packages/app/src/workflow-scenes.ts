@@ -20,6 +20,7 @@ export interface WorkflowScenesInput {
   )
   readonly onlyCurrent?: boolean
   readonly live: boolean
+  readonly widgetMeasureKey?: string
   readonly listCountChoices?: BuildSceneInput['listCountChoices']
   readonly listCountFallback?: BuildSceneInput['listCountFallback']
 }

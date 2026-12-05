@@ -11,6 +11,9 @@ registerCatalog('zh', chinese)
 
 const pending = new Map<number, { readonly input: WorkflowScenesInput; readonly answers: Map<string, unknown> }>()
 const measureAnswers = new Map<string, unknown>()
+const widgetMeasureAnswers = new Map<string, unknown>()
+let cachedWidgetMeasureKey: string | undefined
+const WIDGET_MEASURE_METHODS = new Set(['widgetMeasure', 'representations', 'unavailable'])
 const snapshots = new WorkflowWorkerReceiver()
 self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<string, unknown>; cancel?: boolean } & Partial<WorkflowWorkerSnapshot<WorkflowScenesInput>>>) => {
   try {
@@ -18,7 +21,14 @@ self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<str
       pending.delete(data.id)
       return
     }
-    if (data.input !== undefined) pending.set(data.id, { input: snapshots.receive(data as WorkflowWorkerSnapshot<WorkflowScenesInput>), answers: new Map() })
+    if (data.input !== undefined) {
+      const input = snapshots.receive(data as WorkflowWorkerSnapshot<WorkflowScenesInput>)
+      if (input.widgetMeasureKey !== cachedWidgetMeasureKey) {
+        widgetMeasureAnswers.clear()
+        cachedWidgetMeasureKey = input.widgetMeasureKey
+      }
+      pending.set(data.id, { input, answers: new Map() })
+    }
     const task = pending.get(data.id)
     if (task === undefined) return
     for (const [key, answer] of data.answers ?? []) {
@@ -26,11 +36,18 @@ self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<str
       if (key.startsWith('["measure",')) {
         if (measureAnswers.size >= 16384) measureAnswers.clear()
         measureAnswers.set(key, answer)
+      } else if (task.input.widgetMeasureKey !== undefined &&
+        (key.startsWith('["widgetMeasure",') || key.startsWith('["representations",') || key.startsWith('["unavailable",'))) {
+        if (widgetMeasureAnswers.size >= 4096) widgetMeasureAnswers.clear()
+        widgetMeasureAnswers.set(key, answer)
       }
     }
     const missing = new Map<string, ViewRead>()
     const result = workflowScenes(task.input, (query) => {
       if (query.method === 'measure' && measureAnswers.has(query.key)) return measureAnswers.get(query.key)
+      if (task.input.widgetMeasureKey !== undefined && WIDGET_MEASURE_METHODS.has(query.method) && widgetMeasureAnswers.has(query.key)) {
+        return widgetMeasureAnswers.get(query.key)
+      }
       if (!task.answers.has(query.key)) missing.set(query.key, query)
       return task.answers.get(query.key)
     })
