@@ -1484,6 +1484,8 @@ async function openMixed(page: Page, buttons = false, hostDisabled?: 'unknown' |
     } as never, 'Mixed')
     window.__dinksterTest!.renderer!.setViewport({ x: 200, y: 150, scale: 1 })
   }, { buttons, hostDisabled })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .some((node) => node.id === 'n1' && node.node.type === 'Mixed'))).toBe(true)
 }
 
 test('node buttons keep entered availability and edits when opened in place', async ({ page }, testInfo) => {
