@@ -42,14 +42,10 @@ export function ModelSettings(props: {
   const folderName = (id: string) => placeLabel(message, id)
   // Only Storage's form chooses folders, so Model management does not read the places to choose from.
   const folderChooser = (untrack(() => props.variant) === 'storage' ? createFolderChooser(() => props.backendUrl ?? '') : undefined)!
-  const page = createPageLoad<{ state: ModelSettingsState; nativeChoice: boolean; provider: ModelProviderStatus | undefined; complete: boolean } | undefined>()
+  const page = createPageLoad<{ state: ModelSettingsState; nativeChoice: boolean; complete: boolean } | undefined>()
   const [providerStatus, setProviderStatus] = createSignal<Promise<ModelProviderStatus>>()
   const state = () => page.value()?.state
   const nativeChoice = () => page.value()?.nativeChoice ?? false
-  const providerAnswer = createMemo(() => {
-    const known = page.value()?.provider
-    return known === undefined ? providerStatus() : Promise.resolve(known)
-  })
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal('')
   const [id, setId] = createSignal('')
@@ -80,12 +76,11 @@ export function ModelSettings(props: {
     const backendUrl = props.backendUrl
     const bridge = desktopFileBridge()
     try {
-      const [next, capabilities, provider] = await Promise.all([
+      const [next, capabilities] = await Promise.all([
         props.connection.fetchModelSettings(),
         backendUrl !== undefined && bridge?.chooseDirectory
           ? bridge.fileCapabilities(new URL(backendUrl || '/', window.location.href).href).catch(() => undefined)
           : undefined,
-        providerStatus()?.catch(() => undefined),
       ])
       if (!current()) return page.value()
       if (state() === undefined && typeof props.editLocation === 'string') {
@@ -93,9 +88,8 @@ export function ModelSettings(props: {
         if (location) startEdit(location, next.revision)
       }
       setError('')
-      return { state: next, nativeChoice: capabilities?.nativeFolderChoice ?? false, provider,
-        complete: (backendUrl === undefined || !bridge?.chooseDirectory || capabilities !== undefined)
-          && (providerStatus() === undefined || provider !== undefined) }
+      return { state: next, nativeChoice: capabilities?.nativeFolderChoice ?? false,
+        complete: backendUrl === undefined || !bridge?.chooseDirectory || capabilities !== undefined }
     } catch (cause) {
       if (!current()) return page.value()
       throw pageLoadFailure(cause, message('request.settingsLoadFailed'))
@@ -142,7 +136,7 @@ export function ModelSettings(props: {
       if (owner !== generation) return false
       const identity = settingsRead().retained
       await page.load(retainedPageRead<ReturnType<typeof page.value>>(identity.owner, identity.key,
-        async () => ({ state: next, nativeChoice: nativeChoice(), provider: page.value()?.provider, complete: page.value()?.complete === true }),
+        async () => ({ state: next, nativeChoice: nativeChoice(), complete: page.value()?.complete === true }),
         (answer: ReturnType<typeof page.value>) => answer?.complete === true))
       if (owner !== generation) return false
       setRemoving(undefined)
@@ -284,14 +278,13 @@ export function ModelSettings(props: {
         <ProductButton icon={RotateCw} disabled={busy()} onClick={() => { resetForm(); void load() }}>{message('projectFolders.refresh')}</ProductButton>
       </div>
       <Show when={error()}><ProductNotice tone="error">{error()}</ProductNotice></Show>
+      <Show when={props.providerConnection}>{(connection) => <ModelProvider connection={connection()} {...(providerStatus() === undefined ? {} : { initialStatus: providerStatus()! })} {...(props.backendUrl === undefined ? {} : { backendUrl: props.backendUrl })} onChanged={() => {
+        invalidatePageReads(props.connection)
+        void load()
+        props.onChanged?.()
+      }} />}</Show>
       <ProductPageLoad page={page} read={settingsRead()} loadingLabel={message('projectFolders.loading')}>
       <Show when={state()}>{(current) => <>
-        <Show when={props.providerConnection}>{(connection) => <ModelProvider connection={connection()} {...(providerAnswer() === undefined ? {} : { initialStatus: providerAnswer()! })} {...(props.backendUrl === undefined ? {} : { backendUrl: props.backendUrl })} onChanged={() => {
-          invalidatePageReads(props.connection)
-          setProviderStatus(connection().fetchModelProvider())
-          void load()
-          props.onChanged?.()
-        }} />}</Show>
         <p>{message('modelSettings.project')}</p>
         <Show when={props.visibilityConnection}>
           <section data-testid="hidden-models" ref={(element) => {
