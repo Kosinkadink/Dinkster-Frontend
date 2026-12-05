@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import type { DinksterConnection, LibraryStorage, ModelSettingsState } from '@dinkster/client'
-import { createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductByteSizeInput, ProductConfirmation, ProductDialog, ProductFieldError, ProductInlineProblem, ProductPageAnswer, ProductPageLoad, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductButton, useProductStrings } from '@dinkster/ui'
+import { createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductByteSizeInput, ProductConfirmation, ProductDialog, ProductFieldError, ProductInlineProblem, ProductPageAnswer, ProductPageLoad, ProductReservedControl, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductButton, useProductStrings } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 import { failureMessage, failureReason, pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
@@ -236,7 +236,9 @@ export function LibraryStorageSettings(props: {
         </>}
         </ProductPageAnswer>
       </ProductSettingRow>
-      <p class="dinkster-settings-note">{modelSettings()?.changesAllowed === false ? message('runtimeSettings.page.locked') : '\u00a0'}</p>
+      <p class="dinkster-settings-note"><ProductReservedControl visible={modelSettings()?.changesAllowed === false}>
+        {message('runtimeSettings.page.locked')}
+      </ProductReservedControl></p>
     </ProductSettingsSection>
     <ProductPageLoad page={load().storagePage} read={load().readStorage} loadingLabel={message('storageSettings.loading')}>
     <div class="dinkster-stack">

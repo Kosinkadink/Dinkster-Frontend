@@ -227,9 +227,10 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
         { label: message('installations.host'), value: <FactValue>{(facts) => facts.host.kind === 'wsl' ? message('wsl.hostDescription') : message('resources.thisComputer')}</FactValue> },
         { label: message('setup.build'), value: <FactValue>{(facts) => facts.build?.label ?? message('installations.noSelectedBuild')}</FactValue> },
   ])
-  const modelCopyFact = createMemo(() => ({ label: message('wsl.models'), value: message('wsl.modelsOnLinux'), note: copyModels, noteAlign: 'value' as const }))
+  const modelCopyFact = createMemo(() => ({ label: message('wsl.models'), value: message('wsl.modelsOnLinux'),
+    get visible() { return facts()?.host.kind === 'wsl' }, note: copyModels, noteAlign: 'value' as const }))
   const secondaryFacts = createMemo(() => [
-        { label: message('installations.version'), value: <FactValue>{(facts) => facts.build?.version ?? message('installations.noSelectedBuild')}</FactValue>,
+        { label: message('installations.version'), reserveAction: true, value: <FactValue>{(facts) => facts.build?.version ?? message('installations.noSelectedBuild')}</FactValue>,
           action: <Show when={facts()?.build?.source === 'published' && !props.disabled && !page.pending() && !page.error()
             && !update.pending() && !update.error() && !update.value()?.plan.refusal && !setupJobActive(update.value()?.activeJob)
             && update.value() && (update.value()!.plan.engineRelease !== facts()!.build!.release || update.value()!.plan.baseId !== facts()!.build!.baseId)}>
@@ -245,7 +246,7 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
     <Show when={folderError()}>{(error) => <ProductErrorBanner onDismiss={() => setFolderError(undefined)}>{error()}</ProductErrorBanner>}</Show>
     <div aria-busy={page.pending() || space.pending()}>
     <ProductProjectFacts label={message('installations.facts')} columns={[
-      [...primaryFacts(), ...(facts()?.host.kind === 'wsl' && copyModels ? [modelCopyFact()] : [])], secondaryFacts(),
+      [...primaryFacts(), ...(copyModels ? [modelCopyFact()] : [])], secondaryFacts(),
     ]} />
     </div>
   </>

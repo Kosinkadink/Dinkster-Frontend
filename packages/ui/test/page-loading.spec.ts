@@ -1,5 +1,29 @@
 import { expect, test } from '../../e2e/visual.js'
 
+test('conditional facts and actions keep known facts fixed and unavailable actions inaccessible', async ({ page }) => {
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    const section = page.getByRole('region', { name: 'Reserved answers' })
+    const toggle = section.getByRole('button', { name: 'Show or hide action' })
+    await toggle.scrollIntoViewIfNeeded()
+    const facts = section.getByRole('group', { name: 'Reserved project facts' })
+    const before = await facts.boundingBox()
+    const folder = await facts.getByText('/studio/models').boundingBox()
+    const version = await facts.getByText('1.2', { exact: true }).boundingBox()
+    await expect(facts.getByRole('button', { name: 'Copy models' })).toHaveCount(0)
+    await expect(facts.getByRole('button', { name: 'Update to 2.0' })).toHaveCount(0)
+    await toggle.click()
+    await expect(facts.getByRole('button', { name: 'Copy models' })).toBeVisible()
+    await expect(facts.getByRole('button', { name: 'Update to 2.0' })).toBeVisible()
+    expect(await facts.boundingBox()).toEqual(before)
+    expect(await facts.getByText('/studio/models').boundingBox()).toEqual(folder)
+    expect(await facts.getByText('1.2', { exact: true }).boundingBox()).toEqual(version)
+    await toggle.click()
+    expect(await facts.boundingBox()).toEqual(before)
+    await expect(facts.getByRole('button', { name: 'Copy models' })).toHaveCount(0)
+  }
+})
+
 test.beforeEach(async ({ page }) => {
   await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
   await page.goto('/#page-loading')

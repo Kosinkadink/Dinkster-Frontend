@@ -115,7 +115,7 @@ export function InstallationSandbox(props: {
     <div class="dinkster-stack">
       <Show when={error()}>{(failure) => <ProductErrorBanner onDismiss={() => setError(undefined)}>{failure()}</ProductErrorBanner>}</Show>
       <ProductPanel fill="quiet">
-        <ProductPageLoad page={readiness} read={readReadiness} loadingLabel={message('installations.sandbox.loading')}>
+        <ProductPageLoad page={readiness} read={readReadiness} reserve="section" loadingLabel={message('installations.sandbox.loading')}>
           {(status) => {
             const detail = status.detail.trim()
             const windows = status.status === 'ok' && status.platform === 'windows' && status.mechanism === 'windows-process-container'
