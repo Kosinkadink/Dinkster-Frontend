@@ -6212,7 +6212,7 @@ export class AppState {
   private readonly keptNumberFixes = new WeakMap<DocumentSession, Map<string, Pick<StoredNumberFix, 'before' | 'stamp' | 'owner'>>>()
 
   async scanTabProblemsInBackground(tab: Tab, document = tab.store.doc,
-    options: NonNullable<Parameters<AppState['scanTabProblemFixes']>[2]> = {}): Promise<WorkflowProblems> {
+    options: NonNullable<Parameters<AppState['scanTabProblemFixes']>[2]> & { readonly numbersOnly?: boolean } = {}): Promise<WorkflowProblems> {
     const registry = this.registryForTab(tab)
     if (registry === undefined) return { fixes: [], saveTargets: [], companions: new Map() }
     const backend = this.backendForTab(tab)
@@ -6223,7 +6223,7 @@ export class AppState {
       const schema = resolve(type)
       return schema === undefined ? [] : [[type, schema] as const]
     }))
-    const result = await this.workflowProblemWorker.scan({ document, schemas,
+    const result = await this.workflowProblemWorker.scan({ document, schemas, numbersOnly: options.numbersOnly ?? false,
       typeDisplayNames: resolve.typeDisplayNames, typeAcceptance: resolve.typeAcceptance?.() }, {
       lookupAnswers: isReadOnlyTab(tab) ? undefined : options.lookupAnswers ?? lookupAnswersOf({ entry: backend.lookups.snapshot() }),
       fileFacts: isReadOnlyTab(tab) ? undefined : options.fileFacts ?? backend.fileFacts.snapshot(),
@@ -6243,8 +6243,8 @@ export class AppState {
         const registry = this.registryForTab(tab)
         const generation = backend.lookupGeneration.get()
         const [before, after] = await Promise.all([
-          this.scanTabProblemsInBackground(tab, document, beforeOptions),
-          this.scanTabProblemsInBackground(tab, document, afterOptions),
+          this.scanTabProblemsInBackground(tab, document, { ...beforeOptions, numbersOnly: true }),
+          this.scanTabProblemsInBackground(tab, document, { ...afterOptions, numbersOnly: true }),
         ])
         if (this.disposed || tab.store !== store || !this.tabs.get().includes(tab) || this.backendForTab(tab) !== backend) return
         // Keep the original cause when another edit or fact arrives while checking.
