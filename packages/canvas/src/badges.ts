@@ -277,7 +277,8 @@ export function layoutNodeBadges(
   const result: BadgePlacement[] = []
 
   // The mark sits as far from the node's right edge as from the bar's top and bottom.
-  let markRight = node.x + node.layout.width - (node.layout.headerHeight - mark.size) / 2
+  let markRight = node.x + (node.frame?.header?.x ?? 0) + (node.frame?.header?.width ?? node.layout.width)
+    - (node.layout.headerHeight - mark.size) / 2
   for (const badge of badges) {
     if (badge.placement !== 'title') continue
     const width = titleBadgeWidth(badge.count, (text) => labelWidth(badge.bare === true ? `x${text}` : text))

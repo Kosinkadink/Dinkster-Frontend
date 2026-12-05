@@ -2108,7 +2108,7 @@ const viewSetNodeSize: CommandDefinition = {
     const viewNode = doc.view.graphs[graphId]?.nodes[params.nodeId]
     if (params.size === null) {
       if (viewNode?.frame?.open === true) {
-        for (const side of ['width', 'height'] as const)
+        for (const side of ['width', 'height', 'header'] as const)
           if (viewNode.frame[side] !== undefined) tx.remove(['view', 'graphs', graphId, 'nodes', params.nodeId, 'frame', side])
         return []
       }
@@ -2122,6 +2122,11 @@ const viewSetNodeSize: CommandDefinition = {
       return [err('params.invalid', 'view.setNodeSize: position must be {x,y}')]
     if (params.origin !== undefined && !isVec2(params.origin))
       return [err('params.invalid', 'view.setNodeSize: origin must be {x,y}')]
+    if (params.header !== undefined && (!isObj(params.header) ||
+        typeof params.header.x !== 'number' || !Number.isFinite(params.header.x) ||
+        typeof params.header.width !== 'number' || !Number.isFinite(params.header.width) || params.header.width <= 0 ||
+        typeof params.header.stripWidth !== 'number' || !Number.isFinite(params.header.stripWidth) || params.header.stripWidth < 0))
+      return [err('params.invalid', 'view.setNodeSize: header must have finite x, positive width and nonnegative stripWidth')]
     if (!viewNode) {
       // A semantic node can legally lack view state (the scene paints it at
       // a fallback position). A resize commit always carries the position it
@@ -2142,6 +2147,10 @@ const viewSetNodeSize: CommandDefinition = {
       tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId, 'frame', 'height'], params.size.height)
       if (params.origin !== undefined)
         tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId, 'frame', 'origin'], params.origin)
+      if (params.header !== undefined)
+        tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId, 'frame', 'header'], params.header)
+      else if (viewNode.frame.header !== undefined)
+        tx.remove(['view', 'graphs', graphId, 'nodes', params.nodeId, 'frame', 'header'])
     } else {
       tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId, 'size'], {
         width: params.size.width,

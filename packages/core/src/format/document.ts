@@ -781,6 +781,8 @@ export interface NodeViewState {
     readonly width?: number
     readonly height?: number
     readonly origin?: { readonly x: number; readonly y: number }
+    /** Header placement retained when adding a wall pin grows only that wall. */
+    readonly header?: { readonly x: number; readonly width: number; readonly stripWidth: number }
     /** Positions displaced by opening; a person's subsequent move removes its entry. */
     readonly neighbours?: Readonly<Record<string, {
       readonly before?: { readonly x: number; readonly y: number }
