@@ -11588,18 +11588,33 @@ export class AppState {
 
   /** Queue the union of upstream closures of the selection minima. */
   async queueSelection(tab: Tab, nodeIds: readonly string[]): Promise<void> {
+    if (this.hasPendingQueueSettle(tab)) {
+      const settled = await this.settleQueueTab(tab)
+      if (settled === undefined) return
+      tab = settled
+    }
     const scope = this.selectionExecutionScopes(tab, nodeIds)?.upTo
     if (scope) await this.queue(tab, scope)
   }
 
   /** Queue the direct in-selection sinks of a contiguous selected range. */
   async queueSelectionBetween(tab: Tab, nodeIds: readonly string[]): Promise<void> {
+    if (this.hasPendingQueueSettle(tab)) {
+      const settled = await this.settleQueueTab(tab)
+      if (settled === undefined) return
+      tab = settled
+    }
     const scope = this.selectionExecutionScopes(tab, nodeIds)?.between
     if (scope) await this.queue(tab, scope)
   }
 
   /** Queue outputs downstream of the selection maxima. */
   async queueSelectionOnwards(tab: Tab, nodeIds: readonly string[]): Promise<void> {
+    if (this.hasPendingQueueSettle(tab)) {
+      const settled = await this.settleQueueTab(tab)
+      if (settled === undefined) return
+      tab = settled
+    }
     const scopes = this.selectionExecutionScopes(tab, nodeIds)
     if (scopes?.fromOnwards) await this.queue(tab, scopes.fromOnwards, scopes.analysis.last)
   }
@@ -12695,6 +12710,36 @@ export class AppState {
     }
   }
 
+  private hasPendingQueueSettle(tab: Tab): boolean {
+    return this.workspacePromotions.get(tab.id)?.tab === tab || this.backgroundEdits.has(tab.store)
+  }
+
+  /** Wait for workspace promotions and queued background canvas edits before compiling a run. */
+  private async settleQueueTab(tab: Tab): Promise<Tab | undefined> {
+    while (true) {
+      const promotion = this.workspacePromotions.get(tab.id)
+      if (promotion?.tab === tab) {
+        await promotion.promise
+        if (this.disposed) return undefined
+        const promoted = this.liveTabContinuing(tab.store)
+        if (promoted === undefined) return undefined
+        tab = promoted
+        continue
+      }
+      const pending = this.backgroundEdits.get(tab.store)
+      if (pending !== undefined) {
+        await pending.catch(() => undefined)
+        if (this.disposed) return undefined
+        const current = this.liveTabContinuing(tab.store)
+        if (current === undefined) return undefined
+        tab = current
+        continue
+      }
+      break
+    }
+    return this.tabs.get().includes(tab) && !isReadOnlyTab(tab) ? tab : undefined
+  }
+
   async queue(
     tab: Tab,
     scope: ExecutionScope = { kind: 'full' },
@@ -12708,13 +12753,10 @@ export class AppState {
         t(recovery === 'restarting' ? 'shell.run.restarting' : 'shell.run.notAnswering'))])
       return
     }
-    const promotion = this.workspacePromotions.get(tab.id)
-    if (promotion?.tab === tab) {
-      await promotion.promise
-      if (this.disposed) return
-      const promoted = this.liveTabContinuing(tab.store)
-      if (promoted === undefined) return
-      tab = promoted
+    if (this.hasPendingQueueSettle(tab)) {
+      const settled = await this.settleQueueTab(tab)
+      if (settled === undefined) return
+      tab = settled
     }
     // Exact-object liveness: a closed or same-lineage-replaced tab is a
     // different document lineage session - it must not queue, and its late

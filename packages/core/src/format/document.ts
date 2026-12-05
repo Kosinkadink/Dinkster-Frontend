@@ -315,8 +315,8 @@ export interface LinkData {
  * position in view state, NO type/values/mode (its effective type is derived
  * by tracing to the real producing output; the compiler lowers reroutes away
  * entirely). At most one link may target a reroute (its driver); any number
- * may leave it (fan-out). Scoped to one graph definition like links, so
- * reroute paths never cross subgraph boundaries by construction.
+ * may leave it (fan-out). Owned by one graph definition or concrete
+ * occurrence, like the links that reference it.
  */
 export interface RerouteData {
   readonly id: RerouteId
@@ -386,6 +386,8 @@ export interface WidgetTapBoundaryBinding {
 export interface UnboundBoundaryBinding {
   readonly kind: 'unbound'
   readonly type: TypeExpr
+  /** An output passing through the named input of this same boundary. */
+  readonly fromInput?: string
   readonly node?: never
   readonly port?: never
   readonly tap?: never
@@ -537,7 +539,9 @@ export const boundaryItems = (boundary: Boundary | undefined, side: 'inputs' | '
 /** An item without any wire to the subgraph's contents, regardless of outside wires. */
 export const isDisconnectedBoundaryItem = (graph: GraphDef, item: BoundaryItem): boolean =>
   ![item.binds, ...item.alsoBinds ?? []].some((binding) => binding.viaReroute !== undefined
-    ? graph.reroutes[binding.viaReroute] !== undefined : binding.kind !== 'unbound' && graph.nodes[binding.node] !== undefined)
+    ? graph.reroutes[binding.viaReroute] !== undefined : binding.kind === 'unbound'
+      ? binding.fromInput !== undefined && boundaryItems(graph.boundary, 'inputs').some((input) => input.id === binding.fromInput)
+      : graph.nodes[binding.node] !== undefined)
 
 /** Buttons in body order, including those inside layout sections. */
 export const boundaryButtons = (boundary: Boundary | undefined): readonly BoundaryButtonEntry[] =>
@@ -669,6 +673,7 @@ export interface OccurrenceTopology {
   readonly owner: OccurrenceRef
   readonly bodyGraph: GraphDefId
   readonly links: Readonly<Record<string, OccurrenceLinkData>>
+  readonly reroutes?: Readonly<Record<string, RerouteData>>
   readonly suppressedDeliveries?: readonly SuppressedDelivery[]
   readonly nextOrdinal: number
   readonly actorCursors?: Readonly<Record<string, number>>
@@ -684,7 +689,7 @@ export interface OccurrenceListCounts {
 
 const boundaryBindingIdentity = (binding: BoundaryBinding): readonly Json[] =>
   binding.kind === 'unbound'
-    ? [binding.kind, binding.type as unknown as Json, ...(binding.viaReroute !== undefined ? [binding.viaReroute] : [])]
+    ? [binding.kind, binding.type as unknown as Json, ...(binding.viaReroute !== undefined ? [binding.viaReroute] : []), ...(binding.fromInput === undefined ? [] : [{ fromInput: binding.fromInput }])]
     : binding.kind === 'widgetTap'
     ? [binding.kind, binding.node, binding.tap, ...(binding.viaReroute !== undefined ? [binding.viaReroute] : [])]
     : [
@@ -940,6 +945,8 @@ export type ViewBookmark = ViewBookmarkBase & (
 
 export interface ViewState {
   readonly graphs: Readonly<Record<string, GraphViewState>>
+  /** Junction positions keyed by their concrete occurrence owner, in body coordinates. */
+  readonly occurrenceReroutes?: Readonly<Record<string, Readonly<Record<string, RerouteViewState>>>>
   /** Control surface placement (panel positions etc.). */
   readonly surfaces?: Readonly<Record<string, JsonObject>>
   /** Numbered camera shortcuts. Key: slot "1".."10". */
