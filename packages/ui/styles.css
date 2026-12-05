@@ -87,6 +87,7 @@
 .dinkster-read-heading { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--dinkster-space-12); row-gap: var(--dinkster-space-8); }
 .dinkster-read-heading:has(> h3) { line-height: var(--dinkster-type-section-line); }
 .dinkster-project-section-header:has(> .dinkster-inline-problem) { flex-wrap: wrap; justify-content: flex-start; }
+.dinkster-read-heading > .dinkster-inline-problem, .dinkster-project-section-header > .dinkster-inline-problem { flex-shrink: 0; margin-inline-end: var(--dinkster-space-8); }
 .dinkster-page-load[data-reserve] > .dinkster-page-load-loading { position: absolute; inset: 0; height: auto; pointer-events: none; }
 .dinkster-page-load[data-presentation='inline']:not([data-reserve]) { height: auto; overflow: visible; }
 .dinkster-page-load:is([data-presentation='inline'], [data-reserve='list']) > .dinkster-page-load-loading { display: grid; place-items: start; height: auto; text-align: left; }
