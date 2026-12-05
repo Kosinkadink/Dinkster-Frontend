@@ -74,18 +74,22 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
         if (node.x >= frame.x + frame.layout.width ||
           node.x + node.layout.width <= frame.x || node.y >= frame.y + frame.layout.height ||
           node.y + node.layout.height <= frame.y) return []
+        const wallSide = node.boundary ?? (scene.links.some((link) => link.from.kind === 'port' && link.from.node === id &&
+          link.to.kind === 'port' && link.to.node === node.id) ? 'outputs' :
+          scene.links.some((link) => link.to.kind === 'port' && link.to.node === id &&
+            (link.from.kind === 'port' || link.from.kind === 'widgetTap') && link.from.node === node.id) ? 'inputs' : undefined)
         const choices = [
           { side: 'left' as const, distance: node.x + node.layout.width - frame.x + gap },
           { side: 'right' as const, distance: frame.x + frame.layout.width - node.x + gap },
           { side: 'top' as const, distance: node.y + node.layout.height - frame.y + gap },
           { side: 'bottom' as const, distance: frame.y + frame.layout.height - node.y + gap },
-        ].map((choice) => {
-          if (node.boundary === undefined) return { ...choice, extraX: 0 }
-          // Above/below boxes keep their wires outside the wall's unrelated pins and header.
-          const extraX = choice.side === 'top' || choice.side === 'bottom' ? node.boundary === 'outputs'
+        ].filter((choice) => wallSide === undefined || choice.side !== (wallSide === 'outputs' ? 'left' : 'right')).map((choice) => {
+          if (wallSide === undefined) return { ...choice, extraX: 0 }
+          // Connected neighbours keep their wires outside the wall's contents and header.
+          const extraX = choice.side === 'top' || choice.side === 'bottom' ? wallSide === 'outputs'
             ? Math.max(0, frame.x + frame.layout.width + gap - node.x)
             : Math.min(0, frame.x - node.layout.width - gap - node.x) : 0
-          let distance = Math.max(choice.distance, distances[choice.side])
+          let distance = node.boundary === undefined ? choice.distance : Math.max(choice.distance, distances[choice.side])
           for (const other of uncoveredBoundaries) {
             const x = node.x + extraX + (choice.side === 'left' ? -distance : choice.side === 'right' ? distance : 0)
             const y = node.y + (choice.side === 'top' ? -distance : choice.side === 'bottom' ? distance : 0)

@@ -38,27 +38,38 @@ const document = (): WorkflowDocument => ({
 describe('subgraph lifecycle app plans', () => {
   it.each([false, true])('nested openings clear ancestor neighbours and retain their original placements (background: %s)', async (background) => {
     const preview: NodeSchema = { ...schema, type: 'Preview', body: [
+      { kind: 'input', id: 'source', type: { kind: 'concrete', name: 'STRING' }, optional: false },
       { kind: 'output', id: 'text', type: { kind: 'concrete', name: 'STRING' }, preview: true },
     ] }
-    const resolve = (type: string) => type === 'Preview' ? preview : schema
-    const app = createWorkflowApp([schema, preview])
+    const producer: NodeSchema = { ...schema, body: [
+      { kind: 'output', id: 'text', type: { kind: 'concrete', name: 'STRING' } },
+    ] }
+    const resolve = (type: string) => type === 'Preview' ? preview : producer
+    const app = createWorkflowApp([producer, preview])
     try {
       const loaded = loadDocument({ ...document(), lineage: `nested-opening-${background}`,
         graphs: {
           root: { ...document().graphs.root, nodes: {
             outer: { id: 'outer', type: '#body', values: {} },
-            outside: { id: 'outside', type: 'Plain', values: {} },
+            outside: { id: 'outside', type: 'Preview', values: {} },
             above: { id: 'above', type: 'Preview', values: {} },
+            unlinked: { id: 'unlinked', type: 'Preview', values: {} },
             untouched: { id: 'untouched', type: 'Plain', values: {} },
+          }, links: {
+            wire: { id: 'wire', from: { node: 'outer', port: 'text' }, to: { node: 'above', port: 'source' } },
+            secondWire: { id: 'secondWire', from: { node: 'outer', port: 'text' }, to: { node: 'outside', port: 'source' } },
           } },
           body: { id: 'body', name: 'Outer', nodes: {
             first: { id: 'first', type: '#leaf', values: {} }, second: { id: 'second', type: '#leaf', values: {} },
-          }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 3 },
+          }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 3,
+          boundary: { body: [{ kind: 'output', id: 'text', binds: { kind: 'port', node: 'first', port: 'text' } }] } },
           leaf: { id: 'leaf', name: 'Shared inner', nodes: { child: { id: 'child', type: 'Plain', values: {} } },
-            links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 },
+            links: {}, nets: {}, reroutes: {}, nextOrdinal: 2,
+            boundary: { body: [{ kind: 'output', id: 'text', binds: { kind: 'port', node: 'child', port: 'text' } }] } },
         }, view: { graphs: {
           root: { nodes: { outer: { position: { x: 200, y: 200 }, frame: { open: true } },
             above: { position: { x: 500, y: 140 } },
+            unlinked: { position: { x: 700, y: 140 } },
             outside: { position: { x: 900, y: 400 } }, untouched: { position: { x: 1600, y: 400 } } } },
           body: { nodes: { first: { position: { x: 0, y: 0 }, frame: { open: false, width: 700, height: 400 } },
             second: { position: { x: 70, y: 500 }, frame: { open: false, width: 700, height: 400 } } } },
@@ -81,11 +92,15 @@ describe('subgraph lifecycle app plans', () => {
         const nodes = rootScene().nodes
         const outer = nodes.find((node) => node.id === 'outer')!
         const outside = nodes.find((node) => node.id === 'outside')!
-        expect(outside.x).toBe(outer.x + outer.layout.width + 20)
-        expect(outside.y).toBe(400)
         const above = nodes.find((node) => node.id === 'above')!
+        // The connected consumer must clear the output wall, not pull its wire across the body.
+        expect(above.x).toBe(outer.x + outer.layout.width + 20)
+        expect(above.y).toBe(140)
+        expect(outside.x - above.x).toBe(400)
+        expect(outside.y).toBe(400)
+        const unlinked = nodes.find((node) => node.id === 'unlinked')!
         // Its caption is painted below the raw row stack, and must clear the header too.
-        expect(above.y + above.layout.height).toBe(outer.y - 20)
+        expect(unlinked.y + unlinked.layout.height).toBe(outer.y - 20)
         expect(tab.store.doc.view.graphs.root!.nodes.untouched).toEqual(initial.untouched)
         expect(tab.store.doc.view.graphs.root!.nodes.outer!.position).toEqual(initial.outer!.position)
       }
