@@ -125,7 +125,9 @@ test('Projects and editor discovery stay usable while setup planning is unresolv
   const planning = new Promise<void>((resolve) => { finishPlan = resolve })
   await page.route('**/supervisor/status', (route) => route.fulfill({ json: {
     protocol: 1, role: 'home', state: 'stopped', installations: 1,
+    open: { root: '/installs/bookshop', engine: 'main' },
   } }))
+  await page.route('**/supervisor/projects/default/installation', (route) => route.fulfill({ json: { root: '/installs/bookshop' } }))
   await page.route('**/supervisor/installations', (route) => route.fulfill({ json: {
     installations: [{ root: '/installs/bookshop' }],
   } }))
