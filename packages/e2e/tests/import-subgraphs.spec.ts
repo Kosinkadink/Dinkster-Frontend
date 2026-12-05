@@ -258,9 +258,9 @@ for (const name of templates) test(`imports and drills into official nested subg
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBeGreaterThan(0)
   await page.screenshot({ path: testInfo.outputPath('imported.png') })
   await enterInstance(page, result.outer!)
-  await expect(page.getByTestId('graph-breadcrumb').getByRole('button')).toHaveCount(2)
+  await expect(page.getByTestId('graph-breadcrumb').locator('.crumb-level')).toHaveCount(2)
   await enterInstance(page, result.inner!)
-  await expect(page.getByTestId('graph-breadcrumb').getByRole('button')).toHaveCount(3)
+  await expect(page.getByTestId('graph-breadcrumb').locator('.crumb-level')).toHaveCount(3)
   await page.screenshot({ path: testInfo.outputPath('nested.png') })
   const reopened = await page.evaluate(async (doc) => {
     const app = window.__dinksterTest!.app
