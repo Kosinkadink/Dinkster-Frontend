@@ -5326,13 +5326,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             } },
           })) })
         }
-        if (hit.kind === 'pin' && hit.direction === 'in' && hit.pin.dynamicSlot !== undefined && hit.pin.dynamicSlot.owner === undefined) {
+        if (hit.kind === 'pin' && hit.direction === 'in' && hit.pin.dynamicSlot !== undefined) {
           const slot = hit.pin.dynamicSlot
           const selectKind = (variant: string): CommandInvocation => ({
             command: 'dynamic.specializeSlot',
             params: {
-              graphId: hit.node.source?.graphId ?? currentGraphId(tab),
-              nodeId: hit.node.source?.nodeId ?? hit.node.id,
+              graphId: slot.owner?.graphId ?? hit.node.source?.graphId ?? currentGraphId(tab),
+              nodeId: slot.owner?.nodeId ?? hit.node.source?.nodeId ?? hit.node.id,
               construct: slot.construct,
               variant,
             },
