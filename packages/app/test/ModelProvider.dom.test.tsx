@@ -90,6 +90,7 @@ it('can forget expired credentials without replacing them', async () => {
     readFailed = false
     button('Check sign-in status').click()
     await vi.waitFor(() => expect(visibleProblem()).toBeUndefined())
+    await vi.waitFor(() => expect(button('Forget sign-in').disabled).toBe(false))
     button('Forget sign-in').click()
     ;[...root.querySelectorAll<HTMLButtonElement>('button')].reverse().find((row) => row.textContent === 'Forget sign-in')!.click()
     await vi.waitFor(() => expect(root.textContent).toContain('Not signed in on this engine.'))
