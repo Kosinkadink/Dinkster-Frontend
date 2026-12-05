@@ -126,7 +126,7 @@ export function RegionIterationInspector(props: {
       const regionId = inventory()?.runtimeId
       const failed = Object.entries(regionId === undefined ? {} : props.execution.regions[regionId]?.iterationStates ?? {})
         .find(([, state]) => state === 'failed')
-      return failed === undefined ? message('regionInspector.cancelledByFailure')
+      return failed === undefined ? message('regionInspector.cancelled')
         : message('regionInspector.cancelledByIteration', { index: Number(failed[0]) + 1 })
     }
     const reason = resultView()?.reason

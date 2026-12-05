@@ -282,11 +282,14 @@ test('invalid stored mount reports the grammar violation and clears through the 
   await page.route('**/api/mounts*', (route) => void route.fulfill({ json: { mounts: [
     { id: 'comfy-output', path: '/srv/out', mode: 'readwrite', source: 'derived', state: 'ready' },
   ] } }))
+  await page.reload()
+  await waitForWorkspaceReady(page)
   await openFixture(page, { mount: '/etc/passwd' })
+  await openRailPanel(page, 'Problems')
   await expect(problems(page)).toContainText('mount Mount must be a mount id')
   await openEditor(page, 'widgets', 'mount')
   await page.getByRole('option', { name: 'comfy-output', exact: true }).click()
-  await expect(problemEntries(page, 'mount:')).toHaveCount(0)
+  await expect(problemEntries(page, 'mount Mount must be a mount id')).toHaveCount(0)
 })
 
 test('explicit null ASSET and MOUNT are stored values that validate clean', async ({ page }) => {
