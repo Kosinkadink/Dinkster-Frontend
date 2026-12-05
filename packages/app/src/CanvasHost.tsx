@@ -7393,7 +7393,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
     createEffect(on(comparisonCompilesChanged, () => {
       const tab = activeTab()
-      if (tab) untrack(() => refreshSceneDiagnostics(tab))
+      if (tab) untrack(() => { if (!refreshSceneDiagnostics(tab)) refreshSceneOverlays(tab) })
     }, { defer: true }))
     createEffect(on(secretFacts, () => {
       const tab = activeTab()

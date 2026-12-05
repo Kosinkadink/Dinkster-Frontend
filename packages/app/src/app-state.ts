@@ -261,7 +261,7 @@ import { frameEditGeometry, commandGeometry } from './command-geometry.js'
 import { WorkflowCommandWorker } from './workflow-command-worker.js'
 import type { WorkflowEditAnalysis } from './workflow-command.js'
 import { WorkflowViewWorker, type ViewRead } from './workflow-view-worker.js'
-import { comparisonCompile, selectionExecutionScopes, type ComparisonCompileInput, type SelectionExecutionScopes, type SelectionScopesInput } from './selection-execution-scopes.js'
+import { comparisonCompile, fullScopeClosure, selectionExecutionScopes, type ComparisonCompileInput, type SelectionExecutionScopes, type SelectionScopesInput } from './selection-execution-scopes.js'
 export type { SelectionExecutionScopes } from './selection-execution-scopes.js'
 import type { WorkflowProblems } from './workflow-problem-scan.js'
 import { parsePersistenceJson, persistenceJson, persistenceValuePrepared, persistedWorkflowDigest, persistedWorkflowDocument, withPersistenceSources } from './workflow-persistence-value.js'
@@ -4061,6 +4061,7 @@ export class AppState {
     }
     this.pendingComparisonCompiles.clear()
     this.comparisonCompileWorker.dispose()
+    this.scopeClosureWorker.dispose()
     this.selectionScopesWorker.dispose()
     this.unsubscribePackLocale()
     this.unsubscribeAppView()
@@ -5006,6 +5007,7 @@ export class AppState {
       watcher.unsubscribe()
       this.workflowDependenciesWorker.release(id)
       this.comparisonCompileWorker.release(id)
+      this.scopeClosureWorker.release(id)
       for (const key of this.selectionScopePreviews.get(watcher.tab)?.keys ?? []) this.selectionScopesWorker.release(key)
       this.workflowAssetChecks.get(watcher.tab.store)?.controller.abort()
       this.workflowAssetChecks.delete(watcher.tab.store)
@@ -11436,6 +11438,13 @@ export class AppState {
   }
 
   /** One full would-run projection per execution document and compile target. */
+  private readonly scopeClosureWorker = new WorkflowViewWorker<ComparisonCompileInput, ScopeClosure | null>(
+    () => new Worker(new URL('./scope-closure-worker-entry.ts', import.meta.url), { type: 'module' }),
+    fullScopeClosure,
+    () => { if (!this.disposed) this.comparisonCompilesChanged.update((version) => version + 1) },
+    { executionOnly: true },
+  )
+  private readonly scopeClosureExecutions = new WeakMap<Tab, { readonly execution: ExecutionState | undefined; readonly generation: number }>()
   private scopeClosures = new WeakMap<
     Tab,
     {
@@ -11453,7 +11462,26 @@ export class AppState {
 
   scopeClosureCached(tab: Tab): ScopeClosure | undefined {
     const input = this.compileInputForTab(tab, { kind: 'full' })
-    if (!input) return undefined
+    if (!input || this.disposed) return undefined
+    if (typeof Worker !== 'undefined') {
+      if (!documentHasLazySelector(input.document, input.resolve)) return undefined
+      const workerInput = this.selectionScopesInput(tab, [])
+      if (!workerInput) return undefined
+      const { nodeIds: _nodeIds, ...projection } = workerInput
+      const backend = this.backendForTab(tab)
+      const execution = this.executionForTab(tab)
+      let held = this.scopeClosureExecutions.get(tab)
+      if (!held || held.execution !== execution) {
+        held = { execution, generation: (held?.generation ?? 0) + 1 }
+        this.scopeClosureExecutions.set(tab, held)
+      }
+      const snapshot = this.scopeClosureWorker.snapshot(tab.id, projection,
+        JSON.stringify([input.connection, input.schemaHash, input.graphFeatures, this.extensionRevision.get(),
+          projection.locale, backend.lookupGeneration.get(), backend.fileFacts.generation.get(),
+          projection.path, projection.graphStack, tab.execution, held.generation]), this.selectionScopesReads(tab))
+      // A previous document's inactive branches must not paint while this one is pending.
+      return snapshot.pending || snapshot.result == null ? undefined : { ...snapshot.result, revision: tab.store.revision }
+    }
     const graphFeatures = JSON.stringify(input.graphFeatures ?? [])
     const facts = this.backendForTab(tab).lookupGeneration.get()
     const execution = this.executionForTab(tab)
