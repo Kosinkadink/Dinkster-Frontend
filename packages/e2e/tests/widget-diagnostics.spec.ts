@@ -317,6 +317,14 @@ test('diagnostics replace per scene rebuild: unrelated edits never duplicate an 
   await openEditor(page, 'widgets', 'choice')
   const search = page.locator('[data-editor-surface="in-row-list"] input')
   await search.fill('gamma'); await search.press('ArrowDown'); await search.press('Enter')
+  await expect.poll(() => page.evaluate(() => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'widgets')!
+    return {
+      stored: window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.widgets!.values.choice,
+      rendered: (node as unknown as { node: { values: Record<string, unknown> } }).node.values.choice,
+    }
+  })).toEqual({ stored: 'gamma', rendered: 'gamma' })
+  await expect(page.locator('[data-editor-surface="in-row-list"]')).toHaveCount(0)
   await expect(problemEntries(page, 'count Stored value 999 is outside the allowed values.')).toHaveCount(1)
 })
 
