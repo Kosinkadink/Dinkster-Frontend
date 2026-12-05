@@ -6373,8 +6373,9 @@ describe('link double-click interaction', () => {
     return scene
   }
 
-  it('wall wires offer the same bend gesture as ordinary wires', () => {
-    for (const repeat of [false, true]) for (const entered of [true, false]) for (const side of ['inputs', 'outputs'] as const) {
+  it.each([false, true].flatMap((repeat) => [true, false].flatMap((entered) =>
+    (['inputs', 'outputs'] as const).map((side) => ({ repeat, entered, side })),
+  )))('wall wires offer the same bend gesture (repeat: $repeat, entered: $entered, side: $side)', ({ repeat, entered, side }) => {
       const sample = boundarySample(1)
       const detail = sample.graphs.detail!
       const document = { ...sample, graphs: { ...sample.graphs, root: { ...sample.graphs.root!,
@@ -6616,7 +6617,9 @@ describe('link double-click interaction', () => {
           .toBe(side === 'inputs' ? 'IMAGE' : 'FLOAT')
       }
       harness.controller.dispose()
-    }
+  })
+
+  it('linked wall bends keep the type supplied to each use', () => {
     const wires = JSON.parse(readFileSync(new URL('../../core/test/fixtures/flow_schemas.json', import.meta.url), 'utf8')) as Record<string, DinksterWireSchema>
     const onlyIf = parseDinksterSchema('dinkster.utilities.only_if', wires['dinkster.utilities.only_if']!).schema!
     const sample = boundarySample(1)
