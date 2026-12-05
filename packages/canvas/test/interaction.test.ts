@@ -4916,12 +4916,22 @@ describe('gesture ownership and cancellation', () => {
     // drag carries only ids + press geometry and commits against the
     // commit-time scene, so a same-graph rebuild must not eat it - even one
     // that moved the dragged node underneath the gesture.
-    const harness = interactionHarness(interactionScene())
+    const dragEvents: unknown[] = []
+    const harness = interactionHarness(interactionScene(), {
+      onDragOffsets: (offsets) => dragEvents.push(offsets),
+    })
     beginNodeDrag(harness)
+    expect(dragEvents).toHaveLength(1)
+    expect((harness.renderer.getOverlay() as { dragOffsets?: ReadonlyMap<string, unknown> }).dragOffsets?.has('n1')).toBe(true)
     const rebuilt = interactionScene() as any
     rebuilt.nodes[0].x = 50 // a background mutation moved n1
     harness.replaceScene(rebuilt)
+    harness.controller.pruneSelection()
+    expect((harness.renderer.getOverlay() as { dragOffsets?: ReadonlyMap<string, unknown> }).dragOffsets?.has('n1')).toBe(true)
+    expect(dragEvents).toHaveLength(1)
     harness.fire('pointerup', 40, 25)
+    expect(dragEvents).toHaveLength(2)
+    expect(dragEvents[1]).toBeUndefined()
     expect(harness.dispatched).toEqual([
       { command: 'node.move', params: { graphId: 'g0', positions: { n1: { x: 60, y: 20 } } } },
     ])
@@ -5111,6 +5121,40 @@ describe('presence egress callbacks (onDragOffsets / onNodeHover / onLinkDragPre
     // Idle pointer traffic after the drag must not re-emit the clear.
     harness.fire('pointermove', 900, 400)
     expect(calls).toHaveLength(3)
+  })
+
+  it('coalesces high-rate pointermove bursts to at most one onDragOffsets update per animation frame', () => {
+    const prevRaf = globalThis.requestAnimationFrame
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { void cb; return 1 })
+    try {
+      const calls: (ReadonlyMap<string, { dx: number; dy: number }> | undefined)[] = []
+      const beforePaint = new Set<() => void>()
+      const harness = interactionHarness(interactionScene(), {
+        onDragOffsets: (offsets) => calls.push(offsets as ReadonlyMap<string, { dx: number; dy: number }> | undefined),
+      })
+      ;(harness.renderer as unknown as { scheduleBeforePaint: (cb: () => void) => void }).scheduleBeforePaint = (cb) => {
+        beforePaint.add(cb)
+      }
+      ;(harness.renderer as unknown as { cancelBeforePaint: (cb: () => void) => void }).cancelBeforePaint = (cb) => {
+        beforePaint.delete(cb)
+      }
+      harness.fire('pointerdown', 30, 15)
+      harness.fire('pointermove', 40, 25)
+      harness.fire('pointermove', 55, 35)
+      harness.fire('pointermove', 70, 50)
+      expect(calls).toHaveLength(0)
+      for (const cb of [...beforePaint]) {
+        beforePaint.delete(cb)
+        cb()
+      }
+      expect(calls).toHaveLength(1)
+      expect(calls[0]!.get('n1')).toEqual({ dx: 40, dy: 35 })
+      harness.fire('pointerup', 70, 50)
+      expect(calls).toHaveLength(2)
+      expect(calls[1]).toBeUndefined()
+    } finally {
+      vi.stubGlobal('requestAnimationFrame', prevRaf)
+    }
   })
 
   it('cancelling a drag (Escape) also clears the offsets exactly once', () => {
