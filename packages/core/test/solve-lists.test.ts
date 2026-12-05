@@ -12,15 +12,16 @@
  */
 import { describe, expect, it } from 'vitest'
 import { typesCompatible } from '../src/schema/type-relations.js'
-import { asGraphDefId, asLineageId, asNodeId, asPortId } from '../src/ids.js'
+import { asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, asRerouteId } from '../src/ids.js'
 import type { GraphDef, WorkflowDocument } from '../src/format/document.js'
-import { solveOccurrenceTypes } from '../src/compile/occurrence-solve.js'
 import { deriveBoundarySchema, type SchemaResolver } from '../src/schema/derive-boundary.js'
-import { type InputSpec, type NodeSchema, type OutputSpec, type TypeExpr } from '../src/schema/model.js'
-import { solveGraphTypes, typeProblemWords } from '../src/schema/solve.js'
+import { type GroupSpec, type InputSpec, type NodeSchema, type OutputSpec, type TypeExpr } from '../src/schema/model.js'
+import { solveGraphTypes, typeProblemWords, type SolveOptions } from '../src/schema/solve.js'
 import { parseDinksterSchema } from '../src/schema/dinkster-wire.js'
 import { typeDisplayNamesForCatalog } from '../src/schema/type-presentation.js'
 import { elabInputsOf, elabOutputsOf, elaborateInterface, EMPTY_CONNECTIVITY } from '../src/schema/elaborate.js'
+import { projectedParentTypes, solveOccurrenceTypes } from '../src/compile/occurrence-solve.js'
+import { documentResolver } from '../src/compile/compile.js'
 import { registerCatalog, setLocale } from '../src/i18n/index.js'
 import english from '../../app/src/locales/en.json'
 import chinese from '../../app/src/locales/zh.json'
@@ -301,6 +302,396 @@ describe('declared record connections', () => {
     result = solve()
     expect(result.linkVerdicts.get('structural' as never)).toBe('mismatch')
     expect(result.diagnostics.some((problem) => problem.code === 'solve.recordMismatch' && problem.message.includes('Seed') && problem.message.includes('a whole number') && problem.message.includes('a number'))).toBe(true)
+  })
+})
+
+describe('declared list counts', () => {
+  const strings = list(concrete('STRING'))
+  const localSchemas: Record<string, NodeSchema> = {
+    Four: schemaOf('Four', [{ ...output('out', strings), listCount: 4 }]),
+    Unknown: schemaOf('Unknown', [output('out', strings)]),
+    Empty: schemaOf('Empty', [{ ...output('out', strings), listCount: 0 }]),
+    Scalar: schemaOf('Scalar', [output('out', concrete('STRING'))]),
+    Preserve: schemaOf('Preserve', [input('in', strings), { ...output('out', strings), listCount: { input: 'in' } }]),
+    Local: schemaOf('Local', [{
+      ...input('in', strings),
+      widget: { widgetType: 'LIST', options: {}, element: { widgetType: 'STRING', options: {} }, default: [] },
+    }]),
+    Join: {
+      ...schemaOf('Join', []),
+      body: [{
+        kind: 'group', id: 'parts', value: { ...input('value', T('T')), acceptsList: true as const },
+        keys: { kind: 'numbered', prefix: 'part', start: 0, pad: 0 },
+        grows: 'link', minMembers: 0, maxMembers: 8,
+      } satisfies GroupSpec, { ...output('out', strings), listCount: { input: 'value', group: 'parts' } }],
+    },
+  }
+  const resolveCounts: SchemaResolver = (type) => localSchemas[type]
+
+  it('does not make counts known through lookup-selected members or choices', () => {
+    for (const automatic of [{ lookup: 'pack.size', args: [] }, { formula: '1' }] as const) {
+      const size: InputSpec = { ...input('size', concrete('INT')),
+        widget: { widgetType: 'INT', options: {}, default: 1 }, automatic }
+      const source: NodeSchema = { ...schemaOf('Source', []), body: [size, {
+        kind: 'group', id: 'parts', grows: { count: 'size' },
+        keys: { kind: 'numbered', prefix: 'part', start: 1, pad: 0 }, minMembers: 0, maxMembers: 8,
+        member: [{ ...output('out', strings), listCount: 3 }],
+      }, {
+        kind: 'choice', id: 'pick', required: true, leader: '"yes" if size > 0 else "no"', shared: [],
+        options: [{ key: 'yes', rows: [{ ...output('out', strings), listCount: 5 }, {
+          ...input('width', concrete('INT')), widget: { widgetType: 'INT', options: {}, default: 3 },
+        }, {
+          kind: 'group', id: 'vacant', grows: { count: '0' }, minMembers: 0, maxMembers: 8,
+          keys: { kind: 'numbered', prefix: 'part', start: 1, pad: 0 },
+          member: [input('value', concrete('INT'))],
+        }] }, { key: 'no', rows: [] }],
+      }, {
+        kind: 'group', id: 'joined', grows: { count: 'size' },
+        keys: { kind: 'numbered', prefix: 'part', start: 1, pad: 0 }, minMembers: 0, maxMembers: 8,
+        value: { ...input('value', strings),
+          widget: { widgetType: 'LIST', options: {}, element: { widgetType: 'STRING', options: {} }, default: ['a', 'b'] } },
+      }, { ...output('joinedOut', strings), listCount: { input: 'value', group: 'joined' } },
+      { ...output('keyCount', strings), listCount: { formula: '3 if pick == "yes" else 0' } },
+      { ...output('fieldCount', strings), listCount: { formula: 'pick.width' } },
+      { ...output('emptyCount', strings), listCount: { formula: 'len(pick.vacant.value)' } }, {
+        kind: 'group', id: 'options', grows: 'button', minMembers: 0, maxMembers: 8,
+        keys: { kind: 'numbered', prefix: 'part', start: 1, pad: 0 }, member: [{
+          kind: 'choice', id: 'pick', required: true, leader: '"yes" if size > 0 else "no"', shared: [],
+          options: [{ key: 'yes', rows: [] }, { key: 'no', rows: [] }],
+        }],
+      }, { ...output('aggregateCount', strings), listCount: { formula: '3 if "yes" in options.pick else 0' } },
+      { ...output('unusedAggregate', strings), listCount: { formula: '5 if True else len(options.pick)' } }] }
+      for (const authored of [false, true]) {
+        const base = defOf({ nodes: { source: { type: 'Source' } } })
+        const graph: GraphDef = { ...base, nodes: { ...base.nodes,
+          source: { ...base.nodes.source!, values: authored ? { size: 1 } : {},
+            dynamic: { options: { members: ['part1'] } } } } }
+        const before = JSON.stringify(graph)
+        for (const held of [false, true]) {
+          const solved = solveGraphTypes(graph, () => source, held
+            ? { lookupAnswers: () => ({ state: 'ready', answer: 1 }) } : {})
+          for (const [port, count] of [['parts.part1.out', 3], ['pick.out', 5], ['joinedOut', 2],
+            ['keyCount', 3], ['fieldCount', 3], ['emptyCount', 0], ['aggregateCount', 3]] as const) {
+            expect.soft(solved.listCountFactOf(n('source'), 'output', port))
+              .toEqual(authored || 'formula' in automatic ? { kind: 'known', count } : undefined)
+          }
+          expect(solved.listCountFactOf(n('source'), 'output', 'unusedAggregate')).toEqual({ kind: 'known', count: 5 })
+          const estimated = solveGraphTypes(graph, () => source, {
+            ...(held ? { lookupAnswers: () => ({ state: 'ready' as const, answer: 1 }) } : {}),
+            outputListCountEstimateOf: () => ({ kind: 'estimate', count: 7, sources: ['last-run'] }),
+          })
+          for (const [port, count] of [['pick.out', 5], ['joinedOut', 2]] as const) {
+            expect.soft(estimated.listCountFactOf(n('source'), 'output', port))
+              .toEqual(authored || 'formula' in automatic ? { kind: 'known', count }
+                : { kind: 'estimate', count: 7, sources: ['last-run'] })
+          }
+        }
+        const empty = solveGraphTypes({ ...graph, nodes: { ...graph.nodes,
+          source: { ...graph.nodes.source!, dynamic: { options: { members: [] } } } } }, () => source)
+        expect(empty.listCountFactOf(n('source'), 'output', 'aggregateCount')).toEqual({ kind: 'known', count: 0 })
+        expect(JSON.stringify(graph)).toBe(before)
+      }
+    }
+  })
+
+  it('keeps count file dependencies independent of query order through a cycle', () => {
+    const asset = { digest: `blake3:${'c'.repeat(64)}`, name: 'cycle.mp4', size: 12, mediaType: 'video/mp4', virtualPath: '' }
+    const frames: NodeSchema = schemaOf('Frames', [input('file', concrete('ASSET')),
+      { ...output('out', strings), listCount: { formula: 'frames(file)' } }])
+    const graph = defOf({ nodes: { join: { type: 'Join' }, copy: { type: 'Preserve' }, file: { type: 'Frames' } }, links: {
+      back: { from: ['copy', 'out'], to: ['join', 'parts.part0'] },
+      forward: { from: ['join', 'out'], to: ['copy', 'in'] },
+      file: { from: ['file', 'out'], to: ['join', 'parts.part1'] },
+    } })
+    const selected: GraphDef = { ...graph, nodes: { ...graph.nodes,
+      file: { ...graph.nodes.file!, values: { file: asset } },
+      join: { ...graph.nodes.join!, dynamic: { parts: { members: ['part0', 'part1'] } } },
+    } }
+    for (const first of ['join', 'copy']) {
+      const solved = solveGraphTypes(selected, type => type === 'Frames' ? frames : resolveCounts(type))
+      expect(solved.listCountFilesOf(n(first), 'output', 'out')).toEqual([asset.digest])
+      for (const node of ['join', 'copy']) {
+        expect(solved.listCountFactOf(n(node), 'output', 'out')).toBeUndefined()
+        expect(solved.listCountFilesOf(n(node), 'output', 'out')).toEqual([asset.digest])
+      }
+    }
+  })
+
+  it('keeps runtime-only count inputs unknown through an availability fallback, but preserves stored and intrinsic zero', () => {
+    const decoded = parseDinksterSchema('Count', { body: [
+      { kind: 'input', id: 'count', type: { kind: 'concrete', types: ['INT'] }, required: true },
+      { kind: 'output', id: 'out', type: { kind: 'list', element: { kind: 'concrete', types: ['STRING'] } },
+        listCount: { formula: 'count if known(count) else 0' } },
+    ] } as never)
+    const runtime = schemaOf('Runtime', [output('out', concrete('INT'))])
+    const resolver: SchemaResolver = (type) => type === 'Count' ? decoded.schema : runtime
+    const graph = defOf({ nodes: { source: { type: 'Count' }, runtime: { type: 'Runtime' } } })
+    const read = (graph: GraphDef) => solveGraphTypes(graph, resolver).listCountFactOf(n('source'), 'output', 'out')
+    expect.soft(read(graph)).toEqual({ kind: 'known', count: 0 })
+    const wired: GraphDef = { ...graph, links: { feed: { id: asLinkId('feed'),
+      from: { node: n('runtime'), port: asPortId('out') }, to: { node: n('source'), port: asPortId('count') } } } }
+    expect.soft(read(wired)).toBeUndefined()
+    for (const count of [0, 7]) {
+      const stored: GraphDef = { ...graph, nodes: { ...graph.nodes, source: { ...graph.nodes['source']!, values: { count } } } }
+      expect.soft(read(stored)).toEqual({ kind: 'known', count })
+      expect.soft(read({ ...stored, links: wired.links })).toBeUndefined()
+    }
+  })
+
+  it('evaluates output count formulas from scoped workflow facts without promoting estimates or unknown fallbacks', () => {
+    const formula = schemaOf('Formula', [input('items', strings),
+      { ...output('out', strings), listCount: { formula: 'list_count(items) + 2 if known(list_count(items)) else 0' } }])
+    const member: NodeSchema = { ...schemaOf('Member', []), body: [{
+      kind: 'group', id: 'parts', member: formula.body,
+      keys: { kind: 'numbered', prefix: 'part', start: 0, pad: 0 },
+      grows: 'button', minMembers: 0, maxMembers: 8,
+    }] }
+    const resolver: SchemaResolver = type => type === 'Formula' ? formula : type === 'Member' ? member : resolveCounts(type)
+    for (const [source, expected] of [['Four', 6], ['Empty', 2], ['Unknown', undefined]] as const) {
+      const graph = defOf({ nodes: { source: { type: source }, copy: { type: 'Formula' }, members: { type: 'Member' } }, links: {
+        copy: { from: ['source', 'out'], to: ['copy', 'items'] },
+        member: { from: ['source', 'out'], to: ['members', 'parts.part0.items'] },
+      } })
+      const selected: GraphDef = { ...graph, nodes: { ...graph.nodes,
+        members: { ...graph.nodes.members!, dynamic: { parts: { members: ['part0'] } } },
+      } }
+      const solved = solveGraphTypes(selected, resolver, {
+        outputListCountEstimateOf: node => node === 'source' ? { kind: 'estimate', count: 7, sources: ['last-run'] } : undefined,
+      })
+      for (const [node, port] of [['copy', 'out'], ['members', 'parts.part0.out']] as const) {
+        expect.soft(solved.listCountFactOf(n(node), 'output', port))
+          .toEqual(expected === undefined ? undefined : { kind: 'known', count: expected })
+        expect.soft(solved.listCountFilesOf(n(node), 'output', port)).toEqual([])
+      }
+    }
+    const cycle = defOf({ nodes: { a: { type: 'Formula' }, b: { type: 'Formula' } }, links: {
+      a: { from: ['a', 'out'], to: ['b', 'items'] }, b: { from: ['b', 'out'], to: ['a', 'items'] },
+    } })
+    expect(solveGraphTypes(cycle, resolver).listCountFactOf(n('a'), 'output', 'out')).toBeUndefined()
+  })
+
+  it('evaluates declared counts from stored values and held decoded facts without making file estimates exact', () => {
+    const asset = { digest: `blake3:${'a'.repeat(64)}`, name: 'clip_999.mp4', size: 12, mediaType: 'video/mp4', virtualPath: '' }
+    const decoded = parseDinksterSchema('Frames', { body: [
+      { kind: 'input', id: 'file', type: { kind: 'concrete', types: ['ASSET'] }, required: true },
+      { kind: 'input', id: 'count', type: { kind: 'concrete', types: ['INT'] }, required: true,
+        default: 0, widget: { type: 'INT' }, automatic: { formula: 'frames(file)' } },
+      { kind: 'output', id: 'out', type: { kind: 'list', element: { kind: 'concrete', types: ['STRING'] } }, listCount: { formula: 'count + 2' } },
+    ] } as never)
+    expect(decoded.diagnostics).toEqual([])
+    const frames = decoded.schema!
+    const graph = defOf({ nodes: { source: { type: 'Frames' }, copy: { type: 'Preserve' } }, links: { feed: { from: ['source', 'out'], to: ['copy', 'in'] } } })
+    const selected: GraphDef = { ...graph, nodes: { ...graph.nodes, source: { ...graph.nodes['source']!, values: { file: asset } } } }
+    const resolver: SchemaResolver = (type) => type === 'Frames' ? frames : resolveCounts(type)
+    const before = JSON.stringify(selected)
+    const elaborated = elaborateInterface(frames, selected.nodes.source!)
+    const context = elabOutputsOf(elaborated)[0]!.countContext!
+    expect(context.fileFactDigests?.get('file')).toBe(asset.digest)
+    const transferred = structuredClone(elaborated)
+    expect(elabOutputsOf(transferred)[0]!.countContext!.fileFactDigests?.get('file')).toBe(asset.digest)
+    const solve = (frames?: number, graph = selected) => solveGraphTypes(graph, resolver, { fileFacts: (digest) => digest === asset.digest && frames !== undefined ? { frames } : undefined })
+    expect(solve().listCountFilesOf(n('copy'), 'output', 'out')).toEqual([asset.digest])
+    expect(solve(7, graph).listCountFilesOf(n('copy'), 'output', 'out')).toEqual([])
+    for (const count of [0, 7]) {
+      const solved = solve(count)
+      expect(solved.listCountFactOf(n('copy'), 'output', 'out')).toEqual({ kind: 'estimate', count: count + 2, sources: ['asset'] })
+      expect(solved.listCountFilesOf(n('copy'), 'output', 'out')).toEqual([asset.digest])
+      expect(solved.listCountOf(n('source'), 'output', 'out')).toBeUndefined()
+      expect(solved.itemCountOf(n('copy'), 'output', 'out')).toBeUndefined()
+    }
+    expect(solve().listCountFactOf(n('source'), 'output', 'out')).toBeUndefined()
+    expect(solve(7, graph).listCountFactOf(n('source'), 'output', 'out')).toBeUndefined()
+    const fixed: GraphDef = { ...selected, nodes: { ...selected.nodes, source: { ...selected.nodes['source']!, values: { file: asset, count: 3 } } } }
+    expect(solve(undefined, fixed).listCountOf(n('copy'), 'output', 'out')).toBe(5)
+    expect(solve(undefined, fixed).listCountFilesOf(n('copy'), 'output', 'out')).toEqual([])
+    for (const count of [-3, 1.5, Number.MAX_SAFE_INTEGER]) {
+      const invalid: GraphDef = { ...fixed, nodes: { ...fixed.nodes, source: { ...fixed.nodes['source']!, values: { count } } } }
+      expect(solve(undefined, invalid).listCountFactOf(n('source'), 'output', 'out')).toBeUndefined()
+    }
+    const direct = { ...frames, body: [frames.body[0]!, { ...output('out', strings), listCount: { formula: 'frames(file)' } }] }
+    expect(solveGraphTypes(selected, () => direct, { fileFacts: () => ({ frames: 11 }) }).listCountFactOf(n('source'), 'output', 'out'))
+      .toEqual({ kind: 'estimate', count: 11, sources: ['asset'] })
+    const pure = schemaOf('Pure', [{ ...input('count', concrete('INT')), automatic: { formula: '3 + 4' } }, { ...output('out', strings), listCount: { formula: 'count * 2' } }])
+    expect(solveGraphTypes(defOf({ nodes: { pure: { type: 'Pure' } } }), () => pure).listCountOf(n('pure'), 'output', 'out')).toBe(14)
+    const fallback = { ...frames, body: [frames.body[0]!, { ...output('out', strings), listCount: { formula: 'frames(file) if known(frames(file)) else 0' } }] }
+    expect(solveGraphTypes(selected, () => fallback).listCountFactOf(n('source'), 'output', 'out')).toBeUndefined()
+    const grouped: NodeSchema = { ...frames, body: [{
+      kind: 'group', id: 'parts', member: [frames.body[0]!, frames.body[1]!] as InputSpec[],
+      keys: { kind: 'numbered', prefix: 'part', start: 0, pad: 0 }, grows: 'button', minMembers: 0, maxMembers: 8,
+    }, { ...output('out', strings), listCount: { formula: 'sum(parts.count)' } }] }
+    const other = { ...asset, digest: `blake3:${'b'.repeat(64)}` }
+    for (const [formula, files] of [
+      ['frames(file) + frames(other)', [asset.digest, other.digest]],
+      ['frames(file) if 1 == 1 else frames(other)', [asset.digest]],
+    ] as const) {
+      const pair: NodeSchema = { ...frames, body: [frames.body[0]!, input('other', concrete('ASSET')),
+        { ...output('out', strings), listCount: { formula } }] }
+      const twoFiles: GraphDef = { ...selected, nodes: { ...selected.nodes,
+        source: { ...selected.nodes['source']!, values: { file: asset, other } } } }
+      expect(solveGraphTypes(twoFiles, type => type === 'Frames' ? pair : resolveCounts(type))
+        .listCountFilesOf(n('copy'), 'output', 'out')).toEqual(files)
+    }
+    const members: GraphDef = { ...graph, nodes: { ...graph.nodes, source: { ...graph.nodes['source']!,
+      values: { 'parts.part0.file': asset, 'parts.part1.file': other }, dynamic: { parts: { members: ['part0', 'part1'] } } } } }
+    expect(solveGraphTypes(members, (type) => type === 'Frames' ? grouped : resolveCounts(type), {
+      fileFacts: (digest) => ({ frames: digest === asset.digest ? 3 : 5 }),
+    }).listCountFactOf(n('copy'), 'output', 'out')).toEqual({ kind: 'estimate', count: 8, sources: ['asset'] })
+    expect(solveGraphTypes(members, (type) => type === 'Frames' ? grouped : resolveCounts(type))
+      .listCountFilesOf(n('copy'), 'output', 'out')).toEqual([asset.digest, other.digest])
+    const root = defOf({ nodes: { a: { type: '#body' }, b: { type: '#body' } } })
+    const rootValues: GraphDef = { ...root, nodes: { ...root.nodes,
+      a: { ...root.nodes['a']!, values: { file: asset } }, b: { ...root.nodes['b']!, values: { file: other } },
+    } }
+    const body: GraphDef = { ...selected, id: asGraphDefId('body'), boundary: { body: [
+      { kind: 'input', id: 'file', binds: { kind: 'port', node: n('source'), port: asPortId('file') } },
+      { kind: 'output', id: 'out', binds: { kind: 'port', node: n('source'), port: asPortId('out') } },
+    ] } }
+    const document: WorkflowDocument = { format: 'dinkster-workflow', formatVersion: 1, lineage: asLineageId('file-counts'), root: root.id,
+      graphs: { g0: rootValues, body }, view: { graphs: {} } }
+    const outer = solveOccurrenceTypes(document, resolver, 'g0', [], { fileFacts: (digest) => ({ frames: digest === asset.digest ? 7 : 0 }) })!
+    expect(outer.listCountFactOf(n('a'), 'output', 'out')).toEqual({ kind: 'estimate', count: 9, sources: ['asset'] })
+    expect(outer.listCountFactOf(n('b'), 'output', 'out')).toEqual({ kind: 'estimate', count: 2, sources: ['asset'] })
+    const pending = solveOccurrenceTypes(document, resolver, 'g0', [], {})!
+    expect(pending.listCountFilesOf(n('a'), 'output', 'out')).toEqual([asset.digest])
+    expect(pending.listCountFilesOf(n('b'), 'output', 'out')).toEqual([other.digest])
+    const resolveDocument = documentResolver(document, resolver)
+    const projected = projectedParentTypes(document, resolveDocument, undefined, rootValues.id)
+    const displayed = solveGraphTypes(rootValues, resolveDocument, {
+      projectedInputs: projected.constraints, ...projected,
+    })
+    expect(displayed.listCountFilesOf(n('a'), 'output', 'out')).toEqual([asset.digest])
+    expect(displayed.listCountFilesOf(n('b'), 'output', 'out')).toEqual([other.digest])
+    const conflict = solveGraphTypes(selected, resolver, {
+      fileFacts: () => ({ frames: 7 }), outputListCountEstimateOf: () => ({ kind: 'estimate', count: 5, sources: ['last-run'] }),
+    })
+    expect(conflict.listCountFactOf(n('source'), 'output', 'out')).toBeUndefined()
+    const authoritative = solveGraphTypes(fixed, resolver, {
+      outputListCountEstimateOf: () => ({ kind: 'estimate', count: 99, sources: ['last-run'] }),
+    })
+    expect(authoritative.listCountOf(n('source'), 'output', 'out')).toBe(5)
+    expect(JSON.stringify(selected)).toBe(before)
+  })
+
+  it('adds joined item counts, traces nets and widget taps, and leaves type checking unchanged', () => {
+    const base = defOf({
+      nodes: { four: { type: 'Four' }, scalar: { type: 'Scalar' }, local: { type: 'Local' }, join: { type: 'Join' }, copy: { type: 'Preserve' } },
+      links: {
+        a: { from: ['four', 'out'], to: ['join', 'parts.part0'] },
+        b: { from: ['scalar', 'out'], to: ['join', 'parts.part1'] },
+      },
+    })
+    const graph: GraphDef = {
+      ...base,
+      nodes: {
+        ...base.nodes,
+        local: { ...base.nodes['local']!, values: { in: ['a', 'b', 'c'] } },
+        join: { ...base.nodes['join']!, dynamic: { parts: { members: ['part0', 'part1', 'part2'] } } },
+      },
+      links: {
+        ...base.links,
+        tap: { id: asLinkId('tap'), from: { node: n('local'), tap: asPortId('in') }, to: { node: n('join'), port: asPortId('parts.part2') } },
+      },
+      nets: { net: { id: 'net' as never, name: 'joined', source: { node: n('join'), port: asPortId('out') }, sinks: [{ node: n('copy'), port: asPortId('in') }] } },
+    }
+    const solved = solveGraphTypes(graph, resolveCounts)
+    expect(solved.listCountOf(n('join'), 'output', 'out')).toBe(8)
+    expect(solved.listCountOf(n('copy'), 'output', 'out')).toBe(8)
+    expect(solved.portTypeOf(n('copy'), 'output', 'out')).toEqual(strings)
+    expect(solved.listCountOf(n('scalar'), 'output', 'out')).toBeUndefined()
+    const unknown = solveGraphTypes({ ...graph, nodes: { ...graph.nodes, four: { ...graph.nodes['four']!, type: 'Unknown' } } }, resolveCounts)
+    expect(unknown.listCountOf(n('join'), 'output', 'out')).toBeUndefined()
+    expect(unknown.portTypeOf(n('copy'), 'output', 'out')).toEqual(strings)
+    const estimatedGraph = { ...graph, nodes: { ...graph.nodes, four: { ...graph.nodes['four']!, type: 'Unknown' } } }
+    const estimated = solveGraphTypes(estimatedGraph, resolveCounts, {
+      outputListCountEstimateOf: (node) => node === 'four' ? { kind: 'estimate', count: 6, sources: ['asset'] } : undefined,
+    })
+    expect(estimated.listCountFactOf(n('copy'), 'output', 'out')).toEqual({ kind: 'estimate', count: 10, sources: ['asset'] })
+    expect(estimated.itemCountOf(n('join'), 'output', 'out')).toBeUndefined()
+    expect(estimated.listCountOf(n('copy'), 'output', 'out')).toBeUndefined()
+    expect(estimated.portTypeOf(n('copy'), 'output', 'out')).toEqual(strings)
+  })
+
+  it('keeps empty distinct from unknown and does not derive counts through cycles or muted nodes', () => {
+    const graph = defOf({
+      nodes: { empty: { type: 'Empty' }, copy: { type: 'Preserve' }, cycle: { type: 'Preserve' }, loose: { type: 'Preserve' } },
+      links: {
+        empty: { from: ['empty', 'out'], to: ['copy', 'in'] },
+        cycle: { from: ['cycle', 'out'], to: ['cycle', 'in'] },
+      },
+    })
+    const solved = solveGraphTypes(graph, resolveCounts)
+    expect(solved.listCountOf(n('copy'), 'output', 'out')).toBe(0)
+    expect(solved.listCountOf(n('cycle'), 'output', 'out')).toBeUndefined()
+    expect(solved.listCountOf(n('loose'), 'output', 'out')).toBeUndefined()
+    const muted = solveGraphTypes({ ...graph, nodes: { ...graph.nodes, empty: { ...graph.nodes['empty']!, mode: 'muted' } } }, resolveCounts)
+    expect(muted.listCountOf(n('copy'), 'output', 'out')).toBeUndefined()
+    const rerouted: GraphDef = {
+      ...graph,
+      reroutes: { r: { id: asRerouteId('r') } },
+      links: {
+        feed: { id: asLinkId('feed'), from: { node: n('empty'), port: asPortId('out') }, to: { reroute: asRerouteId('r') } },
+        end: { id: asLinkId('end'), from: { reroute: asRerouteId('r') }, to: { node: n('copy'), port: asPortId('in') } },
+      },
+    }
+    expect(solveGraphTypes(rerouted, resolveCounts).listCountOf(n('copy'), 'output', 'out')).toBe(0)
+  })
+
+  it('uses each occurrence producer count instead of an inner default, preserving unknown and conflicting arrivals', () => {
+    const body = defOf({ nodes: { local: { type: 'Local' }, copy: { type: 'Preserve' } } })
+    const graph: GraphDef = {
+      ...body,
+      nodes: { ...body.nodes, local: { ...body.nodes['local']!, values: { in: ['default'] } } },
+      links: { tap: { id: asLinkId('tap'), from: { node: n('local'), tap: asPortId('in') }, to: { node: n('copy'), port: asPortId('in') } } },
+    }
+    const to = { node: n('local'), port: asPortId('in') }
+    const project = (itemCount?: number) => ({ to, type: strings, ...(itemCount === undefined ? {} : { itemCount }) })
+    const seven = solveGraphTypes(graph, resolveCounts, { projectedInputs: [project(7)] })
+    const two = solveGraphTypes(graph, resolveCounts, { projectedInputs: [project(2)] })
+    expect(seven.listCountOf(n('copy'), 'output', 'out')).toBe(7)
+    expect(two.listCountOf(n('copy'), 'output', 'out')).toBe(2)
+    expect(seven.listCountOf(n('copy'), 'output', 'out')).toBe(7)
+    expect(seven.portTypeOf(n('copy'), 'output', 'out')).toEqual(strings)
+    expect(solveGraphTypes(graph, resolveCounts).listCountOf(n('copy'), 'output', 'out')).toBe(1)
+    expect(solveGraphTypes(graph, resolveCounts, { projectedInputs: [project(0)] }).listCountOf(n('copy'), 'output', 'out')).toBe(0)
+    for (const projectedInputs of [[project()], [project(2), project(7)], [project(2), project()]]) {
+      expect(solveGraphTypes(graph, resolveCounts, { projectedInputs }).listCountOf(n('copy'), 'output', 'out')).toBeUndefined()
+    }
+    expect(solveGraphTypes(graph, resolveCounts, {
+      connectivityOf: (node) => ({ isInputConnected: (port) => node === to.node && port === to.port, isOutputConnected: () => false }),
+    }).listCountOf(n('copy'), 'output', 'out')).toBeUndefined()
+    expect(graph.nodes['local']!.values).toEqual({ in: ['default'] })
+  })
+
+  it('preserves estimate provenance across shared occurrences without changing exact counts or the document', () => {
+    const root = defOf({ nodes: { aSource: { type: 'Unknown' }, bSource: { type: 'Unknown' }, a: { type: '#body' }, b: { type: '#body' } },
+      links: { a: { from: ['aSource', 'out'], to: ['a', 'in'] }, b: { from: ['bSource', 'out'], to: ['b', 'in'] } } })
+    const body: GraphDef = { ...defOf({ nodes: { copy: { type: 'Preserve' } } }), id: asGraphDefId('body'), boundary: { body: [
+      { kind: 'input', id: 'in', binds: { kind: 'port', node: n('copy'), port: asPortId('in') } },
+      { kind: 'output', id: 'out', binds: { kind: 'port', node: n('copy'), port: asPortId('out') } },
+    ] } }
+    const document: WorkflowDocument = { format: 'dinkster-workflow', formatVersion: 1, lineage: asLineageId('estimated-counts'), root: root.id,
+      graphs: { g0: root, body }, view: { graphs: {} } }
+    const before = JSON.stringify(document)
+    const estimateOf = (path: readonly string[], node: string) => path.length === 0 && node.endsWith('Source')
+      ? { kind: 'estimate' as const, count: node === 'aSource' ? 7 : 0, sources: ['last-run' as const] } : undefined
+    const outer = solveOccurrenceTypes(document, resolveCounts, 'g0', [], { estimateOf })!
+    for (const [node, count] of [['a', 7], ['b', 0]] as const) {
+      expect(outer.listCountFactOf(n(node), 'output', 'out')).toEqual({ kind: 'estimate', count, sources: ['last-run'] })
+      expect(outer.listCountOf(n(node), 'output', 'out')).toBeUndefined()
+      const inner = solveOccurrenceTypes(document, resolveCounts, 'body', [n(node)], { estimateOf })!
+      expect(inner.listCountFactOf(n('copy'), 'input', 'in')).toEqual({ kind: 'estimate', count, sources: ['last-run'] })
+      expect(inner.listCountOf(n('copy'), 'output', 'out')).toBeUndefined()
+    }
+    expect(JSON.stringify(document)).toBe(before)
+    const to = { node: n('copy'), port: asPortId('in') }
+    const project = (count: number, source: 'asset' | 'last-run') => ({ type: strings, to,
+      itemCountEstimate: { kind: 'estimate' as const, count, sources: [source] } })
+    const solve = (projectedInputs: NonNullable<SolveOptions['projectedInputs']>) =>
+      solveGraphTypes(body, resolveCounts, { projectedInputs }).listCountFactOf(n('copy'), 'output', 'out')
+    expect(solve([project(7, 'asset'), project(7, 'last-run')])).toEqual({ kind: 'estimate', count: 7, sources: ['asset', 'last-run'] })
+    expect(solve([project(7, 'asset'), project(2, 'last-run')])).toBeUndefined()
+    expect(solve([project(7, 'asset'), { type: strings, to }])).toBeUndefined()
+    expect(solve([project(7, 'asset'), { type: strings, to, itemCount: 3 }])).toEqual({ kind: 'known', count: 3 })
   })
 })
 

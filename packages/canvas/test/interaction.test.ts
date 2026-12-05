@@ -778,6 +778,10 @@ it('edits and moves shared inner nodes through their frame without moving the bo
   expect(store.undo()).toBe(true)
   expect(store.doc.view.graphs.body!.nodes.inner!.position).toEqual({ x: 45, y: 30 })
   expect(store.undo()).toBe(true)
+  expect(store.doc.view.graphs.root!.nodes.second!.frame?.open).toBe(true)
+  expect(store.undo()).toBe(true)
+  expect(store.doc.view.graphs.root!.nodes.second?.frame?.open).not.toBe(true)
+  expect(store.undo()).toBe(true)
   expect(store.doc.graphs.body!.nodes.inner!.values.amount).toBe(7)
   expect(store.dispatch(commandForScene(scene(), { command: 'graph.deleteItems', params: {
     graphId: 'root', nodeIds: [child.id], linkIds: [], rerouteIds: [], netSinks: [],
@@ -927,6 +931,67 @@ it('moves and resizes persisted groups inside nested frames without adopting cov
   expect(store.undo()).toBe(true)
   expect(scene()).toEqual(before)
   harness.controller.dispose()
+})
+
+it('connects an outside source to a member of an already exposed construct without creating a sibling pin', () => {
+  const source: NodeSchema = { type: 'Source', displayName: 'Source', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'output', id: 'image', type: { kind: 'concrete', name: 'IMAGE' } }] }
+  const list: NodeSchema = { type: 'List', displayName: 'List', category: 'test', source: 'v3', isOutputNode: false, body: [
+    { kind: 'group', id: 'images', keys: { kind: 'numbered', prefix: 'image', start: 0, pad: 0 }, grows: 'filled', minMembers: 1,
+      member: [{ kind: 'input', id: 'value', type: { kind: 'concrete', name: 'IMAGE' }, optional: false }] },
+  ] }
+  for (const depth of [1, 2]) {
+    const graph = (id: string, nodes: unknown, body?: unknown) => ({ id, name: id, nodes, links: {}, nets: {}, reroutes: {}, nextOrdinal: 10,
+      ...(body === undefined ? {} : { boundary: { body } }) })
+    const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'exposed-member-crossing', root: 'root', graphs: {
+      root: graph('root', {
+        ...Object.fromEntries([0, 1, 2].map((index) => [`outside${index}`, { id: `outside${index}`, type: 'Source', values: {} }])),
+        frame: { id: 'frame', type: depth === 1 ? '#body' : '#wrapper', values: {} },
+      }),
+      body: graph('body', { list: { id: 'list', type: 'List', values: {} } },
+        [{ kind: 'input', id: 'exposed', binds: { kind: 'construct', node: 'list', port: 'images' } }]),
+      ...(depth === 1 ? {} : { wrapper: graph('wrapper', { nested: { id: 'nested', type: '#body', values: {} } },
+        [{ kind: 'input', id: 'exposed', binds: { kind: 'construct', node: 'nested', port: 'exposed' } }]) }),
+    }, view: { graphs: {
+      root: { nodes: { ...Object.fromEntries([0, 1, 2].map((index) => [`outside${index}`, { position: { x: 0, y: index * 200 } }])),
+        frame: { position: { x: 400, y: 0 }, frame: { open: true } } } },
+      wrapper: { nodes: { nested: { position: { x: 40, y: 40 }, frame: { open: true } } } },
+      body: { nodes: { list: { position: { x: 80, y: 80 } } } },
+    } } })
+    expect(loaded.document, JSON.stringify(loaded)).toBeDefined()
+    const document = loaded.document!
+    const resolve = (type: string) => type === 'List' ? list : type === 'Source' ? source : undefined
+    const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
+      () => ({ kind: 'initial', schemaResolverFor: (doc) => documentResolver(doc, resolve) }))
+    for (const index of [0, 1, 2]) {
+      const scene = buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, resolve), tokens: defaultTokens,
+        measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      const inner = scene.nodes.find((node) => node.source?.nodeId === 'list')!
+      const input = inner.layout.pins.find((pin) => pin.portId === `images.image${index}.value`)!
+      expect(input, `${depth}/${index}: ${JSON.stringify(inner.layout.pins)}`).toBeDefined()
+      const from = { node: `outside${index}`, port: 'image' }
+      const connect: CommandInvocation = { command: 'link.connect', params: { graphId: 'root', from,
+        to: { node: inner.id, port: input.portId } } }
+      const invocation: CommandInvocation = input.materialize === undefined ? connect : { command: 'batch', params: { invocations: [
+        { command: 'dynamic.materialize', params: { graphId: 'root', nodeId: inner.id, frames: input.materialize as unknown as Json } },
+        connect as unknown as Json,
+      ] } }
+      expect(store.dispatch(commandForScene(scene, commandForScene(scene, invocation), store.doc)).ok).toBe(true)
+    }
+    expect(Object.values(store.doc.graphs.root!.links).map(({ from, to }) => ({ from, to }))).toEqual([0, 1, 2].map((index) =>
+      ({ from: { node: `outside${index}`, port: 'image' }, to: { node: 'frame', port: `exposed.image${index}.value` } })))
+    expect(store.doc.graphs.body!.boundary).toEqual(document.graphs.body!.boundary)
+    expect(store.doc.graphs.body!.links).toEqual({})
+    expect(store.doc.graphs.body!.nodes.list).toEqual(document.graphs.body!.nodes.list)
+    expect(store.doc.graphs.root!.nodes.frame!.dynamic?.exposed?.members).toEqual(['image0', 'image1', 'image2'])
+    if (depth === 2) expect(store.doc.graphs.wrapper).toEqual(document.graphs.wrapper)
+    expect(store.undo()).toBe(true)
+    expect(Object.keys(store.doc.graphs.root!.links)).toHaveLength(2)
+    expect(store.redo()).toBe(true)
+    const reopened = loadDocument(JSON.parse(JSON.stringify(store.doc))).document!
+    expect(Object.values(reopened.graphs.root!.links).map((link) => link.to)).toEqual([0, 1, 2].map((index) =>
+      ({ node: 'frame', port: `exposed.image${index}.value` })))
+  }
 })
 
 it('connects through nested frame edges atomically and reuses their boundary pins', () => {
@@ -2488,9 +2553,7 @@ describe('occurrence region index pins', () => {
     harness.fire('pointerdown', frame.x + output.innerX!, frame.y + output.y)
     harness.fire('pointermove', 1400, 1000)
     harness.fire('pointerup', 1400, 1000)
-    expect(boundaryItems(store.doc.graphs.body!.boundary, 'outputs')).toEqual([
-      { kind: 'output', id: 'result', displayName: 'result', binds: { kind: 'unbound', type: { kind: 'concrete', name: 'FLOAT' } } },
-    ])
+    expect(boundaryItems(store.doc.graphs.body!.boundary, 'outputs')).toEqual([])
     expect(store.undo()).toBe(true)
     expect(store.doc.graphs.body).toEqual(document.graphs.body)
     harness.controller.dispose()
@@ -2510,7 +2573,7 @@ describe('occurrence region index pins', () => {
         loop: { id: 'loop', type: '#body', values: { feed: 2 }, region: { kind: 'repeat', countPort: '$times' } },
         sibling: { id: 'sibling', type: '#body', values: { feed: 7 }, region: { kind: 'repeat', countPort: '$times' } },
       }, links: {}, nets: {}, reroutes: {} },
-      body: { id: 'body', name: 'Body', nextOrdinal: 1, nodes: { work: { id: 'work', type: 'Pass', values: {} } },
+      body: { id: 'body', name: 'Body', keepUnusedPins: true, nextOrdinal: 1, nodes: { work: { id: 'work', type: 'Pass', values: {} } },
         links: {}, nets: {}, reroutes: {}, boundary: { body: [
           { kind: 'input', id: 'feed', displayName: 'Starting value', binds: { kind: 'port', node: 'work', port: 'value' } },
           { kind: 'output', id: 'result', binds: { kind: 'port', node: 'work', port: 'result' } },
@@ -3265,7 +3328,11 @@ describe('small flow node wire gestures', () => {
       const to = { x: sink.x, y: sink.y + input.y }
       const start = reverse ? to : from
       const end = reverse ? from : to
-      const harness = interactionHarness(scene, { dispatch: (invocation) => store.dispatch(invocation) })
+      let refusal: Parameters<NonNullable<InteractionHost['onLinkTypeRefused']>>[0] | undefined
+      const harness = interactionHarness(scene, {
+        dispatch: (invocation) => store.dispatch(invocation),
+        onLinkTypeRefused: (context) => { refusal = context },
+      })
       harness.fire('pointerdown', start.x, start.y, { shiftKey: reverse })
       harness.fire('pointermove', end.x, end.y)
       harness.fire('pointerup', end.x, end.y)
@@ -3278,6 +3345,9 @@ describe('small flow node wire gestures', () => {
         expect(store.doc.graphs.g0!.nodes).toEqual(before.graphs.g0!.nodes)
       } else {
         expect(store.doc).toEqual(before)
+        expect(refusal?.from).toEqual({ node: 'source', port: 'value' })
+        expect(refusal?.to).toEqual({ node: 'sink', port: 'value' })
+        expect(refusal?.input).toEqual({ x: sink.x, y: sink.y + input.y, nodeTop: sink.y, nodeBottom: sink.y + sink.layout.height })
       }
       harness.controller.dispose()
     }
@@ -3480,9 +3550,7 @@ it('keeps a subgraph output on its fed reroute through compilation, reopen, and 
   disconnect.fire('pointerdown', exposedOutputs.x, exposedOutputs.y + exposedPin.y)
   disconnect.fire('pointermove', 950, 500)
   disconnect.fire('pointerup', 950, 500)
-  expect(boundaryItems(store.doc.graphs.body!.boundary, 'outputs')).toEqual([
-    { id: 'amount', displayName: 'Amount', kind: 'output', binds: { kind: 'unbound', type: { kind: 'concrete', name: 'FLOAT' } } },
-  ])
+  expect(boundaryItems(store.doc.graphs.body!.boundary, 'outputs')).toEqual([])
   expect(store.doc.graphs.body!.links).toEqual(before.graphs.body!.links)
   expect(store.undo()).toBe(true)
   expect(store.doc).toEqual(exposed)
@@ -6048,12 +6116,14 @@ describe('link double-click interaction', () => {
     }), 150, 100)
   })
 
-  it('a non-midpoint link click only selects the link', () => {
+  it('a non-midpoint link click selects and describes the link', () => {
     const onLinkDoubleClick = vi.fn()
-    const harness = interactionHarness(linkScene(), { onLinkDoubleClick })
+    const onLinkClick = vi.fn()
+    const harness = interactionHarness(linkScene(), { onLinkDoubleClick, onLinkClick })
     harness.fire('pointerdown', 120, 100)
     harness.fire('pointerup', 120, 100)
     expect(harness.controller.getLinkSelection()).toEqual(new Set(['l1']))
+    expect(onLinkClick).toHaveBeenCalledWith(expect.objectContaining({ id: 'l1' }), 120, 100)
     expect(onLinkDoubleClick).not.toHaveBeenCalled()
   })
 
@@ -6774,7 +6844,7 @@ describe('Inputs panel fields', () => {
         links: Object.fromEntries(Object.entries(root.links).filter(([id]) => id !== 'mask-first')),
       } } }
       expect(sceneOf(disconnected).boundaryNodes.find((node) => node.side === 'inputs')!.layout.rows
-        .some((row) => row.kind === 'widget' && row.valueKey === 'source.gain')).toBe(false)
+        .some((row) => row.kind === 'widget' && row.valueKey === 'source.gain')).toBe(true)
     }
   })
 

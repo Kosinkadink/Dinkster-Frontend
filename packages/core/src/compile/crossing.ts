@@ -129,7 +129,7 @@ export function innerConstructAddress(
   const { target, row } = found
   if (row.kind !== 'group' || rest === '') return `${binding.port}${rest}`
   const [, key, ...more] = rest.split('.')
-  const inner = innerMemberKey(row, interiorMembersOf(row, target.dynamic?.[binding.port]), key!)
+  const inner = innerMemberKey(row, interiorMembersOf(row, target, binding.port, child), key!)
   return inner === undefined ? undefined : [binding.port, inner, ...more].join('.')
 }
 
@@ -152,7 +152,7 @@ export function outerConstructAddress(
   const { target, row } = found
   if (row.kind !== 'group' || rest === '') return `${itemId}${rest}`
   const [, key, ...more] = rest.split('.')
-  const outer = outerMemberKey(row, interiorMembersOf(row, target.dynamic?.[binding.port]), key!)
+  const outer = outerMemberKey(row, interiorMembersOf(row, target, binding.port, child), key!)
   return outer === undefined ? undefined : [itemId, outer, ...more].join('.')
 }
 
@@ -234,7 +234,7 @@ export function projectConstructs(
       const found = constructAt(child, binding, resolveNode)
       if (found === undefined) continue
       const { target, schema, row } = found
-      const interior = row.kind === 'group' ? interiorMembersOf(row, target.dynamic?.[binding.port]) : undefined
+      const interior = row.kind === 'group' ? interiorMembersOf(row, target, binding.port, child) : undefined
       const map = (key: string): string | undefined => innerConstructAddress(child, binding, item.id, key, resolveNode)
       const outerOf = (key: string): string | undefined => outerConstructAddress(child, binding, item.id, key, resolveNode)
       if (row.kind === 'group' && typeof row.grows === 'string') {

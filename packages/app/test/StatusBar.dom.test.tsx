@@ -252,3 +252,31 @@ it('shows the fullest measured graphics card and omits CPU, unknown and disconne
   status.set('disconnected')
   expect(root.querySelector('[data-testid="status-memory"]')).toBeNull()
 })
+
+it('does not poll mounts or model downloads while idle', async () => {
+  vi.useFakeTimers()
+  try {
+    app = createWorkflowApp(null)
+    const backend = app.backends.get()[0]!
+    const status = backend.connection.status as Signal<ConnectionStatus>
+    const downloads = vi.spyOn(backend.connection, 'fetchModelDownloads').mockResolvedValue({ instance: 'test', jobs: [] })
+    const mounts = vi.spyOn(backend.connection, 'fetchMountSettings').mockResolvedValue({ mounts: [], mountChangesAllowed: true })
+    vi.spyOn(backend.connection, 'fetchMemoryStatus').mockResolvedValue({
+      devices: {}, queue: { queued: 0, running: [], maxRunningJobs: 1, paused: false }, memoryGovernor: {}, leases: [],
+    })
+    status.set('connected')
+    const root = document.createElement('div')
+    document.body.append(root)
+    dispose = render(() => <StatusBar app={app} backend={() => backend} tab={() => undefined} problems={() => undefined}
+      context={() => undefined} visible={() => true} placement={() => undefined} extensions={null}
+      openPanel={() => {}} openRuns={() => {}} openAppLog={() => {}} />, root)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(downloads).toHaveBeenCalledTimes(1)
+    expect(mounts).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(downloads).toHaveBeenCalledTimes(1)
+    expect(mounts).toHaveBeenCalledTimes(1)
+  } finally {
+    vi.useRealTimers()
+  }
+})

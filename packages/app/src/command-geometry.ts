@@ -1,5 +1,78 @@
 import { boundaryPositions, buildScene, frameBoundaryGrowthCommands, groupItemGeometry, type BuildSceneInput } from '@dinkster/canvas'
-import { subgraphDefIdOf, type BoundaryPositionResolver, type CommandInvocation, type GroupGeometryResolver, type NodeHeightResolver, type WorkflowDocument } from '@dinkster/core'
+import { jsonSameValue, subgraphDefIdOf, type BoundaryPositionResolver, type CommandInvocation, type GroupGeometryResolver, type Json, type JsonObject, type NodeHeightResolver, type WorkflowDocument } from '@dinkster/core'
+
+/** Opening and boundary edits carry their geometry in the person's undo step. */
+export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocument,
+  invocation: CommandInvocation, input: (document: WorkflowDocument, graphId: string) => BuildSceneInput): CommandInvocation[] {
+  const room: CommandInvocation[] = []
+  const requested = new Set<string>()
+  const visit = (edit: CommandInvocation): void => {
+    const params = edit.params as JsonObject | undefined
+    if (edit.command === 'view.setSubgraphFrame' && params?.open === true)
+      requested.add(JSON.stringify([params.graphId, params.nodeId]))
+    if (edit.command === 'batch' && Array.isArray(params?.invocations))
+      (params.invocations as unknown as CommandInvocation[]).forEach(visit)
+  }
+  visit(invocation)
+  for (const [graphId, view] of Object.entries(after.view.graphs)) {
+    const opening = Object.keys(view.nodes).filter((id) => requested.has(JSON.stringify([graphId, id])) && view.nodes[id]?.frame?.open === true &&
+      before.view.graphs[graphId]?.nodes[id]?.frame?.open !== true)
+    if (opening.length === 0) continue
+    const scene = buildScene(input(after, graphId))
+    for (const id of opening) {
+      const frame = scene.nodes.find((node) => node.id === id && node.source === undefined)
+      if (frame?.frame === undefined) continue
+      const gap = input(after, graphId).tokens.padX * 2
+      const distances = { left: 0, right: 0, top: 0, bottom: 0 }
+      const displaced = scene.nodes.flatMap((node) => {
+        if (node.id === id || node.source !== undefined || node.x >= frame.x + frame.layout.width ||
+          node.x + node.layout.width <= frame.x || node.y >= frame.y + frame.layout.height ||
+          node.y + node.layout.height <= frame.y) return []
+        const choices = [
+          { side: 'left' as const, distance: node.x + node.layout.width - frame.x + gap },
+          { side: 'right' as const, distance: frame.x + frame.layout.width - node.x + gap },
+          { side: 'top' as const, distance: node.y + node.layout.height - frame.y + gap },
+          { side: 'bottom' as const, distance: frame.y + frame.layout.height - node.y + gap },
+        ].sort((a, b) => a.distance - b.distance)
+        const { side, distance } = choices[0]!
+        distances[side] = Math.max(distances[side], distance)
+        return [{ node, side }]
+      })
+      // As with Repeat, each side keeps its arrangement rather than packing individual nodes.
+      const neighbours = Object.fromEntries(displaced.map(({ node, side }) => [node.id, {
+        x: node.x + (side === 'left' ? -distances.left : side === 'right' ? distances.right : 0),
+        y: node.y + (node.frame?.stripHeight ?? 0) + (node.frame?.headerExtra ?? 0) +
+          (side === 'top' ? -distances.top : side === 'bottom' ? distances.bottom : 0),
+      }]))
+      if (displaced.length > 0) room.push({ command: 'view.setSubgraphFrame', params: { graphId, nodeId: id, open: true, neighbours } })
+    }
+  }
+  const editsBoundary = (edit: CommandInvocation): boolean => edit.command.startsWith('boundary.') ||
+    edit.command === 'batch' && Array.isArray((edit.params as JsonObject)?.invocations) &&
+      ((edit.params as JsonObject).invocations as unknown as CommandInvocation[]).some(editsBoundary)
+  if (!editsBoundary(invocation)) return room
+  const changed = new Set<string>(Object.values(before.graphs).filter((graph) =>
+    !jsonSameValue(graph.boundary as unknown as Json, after.graphs[graph.id]?.boundary as unknown as Json)).map((graph) => graph.id))
+  if (changed.size === 0) return room
+  const growth = new Map<string, CommandInvocation>()
+  for (const [graphId, view] of Object.entries(before.view.graphs)) {
+    if (!Object.values(view.nodes).some((node) => node.frame?.open === true)) continue
+    const scene = buildScene(input(before, graphId))
+    const frames = new Set(scene.nodes.filter((node) => {
+      if (node.frame === undefined || !changed.has(node.frame.graphId)) return false
+      const sourceGraph = node.source?.graphId ?? graphId
+      const sourceId = node.source?.nodeId ?? node.id
+      // Crossing gestures already carry their compensating geometry.
+      return jsonSameValue(before.view.graphs[sourceGraph]?.nodes[sourceId] as unknown as Json,
+        after.view.graphs[sourceGraph]?.nodes[sourceId] as unknown as Json)
+    }).map((node) => node.id))
+    for (const command of frameBoundaryGrowthCommands(scene, after, frames)) {
+      const params = command.params as JsonObject
+      growth.set(JSON.stringify([params.graphId, params.nodeId]), command)
+    }
+  }
+  return [...room, ...growth.values()]
+}
 
 /** Live and background commands use the same natural and persisted geometry. */
 export function commandGeometry(input: (document: WorkflowDocument, graphId: string) => BuildSceneInput): {

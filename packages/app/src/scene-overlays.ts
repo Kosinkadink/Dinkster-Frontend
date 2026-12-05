@@ -13,7 +13,7 @@
 import {
   companionText,
   DEPRECATED_BADGE,
-  executionBlockedBadge,
+  EXECUTION_BLOCKED_BADGE,
   executionExpandedBadge,
   executionErrorBadge,
   isCanvasIconName,
@@ -21,6 +21,7 @@ import {
   LOG_INFO_BADGE,
   logWarningBadge,
   mediaDiagnosticBadge,
+  outputRowKey,
   PROBLEM_ERROR_BADGE,
   PROBLEM_WARNING_BADGE,
   problemBadge,
@@ -43,6 +44,7 @@ import {
   asPortId,
   boundaryItems,
   buildGraphConnectivity,
+  combineListCountFacts,
   diag,
   deriveGlslMirrorBindings,
   deriveMirrorEstimates,
@@ -52,6 +54,7 @@ import {
   isDeprecated,
   isMathExpressionGrammar,
   outputsOf,
+  parseListTypeId,
   parseDinksterRuntimePath,
   parseOccurrenceKey,
   supportsFormulaMirror,
@@ -61,12 +64,14 @@ import {
   runtimeIdsFor,
   subgraphDefIdOf,
   type CompanionSourceMap,
+  type CompileArtifact,
   type Diagnostic,
   type GraphDef,
   type Json,
   type RegionOutputMetadata,
   type NodeProgress,
   type NodeSchema,
+  type OccurrenceListCountEstimate,
   type NodeDecoration,
   type NodeDecorationContribution,
   type ValueDiagnostic,
@@ -206,6 +211,55 @@ function eachRecordedAutomaticRow(
       if (found !== undefined) visit(node, row, found.record)
     }
   }
+}
+
+/** Pruned producers have no summaries; their decisions need an unchanged execution document. */
+export function lastRunListCountChoices(
+  live: CompileArtifact | undefined,
+  execution: Pick<ExecutionState, 'artifact' | 'ref'> | undefined,
+): CompileArtifact['listCountChoices'] {
+  const ran = execution?.artifact
+  if (live === undefined || ran === undefined || execution === undefined ||
+      live.connection !== execution.ref.connection || ran.connection !== execution.ref.connection ||
+      live.snapshot.lineage !== ran.snapshot.lineage || live.schemaHash !== ran.schemaHash ||
+      live.semanticHash !== ran.semanticHash) return undefined
+  return ran.listCountChoices
+}
+
+/** Held output summaries remain estimates, and only for an unchanged producer recipe. */
+export function lastRunListCounts(
+  live: CompileArtifact | undefined,
+  execution: Pick<ExecutionState, 'artifact' | 'ref' | 'nodes'> | undefined,
+): Readonly<Record<string, Readonly<Record<string, NonNullable<ReturnType<OccurrenceListCountEstimate>>>>>> | undefined {
+  const ran = execution?.artifact
+  if (live === undefined || ran === undefined || execution === undefined ||
+      live.connection !== execution.ref.connection || ran.connection !== execution.ref.connection ||
+      live.snapshot.lineage !== ran.snapshot.lineage) return undefined
+  const current = liveExactnessFor(live, ran)
+  if (current === undefined) return undefined
+  const result: Record<string, Record<string, NonNullable<ReturnType<OccurrenceListCountEstimate>>>> = {}
+  for (const [key, ids] of Object.entries(ran.provenance.fromSource)) {
+    if (!ids.every((id) => current(id) && live.provenance.fromSource[key]?.includes(id))) continue
+    const ports = new Set(ids.flatMap((id) => {
+      const aliases = Object.entries(ran.provenance.outputAliases?.[id] ?? {})
+      return [...aliases.map(([port]) => port), ...Object.keys(execution.nodes[id]?.outputs ?? {})
+        .filter((output) => !aliases.some(([, runtime]) => runtime === output))]
+    }))
+    for (const port of ports) {
+      const fact = combineListCountFacts(ids.map((id) => {
+        const progress = execution.nodes[id]
+        if (progress?.state !== 'done' && progress?.state !== 'cached') return undefined
+        const output = ran.provenance.outputAliases?.[id]?.[port] ?? port
+        const summary = progress.outputs?.[output]
+        const count = summary?.length
+        return summary === undefined || parseListTypeId(summary.typeId) === undefined || count === undefined ||
+            !Number.isSafeInteger(count) || count < 0 ? undefined
+          : { kind: 'estimate', count, sources: ['last-run'] }
+      }))
+      if (fact?.kind === 'estimate') (result[key] ??= {})[port] = fact
+    }
+  }
+  return result
 }
 
 /**
@@ -918,6 +972,21 @@ export function deriveSceneOverlays(args: {
     }
     rowProblems = rows
   }
+  for (const node of scene.nodes) {
+    if (args.nodeProblems !== undefined &&
+      !(args.nodeProblems[node.id]?.some((line) => line.diagnostic.code === 'boundary.danglingNode') ?? false)) continue
+    for (const item of node.elaborated?.items ?? []) {
+      if ((item.kind !== 'input' && item.kind !== 'output') || item.spec.unavailable?.code !== 'boundary.danglingNode') continue
+      const port = item.address.port
+      const wired = (scene.links ?? []).some((link) => item.kind === 'input'
+        ? link.to.kind === 'port' && link.to.node === node.id && link.to.port === port
+        : link.from.kind === 'port' && link.from.node === node.id && link.from.port === port)
+      if (!wired) continue
+      const key = item.kind === 'output' ? outputRowKey(port) : port
+      const rows = rowProblems[node.id] ?? {}
+      rowProblems[node.id] = { ...rows, [key]: rows[key] ?? 'warning' }
+    }
+  }
 
   const sourceSnapshot = (
     def: GraphDef | undefined,
@@ -1068,8 +1137,7 @@ export function deriveSceneOverlays(args: {
     if (runErrors !== undefined && args.dismissedErrorNodes?.has(n.id) !== true) {
       list.push(lastRunNodes.has(n.id) ? LAST_RUN_BADGE : executionErrorBadge(runErrors.length))
     }
-    const blocked = blockedByNode.get(n.id)
-    if (blocked !== undefined) list.push(executionBlockedBadge(blocked))
+    if (blockedByNode.has(n.id)) list.push(EXECUTION_BLOCKED_BADGE)
     const expanded = expandedByNode.get(n.id)
     if (expanded !== undefined) list.push(executionExpandedBadge(expanded))
     // Execution errors own their runtime tab; warnings still belong to Problems.
@@ -1164,6 +1232,10 @@ export function deriveSceneOverlays(args: {
     return source !== undefined && args.exactProducer?.(source) === true
   }
   for (const n of scene.nodes) {
+    if (blockedByNode.has(n.id) && n.previewCapable === true) {
+      previews[n.id] = { status: 'unavailable', statusMessage: 'blocked' }
+      continue
+    }
     const runtimeIds = previewRuntimeIds(n, false)
     const previewRuntimeIdsOf = (nodeId: string): readonly string[] =>
       previewRuntimeIds(n, true, nodeId === n.id ? n.source?.nodeId ?? n.id : nodeId)

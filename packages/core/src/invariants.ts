@@ -65,6 +65,30 @@ export function subgraphDefIdOf(nodeType: string): string | undefined {
   return nodeType.startsWith(SUBGRAPH_PREFIX) ? nodeType.slice(1) : undefined
 }
 
+/** Resolve a concrete instance path without falling back to a shared definition. */
+export function graphAtInstancePath(doc: WorkflowDocument, path: readonly string[]): GraphDef | undefined {
+  let graph = doc.graphs[doc.root]
+  for (const hop of path) {
+    const node = graph !== undefined && Object.hasOwn(graph.nodes, hop) ? graph.nodes[hop] : undefined
+    const childId = node && subgraphDefIdOf(node.type)
+    graph = childId !== undefined && Object.hasOwn(doc.graphs, childId) ? doc.graphs[childId] : undefined
+  }
+  return graph
+}
+
+/** Where a concrete owner passes through a definition; path.length names its terminal node. */
+export function occurrenceGraphDepth(doc: WorkflowDocument, owner: OccurrenceRef, graphId: string): number | undefined {
+  let graph = doc.graphs[doc.root]
+  for (let depth = 0; graph !== undefined; depth++) {
+    if (graph.id === graphId) return depth
+    const hop = owner.instancePath[depth]
+    const node = hop !== undefined && Object.hasOwn(graph.nodes, hop) ? graph.nodes[hop] : undefined
+    const childId = node && subgraphDefIdOf(node.type)
+    graph = childId !== undefined && Object.hasOwn(doc.graphs, childId) ? doc.graphs[childId] : undefined
+  }
+  return undefined
+}
+
 export function checkDocument(doc: WorkflowDocument): readonly Diagnostic[] {
   const diags: Diagnostic[] = []
 
@@ -279,6 +303,14 @@ function projectedDeliveryEndpoints(
 }
 
 function checkOccurrenceTopologies(doc: WorkflowDocument, diags: Diagnostic[]): void {
+  for (const [key, state] of Object.entries(doc.occurrenceListCounts ?? {})) {
+    const graph = graphAtInstancePath(doc, state.owner.instancePath)
+    if (key !== occurrenceKey(state.owner) || state.owner.instancePath.length === 0 ||
+        graph?.id !== state.graphId || graph.nodes[state.owner.node] === undefined) {
+      diags.push(diag('error', 'invariant', 'doc.occurrenceListCounts.ownerInvalid',
+        `stored list counts ${JSON.stringify(key)} do not resolve to their node occurrence`))
+    }
+  }
   for (const [key, topology] of Object.entries(doc.occurrenceTopologies ?? {})) {
     const where = `[occurrence topology ${JSON.stringify(key)}]`
     if (occurrenceKey(topology.owner) !== key) {
@@ -716,7 +748,10 @@ function checkRegion(
         binding.kind === 'port' && binding.node === node.id && binding.port === id))
 
   for (const id of elements) {
-    if (!inputIds.has(id)) report('error', 'doc.region.elementPortUndeclared', `element port '${id}' is not a boundary input`, id, 'input')
+    const match = matchBoundaryItem(boundaryItems(body.boundary, 'inputs'), { port: id })
+    if (!match.ok || (match.item.binds.kind === 'construct' &&
+        (region.kind !== 'repeat' || id === match.item.id)))
+      report('error', 'doc.region.elementPortUndeclared', `element port '${id}' is not a boundary input`, id, 'input')
     if (states.has(id)) report('error', 'doc.region.portRoleOverlap', `input '${id}' is both an element and state port`, id, 'input')
     const boundary = boundaryItems(body.boundary, 'inputs').find((item) => item.id === id)
     if (boundary?.promoted === true) {
@@ -761,7 +796,7 @@ function checkRegion(
   if (region.untilOutput !== undefined && !outputIds.has(region.untilOutput)) {
     report('error', 'doc.region.untilUndeclared', `until output '${region.untilOutput}' is not a boundary output`, region.untilOutput, 'output')
   }
-  if (![...outputIds].some((id) => id !== region.continueOutput) && Object.keys(body.nodes).length === 0) {
+  if (region.kind !== 'repeat' && ![...outputIds].some((id) => id !== region.continueOutput) && Object.keys(body.nodes).length === 0) {
     report('error', 'doc.region.outputRequired', 'region requires an exported boundary output or a declared output node')
   }
   if (region.maxIterations !== undefined && region.maxIterations < 1) {
@@ -833,12 +868,12 @@ function checkViewState(doc: WorkflowDocument, diags: Diagnostic[]) {
     }
     for (const nodeId of Object.keys(graphView.nodes)) {
       if (!def.nodes[nodeId]) {
-        diags.push(diag('warning', 'invariant', 'doc.view.danglingNode', `[${defId}] view state for missing node '${nodeId}'`))
+        diags.push(diag('warning', 'invariant', 'doc.view.danglingNode', `[${defId}] view state for missing node '${nodeId}'`, { refs: [{ graphId: defId }] }))
       }
     }
     for (const rerouteId of Object.keys(graphView.reroutes ?? {})) {
       if (!def.reroutes[rerouteId]) {
-        diags.push(diag('warning', 'invariant', 'doc.view.danglingReroute', `[${defId}] view state for missing reroute '${rerouteId}'`))
+        diags.push(diag('warning', 'invariant', 'doc.view.danglingReroute', `[${defId}] view state for missing reroute '${rerouteId}'`, { refs: [{ graphId: defId }] }))
       }
     }
     const membership = graphView.groupMembership
@@ -847,7 +882,10 @@ function checkViewState(doc: WorkflowDocument, diags: Diagnostic[]) {
       for (const kind of ['nodes', 'reroutes', 'groups', 'boundary'] as const) {
         for (const [id, parent] of Object.entries(membership[kind])) {
           if (!Object.hasOwn(live[kind], id) || !Object.hasOwn(live.groups, parent))
-            diags.push(diag('warning', 'invariant', 'doc.view.danglingGroupMember', `[${defId}] group membership '${kind}.${id}' references a missing item or group`))
+            diags.push(diag('warning', 'invariant', 'doc.view.danglingGroupMember', `[${defId}] group membership '${kind}.${id}' references a missing item or group`, {
+              refs: [{ graphId: defId, ...(kind === 'nodes' && def.nodes[id] !== undefined ? { nodeId: id } : {}) }],
+              data: { groupName: live.groups[parent]?.title },
+            }))
         }
       }
       for (const id of Object.keys(membership.groups)) {
@@ -855,7 +893,9 @@ function checkViewState(doc: WorkflowDocument, diags: Diagnostic[]) {
         let parent = membership.groups[id]
         while (parent !== undefined) {
           if (seen.has(parent)) {
-            diags.push(diag('warning', 'invariant', 'doc.view.groupCycle', `[${defId}] cyclic group membership at '${id}'`))
+            diags.push(diag('warning', 'invariant', 'doc.view.groupCycle', `[${defId}] cyclic group membership at '${id}'`, {
+              refs: [{ graphId: defId }], data: { groupName: live.groups[id]?.title },
+            }))
             break
           }
           seen.add(parent)
@@ -865,15 +905,17 @@ function checkViewState(doc: WorkflowDocument, diags: Diagnostic[]) {
     }
     for (const netId of graphView.collapsedNets ?? []) {
       if (!def.nets[netId]) {
-        diags.push(diag('warning', 'invariant', 'doc.view.danglingNet', `[${defId}] collapsedNets references missing net '${netId}'`))
+        diags.push(diag('warning', 'invariant', 'doc.view.danglingNet', `[${defId}] collapsedNets references missing net '${netId}'`, { refs: [{ graphId: defId }] }))
       }
     }
     const collapsedSet = new Set(graphView.collapsedNets ?? [])
     for (const netId of graphView.guideNets ?? []) {
       if (!def.nets[netId]) {
-        diags.push(diag('warning', 'invariant', 'doc.view.danglingNet', `[${defId}] guideNets references missing net '${netId}'`))
+        diags.push(diag('warning', 'invariant', 'doc.view.danglingNet', `[${defId}] guideNets references missing net '${netId}'`, { refs: [{ graphId: defId }] }))
       } else if (!collapsedSet.has(netId)) {
-        diags.push(diag('warning', 'invariant', 'doc.view.guideNotCollapsed', `[${defId}] guideNets entry '${netId}' is not collapsed`))
+        diags.push(diag('warning', 'invariant', 'doc.view.guideNotCollapsed', `[${defId}] guideNets entry '${netId}' is not collapsed`, {
+          refs: [{ graphId: defId }], data: { netName: def.nets[netId]?.name },
+        }))
       }
     }
   }

@@ -535,8 +535,9 @@ export const boundaryItems = (boundary: Boundary | undefined, side: 'inputs' | '
   boundaryItemsWithPaths(boundary, side).map(({ item }) => item)
 
 /** An item without any wire to the subgraph's contents, regardless of outside wires. */
-export const isDisconnectedBoundaryItem = (item: BoundaryItem): boolean =>
-  item.binds.kind === 'unbound' && item.binds.viaReroute === undefined && (item.alsoBinds?.length ?? 0) === 0
+export const isDisconnectedBoundaryItem = (graph: GraphDef, item: BoundaryItem): boolean =>
+  ![item.binds, ...item.alsoBinds ?? []].some((binding) => binding.viaReroute !== undefined
+    ? graph.reroutes[binding.viaReroute] !== undefined : binding.kind !== 'unbound' && graph.nodes[binding.node] !== undefined)
 
 /** Buttons in body order, including those inside layout sections. */
 export const boundaryButtons = (boundary: Boundary | undefined): readonly BoundaryButtonEntry[] =>
@@ -674,6 +675,13 @@ export interface OccurrenceTopology {
   readonly ext?: ExtData
 }
 
+/** Counts retained by one concrete node, independently of its shared definition. */
+export interface OccurrenceListCounts {
+  readonly owner: OccurrenceRef
+  readonly graphId: GraphDefId
+  readonly counts: Readonly<Record<string, number>>
+}
+
 const boundaryBindingIdentity = (binding: BoundaryBinding): readonly Json[] =>
   binding.kind === 'unbound'
     ? [binding.kind, binding.type as unknown as Json, ...(binding.viaReroute !== undefined ? [binding.viaReroute] : [])]
@@ -719,6 +727,8 @@ export interface GraphDef {
   readonly reroutes: Readonly<Record<string, RerouteData>>
   /** Present only on subgraph definitions (absent on the root graph). */
   readonly boundary?: Boundary
+  /** Keep wall pins after their last inside wire is disconnected, for all uses. */
+  readonly keepUnusedPins?: boolean
   /** Monotonic ID allocation cursor; IDs are never reused within a definition. */
   readonly nextOrdinal: number
   /**
@@ -761,7 +771,17 @@ export interface NodeViewState {
   /** Manual size override; absent = auto-sized from the row stack. */
   readonly size?: { readonly width: number; readonly height: number }
   /** The placed subgraph opens on its parent canvas; its closed node size stays separate. */
-  readonly frame?: { readonly open: boolean; readonly width?: number; readonly height?: number; readonly origin?: { readonly x: number; readonly y: number } }
+  readonly frame?: {
+    readonly open: boolean
+    readonly width?: number
+    readonly height?: number
+    readonly origin?: { readonly x: number; readonly y: number }
+    /** Positions displaced by opening; a person's subsequent move removes its entry. */
+    readonly neighbours?: Readonly<Record<string, {
+      readonly before?: { readonly x: number; readonly y: number }
+      readonly after: { readonly x: number; readonly y: number }
+    }>>
+  }
   readonly collapsed?: boolean
   /** Playback presentation only; absent preferences default to true. */
   readonly video?: { readonly loop: boolean; readonly muted: boolean; readonly autoplay: boolean }
@@ -772,6 +792,8 @@ export interface NodeViewState {
    * input/value key. Absent = the height the widget declares.
    */
   readonly textLines?: Readonly<Record<string, number>>
+  /** Estimate answered by hand, keyed by the concrete instance path and count field. */
+  readonly listCountAnswers?: Readonly<Record<string, number>>
   /** The open node's preview is folded to its caption row. */
   readonly previewFolded?: boolean
   /**
@@ -803,6 +825,10 @@ export interface NodeViewState {
   readonly color?: string
   readonly ext?: ExtData
 }
+
+/** A count field is answered independently in each concrete instance. */
+export const listCountAnswerKey = (instancePath: readonly string[], input: string): string =>
+  JSON.stringify([instancePath, input])
 
 /** A visual grouping rectangle. Membership is stored separately in its graph view. */
 export interface GroupViewState {
@@ -992,6 +1018,8 @@ export interface WorkflowDocument {
    * occurrenceKey(owner) values; validators regenerate rather than parse.
    */
   readonly occurrenceTopologies?: Readonly<Record<string, OccurrenceTopology>>
+  /** Stored list-count fields, keyed by occurrenceKey(owner). */
+  readonly occurrenceListCounts?: Readonly<Record<string, OccurrenceListCounts>>
   readonly surfaces?: Readonly<Record<string, ControlSurfaceData>>
   /**
    * Saved surface id allocation cursor. Retained even without a surface
