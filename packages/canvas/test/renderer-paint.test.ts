@@ -340,7 +340,7 @@ it('clears the whole canvas on the next frame while an open frame fades in', () 
   }
 })
 
-it('keeps the selection toolbox on the painted node while a frame opens in place and while it is dragged', () => {
+it('keeps the toolbox on an opening frame, hides it during drag and restores it afterwards', () => {
   let now = 0
   const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
   const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
@@ -382,8 +382,10 @@ it('keeps the selection toolbox on the painted node while a frame opens in place
     const settledX = centerX()
     expect(settledX).toBeCloseTo(committed.x + committed.layout.width / 2)
     renderer.setOverlay({ selection: new Set(['box']), dragOffsets: new Map([['box', { dx: 37, dy: -23 }]]) })
-    expect(centerX()).toBeCloseTo(settledX + 37)
-    expect(renderer.getToolboxLayout()!.y).toBeCloseTo(restingY - 23)
+    expect(renderer.getToolboxLayout()).toBeUndefined()
+    renderer.setOverlay({ selection: new Set(['box']) })
+    expect(centerX()).toBeCloseTo(settledX)
+    expect(renderer.getToolboxLayout()!.y).toBeCloseTo(restingY)
   } finally {
     renderer.dispose()
     clock.mockRestore()
@@ -482,7 +484,7 @@ it.each([false, true])('keeps an unrelated node above frame names and fields and
   }
 })
 
-it.each(['plain', 'repeat', 'carried', 'fan-out'])('keeps held pins, fields and whole wires at their release positions during moves and resizes (%s)', (mode) => {
+it.each(['plain', 'repeat', 'carried', 'fan-out'])('keeps walls fixed during node drags and previews corner resizes with attached wires (%s)', (mode) => {
   const repeat = mode !== 'plain'
   const ports = mode === 'carried' ? ['', '2', '3'] : ['']
   const type = { kind: 'concrete' as const, name: 'INT' }
@@ -536,8 +538,20 @@ it.each(['plain', 'repeat', 'carried', 'fan-out'])('keeps held pins, fields and 
         ? { command: 'node.move', params: { graphId: 'root', positions: { [inner.id]: { x: inner.x + dx, y: inner.y + dy } } } }
         : { command: 'view.setNodeSize', params: { graphId: 'root', nodeId: frame.id,
           size: { width: resize.width, height: resize.height }, position: { x: resize.x, y: resize.y } } }, document))
-      const released = buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, () => schema),
-        tokens: defaultTokens, measure, widgetMeasure }).nodes.find((node) => node.id === frame.id)!
+      const released = resize === undefined ? frame
+        : buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, () => schema),
+          tokens: defaultTokens, measure, widgetMeasure }).nodes.find((node) => node.id === frame.id)!
+      if (resize !== undefined) {
+        renderer.setPendingEdits([commandForScene(scene, {
+          command: 'view.setNodeSize', params: { graphId: 'root', nodeId: frame.id,
+            size: { width: resize.width, height: resize.height }, position: { x: resize.x, y: resize.y } },
+        }, document)])
+        const pending = renderer.getScene().nodes.find((node) => node.id === frame.id)!
+        expect({ x: pending.x, y: pending.y, width: pending.layout.width, height: pending.layout.height }).toEqual({
+          x: released.x, y: released.y, width: released.layout.width, height: released.layout.height,
+        })
+        renderer.setPendingEdits([])
+      }
       expect(held.layout.pins).toEqual(released.layout.pins)
       expect(held.layout.rows).toEqual(released.layout.rows)
       expect({ x: held.x, y: held.y, width: held.layout.width, height: held.layout.height }).toEqual({

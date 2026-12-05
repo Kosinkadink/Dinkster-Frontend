@@ -1,6 +1,7 @@
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { asNodeId, boundaryItems, resolveImportedNodePacks } from '@dinkster/core'
+import { asNodeId, boundaryItems, coreCommandRegistry, createTransactionBuilder, documentResolver, executeCommand, resolveImportedNodePacks } from '@dinkster/core'
+import { buildScene, defaultTokens, planNodeDrop } from '@dinkster/canvas'
 import type { CommandOutcome, DinksterNodesPayload, NodeSchema, WorkflowDocument } from '@dinkster/core'
 import { buildDinksterRegistry } from '@dinkster/client'
 import { historicalRegistry } from './historical-schemas.js'
@@ -56,6 +57,56 @@ const loadNativeSchemas = (): void => {
   const backend = app.backends.get()[0]!
   backend.registry.set(buildDinksterRegistry(backend.id, nativePayload))
 }
+
+it.each([false, true])('keeps the empty Repeat walls fixed after its last node moves out, keep pins=%s', async (keep) => {
+  loadNativeSchemas()
+  await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'repeat-drop', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 3, links: {}, nets: {}, reroutes: {}, nodes: {
+      moving: { id: 'moving', type: 'EmptyImage', values: {} },
+      sink: { id: 'sink', type: 'PreviewImage', values: {} },
+      box: { id: 'box', type: '#body', values: { $times: 3 }, region: { kind: 'repeat', countPort: '$times' } },
+    } },
+    body: { id: 'body', name: 'Body', keepUnusedPins: keep, nextOrdinal: 0, nodes: {}, links: {}, nets: {}, reroutes: {}, boundary: { body: [] } },
+  }, view: { graphs: { root: { nodes: {
+    moving: { position: { x: 20, y: 60 } }, sink: { position: { x: 1300, y: 60 } },
+    box: { position: { x: 570, y: 100 }, frame: { open: true, width: 530, height: 350 } },
+  } }, body: { nodes: {} } } } }, 'Repeat drop')
+  const tab = app.activeTab()!
+  const resolve = app.registryForTab(tab)!.resolve
+  const sceneOf = (document: WorkflowDocument) => buildScene({ document, graphId: 'root',
+    resolve: documentResolver(document, resolve), tokens: defaultTokens, measure: (text) => text.length * 7,
+    widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+  expect((await app.dispatchEditInBackground(tab, { command: 'link.connect', params: {
+    graphId: 'root', from: { node: 'moving', port: 'image' }, to: { node: 'sink', port: 'images' },
+  } })).ok).toBe(true)
+  const drop = async (id: string, x: number, y: number) => {
+    const before = tab.store.doc
+    const plan = planNodeDrop(sceneOf(before), before, { [id]: { x, y } }, { x: x + 50, y: y + 13 }, (invocation) => {
+      const tx = createTransactionBuilder(before, tab.store.allocationActor)
+      const diagnostics = executeCommand(coreCommandRegistry().get(invocation.command)!, before, invocation.params, tx,
+        { kind: 'initial', schemaResolverFor: () => resolve })
+      expect(diagnostics.filter((item) => item.severity === 'error')).toEqual([])
+      return { document: tx.current, scene: sceneOf(tx.current) }
+    }, tab.store.allocationActor, {}, resolve)
+    expect(plan).toBeDefined()
+    expect((await app.dispatchEditInBackground(tab, plan!.invocation)).ok).toBe(true)
+  }
+  await drop('moving', 850, 220)
+  const inside = tab.store.doc
+  const scene = sceneOf(inside)
+  const frame = scene.nodes.find((node) => node.id === 'box')!
+  const child = scene.nodes.find((node) => node.source?.frameId === 'box')!
+  const bounds = (document: WorkflowDocument) => {
+    const node = sceneOf(document).nodes.find((node) => node.id === 'box')!
+    return { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height, originY: node.frame!.offsetY }
+  }
+  expect(frame.frame!.stripHeight).toBeGreaterThan(0)
+  await drop(child.id, 250, 390)
+  expect(Object.keys(tab.store.doc.graphs.body!.nodes)).toEqual([])
+  expect(bounds(tab.store.doc)).toEqual(bounds(inside))
+  expect(tab.store.undo()).toBe(true)
+  expect(bounds(tab.store.doc)).toEqual(bounds(inside))
+})
 
 const docJson = (type: string, count = 1): unknown => ({
   format: 'dinkster-workflow', formatVersion: 1, lineage: 'authored-workflow', root: 'g0',
