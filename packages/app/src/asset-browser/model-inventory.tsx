@@ -80,6 +80,18 @@ async function loadModelFiles(connection: DinksterConnection, settings: ModelSet
   const failedSources = new Set<string>()
   const collected: AssetBrowserItem[] = []
   const queryKind = kind && kind !== '' ? kind : 'model/*'
+  const publishProgress = async (snapshot: readonly AssetBrowserItem[]) => {
+    if (!onProgress || signal?.aborted || snapshot.length === 0) return
+    const partialModels = await groupLogicalModels(snapshot, kind, signal)
+    if (!signal?.aborted) {
+      onProgress({
+        items: snapshot,
+        models: partialModels,
+        failedSources: new Set(failedSources),
+        sourceCount: candidates.length,
+      })
+    }
+  }
   let fetchedAllMounts = false
   try {
     const singleMountId = candidates.length === 1 ? candidates[0]!.id : undefined
@@ -127,6 +139,7 @@ async function loadModelFiles(connection: DinksterConnection, settings: ModelSet
           })()
       collected.push(...page.items)
       cursor = page.cursor
+      if (cursor !== undefined) await publishProgress([...collected])
     } while (cursor !== undefined)
     fetchedAllMounts = true
   } catch {
@@ -137,9 +150,15 @@ async function loadModelFiles(connection: DinksterConnection, settings: ModelSet
     const sources = candidates.map((mount) => mountAssetSource(connection, mount.id))
     const pending = sources.entries()
     const perSource: AssetBrowserItem[][] = []
+    const collectPerSourceSnapshot = () => {
+      const snapshot: AssetBrowserItem[] = []
+      for (const chunk of perSource) if (chunk) snapshot.push(...chunk)
+      return snapshot
+    }
     await Promise.all(Array.from({ length: Math.min(4, sources.length) }, async () => {
       for (const [index, source] of pending) {
         const items: AssetBrowserItem[] = []
+        perSource[index] = items
         let cursor: string | undefined
         try {
           do {
@@ -154,22 +173,13 @@ async function loadModelFiles(connection: DinksterConnection, settings: ModelSet
             })
             items.push(...page.items)
             cursor = page.cursor
+            if (cursor !== undefined) await publishProgress(collectPerSourceSnapshot())
           } while (cursor !== undefined)
         } catch {
           signal?.throwIfAborted()
           failedSources.add(source.id)
         }
-        perSource[index] = items
-        if (onProgress && !signal?.aborted) {
-          const snapshot: AssetBrowserItem[] = []
-          for (const chunk of perSource) if (chunk) snapshot.push(...chunk)
-          if (snapshot.length > 0) {
-            const partialModels = await groupLogicalModels(snapshot, kind, signal)
-            if (!signal?.aborted) {
-              onProgress({ items: snapshot, models: partialModels, failedSources: new Set(failedSources), sourceCount: candidates.length })
-            }
-          }
-        }
+        await publishProgress(collectPerSourceSnapshot())
       }
     }))
     for (const chunk of perSource) if (chunk) collected.push(...chunk)

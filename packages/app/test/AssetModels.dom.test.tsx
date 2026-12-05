@@ -555,4 +555,50 @@ describe('Models in the Assets panel', () => {
       expect(names(root)).toEqual(['fast.safetensors', 'slow.safetensors'])
     } finally { dispose(); root.remove() }
   })
+
+  it('publishes first-page combined catalog models before later pages settle', async () => {
+    let resolveSecondPage!: (r: Response) => void
+    let secondPageRequested = false
+    const locations = [
+      { id: 'fast', path: '/models/fast', mode: 'read', visibility: 'default-on', mounts: ['m-fast'], enabled: true, active: true },
+      { id: 'slow', path: '/models/slow', mode: 'read', visibility: 'default-on', mounts: ['m-slow'], enabled: true, active: true },
+    ]
+    const connection = new DinksterConnection({ id: asConnectionId('combined-paginated-models'), baseUrl: '', clientId: 'human', project: 'studio', fetchFn: async (input) => {
+      const url = new URL(String(input), 'http://example.test')
+      if (url.pathname === '/api/models/settings') return Response.json({ settings: { version: 1, downloadLocation: null, locations }, locations, revision: 'one', project: 'studio', changesAllowed: true, restartRequired: false, pendingRemovals: [] })
+      if (url.pathname === '/api/mounts') return Response.json({ mounts: [
+        { id: 'm-fast', mode: 'read', state: 'ready', kind: 'model/checkpoint' },
+        { id: 'm-slow', mode: 'read', state: 'ready', kind: 'model/checkpoint' },
+      ] })
+      if (url.pathname === '/api/mounts/entries') {
+        const cursor = url.searchParams.get('cursor')
+        if (!cursor) {
+          return Response.json({
+            entries: [
+              { name: 'fast.safetensors', virtualPath: 'mounts/m-fast/fast.safetensors', digest: `blake3:${'1'.repeat(64)}`, size: 1024, mediaType: 'application/x-safetensors', kind: 'model/checkpoint' },
+            ],
+            cursor: 'slow-next-page',
+          })
+        }
+        if (cursor === 'slow-next-page') {
+          secondPageRequested = true
+          return new Promise<Response>((res) => { resolveSecondPage = res })
+        }
+      }
+      throw new Error(`Unexpected route ${url.pathname}${url.search}`)
+    } })
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(() => <AssetModels connection={connection} kinds={<></>} />, root)
+    try {
+      await vi.waitFor(() => expect(secondPageRequested).toBe(true))
+      await vi.waitFor(() => expect(names(root)).toEqual(['fast.safetensors']))
+      resolveSecondPage(Response.json({
+        entries: [
+          { name: 'slow.safetensors', virtualPath: 'mounts/m-slow/slow.safetensors', digest: `blake3:${'2'.repeat(64)}`, size: 2048, mediaType: 'application/x-safetensors', kind: 'model/checkpoint' },
+        ],
+      }))
+      await vi.waitFor(() => expect(names(root)).toEqual(['fast.safetensors', 'slow.safetensors']))
+    } finally { dispose(); root.remove() }
+  })
 })
