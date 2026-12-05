@@ -870,7 +870,7 @@ export function ProjectsView(props: {
             onSelect: () => { void selectInstallation(project(), row.root) },
           }))} />
         </Show>}>
-          <ProductButton density="panel" intent="add" onClick={() => setDialog('setup')}>{message('projects.setup.title')}</ProductButton>
+          <ProductButton density="panel" intent="add" fill="outline" onClick={() => setDialog('setup')}>{message('projects.setup.title')}</ProductButton>
         </Show>,
       },
     ])
