@@ -15,6 +15,7 @@ import {
   ProductProjectsView,
   ProductReservedControl,
   ProductSection,
+  ProductSettingsSection,
 } from '../src/index.js'
 
 export function PageLoadingGallery(props: { activity: string }) {
@@ -118,15 +119,18 @@ function RememberedListGallery() {
     }
     void page.load(read)
     return (
-      <>
-        <div class="dinkster-read-heading">
-          <strong>Entries</strong>
-          <ProductPageRefreshProblem
-            page={page}
-            read={read}
-            message="Could not refresh"
-          />
-        </div>
+      <ProductSettingsSection
+        title={
+          <>
+            Entries
+            <ProductPageRefreshProblem
+              page={page}
+              read={read}
+              message="Could not refresh"
+            />
+          </>
+        }
+      >
         <ProductButton
           onClick={() => {
             fail = true
@@ -160,7 +164,7 @@ function RememberedListGallery() {
             </ProductList>
           )}
         </ProductPageLoad>
-      </>
+      </ProductSettingsSection>
     )
   }
   return (
