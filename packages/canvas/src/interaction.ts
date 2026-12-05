@@ -79,6 +79,7 @@ import {
   type MaterializeFrame,
   type EffectiveLinkIdentity,
   type LinkEndpoint,
+  type ListCountFact,
   type LookupCallSpec,
   type OccurrenceLinkEndpoint,
   type TypeExpr,
@@ -285,9 +286,12 @@ function routeCommandForScene(
     const frameEnd = link?.from.kind === 'port' && link.from.node === link.source?.frameId ? link.from
       : link?.to.kind === 'port' && link.to.node === link.source?.frameId ? link.to : undefined
     const item = boundary?.item ?? frameEnd?.port
-    if (link?.boundary && link.effectiveIdentity === undefined && link.effectiveIdentities === undefined &&
+    const graphId = link?.source?.graphId ?? scene.graphId
+    if (link?.boundary && (document !== undefined ||
+        link.effectiveIdentity === undefined && link.effectiveIdentities === undefined) &&
         binding !== undefined && binding.kind !== 'unbound' && item !== undefined)
-      return { command: 'boundary.unbind', params: { graphId: link.source?.graphId ?? scene.graphId,
+      return { command: 'boundary.unbind', params: { graphId,
+        ...(document?.graphs[graphId]?.keepUnusedPins ? { keepItem: true } : {}),
         side: boundary?.side ?? (frameEnd === link.from ? 'inputs' : 'outputs'), itemId: item, ...binding,
       } }
   }
@@ -1049,6 +1053,7 @@ export interface LinkDropContext {
   readonly seeking: 'in' | 'out'
   readonly anchorType: TypeExpr
   readonly anchorTypeName?: string
+  readonly listCountFact?: ListCountFact
   /** The body receiving a search result; coordinates remain on the visible canvas. */
   readonly destination?: {
     readonly graphId: string
@@ -1128,6 +1133,8 @@ export interface LinkDoubleClickContext {
   readonly position: { readonly x: number; readonly y: number }
   readonly fromType: TypeExpr
   readonly toType: TypeExpr
+  readonly typeName?: string
+  readonly listCountFact?: ListCountFact
   readonly fixedFrom: JsonObject
   readonly fixedInto: JsonObject
 }
@@ -1148,6 +1155,8 @@ function linkMenuContext(link: SceneLink, position: { x: number; y: number }): L
     position: { x: snap(position.x), y: snap(position.y) },
     fromType: link.fromType ?? { kind: 'wildcard' },
     toType: link.toType ?? { kind: 'wildcard' },
+    ...(link.typeName === undefined ? {} : { typeName: link.typeName }),
+    ...(link.listCountFact === undefined ? {} : { listCountFact: link.listCountFact }),
     fixedFrom: endpoint(link.from),
     fixedInto: endpoint(link.to),
   }
@@ -1262,6 +1271,16 @@ export interface InteractionHost {
    * batch after the pick.
    */
   onLinkDropOnEmpty?(context: LinkDropContext, worldX: number, worldY: number): void
+  /** A fresh explicit pin refusal; no document edit has been dispatched. */
+  onLinkTypeRefused?(context: {
+    readonly fromType: TypeExpr
+    readonly toType: TypeExpr
+    readonly from: JsonObject
+    readonly to: JsonObject
+    readonly acceptsList: boolean
+    readonly materialize: readonly MaterializeStep[]
+    readonly input: { readonly x: number; readonly y: number; readonly nodeTop: number; readonly nodeBottom: number }
+  }): void
   /** A fresh wire released on a pin whose type does not fit; no edit is made. */
   onLinkDropTypeMismatch?(from: TypeExpr, to: TypeExpr, target?: SceneNode, port?: string): void
   onLinkDropRefused?(code: string, pin: WireDropPin, types?: { readonly from: TypeExpr; readonly to: TypeExpr }): void
@@ -1289,6 +1308,8 @@ export interface InteractionHost {
   onToolboxHover?(button: ToolboxButtonRect | undefined): void
   /** Semantic target under the idle pointer, with client-space anchor. */
   onHoverTarget?(target: CanvasHoverTarget | undefined): void
+  /** A motionless wire-body click after selection. */
+  onLinkClick?(link: SceneLink, clientX: number, clientY: number): void
   /**
    * Live drag offsets while a move gesture is in progress, undefined when it
    * ends (commit or cancel). Fires only on change; presence egress rides it.
@@ -2841,7 +2862,7 @@ export class InteractionController {
         this.notifySelection()
         this.gesture = {
           kind: 'link-press',
-          ...(hit.link.boundary !== true ? { linkId: hit.link.id } : {}),
+          linkId: hit.link.id,
           midpoint: hit.midpoint,
           modified: e.ctrlKey || e.metaKey || e.shiftKey || e.altKey,
           moved: false,
@@ -3049,13 +3070,19 @@ export class InteractionController {
     alt = false,
   ): Gesture | undefined {
     if (hit.innerFace && hit.node.frame !== undefined) {
+      const frame = hit.node.frame
       const side = hit.pin.direction === 'in' ? 'inputs' : 'outputs'
+      if (side === 'inputs') {
+        const type = scene.links.find((link) => link.boundary && link.from.kind === 'port' &&
+          link.from.node === hit.node.id && link.from.port === hit.portId)?.fromType
+        if (type !== undefined) hit = { ...hit, type }
+      }
       if (side === 'inputs' && shift) {
         const bindings = scene.links.filter((link) => link.boundary && link.from.kind === 'port' &&
           link.from.node === hit.node.id && link.from.port === hit.portId && link.to.kind === 'port')
         if (bindings.length > 0) return {
           kind: 'link', anchor: { x: hit.x, y: hit.y }, seeking: 'out', anchorType: hit.type,
-          boundaryMoveSource: { graphId: hit.node.frame.graphId, item: hit.portId,
+          boundaryMoveSource: { graphId: frame.graphId, item: hit.portId,
             sinks: bindings.flatMap((link) => {
               if (link.to.kind !== 'port') return []
               const end = link.to
@@ -3215,6 +3242,10 @@ export class InteractionController {
    * boundary.addItem). Reroute attachments retain a real pin as schema authority.
    */
   private beginBoundaryLinkGesture(scene: Scene, hit: Extract<Hit, { kind: 'boundary-pin' }>, shift = false): Gesture {
+    if (hit.bnode.side === 'inputs') {
+      const type = scene.links.find((link) => link.from.kind === 'boundary' && link.from.item === hit.item)?.fromType
+      if (type !== undefined) hit = { ...hit, type }
+    }
     if (hit.regionUntil) {
       const existing = scene.links.find((link) => link.to.kind === 'boundary' && link.to.item === hit.item)
       if (existing && !shift) return this.beginRewire(scene, existing)
@@ -3365,7 +3396,10 @@ export class InteractionController {
     for (const node of scene.nodes) {
       for (const pin of node.layout.pins) {
         if (pin.direction !== direction) continue
-        const ok = direction === 'in' ? linkTypesCompatible(scene, type, pin.type, pin.acceptsList) : linkTypesCompatible(scene, pin.type, type)
+        const ok = direction === 'in'
+          ? pin.dynamicSlot === undefined ? linkTypesCompatible(scene, type, pin.type, pin.acceptsList)
+            : pin.dynamicSlot.variants.some((variant) => linkTypesCompatible(scene, type, variant.type))
+          : linkTypesCompatible(scene, pin.type, type)
         if (ok) keys.add(dropTargetKey(node.id, pin.portId, pin.direction, pin.widgetTap === true))
       }
     }
@@ -3753,11 +3787,12 @@ export class InteractionController {
       }
       if (crossed === undefined) return false
       const list = direction === 'in' ? targetAcceptsList : acceptsList
+      if (pin?.dynamicSlot !== undefined) {
+        return pin.dynamicSlot.variants.some((variant) => linkTypesCompatible(scene, crossed, variant.type))
+      }
       if (linkTypesCompatible(scene, crossed, direction === 'in' ? targetType : type, list)) return true
       if (!target || !pin) return false
-      if (pin.dynamicSlot !== undefined) {
-        if (!freshConnect || !from || !('port' in from) || autoSpecialization(crossed, pin.dynamicSlot.variants, undefined) === undefined) return false
-      } else if (pin.matchVariable === undefined) return false
+      if (pin.matchVariable === undefined) return false
       const inherited = freshConnect && origin?.source === undefined && target.source === undefined &&
         this.enteredInputBinding(scene, target.id, pin.portId) !== undefined
       const replacement = replacementInputType(target, pin.portId, inherited)
@@ -4732,10 +4767,12 @@ export class InteractionController {
         if (!g.moved && g.keepSelection !== true) this.setSelection([])
         return
       case 'link-press':
-        if (!g.moved && !g.modified && g.midpoint && g.linkId !== undefined) {
+        if (!g.moved && g.linkId !== undefined) {
           const link = scene.links.find((candidate) => candidate.id === g.linkId)
-          if (link !== undefined && link.boundary !== true && link.hidden !== true && link.netId === undefined)
+          if (link === undefined) return
+          if (!g.modified && g.midpoint && link.boundary !== true && link.hidden !== true && link.netId === undefined)
             this.host.onLinkDoubleClick?.(linkMenuContext(link, w), clientX, clientY)
+          else this.host.onLinkClick?.(link, clientX, clientY)
         }
         return
       case 'marquee': {
@@ -5331,7 +5368,7 @@ export class InteractionController {
           ? [{ command: 'boundary.removeBinding', params: { graphId: frame.frame.graphId, itemId, ...g.boundaryRewire.prev } },
             { command: 'boundary.addBinding', params }]
           : [{ command: side === 'outputs' || g.boundaryRewire !== undefined ? 'boundary.setBinding' : 'boundary.addBinding', params }]
-        if (side === 'inputs' && g.boundaryRewire === undefined) ops.push(...this.specializeBoundaryInput(scene, itemId, endpoint, frame))
+        if (side === 'inputs') ops.unshift(...this.specializeBoundaryInput(scene, itemId, endpoint, frame))
         this.host.dispatch(composeBatch(scene.graphId, [g.fixedMaterialize, pinLegal ? pinMaterialize(hit.node.id, hit.pin) : undefined], ops))
       } else if (allowEmptyMoveSourceDisconnect && g.frameBoundary !== undefined && g.moved &&
         (hit.kind === 'empty' || hit.kind === 'body' && hit.node.frame !== undefined) &&
@@ -5372,6 +5409,25 @@ export class InteractionController {
       return
     }
     if (requireLegalTarget && dropEnd === undefined && !boundaryLegal) return false
+    if (g.moved && g.rewireLinkId === undefined && g.netRewire === undefined &&
+        g.boundarySource === undefined && g.boundaryRewire === undefined && g.moveSource === undefined &&
+        hit.kind === 'pin' && hit.direction === g.seeking && !pinLegal) {
+      const inputNode = g.seeking === 'in' ? hit.node : scene.nodes.find((node) => node.id === g.intoPort?.node)
+      const input = g.seeking === 'in' ? hit.pin : inputNode?.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === g.intoPort?.port)
+      const fromType = g.seeking === 'in' ? g.anchorType : hit.type
+      const toType = g.seeking === 'in' ? hit.type : g.anchorType
+      const from = g.seeking === 'in' ? g.fromPort ?? g.fromTap : pinEndpoint(hit.node.id, hit.pin)
+      const to = g.seeking === 'in' ? pinEndpoint(hit.node.id, hit.pin) : g.intoPort
+      if (input !== undefined && inputNode !== undefined && from !== undefined && to !== undefined &&
+          !linkTypesCompatible(scene, fromType, toType, input.acceptsList)) {
+        this.host.onLinkTypeRefused?.({
+          fromType, toType, from: { ...from }, to: { ...to }, acceptsList: input.acceptsList === true,
+          materialize: [g.fixedMaterialize, pinMaterialize(hit.node.id, hit.pin)].filter((step): step is MaterializeStep => step !== undefined),
+          input: { x: inputNode.x, y: inputNode.y + input.y, nodeTop: inputNode.y, nodeBottom: inputNode.y + inputNode.layout.height },
+        })
+        return
+      }
+    }
     const graphId = scene.graphId
     const crossesFrame = (pinLegal || rerouteLegal) &&
       scene.reroutes.find((dot) => dot.id === g.fromReroute)?.source?.frameId !==
@@ -5560,6 +5616,7 @@ export class InteractionController {
                 params: { graphId, itemId: br.item, ...endParams(end) },
               } as CommandInvocation,
             ]
+        ops.unshift(...this.specializeBoundaryInput(scene, br.item, end))
         this.host.dispatch(composeBatch(graphId, [dropMaterialize], ops, [br.prev.node]))
       } else if (g.moved) {
         this.host.dispatch(
@@ -5663,7 +5720,7 @@ export class InteractionController {
           }
         }
         const specialize = bs.side === 'inputs' ? this.specializeBoundaryInput(scene, bs.item, end) : []
-        this.host.dispatch(composeBatch(graphId, [dropMaterialize], [...removeDrivers, op, ...specialize]))
+        this.host.dispatch(composeBatch(graphId, [dropMaterialize], [...removeDrivers, ...specialize, op]))
       } else if (allowEmptyMoveSourceDisconnect && g.moved && hit.kind === 'empty' &&
           bs.side === 'outputs' && bs.item !== undefined && g.boundaryPrev !== undefined) {
         this.host.dispatch(
@@ -6310,7 +6367,8 @@ export class InteractionController {
       // delivery noodles are excluded because their ids are synthetic and
       // splicing them has no document command to lower to.
       this.host.onLinkDoubleClick?.(linkMenuContext(hit.link, w), e.clientX, e.clientY)
-    } else if (hit.kind === 'empty' && !this.clickMoved && !this.previousClickMoved) {
+    } else if ((hit.kind === 'empty' || hit.kind === 'body' && hit.node.frame !== undefined &&
+      placementDestination(scene, w).frameId === hit.node.id) && !this.clickMoved && !this.previousClickMoved) {
       this.host.onOpenPalette?.(w.x, w.y, e.clientX, e.clientY)
     }
   }

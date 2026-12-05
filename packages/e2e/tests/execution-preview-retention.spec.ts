@@ -204,6 +204,8 @@ test('history: entry admitted from mid-run chatter is labeled unconfirmed', asyn
   await expect(entry).toHaveCount(1)
   await expect(entry.locator('.execution-status')).toHaveText('Unconfirmed')
   await expect(entry.locator('.execution-status')).not.toHaveText('Queued')
+  await expect(entry.locator('.run-row-detail')).toHaveText('Unconfirmed')
+  await expect(entry.locator('.run-row-detail')).toBeVisible()
   await page.screenshot({ path: `${proofDir}/3-history-unconfirmed-row.png` })
 })
 

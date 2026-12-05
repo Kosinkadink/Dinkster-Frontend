@@ -19,5 +19,8 @@ describe('DynamicSlot gesture-time auto specialization', () => {
   it('abstains for a union producer', () => expect(autoSpecialization({ kind: 'union', names: ['IMAGE', 'LATENT'] }, variants, undefined)).toBeUndefined())
   it('abstains for a wildcard producer', () => expect(autoSpecialization({ kind: 'wildcard' }, variants, undefined)).toBeUndefined())
   it('abstains when two variants accept the atom', () => expect(autoSpecialization(image, [...variants, { key: 'any', type: { kind: 'wildcard' } }], undefined)).toBeUndefined())
-  it('never overwrites an existing selection', () => expect(autoSpecialization(image, variants, 'latent')).toBeUndefined())
+  it('flips a previous choice but leaves the matching kind alone', () => {
+    expect(autoSpecialization(image, variants, 'latent')).toBe('image')
+    expect(autoSpecialization(image, variants, 'image')).toBeUndefined()
+  })
 })

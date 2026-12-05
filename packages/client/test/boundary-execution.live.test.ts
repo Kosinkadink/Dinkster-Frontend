@@ -1633,6 +1633,7 @@ describe.skipIf(!LIVE_URL)('live Boundary sample execution', () => {
         ...structuredClone(document.graphs.detail!.nodes.sample!), id: 'extra',
         values: { ...document.graphs.detail!.nodes.sample!.values, strength: 0.53,
           'mode.text': 'private lifecycle extra caption', 'mode.mix': 0.73 },
+        dynamic: { ...document.graphs.detail!.nodes.sample!.dynamic, source: { selected: 'image' } },
       } })
       const caption = depth === 1 ? 'caption' : 'heading'
       const picture = depth === 1 ? 'photo' : 'picture'
@@ -2287,7 +2288,7 @@ describe.skipIf(!LIVE_URL)('live Boundary sample execution', () => {
       expect(loaded.document, JSON.stringify(loaded.diagnostics)).toBeDefined()
       expect((await run(loaded.document!)).first).toEqual(before.first)
       set('count', 1)
-      expect(Object.keys(store.doc.graphs.root!.links)).toHaveLength(2)
+      expect(store.doc.graphs.root!.links).toEqual(loaded.document!.graphs.root!.links)
       const shrunk = await run()
       expect(shrunk.value(path, 'outputs.o1')).toBeUndefined()
       expect(shrunk.value(path, 'outputs.o2')).toBeUndefined()
@@ -2299,7 +2300,7 @@ describe.skipIf(!LIVE_URL)('live Boundary sample execution', () => {
       set('count', 3)
       const regrown = await run()
       expect(regrown.value(path, 'outputs.o2')).toBe(30)
-      expect(regrown.value('sink', 'received')).toBe('null')
+      expect(regrown.value('sink', 'received')).toBe('30.0')
       set('count', 4)
       expect((await run()).value(path, 'outputs.o3')).toBe(40)
       const beforeRefusal = store.doc

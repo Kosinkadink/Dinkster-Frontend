@@ -48,6 +48,7 @@ import {
   type ElaboratedOutput,
   type InputSpec,
   type Json,
+  type ListCountFact,
   type LookedState,
   type LookupCallSpec,
   type MaterializeFrame,
@@ -575,6 +576,8 @@ export interface PinLayout extends DynamicAnnotations {
   /** Center y, node-local. */
   readonly y: number
   readonly type: TypeExpr
+  /** Held count for wire-opened search, never a matching constraint. */
+  readonly listCountFact?: ListCountFact
   /** Declared match identity retained after the displayed type resolves. */
   readonly matchVariable?: string
   /** Declared finite match constraint, including list/asset wrappers, retained after inference. */
@@ -1325,6 +1328,8 @@ export function layoutNode(
     boxes: readonly string[]
     input?: PortSlot
     output?: PortSlot & { index: number }
+    /** Do not pair an output onto this pin-only input line (e.g. unavailable construct fallback). */
+    noPair?: true
     removable?: true
     remove?: MemberRemoval
     reorder?: PendingGrip
@@ -1693,10 +1698,11 @@ export function layoutNode(
       if (schema.source === 'subgraph') {
         // A subgraph node's outputs keep the place the author gave them: an
         // output shares the line of the pin-only input directly above it in
-        // the same box.
+        // the same box, unless either side stands in for a forwarded construct.
         const above = pending.at(-1)
         if (above?.kind === 'ports' && above.input !== undefined &&
-          above.output === undefined && chainKey(above.boxes) === chainKey(chain)) above.output = slot
+          above.output === undefined && above.noPair !== true &&
+          spec.unavailable?.construct !== true && chainKey(above.boxes) === chainKey(chain)) above.output = slot
         else pending.push({ kind: 'ports', boxes: chain, output: slot })
         continue
       }
@@ -1757,6 +1763,7 @@ export function layoutNode(
           ...(spec.optional ? { optional: true } : {}),
           ...annotate(item),
         },
+        ...(spec.unavailable?.construct === true ? { noPair: true as const } : {}),
         ...(removable(item, chain) ? { removable: true as const } : {}),
         ...rowRemoval(item, chain),
         ...withGrip(rowGrip(item, chain)),
@@ -2747,7 +2754,10 @@ export function layoutBoundaryNode(
     if (slot.tree !== undefined && direction === 'out') {
       const tree = slot.tree
       const first = rows.length
-      if (slot.pinless !== true) pins.push({ address: { port: slot.id }, portId: slot.id, label: slot.label, direction, y: y + tokens.rowHeight / 2, type })
+      if (slot.pinless !== true) {
+        if (tree.pins.length > 0) pins.push(...tree.pins.map((pin) => ({ ...pin, y: pin.y + y })))
+        else pins.push({ address: { port: slot.id }, portId: slot.id, label: slot.label, direction, y: y + tokens.rowHeight / 2, type })
+      }
       rows.push(...tree.rows.map((row): LayoutRow => ({ ...row, y: row.y + y,
         ...('top' in row ? { top: row.top + y } : {}),
       })))

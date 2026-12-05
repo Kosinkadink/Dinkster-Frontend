@@ -313,6 +313,8 @@ export function ProductBoardResultBar(props: {
 
 export interface ProductBoardProps {
   readonly store: BoardSession
+  readonly initialViewport?: Viewport | undefined
+  readonly onViewportChange?: (viewport: Viewport) => void
   readonly sectionRun?: (id: string) => {
     readonly progress?: string | undefined
     readonly onRun: () => void
@@ -688,7 +690,11 @@ export function ProductBoard(props: ProductBoardProps) {
   const [editingSection, setEditingSection] = createSignal<string>()
   const [editingNote, setEditingNote] = createSignal<string>()
   const [tool, setTool] = createSignal<'select' | 'note' | 'section'>('select')
-  const [camera, setCamera] = createSignal({ x: 16, y: 80, scale: 1 })
+  const [camera, updateCamera] = createSignal(props.initialViewport ?? { x: 16, y: 80, scale: 1 })
+  const setCamera = (viewport: Viewport) => {
+    updateCamera(viewport)
+    props.onViewportChange?.(viewport)
+  }
   const [gridBounds, setGridBounds] = createSignal({ x: 0, y: 0, width: 0, height: 0, density: 1 })
   let surface!: HTMLDivElement
   let toolbar!: HTMLDivElement

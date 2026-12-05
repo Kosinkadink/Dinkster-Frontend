@@ -71,6 +71,7 @@ const productMotionProgress = productMotion.sample
  * painter's table of raised rows for when an editor returns.
  */
 export const PARKED_EDITOR_VIEWS: ReadonlySet<string> = new Set(['core.compositor'])
+export const INACTIVE_ROW_LABEL = 'inactive'
 
 /** Pin color for a declared type: canonical id (closed lists included) when
  * the type is recursively closed, else the neutral default. */
@@ -1085,8 +1086,18 @@ export class CanvasRenderer {
 
   setScene(scene: Scene, animate = false): void {
     const previous = this.scene
+    const withoutCounts = (value: Scene): Scene => ({ ...value,
+      nodes: value.nodes.map(node => ({ ...node, layout: { ...node.layout,
+        pins: node.layout.pins.map(({ listCountFact: _count, ...pin }) => pin),
+      } })),
+      links: value.links.map(({ listCountFact: _fact, listCount: _count, ...link }) => link),
+    })
+    const countsOnly = !structuralEqual(this.baseScene, scene) &&
+      structuralEqual(withoutCounts(this.baseScene), withoutCounts(scene))
     this.baseScene = scene
     this.replacePaintScene(this.sceneWithBodyRegions(withPendingSceneEdits(scene, this.pendingEdits)))
+    // Captured pin geometry remains valid when only value-count metadata changes.
+    if (countsOnly) return
     if (!animate || this.reducedMotion) {
       this.placements.clear()
       this.wirePlacements.clear()
@@ -3548,7 +3559,7 @@ export class CanvasRenderer {
       // that only says a value might not exist.
       const nothing = this.nothingLinks.has(link.id)
       if (nothing) ctx.setLineDash(screenAwareDash(canvasPaintTokens.stateDash.skipped.world, canvasPaintTokens.stateDash.skipped.screen, scale))
-      else if (link.maybeAbsent === true) ctx.setLineDash(screenAwareDash(canvasPaintTokens.dash.maybeAbsentLink.world, canvasPaintTokens.dash.maybeAbsentLink.screen, scale))
+      else if (link.maybeAbsent === true || link.dimmed === true) ctx.setLineDash(screenAwareDash(canvasPaintTokens.dash.maybeAbsentLink.world, canvasPaintTokens.dash.maybeAbsentLink.screen, scale))
       // A proven conflict takes its strongest problem's color at the
       // wider mismatch stroke, without changing absence or mute hints.
       if (link.mismatch === true) {
@@ -3560,7 +3571,7 @@ export class CanvasRenderer {
       } else {
         this.drawLink(ctx, x1, y1, x2, y2, link.typeName, undefined, wireProgress)
       }
-      if (nothing || link.maybeAbsent === true) ctx.setLineDash([])
+      if (nothing || link.maybeAbsent === true || link.dimmed === true) ctx.setLineDash([])
       // Midpoint grab dot: a visible handle for clicking the noodle (and
       // double-click reroute insertion). Boundary noodles carry it too -
       // they select and delete like any noodle (delete lowers to
@@ -3836,8 +3847,10 @@ export class CanvasRenderer {
         const connected = this.connectedInputPins.has(`${node.id}\u0000${pin.portId}`)
         const target = this.overlay.dropTargets?.has(dropTargetKey(node.id, pin.portId, pin.direction, false)) ?? false
         if (count && !connected && !target && this.overlay.hoveredNode !== node.id) continue
+        ctx.save()
+        if (pin.ghost) ctx.globalAlpha *= GHOST_ALPHA
         // The wire through the wall runs under both of its pins.
-        if (pin.innerX !== undefined && (pin.repeatChoice === undefined || pin.repeatChoice.choices.length < 2)) {
+        if (!pin.ghost && pin.innerX !== undefined && (pin.repeatChoice === undefined || pin.repeatChoice.choices.length < 2)) {
           ctx.beginPath()
           ctx.strokeStyle = pinColorOf(t, pin.wallType ?? pin.innerType ?? pin.type)
           ctx.lineWidth = canvasPaintTokens.link.stroke
@@ -3845,19 +3858,33 @@ export class CanvasRenderer {
           ctx.lineTo(node.x + o.dx + pin.innerX, y)
           ctx.stroke()
         }
-        paintTypedPin(ctx, t, pin.type, x, y, scale,
-          pin.repeatControl !== undefined ? false : count ? !connected : true, pin.direction, t.pinRadius, pin.acceptsList)
-        if (pin.innerX !== undefined) {
-          const innerX = node.x + o.dx + pin.innerX
-          paintTypedPin(ctx, t, pin.innerType ?? pin.type, innerX, y, scale, true,
-            pin.direction === 'in' ? 'out' : 'in')
+        if (pin.ghost) {
+          const shape = pinShapeOf(pin.type, pin.direction, pin.acceptsList === true)
+          const sockets = pin.innerX === undefined ? [x] : [x, node.x + o.dx + pin.innerX]
+          ctx.strokeStyle = pinColorOf(t, pin.type)
+          ctx.lineWidth = screenAwareStroke(canvasPaintTokens.pin.ghostStroke, scale, canvasPaintTokens.pin.ghostMinScreenStroke)
+          for (const socket of sockets) {
+            pinOutlinePath(ctx, shape, socket, y, pinShapeRadius(shape, t.pinRadius))
+            ctx.stroke()
+          }
+        } else {
+          paintTypedPin(ctx, t, pin.type, x, y, scale,
+            pin.repeatControl !== undefined ? false : count ? !connected : true, pin.direction, t.pinRadius, pin.acceptsList)
+          if (pin.innerX !== undefined) {
+            const innerX = node.x + o.dx + pin.innerX
+            paintTypedPin(ctx, t, pin.innerType ?? pin.type, innerX, y, scale, true,
+              pin.direction === 'in' ? 'out' : 'in')
+          }
         }
         if (pin.repeatControl !== undefined && contentDetail) {
           this.drawRepeatControlIcon(ctx, pin.repeatControl,
             node.x + o.dx + (pin.repeatControl === 'round' ? canvasPaintTokens.region.wallWidth / 2
               : node.layout.width - canvasPaintTokens.region.wallWidth / 2), y)
         }
-        if (!contentDetail || pin.label === undefined || count) continue
+        if (!contentDetail || pin.label === undefined || count) {
+          ctx.restore()
+          continue
+        }
         ctx.fillStyle = this.rowProblemColor(node.id, pin.direction === 'out' ? outputRowKey(pin.portId) : pin.portId)
           ?? t.colors.label
         const left = pin.repeatControl === 'round' || pin.repeatControl === undefined && pin.direction === 'in'
@@ -3872,6 +3899,7 @@ export class CanvasRenderer {
         ctx.strokeText(label, labelX, y - t.fontSize)
         ctx.restore()
         ctx.fillText(label, labelX, y - t.fontSize)
+        ctx.restore()
       }
       if (contentDetail) {
         const drawn = { ...node, x: node.x + o.dx, y: node.y + o.dy }
@@ -5506,7 +5534,12 @@ export class CanvasRenderer {
             const mark = panel === undefined ? undefined : l.rows.find((candidate) =>
               candidate.kind === 'widget' && candidate.repeatPin?.port === row.input!.portId)
             const labelWidth = mark?.kind === 'widget' ? mark.inset - t.rowGeometry.portLabelInset - t.padX : t.nodeMinWidth
-            paintPinLabel(ctx, t, panel === undefined ? row.input.label : fitText(ctx, row.input.label, labelWidth), node.x + t.rowGeometry.portLabelInset + (row.nameInset ?? 0), rowY + row.height / 2, 'left')
+            const left = node.x + t.rowGeometry.portLabelInset + (row.nameInset ?? 0)
+            const right = node.x + (halves ? l.width / 2 : l.width) - t.rowGeometry.portLabelInset
+            const keptWidth = row.input.kept === undefined ? 0 : measureWidth(ctx, INACTIVE_ROW_LABEL) + canvasPaintTokens.widget.labelValueGap
+            paintPinLabel(ctx, t, keptWidth > 0 ? fitText(ctx, row.input.label, Math.max(0, right - left - keptWidth))
+              : panel === undefined ? row.input.label : fitText(ctx, row.input.label, labelWidth), left, rowY + row.height / 2, 'left')
+            if (row.input.kept !== undefined) paintPinLabel(ctx, t, INACTIVE_ROW_LABEL, right, rowY + row.height / 2, 'right')
             ctx.globalAlpha = rowAlpha
           }
           if (row.output) {

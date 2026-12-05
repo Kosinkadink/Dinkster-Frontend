@@ -61,6 +61,9 @@ it('keeps the workflow import menu usable across same-backend project refreshes 
   const pending = new Promise<void>((resolve) => { started = resolve })
   list.mockImplementation(() => new Promise((resolve) => { finish = resolve; started() }))
   backend.supervisor.set({ protocol: 1, state: 'ready', detail: 'Refreshed' })
+  expect(options()?.getAttribute('aria-expanded')).toBe('true')
+  expect(action()?.disabled).toBe(false)
+  backend.connection.ingest({ type: 'library_changed', kinds: ['project'] })
   await pending
   expect(options()?.getAttribute('aria-expanded')).toBe('true')
   expect(action()?.disabled).toBe(false)

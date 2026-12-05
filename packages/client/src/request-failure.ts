@@ -7,14 +7,25 @@ export class RequestFailure extends Error {
     readonly status?: number,
     readonly serverMessage?: string,
     options?: ErrorOptions,
+    readonly code?: string,
   ) {
     super(`${method} ${path} failed${status === undefined ? ': no answer' : `: ${status}`}`, options)
     this.name = 'RequestFailure'
   }
 }
 
+export interface RequestOutcome {
+  readonly method: string
+  readonly path: string
+  readonly ok: boolean
+  readonly status?: number | undefined
+  readonly code?: string | undefined
+  readonly serverMessage?: string | undefined
+}
+
 const failures = new WeakMap<Response, RequestFailure>()
 const listeners = new Set<(failure: RequestFailure) => void>()
+const outcomeListeners = new Set<(outcome: RequestOutcome) => void>()
 const observedFetches = new WeakSet<FetchLike>()
 const history: RequestFailure[] = []
 
@@ -24,8 +35,17 @@ export function subscribeRequestFailures(listener: (failure: RequestFailure) => 
   return () => { listeners.delete(listener) }
 }
 
+export function subscribeRequestOutcomes(listener: (outcome: RequestOutcome) => void): () => void {
+  outcomeListeners.add(listener)
+  return () => { outcomeListeners.delete(listener) }
+}
+
+function reportOutcome(outcome: RequestOutcome): void {
+  for (const listener of outcomeListeners) listener(outcome)
+}
+
 function report(failure: RequestFailure, retainDetail = false): void {
-  history.push(new RequestFailure(failure.method, failure.path, failure.status, retainDetail ? failure.serverMessage : undefined))
+  history.push(new RequestFailure(failure.method, failure.path, failure.status, retainDetail ? failure.serverMessage : undefined, undefined, retainDetail ? failure.code : undefined))
   if (history.length > 500) history.shift()
   for (const listener of listeners) listener(failure)
 }
@@ -42,6 +62,7 @@ export function requestFetch(fetchFn: FetchLike): FetchLike {
       if (init?.signal?.reason?.name === 'TimeoutError') {
         timeoutReported = true
         report(new RequestFailure(method, path, undefined, undefined, { cause: init.signal.reason }))
+        reportOutcome({ method, path, ok: false })
       }
     }
     init?.signal?.addEventListener('abort', onAbort, { once: true })
@@ -50,7 +71,10 @@ export function requestFetch(fetchFn: FetchLike): FetchLike {
     } catch (cause) {
       if (init?.signal?.aborted && init.signal.reason?.name === 'AbortError') throw cause
       const failure = new RequestFailure(method, path, undefined, undefined, { cause })
-      if (!timeoutReported) report(failure)
+      if (!timeoutReported) {
+        report(failure)
+        reportOutcome({ method, path, ok: false })
+      }
       throw failure
     } finally {
       init?.signal?.removeEventListener('abort', onAbort)
@@ -59,6 +83,8 @@ export function requestFetch(fetchFn: FetchLike): FetchLike {
       const failure = new RequestFailure(method, path, response.status)
       failures.set(response, failure)
       report(failure)
+    } else if (response.ok) {
+      reportOutcome({ method, path, ok: true, status: response.status })
     }
     return response
   }
@@ -68,18 +94,27 @@ export function requestFetch(fetchFn: FetchLike): FetchLike {
 
 export async function requestFailure(response: Response, readMessage: boolean | 'error' = true, options?: { readonly logDetail?: boolean }): Promise<RequestFailure> {
   const detail = failures.get(response)
+  const method = detail?.method ?? 'GET'
+  const path = detail?.path ?? new URL(response.url || '/', 'http://dinkster.invalid').pathname
   let serverMessage: string | undefined
+  let code: string | undefined
   if (readMessage && !response.bodyUsed && response.headers.get('content-type')?.includes('application/json')) {
     const body: unknown = await response.json().catch(() => undefined)
+    if (typeof body === 'object' && body !== null && 'code' in body && typeof body.code === 'string') {
+      code = body.code.trim() || undefined
+    }
     if (typeof body === 'object' && body !== null && 'message' in body && typeof body.message === 'string') {
       serverMessage = body.message.trim() || undefined
     } else if (readMessage === 'error' && typeof body === 'object' && body !== null && 'error' in body && typeof body.error === 'string') {
       serverMessage = body.error.trim() || undefined
+    } else if (code !== undefined && typeof body === 'object' && body !== null && 'error' in body && typeof body.error === 'string') {
+      serverMessage = body.error.trim() || undefined
     }
   }
-  const failure = new RequestFailure(detail?.method ?? 'GET', detail?.path ?? new URL(response.url || '/', 'http://dinkster.invalid').pathname, response.status, serverMessage)
+  const failure = new RequestFailure(method, path, response.status, serverMessage, undefined, code)
   // Only explicitly selected responses retain their parsed detail for the Log.
   if (options?.logDetail && serverMessage !== undefined) report(failure, true)
+  reportOutcome({ method, path, ok: false, status: response.status, code, serverMessage })
   return failure
 }
 

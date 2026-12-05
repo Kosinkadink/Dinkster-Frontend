@@ -743,13 +743,13 @@ describe('type choices', () => {
     expect(cleared.diagnostics).toEqual([])
     expect(elabInputsOf(cleared)).toHaveLength(1)
     expect(elabInputsOf(cleared)[0]).toMatchObject({
-      address: { port: 'source' }, spec: { optional: false, type: { kind: 'union', names: ['STRING', 'INT'] } },
+      address: { port: 'source' }, spec: { optional: false, type: { kind: 'concrete', name: 'STRING' } },
       origin: { kind: 'slot', construct: 'source', variants: [
         { key: 'text', type: { kind: 'concrete', name: 'STRING' } },
         { key: 'integer', type: { kind: 'concrete', name: 'INT' } },
       ] },
     })
-    expect(elabInputsOf(cleared)[0]!.apiName).toBeUndefined()
+    expect(elabInputsOf(cleared)[0]!.apiName).toBe('source')
     const run = elaborateInterface(schemaOf([required]), { values: { source: 7 }, dynamic: { source: {} } }, EMPTY_CONNECTIVITY, { promoteGhosts: false })
     expect(run.diagnostics).toContainEqual(expect.objectContaining({ severity: 'error', code: 'prompt.missing_dynamic_choice' }))
 
@@ -818,7 +818,7 @@ describe('type choices', () => {
     expect(elabInputsOf(hidden)).toHaveLength(1)
   })
 
-  it('the chosen variant adds its rows at <slot>.<row> only while connected or valued', () => {
+  it('the chosen variant keeps its rows visible on disconnect but omits unwired optional inputs from a run', () => {
     const e = elaborateInterface(schemaOf([specialized()]), { values: {}, dynamic: { model: { selected: 'lora' } } }, connectedInputs('model'))
     expect(elabInputsOf(e).map((i) => [i.address.port, i.apiName])).toEqual([
       ['model', 'model'], ['model.shared', 'model.shared'], ['model.weight', 'model.weight'],
@@ -828,7 +828,7 @@ describe('type choices', () => {
     const schema = schemaOf([specialized()])
     const node = { values: { 'model.shared': 3, 'model.weight': 7 }, dynamic: { model: { selected: 'lora' } } }
     const disconnected = elaborateInterface(schema, node)
-    expect(elabInputsOf(disconnected).map((input) => [input.address.port, input.spec.optional])).toEqual([['model', true]])
+    expect(elabInputsOf(disconnected).map((input) => input.address.port)).toEqual(['model', 'model.shared', 'model.weight'])
     expect(disconnected.choices).toBeUndefined()
     const run = elaborateInterface(schema, node, EMPTY_CONNECTIVITY, { promoteGhosts: false })
     expect(elabInputsOf(run)).toEqual([])
@@ -868,7 +868,7 @@ describe('type choices', () => {
     }
     const state = { values: {}, dynamic: { items: { members: ['item0'] }, 'items.item0.model': { selected: 'lora' } } }
     const e = elaborateInterface(schemaOf([family]), state, connectedInputs('items.item0.model'))
-    expect(elabInputsOf(e).map((i) => i.address.port)).toEqual(['items.item0.model', 'items.item0.model.shared', 'items.item0.model.weight', 'items.item1.model'])
+    expect(elabInputsOf(e).map((i) => i.address.port)).toEqual(['items.item0.model', 'items.item0.model.shared', 'items.item0.model.weight', 'items.item1.model', 'items.item1.model.shared', 'items.item1.model.weight'])
     expect(e.choices).toEqual({ 'items.item0.model': 'lora' })
   })
 })
@@ -1737,11 +1737,17 @@ describe('formula properties', () => {
     expect(hiddenWith(choice, { w: 3 }, { mode: { selected: 'fit' } })).toEqual(['mode', 'mode.m'])
     expect(hiddenWith(choice, { w: 3 }, { mode: { selected: 'gone' } })).not.toContain('mode')
     // A failed rule that reads one hidden field is that field's problem.
-    const ruled = (w: number) => {
-      const { schema } = parseDinksterSchema('Formulas', { body: row, validate: [{ check: { formula: 'extra < 5' }, message: 'Too big', fix: [] }] } as never)
+    const ruled = (w: number, severity?: 'warning' | 'error', fix: unknown[] = []) => {
+      const { schema } = parseDinksterSchema('Formulas', { body: row, validate: [{ check: { formula: 'extra < 5' }, message: 'Too big', fix,
+        ...(fix.length > 0 ? { fixLabel: 'Use 4' } : {}), ...(severity === undefined ? {} : { severity }) }] } as never)
       return hiddenInputs(elaborateInterface(schema!, { values: { w, extra: 9 } } as never, EMPTY_CONNECTIVITY, { promoteGhosts: false }))
     }
     expect(ruled(3)).toEqual([])
+    expect(ruled(3, 'warning')).toEqual(['extra'])
+    const fix = [{ step: 'set', field: 'extra', value: { value: 4 } }]
+    expect(ruled(3, undefined, fix)).toEqual([])
+    expect(ruled(3, 'error', fix)).toEqual([])
+    expect(ruled(3, 'warning', fix)).toEqual(['extra'])
   })
 
   it('labels a row by its formula, and by its id while the formula is unknown or fails', () => {
@@ -1981,6 +1987,25 @@ describe('rows kept for a wire on their output', () => {
     elabInputsOf(elaborateInterface(schema, node as never, connectivity))
       .map((input) => [input.spec.id, input.kept, input.apiName !== undefined] as const)
 
+  it('names the known or estimated count in node warnings without changing retained-row hover text', () => {
+    const counted = (id: string, count: string): GroupSpec => ({
+      kind: 'group', id, value: output('item'),
+      keys: { kind: 'numbered', prefix: '', start: 0, pad: 0 },
+      grows: { count }, minMembers: 0, maxMembers: 8,
+    })
+    const schema = schemaOf([intInput('count'), intInput('other'), counted('items', 'count'), counted('others', 'other')])
+    const result = elaborateInterface(schema, { values: { count: 3, other: 1 } }, taps('items.2', 'others.2'), {
+      listCountValues: { count: 1 },
+    })
+    expect(result.diagnostics.filter(diagnostic => diagnostic.code === 'elab.group.retainedOutputs')
+      .map(diagnostic => diagnostic.data?.['nodeMessage'])).toEqual([
+      'Some outputs are outside the estimated list count. Their wires give nothing.',
+      'Some outputs are outside the list count. Their wires give nothing.',
+    ])
+    expect(elabOutputsOf(result).filter(item => item.kept !== undefined).map(item => item.kept))
+      .toEqual(['Outside the current count. Its wire gives nothing.', 'Outside the current count. Its wire gives nothing.'])
+  })
+
   it('keeps a wired row of an option not chosen after the chosen rows, and only that row', () => {
     const schema = schemaOf([{
       kind: 'choice', id: 'mode', displayName: 'Mode', required: true, shared: [],
@@ -2018,9 +2043,14 @@ describe('rows kept for a wire on their output', () => {
       ['model.width', undefined, true],
       ['model.scale', 'Not used while Model is image. Its wire gives nothing.', false],
     ])
+    expect(shown(schema, node, { ...taps(), isInputConnected: (port) => port === 'model' || port === 'model.scale' })).toEqual([
+      ['model', undefined, true],
+      ['model.width', undefined, true],
+      ['model.scale', 'Not used while Model is image. Its wire gives nothing.', false],
+    ])
     expect(shown(schema, node, taps('model.width', 'model.scale'))).toEqual([
-      ['model', undefined, false],
-      ['model.width', 'Not used while Model has no wire. Its wire gives nothing.', false],
+      ['model', undefined, true],
+      ['model.width', undefined, true],
       ['model.scale', 'Not used while Model has no wire. Its wire gives nothing.', false],
     ])
   })

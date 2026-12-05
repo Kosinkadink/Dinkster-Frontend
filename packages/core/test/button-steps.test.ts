@@ -23,7 +23,7 @@ import { effectiveOccurrenceTopology } from '../src/compile/effective-topology.j
 import { diag } from '../src/diagnostics.js'
 import { replayHistoryOps, type HistorySnapshotRecord } from '../src/commands/store.js'
 import type { GraphDef, Json, NodeData, WorkflowDocument } from '../src/format/document.js'
-import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, isPortEndpoint } from '../src/ids.js'
+import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, isPortEndpoint, occurrenceKey } from '../src/ids.js'
 import { parseDinksterSchema, type DinksterWireSchema } from '../src/schema/dinkster-wire.js'
 import type { NodeSchema } from '../src/schema/model.js'
 
@@ -275,6 +275,32 @@ describe('one press is one undo step, or nothing', () => {
       .toMatchObject({ kind: 'done' })
     expect(valuesOf(wired)).toEqual({ width: 7, amount: 14 })
 
+    addSchema('test.counted-source', [{ kind: 'output', id: 'items',
+      type: { kind: 'list', element: { kind: 'concrete', types: ['INT'] } }, listCount: 4 }])
+    const selector = parseDinksterSchema('test.counted-selector', { body: [
+      { kind: 'input', id: 'items', type: { kind: 'wildcard' } },
+      { kind: 'input', id: 'index', type: { kind: 'concrete', types: ['INT'] }, default: 7,
+        widget: { type: 'NUMBER', min: -1000 } },
+    ], validate: [{ check: { formula: 'index < list_count(items)' }, message: 'Past end', fixLabel: 'Use the last item',
+      fix: [{ step: 'set', field: 'index', value: { formula: 'list_count(items) - 1' } }] }],
+    }).schema!
+    SCHEMAS.set(selector.type, selector)
+    const counted = sessionOf(documentOf({ n1: { type: selector.type, values: { index: 7 } },
+      source: { type: 'test.counted-source' } }, link('items-wire', ['source', 'items'], ['n1', 'items'])))
+    const countOffer = storedRuleFixes(counted.doc, target, host)[0]!
+    addSchema('test.counted-source', [{ kind: 'output', id: 'items',
+      type: { kind: 'list', element: { kind: 'concrete', types: ['INT'] } }, listCount: 3 }])
+    const countedBefore = counted.doc
+    expect(await applyStoredProblemFixes(counted, [countOffer], host, { staleMessage: stale }))
+      .toMatchObject({ kind: 'failed', message: stale })
+    expect(counted.doc).toEqual(countedBefore)
+    expect(counted.canUndo).toBe(false)
+    expect(await applyStoredProblemFixes(counted, storedRuleFixes(counted.doc, target, host), host))
+      .toMatchObject({ kind: 'done' })
+    expect(valuesOf(counted)).toEqual({ index: 2 })
+    expect(counted.undo()).toBe(true)
+    expect(counted.doc).toEqual(countedBefore)
+
     SCHEMAS.set(type, { ...schema, validate: [{ ...schema.validate![0]!, fix: [{ step: 'future-step' }] }] })
     expect(storedRuleFixes(session.doc, target, host)).toEqual([])
     expect(await applyStoredProblemFixes(session, storedNumberFixes(session.doc, target, host), host))
@@ -365,7 +391,7 @@ describe('one press is one undo step, or nothing', () => {
       expect(await set(count)).toMatchObject({ kind: 'done' })
       expect(valuesOf(session)).toEqual({ count })
       expect(valuesOf(session, 'sibling')).toEqual({ count: 1 })
-      expect(session.doc.graphs.g0!.links).toEqual(count > 2 ? document.graphs.g0!.links : {})
+      expect(session.doc.graphs.g0!.links).toEqual(document.graphs.g0!.links)
       expect(session.undo()).toBe(true)
       expect(session.doc.graphs).toEqual(document.graphs)
       expect(session.canUndo).toBe(false)
@@ -1413,6 +1439,80 @@ describe('what a press may write', () => {
     expect(args).toHaveLength(2)
   })
 
+  it('uses only known list counts for rules and steps, and refuses stale counts after a wait', async () => {
+    const list = { kind: 'list', element: { kind: 'concrete', types: ['INT'] } }
+    addSchema('test.count_source', [
+      { kind: 'input', id: 'count', type: { kind: 'concrete', types: ['INT'] }, default: 2 },
+      { kind: 'output', id: 'items', type: list, listCount: { formula: 'count' } },
+      { kind: 'output', id: 'unknown', type: list },
+      { kind: 'output', id: 'scalar', type: { kind: 'concrete', types: ['INT'] } },
+    ])
+    addSchema('test.count_reader', [
+      { kind: 'input', id: 'items', type: list },
+      { kind: 'input', id: 'result', type: { kind: 'concrete', types: ['INT'] }, default: 41 },
+      { kind: 'button', id: 'read', label: 'Read count', steps: [
+        { step: 'set', field: 'result', value: { formula: 'list_count(items)' } },
+        { step: 'call', function: 'probe', args: [], writes: ['result'] },
+      ] },
+    ])
+    SCHEMAS.set('test.count_reader', { ...SCHEMAS.get('test.count_reader')!,
+      validate: [{ check: { formula: 'list_count(items) > 0' }, message: 'The list is empty.', fix: [], severity: 'warning' }] })
+    const reader = SCHEMAS.get('test.count_reader')!
+    SCHEMAS.set('test.wildcard_count_reader', { ...reader, type: 'test.wildcard_count_reader',
+      body: reader.body.map((row) => row.kind === 'input' && row.id === 'items' ? { ...row, type: { kind: 'wildcard' } } : row) })
+    for (const [reader, port, count, length] of ['test.count_reader', 'test.wildcard_count_reader'].flatMap((reader) =>
+      ([['items', 0, 0], ['items', 3, 3], ['unknown', 7, undefined], ['scalar', 1, 1]] as const)
+        .map(([port, count, length]) => [reader, port, count, length] as const))) {
+      const expected = reader === 'test.wildcard_count_reader' && port === 'scalar' ? undefined : length
+      const doc = documentOf({ n1: { type: reader }, src: { type: 'test.count_source', values: { count } } }, link('l1', ['src', port], ['n1', 'items']))
+      const host = hostOf({ call: async () => ({ kind: 'answer', fields: {}, notes: [] }) })
+      const session = sessionOf(doc)
+      const available = buttonAvailability(doc, at('read'), host)
+      expect(available.enabled, JSON.stringify({ port, ...available })).toBe(expected !== undefined)
+      const result = await runPress(session, at('read'), host)
+      expect(result.kind).toBe(expected === undefined ? 'failed' : 'done')
+      expect(valuesOf(session).result).toBe(expected)
+      const compiled = compile({ document: doc, revision: 1, resolve, scope: { kind: 'full' },
+        connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions'],
+        listCountEstimateOf: () => ({ kind: 'estimate', count: 0, sources: ['last-run'] }) })
+      expect(compiled.ok, JSON.stringify(!compiled.ok && compiled.diagnostics))
+        .toBe(reader !== 'test.count_reader' || port !== 'scalar')
+      const diagnostics = compiled.ok ? compiled.artifact.diagnostics : compiled.diagnostics
+      expect(diagnostics.filter((item) => item.code === 'solve.scalarIntoList'))
+        .toHaveLength(reader === 'test.count_reader' && port === 'scalar' ? 1 : 0)
+      expect(diagnostics.filter((item) => item.code === 'node.rule.failed')).toHaveLength(expected === 0 ? 1 : 0)
+      if (expected !== undefined) {
+        const answer = later<CallAnswer>()
+        const started = later<boolean>()
+        const waiting = runPress(session, at('read'), { ...host, call: () => { started.settle(true); return answer.promise } })
+        await started.promise
+        expect(session.dispatch({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'src', inputId: 'count', value: count + 1 } }).ok).toBe(true)
+        const edited = session.doc
+        answer.settle({ kind: 'answer', fields: {}, notes: [] })
+        expect(await waiting).toMatchObject({ kind: port === 'items' ? 'failed' : 'done' })
+        expect(session.doc).toEqual(edited)
+      }
+    }
+    const outer = documentOf({ left: { type: '#g1' }, right: { type: '#g1' },
+      empty: { type: 'test.count_source', values: { count: 0 } }, full: { type: 'test.count_source', values: { count: 3 } } }, {
+      ...link('l1', ['empty', 'items'], ['left', 'items']), ...link('l2', ['full', 'items'], ['right', 'items']),
+    })
+    const inner = documentOf({ n1: { type: 'test.wildcard_count_reader' } }).graphs.g0!
+    const doc: WorkflowDocument = { ...outer, graphs: { ...outer.graphs, g1: { ...inner, id: asGraphDefId('g1'),
+      boundary: { body: [{ kind: 'input', id: asPortId('items'), binds: { kind: 'port', node: asNodeId('n1'), port: asPortId('items') } }] },
+    } } }
+    const compiled = compile({ document: doc, revision: 1, resolve, scope: { kind: 'full' },
+      connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions'] })
+    expect(compiled.ok, JSON.stringify(!compiled.ok && compiled.diagnostics)).toBe(true)
+    if (compiled.ok) expect(compiled.artifact.diagnostics.filter((item) => item.code === 'node.rule.failed')).toHaveLength(1)
+    for (const [instance, expected] of [['left', 0], ['right', 3]] as const) {
+      const session = sessionOf(doc)
+      const host = hostOf({ call: async () => ({ kind: 'answer', fields: {}, notes: [] }) })
+      expect(await runPress(session, { graphId: 'g1', nodeId: 'n1', instancePath: [instance], button: 'read' }, host)).toMatchObject({ kind: 'done' })
+      expect(session.doc.graphs.g1!.nodes.n1!.values.result).toBe(expected)
+    }
+  })
+
   it('checks reads against preceding staged values and disconnections without making preflight calls', async () => {
     const set = (field: string, value: unknown) => ({ step: 'set', field, value })
     const cases = [
@@ -1892,6 +1992,57 @@ describe('steps outside the workflow', () => {
 })
 
 describe('steps inside a subgraph occurrence', () => {
+  it('sets unknown list counts on concrete occurrences, independently of promotions and sibling presses', async () => {
+    const original = SCHEMAS.get('dinkster.utilities.unpack')!
+    const type = 'test.list_count_unpack'
+    SCHEMAS.set(type, { ...original, type, body: original.body.map((item) =>
+      item.kind === 'input' && item.id === 'count' ? { ...item, listCountOf: 'list' } : item) })
+    for (const promoted of [false, true]) {
+      const root = documentOf({ left: { type: '#g1', values: { count: 3 } }, right: { type: '#g1', values: { count: 1 } } })
+      const inner = documentOf({ inner: { type, values: { count: 4 } } }).graphs.g0!
+      const owners = ['left', 'right'].map((id) => ({ instancePath: [asNodeId(id)], node: asNodeId('inner') }))
+      const doc: WorkflowDocument = { ...root, graphs: { ...root.graphs, g1: { ...inner, id: asGraphDefId('g1'),
+        boundary: { body: promoted ? [{ kind: 'input' as const, id: asPortId('count'), promoted: true,
+          binds: { kind: 'port' as const, node: asNodeId('inner'), port: asPortId('count') } }] : [] },
+      } }, occurrenceListCounts: Object.fromEntries(owners.map((owner, i) =>
+        [occurrenceKey(owner), { owner, graphId: asGraphDefId('g1'), counts: { count: i === 0 ? 3 : 1 } }])) }
+      const host = hostOf({ schemaResolverFor: (current) => documentResolver(current, resolve), ask: async () => ({ new_count: 2 }) })
+      const session = createLocalSession(doc, host.commands, { schemaResolverFor: host.schemaResolverFor! })
+      const target = { graphId: 'g1', nodeId: 'inner', instancePath: ['left'], button: 'set_count' }
+      expect(await runPress(session, target, host)).toMatchObject({ kind: 'done', notes: [] })
+      expect(session.doc.graphs).toEqual(doc.graphs)
+      expect(session.doc.occurrenceListCounts?.[occurrenceKey(owners[0]!)]?.counts).toEqual({ count: 2 })
+      expect(session.doc.occurrenceListCounts?.[occurrenceKey(owners[1]!)]?.counts).toEqual({ count: 1 })
+      expect(session.undo()).toBe(true)
+      expect(session.doc).toEqual(doc)
+      expect(session.canUndo).toBe(false)
+      expect(await runSteps(session, owners.map((owner, i) => ({ graphId: 'g1', nodeId: 'inner', instancePath: owner.instancePath,
+        prefix: '', steps: decodeSteps([{ step: 'set', field: 'count', value: { value: i === 0 ? 2 : 0 } }]) })), host))
+        .toMatchObject({ kind: 'done', notes: [] })
+      expect(session.doc.graphs).toEqual(doc.graphs)
+      const compiled = compile({ document: session.doc, revision: 1, resolve,
+        scope: { kind: 'partial', targets: owners }, connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions'] })
+      expect(compiled.ok, compiled.ok ? undefined : JSON.stringify(compiled.diagnostics)).toBe(true)
+      if (!compiled.ok) throw new Error(JSON.stringify(compiled.diagnostics))
+      expect(compiled.artifact.dinksterGraph?.nodes['left.inner']).toMatchObject({ outputMembers: { items: ['0', '1'] } })
+      expect(compiled.artifact.dinksterGraph?.nodes['right.inner']).toMatchObject({ outputMembers: { items: [] } })
+      expect(session.undo()).toBe(true)
+      expect(session.doc).toEqual(doc)
+      expect(session.canUndo).toBe(false)
+      const fallback = promoted ? 3 : 4
+      expect(session.dispatch({ command: 'occurrence.setListCount', params: { graphId: 'g1', nodeId: 'inner',
+        instancePath: ['left'], inputId: 'count', value: fallback } }).ok).toBe(true)
+      const answer = later<Readonly<Record<string, Json>> | undefined>()
+      const waiting = runPress(session, target, { ...host, ask: () => answer.promise })
+      expect(session.dispatch({ command: 'occurrence.setListCount', params: { graphId: 'g1', nodeId: 'inner',
+        instancePath: ['left'], inputId: 'count' } }).ok).toBe(true)
+      const reset = session.doc
+      answer.settle({ new_count: 2 })
+      expect(await waiting).toMatchObject({ kind: 'done', skipped: [{ id: 'count', why: 'edited' }] })
+      expect(session.doc).toEqual(reset)
+    }
+  })
+
   it.each([1, 2].flatMap((depth) => [0, 1, 4].map((prefix) => [depth, prefix] as const)))('forwards SetEach only to the shown members through %i levels with %i inside members', async (depth, prefix) => {
     addSchema('test.forwarded_group', [
       { kind: 'group', id: 'items', grows: 'button', minMembers: 0, maxMembers: 6,
