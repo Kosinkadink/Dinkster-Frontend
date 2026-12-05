@@ -1724,14 +1724,24 @@ it('shows unlabeled workflows across library pages without including tagged non-
 it('keeps projects readable without an installation, but cannot open an editor from a workflow tile', async () => {
   const navigation = shell()
   const deleted = { ...project('p-old', 'Old storyboard', hoursAgo(48)), deleted: true }
+  let finishInstallations!: (value: { all: readonly PageInstallation[] }) => void
+  let failBinding!: (error: Error) => void
   const data = {
     ...source([...projects, deleted]),
-    installations: async () => ({ all: [] }),
+    installations: () => new Promise<{ all: readonly PageInstallation[] }>((resolve) => { finishInstallations = resolve }),
+    projectInstallation: () => new Promise<string | null>((_resolve, reject) => { failBinding = reject }),
     listWorkflows: async () => [{ id: 'w1', scope: 'local', name: 'Kitchen still life', digest: 'blake3:1',
       mediaType: 'application/x-dinkster-workflow+json', labels: ['workflow'], created: 1, modified: 1, revision: 1 }],
   }
   render(() => <ProjectsView shell={navigation} source={data} />, document.body)
   await settle()
+  const runsOn = () => [...document.querySelectorAll('.dinkster-project-fact')].find((fact) => fact.querySelector('dt')?.textContent === 'Runs on')!
+  expect(runsOn().textContent).toContain('Reading...')
+  expect(runsOn().textContent).not.toContain('No installation')
+  finishInstallations({ all: [] })
+  await settle()
+  expect(runsOn().textContent).toContain('No installation')
+  expect(runsOn().textContent).not.toContain('Reading...')
   expect(document.querySelector('[data-testid="projects-first-run"]')).toBeNull()
   expect(rows()).toHaveLength(3)
   expect(document.querySelector('h2')?.textContent).toBe('Film grain tests')
@@ -1743,6 +1753,10 @@ it('keeps projects readable without an installation, but cannot open an editor f
   tile.click()
   expect(navigation.openProject).not.toHaveBeenCalled()
   expect(button('Restore')).toBeUndefined()
+  failBinding(new Error('Binding unavailable'))
+  await settle()
+  expect(runsOn().textContent).toContain('No installation')
+  expect(tile.getAttribute('data-tooltip-label')).toBe('No installation yet')
 })
 
 it('keeps failed, empty and deleted-only project lists distinct without a detail message', async () => {

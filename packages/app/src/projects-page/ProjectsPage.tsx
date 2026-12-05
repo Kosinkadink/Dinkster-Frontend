@@ -831,8 +831,9 @@ export function ProjectsView(props: {
     }
     const here = () => opening()?.projectId === project().id ? opening() : undefined
     const installation = () => installations()?.all.find((row) => row.root === bindingPage.value())
-    const installationPending = () => installations() === undefined || bindingPage.value() === undefined && !bindingPage.error()
-    const unavailable = () => message(installationPending() ? 'projects.facts.reading' : installations() === null || bindingPage.error() ? 'projects.facts.unknownInstallation' : 'projects.open.noInstallation')
+    const noInstallations = () => installations()?.all.length === 0
+    const installationPending = () => !noInstallations() && (installations() === undefined || bindingPage.value() === undefined && !bindingPage.error())
+    const unavailable = () => message(noInstallations() ? 'projects.open.noInstallation' : installationPending() ? 'projects.facts.reading' : installations() === null || bindingPage.error() ? 'projects.facts.unknownInstallation' : 'projects.open.noInstallation')
     const open = () => {
       const target = installation()
       if (!target) return
@@ -852,7 +853,7 @@ export function ProjectsView(props: {
       }] : []),
       {
         label: message('projects.facts.runsOn'),
-        value: <><Show when={installation() || !bindingPage.error() && !installationPage.error()}>
+        value: <><Show when={installation() || noInstallations() || !bindingPage.error() && !installationPage.error()}>
           {installation()?.name ?? message(installationPending() ? 'projects.facts.reading' : 'projects.facts.noInstallation')}
           <Show when={installation()}><span class="dinkster-project-fact-detail">{' - '}{message('projects.facts.thisComputer')}</span></Show>
         </Show>{problem(bindingPage)}<Show when={installationPage.error()}><ProductInlineProblem
