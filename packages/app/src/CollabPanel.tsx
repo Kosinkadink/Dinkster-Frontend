@@ -366,7 +366,8 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
       const headerHeight = (header?.getBoundingClientRect().height ?? 40) / zoom
       let top = 0
       if (dialog?.open) {
-        openingTop ??= dialog.getBoundingClientRect().top / zoom
+        const maximumHeight = Number.parseFloat(getComputedStyle(dialog).maxHeight)
+        openingTop ??= Math.max(8, (window.innerHeight / zoom - maximumHeight) / 2)
         top = Math.min(openingTop, Math.max(8, window.innerHeight / zoom - headerHeight - 192))
         dialog.style.marginTop = `${top}px`
         dialog.style.marginBottom = 'auto'
