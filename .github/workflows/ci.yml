@@ -54,7 +54,7 @@ jobs:
           path: .ci/Dinkster
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: '3.12'
       - uses: pnpm/action-setup@v4
         with:
           version: 11.28.8
@@ -76,7 +76,7 @@ jobs:
     timeout-minutes: 10
     env:
       NODE_OPTIONS: --max-semi-space-size=64
-      CUDA_VISIBLE_DEVICES: ""
+      CUDA_VISIBLE_DEVICES: ''
       DINKSTER_ACCELERATOR: cpu
     steps:
       - uses: actions/checkout@v4
@@ -101,7 +101,7 @@ jobs:
     runs-on: ${{ fromJSON(vars.CI_RUNNERS)[github.event.pull_request.head.repo.full_name != github.repository && 'forkLinux' || 'linux'] }}
     timeout-minutes: 20
     env:
-      CUDA_VISIBLE_DEVICES: ""
+      CUDA_VISIBLE_DEVICES: ''
       DINKSTER_ACCELERATOR: cpu
       UV_TORCH_BACKEND: cpu
     steps:
@@ -127,7 +127,7 @@ jobs:
           cache-dependency-path: pnpm-lock.yaml
       - uses: astral-sh/setup-uv@v5
         with:
-          python-version: "3.12"
+          python-version: '3.12'
       - run: pnpm install --frozen-lockfile
       - uses: ./.github/actions/prepare-native-generation
       - run: pnpm --filter @dinkster/e2e exec playwright install chromium
@@ -135,9 +135,9 @@ jobs:
         run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.hosted.config.ts --project=native-startup --workers=1
         env:
           DINKSTER_E2E_DINKSTER_ROOT: ${{ github.workspace }}/.ci/Dinkster
-          DINKSTER_E2E_PORT: "15410"
-          DINKSTER_E2E_NATIVE_PORT: "15412"
-          DINKSTER_E2E_USE_NATIVE: "1"
+          DINKSTER_E2E_PORT: '15410'
+          DINKSTER_E2E_NATIVE_PORT: '15412'
+          DINKSTER_E2E_USE_NATIVE: '1'
       - name: Retain native startup evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -176,12 +176,12 @@ jobs:
       - name: Validate production screenshots
         run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.visual.config.ts --reporter=list
         env:
-          DINKSTER_E2E_PORT: "15376"
-          DINKSTER_UI_BUILT: "1"
+          DINKSTER_E2E_PORT: '15376'
+          DINKSTER_UI_BUILT: '1'
       - name: Validate UI screenshots and interactions
         run: pnpm --filter @dinkster/ui test:browser --reporter=list
         env:
-          DINKSTER_UI_BUILT: "1"
+          DINKSTER_UI_BUILT: '1'
       - name: Validate production startup over plain HTTP
         run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.http.config.ts
       - name: Retain browser failure evidence
@@ -210,7 +210,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: '3.12'
       - uses: pnpm/action-setup@v4
         with:
           version: 11.28.8
