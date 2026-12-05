@@ -261,6 +261,7 @@ import { frameEditGeometry, commandGeometry } from './command-geometry.js'
 import { WorkflowCommandWorker } from './workflow-command-worker.js'
 import type { WorkflowEditAnalysis } from './workflow-command.js'
 import { WorkflowViewWorker, type ViewRead } from './workflow-view-worker.js'
+import { workflowScenes, type WorkflowScenes, type WorkflowScenesInput } from './workflow-scenes.js'
 import { comparisonCompile, fullScopeClosure, selectionExecutionScopes, type ComparisonCompileInput, type SelectionExecutionScopes, type SelectionScopesInput } from './selection-execution-scopes.js'
 export type { SelectionExecutionScopes } from './selection-execution-scopes.js'
 import type { WorkflowProblems } from './workflow-problem-scan.js'
@@ -4062,6 +4063,7 @@ export class AppState {
     this.pendingComparisonCompiles.clear()
     this.comparisonCompileWorker.dispose()
     this.scopeClosureWorker.dispose()
+    this.importGeometryWorker.dispose()
     this.selectionScopesWorker.dispose()
     this.unsubscribePackLocale()
     this.unsubscribeAppView()
@@ -6907,10 +6909,16 @@ export class AppState {
       if (!this.registryForTab(tab)) continue // still waiting for schemas
       this.legacyBooleanPending.delete(tab.id)
       const store = tab.store
-      void this.normalizeLegacyBooleans(tab).then(() => {
+      void this.normalizeLegacyBooleans(tab).then(async () => {
         // A required choice saved with nothing stored gets its start key.
-        if (this.tabs.get().includes(tab) && tab.store === store) {
-          return this.dispatchTo(tab, { command: 'dynamic.storeStartState', params: {} })
+        const invocation = { command: 'dynamic.storeStartState', params: {} }
+        while (!this.disposed && this.tabs.get().includes(tab) && tab.store === store) {
+          const prepared = await this.prepareEditInBackground(tab, invocation, 'automatic')
+          const outcome = prepared.ok ? prepared.commit() : prepared
+          if (!outcome.ok && outcome.diagnostics.length > 0 &&
+            outcome.diagnostics.every((diagnostic) => diagnostic.code === 'command.candidate.stale')) continue
+          if (!outcome.ok) this.reportProblems(tab.id, outcome.diagnostics)
+          return this.acceptPendingRedoBranch(tab, invocation, outcome)
         }
         return undefined
       }).catch(() => undefined) // A tab whose schemas vanish keeps its document as saved.
@@ -7911,11 +7919,11 @@ export class AppState {
   }
 
   /** Capture command authority now; evaluate and publish only against that same schema and view context. */
-  async prepareEditInBackground(tab: Tab, invocation: CommandInvocation): Promise<PreparedDocumentDispatch & {
+  async prepareEditInBackground(tab: Tab, invocation: CommandInvocation, origin: 'edit' | 'automatic' = 'edit'): Promise<PreparedDocumentDispatch & {
     readonly analysis?: { readonly parts: WorkflowEditAnalysis['parts']; readonly numberFixes: readonly StoredNumberFix[] }
   }> {
     if (isReadOnlyTab(tab)) return this.refuseFrozenEdit(tab)
-    invocation = this.withListCountAnswers(tab, invocation)
+    if (origin === 'edit') invocation = this.withListCountAnswers(tab, invocation)
     const owned = ownJson(invocation, { undefinedProps: 'reject' })
     if (!owned.ok) return { ok: false, diagnostics: [diag('error', 'command', 'command.params.notJson',
       `${invocation.command}: invocation is not JSON: ${owned.reason}`)] }
@@ -7986,10 +7994,14 @@ export class AppState {
         default: return undefined
       }
     }).then((result) => { if (result.analysis !== undefined) analysis = result.analysis; return result })
-    let prepared = await store.prepareDispatchAsync?.(invocation, (document, command) => evaluate(document, command, true))
+    let prepared = await store.prepareDispatchAsync?.(invocation, (document, command) => evaluate(document, command, origin === 'edit'))
     if (!current()) return stale()
     if (prepared === undefined) return store.prepareDispatch?.(invocation) ?? stale()
     if (!prepared.ok) return prepared
+    if (origin === 'automatic') {
+      const candidate = prepared
+      return Object.freeze({ ...candidate, commit: () => current() ? candidate.commit() : stale() })
+    }
     if (companions.length > 0) {
       // Like the direct path, each companion sees only the person's edit,
       // before either other companions or declared field steps run.
@@ -10554,6 +10566,12 @@ export class AppState {
     })
   }
 
+  private readonly importGeometryWorker = new WorkflowViewWorker<WorkflowScenesInput, WorkflowScenes>(
+    () => new Worker(new URL('./workflow-scenes-worker-entry.ts', import.meta.url), { type: 'module' }),
+    workflowScenes, () => {},
+  )
+  private nextImportGeometry = 0
+
   private async importLegacy(json: unknown, registry: SchemaRegistry | undefined, translations: readonly ComfyTranslation[] = [], unavailable = false): Promise<{
     readonly document?: WorkflowDocument
     readonly diagnostics: readonly Diagnostic[]
@@ -10626,9 +10644,40 @@ export class AppState {
         }
       }
       const { boundaryPositionsFor } = this.geometryResolvers(registry.resolve)
-      for (const graphId of Object.keys(importedDocument.graphs)) {
-        importedDocument = initializeBoundaryViews(importedDocument, boundaryPositionsFor, [graphId]).doc
-        await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      const schemas = new Map([...registry.schemas,
+        ...[...this.virtualNodeKinds].map(([type, kind]) => [type, kind.schema] as const)])
+      const key = `import:${++this.nextImportGeometry}`
+      try {
+        for (const graphId of Object.keys(importedDocument.graphs)) {
+          const boundary = importedDocument.view.graphs[graphId]?.boundary
+          if (this.disposed) return result
+          if (!importedDocument.graphs[graphId]?.boundary || boundary?.inputs && boundary.outputs) continue
+          const input: WorkflowScenesInput = {
+            document: importedDocument, schemas,
+            typeDisplayNames: registry.resolve.typeDisplayNames, typeAcceptance: registry.resolve.typeAcceptance?.(),
+            locale: activeLocale.get().tag, seedControllerEnabled, schemasPending: false, live: false, onlyCurrent: true,
+            current: { graphId, path: [], presentation: {} },
+          }
+          const read = (query: ViewRead): unknown => {
+            switch (query.method) {
+              case 'measure': return measures.measure(...query.args as Parameters<typeof measures.measure>)
+              case 'widgetMeasure': return measures.widgetMeasure(...query.args as Parameters<typeof measures.widgetMeasure>)
+              case 'representations': return measures.widgetMeasure.representations?.(...query.args as Parameters<NonNullable<typeof measures.widgetMeasure.representations>>)
+              case 'unavailable': return measures.widgetMeasure.unavailable?.(...query.args as Parameters<NonNullable<typeof measures.widgetMeasure.unavailable>>)
+              case 'virtual': return this.virtualNodeKinds.get((query.args[0] as NodeData).type)?.render(query.args[0] as NodeData)
+              default: return undefined
+            }
+          }
+          await this.importGeometryWorker.snapshot(key, input, '', read).completion
+          if (this.disposed) return result
+          const snapshot = this.importGeometryWorker.snapshot(key, input, '', read)
+          const scene = snapshot.pending ? undefined : snapshot.result?.[0]?.scene
+          importedDocument = initializeBoundaryViews(importedDocument, scene === undefined ? boundaryPositionsFor : () =>
+            Object.fromEntries(scene.boundaryNodes.map((node) => [node.side, { position: { x: node.x, y: node.y } }])) as ReturnType<typeof boundaryPositionsFor>, [graphId]).doc
+          await new Promise<void>((resolve) => setTimeout(resolve, 0))
+        }
+      } finally {
+        this.importGeometryWorker.release(key)
       }
     }
     const imported = importedDocument === undefined ? result : { ...result, document: importedDocument }

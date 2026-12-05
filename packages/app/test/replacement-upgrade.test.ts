@@ -303,6 +303,15 @@ describe('native open-time replacement', () => {
     app.editCompanions.add((owner, _invocation, after) => owner === tab ? { command: 'node.setValue', params: {
       graphId: 'g0', nodeId: 'first', inputId: 'remembered', value: after.graphs.g0!.nodes.first!.values.amount!,
     } } : undefined)
+    const automatic = await app.prepareEditInBackground(tab, { command: 'node.setValue', params: {
+      graphId: 'g0', nodeId: 'first', inputId: 'unit', value: 'percent',
+    } }, 'automatic')
+    expect(automatic.ok).toBe(true)
+    if (!automatic.ok) return
+    expect(automatic.commit().ok).toBe(true)
+    expect(values()).toEqual({ ...original, unit: 'percent' })
+    expect(tab.store.undo()).toBe(true)
+    expect(values()).toEqual(original)
     const directParams = { graphId: 'g0', nodeId: 'first', inputId: 'unit', value: 'percent' }
     const direct = app.prepareEditInBackground(tab, { command: 'node.setValue', params: directParams })
     directParams.value = 'pixels'
