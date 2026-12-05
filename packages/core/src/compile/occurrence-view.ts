@@ -3,7 +3,7 @@ import { asNodeId, asPortId, isOccurrenceAncestorOrSelf, isPortEndpoint, occurre
 import { subgraphDefIdOf } from '../invariants.js'
 import { resolveBoundaryRoute, type SchemaResolver } from '../schema/derive-boundary.js'
 import { innerConstructAddress, matchBoundaryItem, projectConstructs, projectEditableOptions } from './crossing.js'
-import { documentNodeResolver } from './compile.js'
+import { documentNodeResolver, type DocumentNodeResolver } from './compile.js'
 import { boundaryItems } from '../format/document.js'
 import { scopeRowsOf } from '../schema/model.js'
 
@@ -90,10 +90,10 @@ export function occurrenceDynamicView(
   resolve: SchemaResolver,
   instancePath: readonly string[],
   rootGraph: string = doc.root,
+  resolveNode: DocumentNodeResolver = documentNodeResolver(doc, resolve),
 ): OccurrenceDynamicView {
   const empty = (): OccurrenceDynamicView => ({ inputPorts: new Map(), dynamic: new Map(), values: new Map(), controllers: new Map(), valueOwners: new Map() })
 
-  const resolveNode = documentNodeResolver(doc, resolve)
   let def = doc.graphs[rootGraph]
   let overlays = new Map<string, Readonly<Record<string, DynamicPortState>>>()
   let values = new Map<string, Readonly<Record<string, Json>>>()

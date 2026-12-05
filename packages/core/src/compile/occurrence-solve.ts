@@ -206,7 +206,7 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
       node: instancePath[instancePath.length - 1]!,
     }
     const effective = owner === undefined ? undefined : effectiveOccurrenceTopology(document, resolve, owner)
-    const occurrenceView = occurrenceDynamicView(document, resolve, instancePath)
+    const occurrenceView = occurrenceDynamicView(document, resolve, instancePath, document.root, resolveDocumentNode)
     const solveGraph: GraphDef = {
       ...graph,
       reroutes: effective?.bodyGraph.reroutes ?? graph.reroutes,
