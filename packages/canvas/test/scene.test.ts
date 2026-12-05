@@ -3008,11 +3008,12 @@ describe('boundary pseudo-nodes', () => {
         putSnapshot: async () => ({ kind: 'ok' }),
         sendPresence: () => {}, onEvent: () => () => {}, close: () => {},
       }, coreCommandRegistry(), { ...options, actorId: 'panels' })
-    const panels = () => buildScene({
+    const scene = () => buildScene({
       document: session.doc, graphId: 'g1',
       resolve: documentResolver(session.doc, (type) => schemas.get(type)),
       tokens: defaultTokens, measure, widgetMeasure,
-    }).boundaryNodes.map(({ side, x, y }) => ({ side, x, y }))
+    })
+    const panels = () => scene().boundaryNodes.map(({ side, x, y }) => ({ side, x, y }))
     const original = panels()
     expect(session.doc).toEqual(doc)
     expect(session.canUndo).toBe(false)
@@ -3042,6 +3043,33 @@ describe('boundary pseudo-nodes', () => {
     expect(panels()).toEqual(original)
     expect(session.redo()).toBe(true)
     expect(panels().find(({ side }) => side === 'inputs')).toEqual({ side: 'inputs', x: 200, y: 300 })
+    const before = scene()
+    const beforeView = session.doc.view.graphs.g1!
+    const input = before.boundaryNodes.find((node) => node.side === 'inputs')!
+    const output = before.boundaryNodes.find((node) => node.side === 'outputs')!
+    expect(session.dispatch({ command: 'boundary.renameItem', params: {
+      graphId: 'g1', side: 'inputs', itemId: 'color', displayName: 'A much longer color input name to make this box grow',
+    } }).ok).toBe(true)
+    const grown = scene().boundaryNodes.find((node) => node.side === 'inputs')!
+    expect(grown.layout.width).toBeGreaterThan(input.layout.width)
+    expect(grown.x + grown.layout.width).toBe(input.x + input.layout.width)
+    expect(grown.y).toBe(input.y)
+    expect(session.doc.view.graphs.g1!.nodes).toEqual(beforeView.nodes)
+    expect(session.dispatch({ command: 'boundary.renameItem', params: {
+      graphId: 'g1', side: 'outputs', itemId: 'image', displayName: 'A much longer image output name to make this box grow',
+    } }).ok).toBe(true)
+    const grownOutput = scene().boundaryNodes.find((node) => node.side === 'outputs')!
+    expect(grownOutput.layout.width).toBeGreaterThan(output.layout.width)
+    expect(grownOutput.x).toBe(output.x)
+    expect(session.dispatch({ command: 'view.moveBoundaryNode', params: {
+      graphId: 'g1', side: 'inputs', position: { x: -700, y: 220 },
+    } }).ok).toBe(true)
+    expect(panels().find(({ side }) => side === 'inputs')).toEqual({ side: 'inputs', x: -700, y: 220 })
+    expect(session.undo()).toBe(true)
+    expect(session.undo()).toBe(true)
+    expect(session.undo()).toBe(true)
+    expect(scene().boundaryNodes).toEqual(before.boundaryNodes)
+    expect(session.doc.view.graphs.g1).toEqual(beforeView)
     if ('close' in session && typeof session.close === 'function') session.close()
   })
 

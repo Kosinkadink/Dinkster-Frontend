@@ -741,6 +741,7 @@ export const WORKFLOW_SCHEMA = {
       required: ['position'],
       properties: {
         position: { $ref: '#/$defs/vec2' },
+        width: { type: 'number', exclusiveMinimum: 0 },
         ext: { $ref: '#/$defs/extData' },
       },
     },

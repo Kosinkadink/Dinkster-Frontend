@@ -398,6 +398,27 @@ describe('core contributions', () => {
     })
   })
 
+  it('names a whole choice like its drawn row without changing its stored address', () => {
+    for (const displayName of [undefined, '', 'Saved Shape']) {
+      const doc = docWith()
+      const inside = { ...doc, graphs: { ...doc.graphs,
+        sub1: graph({ id: 'sub1', nodes: { crop: node('crop', 'Crop') } }),
+      } }
+      const groups = coreRegistry().resolve(ctx({ kind: 'widget', nodeId: 'crop', inputId: 'set_by', construct: true }, {
+        doc: inside, graphId: 'sub1', resolve: () => ({ type: 'Crop', displayName: 'Crop', source: 'v3', category: 'test', isOutputNode: false,
+          body: [{ kind: 'choice', id: 'set_by', ...(displayName === undefined ? {} : { displayName }), required: true, shared: [],
+            options: [{ key: 'rectangle', rows: [] }, { key: 'edges', rows: [] }] }],
+        }),
+      }))
+      const show = menuDescendants(groups.flatMap((group) => group.items))
+        .find((item) => item.id === 'core.boundary.showWhole.set_by')!
+      expect(show.label).toBe(`Show ${displayName || 'set by'} on subgraph node`)
+      expect(requireAction(show).action).toEqual({ kind: 'command', invocation: {
+        command: 'boundary.showOnSubgraphNode', params: { graphId: 'sub1', node: 'crop', port: 'set_by' },
+      } })
+    }
+  })
+
   it('offers node help only when the wire marker is present', () => {
     const reg = coreRegistry()
     const absent = reg.resolve(ctx({ kind: 'node', nodeId: 'n1' }))

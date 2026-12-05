@@ -424,14 +424,27 @@ export function deriveProblemProjection(args: {
     if (args.document !== undefined && args.instancePath !== undefined &&
       !hasOuterInputProblem(diagnostic, args.diagnostics, args.document)) {
       for (const group of groups) {
-        const line = group.lines.find((candidate) => candidate.diagnostic === diagnostic)
+        const line = group.lines.find((line) => line.diagnostic === diagnostic)
         if (line === undefined) continue
         const path = group.instancePath
-        if (path === undefined || path.length <= args.instancePath.length ||
-          !args.instancePath.every((id, index) => id === path[index])) continue
-        const nodeId = path[args.instancePath.length]!
-        if (args.document.graphs[args.graphId]?.nodes[nodeId] === undefined) continue
-        ancestorTargets.push({ sceneId: nodeId, graphId: group.graphId, nodeId: group.nodeId ?? group.key, row: line.row })
+        if (path === undefined) continue
+        const visible = (args.visibleNodes ?? []).filter((node) => {
+          const source = node.source
+          return source !== undefined && path.length > source.instancePath.length &&
+            source.instancePath.every((id, index) => id === path[index]) &&
+            path[source.instancePath.length] === source.nodeId &&
+            resolveNodeOccurrence(args.document!, { instancePath: source.instancePath.map(asNodeId), node: asNodeId(source.nodeId) })?.graphId === source.graphId
+        })
+        for (const node of visible) {
+          ancestorTargets.push({ sceneId: node.id, graphId: group.graphId, nodeId: group.nodeId ?? group.key, row: line.row })
+        }
+        if (path.length > args.instancePath.length && args.instancePath.every((id, index) => id === path[index])) {
+          const nodeId = path[args.instancePath.length]!
+          if (args.document.graphs[args.graphId]?.nodes[nodeId] !== undefined &&
+            !visible.some((node) => node.source!.graphId === args.graphId && node.source!.instancePath.length === args.instancePath!.length)) {
+            ancestorTargets.push({ sceneId: nodeId, graphId: group.graphId, nodeId: group.nodeId ?? group.key, row: line.row })
+          }
+        }
       }
     }
     const kind = problemKindOf(diagnostic)
@@ -456,7 +469,7 @@ export function deriveProblemProjection(args: {
     // and problem box count the problems Problems lists for it.
     const rule = diagnostic.code === 'node.rule.failed' ? diagnostic.data?.['rule'] : undefined
     const source = missingBoundarySource(diagnostic)
-    const causeMessage = diagnostic.data?.['nodeMessage'] ?? diagnostic.message
+    const causeMessage = diagnostic.data?.['nodeMessage'] ?? diagnostic.data?.['compilerMessage'] ?? diagnostic.message
     const addLine = (sceneId: string, graphId: string, nodeId: string, causeRow: string | undefined, lineRow: string | undefined): void => {
       if (source !== undefined && lineRow !== undefined) {
         const marks = (rows[sceneId] ??= {})
@@ -747,6 +760,14 @@ export function compilerProblemMessage(
   document: WorkflowDocument | undefined,
   registry: ProblemSchemaRegistry | undefined,
 ): MessageParts | undefined {
+  const choice = diagnostic.data?.['boundaryChoice']
+  if (diagnostic.code === 'boundary.branchInactive' && choice !== null && typeof choice === 'object' && !Array.isArray(choice) &&
+    'node' in choice && typeof choice.node === 'string' && 'field' in choice && typeof choice.field === 'string' &&
+    'option' in choice && typeof choice.option === 'string') {
+    return tNames('problemBox.boundaryNamedOptionInactive', {
+      node: messageName('node', choice.node), field: messageName('input', choice.field), option: choice.option,
+    })
+  }
   if (diagnostic.severity === 'warning') {
     const workflowSentences: Readonly<Record<string, string>> = {
       'doc.view.groupCycle': 'layoutGroupCycle',

@@ -737,6 +737,8 @@ function checkGraphView(c: ShapeChecker, v: unknown, path: string): void {
       }
       if (!c.obj(b, p)) continue
       checkVec2(c, b['position'], `${p}.position`)
+      if (b['width'] !== undefined && c.num(b['width'], `${p}.width`) && b['width'] <= 0)
+        c.fail(`${p}.width`, 'expected width > 0')
       c.optExt(b['ext'], `${p}.ext`)
     }
   }
