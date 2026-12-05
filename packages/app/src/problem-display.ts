@@ -443,7 +443,7 @@ export function deriveProblemProjection(args: {
     // and problem box count the problems Problems lists for it.
     const rule = diagnostic.code === 'node.rule.failed' ? diagnostic.data?.['rule'] : undefined
     const source = missingBoundarySource(diagnostic)
-    const causeMessage = diagnostic.data?.['nodeMessage'] ?? diagnostic.message
+    const causeMessage = diagnostic.data?.['nodeMessage'] ?? diagnostic.data?.['compilerMessage'] ?? diagnostic.message
     const addLine = (sceneId: string, graphId: string, nodeId: string, causeRow: string | undefined, lineRow: string | undefined): void => {
       if (source !== undefined && lineRow !== undefined) {
         const marks = (rows[sceneId] ??= {})

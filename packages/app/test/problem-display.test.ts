@@ -959,6 +959,24 @@ describe('deriveNodeProblems', () => {
     expect(problemDisplay(graphless, document(), registry)).toContain('Node "KSampler" (n5-a1b2)')
   })
 
+  it('counts live and Run boundary warnings once without hiding another cause on the same pin', () => {
+    const doc = subgraphDocument()
+    const live = diag('warning', 'compile', 'boundary.branchInactive', 'The chosen option has no mask.', {
+      refs: [{ graphId: 'g0', nodeId: 'instance', portId: 'mask', direction: 'input' }],
+      anchor: { occurrence: { instancePath: [], node: asNodeId('instance') },
+        port: { node: asNodeId('instance'), port: asPortId('mask') } },
+    })
+    const run = { ...live, message: `[g0/instance] ${live.message}`, data: { compilerMessage: live.message } }
+    const other = { ...live, message: 'A different choice has no mask.' }
+    const diagnostics = composeCanvasProblemDiagnostics({ owned: [run], scene: [live, other] })
+    const projection = deriveProblemProjection({ document: doc, graphId: 'g0', instancePath: [], diagnostics })
+    expect(projection.nodes.instance?.map((line) => line.diagnostic.message)).toEqual([run.message, other.message])
+    expect(projection.rows.instance).toEqual({ mask: 'warning' })
+    expect(groupNodeProblems(diagnostics, doc, 'g0', []).flatMap((group) => group.lines)).toHaveLength(2)
+    expect(deriveNodeProblems({ document: doc, graphId: 'g0', instancePath: [], diagnostics: [live, run] }).instance)
+      .toHaveLength(1)
+  })
+
   it('projects an occurrence badge onto its ancestors but not another instance', () => {
     const anchored = diag('warning', 'compile', 'compile.input.missing', 'missing', {
       blocksExecution: true,
