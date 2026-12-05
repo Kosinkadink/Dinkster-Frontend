@@ -75,6 +75,7 @@
 .dinkster-content:has(> .dinkster-page-load) { min-height: calc(100dvh - var(--dinkster-top-bar-height) - 2 * var(--dinkster-page-padding)); grid-template-rows: auto minmax(0, 1fr); }
 .dinkster-page-load { position: relative; height: 100%; min-height: 0; overflow: auto; }
 .dinkster-page-load-loading { display: grid; place-items: center; height: 100%; }
+.dinkster-page-load-loading[data-placement='start'] { position: static; height: auto; place-items: start; }
 section.dinkster-stack > .dinkster-page-load > .dinkster-page-load-loading { justify-items: start; }
 .dinkster-page-load-loading > .dinkster-actions { justify-content: center; }
 .dinkster-page-load[data-known] { display: flex; flex-direction: column; gap: var(--dinkster-space-16); }
