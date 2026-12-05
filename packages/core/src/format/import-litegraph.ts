@@ -181,6 +181,8 @@ export interface ComfyTranslation {
   readonly source?: string
   readonly pack?: string
   readonly version?: string
+  /** The host records native upgrades after opening the decoded source document. */
+  readonly deferReplacement?: boolean
   readonly rule: ReplacementRule | ImportRule
   readonly schema: NodeSchema
   readonly interfaces?: readonly NodeSchema[]
@@ -913,6 +915,7 @@ function* importLitegraphSteps(
         }))
         continue
       }
+      if (record.deferReplacement === true) continue
       // Helpers inherit ancestry too: fresh helper IDs must not evade cycle detection.
       if (sources.includes(node.type)) {
         diagnostics.push(imp('warning', 'import.translation.cycle', `translation cycle at '${node.type}' in ${graphId}/${nodeId}; node kept for review`, {

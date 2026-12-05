@@ -121,6 +121,7 @@ import {
   projectWorkspaceCompileArtifact,
   randomNumericValue,
   registerSchemaRules,
+  isImportRule,
   isSameTypeMigration,
   replacementInvocation,
   scanReplacements,
@@ -10567,7 +10568,7 @@ export class AppState {
       const version = schema.pack === undefined ? undefined : registry.packs?.get(schema.pack)?.version
       return [...(schema.replacements ?? []).filter((rule) => !isSameTypeMigration(rule)),
         ...(schema.importRules ?? [])].map((rule) => ({
-        schema, rule,
+        schema, rule, deferReplacement: !isImportRule(rule),
         ...(schema.pack !== undefined ? { pack: schema.pack } : {}),
         ...(version !== undefined ? { version } : {}),
       }))
