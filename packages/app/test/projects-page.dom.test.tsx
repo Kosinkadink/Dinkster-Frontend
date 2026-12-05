@@ -1902,10 +1902,15 @@ it('draws a workflow tile from its saved document, and keeps the icon for one it
   const saved = { format: 'dinkster-workflow', formatVersion: 1, lineage: 'l', root: 'g0',
     graphs: { g0: { id: 'g0', name: 'root', nodes: {}, links: {}, nets: {}, reroutes: {}, nextOrdinal: 0 } },
     view: { graphs: { g0: { nodes: {} } } } } as unknown as import('@dinkster/core').WorkflowDocument
+  let failed = false
+  const originalFetch = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => String(input).includes('/api/assets/')
+    ? failed ? new Response('Unavailable', { status: 503 }) : Response.json(saved)
+    : originalFetch(input, init)))
   const data = {
     ...source(projects),
     listWorkflows: async () => [record('Readable', 'blake3:read'), record('Unreadable', 'blake3:gone')],
-    workflowDocument: async (digest: string) => (digest === 'blake3:read' ? saved : undefined),
+    workflowDocument: async (digest: string) => (digest === 'blake3:read' ? processSource().workflowDocument(digest) : undefined),
   }
   render(() => <ProjectsView shell={shell()} source={data} />, document.body)
   await settle()
@@ -1914,6 +1919,17 @@ it('draws a workflow tile from its saved document, and keeps the icon for one it
   expect(tile('Readable').querySelector('.dinkster-tile-picture canvas')).not.toBeNull()
   expect(tile('Unreadable').querySelector('canvas')).toBeNull()
   expect(tile('Unreadable').querySelector('.dinkster-tile-empty svg')).not.toBeNull()
+  failed = true
+  window.dispatchEvent(new Event('focus'))
+  await settle()
+  expect(tile('Readable').querySelector('canvas')).not.toBeNull()
+  const section = tile('Readable').closest('.dinkster-project-section')!
+  expect(section.querySelector('[role="alert"]')?.textContent).toContain('Could not load project')
+  failed = false
+  section.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
+  await settle()
+  expect(tile('Readable').querySelector('canvas')).not.toBeNull()
+  expect(section.querySelector('[role="alert"]')).toBeNull()
 })
 
 it('keeps the project name and exact template choice through picker cancellation, then creates from that document', async () => {

@@ -279,7 +279,8 @@ export function processSource(connection: DinksterConnection = processConnection
     },
     async workflowDocument(digest) {
       const response = await fetchRequest(`/api/assets/${encodeURIComponent(digest)}`)
-      return response.ok ? loadDocument(await response.json()).document : undefined
+      if (!response.ok) throw await requestFailure(response)
+      return loadDocument(await response.json()).document
     },
     async definitions(project) {
       const response = await fetchRequest(`/api/nodes/provisional?${new URLSearchParams({ project })}`, { cache: 'no-store' })
@@ -689,7 +690,7 @@ export function ProjectsView(props: {
     const time = projectTime(project)
     const opened = time === null ? message('projects.time.neverOpened') : message('projects.time.opened', { when: when(time) })
     const counts = unsavedPage.value()
-    if (!counts) return `${opened} - ${message(unsavedPage.error() ? 'projects.unsaved.failed' : 'projects.unsaved.reading')}`
+    if (!counts) return unsavedPage.error() ? opened : `${opened} - ${message('projects.unsaved.reading')}`
     const count = counts.get(project.id) ?? 0
     if (count === 0) return opened
     const unsaved = message(count === 1 ? 'projects.unsaved.one' : 'projects.unsaved.many', { count })
@@ -769,6 +770,7 @@ export function ProjectsView(props: {
 
   const detail = (project: () => LibraryProject) => {
     const refreshers: (() => Promise<void>)[] = []
+    const [documentPages, setDocumentPages] = createSignal<(ReturnType<typeof createPageLoad<WorkflowDocument | undefined>> & { refresh: () => Promise<void> })[]>([])
     const detailPage = <T,>(kind: string, work: (current: ProjectsSource, id: string) => Promise<T>, failed: string) => {
       const page = createPageLoad<T>()
       const request = createMemo(() => {
@@ -860,8 +862,10 @@ export function ProjectsView(props: {
       {
         label: message('projects.facts.runsOn'),
         value: <><Show when={installation() || noInstallations() || !bindingPage.error() && !installationPage.error()}>
+          <span>
           {installation()?.name ?? message(installationPending() ? 'projects.facts.reading' : 'projects.facts.noInstallation')}
           <Show when={installation()}><span class="dinkster-project-fact-detail">{' - '}{message('projects.facts.thisComputer')}</span></Show>
+          </span>
         </Show><Show when={!noInstallations()}>{problem(bindingPage)}</Show><Show when={installationPage.error()}><ProductInlineProblem
           message={message('projects.facts.unknownInstallation')} onRetry={() => { void installationPage.load(installationRead()) }} retryDisabled={installationPage.pending()} /></Show></>,
         action: <Show when={firstRun()} fallback={<Show when={(installations()?.all.length ?? 0) > 1}>
@@ -986,6 +990,8 @@ export function ProjectsView(props: {
                   {(workflow) => {
                     // Draw saved documents as the minimap does; unreadable documents keep the icon.
                     const documentPage = detailPage(`document:${workflow.digest}`, (current) => current.workflowDocument(workflow.digest), 'projects.detail.failed')
+                    setDocumentPages((pages) => [...pages, documentPage])
+                    onCleanup(() => setDocumentPages((pages) => pages.filter((page) => page !== documentPage)))
                     const document = () => documentPage.value()
                     return (
                       <ProductTile
@@ -1008,7 +1014,13 @@ export function ProjectsView(props: {
                 </For>
               </ProductTileGrid>
             </Show>
-          {problem(workflowPage, true)}
+          {problem({
+            error: () => workflowPage.error() ?? definitionsPage.error() ?? documentPages().find((page) => page.error())?.error(),
+            pending: () => [workflowPage, definitionsPage, ...documentPages()].some((page) => page.error() && page.pending()),
+            refresh: async () => {
+              await Promise.all([workflowPage, definitionsPage, ...documentPages()].filter((page) => page.error()).map((page) => page.refresh()))
+            },
+          }, true)}
         </ProductProjectSection>
         <Show when={workflows() !== undefined}>
         <ProductProjectSection

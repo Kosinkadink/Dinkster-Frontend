@@ -391,6 +391,7 @@ test(`Projects Open preserves ${scenario}`, async ({ page }, testInfo) => {
   await refusal.getByRole('button', { name: 'Dismiss notification' }).click()
   await expect(refusal).toHaveCount(0)
   reachable = true
+  await expect(page.getByTestId('status-bar')).not.toContainText('Dinkster is not answering')
   await expect(page.getByRole('alert')).toHaveCount(0)
   expect(await page.evaluate(() => (window as unknown as { retainedEditor: unknown }).retainedEditor === window.__dinksterTest!.app)).toBe(true)
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.tabs.get().map(tab => (tab.store.doc as unknown as WorkflowDocument).meta?.description))).toEqual([
