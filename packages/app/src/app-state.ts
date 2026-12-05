@@ -2768,6 +2768,13 @@ export class AppState {
   selectRegionIteration(execution: ExecutionState, runtimeId: string, index: number): void {
     this.iterationSelections.update((runs) => {
       const selected = { ...runs[execution.key] }
+      const parts = runtimeId.split('/')
+      for (const [depth, part] of parts.entries()) {
+        const match = /\[(\d+)\]$/.exec(part)
+        if (match === null) continue
+        const parent = [...parts.slice(0, depth), part.slice(0, match.index)].join('/')
+        selected[parent] = Number(match[1])
+      }
       for (const id of Object.keys(selected)) {
         if (id.startsWith(`${runtimeId}[`)) delete selected[id]
       }

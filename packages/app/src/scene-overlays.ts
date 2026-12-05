@@ -63,6 +63,7 @@ import {
   occurrencesForView,
   runtimeIdsFor,
   subgraphDefIdOf,
+  t,
   type CompanionSourceMap,
   type CompileArtifact,
   type Diagnostic,
@@ -84,7 +85,7 @@ import { pictureDescriptorFacts } from './video-frames.js'
 import { deriveCompanions, liveExactnessFor, recordedProducerDisplay } from './companion-display.js'
 import { displayCompanionSources, type DisplayCompanionSnapshot } from './display-companion-sources.js'
 import { projectExecutionNodeStates, projectRegionIterationLabels, regionRuntimeIdForNode } from './execution-projection.js'
-import { selectedRegionIteration } from './region-iteration.js'
+import { cancelledIterationMessage, iterationForView, selectedRegionIteration } from './region-iteration.js'
 import {
   mirrorImageEstimateIdentity,
   type MirrorImageEstimate,
@@ -1322,11 +1323,22 @@ export function deriveSceneOverlays(args: {
     return source !== undefined && args.exactProducer?.(source) === true
   }
   for (const n of scene.nodes) {
+    const iteration = exec === undefined || args.iterationSelections === undefined || exec.status === 'queued' || exec.status === 'running'
+      ? undefined : iterationForView(exec, n.source?.instancePath ?? instancePath ?? [], args.iterationSelections)
+    const runtimeIds = previewRuntimeIds(n, false)
+    if (iteration !== undefined && n.previewCapable === true &&
+        !runtimeIds.some((id) => exec?.nodes[id]?.state === 'done' || exec?.nodes[id]?.state === 'cached')) {
+      const state = iteration.region.iterationStates?.[iteration.index]
+      if (state === 'cancelled' || runtimeIds.length === 0 && state !== 'completed' && iteration.index >= (iteration.region.finishedIterations ?? 0)) {
+        previews[n.id] = { status: 'unavailable', statusMessage: state === 'cancelled'
+          ? cancelledIterationMessage(iteration.region) : t('repeatHistory.notRun') }
+        continue
+      }
+    }
     if (blockedByNode.has(n.id) && n.previewCapable === true) {
       previews[n.id] = { status: 'unavailable', statusMessage: 'blocked' }
       continue
     }
-    const runtimeIds = previewRuntimeIds(n, false)
     const previewRuntimeIdsOf = (nodeId: string): readonly string[] =>
       previewRuntimeIds(n, true, nodeId === n.id ? n.source?.nodeId ?? n.id : nodeId)
     const previewProducerValue = (outputId: string): Json | undefined => {
@@ -1521,8 +1533,11 @@ export function deriveSceneOverlays(args: {
   const enteredIndex = enteredRegion === undefined ? undefined : selectedRegionIteration(enteredRegion, args.iterationSelections?.[enteredId!])
   if (enteredId !== undefined && enteredRegion !== undefined && enteredIndex !== undefined) {
     const count = enteredRegion.iterations ?? enteredRegion.finishedIterations ?? enteredIndex + 1
+    const exact = args.frozen || args.exactProducer?.(enteredId.replace(/\[\d+\]/g, '').replaceAll('/', '.')) === true
+    const iteration = !exact || exec?.status === 'queued' || exec?.status === 'running' ? undefined
+      : { runtimeId: enteredId, index: enteredIndex, count }
     badges['@boundary:inputs'] = [regionIterationBadge(`iteration ${enteredIndex + 1} of ${count}`,
-      { runtimeId: enteredId, index: enteredIndex, count }, enteredRegion.iterationStates?.[enteredIndex] === 'failed')]
+      iteration, enteredRegion.iterationStates?.[enteredIndex] === 'failed')]
   }
 
   return {

@@ -82,8 +82,7 @@ import { attachDomTooltips, resolveCanvasTooltip, TooltipController, type DomToo
 import { activateProblem, ProblemsPanel, type ProblemFixActions } from './ProblemsPanel.js'
 import { problemFixIcon, problemFixIsImmediate, problemFixLabel, problemFixLabels, problemFixMessage } from './problem-fixes.js'
 import { useSelectionContext } from './selection-context.js'
-import { RegionIterationInspector } from './RegionIterationInspector.js'
-import { regionIterationInventory } from './region-iteration.js'
+import { stoppedRepeats } from './region-iteration.js'
 import { ProductSelect } from './ProductSelect.js'
 import { BackendsPanel } from './BackendsPanel.js'
 import { createAreaNavigation, type NavigationDirection } from './navigation-history.js'
@@ -1527,6 +1526,7 @@ export function App(props: {
       lineEnd={<Show when={selected() && !runIsPending(p.exec)}><span class="run-row-menu" ref={setMenuMount} /></Show>}
       onSelect={() => setSelectedRunKey(selected() && selectedRunKey() === p.exec.key ? undefined : p.exec.key)}>
       <Show when={selected()}>
+        <StoppedRepeats execution={p.exec} />
         <Outputs app={app} execution={p.exec} chosen={<Show when={pending()} fallback={<ChosenRun
           name={runName(p.exec)} reason={reason()} facts={executionFacts(p.exec)}
           detailsOpen={detailsOpen()} onDetails={setDetailsOpen} pinned={overlayRoleOf(p.exec) === 'pinned'} onPin={live() ? pin : undefined}
@@ -1700,6 +1700,13 @@ export function App(props: {
       anchor: { execution: exec.ref, occurrence: identity.occurrence },
     }))
   }
+  const StoppedRepeats = (p: { execution: ExecutionState }) => <For each={stoppedRepeats(p.execution)}>{(repeat) =>
+    <ProductButton variant="ghost" size="compact" onClick={async (event) => {
+      event.stopPropagation()
+      app.selectRegionIteration(p.execution, repeat.runtimeId, repeat.index)
+      if (await app.openExecutionView(p.execution.ref)) focusRuntimeNode(p.execution, repeat.runtimeId)
+    }}>{message('repeatHistory.stopped', { index: repeat.index + 1, count: repeat.count })}</ProductButton>
+  }</For>
   const executionLogFocus = useSignal(app.executionLogFocus)
   const [resourcesBackend, setResourcesBackend] = createSolidSignal<{ readonly id: string }>()
   const [backendsFocus, setBackendsFocus] = createSolidSignal<{ readonly id: string }>()
@@ -1728,26 +1735,6 @@ export function App(props: {
     />
   )
   const selectionContext = useSelectionContext(app)
-  const RunIterations = () => {
-    const inspection = createMemo(() => {
-      const view = selectionContext()
-      const execution = selectedRun()
-      if (view === undefined || execution === undefined || view.context.kind !== 'node' ||
-          view.context.nodeIds.length !== 1 || view.instancePath === undefined) return undefined
-      const node = view.doc.graphs[view.graphId]?.nodes[view.context.nodeIds[0]!]
-      if (node?.region === undefined) return undefined
-      const occurrence = { node: node.id, instancePath: view.instancePath.map(asNodeId) }
-      const registry = app.registryForTab(view.tab)
-      if (registry === undefined || regionIterationInventory(execution, occurrence) === undefined) return undefined
-      return { view, execution, occurrence, registry }
-    })
-    return <Show when={inspection()}>{(current) => <RegionIterationInspector
-      execution={current().execution} regionOccurrence={current().occurrence}
-      document={current().view.doc} resolveSchema={current().registry.resolve}
-      typeDisplayNames={current().registry.typeDisplayNames}
-      values={(() => { backendsTick(); return app.valuesForExecution(current().execution.ref) })()}
-    />}</Show>
-  }
   const storedExecution = (entry: CollectionEntry): ExecutionState | undefined => {
     executions()
     return app.executionList().find((execution) => entry.owner === undefined
@@ -1922,6 +1909,7 @@ export function App(props: {
       <Show when={p.selected()}>
         <Show when={loading()}><p role="status">{message('runs.loading')}</p></Show>
         <Show when={loadError()}>{(error) => <p role="status" data-tooltip-label={error()} data-tooltip-visible-label>{error()}</p>}</Show>
+        <Show when={known() ?? loaded()?.execution}>{(execution) => <StoppedRepeats execution={execution()} />}</Show>
         <Show when={known()} fallback={<Show when={loaded()} fallback={chosen()}>{(source) =>
           <Outputs app={app} execution={source().execution} source={source()} chosen={chosen()} />
         }</Show>}>
@@ -2008,7 +1996,6 @@ export function App(props: {
             </For>
           </RunSection>
         </Show>
-        <RunIterations />
       </Show>
       </Show>
       </Show>

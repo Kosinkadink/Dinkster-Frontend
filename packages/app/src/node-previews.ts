@@ -19,6 +19,7 @@ import {
   type WidgetRegistry,
   elaborateInterface,
   elabOutputsOf,
+  t,
 } from '@dinkster/core'
 import { recordedTextOutputForNode, recordedTextOutputTargetsForNode, type RecordedTextOutput } from './data-lens.js'
 import { isModel3dMime } from './model3d-mime.js'
@@ -1097,9 +1098,11 @@ export function createPreviewLoader(deps: {
             return preview
           }
           const result = await fetchPeekRendition(values, exec.ref.prompt, candidates, deps.validateMediaRendition, { batchIndex, ...(signal === undefined ? {} : { signal }) }).catch((error: unknown) => {
-            if (error instanceof ImageBatchUnsupportedError && !disposed && !signal?.aborted) {
+            const notKept = error instanceof Error && 'notKept' in error && error.notKept === true &&
+              candidates.every((candidate) => /\[\d+\]\//.test(candidate.node))
+            if ((error instanceof ImageBatchUnsupportedError || notKept) && !disposed && !signal?.aborted) {
               if (imageRefusals.size >= PREVIEW_CACHE_MAX) imageRefusals.delete(imageRefusals.keys().next().value!)
-              imageRefusals.set(baseKey, error.message)
+              imageRefusals.set(baseKey, notKept ? t('repeatHistory.notKept') : (error as Error).message)
             }
             if (error instanceof Error && 'videoNotice' in error && typeof error.videoNotice === 'string' &&
                 'negativeCache' in error && error.negativeCache === true) return error.videoNotice

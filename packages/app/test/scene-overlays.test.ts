@@ -465,6 +465,7 @@ describe('region execution feedback overlay', () => {
       ...base,
       scene: scene([{ id: 'r', isSubgraph: true, regionKind: 'map' }]),
       exec: exec({
+        status: 'running',
         regions: { r: { kind: 'map', binding: 'zip', iterations: 3 } },
         nodes: { 'r[1]/body': { state: 'running', value: 0.5 } },
       }),
