@@ -259,39 +259,40 @@
 
 .dinkster-markdown-media,
 .dinkster-markdown-video {
-  position: relative;
-  display: grid;
-  place-items: center;
-  aspect-ratio: 16 / 9;
-  width: 100%;
+  display: block;
+  max-width: 100%;
   box-sizing: border-box;
-  background: var(--dinkster-surface-inset);
-  border: 1px solid var(--dinkster-border-subtle);
   border-radius: var(--dinkster-radius-control);
   overflow: hidden;
-  padding: var(--dinkster-space-8);
 }
 
-.dinkster-markdown-media > img,
-.dinkster-markdown-video > .video-preview {
+.dinkster-markdown-media > img {
+  height: auto;
+}
+
+.dinkster-markdown-media[data-sized='true'] {
+  position: relative;
+  aspect-ratio: var(--help-media-ratio);
+}
+
+.dinkster-markdown-media[data-sized='true'] > :is(img, span) {
   position: absolute;
   inset: 0;
-  margin: auto;
-  max-height: 100%;
-  max-width: 100%;
+  width: 100%;
+  height: 100%;
   object-fit: contain;
 }
 
 .dinkster-markdown-video > .video-preview {
   width: 100%;
-  height: 100%;
+  height: auto;
 }
 
 .dinkster-markdown-video .video-preview-picture {
-  aspect-ratio: 16 / 9;
+  aspect-ratio: var(--help-media-ratio);
   border-radius: var(--dinkster-radius-control);
   min-height: 0;
-  height: 100%;
+  flex: none;
   width: 100%;
 }
 

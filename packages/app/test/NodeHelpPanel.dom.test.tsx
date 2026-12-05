@@ -21,6 +21,7 @@ const descriptor = {
       assets: {
         'assets/demo.mp4': { digest: digest('2'), mediaType: 'video/mp4' },
         'assets/missing.png': { digest: digest('4'), mediaType: 'image/png' },
+        'assets/sized.png': { digest: digest('4'), mediaType: 'image/png', width: 320, height: 80 },
       },
     },
     'zh-hans': {
@@ -34,12 +35,20 @@ let dispose: (() => void) | undefined
 afterEach(() => {
   dispose?.()
   dispose = undefined
+  vi.restoreAllMocks()
   document.body.replaceChildren()
 })
 
 describe('NodeHelpPanel', () => {
 
   it('loads and renders the exact descriptor page and digest assets', async () => {
+    const videos: HTMLVideoElement[] = []
+    const createElement = document.createElement.bind(document)
+    vi.spyOn(document, 'createElement').mockImplementation((name, options) => {
+      const element = createElement(name, options)
+      if (name === 'video') videos.push(element as HTMLVideoElement)
+      return element
+    })
     const request = createSignal({ backendId: 'local' as never, pack: 'demo-pack', nodeType: 'demo.add' })
     const [locale, setLocale] = createSolidSignal('en')
     const listDocs = vi.fn(async () => ({ docs: [descriptor] }))
@@ -70,15 +79,21 @@ describe('NodeHelpPanel', () => {
     expect(host.textContent).toContain('Adds two values.')
     expect(host.textContent).toContain('Loading help...')
     const heading = host.querySelector('h1')
-    answerPage('# Usage\n\n```dinkster-media\nasset = "assets/demo.mp4"\ncaption = "A short demo"\n```\n\n![Missing example](assets/missing.png)\n\nKnown trailing instructions.')
+    answerPage('# Usage\n\n![Declared size](assets/sized.png)\n\nKnown instructions before video.\n\n```dinkster-media\nasset = "assets/demo.mp4"\ncaption = "A short demo"\n```\n\n![Missing example](assets/missing.png)\n\nKnown trailing instructions.')
     await vi.waitFor(() => expect(host.querySelector('.dinkster-markdown h1')?.textContent).toBe('Usage'))
     expect(host.querySelector('h1')).toBe(heading)
-    expect(host.textContent).toContain('Known trailing instructions.')
+    expect(host.textContent).toContain('Known instructions before video.')
+    expect(host.textContent).not.toContain('Known trailing instructions.')
     expect(host.textContent).toContain('Loading media...')
     expect(host.querySelector('video')).toBeNull()
     answerVideo(new Blob(['demo'], { type: 'video/mp4' }))
+    await vi.waitFor(() => expect(videos).toHaveLength(1))
+    expect(host.querySelector('video')).toBeNull()
+    Object.defineProperties(videos[0]!, { videoWidth: { value: 640 }, videoHeight: { value: 360 } })
+    videos[0]!.dispatchEvent(new Event('loadedmetadata'))
     await vi.waitFor(() => expect(host.querySelector('video')).not.toBeNull())
     expect(host.textContent).toContain('Loading media...')
+    expect(host.textContent).not.toContain('Known trailing instructions.')
     const mediaUrl = host.querySelector('video')?.getAttribute('src')
     expect(mediaUrl).toMatch(/^blob:/)
     expect(await resolveObjectURL(mediaUrl!)?.text()).toBe('demo')

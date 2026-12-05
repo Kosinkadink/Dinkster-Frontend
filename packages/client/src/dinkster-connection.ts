@@ -2035,6 +2035,8 @@ const templateDescriptor = (value: unknown): TemplateDescriptor | undefined => {
 export interface DocsAssetDescriptor {
   readonly digest: string
   readonly mediaType: string
+  readonly width?: number
+  readonly height?: number
 }
 
 export interface DocsLocaleDescriptor {
@@ -2095,7 +2097,12 @@ const docsDescriptor = (value: unknown): DocsDescriptor | undefined => {
         typeof asset['digest'] !== 'string' || !SHA256_DIGEST.test(asset['digest']) ||
         typeof asset['mediaType'] !== 'string' || asset['mediaType'] === ''
       ) return undefined
-      assets[source] = { digest: asset['digest'], mediaType: asset['mediaType'] }
+      assets[source] = {
+        digest: asset['digest'], mediaType: asset['mediaType'],
+        ...(typeof asset['width'] === 'number' && asset['width'] > 0 && Number.isFinite(asset['width']) &&
+          typeof asset['height'] === 'number' && asset['height'] > 0 && Number.isFinite(asset['height'])
+          ? { width: asset['width'], height: asset['height'] } : {}),
+      }
     }
     locales[locale] = {
       title: entry['title'],
