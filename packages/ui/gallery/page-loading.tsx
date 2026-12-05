@@ -129,7 +129,7 @@ export function ProjectLoadingGallery() {
                 {
                   label: 'Owner',
                   value: (
-                    <ProductPageAnswer page={page}>
+                    <ProductPageAnswer page={page} arrival="none" fallback={<span class="dinkster-metadata" role="status">Reading</span>}>
                       {(account) => account[0]}
                     </ProductPageAnswer>
                   ),
@@ -139,7 +139,7 @@ export function ProjectLoadingGallery() {
                 {
                   label: 'Email',
                   value: (
-                    <ProductPageAnswer page={page}>
+                    <ProductPageAnswer page={page} arrival="none" fallback={<span class="dinkster-metadata" role="status">Reading</span>}>
                       {(account) => account[1]}
                     </ProductPageAnswer>
                   ),

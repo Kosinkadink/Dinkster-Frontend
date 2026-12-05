@@ -18,6 +18,7 @@ import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 export function ProductPageAnswer<T>(props: {
   page: ReturnType<typeof createPageLoad<T>>
   arrival?: 'fade' | 'rise' | 'none'
+  fallback?: JSX.Element
   children: JSX.Element | ((value: T) => JSX.Element)
 }) {
   const content = props.children
@@ -29,7 +30,7 @@ export function ProductPageAnswer<T>(props: {
   // Solid JSX can be a zero-argument accessor rather than a value renderer.
   if (typeof content !== 'function' || content.length === 0) {
     return (
-      <Show when={answer() !== undefined}>
+      <Show when={answer() !== undefined} fallback={props.fallback}>
         <div
           class="dinkster-page-load-answer"
           data-arrival={props.page.kept() ? 'none' : (props.arrival ?? 'rise')}
@@ -40,7 +41,7 @@ export function ProductPageAnswer<T>(props: {
     )
   }
   return (
-    <Show when={answer()} keyed>
+    <Show when={answer()} keyed fallback={props.fallback}>
       {(result) => (
         <div
           class="dinkster-page-load-answer"
