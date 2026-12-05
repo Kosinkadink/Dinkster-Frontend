@@ -566,7 +566,7 @@ describe('combo search', () => {
     await vi.advanceTimersByTimeAsync(199)
     expect(mounted.root.textContent).not.toContain('Loading options')
     await vi.advanceTimersByTimeAsync(1)
-    expect(mounted.root.querySelector('.combo-status')?.textContent).toBe('Loading options')
+    expect(mounted.root.querySelector('.combo-status')?.textContent).toBe('Loading options...')
     request.resolve(['remote-b', 'remote-a'])
     await vi.advanceTimersByTimeAsync(300)
     await flushMicrotasks()
