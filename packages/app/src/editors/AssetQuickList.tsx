@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, onCleanup, Show, type Component } from 'solid-js'
 import { assetMultiSelect, isAssetWidgetInput, type CollectionEntry, type WidgetSpec, type TypeExpr } from '@dinkster/core'
-import { CanvasRowField, CanvasRowPopup, ProductButton, type CanvasBox, ProductScrollbar } from '@dinkster/ui'
+import { CanvasRowField, CanvasRowPopup, ProductButton, ProductInlineProblem, type CanvasBox, ProductScrollbar } from '@dinkster/ui'
 import Check from 'lucide-solid/icons/check'
 import Folder from 'lucide-solid/icons/folder'
 import Mic from 'lucide-solid/icons/mic'
@@ -99,6 +99,10 @@ export const AssetQuickList: Component<AssetQuickListProps> = (props) => {
   }
   const discovery = createAssetSourceDiscovery(() => backend.connection, () => kind, () => modelKind === undefined)
   const adapters = discovery.sources
+  const discoveryError = () => {
+    const failure = discovery.page.error()
+    return failure === undefined ? undefined : failureMessage(failure, message('assets.picker.loadFailed'))
+  }
   const [error, setError] = createSignal<string>()
   const [query, setQuery] = createSignal('')
   const [input, setInput] = createSignal<HTMLInputElement>()
@@ -108,7 +112,6 @@ export const AssetQuickList: Component<AssetQuickListProps> = (props) => {
   let frame!: HTMLDivElement
   let chooser!: HTMLInputElement
   let lastButton: HTMLButtonElement | undefined
-  createEffect(() => { const failure = discovery.page.error(); if (failure) setError(failureMessage(failure, message('panel.assetsLoadFailed'))) })
   // The held file may lie beyond the loaded pages, so the Grid caption looks it up by name.
   const stored = ed.initial
   const storedName = typeof stored === 'object' && stored !== null && 'virtualPath' in stored && typeof stored.virtualPath === 'string'
@@ -162,12 +165,34 @@ export const AssetQuickList: Component<AssetQuickListProps> = (props) => {
     <CanvasRowPopup row={props.placement().screen} bounds={props.bounds()} scale={props.placement().rowScale} width={props.placement().panelWidth}>
       <div class="asset-quick-list" data-view={modelKind !== undefined ? 'models' : mode()}>
         <Show when={error()}>{(value) => <ProductNotice tone="error">{value()}</ProductNotice>}</Show>
+        <div class="asset-quick-body">
         <Show when={modelKind === undefined} fallback={<AssetQuickModels connection={backend.connection} kind={modelKind!} query={query}
           initial={ed.initial} onPick={commit} />}>
-          <Show when={adapters() !== undefined} fallback={<Show when={discovery.page.loading()}><p role="status">{message('assets.quickList.loading')}</p></Show>}>
-            <Show when={sources().length > 0} fallback={<p>{message('assets.quickList.empty')}</p>}>
+          <Show when={adapters() !== undefined} fallback={
+            <Show when={discoveryError()} fallback={
+              <Show when={discovery.page.pending()}><p class="asset-quick-status" role="status">{message('assets.quickList.loading')}</p></Show>
+            }>{(failure) =>
+              <div class="asset-quick-status">
+                <ProductInlineProblem message={failure()} onRetry={() => void discovery.load()} retryDisabled={discovery.page.pending()} />
+              </div>
+            }</Show>
+          }>
+            <Show when={sources().length > 0} fallback={
+              <Show when={discovery.probing()} fallback={
+                <Show when={discovery.probeFailures().length > 0} fallback={<p class="asset-quick-status">{message('assets.quickList.empty')}</p>}>
+                  <div class="asset-quick-status">
+                    <ProductInlineProblem
+                      message={message('assets.place.probeFailed', { places: discovery.probeFailures().map((f) => assetPlaceLabel(f.mountId, message)).join(', ') })}
+                      onRetry={() => discovery.retryProbes()} retryDisabled={discovery.probing()} />
+                  </div>
+                </Show>
+              }>
+                <p class="asset-quick-status" role="status">{message('assets.quickList.loading')}</p>
+              </Show>
+            }>
               <CollectionPanel sources={sources()} initialSourceId="all-mounts"
                 search={{ query, input }} recursive sort={assetSort()} pageSize={24} pagination="scroll" hideCount
+                errorMessage={message('assets.picker.loadFailed')}
                 modeKey={`dinkster.asset-quick-view:${kind ?? 'file'}`} defaultMode={kind === 'media/image' ? 'grid' : 'list'}
                 navigation={(controls) => {
                   createEffect(() => setMode(controls.mode()))
@@ -198,9 +223,17 @@ export const AssetQuickList: Component<AssetQuickListProps> = (props) => {
                   {(entry) => <GridCaption entry={entry} assetUrl={assetUrl} />}
                 </Show>
               </Show>
+              <Show when={discovery.probeFailures().length > 0}>
+                <div class="asset-quick-status">
+                  <ProductInlineProblem
+                    message={message('assets.place.probeFailed', { places: discovery.probeFailures().map((f) => assetPlaceLabel(f.mountId, message)).join(', ') })}
+                    onRetry={() => discovery.retryProbes()} retryDisabled={discovery.probing()} />
+                </div>
+              </Show>
             </Show>
           </Show>
         </Show>
+        </div>
         <Show when={props.commitError()}>{(value) => <ProductNotice tone="error">{value()}</ProductNotice>}</Show>
         <div class="asset-quick-actions">
           <ProductButton icon={Folder} ref={lastAction} onClick={() => handOff()}>{message('assets.quickList.browse')}</ProductButton>

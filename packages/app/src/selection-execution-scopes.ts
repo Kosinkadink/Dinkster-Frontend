@@ -34,6 +34,8 @@ export interface SelectionScopesInput {
   readonly heldFacts: boolean
   readonly graphStack: readonly string[]
   readonly path: readonly string[] | undefined
+  readonly listCountChoices?: CompileInput['listCountChoices']
+  readonly listCountFallback?: CompileInput['listCountFallback']
   readonly execution?: {
     readonly artifact: CompileArtifact
     readonly connection: CompileInput['connection']
@@ -58,6 +60,9 @@ function workerCompileContext(input: ComparisonCompileInput, read?: (query: View
   const ask = (method: string, args: readonly unknown[]): unknown => read?.({ key: JSON.stringify([method, args]), method, args })
   const compileInput = { document, revision: input.revision, connection: input.connection,
     schemaHash: input.schemaHash, resolve: compileResolve,
+    ...(input.listCountChoices === undefined ? {} : { listCountChoices: input.listCountChoices }),
+    ...(input.listCountFallback === undefined ? {} : { listCountFallback: input.listCountFallback }),
+    listCountEstimateOf: (...args: Parameters<NonNullable<CompileInput['listCountEstimateOf']>>) => ask('listCount', args) as ReturnType<NonNullable<CompileInput['listCountEstimateOf']>>,
     ...(input.graphFeatures ? { graphFeatures: input.graphFeatures } : {}),
     lookupAnswers: (...args: Parameters<NonNullable<CompileInput['lookupAnswers']>>) => ask('lookup', args) as ReturnType<NonNullable<CompileInput['lookupAnswers']>>,
     fileFacts: (...args: Parameters<NonNullable<CompileInput['fileFacts']>>) => ask('file', args) as ReturnType<NonNullable<CompileInput['fileFacts']>>,

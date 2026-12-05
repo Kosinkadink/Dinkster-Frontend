@@ -4,6 +4,7 @@ import { planOccurrenceLinkCommand } from '../src/commands/occurrence-link-comma
 import { createLocalSession } from '../src/commands/session.js'
 import { DocumentStore } from '../src/commands/store.js'
 import { compile, documentNodeResolver, scopeClosure } from '../src/compile/compile.js'
+import { semanticHashOf } from '../src/compile/hash.js'
 import { occurrenceTypeSolver } from '../src/compile/occurrence-solve.js'
 import { validateDinksterGraph, type DinksterGraphValidationContext, type DinksterGraphWire } from '../src/compile/dinkster-graph.js'
 import type { GraphDef, Json, RegionContract, WorkflowDocument } from '../src/format/document.js'
@@ -268,6 +269,15 @@ describe('region document format and invariants', () => {
     ;(continuationOnly.graphs.body as { boundary: typeof boundary }).boundary = mapBoundaryItems(boundary, (item, side) =>
       side === 'inputs' || item.id === 'continue' ? item : undefined)
     expect(deriveBoundarySchema(continuationOnly.graphs.body!, resolve, continuationOnly.graphs.root!.nodes.n0!.region).diagnostics.map((d) => d.code)).toContain('doc.region.outputRequired')
+
+    const repeat = structuredClone(documentWith({ kind: 'repeat', countPort: '$times' }))
+    ;(repeat.graphs as Record<string, GraphDef>).body = { ...repeat.graphs.body!, nodes: {}, boundary: { body: [] } }
+    const repeatNode = repeat.graphs.root!.nodes.n0!
+    const repeatResolve = documentNodeResolver(repeat, resolve)
+    expect(repeatResolve('root', repeatNode)).toBeUndefined()
+    expect(repeatResolve.failureOf('root', repeatNode).map((d) => d.code)).toContain('doc.region.outputRequired')
+    expect(compile({ document: repeat, revision: 1, resolve, scope: { kind: 'partial', targets: [{ instancePath: [], node: repeatNode.id }] },
+      connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions'] }).ok).toBe(false)
   })
 
   it('rejects promoted scalar widgets on element boundary inputs', () => {
@@ -756,6 +766,93 @@ describe('region compile lowering', () => {
     } })
     expect(result.artifact.dinksterGraph!.nodes.other).toHaveProperty('region')
     expect(result.artifact.dinksterGraph!.nodes.other).not.toHaveProperty('region.untilSource')
+    const beforeBends = semanticHashOf(session.doc)
+    expect(session.dispatch({ command: 'occurrence.reroute.insert', params: {
+      owner, linkId: 'l0', position: { x: 321, y: 87 },
+    } }).ok).toBe(true)
+    const bend = Object.keys(session.doc.occurrenceTopologies!.n0!.reroutes!)[0]!
+    expect(session.doc.graphs.body).toEqual(document.graphs.body)
+    expect(session.doc.occurrenceTopologies!.other).toBeUndefined()
+    expect(semanticHashOf(session.doc)).toBe(beforeBends)
+    const bendDriver = Object.values(session.doc.occurrenceTopologies!.n0!.links).find((link) =>
+      link.to.kind === 'body' && 'reroute' in link.to.endpoint)!
+    expect(planOccurrenceLinkCommand(session.doc, resolve, {
+      command: 'occurrence.link.rewireSource', owner, bodyGraph: 'body',
+      links: [{ kind: 'occurrence', owner, linkId: bendDriver.id }],
+      from: { kind: 'boundary', occurrence: owner, address: { port: 'result' as never },
+        route: [{ graph: 'body' as never, boundaryId: 'result',
+          binding: { kind: 'port', node: 'n0' as never, port: 'out_state' as never } }] },
+    })).toBeUndefined()
+    const bent = run(loadDocument(JSON.parse(JSON.stringify(session.doc))).document!)
+    expect(bent.ok, JSON.stringify(!bent.ok && bent.diagnostics)).toBe(true)
+    if (bent.ok) expect(bent.artifact.dinksterGraph).toEqual(result.artifact.dinksterGraph)
+    const exposed = createLocalSession(session.doc, coreCommandRegistry(), { schemaResolverFor: () => resolve })
+    const exposure = exposed.dispatch({ command: 'boundary.addItem', params: {
+      graphId: 'body', side: 'outputs', node: 'n0', port: 'out_continue', viaReroute: bend,
+      occurrenceOwner: owner, itemId: 'stop',
+    } })
+    expect(exposure.ok, JSON.stringify(exposure.diagnostics)).toBe(true)
+    const sharedBend = boundaryItems(exposed.doc.graphs.body!.boundary, 'outputs').find((item) => item.id === 'stop')!.binds.viaReroute!
+    expect(exposed.doc.view.graphs.body!.reroutes![sharedBend]!.position).toEqual({ x: 321, y: 87 })
+    expect(exposed.doc.occurrenceTopologies!.n0!.reroutes![bend]).toBeUndefined()
+    const exposedRun = run(exposed.doc)
+    expect(exposedRun.ok, JSON.stringify(!exposedRun.ok && exposedRun.diagnostics)).toBe(true)
+    if (exposedRun.ok) expect(exposedRun.artifact.dinksterGraph!.nodes.n0).toMatchObject({ region: {
+      untilSource: { node: 'n0', output: 'out_continue' },
+    } })
+    expect(exposed.dispatch({ command: 'boundary.unbind', params: {
+      graphId: 'body', side: 'outputs', itemId: 'stop', removeItem: true,
+    } }).ok).toBe(true)
+    expect(exposed.doc.graphs.body!.reroutes[sharedBend]).toBeDefined()
+    const disconnectedExport = createLocalSession(exposed.doc, coreCommandRegistry(), { schemaResolverFor: () => resolve })
+    const removeUntil = planOccurrenceLinkCommand(disconnectedExport.doc, resolve, {
+      command: 'occurrence.link.disconnect', owner, bodyGraph: 'body',
+      link: { kind: 'occurrence', owner, linkId: 'l0' as never },
+    })!
+    expect(disconnectedExport.dispatch(removeUntil.invocation).ok).toBe(true)
+    expect(disconnectedExport.doc.graphs.body!.reroutes[sharedBend]).toBeUndefined()
+    expect(disconnectedExport.undo()).toBe(true)
+    expect(disconnectedExport.doc).toEqual(exposed.doc)
+    expect(exposed.dispatch({ command: 'reroute.remove', params: { graphId: 'body', rerouteIds: [sharedBend] } }).ok).toBe(true)
+    const dissolvedExport = run(exposed.doc)
+    expect(dissolvedExport.ok, JSON.stringify(!dissolvedExport.ok && dissolvedExport.diagnostics)).toBe(true)
+    if (dissolvedExport.ok) expect(dissolvedExport.artifact.dinksterGraph).toEqual(result.artifact.dinksterGraph)
+    expect(exposed.undo()).toBe(true)
+    expect(exposed.undo()).toBe(true)
+    const beforeSourceDelete = exposed.doc
+    expect(exposed.dispatch({ command: 'node.remove', params: { graphId: 'body', nodeIds: ['n0'] } }).ok).toBe(true)
+    expect(exposed.doc.graphs.body!.reroutes[sharedBend]).toBeUndefined()
+    expect(exposed.doc.occurrenceTopologies!.n0!.links).toEqual({})
+    expect(exposed.undo()).toBe(true)
+    expect(exposed.doc).toEqual(beforeSourceDelete)
+    expect(exposed.undo()).toBe(true)
+    expect(exposed.doc.occurrenceTopologies).toEqual(session.doc.occurrenceTopologies)
+    expect(exposed.doc.view).toEqual(session.doc.view)
+    const { nextOrdinal: _allocated, ...restoredBody } = exposed.doc.graphs.body!
+    const { nextOrdinal: _original, ...originalBody } = session.doc.graphs.body!
+    expect(restoredBody).toEqual(originalBody)
+    const localized = createLocalSession(session.doc, coreCommandRegistry(), { schemaResolverFor: () => resolve })
+    expect(localized.dispatch({ command: 'occurrence.localize', params: {
+      graphId: 'body', instancePath: ['n0'], materializeBodyLinks: true,
+    } }).ok).toBe(true)
+    expect(localized.doc.occurrenceTopologies!.n0!.reroutes).toEqual(session.doc.occurrenceTopologies!.n0!.reroutes)
+    expect(localized.doc.view.occurrenceReroutes).toEqual(session.doc.view.occurrenceReroutes)
+    const localizedRun = run(localized.doc)
+    expect(localizedRun.ok, JSON.stringify(!localizedRun.ok && localizedRun.diagnostics)).toBe(true)
+    if (localizedRun.ok) expect(localizedRun.artifact.dinksterGraph).toEqual(result.artifact.dinksterGraph)
+    expect(session.dispatch({ command: 'occurrence.reroute.move', params: {
+      owner, positions: { [bend]: { x: 444, y: 222 } },
+    } }).ok).toBe(true)
+    expect(session.doc.view.occurrenceReroutes!.n0![bend]!.position).toEqual({ x: 444, y: 222 })
+    expect(session.undo()).toBe(true)
+    expect(session.doc.view.occurrenceReroutes!.n0![bend]!.position).toEqual({ x: 321, y: 87 })
+    expect(session.dispatch({ command: 'occurrence.reroute.remove', params: { owner, rerouteIds: [bend] } }).ok).toBe(true)
+    const dissolved = run(session.doc)
+    expect(dissolved.ok, JSON.stringify(!dissolved.ok && dissolved.diagnostics)).toBe(true)
+    if (dissolved.ok) expect(dissolved.artifact.dinksterGraph).toEqual(result.artifact.dinksterGraph)
+    expect(session.undo()).toBe(true)
+    expect(session.doc.occurrenceTopologies!.n0!.reroutes![bend]).toBeDefined()
+    expect(session.undo()).toBe(true)
     const rewire = planOccurrenceLinkCommand(session.doc, resolve, {
       command: 'occurrence.link.rewireSource', owner, bodyGraph: 'body',
       links: [{ kind: 'occurrence', owner, linkId: 'l0' as never }],
@@ -864,8 +961,9 @@ describe('region compile lowering', () => {
   })
 
   it('authors the implicit immediate iteration index without a boundary port', () => {
-    const document = documentWith({ kind: 'map', elementPorts: ['item'] })
+    const document = documentWith({ kind: 'repeat', elementPorts: ['item'] })
     ;(document.graphs.body!.nodes as Record<string, unknown>).indexSink = { id: 'indexSink', type: 'IndexSink', values: {} }
+    ;(document.graphs.body!.nodes as Record<string, unknown>).indexTwin = { id: 'indexTwin', type: 'IndexSink', values: { index: 9 } }
     const schema = (type: string) => type === 'IndexSink' ? indexSinkSchema : resolve(type)
     const owner = { instancePath: [], node: 'n0' as never }
     const planned = planOccurrenceLinkCommand(document, schema, {
@@ -907,6 +1005,48 @@ describe('region compile lowering', () => {
     if (!result.ok) return
     const region = result.artifact.dinksterGraph!.nodes.n0 as { region: { body: { nodes: Record<string, { inputs: Record<string, unknown> }> } } }
     expect(region.region.body.nodes.indexSink!.inputs.index).toEqual({ $link: { node: '$region', output: 'index' } })
+
+    const hash = semanticHashOf(session.doc)
+    for (let index = 0; index < 2; index++) expect(session.dispatch({ command: 'occurrence.reroute.insert', params: {
+      owner, linkId: 'l0', position: { x: 200 + index * 100, y: 200 + index * 50 },
+    } }).ok).toBe(true)
+    expect(semanticHashOf(session.doc)).toBe(hash)
+    const bent = compile({ document: session.doc, revision: 1, resolve: schema, scope: { kind: 'full' },
+      connection: asConnectionId('index'), schemaHash: 'index', graphFeatures: ['regions'] })
+    expect(bent.ok, JSON.stringify(!bent.ok && bent.diagnostics)).toBe(true)
+    if (bent.ok) expect(bent.artifact.dinksterGraph).toEqual(result.artifact.dinksterGraph)
+    const ids = Object.keys(session.doc.occurrenceTopologies!.n0!.reroutes!)
+    const localized = createLocalSession(session.doc, coreCommandRegistry(), { schemaResolverFor: () => schema })
+    expect(localized.dispatch({ command: 'occurrence.localize', params: {
+      graphId: 'body', instancePath: ['n0'], materializeBodyLinks: true,
+    } }).ok).toBe(true)
+    expect(localized.doc.occurrenceTopologies!.n0!.reroutes).toEqual(session.doc.occurrenceTopologies!.n0!.reroutes)
+    expect(localized.doc.view.occurrenceReroutes).toEqual(session.doc.view.occurrenceReroutes)
+    const localizedRun = compile({ document: localized.doc, revision: 1, resolve: schema, scope: { kind: 'full' },
+      connection: asConnectionId('index'), schemaHash: 'index', graphFeatures: ['regions'] })
+    expect(localizedRun.ok, JSON.stringify(!localizedRun.ok && localizedRun.diagnostics)).toBe(true)
+    if (localizedRun.ok) expect(localizedRun.artifact.dinksterGraph).toEqual(result.artifact.dinksterGraph)
+    const fanOut = planOccurrenceLinkCommand(session.doc, schema, { command: 'occurrence.link.connect', owner, bodyGraph: 'body',
+      from: { kind: 'body', endpoint: { reroute: ids[0] as never } },
+      to: { kind: 'body', endpoint: { node: 'indexTwin' as never, port: 'index' as never } } })
+    expect(fanOut).toBeDefined()
+    expect(session.dispatch(fanOut!.invocation).ok).toBe(true)
+    const branched = compile({ document: session.doc, revision: 1, resolve: schema, scope: { kind: 'full' },
+      connection: asConnectionId('index'), schemaHash: 'index', graphFeatures: ['regions'] })
+    expect(branched.ok, JSON.stringify(!branched.ok && branched.diagnostics)).toBe(true)
+    if (branched.ok) expect(branched.artifact.dinksterGraph!.nodes.n0).toMatchObject({ region: { body: { nodes: {
+      indexSink: { inputs: { index: { $link: { node: '$region', output: 'index' } } } },
+      indexTwin: { inputs: { index: { $link: { node: '$region', output: 'index' } } } },
+    } } } })
+    expect(session.undo()).toBe(true)
+    const disconnect = planOccurrenceLinkCommand(session.doc, schema, { command: 'occurrence.link.disconnect',
+      owner, bodyGraph: 'body', link: { kind: 'occurrence', owner, linkId: 'l0' as never } })!
+    expect(session.dispatch(disconnect.invocation).ok).toBe(true)
+    expect(session.doc.occurrenceTopologies!.n0!.reroutes).toEqual({})
+    expect(session.doc.occurrenceTopologies!.n0!.links).toEqual({})
+    expect(session.doc.view.occurrenceReroutes!.n0).toEqual({})
+    expect(session.undo()).toBe(true)
+    expect(new Set(Object.keys(session.doc.occurrenceTopologies!.n0!.reroutes!))).toEqual(new Set(ids))
 
     const ordinary = structuredClone(document)
     delete (ordinary.graphs.root!.nodes.n0 as { region?: RegionContract }).region

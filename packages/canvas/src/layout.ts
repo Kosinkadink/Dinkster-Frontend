@@ -48,6 +48,7 @@ import {
   type ElaboratedOutput,
   type InputSpec,
   type Json,
+  type ListCountFact,
   type LookedState,
   type LookupCallSpec,
   type MaterializeFrame,
@@ -171,6 +172,7 @@ export interface DynamicAnnotations {
     readonly construct: string
     readonly variants: readonly { readonly key: string; readonly type: TypeExpr }[]
     readonly selected?: string
+    readonly owner?: { readonly graphId: string; readonly nodeId: string }
   }
   /** The branch the stored pick of a document-time selector names; display-only. */
   readonly picked?: true
@@ -575,6 +577,8 @@ export interface PinLayout extends DynamicAnnotations {
   /** Center y, node-local. */
   readonly y: number
   readonly type: TypeExpr
+  /** Held count for wire-opened search, never a matching constraint. */
+  readonly listCountFact?: ListCountFact
   /** Declared match identity retained after the displayed type resolves. */
   readonly matchVariable?: string
   /** Declared finite match constraint, including list/asset wrappers, retained after inference. */
@@ -1495,7 +1499,10 @@ export function layoutNode(
       (item.origin.kind === 'member' && item.origin.ghost === true) ||
       item.ancestry?.some((a) => a.ghost) === true
     const frames = materializeFramesOf(items, item)
-    const dynamicSlot = item.origin.kind === 'slot' && item.origin.variants !== undefined
+    const sharedKind = item.kind === 'input' ? item.spec.sharedKind : undefined
+    const dynamicSlot = sharedKind !== undefined
+      ? { ...sharedKind, owner: { graphId: sharedKind.graphId, nodeId: sharedKind.nodeId } }
+      : item.origin.kind === 'slot' && item.origin.variants !== undefined
       ? {
           construct: item.origin.construct,
           variants: item.origin.variants,

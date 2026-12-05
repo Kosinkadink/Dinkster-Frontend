@@ -57,6 +57,7 @@ export function ProductPageLoad<T>(props: {
   page: ReturnType<typeof createPageLoad<T>>
   read: () => Promise<T>
   loadingLabel: string
+  loadingPlacement?: 'center' | 'start'
   arrival?: 'fade' | 'rise' | 'none'
   /** Retained content stays visually unchanged but cannot be activated. */
   inert?: boolean
@@ -144,7 +145,7 @@ export function ProductPageLoad<T>(props: {
           {knownContent()}
         </div>
       </Show>
-      <Show when={props.page.loading()}>
+      <Show when={props.loadingPlacement !== 'start' && props.page.loading()}>
         <div class="dinkster-page-load-loading">
           <div
             ref={(element) => {
@@ -162,6 +163,11 @@ export function ProductPageLoad<T>(props: {
         </div>
       </Show>
       <div class="dinkster-page-load-content">
+        <Show when={props.loadingPlacement === 'start' && props.page.loading()}>
+          <div class="dinkster-page-load-loading" data-placement="start">
+            <ProductLoading label={props.loadingLabel} />
+          </div>
+        </Show>
         <ProductPageAnswer page={props.page} arrival={props.arrival ?? 'rise'}>
           {props.children}
         </ProductPageAnswer>

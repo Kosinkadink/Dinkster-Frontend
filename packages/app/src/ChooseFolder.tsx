@@ -7,13 +7,16 @@ import {
   type Accessor,
   type JSX,
 } from 'solid-js'
+import Folder from 'lucide-solid/icons/folder'
 import { requestFailure, requestFetch } from '@dinkster/client'
 import {
   createPageLoad,
   retainedPageRead,
+  PageLoadError,
+  ProductButton,
   ProductFolderDialog,
   ProductFolderError,
-  ProductPageLoad,
+  ProductInlineProblem,
   type ProductFolderListing,
   type ProductFolderPlace,
   type ProductFolderSource,
@@ -133,23 +136,66 @@ export function createFolderChooser(backendUrl: Accessor<string> = () => '') {
       return source.open(created.path, false)
     },
   }
+  const retry = () => {
+    void page.load(read(), { retainValue: false })
+  }
   return {
     ready: () => page.value() !== undefined,
+    pending: () => page.pending(),
+    error: () => page.error(),
+    retry,
     available: () =>
       Boolean(page.value()?.native || page.value()?.places.length),
     Content: (props: {
       readonly when?: boolean
       readonly children: JSX.Element
+    }) => props.children,
+    Action: (props: {
+      readonly label: string
+      readonly density?: 'panel'
+      readonly disabled?: boolean
+      readonly icon?: typeof Folder
+      readonly onClick: () => void
     }) => (
-      <Show when={props.when !== false} fallback={props.children}>
-        <ProductPageLoad
-          page={page}
-          read={read()}
-          loadingLabel={message('folders.choiceLoading')}
+      <span class="dinkster-folder-choice-slot">
+        <Show
+          when={page.error()}
+          fallback={
+            <Show
+              when={page.value() !== undefined}
+              fallback={
+                <span class="dinkster-description">
+                  {message('folders.choiceLoading')}
+                </span>
+              }
+            >
+              <Show when={page.value()?.native || page.value()?.places.length}>
+                <ProductButton
+                  density={props.density ?? 'panel'}
+                  icon={props.icon ?? Folder}
+                  disabled={props.disabled}
+                  onClick={props.onClick}
+                >
+                  {props.label}
+                </ProductButton>
+              </Show>
+            </Show>
+          }
         >
-          {() => props.children}
-        </ProductPageLoad>
-      </Show>
+          {(failure) => {
+            const detail = failure()
+            const retryable =
+              !(detail instanceof PageLoadError) || detail.retryable
+            return (
+              <ProductInlineProblem
+                message={detail.message}
+                retryDisabled={page.pending()}
+                onRetry={retryable ? retry : undefined}
+              />
+            )
+          }}
+        </Show>
+      </span>
     ),
     async choose(path = ''): Promise<string | undefined> {
       if (!page.value()) return undefined

@@ -120,9 +120,15 @@ export function paintSchemaPreview(canvas: HTMLCanvasElement, schema: NodeSchema
  * actions whose string params are capped, and real catalog schemas
  * serialize far past that cap.
  */
+const placementKeys = new WeakMap<NodeSchema, string>()
+
 export function placementSchemaKey(schema: NodeSchema): string {
+  const cached = placementKeys.get(schema)
+  if (cached !== undefined) return cached
   const identity = JSON.stringify(placementIdentityWithoutRemotePolicy(schema))
-  return fingerprint(identity, 0x811c9dc5) + fingerprint(identity, 0x01234567)
+  const key = fingerprint(identity, 0x811c9dc5) + fingerprint(identity, 0x01234567)
+  placementKeys.set(schema, key)
+  return key
 }
 
 /** FNV-1a 32-bit over UTF-16 code units, hex-encoded; two seeds give 64 bits. */

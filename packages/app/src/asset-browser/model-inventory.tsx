@@ -31,8 +31,40 @@ export interface ModelInventoryOptions {
   readonly onReset?: () => void
 }
 
+async function groupLogicalModels(
+  collected: readonly AssetBrowserItem[],
+  kind: string | undefined,
+  signal?: AbortSignal,
+): Promise<readonly LogicalModel[]> {
+  const byKind = new Map<string, AssetBrowserItem[]>()
+  for (const item of collected) {
+    if (!item.kind?.startsWith('model/')) continue
+    if (kind && kind !== '' && item.kind !== kind) continue
+    const bucket = byKind.get(item.kind)
+    if (bucket) bucket.push(item)
+    else byKind.set(item.kind, [item])
+  }
+  const adapters = await Promise.all([...byKind.entries()].map(([value, kindItems]) => {
+    const inMemory: AssetSourceAdapter = {
+      id: `models:${value}`,
+      label: value,
+      sourceLabel: value,
+      capabilities: { folders: false, query: false, kindFilter: false, thumbnails: false, actions: false },
+      page: async () => ({ items: kindItems }),
+    }
+    return localMountScanAdapter([inMemory], value, [], signal === undefined ? {} : { signal })
+  }))
+  return adapters.flatMap((adapter) => ingestLogicalModels([adapter]).models)
+}
+
 async function loadModelFiles(connection: DinksterConnection, settings: ModelSettingsState,
-  mounts: readonly MountDescriptor[], kind?: string, signal?: AbortSignal) {
+  mounts: readonly MountDescriptor[], kind?: string, signal?: AbortSignal,
+  onProgress?: (partial: {
+    readonly items: readonly AssetBrowserItem[]
+    readonly models: readonly LogicalModel[]
+    readonly failedSources: ReadonlySet<string>
+    readonly sourceCount: number
+  }) => void) {
   const allowed = new Set(settings.locations.filter((location) => location.enabled).flatMap((location) => location.mounts))
   const candidates = mounts.filter((mount) => allowed.has(mount.id) && (mount.state === 'ready' || mount.state === 'scanning'))
     .filter((mount) => mount.state !== 'ready' || mount.entryCount !== 0)
@@ -48,6 +80,18 @@ async function loadModelFiles(connection: DinksterConnection, settings: ModelSet
   const failedSources = new Set<string>()
   const collected: AssetBrowserItem[] = []
   const queryKind = kind && kind !== '' ? kind : 'model/*'
+  const publishProgress = async (snapshot: readonly AssetBrowserItem[]) => {
+    if (!onProgress || signal?.aborted || snapshot.length === 0) return
+    const partialModels = await groupLogicalModels(snapshot, kind, signal)
+    if (!signal?.aborted) {
+      onProgress({
+        items: snapshot,
+        models: partialModels,
+        failedSources: new Set(failedSources),
+        sourceCount: candidates.length,
+      })
+    }
+  }
   let fetchedAllMounts = false
   try {
     const singleMountId = candidates.length === 1 ? candidates[0]!.id : undefined
@@ -95,6 +139,7 @@ async function loadModelFiles(connection: DinksterConnection, settings: ModelSet
           })()
       collected.push(...page.items)
       cursor = page.cursor
+      if (cursor !== undefined) await publishProgress([...collected])
     } while (cursor !== undefined)
     fetchedAllMounts = true
   } catch {
@@ -105,9 +150,15 @@ async function loadModelFiles(connection: DinksterConnection, settings: ModelSet
     const sources = candidates.map((mount) => mountAssetSource(connection, mount.id))
     const pending = sources.entries()
     const perSource: AssetBrowserItem[][] = []
+    const collectPerSourceSnapshot = () => {
+      const snapshot: AssetBrowserItem[] = []
+      for (const chunk of perSource) if (chunk) snapshot.push(...chunk)
+      return snapshot
+    }
     await Promise.all(Array.from({ length: Math.min(4, sources.length) }, async () => {
       for (const [index, source] of pending) {
         const items: AssetBrowserItem[] = []
+        perSource[index] = items
         let cursor: string | undefined
         try {
           do {
@@ -122,36 +173,19 @@ async function loadModelFiles(connection: DinksterConnection, settings: ModelSet
             })
             items.push(...page.items)
             cursor = page.cursor
+            if (cursor !== undefined) await publishProgress(collectPerSourceSnapshot())
           } while (cursor !== undefined)
         } catch {
           signal?.throwIfAborted()
           failedSources.add(source.id)
         }
-        perSource[index] = items
+        await publishProgress(collectPerSourceSnapshot())
       }
     }))
     for (const chunk of perSource) if (chunk) collected.push(...chunk)
   }
-  const byKind = new Map<string, AssetBrowserItem[]>()
-  for (const item of collected) {
-    if (!item.kind?.startsWith('model/')) continue
-    if (kind && kind !== '' && item.kind !== kind) continue
-    const bucket = byKind.get(item.kind)
-    if (bucket) bucket.push(item)
-    else byKind.set(item.kind, [item])
-  }
-  const adapters = await Promise.all([...byKind.entries()].map(([value, kindItems]) => {
-    const inMemory: AssetSourceAdapter = {
-      id: `models:${value}`,
-      label: value,
-      sourceLabel: value,
-      capabilities: { folders: false, query: false, kindFilter: false, thumbnails: false, actions: false },
-      page: async () => ({ items: kindItems }),
-    }
-    return localMountScanAdapter([inMemory], value, [], signal === undefined ? {} : { signal })
-  }))
-  return { items: collected, models: adapters.flatMap((adapter) => ingestLogicalModels([adapter]).models),
-    failedSources, sourceCount: candidates.length }
+  const models = await groupLogicalModels(collected, kind, signal)
+  return { items: collected, models, failedSources, sourceCount: candidates.length }
 }
 
 /** The first installed version in a model field's unfiltered quick list. */
@@ -171,22 +205,25 @@ export async function firstModelFile(connection: DinksterConnection, kind: strin
 
 export function createModelInventory(options: ModelInventoryOptions) {
   const message = useAppMessage()
-  const page = createPageLoad<{
+  type InventorySnapshot = {
     settings: ModelSettingsState
     mounts: readonly MountDescriptor[]
     models: readonly LogicalModel[]
     observed: readonly AssetBrowserItem[]
     partialError: PageLoadError | undefined
-  }>()
-  const settings = () => page.value()?.settings
-  const mounts = () => page.value()?.mounts ?? []
-  const models = () => page.value()?.models ?? []
+  }
+  const page = createPageLoad<InventorySnapshot>()
+  const [progressive, setProgressive] = createSignal<InventorySnapshot>()
+  const active = () => page.value() ?? progressive()
+  const settings = () => active()?.settings
+  const mounts = () => active()?.mounts ?? []
+  const models = () => active()?.models ?? []
   const [jobs, setJobs] = createSignal<readonly ModelDownloadJob[]>([], {
     equals: (previous, next) => JSON.stringify(previous) === JSON.stringify(next),
   })
-  const observed = () => page.value()?.observed ?? []
-  const loading = () => page.value() === undefined && page.pending()
-  const partialError = () => page.value()?.partialError
+  const observed = () => active()?.observed ?? []
+  const loading = () => active() === undefined && page.pending()
+  const partialError = () => active()?.partialError
   const loadFailed = () => page.error() as PageLoadError | undefined
   let controller: AbortController | undefined
 
@@ -197,20 +234,33 @@ export function createModelInventory(options: ModelInventoryOptions) {
   })
 
   const read = async (connection: DinksterConnection, wantedKind: string | undefined, abort: AbortController) => {
+    const hadKnown = untrack(() => page.value() !== undefined)
+    const fallbackMessage = message(hadKnown ? 'assets.models.refreshFailed' : 'panel.modelsLoadFailed')
     try {
       const [nextSettings, discovered] = await Promise.all([connection.fetchModelSettings(), connection.listMounts()])
       abort.signal.throwIfAborted()
-      const { items, models, failedSources, sourceCount } = await loadModelFiles(connection, nextSettings, discovered, wantedKind, abort.signal)
+      const { items, models, failedSources, sourceCount } = await loadModelFiles(
+        connection, nextSettings, discovered, wantedKind, abort.signal,
+        (partial) => {
+          if (abort.signal.aborted || page.value() !== undefined) return
+          setProgressive({
+            settings: nextSettings, mounts: discovered, observed: partial.items,
+            models: partial.models, partialError: undefined,
+          })
+        },
+      )
       abort.signal.throwIfAborted()
-      const partialError = failedSources.size > 0 ? new PageLoadError(failedSources.size === sourceCount
-        ? message('panel.modelsLoadFailed')
-        : message('assets.models.partialFailure', { folders: nextSettings.locations
+      if (sourceCount > 0 && failedSources.size === sourceCount) {
+        throw new PageLoadError(fallbackMessage, true)
+      }
+      const partialError = failedSources.size > 0 ? new PageLoadError(
+        message('assets.models.partialFailure', { folders: nextSettings.locations
           .filter((location) => location.mounts.some((id) => failedSources.has(`mount:${id}`)))
           .map((location) => location.id).join(', ') }), true) : undefined
       return { settings: nextSettings, mounts: discovered, observed: items,
         models, partialError }
     } catch (cause) {
-      throw pageLoadFailure(cause, message('panel.modelsLoadFailed'))
+      throw pageLoadFailure(cause, fallbackMessage)
     }
   }
   const load = async (connection: DinksterConnection): Promise<void> => {
@@ -218,13 +268,18 @@ export function createModelInventory(options: ModelInventoryOptions) {
     const abort = new AbortController()
     controller = abort
     const wantedKind = options.kind?.()
-    await page.load(retainedPageRead(connection, JSON.stringify(['model-inventory', connection.principalGeneration.get(), wantedKind ?? '']), () => read(connection, wantedKind, abort)),
-      { cacheable: (answer) => answer.partialError === undefined })
+    try {
+      await page.load(retainedPageRead(connection, JSON.stringify(['model-inventory', connection.principalGeneration.get(), wantedKind ?? '']), () => read(connection, wantedKind, abort)),
+        { cacheable: (answer) => answer.partialError === undefined })
+    } finally {
+      if (controller === abort) setProgressive(undefined)
+    }
   }
   createEffect(() => {
     const connection = options.connection()
     useSignal(connection.principalGeneration)()
     options.kind?.()
+    setProgressive(undefined)
     untrack(() => options.onReset?.())
     onCleanup(connection.onMountsChanged(() => { void load(connection) }))
     onCleanup(connection.onLibraryChanged((kinds) => {

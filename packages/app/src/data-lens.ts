@@ -129,6 +129,11 @@ export interface RecordedTextOutput {
   readonly stale?: true
 }
 
+export interface RecordedTextOutputTargets {
+  readonly targets: readonly { readonly runtimeId: string; readonly outputId: string }[]
+  readonly stale?: true
+}
+
 /** Exactly one agreed inline string output, or null when attribution/value is ambiguous. */
 export function recordedTextOutputForNode(
   node: Pick<SceneNode, 'id' | 'isSubgraph'>,
@@ -145,6 +150,48 @@ export function recordedTextOutputForNode(
   )
   if (strings.length !== 1) return null
   return strings[0]!.stale ? { text: strings[0]!.value, stale: true } : { text: strings[0]!.value }
+}
+
+/**
+ * Runtime targets for a single recorded STRING output whose value was omitted
+ * from event summaries (above the engine inline cap), or null when inline,
+ * absent, or ambiguous across outputs.
+ */
+export function recordedTextOutputTargetsForNode(
+  node: Pick<SceneNode, 'id' | 'isSubgraph'>,
+  context: DataLensContext,
+  selectedOutputIds?: readonly string[],
+): RecordedTextOutputTargets | null {
+  if (node.isSubgraph) return null
+  const entries = entriesForNode(node.id, context)
+  if (entries === undefined || entries.length === 0) return null
+  const outputIds: string[] = []
+  for (const [, progress] of entries) {
+    for (const outputId of [...Object.keys(progress.outputs ?? {}), ...(progress.unmadeOutputs ?? [])]) {
+      if (selectedOutputIds !== undefined && !selectedOutputIds.includes(outputId)) continue
+      if (!outputIds.includes(outputId)) outputIds.push(outputId)
+    }
+  }
+  const candidates: { readonly outputId: string; readonly recorded: readonly (readonly [string, NodeProgress])[]; readonly nonInline: boolean }[] = []
+  for (const outputId of outputIds) {
+    if (entries.some(([, progress]) => progress.unmadeOutputs?.includes(outputId))) continue
+    const recorded = entries.filter(([, progress]) => progress.outputs?.[outputId] !== undefined)
+    if (recorded.length !== entries.length) continue
+    const summaries = recorded.map(([, progress]) => progress.outputs![outputId]!)
+    if (!summaries.every((summary) => summary.typeId === 'STRING')) continue
+    candidates.push({
+      outputId,
+      recorded,
+      nonInline: summaries.some((summary) => typeof summary.value !== 'string'),
+    })
+  }
+  if (candidates.length !== 1 || !candidates[0]!.nonInline) return null
+  const { outputId, recorded } = candidates[0]!
+  const exact =
+    context.frozen ||
+    (context.exactProducer !== undefined && recorded.every(([runtimeId]) => context.exactProducer!(runtimeId)))
+  const targets = recorded.map(([runtimeId]) => ({ runtimeId, outputId }))
+  return exact ? { targets } : { targets, stale: true }
 }
 
 /** How a node took part in the last run, as the one mark its header shows. */

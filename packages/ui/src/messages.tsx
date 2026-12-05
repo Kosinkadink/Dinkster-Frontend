@@ -65,8 +65,9 @@ export function ProductRefusal(props: Omit<JSX.HTMLAttributes<HTMLDivElement>, '
   compact?: boolean
   balanced?: boolean
   messageMaxHeight?: number
+  action?: JSX.Element
 }) {
-  const [local, attributes] = splitProps(props, ['children', 'onDismiss', 'compact', 'balanced', 'messageMaxHeight', 'ref'])
+  const [local, attributes] = splitProps(props, ['children', 'onDismiss', 'compact', 'balanced', 'messageMaxHeight', 'action', 'ref'])
   let element!: HTMLDivElement
   let copy!: HTMLSpanElement
   createEffect(() => { copy.style.maxHeight = local.messageMaxHeight === undefined ? '' : `${local.messageMaxHeight}px` })
@@ -75,9 +76,11 @@ export function ProductRefusal(props: Omit<JSX.HTMLAttributes<HTMLDivElement>, '
     element = node
     ;(local.ref as ((element: HTMLDivElement) => void) | undefined)?.(node)
   }} class="dinkster-refusal" role={attributes.role ?? 'alert'}
-    data-compact={local.compact ? '' : undefined} data-balanced={local.balanced ? '' : undefined}>
+    data-compact={local.compact ? '' : undefined} data-balanced={local.balanced ? '' : undefined}
+    data-action={local.action ? '' : undefined}>
     <span ref={copy}><Show when={!local.compact}><ProductIcon icon={TriangleAlert} /></Show>{local.children}</span>
     <ProductScrollbar target={() => copy} />
+    {local.action}
     <Show when={local.onDismiss}>{(dismiss) => <ProductIconButton icon={X} label="Dismiss refusal message" onClick={dismiss()} />}</Show>
   </div>
 }

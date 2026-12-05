@@ -750,6 +750,29 @@ function freshImportHelpers(rule: ReplacementRule, graph: GraphDef, nodeId: stri
  * later review.
  */
 export function importLitegraph(
+  ...args: Parameters<typeof importLitegraphSteps>
+): ImportLitegraphResult {
+  const steps = importLitegraphSteps(...args)
+  let step = steps.next()
+  while (!step.done) step = steps.next()
+  return step.value
+}
+
+/** The host decides when a conversion checkpoint gives other work a turn. */
+export async function importLitegraphAsync(
+  yieldControl: () => Promise<void>,
+  ...args: Parameters<typeof importLitegraphSteps>
+): Promise<ImportLitegraphResult> {
+  const steps = importLitegraphSteps(...args)
+  let step = steps.next()
+  while (!step.done) {
+    await yieldControl()
+    step = steps.next()
+  }
+  return step.value
+}
+
+function* importLitegraphSteps(
   input: JsonObject,
   resolve: SchemaResolver,
   upgrades: ComfyNodeUpgradeTable = COMFY_NODE_UPGRADES,
@@ -757,15 +780,17 @@ export function importLitegraph(
   /** Installed schemas; a frontend PrimitiveNode becomes one of their primitives. */
   schemas: Iterable<NodeSchema> = [],
   repeatLayout?: Parameters<typeof convertRepeatPairs>[4],
-): ImportLitegraphResult {
+): Generator<void, ImportLitegraphResult> {
   const available = [...schemas]
   const primitives = available.filter((schema) => primitiveOf(schema) !== undefined)
   const ingress = ownJson(input)
   if (!ingress.ok) return { diagnostics: [imp('error', 'import.notJson', `workflow rejected: ${ingress.reason}`)] }
+  yield
   const ambiguous = new Set<string>()
   const bySource = new Map<string, ComfyTranslation>()
   const sourceDiagnostics: Diagnostic[] = []
   for (const record of translations) {
+    yield
     const source = record.source ?? record.rule.from
     if (bySource.has(source)) ambiguous.add(source)
     if (record.rule.sourceBody === undefined) bySource.set(source, record)
@@ -787,6 +812,7 @@ export function importLitegraph(
   }
   for (const source of ambiguous) bySource.delete(source)
   const historical = historicalSourcesOf(ingress.value as JsonObject, bySource, resolve)
+  yield
   const importSchemas = new Map([...bySource].flatMap(([source, record]) => [
     [source, historical.interfaces.get(source) ?? { ...record.schema, type: source }] as const,
     ...(record.interfaces ?? [record.schema]).map((schema) => [schema.type, schema] as const),
@@ -801,6 +827,7 @@ export function importLitegraph(
   }, (graph, localResolve, definitions) =>
     importLitegraphGraph(graph, localResolve, definitions, upgrades, primitives))
   if (!result.document) return result
+  yield
   let document = result.document
   const diagnostics = [...sourceDiagnostics, ...result.diagnostics]
   for (const graph of Object.values(document.graphs)) for (const node of Object.values(graph.nodes)) {
@@ -812,6 +839,7 @@ export function importLitegraph(
   const repeated = convertRepeatPairs(document, repeatRules, available, resolveForImport, repeatLayout)
   document = repeated.document
   diagnostics.push(...repeated.diagnostics)
+  yield
   const mutable = JSON.parse(JSON.stringify(document)) as JsonObject
   const mapped = new Set<string>()
   const convertLists = (graphId: string): void => {
@@ -827,6 +855,7 @@ export function importLitegraph(
   for (const [graphId, graph] of Object.entries(document.graphs)) {
     const pending = Object.values(graph.nodes).map((node) => ({ nodeId: node.id as string, sources: [] as string[], sourceClass: node.type }))
     for (let index = 0; index < pending.length; index++) {
+      yield
       const { nodeId, sources, sourceClass } = pending[index]!
       const node = document.graphs[graphId]!.nodes[nodeId]
       if (node === undefined || repeated.keptNodes.get(graphId)?.has(nodeId)) continue
@@ -940,6 +969,7 @@ export function importLitegraph(
   for (const graph of Object.values(document.graphs)) {
     const connectivity = buildGraphConnectivity(graph)
     for (const node of Object.values(graph.nodes)) {
+      yield
       const schema = resolveForImport(node.type)
       if (schema === undefined) continue
       const labels = Object.fromEntries(elabInputsOf(elaborateInterface(schema, node, connectivity(node.id)))
@@ -952,6 +982,7 @@ export function importLitegraph(
     }
   }
   document = snapshots.result().doc
+  yield
   const retained = ownJson({ ...document,
     lineage: `lg-${fnv1a(JSON.stringify(ingress.value))}` as WorkflowDocument['lineage'],
     ext: { ...document.ext, 'importer.comfyWorkflow': ingress.value },

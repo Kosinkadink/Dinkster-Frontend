@@ -122,6 +122,11 @@ export function uniqueProblemDiagnostics(diagnostics: readonly Diagnostic[], doc
   const seen = new Set<string>()
   return diagnostics.filter((diagnostic) => {
     if (isObsoleteLayoutDiagnostic(diagnostic)) return false
+    // Run snapshots retain missing-node warnings after Undo restores the node.
+    const source = diagnostic.code === 'boundary.danglingNode' ? diagnostic.data?.['boundarySource'] : undefined
+    if (document !== undefined && source !== null && typeof source === 'object' && !Array.isArray(source) &&
+      'graphId' in source && typeof source.graphId === 'string' && 'nodeId' in source && typeof source.nodeId === 'string' &&
+      document.graphs[source.graphId]?.nodes[source.nodeId] !== undefined) return false
     if (engineCheck(diagnostic) && diagnosticNodeTargets(diagnostic, document)
       .some((target) => blockedNodes.has(occurrenceKey(target) ?? ''))) return false
     if (diagnostic.code === 'schema.unresolvedType' && notInstalled.has(diagnostic.data?.['nodeType'])) return false
@@ -149,7 +154,8 @@ export function uniqueProblemDiagnostics(diagnostics: readonly Diagnostic[], doc
     const wireMismatch = diagnostic.code === 'solve.linkMismatch' || diagnostic.code === 'compile.inputTypeMismatch' ||
       diagnostic.code === 'solve.listIntoScalar' || diagnostic.code === 'solve.scalarIntoList'
     const rule = diagnostic.code === 'node.rule.failed' ? diagnostic.data?.['rule'] : undefined
-    if (!typeConflict && !wireMismatch && rule === undefined) return true
+    const retained = diagnostic.code === 'elab.group.retainedOutputs' ? diagnostic.data?.['construct'] : undefined
+    if (!typeConflict && !wireMismatch && rule === undefined && retained === undefined) return true
     const occurrence = diagnostic.anchor?.occurrence
     const ref = diagnostic.refs?.find((entry) => entry.nodeId !== undefined)
     const resolved = occurrence === undefined || document === undefined ? undefined : resolveNodeOccurrence(document, occurrence)
@@ -162,7 +168,7 @@ export function uniqueProblemDiagnostics(diagnostics: readonly Diagnostic[], doc
           diagnostic.anchor?.port?.port ?? ref?.portId,
           ...(wireMismatch ? [diagnostic.data?.['sourceNode'], diagnostic.data?.['sourcePort']] : []),
           diagnostic.data?.['nodeMessage'] ?? diagnostic.message]
-        : ['rule', rule])])
+        : retained !== undefined ? ['retained-outputs', retained] : ['rule', rule])])
     if (seen.has(key)) return false
     seen.add(key)
     return true
