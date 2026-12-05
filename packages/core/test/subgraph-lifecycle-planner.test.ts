@@ -532,6 +532,37 @@ describe('occurrence topology lifecycle guards', () => {
       expect(session.redo()).toBe(true)
       expect(session.doc).toEqual(wrapped)
     }
+    for (const withSource of [false, true]) for (const nested of [false, true]) {
+      const initial = flattenDocument()
+      initial.graphs.body.nodes.a.type = 'BodyNode'
+      delete initial.graphs.root.links.tap
+      initial.graphs.root.boundary = boundaryOf([], boundaryItems(initial.graphs.root.boundary, 'outputs'))
+      initial.graphs.root.nodes.occurrence.region = { kind: 'repeat', countPort: '$times' }
+      const owner = { instancePath: nested ? ['shell' as never] : [], node: 'occurrence' as never }
+      if (nested) {
+        initial.graphs.wrapper = graph({ id: 'wrapper' as never, nodes: {
+          shell: { id: 'shell' as never, type: '#root', values: {} },
+        } })
+        initial.view.graphs.wrapper = { nodes: { shell: {} } }
+        ;(initial as { root: string }).root = 'wrapper'
+      }
+      const projected = effectiveOccurrenceTopology(initial, flattenResolver, owner).projectedParentLinks
+      initial.occurrenceTopologies = { [occurrenceKey(owner)]: {
+        owner, bodyGraph: 'body', nextOrdinal: 0, links: {},
+        suppressedDeliveries: projected.flatMap(({ identity }) => identity.kind === 'parentLeg'
+          ? [{ kind: 'projectedLeg', delivery: identity.delivery, route: identity.route }] : []),
+      } }
+      expect(projected.length).toBeGreaterThan(0)
+      const session = createLocalSession(initial, coreCommandRegistry())
+      const outcome = session.dispatch(extractInvocation(initial, 'root',
+        withSource ? ['occurrence', 'source'] : ['occurrence'], owner.instancePath))
+      expect(outcome.ok, JSON.stringify(outcome.diagnostics)).toBe(true)
+      const topology = Object.values(session.doc.occurrenceTopologies!)[0]!
+      const after = effectiveOccurrenceTopology(session.doc, flattenResolver, topology.owner)
+      expect(after.diagnostics.filter((diagnostic) => diagnostic.severity === 'error')).toEqual([])
+      expect(after.projectedParentLinks).toEqual([])
+      expect(checkDocument(session.doc)).toEqual([])
+    }
   })
 })
 

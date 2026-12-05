@@ -68,7 +68,7 @@ import { belongsToGroup, initialGroupMembership, remapGroupMembership } from '..
 import { decodeModePanelConfig, MODE_PANEL_TYPE } from '../surfaces/mode-panel.js'
 import { planSubgraphDefinitionCleanup } from '../lifecycle/definition-cleanup.js'
 import { NET_VIEWS_EXT_KEY, netViewToJson, parseNetViewPosition, type NetViewGeometry } from '../format/net-views.js'
-import { boundaryButtons, boundaryItems, boundaryOf, mapBoundaryItems, withBoundaryItems, type BoundaryButtonEntry } from '../format/document.js'
+import { boundaryBindingKey, boundaryButtons, boundaryItems, boundaryOf, mapBoundaryItems, suppressedDeliveryKey, withBoundaryItems, type BoundaryButtonEntry } from '../format/document.js'
 
 const err = (code: string, message: string): Diagnostic => diag('error', 'command', code, message)
 const warn = (code: string, message: string): Diagnostic => diag('warning', 'command', code, message)
@@ -129,7 +129,6 @@ function occurrenceEndpointIntersectsSelection(
   graphId: string,
   selection: LifecycleSelection,
   doc: WorkflowDocument,
-  movingOwner = false,
 ): boolean {
   const nodes = new Set(selection.nodeIds)
   const endpointSelected = (value: LinkEndpoint): boolean => {
@@ -137,7 +136,7 @@ function occurrenceEndpointIntersectsSelection(
     return selection.rerouteIds.includes(value.reroute)
   }
   if (endpoint.kind === 'body') return topologyBody === graphId && endpointSelected(endpoint.endpoint)
-  return (!movingOwner && occurrenceRefIntersectsNodes(doc, endpoint.occurrence, graphId, nodes)) ||
+  return occurrenceRefIntersectsNodes(doc, endpoint.occurrence, graphId, nodes) ||
     endpoint.route.some((leg) => leg.graph === graphId && isNodeBoundaryBinding(leg.binding) && nodes.has(leg.binding.node))
 }
 
@@ -151,11 +150,13 @@ function extractionIntersectsOccurrenceTopology(
   const selectedNodes = new Set(selection.nodeIds)
   for (const topology of Object.values(doc.occurrenceTopologies ?? {})) {
     if (occurrenceKey(topology.owner) === excludedTopologyKey) continue
-    const movingOwner = moveWholeOwners && occurrenceRefIntersectsNodes(doc, topology.owner, graphId, selectedNodes)
-    if (!movingOwner && occurrenceRefIntersectsNodes(doc, topology.owner, graphId, selectedNodes)) return true
+    if (occurrenceRefIntersectsNodes(doc, topology.owner, graphId, selectedNodes)) {
+      if (moveWholeOwners) continue
+      return true
+    }
     for (const link of Object.values(topology.links)) {
-      if (occurrenceEndpointIntersectsSelection(link.from, topology.bodyGraph, graphId, selection, doc, movingOwner) ||
-          occurrenceEndpointIntersectsSelection(link.to, topology.bodyGraph, graphId, selection, doc, movingOwner)) return true
+      if (occurrenceEndpointIntersectsSelection(link.from, topology.bodyGraph, graphId, selection, doc) ||
+          occurrenceEndpointIntersectsSelection(link.to, topology.bodyGraph, graphId, selection, doc)) return true
     }
     for (const suppression of topology.suppressedDeliveries ?? []) {
       if (suppression.kind === 'link' && topology.bodyGraph === graphId) {
@@ -762,10 +763,13 @@ const subgraphExtract: CommandDefinition = {
 
     const parentLinks: Record<string, LinkData> = { ...parent.links }
     const innerLinks: Record<string, LinkData> = {}
+    const innerLinkIds = new Map<string, string>()
+    const retainedInputLinks = new Map<string, string>()
     for (const cut of audit.links) {
       if (cut.kind === 'internal') {
         delete parentLinks[cut.id]
         const id = innerAllocator.mint('l')
+        innerLinkIds.set(cut.id, id)
         innerLinks[id] = {
           ...parent.links[cut.id]!,
           id: asLinkId(id),
@@ -784,7 +788,10 @@ const subgraphExtract: CommandDefinition = {
       })
       const retained = inputLinkForGroup(group, groupLinks.map((cut) => parent.links[cut.id]!))
       if (retained === undefined) throw new Error('subgraph.extract: planned input link is missing')
-      for (const cut of groupLinks) delete parentLinks[cut.id]
+      for (const cut of groupLinks) {
+        delete parentLinks[cut.id]
+        retainedInputLinks.set(cut.id, retained.id)
+      }
       parentLinks[retained.id] = { ...retained, to: parentPort(occurrenceId, inputNames[index]!.id) }
     }
     for (const cut of audit.outputs) {
@@ -1046,18 +1053,85 @@ const subgraphExtract: CommandDefinition = {
       }
     }
     if (doc.occurrenceTopologies !== undefined) {
+      const movedBinding = (binding: BoundaryBinding): BoundaryBinding => remapBinding(binding, nodeIds, rerouteIds)
+      const innerLeg = (side: 'inputs' | 'outputs', binding: BoundaryBinding): BoundaryRouteLeg => {
+        const mapped = movedBinding(binding)
+        const items = side === 'inputs' ? innerBoundaryInputs : innerBoundaryOutputs
+        const item = items.find((item) => [item.binds, ...(item.alsoBinds ?? [])]
+          .some((candidate) => boundaryBindingKey(candidate) === boundaryBindingKey(mapped)))!
+        return { graph: asGraphDefId(freshGraphId), boundaryId: item.id, binding: mapped }
+      }
+      const moveRoute = (route: readonly BoundaryRouteLeg[], side: 'inputs' | 'outputs'): BoundaryRouteLeg[] => route.flatMap((leg) => {
+        if (leg.graph !== graphId || !isNodeBoundaryBinding(leg.binding) || !nodeIds.has(leg.binding.node)) return [leg]
+        const inner = innerLeg(side, leg.binding)
+        const item = boundaryItems(parentBoundary, side).find((item) => item.id === leg.boundaryId)!
+        const binding = [item.binds, ...(item.alsoBinds ?? [])].find((binding) =>
+          isNodeBoundaryBinding(binding) && binding.node === occurrenceId && binding.kind !== 'widgetTap' && binding.port === inner.boundaryId)!
+        return [{ ...leg, binding }, inner]
+      })
       const topologies = Object.fromEntries(Object.values(doc.occurrenceTopologies).map((topology) => {
         const owner = moveOwner(topology.owner)
-        const moveEndpoint = (endpoint: OccurrenceLinkEndpoint): OccurrenceLinkEndpoint => endpoint.kind === 'body'
-          ? endpoint : { ...endpoint, occurrence: moveOwner(endpoint.occurrence) }
-        return [occurrenceKey(owner), owner === topology.owner ? topology : {
+        if (owner === topology.owner) return [occurrenceKey(owner), topology]
+        const depth = occurrenceGraphDepth(doc, topology.owner, graphId)!
+        const branch = topology.owner.instancePath[depth] ?? topology.owner.node
+        const moveEndpoint = (endpoint: OccurrenceLinkEndpoint, side: 'inputs' | 'outputs'): OccurrenceLinkEndpoint => endpoint.kind === 'body'
+          ? endpoint : { ...endpoint, occurrence: moveOwner(endpoint.occurrence), route: moveRoute(endpoint.route, side) }
+        const moveSuppression = (suppression: SuppressedDelivery): SuppressedDelivery => {
+          if (suppression.kind !== 'projectedLeg') return suppression
+          const delivery = suppression.delivery
+          if (delivery.graph !== graphId) {
+            // The delivery stays above the new wall, but its route gains a hop.
+            const first = suppression.route.find((leg) => leg.graph === graphId)
+            const side = first !== undefined && boundaryItems(parent.boundary, 'inputs').some((item) => item.id === first.boundaryId &&
+              [item.binds, ...(item.alsoBinds ?? [])].some((binding) => boundaryBindingKey(binding) === boundaryBindingKey(first.binding)))
+              ? 'inputs' : 'outputs'
+            return { ...suppression, route: moveRoute(suppression.route, side) }
+          }
+          const link = delivery.kind === 'link' ? parent.links[delivery.linkId] : undefined
+          const net = delivery.kind === 'netSink' ? parent.nets[delivery.netId] : undefined
+          const from = link?.from ?? net?.source
+          const to = link?.to ?? (delivery.kind === 'netSink' ? delivery.to : undefined)
+          const source = from !== undefined && isPortEndpoint(from) && from.node === branch && from.port === suppression.route[0]?.boundaryId
+          const endpoint = source ? from! : to!
+          const movedId = delivery.kind === 'link' ? innerLinkIds.get(delivery.linkId) : innerNetIds.get(delivery.netId)
+          const internal = delivery.kind === 'link'
+            ? movedId !== undefined
+            : movedId !== undefined && nodeIds.has(delivery.to.node)
+          if (internal) return {
+            ...suppression,
+            delivery: delivery.kind === 'link'
+              ? { ...delivery, graph: asGraphDefId(freshGraphId), linkId: asLinkId(movedId!) }
+              : { ...delivery, graph: asGraphDefId(freshGraphId), netId: asNetId(movedId!), to: remapPort(delivery.to, nodeIds) },
+          }
+          const inner = innerLeg(source ? 'outputs' : 'inputs', { kind: 'port', ...endpoint as PortRef })
+          return { ...suppression, delivery: delivery.kind === 'link'
+            ? { ...delivery, linkId: asLinkId(retainedInputLinks.get(delivery.linkId) ?? delivery.linkId) }
+            : { ...delivery, ...(source ? {} : { to: parentPort(occurrenceId, inner.boundaryId) }) },
+            route: [inner, ...suppression.route] }
+        }
+        return [occurrenceKey(owner), {
           ...topology, owner,
           links: Object.fromEntries(Object.entries(topology.links).map(([key, link]) => [key, {
-            ...link, from: moveEndpoint(link.from), to: moveEndpoint(link.to),
+            ...link, from: moveEndpoint(link.from, 'outputs'), to: moveEndpoint(link.to, 'inputs'),
           }])),
+          ...(topology.suppressedDeliveries === undefined ? {} : {
+            suppressedDeliveries: topology.suppressedDeliveries.map(moveSuppression)
+              .sort((a, b) => compareStrings(suppressedDeliveryKey(a), suppressedDeliveryKey(b))),
+          }),
         }]
       }))
       tx.set(['occurrenceTopologies'], topologies as unknown as Json)
+      if (doc.view.occurrenceReroutes !== undefined) {
+        const views = { ...doc.view.occurrenceReroutes }
+        for (const [key, topology] of Object.entries(doc.occurrenceTopologies)) {
+          const owner = moveOwner(topology.owner)
+          if (owner === topology.owner || views[key] === undefined) continue
+          const view = views[key]!
+          delete views[key]
+          views[occurrenceKey(owner)] = view
+        }
+        tx.set(['view', 'occurrenceReroutes'], views as unknown as Json)
+      }
     }
     for (const [key, state] of Object.entries(doc.occurrenceListCounts ?? {})) {
       const depth = occurrenceGraphDepth(doc, state.owner, graphId)
