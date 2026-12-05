@@ -962,7 +962,9 @@ test('A reopened workflow shows no missing node until the node definitions arriv
   })
   await expect(page.getByTestId('graph-canvas')).toHaveCount(0)
   release()
-  await expect.poll(drawn).toEqual({
+  // Cold scene-worker readiness measured 3.171s hosted and 8.461s on one CPU;
+  // 30s leaves over 3x margin without changing the catalog-ordering assertions.
+  await expect.poll(drawn, { timeout: 30_000 }).toEqual({
     schemas: 'ready', nodes: { source: 'resolved', sink: 'resolved', absent: 'missing' }, problems: 1,
   })
 })

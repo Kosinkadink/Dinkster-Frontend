@@ -378,11 +378,11 @@ const dynamicSpecializeSlot: CommandDefinition = {
   run(doc, params, tx) {
     if (!isObj(params) || typeof params.nodeId !== 'string' || typeof params.construct !== 'string' ||
       params.construct.length === 0 || typeof params.variant !== 'string')
-      return [err('params.invalid', 'Input kind requires a graph, node, input and choice.')]
+      return [err('params.invalid', 'Could not change the input kind. Choose an input kind and try again.')]
     const def = graphOf(doc, params.graphId)
-    if (!def) return [err('graph.missing', `dynamic.specializeSlot: unknown graph '${String(params.graphId)}'`)]
+    if (!def) return [err('graph.missing', 'Could not change the input kind because this workflow is no longer available.')]
     const node = def.nodes[params.nodeId]
-    if (!node) return [err('node.missing', `dynamic.specializeSlot: unknown node '${params.nodeId}'`)]
+    if (!node) return [err('node.missing', 'Could not change the input kind because this node is no longer available.')]
     const next = editState(node.dynamic, params.construct, { selected: params.variant })
     if (JSON.stringify(next) === JSON.stringify(node.dynamic ?? {})) return []
     tx.set(['graphs', params.graphId as string, 'nodes', params.nodeId, 'dynamic'], next as unknown as Json)
