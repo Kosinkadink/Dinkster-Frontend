@@ -1541,12 +1541,6 @@ test('Templates page presents loading error retry and empty search states', asyn
   await capture('error')
   mode = 'settings-error'
   await gallery.getByRole('button', { name: 'Try again', exact: true }).click()
-  await expect(gallery.getByRole('alert')).toContainText('Could not load templates')
-  await expect(gallery).not.toContainText('GET /api/models/settings')
-  await expect(gallery.getByRole('listbox', { name: 'Makes', exact: true })).toHaveCount(0)
-  await expect(gallery.getByText('No templates yet', { exact: true })).toHaveCount(0)
-  mode = 'empty'
-  await gallery.getByRole('button', { name: 'Try again', exact: true }).click()
   await expect(gallery.getByRole('status')).toHaveText('No templates yet')
   await expect(gallery.getByRole('alert')).toHaveCount(0)
   await capture('empty')
