@@ -343,7 +343,12 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
       if (listStates().workflow !== 'loading') heights.set(heightKey(), workflowSource.offsetHeight)
     }
     const listObserver = new ResizeObserver(rememberHeight)
+    rememberHeight()
     if (workflowSource) listObserver.observe(workflowSource)
+    createEffect(() => {
+      const height = reserveWorkflow() ? heights.get(heightKey()) : undefined
+      if (workflowSource) workflowSource.style.minHeight = height === undefined ? '' : `${height}px`
+    })
     createEffect(() => {
       displayScope()
       listStates().workflow
@@ -352,17 +357,27 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
         rememberHeight()
       })
     })
+    let openingTop: number | undefined
     const fitPanelToViewport = (): void => {
       if (panel === undefined) return
       const zoom = Number.parseFloat(getComputedStyle(document.documentElement).zoom) || 1
-      const header = panel.closest('dialog')?.querySelector<HTMLElement>('.dock-header')
+      const dialog = panel.closest<HTMLDialogElement>('dialog[data-modal="collab"]')
+      const header = dialog?.querySelector<HTMLElement>('.dock-header')
       const headerHeight = (header?.getBoundingClientRect().height ?? 40) / zoom
-      panel.style.maxHeight = `${Math.max(160, window.innerHeight / zoom - headerHeight - 32)}px`
+      let top = 0
+      if (dialog?.open) {
+        openingTop ??= dialog.getBoundingClientRect().top / zoom
+        top = Math.min(openingTop, Math.max(8, window.innerHeight / zoom - headerHeight - 192))
+        dialog.style.marginTop = `${top}px`
+        dialog.style.marginBottom = 'auto'
+      }
+      panel.style.maxHeight = `${Math.max(160, window.innerHeight / zoom - top - headerHeight - 32)}px`
     }
     const rootStyleObserver = new MutationObserver(fitPanelToViewport)
     rootStyleObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] })
     window.addEventListener('resize', fitPanelToViewport)
     fitPanelToViewport()
+    queueMicrotask(fitPanelToViewport)
     onCleanup(() => {
       live = false
       refreshRevision += 1
@@ -618,9 +633,7 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
         <Show when={backend() !== undefined}><div class="collab-sources">
         <For each={backend() === undefined ? [] : sources()}>{(source) => (
         <div ref={(element) => { if (source === 'workflow') workflowSource = element }} class="collab-source" data-source={source}
-          data-reserved={source === 'workflow' && reserveWorkflow() || undefined}
-          style={source === 'workflow' && reserveWorkflow() && heights.has(heightKey())
-            ? { 'min-height': `${heights.get(heightKey())}px` } : undefined}>
+          data-reserved={source === 'workflow' && reserveWorkflow() || undefined}>
         <div class="collab-source-status">
         <Show when={listStates()[source] === 'loading' && pages[source].loading()}>
           <div class="collab-source-feedback" data-testid="collab-loading" aria-live="polite"><span class="dinkster-description" role="status">{message(source === 'board' ? 'collab.loadingBoards' : 'collab.loading')}</span></div>
