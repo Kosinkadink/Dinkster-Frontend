@@ -23,9 +23,18 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
       const frame = scene.nodes.find((node) => node.id === id && node.source === undefined)
       if (frame?.frame === undefined) continue
       const gap = input(after, graphId).tokens.padX * 2
+      const uncoveredBoundaries = scene.boundaryNodes.filter((node) => node.x >= frame.x + frame.layout.width ||
+        node.x + node.layout.width <= frame.x || node.y >= frame.y + frame.layout.height ||
+        node.y + node.layout.height <= frame.y)
       const distances = { left: 0, right: 0, top: 0, bottom: 0 }
-      const displaced = scene.nodes.flatMap((node) => {
-        if (node.id === id || node.source !== undefined || node.x >= frame.x + frame.layout.width ||
+      const candidates = [
+        ...scene.nodes.filter((node) => node.id !== id && node.source === undefined).map((node) => ({
+          ...node, boundary: undefined, headerOffset: (node.frame?.stripHeight ?? 0) + (node.frame?.headerExtra ?? 0),
+        })),
+        ...scene.boundaryNodes.map((node) => ({ ...node, id: node.side, boundary: node.side, headerOffset: 0 })),
+      ]
+      const displaced = candidates.flatMap((node) => {
+        if (node.x >= frame.x + frame.layout.width ||
           node.x + node.layout.width <= frame.x || node.y >= frame.y + frame.layout.height ||
           node.y + node.layout.height <= frame.y) return []
         const choices = [
@@ -33,18 +42,40 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
           { side: 'right' as const, distance: frame.x + frame.layout.width - node.x + gap },
           { side: 'top' as const, distance: node.y + node.layout.height - frame.y + gap },
           { side: 'bottom' as const, distance: frame.y + frame.layout.height - node.y + gap },
-        ].sort((a, b) => a.distance - b.distance)
-        const { side, distance } = choices[0]!
+        ].map((choice) => {
+          if (node.boundary === undefined) return { ...choice, extraX: 0 }
+          // Above/below boxes keep their wires outside the wall's unrelated pins and header.
+          const extraX = choice.side === 'top' || choice.side === 'bottom' ? node.boundary === 'outputs'
+            ? Math.max(0, frame.x + frame.layout.width + gap - node.x)
+            : Math.min(0, frame.x - node.layout.width - gap - node.x) : 0
+          let distance = Math.max(choice.distance, distances[choice.side])
+          for (const other of uncoveredBoundaries) {
+            const x = node.x + extraX + (choice.side === 'left' ? -distance : choice.side === 'right' ? distance : 0)
+            const y = node.y + (choice.side === 'top' ? -distance : choice.side === 'bottom' ? distance : 0)
+            if (x >= other.x + other.layout.width || x + node.layout.width <= other.x ||
+              y >= other.y + other.layout.height || y + node.layout.height <= other.y) continue
+            // An uncovered box stays put; choose the shortest route that also clears it.
+            distance = choice.side === 'left' ? node.x + node.layout.width - other.x + gap :
+              choice.side === 'right' ? other.x + other.layout.width - node.x + gap :
+              choice.side === 'top' ? node.y + node.layout.height - other.y + gap :
+              other.y + other.layout.height - node.y + gap
+          }
+          return { ...choice, distance, extraX }
+        }).sort((a, b) => Math.hypot(a.distance, a.extraX) - Math.hypot(b.distance, b.extraX))
+        const { side, distance, extraX } = choices[0]!
         distances[side] = Math.max(distances[side], distance)
-        return [{ node, side }]
+        return [{ node, side, extraX }]
       })
       // As with Repeat, each side keeps its arrangement rather than packing individual nodes.
-      const neighbours = Object.fromEntries(displaced.map(({ node, side }) => [node.id, {
-        x: node.x + (side === 'left' ? -distances.left : side === 'right' ? distances.right : 0),
-        y: node.y + (node.frame?.stripHeight ?? 0) + (node.frame?.headerExtra ?? 0) +
+      const position = ({ node, side, extraX }: typeof displaced[number]) => ({
+        x: node.x + extraX + (side === 'left' ? -distances.left : side === 'right' ? distances.right : 0),
+        y: node.y + node.headerOffset +
           (side === 'top' ? -distances.top : side === 'bottom' ? distances.bottom : 0),
-      }]))
-      if (displaced.length > 0) room.push({ command: 'view.setSubgraphFrame', params: { graphId, nodeId: id, open: true, neighbours } })
+      })
+      const neighbours = Object.fromEntries(displaced.filter(({ node }) => node.boundary === undefined).map((entry) => [entry.node.id, position(entry)]))
+      const boundaryNeighbours = Object.fromEntries(displaced.filter(({ node }) => node.boundary !== undefined).map((entry) => [entry.node.boundary!, position(entry)]))
+      if (displaced.length > 0) room.push({ command: 'view.setSubgraphFrame', params: { graphId, nodeId: id, open: true, neighbours,
+        ...(Object.keys(boundaryNeighbours).length === 0 ? {} : { boundaryNeighbours }) } })
     }
   }
   const editsBoundary = (edit: CommandInvocation): boolean => edit.command.startsWith('boundary.') ||
