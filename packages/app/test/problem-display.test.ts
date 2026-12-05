@@ -500,6 +500,22 @@ describe('problemDisplay', () => {
       expect(`${lines[0]!.rowName?.text}: ${messagePlainText(lines[0]!.message)}`, scenario).toBe(`Shared value: ${message}`)
       if (!gone) expect(lines[0]!.message, scenario).toContainEqual({ kind: 'node', text: 'Renamed worker' })
       expect(messagePlainText(lines[0]!.message), scenario).not.toMatch(/\[|StoredWork|exposed|removed|items\.lost|boundary|port/u)
+      if (gone) {
+        const repeated: WorkflowDocument = { ...doc, graphs: { ...doc.graphs,
+          g0: { ...doc.graphs.g0!, nodes: { ...doc.graphs.g0!.nodes,
+            instance: { ...doc.graphs.g0!.nodes.instance!, region: { kind: 'repeat', countPort: '$times' }, values: { $times: 2 } },
+          } },
+          inner: { ...doc.graphs.inner!, keepUnusedPins: true, boundary: { body: [
+            ...doc.graphs.inner!.boundary!.body,
+            ...(output ? [] : [{ kind: 'output' as const, id: 'result', binds: { kind: 'port' as const, node: asNodeId('good'), port: asPortId('available') } }]),
+          ] } },
+        }, occurrenceTopologies: { instance: { owner: { instancePath: [], node: asNodeId('instance') }, bodyGraph: asGraphDefId('inner'), links: {}, nextOrdinal: 0 } } }
+        const compiled = compile({ document: repeated, revision: 0, resolve, scope: { kind: 'full' },
+          connection: asConnectionId('local'), schemaHash: 'test', graphFeatures: ['regions'] })
+        const findings = compiled.ok ? compiled.artifact.diagnostics : compiled.diagnostics
+        const displayed = groupNodeProblems(findings, repeated, 'g0', [])
+        expect(displayed.flatMap((group) => group.lines).map((line) => line.diagnostic.code), scenario).toEqual(['boundary.danglingNode'])
+      }
     }
   })
 

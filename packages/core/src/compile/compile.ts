@@ -1187,6 +1187,12 @@ function compileImpl(
     if (node.mode === 'bypassed' && !readField) return 'bypassed'
     const childId = subgraphDefIdOf(node.type)
     if (childId !== undefined) {
+      const child = graphOf(childId)
+      const match = matchBoundaryItem(boundaryItems(child?.boundary, 'inputs'), ref)
+      const problem = match.ok ? boundaryProblem(defId, node, match.item.id) : undefined
+      // A missing retained target is absent for ordinary and repeating frames alike.
+      const missingSingleTarget = problem?.code === 'boundary.danglingNode' && match.ok && match.item.alsoBinds === undefined
+      if (missingSingleTarget && match.item.binds.kind !== 'unbound' && child?.nodes[match.item.binds.node] === undefined) return []
       const regionRuntimeId = occurrenceKey({ instancePath: path, node: node.id })
       if (node.region !== undefined && openRegion !== regionRuntimeId) {
         const schema = resolveNode(defId, node)
@@ -1204,9 +1210,7 @@ function compileImpl(
         if (routeIsSuppressed(path, delivery, boundaryRoute)) return []
         return [{ runtimeId: regionRuntimeId, occ: { instancePath: path, node: node.id }, graphId: asGraphDefId(defId), inputId: input.spec.id, input }]
       }
-      const child = graphOf(childId)
       // Boundary item selection goes through the ONE matcher (crossing.ts).
-      const match = matchBoundaryItem(boundaryItems(child?.boundary, 'inputs'), ref)
       if (!child || !match.ok) {
         const ambiguous = child && !match.ok && match.code === 'ambiguous'
         sink.push(diag(
@@ -1221,10 +1225,7 @@ function compileImpl(
         return undefined
       }
       const item = match.item
-      const problem = boundaryProblem(defId, node, item.id)
       // Follow single routes through nested walls; malformed fan-out still fails at its own wall.
-      const missingSingleTarget = problem?.code === 'boundary.danglingNode' && item.alsoBinds === undefined
-      if (missingSingleTarget && item.binds.kind !== 'unbound' && child.nodes[item.binds.node] === undefined) return []
       if (problem !== undefined && !missingSingleTarget) {
         if (problem.inactive) return []
         sink.push(diag('error', 'compile', problem.code, problem.message, { anchor: anchorOf(path, node.id), refs: [{ graphId: defId, nodeId: node.id, portId: item.id, direction: 'input' }],
@@ -1341,6 +1342,10 @@ function compileImpl(
     if (node.mode === 'bypassed') return { bypass: { path, defId, ref } }
     const childId = subgraphDefIdOf(node.type)
     if (childId !== undefined) {
+      const child = graphOf(childId)
+      const match = matchBoundaryItem(boundaryOutputCandidates(child?.boundary), ref)
+      const problem = match.ok ? boundaryProblem(defId, node, match.item.id) : undefined
+      if (problem?.code === 'boundary.danglingNode') return 'absent'
       const regionRuntimeId = occurrenceKey({ instancePath: path, node: node.id })
       if (node.region !== undefined && openRegion !== regionRuntimeId) {
         const schema = resolveNode(defId, node)
@@ -1358,8 +1363,6 @@ function compileImpl(
         }
         return { runtimeId: regionRuntimeId, outputIndex }
       }
-      const child = graphOf(childId)
-      const match = matchBoundaryItem(boundaryOutputCandidates(child?.boundary), ref)
       if (!child || !match.ok) {
         const ambiguous = child && !match.ok && match.code === 'ambiguous'
         sink.push(diag(
@@ -1374,9 +1377,7 @@ function compileImpl(
         return undefined
       }
       const item = match.item
-      const problem = boundaryProblem(defId, node, item.id)
       if (problem !== undefined) {
-        if (problem.code === 'boundary.danglingNode') return 'absent'
         if (problem.inactive) {
           markMuted(defId, node)
           lastMutedReason = problem.message
@@ -3334,6 +3335,8 @@ function compileImpl(
     outputId: string,
     endpoint?: LinkEndpoint,
   ): { readonly node: string; readonly output: string } | undefined => {
+    if (endpoint === undefined && outputId !== region.node.region?.continueOutput && outputId !== region.node.region?.untilOutput &&
+      boundaryProblem(region.parentDefId, region.node, outputId)?.code === 'boundary.danglingNode') return undefined
     const source = endpoint !== undefined
       ? { structuralSource: { path: region.childPath, defId: region.childId, endpoint } }
       : resolveOutputPort(
