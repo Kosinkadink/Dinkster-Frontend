@@ -114,7 +114,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
       interrupt: unavailable, openLink: unavailable, random: unavailable,
     }
     const numbers = (document: WorkflowDocument): readonly StoredNumberFix[] => input.checkNumbers
-      ? scanWorkflowProblems({ ...input, schemas, document }, reads, true).fixes.filter((fix): fix is StoredNumberFix => fix.kind === 'number') : []
+      ? scanWorkflowProblems({ ...input, schemas, document, numbersOnly: true }, reads).fixes.filter((fix): fix is StoredNumberFix => fix.kind === 'number') : []
     const rules = (document: WorkflowDocument): readonly StoredRuleFix[] => input.checkItems
       ? scanWorkflowProblems({ ...input, schemas, document }, reads).fixes.filter((fix): fix is StoredRuleFix => fix.kind === 'rule' && fix.automaticFix === 'itemOutsideList') : []
     analysis = { parts: onEditParts(input.document, result.doc, invocation, host, input.path),
