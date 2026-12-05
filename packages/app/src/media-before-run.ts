@@ -56,6 +56,9 @@ export interface MediaPassThrough {
 
 const passThroughs = new Map<string, MediaPassThrough>()
 
+/** The declared editor's existing media transform, shared by pictures and facts. */
+export const mediaPassThroughOf = (widgetType: string): MediaPassThrough | undefined => passThroughs.get(widgetType)
+
 /** Lets a node whose editor has this widget type pass the picture of a chosen file through itself. */
 export function registerMediaPassThrough(widgetType: string, through: MediaPassThrough): () => void {
   passThroughs.set(widgetType, through)

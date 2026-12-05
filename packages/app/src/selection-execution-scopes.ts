@@ -74,33 +74,33 @@ function workerCompileContext(input: ComparisonCompileInput, read?: (query: View
     const graph = document.graphs[graphId]
     if (!graph) return undefined
     const chosen = videoInputFacts(graph, base, compileInput.fileFacts, nodeId, path)
-    if (chosen) return chosen
+    if (chosen && !chosen.pending?.length) return chosen
     const execution = input.execution
     if (!execution || !input.path || execution.connection !== input.connection ||
-      execution.artifact.snapshot.lineage !== document.lineage) return undefined
+      execution.artifact.snapshot.lineage !== document.lineage) return chosen
     const depth = input.graphStack.lastIndexOf(graphId)
-    if (depth < 0) return undefined
+    if (depth < 0) return chosen
     const source = companionSourcesOf(graph, undefined, (id, valueKey) => {
       const node = graph.nodes[id], schema = node && base(node.type)
       return schema ? defaultValuesOf(schema)[valueKey] as Json | undefined : undefined
     }, base).get(nodeId)?.get(path)
-    if (source?.kind !== 'producer') return undefined
+    if (source?.kind !== 'producer') return chosen
     if (!compared) {
       compared = true
       comparison = compile({ ...compileInput, scope: execution.artifact.scope, inputFacts: () => undefined })
       if (comparison.ok && execution.artifact.dinksterGraph && comparison.artifact.semanticHash !== execution.artifact.semanticHash) comparison = undefined
     }
-    if (!comparison?.ok) return undefined
+    if (!comparison?.ok) return chosen
     const ids = occurrencesForView({ instancePath: input.path.slice(0, depth), runtimeIds: new Set(execution.runtimeIds),
       toSource: execution.artifact.provenance.toSource }).own.get(asNodeId(source.node)) ?? []
     const runtimeId = ids.length === 1 ? ids[0] : undefined
-    if (!runtimeId || liveExactnessFor(comparison.artifact, execution.artifact)?.(runtimeId) !== true) return undefined
+    if (!runtimeId || liveExactnessFor(comparison.artifact, execution.artifact)?.(runtimeId) !== true) return chosen
     const descriptor = execution.outputs[runtimeId]?.[execution.artifact.provenance.outputAliases?.[runtimeId]?.[source.output] ?? source.output]
     const picture = pictureDescriptorFacts(descriptor)
     if (picture) return picture
-    if (typeof descriptor !== 'object' || descriptor === null || Array.isArray(descriptor)) return undefined
+    if (typeof descriptor !== 'object' || descriptor === null || Array.isArray(descriptor)) return chosen
     const value = descriptor as Record<string, unknown>
-    if (value['typeId'] !== 'VIDEO' || typeof value['meta'] !== 'object' || value['meta'] === null || Array.isArray(value['meta'])) return undefined
+    if (value['typeId'] !== 'VIDEO' || typeof value['meta'] !== 'object' || value['meta'] === null || Array.isArray(value['meta'])) return chosen
     const { frameCount, frameCountKind: _kind, ...numeric } = videoTiming(value['meta'] as Record<string, unknown>)
     return { ...numeric, ...(frameCount === undefined ? {} : { frames: frameCount }) }
   }

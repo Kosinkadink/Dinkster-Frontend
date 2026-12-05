@@ -5541,7 +5541,10 @@ export class AppState {
       // unconditionally: staleGen counts connects, freshGen the newest
       // server life a committed fetch was issued under, and while freshGen
       // lags the gate is bypassed so no ping is swallowed by a stale epoch.
-      let refreshing = false
+      let refreshing: Promise<void> | undefined
+      let connectedOnce = false
+      let publishedBase: SchemaRegistry | undefined
+      let publishedRegistry: SchemaRegistry | undefined
       let targetEpoch = 0
       let staleGen = 0 // bumped on every connected transition
       let freshGen = 0 // server life the held registry is known to satisfy
@@ -5577,9 +5580,8 @@ export class AppState {
         }).catch(() => undefined)
       }
       refreshDiagnostics = () => requestCurrentDiagnostics(staleGen)
-      const startRefresh = (why: string): void => {
-        if (refreshing) return
-        refreshing = true
+      const startRefresh = (why: string): Promise<void> => {
+        if (refreshing) return refreshing
         let request: object
         const current = (): boolean =>
           !this.disposed && this.backends.get().includes(nativeBackend) &&
@@ -5612,7 +5614,10 @@ export class AppState {
               this.pruneExtensionWorlds()
               return targetEpoch
             }
-            const layered = this.layerExtraSchemas(fresh)
+            const layered = fresh === publishedBase && publishedRegistry !== undefined
+              ? publishedRegistry : this.layerExtraSchemas(fresh)
+            publishedBase = fresh
+            publishedRegistry = layered
             registry.set(layered)
             base.invalidateRemoteChoices()
             this.refreshWorkerCatalog(nativeBackend, layered)
@@ -5630,9 +5635,9 @@ export class AppState {
             }
           }
         }
-        run().then(
+        refreshing = run().then(
           (attempted) => {
-            refreshing = false
+            refreshing = undefined
             // Only a genuinely newer ping swallowed by the refreshing gate
             // needs a re-check; a stale response must not retry itself.
             // (Reconnects mid-run are handled inside the loop: every commit
@@ -5645,7 +5650,7 @@ export class AppState {
             // a tight loop. The next ping (or reconnect) tries again - and
             // while freshGen lags staleGen the epoch gate stays bypassed, so
             // that retry cannot be swallowed by a stale held epoch.
-            refreshing = false
+            refreshing = undefined
             // ...unless a reconnect landed while THIS attempt was in flight:
             // the failure belongs to the previous server life and the new
             // life still owes its unconditional fetch. Exactly one follow-up
@@ -5669,6 +5674,7 @@ export class AppState {
             this.log('error', label, `node types could not be refreshed: ${e instanceof Error ? e.message : String(e)}`)
           },
         )
+        return refreshing
       }
       const refreshForEpoch = (epoch: number): void => {
         if (freshGen >= staleGen && (registry.get()?.epoch ?? 0) >= epoch) return
@@ -5682,12 +5688,17 @@ export class AppState {
         startRefresh(`schema change (epoch ${epoch})`)
       }
       const refreshOnConnect = (): void => {
+        if (!connectedOnce && this.startingBackends.has(nativeBackend)) {
+          connectedOnce = true
+          if (registry.get() === undefined) void startRefresh('startup')
+          return
+        }
+        connectedOnce = true
         staleGen += 1
         // Retire startup/manual results even when a coalesced refresh is
         // already in flight; its next loop owns the new server's health.
         this.schemaRequests.delete(nativeBackend)
         base.templatesEnabled.set(false)
-        requestCurrentDiagnostics(staleGen)
         // graphFeatures and the extension snapshot pair are load-bearing and
         // belong to one server lifetime. Strip both from every observable
         // registry SYNCHRONOUSLY, so no work inside the refresh window uses
@@ -5719,6 +5730,7 @@ export class AppState {
         if (status === 'connected') {
           refreshOnConnect()
         } else {
+          if (status !== 'connecting') this.startingBackends.delete(nativeBackend)
           staleGen += 1
           base.templatesEnabled.set(false)
           this.invalidateWorkerCatalog(nativeBackend)
@@ -5830,6 +5842,7 @@ export class AppState {
           lookups.dispose()
         },
       }
+      this.schemaRefreshes.set(nativeBackend, () => startRefresh('requested'))
       return nativeBackend
     }
   }
@@ -10679,14 +10692,19 @@ export class AppState {
    * answers: this browser's copy or the table the always-on process recorded
    * from the engine, whichever was recorded last.
    */
-  async loadKeptSchemas(readyToBuild?: Promise<unknown>): Promise<void> {
+  async loadKeptSchemas(readyToBuild?: Promise<unknown>, started?: Promise<unknown>): Promise<void> {
     const project = activeProjectId()
     await Promise.all(this.backends.get().map(async (backend) => {
-      const kept = newerKeptTable(...await Promise.all([
-        readKeptSchemas(backend.baseUrl, project),
-        backend.connection.fetchProvisionalSchemas(),
-      ]))
+      const provisional = (async () => {
+        await started
+        if (this.disposed || activeProjectId() !== project || !this.backends.get().includes(backend) || backend.registry.get() !== undefined) return undefined
+        return backend.connection.fetchProvisionalSchemas()
+      })()
+      const browser = await readKeptSchemas(backend.baseUrl, project)
       await readyToBuild
+      if (this.disposed || activeProjectId() !== project || !this.backends.get().includes(backend)) return
+      if (browser !== undefined && backend.registry.get() === undefined) backend.keptRegistry.set(keptRegistry(backend.id, browser))
+      const kept = newerKeptTable(browser, await provisional)
       if (this.disposed || activeProjectId() !== project || !this.backends.get().includes(backend) ||
           kept === undefined || backend.registry.get() !== undefined) return
       backend.keptRegistry.set(keptRegistry(backend.id, kept))
@@ -10702,9 +10720,11 @@ export class AppState {
 
   /** Connect a backend and load its schema registry; failures land in Problems. */
   async startBackend(backend: Backend): Promise<void> {
+    this.startingBackends.add(backend)
     backend.connection.connect()
     if (backend.protocol === 'dinkster') this.superviseBackend(backend)
-    await this.loadBackendSchemas(backend)
+    if (backend.protocol === 'dinkster') await this.schemaRefreshes.get(backend)?.()
+    else await this.loadBackendSchemas(backend)
   }
 
   private executionResultIdentity(
@@ -10924,6 +10944,8 @@ export class AppState {
 
   /** Latest schema request per backend; older completions cannot replace it. */
   private readonly schemaRequests = new WeakMap<Backend, object>()
+  private readonly schemaRefreshes = new WeakMap<Backend, () => Promise<void>>()
+  private readonly startingBackends = new WeakSet<Backend>()
 
   private readonly comfyTranslationRequests = new WeakMap<Backend, object>()
 
@@ -11052,7 +11074,7 @@ export class AppState {
         // The 503 gate or a library pause may have deferred schema loading;
         // the engine answering healthy without a pause retries it.
         if (backend.registry.get() === undefined || backend.schemaState.get().status !== 'ready') {
-          void this.loadBackendSchemas(backend)
+          void this.schemaRefreshes.get(backend)?.()
         }
       },
     })
@@ -11091,9 +11113,9 @@ export class AppState {
     if (!graph || !resolve) return undefined
     const backend = this.backendForTab(tab)
     const chosen = videoInputFacts(graph, resolve, backend.fileFacts.read, nodeId, path)
-    if (chosen) return chosen
+    if (chosen && !chosen.pending?.length) return chosen
     const execution = this.executionForTab(tab)
-    if (execution?.status !== 'completed' || !execution.artifact) return undefined
+    if (execution?.status !== 'completed' || !execution.artifact) return chosen
     const recorded = execution.artifact
     const source = editorInputSource(this, tab, { graphId, nodeId, inputId: path }, undefined, () => {
       const registry = this.registryForTab(tab)
@@ -11117,11 +11139,11 @@ export class AppState {
       this.videoFactCompiles.set(tab, { document: tab.store.doc, registry, connection: backend.id, generation, extensions, recorded, result })
       return result
     })
-    if (source?.kind !== 'producer') return undefined
+    if (source?.kind !== 'producer') return chosen
     const descriptor = execution.outputs[source.query.nodeId]?.[source.query.outputId]
     const picture = pictureDescriptorFacts(descriptor)
     if (picture) return picture
-    if (!workspaceRecord(descriptor) || descriptor['typeId'] !== 'VIDEO' || !workspaceRecord(descriptor['meta'])) return undefined
+    if (!workspaceRecord(descriptor) || descriptor['typeId'] !== 'VIDEO' || !workspaceRecord(descriptor['meta'])) return chosen
     const facts = videoTiming(descriptor['meta'])
     const { frameCount, frameCountKind: _kind, ...numeric } = facts
     return { ...numeric, ...(frameCount === undefined ? {} : { frames: frameCount }) }

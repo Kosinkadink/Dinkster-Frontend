@@ -95,6 +95,8 @@ import { isCanonicalUnsafeInteger, numericStepConstraints, OFFSET_UNKNOWN } from
 export interface Connectivity {
   isInputConnected(port: string): boolean
   isOutputConnected(port: string): boolean
+  /** A definition input binding occupies a growing member even before a use is wired. */
+  isInputBound?(port: string): boolean
   /** Enumerable document input ports with a link or net endpoint. */
   inputPorts?(): readonly string[]
   /** Enumerable producer ports (outputs and widget taps) with a link or net endpoint. */
@@ -112,6 +114,7 @@ export const EMPTY_CONNECTIVITY: Connectivity = {
  */
 export function buildGraphConnectivity(def: GraphDef): (node: NodeId) => Connectivity {
   const inputs = new Map<NodeId, Set<string>>()
+  const boundInputs = new Map<NodeId, Set<string>>()
   const outputs = new Map<NodeId, Set<string>>()
   const inputPorts = new Map<NodeId, Set<string>>()
   const producerKey = (kind: 'port' | 'tap', port: string): string => JSON.stringify([kind, port])
@@ -140,6 +143,13 @@ export function buildGraphConnectivity(def: GraphDef): (node: NodeId) => Connect
       add(inputPorts, sink.node, sink.port)
     }
   }
+  for (const item of boundaryItems(def.boundary, 'inputs')) {
+    if (item.promoted === true) continue
+    for (const binding of [item.binds, ...(item.alsoBinds ?? [])]) {
+      if (binding.kind !== 'port') continue
+      add(boundInputs, binding.node, binding.port)
+    }
+  }
   for (const item of boundaryItems(def.boundary, 'outputs')) {
     if (item.binds.kind === 'port') add(outputs, item.binds.node, producerKey('port', item.binds.port))
     else if (item.binds.kind === 'widgetTap') add(outputs, item.binds.node, producerKey('tap', item.binds.tap))
@@ -150,9 +160,11 @@ export function buildGraphConnectivity(def: GraphDef): (node: NodeId) => Connect
     if (c) return c
     const ins = inputs.get(node)
     const outs = outputs.get(node)
-    if (!ins && !outs) return EMPTY_CONNECTIVITY
+    const bound = boundInputs.get(node)
+    if (!ins && !outs && !bound) return EMPTY_CONNECTIVITY
     c = {
       isInputConnected: (port) => ins?.has(portAddressKey(port)) ?? false,
+      isInputBound: (port) => bound?.has(port) ?? false,
       isOutputConnected: (port) =>
         outs?.has(producerKey('port', port)) === true || outs?.has(producerKey('tap', port)) === true,
       inputPorts: () => [...(inputPorts.get(node) ?? [])],
@@ -371,6 +383,7 @@ export interface ElaboratedOutput {
   readonly mirrorContext?: FormulaContext
   /** The declared scope of this output's item-count formula. */
   readonly countContext?: FormulaContext
+  readonly mediaFacts?: ReturnType<NonNullable<ElaborateOptions['inputFacts']>>
   readonly origin: ElaboratedOrigin
   /** Canonical backend output id when it differs from the flattened id. */
   readonly backendId?: string
@@ -815,6 +828,8 @@ export interface ElaborateOptions {
   readonly inputFacts?: (path: string) => (Readonly<Partial<Record<FileFactName, number>>> & {
     readonly sizes?: readonly string[]
     readonly kind?: string
+    /** Facts deferred to execution, rather than unavailable or invalid file facts. */
+    readonly pending?: readonly FileFactName[]
   }) | undefined
   /**
    * Flattened ids of rows that have a problem (an error or a warning) found
@@ -1072,7 +1087,7 @@ const MAX_CHOICE_PASSES = 8
  */
 export function elaborateInterface(
   schema: NodeSchema,
-  node: Pick<NodeData, 'values' | 'dynamic' | 'additionalInputs'>,
+  node: Pick<NodeData, 'values' | 'dynamic' | 'additionalInputs' | 'region'>,
   connectivity: Connectivity = EMPTY_CONNECTIVITY,
   options: ElaborateOptions = {},
 ): ElaboratedInterface {
@@ -1092,7 +1107,7 @@ export function elaborateInterface(
 
 function settle(
   schema: NodeSchema,
-  node: Pick<NodeData, 'values' | 'dynamic' | 'additionalInputs'>,
+  node: Pick<NodeData, 'values' | 'dynamic' | 'additionalInputs' | 'region'>,
   connectivity: Connectivity,
   options: ElaborateOptions,
 ): { readonly elaborated: ElaboratedInterface; readonly problems: ReadonlySet<string>; readonly hid: boolean } {
@@ -1123,7 +1138,7 @@ function settle(
 
 function elaboratePass(
   schema: NodeSchema,
-  node: Pick<NodeData, 'values' | 'dynamic' | 'additionalInputs'>,
+  node: Pick<NodeData, 'values' | 'dynamic' | 'additionalInputs' | 'region'>,
   connectivity: Connectivity,
   options: ElaborateOptions,
   settled: ReadonlyMap<string, string | null>,
@@ -1287,6 +1302,8 @@ function elaboratePass(
   let readWaiting = false
   /** The last field a formula read that is empty, with nothing chosen and no default. */
   let readEmpty: string | undefined
+  let readFactUnavailable = false
+  let readFactPending = false
 
   /**
    * What a formula reads for an automatic field with nothing stored: its
@@ -1321,6 +1338,8 @@ function elaboratePass(
     working.add(path)
     const outer = readWaiting
     const outerEmpty = readEmpty
+    const outerFactPending = readFactPending
+    const outerFactUnavailable = readFactUnavailable
     const outerLookups = readingLookups
     const dependencies = new Set<LookupSite>()
     readingLookups = dependencies
@@ -1332,6 +1351,8 @@ function elaboratePass(
       working.delete(path)
       readWaiting = outer
       readEmpty = outerEmpty
+      readFactPending = outerFactPending
+      readFactUnavailable = outerFactUnavailable
       formulaLookups.set(path, dependencies)
       readingLookups = outerLookups
       for (const site of dependencies) readingLookups?.add(site)
@@ -1406,9 +1427,13 @@ function elaboratePass(
     } else {
       readWaiting = false
       readEmpty = undefined
+      readFactPending = false
+      readFactUnavailable = false
       const outcome = evaluate(automatic.formula, scope)
       if (outcome.kind === 'unknown' && readEmpty !== undefined)
         return { value: fallback, state: 'not-known', reason: 'argument-empty', waitingFor: readEmpty }
+      if (outcome.kind === 'unknown' && (readFactPending || readWaiting) && !readFactUnavailable && row.automaticFallbackSafe === true)
+        return { value: null, state: 'not-known', reason: 'argument-unknown' }
       if (outcome.kind === 'unknown') return standIn('unknown')
       if (outcome.kind === 'failed') return standIn('failed')
       found = outcome.value
@@ -1671,6 +1696,8 @@ function elaboratePass(
       if (fact === 'kind' && held?.kind !== undefined) return held.kind
       if (fact !== 'filename' && fact !== 'kind') {
         const numeric = (held ?? (isAssetRefValue(value) ? options.fileFacts?.(value.digest) : undefined))?.[fact]
+        if (numeric === undefined && held?.pending?.includes(fact)) readFactPending = true
+        else if (numeric === undefined || !Number.isFinite(numeric)) readFactUnavailable = true
         if (numeric === undefined || !Number.isFinite(numeric)) return undefined
         return fact === 'width' || fact === 'height' || fact === 'frames'
           ? Number.isSafeInteger(numeric) ? BigInt(numeric) : undefined : numeric
@@ -2147,6 +2174,20 @@ function elaboratePass(
       return
     }
     const own = labelOf(row.labelFormula ?? row.displayName, row.id, scope)
+    const mediaFacts: Partial<Record<FileFactName, number>> = {}
+    const pending: FileFactName[] = []
+    for (const [name, formula] of Object.entries(row.mediaFacts ?? {})) {
+      readFactUnavailable = false
+      readFactPending = false
+      const outcome = evaluate(formula.formula, scope)
+      if (outcome.kind === 'unknown' && !readFactUnavailable) pending.push(name as FileFactName)
+      else {
+        const value = outcome.kind === 'value' && (typeof outcome.value === 'number' || typeof outcome.value === 'bigint')
+          ? Number(outcome.value) : NaN
+        mediaFacts[name as FileFactName] = Number.isFinite(value) && value > 0
+          && (!['width', 'height', 'frames'].includes(name) || Number.isSafeInteger(value)) ? value : NaN
+      }
+    }
     const boxedLabel = label === undefined && scope.inMemberBox && scope.labelPrefix !== undefined
     push({
       kind: 'output',
@@ -2162,6 +2203,7 @@ function elaboratePass(
       ...common(scope),
       ...(scope.ghost || scope.dormant || row.unavailable !== undefined ? { wireable: false as const } : {}),
       ...(row.mirror !== undefined && !scope.mirrorUnavailable ? { mirrorContext: contextOf(scope) } : {}),
+      ...(row.mediaFacts !== undefined && !scope.mirrorUnavailable ? { mediaFacts: { ...mediaFacts, pending } } : {}),
       ...(isFormulaSpec(row.listCount) && !scope.mirrorUnavailable ? { countContext: contextOf(scope) } : {}),
       ...(scope.kept !== undefined ? { kept: scope.kept } : {}),
       ...(row.unavailable !== undefined ? { kept: row.unavailable.message } : {}),
@@ -2228,7 +2270,116 @@ function elaboratePass(
     }
     if ((row.kind === 'input' || row.kind === 'output') && row.unavailable !== undefined) {
       const path = raw.prefix + row.id
-      const { code, message, inactive } = row.unavailable
+      const unavailable = row.unavailable
+      const { code, message, inactive, construct } = unavailable
+      if (construct === true) {
+        const wiredInputs = [...new Set((connectivity.inputPorts?.() ?? [])
+          .filter((port) => port === path || port.startsWith(`${path}.`)))]
+        const wiredOutputs = [...new Set((connectivity.outputPorts?.() ?? [])
+          .filter((port) => port === path || port.startsWith(`${path}.`)))]
+        const hasMemberWire = wiredInputs.some((port) => port !== path) || wiredOutputs.some((port) => port !== path)
+        if (hasMemberWire) {
+          const storedMembers = stateOf(path)?.members ?? []
+          const memberLabels = stateOf(path)?.memberLabels
+          const entries: { readonly side: 'input' | 'output'; readonly port: string }[] = [
+            ...wiredInputs.map((port) => ({ side: 'input' as const, port })),
+            ...wiredOutputs.map((port) => ({ side: 'output' as const, port })),
+          ].filter((entry) => options.inputPort === undefined || entry.port === options.inputPort)
+          const zeroBasedPrefixes = new Set<string>()
+          for (const { port } of entries) {
+            if (!port.startsWith(`${path}.`)) continue
+            const key = port.slice(path.length + 1).split('.')[0]!
+            const match = /^([a-zA-Z_]+?)(\d+)$/.exec(key)
+            if (match !== null && Number(match[2]) === 0) zeroBasedPrefixes.add(match[1]!)
+          }
+          const memberKeyOf = (port: string): string | undefined =>
+            port.startsWith(`${path}.`) ? port.slice(path.length + 1).split('.')[0] : undefined
+          const keyOrder = (key: string | undefined): [number, number, string, number, string] => {
+            if (key === undefined) return [0, -1, '', -1, '']
+            const storedIndex = storedMembers.indexOf(key)
+            if (storedIndex >= 0) return [1, storedIndex, '', -1, key]
+            const match = /^([a-zA-Z_]+?)(\d+)$/.exec(key)
+            if (match !== null) return [2, 0, match[1]!, Number(match[2]), key]
+            return [3, 0, key, 0, key]
+          }
+          entries.sort((a, b) => {
+            const ka = keyOrder(memberKeyOf(a.port))
+            const kb = keyOrder(memberKeyOf(b.port))
+            for (let i = 0; i < ka.length; i++) {
+              if (ka[i]! < kb[i]!) return -1
+              if (ka[i]! > kb[i]!) return 1
+            }
+            if (a.port !== b.port) return a.port < b.port ? -1 : 1
+            return a.side === b.side ? 0 : a.side === 'input' ? -1 : 1
+          })
+          const labelFor = (port: string): string => {
+            if (port === path) return labelOf(row.displayName, row.id, raw)
+            const [memberKey, ...rest] = port.slice(path.length + 1).split('.')
+            const custom = memberLabels?.[memberKey!]
+            let head: string
+            if (custom !== undefined && custom !== '') {
+              head = custom
+            } else {
+              const storedIndex = storedMembers.indexOf(memberKey!)
+              const match = /^([a-zA-Z_]+?)(\d+)$/.exec(memberKey!)
+              if (match !== null) {
+                const prefix = match[1]!
+                const num = storedIndex >= 0 ? storedIndex + 1 : Number(match[2]) + (zeroBasedPrefixes.has(prefix) ? 1 : 0)
+                head = `${labelOf(undefined, prefix, raw)} ${num}`
+              } else {
+                head = labelOf(undefined, memberKey!, raw)
+              }
+            }
+            return rest.length === 0 ? head : `${head} ${rest.map((seg) => labelOf(undefined, seg, raw)).join(' ')}`
+          }
+          if (enter(path)) {
+            try {
+              const distinctMembers = new Set(entries.map((entry) => memberKeyOf(entry.port)).filter((key): key is string => key !== undefined))
+              box({
+                kind: 'box',
+                id: groupBoxKey(path),
+                box: 'group',
+                construct: path,
+                label: headingOf(row.displayName, row.id, raw),
+                ...boxed(raw),
+              }, (boxes) => {
+                for (const [index, entry] of entries.entries()) {
+                  const memberKey = memberKeyOf(entry.port)
+                  const label = labelFor(entry.port)
+                  problems.add(entry.port)
+                  diagnostics.push(diag('warning', 'schema', code, message, {
+                    refs: [{ portId: entry.port, direction: entry.side }],
+                    ...(unavailable.source === undefined ? {} : { data: { boundarySource: unavailable.source } }),
+                  }))
+                  const entryScope: Scope = {
+                    ...raw,
+                    boxes,
+                    ...(memberKey === undefined ? {} : {
+                      origin: { kind: 'member', construct: path, ordinal: index, key: memberKey },
+                      ancestry: [...raw.ancestry, { construct: path, member: memberKey as DynamicMemberId, ordinal: index }],
+                    }),
+                  }
+                  if (entry.side === 'input') {
+                    emitInput({
+                      kind: 'input', id: memberKey ?? row.id, type: row.type, optional: true, sent: false,
+                      unavailable, displayName: label,
+                    }, entry.port, entryScope, label)
+                  } else {
+                    emitOutput({
+                      kind: 'output', id: memberKey ?? row.id, type: row.type,
+                      unavailable, displayName: label,
+                    }, entry.port, entryScope, label)
+                  }
+                }
+                return distinctMembers.size > 0 ? { members: distinctMembers.size } : undefined
+              })
+            } finally {
+              depth--
+            }
+          }
+          return
+        }
+      }
       if (inactive && !census && !connectivity.isInputConnected(path) && !connectivity.isOutputConnected(path)) return
       problems.add(path)
       diagnostics.push(diag('warning', 'schema', code, message, {
@@ -2616,7 +2767,7 @@ function elaboratePass(
       }
       namedItems?.set(key, items.slice(before))
       return emitted.some((item) =>
-        (item.kind === 'input' && (Object.hasOwn(node.values, item.address.port) || linked(item.address.port))) ||
+        (item.kind === 'input' && (Object.hasOwn(node.values, item.address.port) || linked(item.address.port) || connectivity.isInputBound?.(item.address.port))) ||
         (item.kind === 'output' && connectivity.isOutputConnected(item.address.port)))
     }
 
@@ -3418,6 +3569,15 @@ function elaboratePass(
           ...(options.nodeId !== undefined ? { anchor: { port: { node: options.nodeId, port: asPortId(item.address.port) } } } : {}),
           data: { input: item.address.port, reason: outcome.reason ?? 'unknown' },
         }))
+    }
+  }
+  // Whole groups keep their growth declaration; only the selected concrete
+  // member sockets take lists at the Repeat's outer face.
+  if (schema.source === 'subgraph' && node.region?.kind === 'repeat') {
+    for (const [index, item] of items.entries()) {
+      if (item.kind !== 'input' || !node.region.elementPorts?.includes(item.address.port) ||
+          item.origin.kind !== 'member') continue
+      items[index] = { ...item, spec: { ...item.spec, type: { kind: 'list', element: item.spec.type } } }
     }
   }
   const formulaValues: Record<string, ElaboratedFormulaValue> = Object.create(null)

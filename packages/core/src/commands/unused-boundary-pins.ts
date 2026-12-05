@@ -6,20 +6,27 @@ import { pruneNetDisplayState, removeAuthoredNetViews, removeDefinitionLink, rem
 
 const sides = ['inputs', 'outputs'] as const
 
-function hasOutsideWire(doc: WorkflowDocument, defId: string, side: BoundarySide, id: string): boolean {
-  const touches = (graph: GraphDef, endpoint: LinkEndpoint) => 'node' in endpoint && graph.nodes[endpoint.node]?.type === `#${defId}` &&
-    ('tap' in endpoint ? side === 'inputs' && endpoint.tap === id : endpoint.port === id)
+function hasOutsideWire(doc: WorkflowDocument, defId: string, side: BoundarySide, item: BoundaryItem): boolean {
+  const isConstruct = item.binds.kind === 'construct'
+  const matchPort = (port: string): boolean => port === item.id || (isConstruct && port.startsWith(`${item.id}.`))
+  const touches = (graph: GraphDef, targetSide: BoundarySide, endpoint: LinkEndpoint): boolean =>
+    'node' in endpoint && graph.nodes[endpoint.node]?.type === `#${defId}` &&
+    ('tap' in endpoint ? targetSide === 'inputs' && matchPort(endpoint.tap) : matchPort(endpoint.port))
+  const matchSides: readonly BoundarySide[] = side === 'inputs' && isConstruct ? ['inputs', 'outputs'] : [side]
   for (const graph of Object.values(doc.graphs)) {
-    if (Object.values(graph.links).some((link) => touches(graph, side === 'inputs' ? link.to : link.from)) ||
-        Object.values(graph.nets).some((net) => side === 'inputs' ? net.sinks.some((sink) => touches(graph, sink)) : touches(graph, net.source)) ||
-        boundaryItems(graph.boundary, side).some((item) => [item.binds, ...item.alsoBinds ?? []].some((b) => b.kind !== 'unbound' && touches(graph, b)))) return true
+    for (const s of matchSides) {
+      if (Object.values(graph.links).some((link) => touches(graph, s, s === 'inputs' ? link.to : link.from)) ||
+          Object.values(graph.nets).some((net) => s === 'inputs' ? net.sinks.some((sink) => touches(graph, s, sink)) : touches(graph, s, net.source)) ||
+          boundaryItems(graph.boundary, s).some((outer) => [outer.binds, ...outer.alsoBinds ?? []].some((b) => b.kind !== 'unbound' && touches(graph, s, b)))) return true
+    }
   }
-  return Object.values(doc.occurrenceTopologies ?? {}).some((topology) => Object.values(topology.links).some((link) => {
-    const end = side === 'inputs' ? link.to : link.from
-    return end.kind === 'body' ? touches(doc.graphs[topology.bodyGraph]!, end.endpoint)
-      : end.address.port === id && resolveOwner(doc, end.occurrence)?.bodyGraph.id === defId ||
-        end.route.some((leg) => leg.graph === defId && leg.boundaryId === id)
-  }))
+  return Object.values(doc.occurrenceTopologies ?? {}).some((topology) => Object.values(topology.links).some((link) =>
+    matchSides.some((s) => {
+      const end = s === 'inputs' ? link.to : link.from
+      return end.kind === 'body' ? touches(doc.graphs[topology.bodyGraph]!, s, end.endpoint)
+        : matchPort(end.address.port) && resolveOwner(doc, end.occurrence)?.bodyGraph.id === defId ||
+          end.route.some((leg) => leg.graph === defId && leg.boundaryId === item.id)
+    })))
 }
 
 function survivingBindings(item: BoundaryItem, bindings: readonly BoundaryBinding[], fallback?: BoundaryBinding): BoundaryItem {
@@ -139,8 +146,8 @@ export function pruneUnusedBoundaryPins(before: WorkflowDocument, tx: Transactio
         const priorItem = items[side].get(item.id)
         if (!isDisconnectedBoundaryItem(graph, item)) return item
         const lostInside = priorItem && !isDisconnectedBoundaryItem(old, priorItem)
-        if (!old.keepUnusedPins && !lostInside && !(outsideEdit && priorItem && hasOutsideWire(previous, graph.id, side, item.id) &&
-            !hasOutsideWire(after, graph.id, side, item.id))) return item
+        if (!old.keepUnusedPins && !lostInside && !(outsideEdit && priorItem && hasOutsideWire(previous, graph.id, side, priorItem) &&
+            !hasOutsideWire(after, graph.id, side, item))) return item
         changed = true
         removed[side].push(priorItem ?? item)
         return undefined
