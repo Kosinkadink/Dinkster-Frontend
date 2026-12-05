@@ -26,6 +26,7 @@ export interface DinksterClipboardEnvelope {
   readonly scope?: { readonly lineage: string; readonly graph: string; readonly token: string }
   /** Versions 3+. Closed occurrence-owner topology subtrees. */
   readonly occurrenceTopologies?: readonly Json[]
+  readonly occurrenceReroutes?: WorkflowDocument['view']['occurrenceReroutes']
   /** Versions 4+. Named-net membership of the copied nodes. */
   readonly nets?: readonly Json[]
   /** Versions 6+. Counts retained by the copied concrete descendants. */
@@ -403,6 +404,15 @@ function normalizeEnvelope(value: unknown): DinksterClipboardEnvelope | undefine
     if (new Set(owners).size !== owners.length) return undefined
     occurrenceTopologies.push(...value.occurrenceTopologies)
   }
+  if (value.occurrenceReroutes !== undefined) {
+    if (!object(value.occurrenceReroutes)) return undefined
+    for (const [owner, reroutes] of Object.entries(value.occurrenceReroutes)) {
+      const topology = occurrenceTopologies.find((raw) => occurrenceKey((raw as unknown as OccurrenceTopology).owner) === owner) as unknown as OccurrenceTopology | undefined
+      if (topology === undefined || !object(reroutes) ||
+          Object.keys(reroutes).some((id) => topology.reroutes?.[id] === undefined) ||
+          validateGraphViewShape({ nodes: {}, reroutes }).length > 0) return undefined
+    }
+  }
   const nets: Json[] = []
   if (value.version >= 4) {
     if (!Array.isArray(value.nets) || !value.nets.every(validNetRecord)) return undefined
@@ -451,6 +461,7 @@ function normalizeEnvelope(value: unknown): DinksterClipboardEnvelope | undefine
     ...(value.groupMembership !== undefined ? { groupMembership: value.groupMembership as unknown as GroupMembership } : {}),
     ...(value.version >= 2 ? { externalIncoming, scope: { ...value.scope! } } : {}),
     ...(hasOccurrences ? { occurrenceTopologies } : {}),
+    ...(value.occurrenceReroutes !== undefined ? { occurrenceReroutes: value.occurrenceReroutes } : {}),
     ...(value.version >= 4 ? { nets } : {}),
     ...(occurrenceListCounts !== undefined ? { occurrenceListCounts } : {}),
     ...(definitions !== undefined ? { definitions } : {}),
@@ -507,15 +518,36 @@ function definitionClosureOf(
 export function serializeSelection(
   doc: WorkflowDocument,
   graphId: string,
-  selection: { readonly nodes: Iterable<string>; readonly reroutes: Iterable<string>; readonly groups?: Iterable<string> },
+  selection: { readonly nodes: Iterable<string>; readonly reroutes: Iterable<string>; readonly groups?: Iterable<string>; readonly occurrenceOwner?: OccurrenceRef },
   scopeToken = '',
   membership = doc.view.graphs[graphId]?.groupMembership,
   instancePath: readonly string[] | undefined = graphId === doc.root ? [] : undefined,
 ): DinksterClipboardEnvelope | undefined {
-  const graph = doc.graphs[graphId]
-  const view = doc.view.graphs[graphId]
+  let graph = doc.graphs[graphId]
+  let view = doc.view.graphs[graphId]
   if (!graph || !view) return undefined
   if (instancePath !== undefined && graphAtInstancePath(doc, instancePath)?.id !== graphId) return undefined
+  const topology = selection.occurrenceOwner === undefined ? undefined : doc.occurrenceTopologies?.[occurrenceKey(selection.occurrenceOwner)]
+  if (topology !== undefined) {
+    if (topology.bodyGraph !== graphId) return undefined
+    const links = { ...graph.links }
+    const nets = { ...graph.nets }
+    for (const suppression of topology.suppressedDeliveries ?? []) {
+      if (suppression.kind === 'link') delete links[suppression.linkId]
+      else if (suppression.kind === 'netSink') {
+        const net = nets[suppression.netId]
+        if (net !== undefined) nets[net.id] = { ...net, sinks: net.sinks.filter((sink) => !samePortRef(sink, suppression.to)) }
+      }
+    }
+    for (const link of Object.values(topology.links)) {
+      if (link.from.kind !== 'body' || link.to.kind !== 'body') continue
+      let id = `clipboard-${link.id}`
+      while (links[id] !== undefined) id += '_'
+      links[id] = { ...link, id: id as never, from: link.from.endpoint, to: link.to.endpoint }
+    }
+    graph = { ...graph, links, nets, reroutes: { ...graph.reroutes, ...topology.reroutes } }
+    view = { ...view, reroutes: { ...view.reroutes, ...doc.view.occurrenceReroutes?.[occurrenceKey(topology.owner)] } }
+  }
   const nodes = new Set([...selection.nodes].filter((id) => graph.nodes[id] !== undefined))
   const reroutes = new Set([...selection.reroutes].filter((id) => graph.reroutes[id] !== undefined))
   const groups = new Set(selection.groups ?? [])
@@ -528,6 +560,11 @@ export function serializeSelection(
       ? nodes.has(topology.owner.node)
       : nodes.has(topology.owner.instancePath[0]!),
   ) : []
+  const occurrenceReroutes = Object.fromEntries(occurrenceTopologies.flatMap((topology) => {
+    const key = occurrenceKey(topology.owner)
+    const views = doc.view.occurrenceReroutes?.[key]
+    return views === undefined ? [] : [[key, Object.fromEntries(Object.entries(views).filter(([id]) => topology.reroutes?.[id] !== undefined))]]
+  }))
   const occurrenceListCounts = instancePath === undefined ? [] : Object.values(doc.occurrenceListCounts ?? {}).flatMap((state) => {
     if (state.owner.instancePath.length < instancePath.length ||
         !instancePath.every((hop, index) => state.owner.instancePath[index] === hop)) return []
@@ -608,6 +645,7 @@ export function serializeSelection(
       }]
     }),
     ...(occurrenceTopologies.length > 0 ? { occurrenceTopologies: occurrenceTopologies as unknown as readonly Json[] } : {}),
+    ...(Object.keys(occurrenceReroutes).length > 0 ? { occurrenceReroutes } : {}),
     ...(occurrenceListCounts.length > 0 ? { occurrenceListCounts: occurrenceListCounts as unknown as readonly Json[] } : {}),
     ...(nets.length > 0 || hasDefinitions || occurrenceListCounts.length > 0 ? { nets } : {}),
     ...(hasDefinitions || occurrenceListCounts.length > 0 ? { definitions } : {}),
@@ -623,6 +661,7 @@ export function serializeSurfaceSelections(
     readonly nodes: readonly string[]
     readonly reroutes: readonly string[]
     readonly groups: readonly string[]
+    readonly occurrenceOwner?: OccurrenceRef
     readonly offset: { readonly x: number; readonly y: number }
     readonly membership: GroupMembership
   }[],
@@ -638,8 +677,11 @@ export function serializeSurfaceSelections(
     occurrenceTopologies: {},
     occurrenceListCounts: {},
   })
-  for (const sourceGraph of new Set(surfaces.map((surface) => surface.graphId))) {
-    const appearances = surfaces.filter((surface) => surface.graphId === sourceGraph)
+  const surfaceKey = (surface: typeof surfaces[number]): string => JSON.stringify([surface.graphId,
+    surface.occurrenceOwner === undefined ? null : occurrenceKey(surface.occurrenceOwner)])
+  for (const key of new Set(surfaces.map(surfaceKey))) {
+    const appearances = surfaces.filter((surface) => surfaceKey(surface) === key)
+    const sourceGraph = appearances[0]!.graphId
     const nodes = new Map<string, { readonly x: number; readonly y: number }>()
     const reroutes = new Map<string, { readonly x: number; readonly y: number }>()
     const groups = new Map<string, { readonly x: number; readonly y: number }>()
@@ -659,7 +701,9 @@ export function serializeSurfaceSelections(
       for (const kind of ['nodes', 'reroutes', 'groups'] as const)
         Object.assign(membership[kind], selected.groupMembership?.[kind])
     }
-    const envelope = serializeSelection(doc, sourceGraph, { nodes: nodes.keys(), reroutes: reroutes.keys(), groups: groups.keys() }, '', membership)
+    const envelope = serializeSelection(doc, sourceGraph, { nodes: nodes.keys(), reroutes: reroutes.keys(), groups: groups.keys(),
+      ...(appearances[0]!.occurrenceOwner !== undefined ? { occurrenceOwner: appearances[0]!.occurrenceOwner } : {}),
+    }, '', membership)
     if (envelope === undefined) return undefined
     const translate = (items: DinksterClipboardEnvelope['nodes'], offsets: typeof nodes) => items.map((item) => {
       const id = (item.data as unknown as { id: string }).id
@@ -964,6 +1008,7 @@ export function planClipboardPaste(
   connectInputs = false,
   acceptExternal?: (stub: ExternalIncomingStub) => boolean,
   instancePath: readonly string[] | undefined = graphId === doc.root ? [] : undefined,
+  preserveDynamicMembers = false,
 ): ClipboardPastePlan | undefined {
   const graph = doc.graphs[graphId]
   const normalized = normalizeEnvelope(envelope)
@@ -1068,7 +1113,7 @@ export function planClipboardPaste(
         ...(connectInputs ? { connectInputs: true } : {}),
       } as unknown as Json,
     } as CommandInvocation
-  const invocation: CommandInvocation = nodeIds.length > 0
+  const invocation: CommandInvocation = nodeIds.length > 0 && !preserveDynamicMembers
     ? {
         command: 'batch',
         params: {
@@ -1345,12 +1390,18 @@ function materialize(
       if (owner === undefined) return [diag('error', 'command', 'clipboard.occurrenceTopology.ownerOutsideCopy', 'clipboard.paste: occurrence topology owner is outside the copied subtree')]
       const links: Record<string, unknown> = {}
       let ordinal = 0
+      const rerouteIds = new Map(Object.keys(topology.reroutes ?? {}).map((id) => [id, `or${ordinal++}`]))
+      const reroutes = Object.fromEntries(Object.entries(topology.reroutes ?? {}).map(([id, point]) => {
+        const fresh = rerouteIds.get(id)!
+        return [fresh, { ...point, id: fresh }]
+      }))
       const remapRoute = (route: readonly BoundaryRouteLeg[]): BoundaryRouteLeg[] => route.map((leg) => ({
           ...leg,
           graph: (definitions.ids.get(leg.graph) ?? leg.graph) as BoundaryRouteLeg['graph'],
         }))
       const remapEndpoint = (endpoint: OccurrenceTopology['links'][string]['from']) => endpoint.kind === 'body'
-        ? endpoint
+        ? isRerouteRef(endpoint.endpoint) && rerouteIds.has(endpoint.endpoint.reroute)
+          ? { ...endpoint, endpoint: { reroute: rerouteIds.get(endpoint.endpoint.reroute)! as never } } : endpoint
         : {
             ...endpoint,
             occurrence: remapOccurrence(endpoint.occurrence),
@@ -1395,10 +1446,18 @@ function materialize(
         owner,
         bodyGraph: (definitions.ids.get(topology.bodyGraph) ?? topology.bodyGraph) as never,
         links,
+        ...(topology.reroutes !== undefined ? { reroutes } : {}),
         nextOrdinal: ordinal === 0 && (topology.nextOrdinal > 0 || topology.actorCursors !== undefined) ? 1 : ordinal,
         ...(suppressedDeliveries !== undefined ? { suppressedDeliveries } : {}),
       }
       copiedTopologies[occurrenceKey(owner)] = copied as OccurrenceTopology
+      const rerouteViews = envelope.occurrenceReroutes?.[occurrenceKey(topology.owner)]
+      if (rerouteViews !== undefined) {
+        if (tx.current.view.occurrenceReroutes === undefined) tx.set(['view', 'occurrenceReroutes'], {})
+        tx.set(['view', 'occurrenceReroutes', occurrenceKey(owner)], Object.fromEntries(
+          Object.entries(rerouteViews).map(([id, view]) => [rerouteIds.get(id)!, view]),
+        ) as unknown as Json)
+      }
     }
     tx.set(['occurrenceTopologies'], copiedTopologies as unknown as Json)
   }

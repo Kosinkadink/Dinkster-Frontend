@@ -1264,11 +1264,13 @@ export function ProjectsView(props: {
         />
         <div class="dinkster-project-form-folder">
           <span>{message('projects.facts.filesFolder')}</span>
-          <Show when={folderChooser.available()} fallback={<ProductTextInput aria-label={message('projects.facts.filesFolder')} value={filesFolder()} disabled={creationLocked()} onInput={(event) => setFilesChoice(event.currentTarget.value)} />}>
+          <Show when={folderChooser.ready() && !folderChooser.available()} fallback={
             <span class="dinkster-project-form-path">
               <span data-testid="new-project-files" data-tooltip-label={filesFolder() || undefined}>{filesFolder() || message('projects.new.folderUnknown')}</span>
-              <ProductButton density="panel" icon={Pencil} disabled={creationLocked()} onClick={() => { void chooseFilesFolder() }}>{message('projects.facts.change')}</ProductButton>
+              <folderChooser.Action label={message('projects.facts.change')} icon={Pencil} disabled={creationLocked()} onClick={() => { void chooseFilesFolder() }} />
             </span>
+          }>
+            <ProductTextInput aria-label={message('projects.facts.filesFolder')} value={filesFolder()} disabled={creationLocked()} onInput={(event) => setFilesChoice(event.currentTarget.value)} />
           </Show>
         </div>
         <label for="new-project-runs-on">{message('projects.facts.runsOn')}</label>

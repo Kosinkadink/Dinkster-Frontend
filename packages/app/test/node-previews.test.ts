@@ -981,3 +981,86 @@ describe('represented asset source precedence', () => {
     expect(surface.executedOutput).toBeUndefined()
   })
 })
+
+describe('non-inline STRING text preview loading', () => {
+  it('loads a completed non-inline STRING preview output via GET /api/values text rendition and abstains on multi-occurrence disagreement', async () => {
+    const longText = `tensor(${'x'.repeat(300)})`
+    const schema: NodeSchema = {
+      type: 'dinkster.utilities.preview_any',
+      displayName: 'Preview as Text',
+      category: 'utilities',
+      source: 'v3',
+      isOutputNode: true,
+      body: [
+        { kind: 'output', id: 'STRING', type: { kind: 'concrete', name: 'STRING' }, preview: true },
+        { kind: 'input', id: 'source', type: { kind: 'variable', templateId: 'T' }, optional: false },
+        { kind: 'output', id: 'source', type: { kind: 'variable', templateId: 'T' } },
+      ],
+    }
+    const values = new DinksterValuesClient({
+      baseUrl: 'http://backend',
+      clientId: 'c1',
+      fetchFn: async (input) => {
+        const url = new URL(input)
+        const nodeId = url.searchParams.get('nodeId')
+        const rendition = url.searchParams.get('rendition')
+        if (rendition === null) {
+          return Response.json({
+            available: true,
+            descriptor: { typeId: 'STRING', fingerprint: `fp-${nodeId}` },
+            renditions: [{ kind: 'text', mime: 'text/plain', version: 'v1' }],
+          })
+        }
+        const body = nodeId === 'r[1]/p1' ? `different(${'y'.repeat(300)})` : longText
+        return new Response(body, {
+          status: 200,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8', 'X-Dinkster-Fingerprint': `fp-${nodeId}`, 'X-Dinkster-Rendition': 'text' },
+        })
+      },
+    })
+    let decodedTicks = 0
+    const l = loader({ onDecoded: () => { decodedTicks += 1 } })
+    const completedExec = {
+      ...exec({}),
+      status: 'completed',
+      nodes: {
+        p1: { state: 'cached', outputs: { STRING: { typeId: 'STRING' }, source: { typeId: 'list<IMAGE>', length: 1 } } },
+        'r[0]/p1': { state: 'done', outputs: { STRING: { typeId: 'STRING' } } },
+        'r[1]/p1': { state: 'done', outputs: { STRING: { typeId: 'STRING' } } },
+      },
+    } as unknown as ExecutionState
+
+    const singleArgs = {
+      nodeId: 'p1',
+      isSubgraph: false,
+      schema,
+      exec: completedExec,
+      runtimeIds: ['p1'],
+      runtimeIdsOf: () => ['p1'],
+      running: false,
+      frozen: false,
+      exactProducer: () => true,
+      companionSources: new Map(),
+      values,
+      selectedAsset: undefined,
+      loader: l,
+      outputKey: 'p1',
+    }
+    expect(deriveNodePreviewSurface(singleArgs)).toEqual({})
+    await vi.waitFor(() => expect(decodedTicks).toBe(1))
+    expect(deriveNodePreviewSurface(singleArgs)).toEqual({ text: { text: longText } })
+    expect(deriveNodePreviewSurface({ ...singleArgs, exactProducer: () => false })).toEqual({ text: { text: longText, stale: true } })
+
+    const disagreeArgs = {
+      ...singleArgs,
+      nodeId: 'pMulti',
+      runtimeIds: ['r[0]/p1', 'r[1]/p1'],
+      runtimeIdsOf: () => ['r[0]/p1', 'r[1]/p1'],
+      outputKey: 'pMulti',
+    }
+    expect(deriveNodePreviewSurface(disagreeArgs)).toEqual({})
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(deriveNodePreviewSurface(disagreeArgs)).toEqual({})
+    l.dispose()
+  })
+})
