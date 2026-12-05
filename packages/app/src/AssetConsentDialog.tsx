@@ -64,7 +64,7 @@ export function AssetConsentDialog(props: { app: AppState }) {
     if (request()?.busy) return message('assetConsent.selection.busy', { count: selected().size })
     return message('assetConsent.selection.ready', { selected: selected().size, available: selectable().length })
   }
-  return <Show when={request()?.licensesRequired} fallback={<Show when={(request()?.models?.length ?? 0) > 0} fallback={<Show when={request()}>
+  return <Show when={request()?.licensesRequired ? request() : undefined} keyed fallback={<Show when={(request()?.models?.length ?? 0) > 0} fallback={<Show when={request()}>
     <ModalSurface title={message('assetConsent.title')} ariaLabel={message('assetConsent.ariaLabel')}
       describedBy="asset-consent-intro" modalId="asset-consent" testId="asset-consent-dialog"
       dismissBlocked={request()?.busy === true} onRequestClose={cancel}>
@@ -122,6 +122,6 @@ export function AssetConsentDialog(props: { app: AppState }) {
   </Show>}>
     <ModelDownloadsDialog request={request()!} onClose={dismiss} />
   </Show>}>
-    <ModelLicenseReview request={request()!} onClose={cancel} />
+    {(licenseRequest) => <ModelLicenseReview request={licenseRequest} onClose={cancel} />}
   </Show>
 }
