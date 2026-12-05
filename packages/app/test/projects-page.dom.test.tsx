@@ -128,11 +128,11 @@ function source(projects: readonly LibraryProject[]): ProjectsSource {
       id === 'p-valley'
         ? [{
             asset: { digest: 'blake3:1', name: 'valley.png', size: 1, mediaType: 'image/png', virtualPath: 'valley.png' },
-            availability: 'available',
             aliases: [],
             observations: [],
           }]
         : [],
+    outputAvailability: async (digests) => digests.map((digest) => ({ digest, status: 'available' })),
     usage: async () => undefined,
     installations: async () => ({ all: [stable, nightly], open: stable, openFolder: true, projectsFolder: '/configured/projects' }),
     openFolder: async () => {},
@@ -1108,13 +1108,16 @@ it('shows the opening line on the opening row and cancels through the shell', as
 it('loads Default details and distinguishes missing output bytes from installation and preview failures', async () => {
   let finishAccount!: (response: Response) => void
   let finishNeeds!: (response: Response) => void
+  let finishAvailability!: (response: Response) => void
   const account = new Promise<Response>((resolve) => { finishAccount = resolve })
   const needs = new Promise<Response>((resolve) => { finishNeeds = resolve })
+  const availability = new Promise<Response>((resolve) => { finishAvailability = resolve })
   let needsReads = 0
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     const path = new URL(url, 'http://localhost').pathname
     if (path === '/api/account') return account
     if (path === '/api/projects/default/needs') { needsReads++; return needs }
+    if (path === '/api/assets/availability') return availability
     return Response.json(path === '/supervisor/status' ? { state: 'stopped' }
       : path === '/supervisor/installations' ? { installations: [{ root: stable.root }] }
       : path === '/supervisor/setup/active' ? { activeJob: null }
@@ -1125,11 +1128,6 @@ it('loads Default details and distinguishes missing output bytes from installati
         { asset: { digest: `blake3:${'b'.repeat(64)}`, name: 'gone.wav', size: 4, mediaType: 'audio/wav', virtualPath: 'gone.wav' }, aliases: [], observations: [] },
         { asset: { digest: `blake3:${'c'.repeat(64)}`, name: 'here.png', size: 5, mediaType: 'image/png', virtualPath: 'here.png' }, aliases: [], observations: [] },
       ], cursor: null }
-      : path === '/api/assets/availability' ? { assets: [
-        { digest: `blake3:${'a'.repeat(64)}`, status: 'missing' },
-        { digest: `blake3:${'b'.repeat(64)}`, status: 'missing' },
-        { digest: `blake3:${'c'.repeat(64)}`, status: 'available' },
-      ] }
       : path === '/api/projects/default/usage' ? { outputs: 0, bytes: 0 }
       : path === '/supervisor/projects/default/installation' ? { root: stable.root }
       : {}, { status: path === '/api/nodes/provisional' ? 404 : 200 })
@@ -1147,6 +1145,19 @@ it('loads Default details and distinguishes missing output bytes from installati
     expect(document.body.textContent).not.toContain('Could not load project')
     expect(button('Try again')).toBeUndefined()
     expect(needsReads).toBe(1)
+    await vi.waitFor(() => expect(document.querySelector('button[aria-label="gone.png"]')).not.toBeNull())
+    const knownOutput = document.querySelector<HTMLButtonElement>('button[aria-label="gone.png"]')!
+    expect(knownOutput.disabled).toBe(true)
+    expect(knownOutput.textContent).toContain('Reading...')
+    expect(knownOutput.textContent).not.toContain('File missing')
+    expect(knownOutput.querySelector('img')).toBeNull()
+    finishAvailability(Response.json({ assets: [
+      { digest: `blake3:${'a'.repeat(64)}`, status: 'missing' },
+      { digest: `blake3:${'b'.repeat(64)}`, status: 'missing' },
+      { digest: `blake3:${'c'.repeat(64)}`, status: 'available' },
+    ] }))
+    await vi.waitFor(() => expect(knownOutput.textContent).toContain('File missing'))
+    expect(knownOutput.isConnected).toBe(true)
     for (const name of ['gone.png', 'gone.wav']) {
       const tile = document.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!
       expect(tile.disabled).toBe(true)

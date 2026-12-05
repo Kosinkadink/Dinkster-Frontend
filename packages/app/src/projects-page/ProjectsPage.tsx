@@ -29,6 +29,7 @@ import {
   requestFetch,
   requestFailure,
   uuidv4,
+  type AssetAvailability,
   type LibraryProject,
   type LibraryRecord,
   type LocalAssetCatalogEntry,
@@ -129,7 +130,8 @@ export interface ProjectsSource {
   workflowDocument(digest: string): Promise<WorkflowDocument | undefined>
   /** The node definitions the project last ran with; undefined when the process has none. */
   definitions(project: string): Promise<SchemaResolver | undefined>
-  listOutputs(project: string, limit: number): Promise<readonly (LocalAssetCatalogEntry & { readonly availability: 'available' | 'missing' })[]>
+  listOutputs(project: string, limit: number): Promise<readonly LocalAssetCatalogEntry[]>
+  outputAvailability(digests: readonly string[]): Promise<readonly AssetAvailability[]>
   /** Stored bytes and output count; undefined while the process cannot tell. */
   usage(project: string): Promise<{ readonly outputs: number; readonly bytes: number } | undefined>
   /** Every installation, the one that is open, if any, the state of its engine, and whether the process can open folders. */
@@ -286,10 +288,9 @@ export function processSource(connection: DinksterConnection = processConnection
     },
     async listOutputs(project, limit) {
       const { assets } = await connection.listProjectOutputs(project, { limit })
-      const statuses = await connection.checkAssetAvailability(assets.map(({ asset }) => asset.digest), { scope: 'local' })
-      const availability = new Map(statuses.map(({ digest, status }) => [digest, status]))
-      return assets.map((entry) => ({ ...entry, availability: availability.get(entry.asset.digest)! }))
+      return assets
     },
+    outputAvailability: (digests) => connection.checkAssetAvailability(digests, { scope: 'local' }),
     async usage(project) {
       const response = await fetchRequest(`/api/projects/${encodeURIComponent(project)}/usage`, { cache: 'no-store' })
       if (!response.ok) throw await requestFailure(response)
@@ -782,11 +783,15 @@ export function ProjectsView(props: {
       const refresh = () => page.load(request(), { loading: false })
       refreshers.push(refresh)
       onCleanup(() => { refreshers.splice(refreshers.indexOf(refresh), 1) })
-      createEffect(() => { request(); void refresh() })
+      createEffect(on(request, () => { void refresh() }))
       return { ...page, refresh }
     }
     const workflowPage = detailPage('workflows', (current, id) => current.listWorkflows(id), 'projects.workflows.unreadable')
     const outputPage = detailPage('outputs', (current, id) => current.listOutputs(id, OUTPUT_LIMIT), 'projects.outputs.unreadable')
+    const availabilityPage = detailPage('output-availability', (current) => current.outputAvailability(
+      outputPage.value()?.map(({ asset }) => asset.digest) ?? []), 'projects.outputs.availabilityFailed')
+    createEffect(on(() => outputPage.value(), () => { void availabilityPage.refresh() }, { defer: true }))
+    const outputAvailability = createMemo(() => new Map(availabilityPage.value()?.map(({ digest, status }) => [digest, status])))
     const usagePage = detailPage('usage', async (current, id) => ({ usage: await current.usage(id) }), 'projects.facts.usageFailed')
     const definitionsPage = detailPage('definitions', (current, id) => current.definitions(id), 'projects.detail.failed')
     const needsPage = detailPage('needs', (current, id) => current.needs(id), 'projects.facts.packsFailed')
@@ -1045,20 +1050,21 @@ export function ProjectsView(props: {
                 <For each={outputs()}>
                   {(output) => {
                     const [pictureFailed, setPictureFailed] = createSignal(false)
-                    const missing = () => output.availability === 'missing'
+                    const availability = () => outputAvailability().get(output.asset.digest)
+                    const missing = () => availability() === 'missing'
                     return (
                       <ProductTile
                         label={output.asset.name}
-                        disabled={missing() || !installation()}
-                        tooltip={missing() ? message('projects.outputs.missing') : installation() ? undefined : unavailable()}
-                        picture={!missing() && output.asset.mediaType.startsWith('image/') && !pictureFailed()
+                        disabled={availability() !== 'available' || !installation()}
+                        tooltip={missing() ? message('projects.outputs.missing') : availability() === undefined ? message('projects.facts.reading') : installation() ? undefined : unavailable()}
+                        picture={availability() === 'available' && output.asset.mediaType.startsWith('image/') && !pictureFailed()
                           ? <img src={`/api/assets/${encodeURIComponent(output.asset.digest)}/preview`} alt="" loading="lazy" onError={() => setPictureFailed(true)} />
                           : undefined}
                         empty={
                           <>
                             <ProductIcon icon={output.asset.mediaType.startsWith('image/') ? ImageIcon : output.asset.mediaType.startsWith('audio/') ? AudioLines : File} />
                             <span>{output.asset.name}</span>
-                            <span>{missing() ? message('projects.outputs.missing') : output.asset.mediaType.split('/')[0]}</span>
+                            <span>{missing() ? message('projects.outputs.missing') : availability() === undefined ? message('projects.facts.reading') : output.asset.mediaType.split('/')[0]}</span>
                           </>
                         }
                         onClick={open}
@@ -1070,6 +1076,7 @@ export function ProjectsView(props: {
             </Show>
           </Show>
           {problem(outputPage)}
+          {problem(availabilityPage)}
         </ProductProjectSection>
         </div>
         <Show when={dialog() === 'rename'}>
