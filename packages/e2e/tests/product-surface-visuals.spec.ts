@@ -893,7 +893,7 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
   await openDock(page, 'assets-toggle')
   await page.locator('[data-testid=asset-kind][data-kind=models]').click()
   const models = page.getByTestId('asset-models')
-  await expect(models.getByRole('alert')).toHaveText('Could not load models Try again')
+  await expect(models.getByRole('alert')).toHaveText('Could not read models Try again')
   await page.screenshot({ path: testInfo.outputPath('models-read-failed.png'), animations: 'disabled' })
   await page.unroute('**/collection-visual/api/models/settings?*')
   await models.getByRole('button', { name: 'Try again', exact: true }).click()

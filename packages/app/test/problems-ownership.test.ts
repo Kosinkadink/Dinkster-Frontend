@@ -9,7 +9,7 @@ import { buildDinksterRegistry, type ModelPresence } from '@dinkster/client'
 import { AppState, GLOBAL_PROBLEMS_OWNER, visibleProblems, type Backend, type Tab } from '../src/app-state.js'
 import { asNodeId, diag, DINKSTER_SCHEMA_WIRE_VERSION, type DinksterNodesPayload, type InputSpec, type Json, type NodeSchema } from '@dinkster/core'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
-import { deriveProblemProjection } from '../src/problem-display.js'
+import { deriveProblemProjection, groupNodeProblems, uniqueProblemDiagnostics } from '../src/problem-display.js'
 import { buildParamRows } from '../src/app-view-rows.js'
 
 const INT = { kind: 'concrete', types: ['INT'] }
@@ -860,6 +860,67 @@ describe('workflow asset presence', () => {
 })
 
 describe('late async results and dead owners', () => {
+  it('reconciles kept group warnings after Run, Undo and Redo without losing unrelated run problems', async () => {
+    const { backend } = await nativeSetup()
+    backend.registry.set(buildDinksterRegistry(backend.id, { ...nodesPayload, nodes: {
+      ...(nodesPayload.nodes as Record<string, object>),
+      CreateList: { schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, body: [
+        { kind: 'group', id: 'inputs', value: { kind: 'input', id: 'input', type: INT, required: true },
+          keys: { numbered: { prefix: 'input', start: 1 } }, minMembers: 1 },
+        { kind: 'output', id: 'list', type: { kind: 'list', element: INT } },
+      ] },
+    } }))
+    const links = Object.fromEntries(['left', 'right'].flatMap((node, use) =>
+      Array.from({ length: use + 3 }, (_, index) => [`${node}${index}`, {
+        id: `${node}${index}`, from: { node: 'source', port: 'sum' }, to: { node, port: `inputs.input${index + 1}` },
+      } ])))
+    expect(await app.openDocument({ ...CHAIN_DOC, lineage: 'group-run-undo', graphs: {
+      g0: { ...CHAIN_DOC.graphs.g0, nextOrdinal: 20, nodes: {
+        source: { id: 'source', type: 'std.math.add_ints', values: { a: 3, b: 4 } },
+        sink: { id: 'sink', type: 'std.math.add_ints', values: { b: 10 } },
+        left: { id: 'left', type: '#sub', values: {}, dynamic: { inputs: { members: ['input1', 'input2', 'input3'] } } },
+        right: { id: 'right', type: '#sub', values: {}, dynamic: { inputs: { members: ['input1', 'input2', 'input3', 'input4'] } } },
+      }, links: { ...links, output: { id: 'output', from: { node: 'source', port: 'sum' }, to: { node: 'sink', port: 'a' } } } },
+      sub: { id: 'sub', name: 'Grow', nodes: { list: { id: 'list', type: 'CreateList', values: {} } },
+        links: {}, nets: {}, reroutes: {}, nextOrdinal: 2, keepUnusedPins: true, boundary: { body: [
+          { kind: 'input', id: 'inputs', binds: { kind: 'construct', node: 'list', port: 'inputs' } },
+        ] } },
+    }, view: { graphs: {} } }, 'Grow recovery')).toEqual([])
+    const tab = app.activeTab()!
+    app.setTabTarget(tab.id, backend.id)
+    const current = () => {
+      const result = app.compileTab(tab)
+      if (result === undefined) throw new Error('No compiler')
+      return result.ok ? result.artifact.diagnostics : result.diagnostics
+    }
+    const shown = () => uniqueProblemDiagnostics(app.problems.get().filter((entry) => entry.owner === tab.id), tab.store.doc)
+    const warnings = () => shown().filter((entry) => entry.code === 'boundary.danglingNode')
+    expect(current().filter((entry) => entry.code === 'boundary.danglingNode')).toEqual([])
+    expect((await app.dispatchTo(tab, { command: 'node.remove', params: { graphId: 'sub', nodeIds: ['list'] } })).ok).toBe(true)
+    expect(current().filter((entry) => entry.code === 'boundary.danglingNode')).toHaveLength(7)
+    tab.store.undo()
+    expect(current().filter((entry) => entry.code === 'boundary.danglingNode')).toEqual([])
+    tab.store.redo()
+    vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue('blake3:' + 'a'.repeat(64))
+    const unrelated = diag('warning', 'validation', 'validation.unrelated', 'An independent output warning')
+    vi.spyOn(backend.connection, 'submit').mockResolvedValue({ ok: false, diagnostics: [unrelated] })
+    await app.queue(tab)
+    expect(warnings()).toHaveLength(7)
+    tab.store.undo()
+    expect(tab.store.doc.graphs.sub!.nodes.list).toBeDefined()
+    expect(current().filter((entry) => entry.code === 'boundary.danglingNode')).toEqual([])
+    expect(warnings()).toEqual([])
+    expect(deriveProblemProjection({ document: tab.store.doc, graphId: 'g0', instancePath: [], diagnostics: shown() }).rows).toEqual({})
+    expect(groupNodeProblems(warnings(), tab.store.doc, 'g0', [])).toEqual([])
+    expect(shown()).toContainEqual({ ...unrelated, owner: tab.id })
+    tab.store.redo()
+    expect(current().filter((entry) => entry.code === 'boundary.danglingNode')).toHaveLength(7)
+    expect(warnings()).toHaveLength(7)
+    tab.store.undo()
+    expect(warnings()).toEqual([])
+    expect(shown()).toContainEqual({ ...unrelated, owner: tab.id })
+  })
+
   it('blocks a stale wire-15 artifact before POST when mode changes during source upload', async () => {
     const { backend, tab } = (await nativeSetup())
     const clean = app.compileTab(tab, {

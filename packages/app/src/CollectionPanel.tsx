@@ -56,7 +56,6 @@ export interface CollectionPanelState {
 
 export function CollectionPanel(props: {
   readonly sources: readonly CollectionSource[]
-  readonly keepControlsOnError?: boolean
   readonly initialSourceId?: string
   readonly initialFolder?: string
   /** A canvas row can own the filter input while this panel owns its results. */
@@ -192,6 +191,12 @@ export function CollectionPanel(props: {
   readonly detailRail?: (entry: CollectionEntry | undefined) => JSX.Element
   /** Inline in name view, below the grid in picture view; other hosts keep a rail. */
   readonly detailPlacement?: 'rail' | 'inline'
+  /** Keep toolbar search/view/actions mounted when the first load fails. */
+  readonly keepControlsOnError?: boolean
+  /** Show the loading state immediately without waiting for the debounce delay. */
+  readonly immediateLoading?: boolean
+  /** Status rendered directly below the loaded rows (or below an empty state). */
+  readonly afterItems?: () => JSX.Element
   /** Escape pressed anywhere inside the panel. */
   readonly onEscape?: () => void
 }) {
@@ -387,7 +392,7 @@ export function CollectionPanel(props: {
     if (visibleItems().length > 0) return undefined
     const common = { query: query().trim(), sourceLabel: source()?.label ?? '' }
     if (error() !== undefined) return { ...common, kind: 'error', message: error()?.message }
-    if (loading() && pageLoad.value() === undefined) return pageLoad.loading() ? { ...common, kind: 'loading' } : undefined
+    if (loading() && pageLoad.value() === undefined) return (props.immediateLoading || pageLoad.loading()) ? { ...common, kind: 'loading' } : undefined
     if (props.pick && items().length > 0) return { ...common, kind: 'no-compatible' }
     if (hostFolderEntries().length > 0) return undefined
     if (common.query !== '' || activeFilters().length > 0) return { ...common, kind: 'no-match' }
@@ -1027,7 +1032,7 @@ export function CollectionPanel(props: {
       <Show when={props.populatedTitle === undefined || items().length > 0 || query() !== ''}>
       <Show when={!firstLoadFailed() && props.populatedTitle}>{(title) => <h3 class="run-section-title">{title()}</h3>}</Show>
       <div class="collection-toolbar">
-        <Show when={props.keepControlsOnError || !firstLoadFailed()} fallback={<Show when={props.navigation === undefined}><SourceControl /></Show>}>
+        <Show when={!firstLoadFailed() || props.keepControlsOnError} fallback={<Show when={props.navigation === undefined}><SourceControl /></Show>}>
         <Controls />
         <For each={(props.sourceActions ?? []).filter((a) => a.sourceId === sourceId())}>
           {(a) => (
@@ -1093,6 +1098,7 @@ export function CollectionPanel(props: {
           fallback={
             <><div id={resultsId} class="collection-state-list" role="listbox" aria-label={message('collection.result.ariaLabel', { source: source()?.label ?? message('collection.result.collectionFallback') })}>
               <Show when={panelState()}>{(state) => <StatePresentation state={state()} />}</Show>
+              <Show when={props.afterItems}>{(after) => <div class="collection-after-items" role="presentation">{after()()}</div>}</Show>
             </div><ProductScrollbar /></>
           }
         >
@@ -1172,6 +1178,7 @@ export function CollectionPanel(props: {
                 <StatePresentation state={{ kind: 'error', query: query().trim(), sourceLabel: source()?.label ?? '', message: error()?.message }} />
               </div>
             </Show></Show>
+            <Show when={props.afterItems}>{(after) => <div class="collection-after-items" role="presentation">{after()()}</div>}</Show>
           </div>
           <ProductScrollbar />
         </Show>

@@ -92,9 +92,9 @@ test('administration waits for answers and retains controls while refreshing', a
   await expect(page.getByText('QA environment - test accounts and data. Not production.')).toBeVisible()
   await expect(page.getByText('No accounts yet')).toHaveCount(0)
   await page.clock.runFor(199)
-  await expect(page.getByRole('status').filter({ hasText: 'Loading administration' })).toHaveCount(0)
+  await expect(page.getByRole('status').filter({ hasText: 'Loading accounts' })).toHaveCount(0)
   await page.clock.runFor(1)
-  await expect(page.getByText('Loading administration...', { exact: true })).toBeVisible()
+  await expect(page.getByText('Loading accounts...', { exact: true })).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('administration-loading.png') })
   const account = {
     id: 'alice', kind: 'user', name: 'Alice', email: 'alice@example.test',
@@ -155,7 +155,7 @@ test('administration waits for answers and retains controls while refreshing', a
     state.reads[3]!.reject(Object.assign(new Error('Unavailable'), { status: 503 }))
     state.reads[2]!.resolve([{ email: 'stale@example.test', real_partner_access: true }])
   })
-  await expect(page.getByRole('alert')).toContainText('Could not load administration')
+  await expect(page.getByRole('alert')).toContainText('Could not load settings')
   await expect(page.getByText('stale@example.test')).toHaveCount(0)
   await expect(page.getByRole('textbox')).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('administration-failure.png') })
@@ -246,6 +246,74 @@ test('administration only offers paging to existing account rows', async ({ page
   await expect(next).toHaveCount(0)
   await previous.click()
   await expect(page.getByText('Account 50', { exact: true })).toBeVisible()
+})
+
+test('administration draws search and New invitation before lists answer and keeps them in place', async ({ page }) => {
+  await page.route('**/admin-controls-fixture', (route) => route.fulfill({
+    contentType: 'text/html',
+    body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Administration controls</title><link rel="stylesheet" href="/assets/style.css"></head><body class="dinkster-root" data-density="site" data-theme="dark"><div id="root"></div><script type="module">
+      import { adminView } from '/admin.js';
+      window.reads = [];
+      window.dispose = adminView({root:document.getElementById('root'), request:path => new Promise((resolve,reject) => window.reads.push({path,resolve,reject}))});
+    </script></body></html>`,
+  }))
+  await page.goto('/admin-controls-fixture')
+
+  const searchBox = page.getByRole('searchbox', { name: 'Search accounts' })
+  const searchButton = page.getByRole('button', { name: 'Search', exact: true })
+  await expect(searchBox).toBeVisible()
+  await expect(searchBox).toBeDisabled()
+  await expect(searchButton).toBeVisible()
+  await expect(searchButton).toBeDisabled()
+  const pendingSearchRect = await searchBox.boundingBox()
+
+  await page.evaluate(() => {
+    const state = window as unknown as { reads: { reject(reason: unknown): void }[] }
+    state.reads[0]!.reject(Object.assign(new Error('Unavailable'), { status: 503 }))
+  })
+  await expect(page.getByRole('alert')).toContainText('Could not load accounts')
+  await expect(searchBox).toBeVisible()
+  await expect(searchBox).toBeDisabled()
+  await expect(searchButton).toBeDisabled()
+  expect(await searchBox.boundingBox()).toEqual(pendingSearchRect)
+
+  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await page.evaluate(() => {
+    const state = window as unknown as { reads: { resolve(value: unknown): void }[] }
+    state.reads[1]!.resolve([{
+      id: 'alice', kind: 'user', name: 'Alice', email: 'alice@example.test',
+      admin: false, real_partner_access: true, daily_limit_mode: 'default', daily_limit_usd: null,
+    }])
+  })
+  await expect(page.getByText('Alice', { exact: true })).toBeVisible()
+  await expect(searchBox).toBeEnabled()
+  await expect(searchButton).toBeEnabled()
+  expect(await searchBox.boundingBox()).toEqual(pendingSearchRect)
+
+  await page.getByRole('link', { name: 'Invitations', exact: true }).click()
+  const newInvitation = page.getByRole('button', { name: 'New invitation', exact: true })
+  await expect(newInvitation).toBeVisible()
+  await expect(newInvitation).toBeDisabled()
+  const pendingInviteRect = await newInvitation.boundingBox()
+  await expect(page.getByRole('textbox', { name: 'Email' })).toHaveCount(0)
+
+  await page.evaluate(() => {
+    const state = window as unknown as { reads: { reject(reason: unknown): void }[] }
+    state.reads[2]!.reject(Object.assign(new Error('Unavailable'), { status: 503 }))
+  })
+  await expect(page.getByRole('alert')).toContainText('Could not load invitations')
+  await expect(newInvitation).toBeVisible()
+  await expect(newInvitation).toBeDisabled()
+  expect(await newInvitation.boundingBox()).toEqual(pendingInviteRect)
+
+  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await page.evaluate(() => {
+    const state = window as unknown as { reads: { resolve(value: unknown): void }[] }
+    state.reads[3]!.resolve([{ email: 'guest@example.test', real_partner_access: false }])
+  })
+  await expect(page.getByText('guest@example.test', { exact: true })).toBeVisible()
+  await expect(newInvitation).toBeEnabled()
+  expect(await newInvitation.boundingBox()).toEqual(pendingInviteRect)
 })
 
 test('account load failures keep the previous answer and only offer usable retries', async ({ page }, testInfo) => {

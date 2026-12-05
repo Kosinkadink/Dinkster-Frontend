@@ -22,10 +22,12 @@ once into missing tiles, including paint padding and bleed; each tile keeps
 the same graph order, clipping and raster origin. Tiles outside the visible
 working set are closed rather than retained indefinitely.
 
-Tiles are copied at their original pixel size, never stretched. Zoom changes
-repaint at the new scale, preserving sharp text and geometry. Node selection,
-drag, resize, presentation and committed edits retire tiles touching the old
-and new node bounds and connected links, retaining distant images. Tile
+Tiles are copied at their original pixel size, never stretched. Interactive zoom
+paints directly at the live scale and rebuilds retained tiles once zoom settles,
+preserving sharp text and geometry. Live drag and resize keep stationary constructs
+in retained tiles and composite moving items on reusable offscreen tile surfaces
+without allocating bitmaps mid-gesture, while selection, presentation and committed
+edits retire only tiles touching affected node bounds and connected links. Tile
 invalidation includes badge extents, paint padding, bleed and selection-union
 outlines. Mutable preview sources repaint their supplied nodes even when the
 image object is unchanged. Structural edits, compound gestures, theme and

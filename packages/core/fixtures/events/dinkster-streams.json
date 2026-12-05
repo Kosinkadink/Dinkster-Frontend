@@ -212,7 +212,12 @@
       "outputs": {
        "items": {
         "length": 3,
-        "typeId": "list<INT>"
+        "typeId": "list<INT>",
+        "value": [
+         8,
+         8,
+         8
+        ]
        }
       },
       "unmadeOutputs": []
@@ -371,7 +376,12 @@
       "outputs": {
        "items": {
         "length": 3,
-        "typeId": "list<INT>"
+        "typeId": "list<INT>",
+        "value": [
+         8,
+         8,
+         8
+        ]
        }
       },
       "unmadeOutputs": []

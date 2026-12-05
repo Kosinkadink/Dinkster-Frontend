@@ -91,7 +91,7 @@ describe('buildCanvasSemanticItems', () => {
       typeDisplayNames: new Map([['seg-pack.Mixed.Case', 'Mixed.Case'], ['other-pack.SEGS', 'SEGS']]),
     })
     expect(named.find((item) => item.category === 'link')?.label)
-      .toContain('list of Mixed.Case values (list<seg-pack.Mixed.Case>)')
+      .toContain('list of Mixed.Case values, count unknown, (list<seg-pack.Mixed.Case>)')
     expect(named.find((item) => item.key === 'node:source')?.label)
       .toContain('items: list<SEGS> [4] (list<other-pack.SEGS>)')
   })
