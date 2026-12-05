@@ -11,9 +11,13 @@ import { requestFailure, requestFetch } from '@dinkster/client'
 import {
   createPageLoad,
   retainedPageRead,
+  PageLoadError,
   ProductFolderDialog,
   ProductFolderError,
+  ProductInlineProblem,
   ProductPageLoad,
+  ProductReservedControl,
+  useProductStrings,
   type ProductFolderListing,
   type ProductFolderPlace,
   type ProductFolderSource,
@@ -36,6 +40,7 @@ interface FolderPlaces {
 /** Every caller uses the same capability and choice, regardless of its shell. */
 export function createFolderChooser(backendUrl: Accessor<string> = () => '') {
   const message = useAppMessage()
+  const strings = useProductStrings()
   const page = createPageLoad<{
     readonly native: boolean
     readonly places: readonly ProductFolderPlace[]
@@ -136,7 +141,15 @@ export function createFolderChooser(backendUrl: Accessor<string> = () => '') {
   return {
     ready: () => page.value() !== undefined,
     available: () =>
-      Boolean(page.value()?.native || page.value()?.places.length),
+      !page.pending() && !page.error() && Boolean(page.value()?.native || page.value()?.places.length),
+    Control: (props: { readonly children: JSX.Element }) => <ProductReservedControl
+      visible={Boolean(page.value()?.native || page.value()?.places.length)} fallback={
+        <Show when={page.error()} fallback={<Show when={page.pending()}><span role="status">{strings.loading}</span></Show>}>
+          {(error) => <ProductInlineProblem compact message={error().message}
+            onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? () => { void page.load(read()) } : undefined}
+            retryDisabled={page.pending()} />}
+        </Show>
+      }>{props.children}</ProductReservedControl>,
     Content: (props: {
       readonly when?: boolean
       readonly children: JSX.Element
@@ -152,7 +165,7 @@ export function createFolderChooser(backendUrl: Accessor<string> = () => '') {
       </Show>
     ),
     async choose(path = ''): Promise<string | undefined> {
-      if (!page.value()) return undefined
+      if (!page.value() || page.pending() || page.error()) return undefined
       if (page.value()?.native) {
         const base = backendUrl()
         const result = await desktopFileBridge()!.chooseDirectory(

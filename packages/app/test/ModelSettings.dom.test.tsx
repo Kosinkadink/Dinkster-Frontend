@@ -81,10 +81,10 @@ it('edits access explicitly, preserves the shared visibility, and ignores cancel
   const path = () => root.querySelector<HTMLInputElement>('input')!
   const downloads = () => root.querySelector<HTMLButtonElement>('[aria-label="Download new models into this folder"]')!
   try {
-    await Promise.resolve(); await Promise.resolve()
-    expect(root.querySelector('form')).toBeNull()
+    await vi.waitFor(() => expect(path()?.value).toBe('/existing/checkpoints'))
+    expect(button('Choose').disabled).toBe(true)
     finishCapabilities({ nativeFolderChoice: true, reveal: false })
-    await vi.waitFor(() => expect(button('Choose')).toBeDefined())
+    await vi.waitFor(() => expect(button('Choose').disabled).toBe(false))
     expect(path().value).toBe('/existing/checkpoints')
     button('Choose').click()
     await vi.waitFor(() => expect(button('Choose').disabled).toBe(false))
