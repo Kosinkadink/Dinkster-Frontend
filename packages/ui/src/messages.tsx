@@ -498,6 +498,7 @@ export function ProductDialog(props: {
   /** The footer action; the dialog owns its preceding Cancel and alignment. */
   action?: JSX.Element
   secondaryAction?: JSX.Element
+  dismissLabel?: string | undefined
   onDismiss: () => void
   pending?: boolean
   /** Keep dismissal controls drawn while a caller's capture guard holds them. */
@@ -588,7 +589,7 @@ export function ProductDialog(props: {
           <footer class="dinkster-dialog-actions">
             <Show when={props.secondaryAction}>{(secondary) => <div class="dinkster-dialog-secondary-action">{secondary()}</div>}</Show>
             <div class="dinkster-dialog-primary-actions">
-              <ProductButton icon={X} tabIndex={props.pending && props.holdDismissal ? -1 : undefined} disabled={props.pending === true && !props.holdDismissal} onClick={() => { if (!props.pending) props.onDismiss() }}>{strings.cancel}</ProductButton>
+              <ProductButton icon={X} tabIndex={props.pending && props.holdDismissal ? -1 : undefined} disabled={props.pending === true && !props.holdDismissal} onClick={() => { if (!props.pending) props.onDismiss() }}>{props.dismissLabel ?? strings.cancel}</ProductButton>
               {action()}
             </div>
           </footer>

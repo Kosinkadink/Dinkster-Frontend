@@ -340,7 +340,16 @@ function checkOccurrenceTopologies(doc: WorkflowDocument, diags: Diagnostic[]): 
       ))
       continue
     }
-    const body = doc.graphs[topology.bodyGraph]!
+    const definition = doc.graphs[topology.bodyGraph]!
+    const body = { ...definition, reroutes: { ...definition.reroutes, ...topology.reroutes } }
+    for (const [id, reroute] of Object.entries(topology.reroutes ?? {})) {
+      const parsed = parseAllocatedId(id)
+      const cursor = parsed?.actor === undefined ? topology.nextOrdinal : actorCursorOf(topology.actorCursors, parsed.actor)
+      if (id !== reroute.id || containsNul(id) || definition.reroutes[id] !== undefined || definition.nodes[id] !== undefined ||
+          parsed !== undefined && parsed.ordinal >= cursor) {
+        diags.push(diag('error', 'invariant', 'doc.occurrenceTopology.rerouteIdentity', `${where} has an invalid or colliding junction '${id}'`))
+      }
+    }
     if (topologyIdentityContainsNul(key, topology)) {
       diags.push(diag(
         'error',
@@ -387,8 +396,7 @@ function checkOccurrenceTopologies(doc: WorkflowDocument, diags: Diagnostic[]): 
       for (const [side, endpoint] of [['from', link.from], ['to', link.to]] as const) {
         if (endpoint.kind === 'body') {
           if (side === 'from' && isPortEndpoint(endpoint.endpoint) &&
-              endpoint.endpoint.node === '$region' && endpoint.endpoint.port === 'index' &&
-              chain[chain.length - 1]!.node.region !== undefined) continue
+              endpoint.endpoint.node === '$region' && endpoint.endpoint.port === 'index') continue
           if (side === 'to' && isPortEndpoint(endpoint.endpoint) &&
               endpoint.endpoint.node === '$region' && endpoint.endpoint.port === 'until' &&
               chain[chain.length - 1]!.node.region?.kind === 'repeat') continue
@@ -673,6 +681,9 @@ function checkGraphDef(doc: WorkflowDocument, defId: string, def: GraphDef, diag
         }
         for (const b of [item.binds, ...(item.alsoBinds ?? [])]) {
           if (b.kind === 'unbound') {
+            if (b.fromInput !== undefined && (side !== 'outputs' ||
+                !boundaryItems(def.boundary, 'inputs').some((input) => input.id === b.fromInput)))
+              diags.push(diag('error', 'invariant', 'doc.boundary.missingInput', where(`boundary '${item.id}' passes through a missing input`)))
             if (item.alsoBinds !== undefined || item.promoted !== undefined) diags.push(diag('error', 'invariant', 'doc.boundary.unbound', where(`unattached boundary '${item.id}' cannot fan out or promote a widget`)))
             if (b.viaReroute !== undefined && (def.reroutes[b.viaReroute] === undefined ||
                 side === 'inputs' && (drivenReroutes.has(b.viaReroute) || boundaryReroutes.has(b.viaReroute))))

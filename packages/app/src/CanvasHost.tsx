@@ -908,6 +908,7 @@ export async function flattenSubgraphThroughBridge(args: {
       tokens: defaultTokens,
       measure: args.measure,
       widgetMeasure: args.widgetMeasure,
+      occurrence: { owner: { instancePath: args.instancePath.map(asNodeId), node: asNodeId(args.nodeId) }, plannerAvailable: true },
       occurrenceView: occurrenceDynamicView(args.document, resolve, [...args.instancePath, args.nodeId]),
     })
     invocation = flattenInvocation(
@@ -1678,6 +1679,8 @@ export async function dispatchOccurrenceIntention(args: {
   readonly resolver: Parameters<OccurrenceMutationPlanner['planOccurrenceLinkMutation']>[1]
   readonly intention: OccurrenceLinkIntention
   readonly planner: OccurrenceMutationPlanner | undefined
+  readonly scene?: Scene
+  readonly prepare?: Tab['store']['prepareDispatch']
   readonly dispatch: (invocation: CommandInvocation) => CommandOutcome | Promise<CommandOutcome>
   readonly report: (diagnostics: readonly Diagnostic[]) => void
 }): Promise<CommandOutcome> {
@@ -1691,17 +1694,70 @@ export async function dispatchOccurrenceIntention(args: {
     args.report(diagnostics)
     return { ok: false, diagnostics }
   }
-  const planned = args.planner.planOccurrenceLinkMutation(args.document, args.resolver, args.intention)
+  let document = args.document
+  let intention = args.intention
+  const before: CommandInvocation[] = []
+  let after: CommandInvocation[] = []
+  if (args.scene !== undefined && args.prepare !== undefined && intention.kind === 'connect' &&
+      intention.from.kind === 'body' && intention.to.kind === 'body') {
+    const endpoint = intention.to.endpoint
+    if ('node' in endpoint && 'port' in endpoint && args.scene.nodes.some((node) =>
+      node.id === endpoint.node && node.source !== undefined)) {
+      const driver = args.scene.links.find((link) => link.drivesValue !== false && link.to.kind === 'port' &&
+        link.to.node === endpoint.node && link.to.port === endpoint.port && link.effectiveIdentity?.kind === 'occurrence')
+      const identity = driver?.effectiveIdentity
+      if (identity?.kind === 'occurrence') {
+        const topology = effectiveOccurrenceTopology(document, args.resolver, identity.owner)
+        const disconnect = args.planner.planOccurrenceLinkMutation(document, args.resolver, {
+          kind: 'disconnect', owner: identity.owner, bodyGraph: topology.bodyGraph.id, link: identity,
+        })
+        if (!disconnect.ok) {
+          args.report(disconnect.diagnostics)
+          return { ok: false, diagnostics: disconnect.diagnostics }
+        }
+        before.push(disconnect.invocation)
+      }
+    }
+    const routed = commandForScene(args.scene, { command: 'link.connect', params: {
+      graphId: intention.bodyGraph, from: intention.from.endpoint as unknown as Json, to: intention.to.endpoint as unknown as Json,
+    } }, document)
+    const commands = routed.command === 'batch'
+      ? (routed.params as { invocations: unknown[] }).invocations as CommandInvocation[] : [routed]
+    const index = commands.findIndex((command) => command.command === 'link.connect')
+    if (index !== -1) {
+      before.push(...commands.slice(0, index))
+      after = commands.slice(index + 1)
+      if (before.length > 0) {
+        // Plan against exposed wall ports, then publish the ports and local wire as one edit.
+        const prepared = args.prepare({ command: 'batch', params: { invocations: before as unknown as Json[] } })
+        if (!prepared.ok) {
+          args.report(prepared.diagnostics)
+          return prepared
+        }
+        document = prepared.document
+      }
+      const params = commands[index]!.params as { from: Json; to: Json }
+      intention = { ...intention,
+        from: { kind: 'body', endpoint: params.from as unknown as typeof intention.from.endpoint },
+        to: { kind: 'body', endpoint: params.to as unknown as typeof intention.to.endpoint },
+      }
+    }
+  }
+  const resolver = documentResolver(document, args.resolver)
+  const planned = args.planner.planOccurrenceLinkMutation(document, resolver, intention)
   if (!planned.ok) {
     args.report(planned.diagnostics)
     return { ok: false, diagnostics: planned.diagnostics }
   }
-  return args.dispatch(occurrenceMutationInvocation({
-    document: args.document,
-    resolver: args.resolver,
-    intention: args.intention,
+  const invocation = occurrenceMutationInvocation({
+    document,
+    resolver,
+    intention,
     invocation: planned.invocation,
-  }))
+  })
+  return args.dispatch(before.length === 0 && after.length === 0 ? invocation : {
+    command: 'batch', params: { invocations: [...before, invocation, ...after] as unknown as Json[] },
+  })
 }
 
 /** A Load node being added by a file drop, drawn where it will go until its file is added. */
@@ -1738,6 +1794,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const message = useAppMessage()
   const locale = useSignal(activeLocale)
   const tooltipOwner = Symbol('canvas-host')
+  const wireRefusalOwner = Symbol('wire-refusal')
   const [occurrencePlanner, setOccurrencePlanner] = createSolidSignal(props.occurrencePlanner)
   const [gestureRefusal, setGestureRefusal] = createSolidSignal<{
     readonly id: number
@@ -1747,6 +1804,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly maxHeight: number
     readonly contentMaxHeight: number
     readonly input?: WireDropPin
+    readonly document?: WorkflowDocument
     readonly read?: {
       readonly choices: readonly { readonly label: string; readonly invocation: CommandInvocation }[]
       readonly valid: () => boolean
@@ -1761,6 +1819,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const hadFocus = refusalElement?.contains(document.activeElement) === true
     setReaderMenu(undefined)
     setGestureRefusal(undefined)
+    props.app.clearProblems(wireRefusalOwner)
     if (restoreFocus && hadFocus && refusalFocus?.isConnected) refusalFocus.focus()
   }
   const closeReaderMenu = (): void => {
@@ -1791,6 +1850,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const [previewPointer, setPreviewPointer] = createSolidSignal<{ readonly x: number; readonly y: number }>()
   let canvasEl!: HTMLCanvasElement
   let minimapEl!: HTMLCanvasElement
+  let canvasRenderer: CanvasRenderer | undefined
   const tabs = useSignal(props.app.tabs)
   const globalActiveTabId = useSignal(props.app.activeTabId)
   // When hosted inside a split group, this editor shows the group's active
@@ -1832,9 +1892,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const diagnostic = diagnostics[0]
     if (diagnostic === undefined) return
     if (diagnostic.code !== 'Frozen' && diagnostic.code !== 'subgraph.extract.mixedSurfaces' &&
-      diagnostic.code !== 'replacement.unstable' && wire === undefined) {
+      diagnostic.code !== 'replacement.unstable' && diagnostic.code !== 'compile.region.bypassUnsupported' && wire === undefined) {
       props.app.showTransientStatus((diagnostic?.code.startsWith('solve.') || diagnostic?.code === 'subgraph.flatten.repeatUnsupported' ||
-        diagnostic?.code === 'subgraph.flatten.modeUnsupported' || diagnostic?.code === 'clipboard.recursive') && diagnostic.message
+        diagnostic?.code === 'subgraph.flatten.modeUnsupported' || diagnostic?.code === 'boundary.tapUnsupported' ||
+        diagnostic?.code === 'boundary.choiceOptionsMismatch' || diagnostic?.code === 'clipboard.recursive' ||
+        diagnostic?.code === 'region.listNeedsEachItem') && diagnostic.message
         ? diagnostic.message : message(diagnostic?.code === 'dynamic.notReorderable'
           ? 'canvas.members.cannotReorder' : 'canvas.editRefused'), { tone: 'info' }, 'canvas-gesture-refusal')
       return
@@ -1848,6 +1910,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const y = Math.max(12, Math.min(point.y + 12, window.innerHeight - 120))
     setReaderMenu(undefined)
     refusalFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
+    const tab = activeTab()
     setGestureRefusal({
       id: ++gestureRefusalId,
       diagnostic,
@@ -1856,20 +1919,42 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       maxHeight: Math.max(0, window.innerHeight - y - 12),
       contentMaxHeight: Math.max(0, window.innerHeight - y - 34),
       ...(wire?.input === undefined ? {} : { input: wire.input }),
+      ...(wire === undefined || tab === undefined ? {} : { document: tab.store.doc }),
       ...(wire?.read === undefined ? {} : { read: wire.read }),
     })
+    const receiver = wire?.input?.receiver
+    props.app.replaceProblems(wireRefusalOwner, receiver?.nodeId === undefined || tab === undefined ? [] : [{
+      ...diagnostic,
+      refs: [receiver],
+      anchor: { occurrence: { instancePath: (wire?.input?.receiverInstancePath ?? viewInstancePath(tab) ?? []).map(asNodeId), node: asNodeId(receiver.nodeId) } },
+    }])
     if (gestureRefusalTimer !== undefined) clearTimeout(gestureRefusalTimer)
     if (wire?.read === undefined) gestureRefusalTimer = setTimeout(() => dismissRefusal(), 4_000)
+  }
+
+  const wireTypeRefusalText = (from: TypeExpr, to: TypeExpr, pin: WireDropPin): string => {
+    const tab = activeTab()
+    const names = tab === undefined ? undefined : props.app.registryForTab(tab)?.typeDisplayNames
+    if (pin.receiverName === undefined || pin.sourceName === undefined)
+      return `Expected ${typeProblemWords(to, 'value', names)}; got ${typeProblemWords(from, 'value', names)}.`
+    const fromList = cardinalityOf(from) === 'list'
+    const toList = cardinalityOf(to) === 'list'
+    return message('canvas.wire.typeRefused', {
+      receiver: pin.inputName === undefined ? pin.receiverName : `${pin.receiverName} ${pin.inputName}`,
+      sender: pin.sourceName,
+      expected: fromList && !toList ? 'one value' : typeProblemWords(to, 'value', names),
+      actual: fromList && !toList ? 'a list' : !fromList && toList ? 'one value' : typeProblemWords(from, 'value', names),
+    })
   }
 
   const showWireRefusal = (diagnostics: readonly Diagnostic[], pin: WireDropPin, types?: { readonly from: TypeExpr; readonly to: TypeExpr }): void => {
     const diagnostic = diagnostics[0]
     if (diagnostic === undefined) return
     if (diagnostic.code === 'Frozen') { showGestureRefusal(diagnostics); return }
-    const tab = activeTab()
-    const names = tab === undefined ? undefined : props.app.registryForTab(tab)?.typeDisplayNames
     const text = diagnostic.code === 'wire.typeRefused' && types !== undefined
-      ? `Expected ${typeProblemWords(types.to, 'value', names)}; got ${typeProblemWords(types.from, 'value', names)}.`
+      ? wireTypeRefusalText(types.from, types.to, pin)
+      : diagnostic.code === 'boundary.tapUnsupported'
+        ? diagnostic.message
       : message(diagnostic.code === 'wire.direction' ? 'canvas.wire.direction'
         : diagnostic.code === 'link.selfLoop' ? 'canvas.wire.selfLoop'
         : diagnostic.code === 'boundary.duplicateBind' ? 'canvas.wire.boundaryDriven'
@@ -1881,6 +1966,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const rect = canvasEl.getBoundingClientRect()
     const viewport = editorViewport()
     showGestureRefusal([{ ...diagnostic, message: text }], { input: {
+      ...pin,
       x: rect.left + viewport.x + pin.x * viewport.scale,
       y: rect.top + viewport.y + pin.y * viewport.scale,
       nodeTop: rect.top + viewport.y + pin.nodeTop * viewport.scale,
@@ -1911,13 +1997,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     }
   }
 
-  const reportGestureRefusal = (diagnostics: readonly Diagnostic[]): void => {
+  const reportGestureRefusal = (diagnostics: readonly Diagnostic[], input?: WireDropPin): void => {
     logGestureRefusal(diagnostics)
-    showGestureRefusal(diagnostics)
+    showGestureRefusal(diagnostics, input === undefined ? undefined : { input })
   }
 
   onCleanup(() => {
     if (gestureRefusalTimer !== undefined) clearTimeout(gestureRefusalTimer)
+    props.app.clearProblems(wireRefusalOwner)
   })
 
   // The ACTIVE tab's backend schema registry (backends are never merged; a
@@ -1951,7 +2038,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   createEffect(() => {
     docTick(); registry(); tabTargets()
     const refusal = gestureRefusal()
-    if (refusal?.read !== undefined && !refusal.read.valid()) dismissRefusal()
+    if ((refusal?.document !== undefined && refusal.document !== activeTab()?.store.doc) ||
+        (refusal?.read !== undefined && !refusal.read.valid())) dismissRefusal()
   })
   onMount(() => {
     const outside = (event: PointerEvent): void => {
@@ -3648,6 +3736,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       defaultTokens,
       (args) => widgetPainter()(args),
     )
+    canvasRenderer = renderer
     const updateTheme = () => {
       const theme = document.documentElement.dataset['theme'] === 'light' ? 'light' : 'dark'
       renderer.setColors(canvasColorsForTheme(theme), canvasTypePaintForTheme(theme))
@@ -4153,7 +4242,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         enabled: node.node.region?.kind !== 'repeat',
         elementPorts: [...new Set(renderer.getScene().links.flatMap((link) =>
           link.drivesValue !== false && link.fromType?.kind === 'list' && link.to.kind === 'port' && link.to.node === node.id
-            ? [link.to.port] : []))],
+            ? [link.to.port] : []).filter((port) => node.elaborated !== undefined &&
+              elabInputsOf(node.elaborated).some((input) => input.address.port === port)))],
       },
     })
     const beginExtractSubgraph = async (repeat = false): Promise<boolean> => {
@@ -4329,11 +4419,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const targetSceneNode = 'nodeId' in target ? menuScene.nodes.find((node) => node.id === target.nodeId) : undefined
       const source = targetSceneNode?.source
       const groupSource = target.kind === 'group' ? menuScene.groups.find((group) => group.id === target.groupId)?.source : undefined
+      const rerouteSource = target.kind === 'reroute' ? menuScene.reroutes.find((dot) => dot.id === target.rerouteId)?.source : undefined
       const netLinkSource = target.kind === 'link' && target.netId !== undefined
         ? menuScene.links.find((link) => link.id === target.linkId)?.source : undefined
-      const editGraphId = source?.graphId ?? groupSource?.graphId ?? netLinkSource?.graphId ?? currentGraphId(tab)
+      const editGraphId = source?.graphId ?? groupSource?.graphId ?? rerouteSource?.graphId ?? netLinkSource?.graphId ?? currentGraphId(tab)
       let editTarget = source !== undefined && 'nodeId' in target ? { ...target, nodeId: source.nodeId }
-        : groupSource !== undefined && target.kind === 'group' ? { ...target, groupId: groupSource.id } : target
+        : groupSource !== undefined && target.kind === 'group' ? { ...target, groupId: groupSource.id }
+        : rerouteSource !== undefined && target.kind === 'reroute' ? { ...target, rerouteId: rerouteSource.id } : target
       if (netLinkSource !== undefined && editTarget.kind === 'link') {
         const to = editTarget.to
         editTarget = { ...editTarget, linkId: netLinkSource.id,
@@ -4376,7 +4468,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             return (node?.source?.graphId ?? currentGraphId(tab)) === editGraphId ? [node?.source?.nodeId ?? id] : []
           }))],
           links: source === undefined ? [...controller.getLinkSelection()] : [],
-          reroutes: source === undefined ? [...controller.getRerouteSelection()] : [],
+          reroutes: [...controller.getRerouteSelection()].flatMap((id) => {
+            const dot = menuScene.reroutes.find((dot) => dot.id === id)
+            return dot?.source?.frameId === rerouteSource?.frameId ? [dot?.source?.id ?? id] : []
+          }),
         },
         worldX: worldX - (source?.offsetX ?? 0),
         worldY: worldY - (source?.offsetY ?? 0),
@@ -4415,10 +4510,20 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           selectionGroupInvocation(menuScene, currentGraphId(tab), {
             nodes: controller.getSelection(), reroutes: controller.getRerouteSelection(), groups: controller.getGroupSelection(),
           }) !== undefined,
-        ).map((group): ResolvedMenuGroup => ({ ...group, items: group.items.map((item) => item.id === 'core.link.delete' && item.children === undefined && item.action.kind === 'command'
-          ? { ...item, ...(deletedLink?.effectiveIdentities !== undefined && deleteCommand?.command !== 'boundary.unbind' && deletePlan?.ok !== true ? { disabled: true } : {}),
-            action: { kind: 'command' as const, invocation: deletePlan?.ok === true ? deletePlan.invocation
-              : deleteCommand?.command === 'boundary.unbind' ? deleteCommand : commandForScene(menuScene, item.action.invocation, tab.store.doc) } }
+        ).map((group): ResolvedMenuGroup => ({ ...group, items: group.items.map((item) => target.kind === 'reroute' &&
+          menuScene.reroutes.find((dot) => dot.id === target.rerouteId)?.occurrenceOwner !== undefined &&
+          item.id.startsWith('core.reroute.') && item.children === undefined && item.action.kind === 'command'
+          ? { ...item, action: { kind: 'command' as const, invocation: commandForScene(menuScene, {
+            ...item.action.invocation, params: { ...(item.action.invocation.params as JsonObject), graphId: menuScene.graphId,
+              rerouteIds: ((item.action.invocation.params as JsonObject).rerouteIds as string[]).map((id) =>
+                menuScene.reroutes.find((dot) => (dot.source?.id ?? dot.id) === id && dot.source?.frameId === rerouteSource?.frameId)?.id ?? id),
+            },
+          }, tab.store.doc) } }
+          : (item.id === 'core.link.delete' || item.id === 'core.link.addReroute') && item.children === undefined && item.action.kind === 'command'
+          ? { ...item, ...(item.id === 'core.link.delete' && deletedLink?.effectiveIdentities !== undefined && deleteCommand?.command !== 'boundary.unbind' && deletePlan?.ok !== true ? { disabled: true } : {}),
+            action: { kind: 'command' as const, invocation: item.id === 'core.link.delete' && deletePlan?.ok === true ? deletePlan.invocation
+              : item.id === 'core.link.delete' && deleteCommand?.command === 'boundary.unbind' ? deleteCommand
+                : commandForScene(menuScene, item.action.invocation, tab.store.doc) } }
           : item.id !== 'core.node.mode' || item.children === undefined ? item : {
           ...item,
           children: item.children.map((child) => {
@@ -4688,6 +4793,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const rect = canvasEl.getBoundingClientRect()
         const viewport = renderer.getViewport()
         const input = {
+          ...context.input,
           x: rect.left + viewport.x + context.input.x * viewport.scale,
           y: rect.top + viewport.y + context.input.y * viewport.scale,
           nodeTop: rect.top + viewport.y + context.input.nodeTop * viewport.scale,
@@ -4695,7 +4801,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }
         let committing = false
         showGestureRefusal([diag('warning', 'command', 'wire.typeRefused',
-          `Expected ${typeProblemWords(context.toType, 'value', reg.typeDisplayNames)}; got ${typeProblemWords(context.fromType, 'value', reg.typeDisplayNames)}.`)], {
+          wireTypeRefusalText(context.fromType, context.toType, context.input))], {
           input,
           ...(choices.length === 0 ? {} : { read: {
             choices, valid,
@@ -4729,6 +4835,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           resolver: documentResolver(tab.store.doc, reg.resolve),
           intention,
           planner: occurrencePlanner(),
+          scene: renderer.getScene(),
+          prepare: tab.store.prepareDispatch?.bind(tab.store),
           dispatch: (invocation) => dispatchGesture(tab, invocation, undefined, pin),
           report: (diagnostics) => {
             logGestureRefusal(diagnostics)
@@ -5986,7 +6094,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           return
         }
         const before = m.tab.store.doc
-        void Promise.resolve(props.app.dispatchTo(m.tab, item.action.invocation)).then((outcome) => {
+        void Promise.resolve(props.app.dispatchTo(m.tab, item.action.invocation,
+          item.action.invocation.command === 'region.setPortRole' ? reportGestureRefusal : undefined)).then((outcome) => {
           if (outcome.ok && activeTab() === m.tab)
             showUnusedPinNotices(props.app, m.tab, before, outcome.doc, m.editPath)
         })
@@ -6620,8 +6729,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const [displayedSceneTick, setDisplayedSceneTick] = createSolidSignal(0)
     const displayedSceneWorker = new WorkflowViewWorker(
       () => new Worker(new URL('./workflow-scenes-worker-entry.ts', import.meta.url), { type: 'module' }),
-      buildWorkflowScenes, () => setDisplayedSceneTick((tick) => tick + 1))
+      buildWorkflowScenes, () => setDisplayedSceneTick((tick) => tick + 1), { immediate: true })
     let displayedRequest: { readonly sources: readonly unknown[]; readonly input: WorkflowScenesInput; readonly signature: string } | undefined
+    let displayedScenePending = false
     onCleanup(() => { workflowSceneWorker.dispose(); displayedSceneWorker.dispose() })
 
     // Scene: rebuilt when the tab, graph stack, document, or schemas change.
@@ -6780,13 +6890,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             occurrence: { owner: occurrenceOwner, plannerAvailable },
           } : {}),
         }
+        const widgetMeasureKey = `${extensionsGeneration}:${currentExtensionRevision}:${currentLocale}:${props.app.backendForTab(tab).protocol !== 'dinkster'}`
         const sources = [tab.store, doc, key, pathKey, currentLocale, shown, extensionsGeneration, currentExtensionRevision,
           seedControllerEnabled, plannerAvailable, recordedAutomatic, countEstimates, countFallback, inputFactsExecution, lookups, lookupGeneration,
-          keptRows, noticeHeights, fieldStatus, editorControls, reg === undefined]
+          keptRows, noticeHeights, fieldStatus, editorControls, reg === undefined, widgetMeasureKey]
         if (displayedRequest === undefined || sources.some((source, index) => source !== displayedRequest!.sources[index])) {
           displayedRequest = { sources, signature: String(++workflowSceneGeneration), input: {
             document: doc, schemas, typeDisplayNames: shown?.typeDisplayNames, typeAcceptance: shown?.resolve.typeAcceptance?.(),
             locale: currentLocale, seedControllerEnabled, schemasPending: reg === undefined, live: lookupBackend !== undefined,
+            widgetMeasureKey,
             ...(tab.execution === undefined ? {} : { listCountChoices: props.app.executionForTab(tab)?.artifact?.listCountChoices ?? {} }),
             ...(countFallback === undefined ? {} : { listCountFallback: countFallback }),
             onlyCurrent: true, current: { graphId, path, presentation: {
@@ -6806,6 +6918,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       })()
       if (built === undefined) {
         if (previousBuild?.key === key && previousBuild.pathKey === pathKey) {
+          displayedScenePending = true
           const baseDoc = presentedDocument ?? previousBuild.sourceDocument
           const interimEdits: CommandInvocation[] = Object.entries(doc.view.graphs).flatMap(([viewGraphId, view]) => {
             const baseView = baseDoc.view.graphs[viewGraphId]
@@ -6923,6 +7036,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             setSceneVersion((version) => version + 1)
           }
         } else if (!continuesFrozenView && (scene.nodes.length > 0 || scene.boundaryNodes.length > 0)) {
+          displayedScenePending = false
           scene = { graphId, nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
           renderer.setScene(scene)
           controller.setSelectionOwner(key)
@@ -6936,6 +7050,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         presentedDocument = doc
         return
       }
+      displayedScenePending = false
       presentedDocument = doc
       if (sceneBuildInput !== undefined) {
         const captured = sceneBuildInput
@@ -7292,6 +7407,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
     let previousSceneDiagnosticsKey = '[]'
     function refreshSceneDiagnostics(tab: Tab): boolean {
+      if (displayedScenePending && sceneBuildContext?.key === `${tab.id}:${currentGraphId(tab)}`) return false
       const reg = props.app.registryForTab(tab)
       const hasResidentMetadata = workflowScenes.some(({ scene }) => scene.nodes.some(({ node }) => {
         const schema = reg?.resolve(node.type)
@@ -7428,6 +7544,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       () => untrack(() => refreshSceneOverlays(activeTab())), { executionOnly: true })
     onCleanup(() => displayCompanionWorker.dispose())
     function refreshSceneOverlays(tab: Tab | undefined): void {
+      if (tab !== undefined && displayedScenePending && sceneBuildContext?.key === `${tab.id}:${currentGraphId(tab)}`) return
       if (!tab) {
         displayCompanionWorker.dispose()
         setBadgePopover(undefined)
@@ -7521,7 +7638,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           : undefined
       const currentDiagnostics = composeCanvasProblemDiagnostics({
         owned: problems().filter((diagnostic) =>
-          diagnostic.owner === tab.id && (diagnostic.origin === 'compile' || diagnostic.origin === 'validation' || diagnostic.origin === 'import' || diagnostic.code === 'schema.unreadableNode')),
+          diagnostic.owner === wireRefusalOwner ||
+          (diagnostic.owner === tab.id && (diagnostic.origin === 'compile' || diagnostic.origin === 'validation' || diagnostic.origin === 'import' || diagnostic.code === 'schema.unreadableNode'))),
         scene: instanceDiagnostics(),
         ...(tab.execution && exec?.artifact !== undefined ? { artifact: exec.artifact.diagnostics } : {}),
         ...(exec === undefined ? {} : { execution: executionProblemDiagnostics(exec) }),
@@ -9346,8 +9464,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const nodes = scene.nodes.filter((node) => node.source?.frameId === source?.frameId)
         const reroutes = scene.reroutes.filter((point) => point.source?.frameId === source?.frameId)
         const groups = scene.groups.filter((group) => group.source?.frameId === source?.frameId)
+        const path = scene.nodes.find((node) => node.id === source?.frameId)?.frame?.instancePath ?? viewInstancePath(tab) ?? []
         return {
           graphId: surfaceGraphId,
+          ...(path.length > 0 ? { occurrenceOwner: {
+            instancePath: path.slice(0, -1) as never, node: path.at(-1)! as never,
+          } } : {}),
           ...(surfaceInstancePath === undefined ? {} : { instancePath: surfaceInstancePath }),
           nodes: surface.nodes.map((node) => node.source?.nodeId ?? node.id),
           reroutes: surface.reroutes.map((point) => point.source?.id ?? point.id),
@@ -9365,6 +9487,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         nodes: selection.nodeIds,
         reroutes: selection.rerouteIds,
         groups: selection.groupIds,
+        ...(selection.instancePath.length > 0 ? { occurrenceOwner: {
+          instancePath: selection.instancePath.slice(0, -1) as never, node: selection.instancePath.at(-1)! as never,
+        } } : {}),
       }, scopeToken, membership, instancePath)
       if (!envelope) return
       const graph = tab.store.doc.graphs[graphId]!
@@ -9620,7 +9745,20 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           : toggledSelectionMode(selected.map((node) => node.node.mode ?? 'active'), mode)
         props.app.dispatchTo(tab, commandForScene(scene, { command: 'node.setMode', params: {
           graphId: currentGraphId(tab), nodeIds: selected.map((node) => node.id), mode: nextMode,
-        } }))
+        } }), (diagnostics) => {
+          if (diagnostics[0]?.code === 'compile.region.bypassUnsupported') {
+            const node = selected.find((node) => node.node.region?.kind === 'repeat')!
+            const rect = canvasEl.getBoundingClientRect()
+            const viewport = editorViewport()
+            const bottom = rect.top + viewport.y + (node.y + node.layout.height) * viewport.scale
+            reportGestureRefusal(diagnostics, {
+              x: rect.left + viewport.x + node.x * viewport.scale,
+              y: bottom,
+              nodeTop: rect.top + viewport.y + node.y * viewport.scale,
+              nodeBottom: bottom,
+            })
+          } else props.app.reportProblems(tab.id, diagnostics)
+        })
       },
       toggleSelectedCollapsed: () => {
         const tab = activeTab()
@@ -10052,9 +10190,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                   element.style.width = `${element.getBoundingClientRect().width - Math.max(0, unusedWidth)}px`
                 }
                 const size = element.getBoundingClientRect()
+                const node = canvasRenderer?.getScene().nodes.find((node) => node.id === input.nodeId)
+                const bounds = node === undefined ? undefined : canvasRenderer?.getNodeBadgeBounds(node)
+                const viewport = editorViewport()
+                const nodeTop = bounds === undefined ? input.nodeTop : canvas.top + viewport.y + bounds.y * viewport.scale
+                const nodeBottom = bounds === undefined ? input.nodeBottom : canvas.top + viewport.y + (bounds.y + bounds.height) * viewport.scale
                 const placement = placeFloatingSurface({
                   surface: size,
-                  anchor: { left: input.x, right: input.x, top: input.nodeTop, bottom: input.nodeBottom },
+                  anchor: { left: input.x, right: input.x, top: nodeTop, bottom: nodeBottom },
                   bounds: canvas, direction: 'block', margin: 12, gap: 6,
                 })
                 const controls = [...(canvasEl.closest('.canvas-stage')?.querySelectorAll<HTMLElement>(
@@ -10063,7 +10206,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                   placement.left < box.right && placement.left + placement.width > box.left)
                 let top = placement.top
                 for (const box of controls.sort((a, b) => b.top - a.top)) {
-                  if (top < box.bottom && top + size.height > box.top) top = Math.min(input.nodeTop, box.top) - size.height - 6
+                  if (top < box.bottom && top + size.height > box.top) top = Math.min(nodeTop, box.top) - size.height - 6
                 }
                 element.style.left = `${placement.left}px`
                 element.style.top = `${Math.max(canvas.top + 12, top)}px`
@@ -11203,10 +11346,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 setLinkDoubleClickMenu(undefined)
                 void insertRerouteAt(linkMenu.context)
               }}>Add reroute</ProductButton>
+              <Show when={linkMenu.context.boundary !== true}>
               <ProductButton icon={Plus} variant="ghost" size="compact" type="button" onClick={() => {
                 setLinkDoubleClickMenu(undefined)
                 openSplicePalette(linkMenu.context)
               }}>Insert node...</ProductButton>
+              </Show>
             </div>
           </div>
         )}

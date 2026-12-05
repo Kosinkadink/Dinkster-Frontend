@@ -938,7 +938,9 @@ function compileImpl(
       const id = `__effective_${index}` as LinkId
       return [id, { id, from: connection.from, to: connection.to }]
     }))
-    return { ...def, links, nets: {} }
+    const owner = path.length === 0 ? undefined : { instancePath: path.slice(0, -1), node: path[path.length - 1]! }
+    const local = owner === undefined ? undefined : doc.occurrenceTopologies?.[occurrenceKey(owner)]?.reroutes
+    return { ...def, reroutes: local === undefined ? def.reroutes : { ...def.reroutes, ...local }, links, nets: {} }
   }
 
   // -- Elaborated interfaces (occurrence-aware, memoized) --------------------
@@ -1388,6 +1390,11 @@ function compileImpl(
           ...(problem.source === undefined ? {} : { data: { boundarySource: problem.source } }),
         }))
         return undefined
+      }
+      if (item.binds.kind === 'unbound' && item.binds.fromInput !== undefined) {
+        const route = [...boundaryRoute, { graph: child.id, boundaryId: item.id, binding: item.binds }]
+        if (routeIsSuppressed([...path, node.id], delivery, route)) return undefined
+        return { structuralSource: { path, defId, endpoint: { node: node.id, tap: asPortId(item.binds.fromInput) } } }
       }
       if (item.binds.viaReroute !== undefined) {
         const route = [...boundaryRoute, { graph: child.id, boundaryId: item.id, binding: item.binds }]
@@ -2552,7 +2559,7 @@ function compileImpl(
       const enclosingRegion = regionPseudoRef !== undefined
         ? [...regions.values()].find((region) => region.childId === defId && pathKey(region.childPath) === pathKey(path))
         : undefined
-      const regionIndexRef = regionPseudoRef?.port === 'index' && enclosingRegion !== undefined
+      const regionIndexRef = regionPseudoRef?.port === 'index' && path.length > 0
         ? regionPseudoRef
         : undefined
       if (regionPseudoRef !== undefined && regionIndexRef === undefined) {
@@ -2586,7 +2593,9 @@ function compileImpl(
         if (regionIndexRef !== undefined) {
           const consumer = flat.get(dst.runtimeId)
           if (!consumer) continue
-          consumer.inputs[dst.inputId] = { $link: { node: DINKSTER_REGION_PSEUDO_NODE, output: 'index' } }
+          consumer.inputs[dst.inputId] = enclosingRegion === undefined
+            ? typedLiteralWire('INT', 0)
+            : { $link: { node: DINKSTER_REGION_PSEUDO_NODE, output: 'index' } }
           consumer.linkedInputs.add(dst.inputId)
           recordSuccessfulDelivery(dst)
           continue

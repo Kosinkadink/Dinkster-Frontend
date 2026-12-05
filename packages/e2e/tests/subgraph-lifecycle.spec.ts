@@ -97,7 +97,7 @@ nativeTest('frame corners move without resizing and entered breadcrumbs follow r
   await expect(page.getByTestId('graph-canvas')).toBeVisible()
 })
 
-nativeTest('entered Repeat leaving choices edit only that occurrence and undo in one step', async ({ page }) => {
+nativeTest('frame Repeat ignores leaving lists and entered choices edit only that occurrence', async ({ page }) => {
   await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'leaving-choice-fixture', schemaWire: 2 }, nodes: {},
   } }))
@@ -111,7 +111,7 @@ nativeTest('entered Repeat leaving choices edit only that occurrence and undo in
     }])
     return app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'leaving-choices', root: 'root', graphs: {
       root: { id: 'root', name: 'Root', nextOrdinal: 2, links: {}, nets: {}, reroutes: {}, nodes: {
-        loop: { id: 'loop', type: '#body', values: { $times: 2 }, region: { kind: 'repeat', countPort: '$times' } },
+        loop: { id: 'loop', type: '#body', values: { $times: 2 } },
         other: { id: 'other', type: '#body', values: { $times: 2 }, region: { kind: 'repeat', countPort: '$times' } },
       } },
       body: { id: 'body', name: 'Repeated values', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
@@ -121,9 +121,32 @@ nativeTest('entered Repeat leaving choices edit only that occurrence and undo in
         { kind: 'output', id: 'list', binds: { kind: 'port', node: 'values', port: 'list' } },
       ] } },
     }, view: { graphs: { root: { nodes: {
-      loop: { position: { x: 100, y: 100 } }, other: { position: { x: 500, y: 100 } },
+      loop: { position: { x: 100, y: 100 }, frame: { open: true } }, other: { position: { x: 1100, y: 100 } },
     } }, body: { nodes: { values: { position: { x: 300, y: 100 } } } } } } }, 'Leaving choices')
   })).toEqual([])
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'loop')?.frame !== undefined)).toBe(true)
+  await page.getByTestId('canvas-fit-view').click()
+  const header = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((node) => node.id === 'loop')!
+    const viewport = renderer.getViewport()
+    const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    return { x: rect.left + viewport.x + (node.x + 50) * viewport.scale,
+      y: rect.top + viewport.y + (node.y + 15) * viewport.scale }
+  })
+  await page.mouse.click(header.x, header.y, { button: 'right' })
+  await page.locator('[data-item-id="core.repeat"]').click()
+  const repeat = () => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs['root']!.nodes['loop']!.region)
+  await expect.poll(repeat).toEqual({ kind: 'repeat', countPort: '$times' })
+  await page.keyboard.press('Control+z')
+  await expect.poll(repeat).toBeUndefined()
+  await page.keyboard.press('Control+Shift+z')
+  await expect.poll(repeat).toEqual({ kind: 'repeat', countPort: '$times' })
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    return app.dispatchTo(app.activeTab()!, { command: 'view.setSubgraphFrame', params: { graphId: 'root', nodeId: 'loop', open: false } })
+  })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'loop')?.frame)).toBeUndefined()
   const badge = await subgraphMarkPoint(page, 'loop')
   await page.mouse.dblclick(badge.x, badge.y)
   await expect(page.getByTestId('graph-breadcrumb')).toBeVisible()
@@ -481,6 +504,101 @@ nativeTest('keyboard and menu mode changes across frames edit selected definitio
   await page.keyboard.press('Control+z')
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs)).toEqual(before.graphs)
   await page.screenshot({ path: testInfo.outputPath('frame-keyboard-mode-restored.png') })
+})
+
+nativeTest('Repeat bypass shortcut shows its refusal without adding a workflow Problem', async ({ page }, testInfo) => {
+  await page.route('**/api/**', (route) => route.fulfill({ status: 503, json: {} }))
+  await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'repeat-mode', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  await page.evaluate(async () => {
+    window.__dinksterTest!.app.registerSchemas([{
+      type: 'Int', displayName: 'Int', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'output', id: 'value', type: { kind: 'concrete', name: 'INT' } }],
+    }])
+    const diagnostics = await window.__dinksterTest!.app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'repeat-mode', root: 'root',
+      graphs: {
+        root: { id: 'root', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
+          repeat: { id: 'repeat', type: '#body', values: { $times: 3 }, region: { kind: 'repeat', countPort: '$times' } },
+        } },
+        body: { id: 'body', name: 'Repeat values', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
+          nodes: { inner: { id: 'inner', type: 'Int', values: {} } }, boundary: { body: [
+            { kind: 'output', id: 'result', binds: { kind: 'port', node: 'inner', port: 'value' } },
+          ] } },
+      },
+      view: { graphs: { root: { nodes: { repeat: { position: { x: 100, y: 150 } } } } } },
+    }, 'Repeat mode')
+    if (diagnostics.length > 0) throw new Error(JSON.stringify(diagnostics))
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(1)
+  await selectNode(page)
+  const before = await page.evaluate(() => ({ document: window.__dinksterTest!.app.activeTab()!.store.doc,
+    problems: window.__dinksterTest!.app.problems.get() }))
+  await page.keyboard.press('Control+b')
+  const refusal = page.getByTestId('gesture-refusal-toast')
+  await expect(refusal).toHaveText('A repeating frame cannot be bypassed. Mute it instead.')
+  const nodeBottom = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes[0]!
+    const viewport = renderer.getViewport()
+    const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    return canvas.top + viewport.y + (node.y + node.layout.height) * viewport.scale
+  })
+  await expect.poll(async () => (await refusal.boundingBox())!.y).toBeGreaterThan(nodeBottom)
+  await page.screenshot({ path: testInfo.outputPath('repeat-bypass-refusal-below.png') })
+  expect(await page.evaluate(() => ({ document: window.__dinksterTest!.app.activeTab()!.store.doc,
+    problems: window.__dinksterTest!.app.problems.get() }))).toEqual(before)
+  await refusal.getByRole('button', { name: 'Dismiss refusal message' }).click()
+  await expect(refusal).toBeHidden()
+  await page.keyboard.press('Control+m')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.root!.nodes.repeat!.mode)).toBe('muted')
+})
+
+nativeTest('an unresolved Repeat output can switch collection mode and undo it', async ({ page }, testInfo) => {
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  await page.evaluate(async () => {
+    const diagnostics = await window.__dinksterTest!.app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'unknown-collect', root: 'root',
+      graphs: {
+        root: { id: 'root', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
+          repeat: { id: 'repeat', type: '#body', values: { $times: 2 }, region: { kind: 'repeat', countPort: '$times' } },
+        } },
+        body: { id: 'body', name: 'Only if rounds', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
+          nodes: { gate: { id: 'gate', type: 'dinkster.utilities.only_if', values: { condition: true } } },
+          boundary: { body: [{ kind: 'output', id: 'value', binds: { kind: 'port', node: 'gate', port: 'value' } }] } },
+      },
+      view: { graphs: { root: { nodes: { repeat: { position: { x: 180, y: 180 } } } } } },
+    }, 'Unknown collect')
+    if (diagnostics.length > 0) throw new Error(JSON.stringify(diagnostics))
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(1)
+  const output = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes[0]!
+    const pin = node.layout.pins.find((pin) => pin.direction === 'out' && !pin.widgetTap)!
+    const viewport = renderer.getViewport()
+    const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    return { x: canvas.left + viewport.x + (node.x + node.layout.width) * viewport.scale,
+      y: canvas.top + viewport.y + (node.y + pin.y) * viewport.scale }
+  })
+  await page.mouse.click(output.x, output.y, { button: 'right' })
+  await expect(page.getByRole('menuitem', { name: 'collect into a list', exact: true })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: "join the rounds' lists", exact: true })).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('unknown-collect-menu.png') })
+  await page.getByRole('menuitem', { name: 'last value', exact: true }).click()
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.app.activeTab()!.store.doc.graphs.root!.nodes.repeat!.region?.outputRoles?.value?.kind)).toBe('last')
+  await expect(page.getByRole('menuitem', { name: 'last value', exact: true })).toBeHidden()
+  await page.keyboard.press('Control+z')
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.app.activeTab()!.store.doc.graphs.root!.nodes.repeat!.region?.outputRoles?.value)).toBeUndefined()
 })
 
 async function ready(page: Page, mockLegacyDiscovery = false): Promise<void> {

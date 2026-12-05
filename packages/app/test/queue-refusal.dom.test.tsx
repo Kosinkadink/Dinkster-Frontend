@@ -217,6 +217,34 @@ it('queues a clean graph and shows only reported node counts in its finished run
   await vi.waitFor(() => expect(facts().textContent).toContain('1 nodes ran, 2 from cache'))
 })
 
+it.each([false, true])('reviews a runtime license warning only for the unchanged workflow: edited=%s', async (edited) => {
+  const { app, backend, root, queue } = await fixture(true)
+  const tab = app.activeTab()!
+  const execution = { connection: backend.id, prompt: asPromptId('license-run') }
+  const submit = vi.spyOn(backend.connection, 'submit').mockResolvedValue({ ok: true, execution })
+  queue.click()
+  await vi.waitFor(() => expect(app.executionsForTab(tab)).toHaveLength(1))
+  if (edited) await app.dispatchTo(tab, { command: 'node.setTitle', params: {
+    graphId: 'g0', nodeId: 'n0', title: 'Changed after submission',
+  } })
+  const resumed = { connection: backend.id, prompt: asPromptId('license-resumed') }
+  submit.mock.calls[0]![1]!.onModelLicenseRequired!({
+    ok: false, diagnostics: [], licensesRequired: [{ name: 'local.safetensors', category: 'unknown',
+      action: 'warn', source: null, evidence: '', token: 'a'.repeat(64), permitted: false, acknowledged: false }],
+    retryWithLicenses: async () => ({ ok: true, execution: resumed }),
+  })
+  if (edited) expect(app.assetConsent.get()).toBeUndefined()
+  else {
+    await vi.waitFor(() => expect(root.querySelector('[data-testid="model-license-review"]')).not.toBeNull())
+    expect(root.textContent).toContain('local.safetensors')
+    const proceed = [...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Continue')!
+    expect(proceed).toBeDefined()
+    proceed.click()
+    await vi.waitFor(() => expect(app.executionsForTab(tab)).toHaveLength(2))
+    expect(app.assetConsent.get()).toBeUndefined()
+  }
+})
+
 it('keeps repeated operation feedback in the shared stack without inserting it into the status row', async () => {
   const { app, root } = await fixture(true)
   const row = root.querySelector('[data-testid="status-bar"]')!

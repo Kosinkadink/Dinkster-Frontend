@@ -5,7 +5,8 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { Scene } from '@dinkster/canvas'
-import type { NodeProgress } from '@dinkster/core'
+import { asConnectionId, DinksterNormalizer, type NodeProgress } from '@dinkster/core'
+import { ExecutionStore } from '@dinkster/client'
 import {
   projectExecutionNodeStates,
   projectRegionIterationLabels,
@@ -14,7 +15,7 @@ import {
 // Projection only consumes scene node identity and subgraph-ness. Keeping the
 // fixture intentionally narrow makes these tests describe attribution rather
 // than duplicating the sizeable renderer layout contract.
-const scene = (...nodes: Array<{ id: string; isSubgraph: boolean; regionKind?: 'map' | 'fold' | 'while' }>): Scene => ({ nodes }) as unknown as Scene
+const scene = (...nodes: Array<{ id: string; isSubgraph: boolean; regionKind?: 'map' | 'fold' | 'while' | 'repeat' }>): Scene => ({ nodes }) as unknown as Scene
 const states = (...entries: Array<[string, NodeProgress]>): Record<string, NodeProgress> =>
   Object.fromEntries(entries)
 
@@ -82,6 +83,26 @@ describe('execution occurrence projection', () => {
 describe('region iteration counter projection', () => {
   const regionScene = (kind: 'map' | 'fold' | 'while'): Scene =>
     scene({ id: 'r', isSubgraph: true, regionKind: kind })
+
+  it('distinguishes a native Until limit from a condition stop at the same iteration', () => {
+    for (const stoppedAtLimit of [true, false]) {
+      const normalizer = new DinksterNormalizer(asConnectionId('local'))
+      const store = new ExecutionStore()
+      for (const raw of [
+        { type: 'region_expanded', detail: { kind: 'repeat', binding: 'zip', iterations: null } },
+        { type: 'region_finished', detail: { iterations: 5, stoppedAtLimit } },
+      ]) {
+        for (const event of normalizer.normalize({ ...raw, nodeId: 'r', jobId: 'until-run', runId: 'until-run' })) store.apply(event)
+      }
+      const execution = [...store.executions.get().values()][0]!
+      expect(projectRegionIterationLabels({
+        regions: execution.regions,
+        states: execution.nodes,
+        scene: scene({ id: 'r', isSubgraph: true, regionKind: 'repeat' }),
+        instancePath: [],
+      })).toEqual({ r: stoppedAtLimit ? 'stopped at limit 5' : 'iteration 5' })
+    }
+  })
 
   it('shows a fixed map count and selects the highest running iteration', () => {
     expect(projectRegionIterationLabels({

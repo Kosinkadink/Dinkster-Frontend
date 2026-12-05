@@ -6,6 +6,7 @@
  */
 
 import {
+  asLinkId,
   asNodeId,
   asPortId,
   asRerouteId,
@@ -376,6 +377,8 @@ export interface SceneNode {
     readonly stripHeight: number
     readonly occurrence?: Scene['occurrence']
     readonly headerExtra?: number
+    readonly header?: { readonly x: number; readonly width: number; readonly stripWidth: number }
+    readonly wallPadding?: { readonly left: number; readonly right: number }
     readonly padding?: { readonly x: number; readonly y: number; readonly bottom?: number }
   }
   readonly layout: NodeLayout
@@ -586,6 +589,7 @@ export interface OccurrenceMutationPlanner {
  */
 export interface SceneReroute {
   readonly id: string
+  readonly occurrenceOwner?: OccurrenceRef
   readonly source?: { readonly graphId: string; readonly id: string; readonly frameId: string; readonly offsetX: number; readonly offsetY: number }
   /** Center, world coords. */
   readonly x: number
@@ -1541,8 +1545,13 @@ export function buildScene(input: BuildSceneInput): Scene {
   const effective = input.occurrence === undefined
     ? undefined
     : effectiveOccurrenceTopology(input.document, input.resolve, input.occurrence.owner)
+  const rerouteGraph: GraphDef = effective === undefined ? def : { ...effective.bodyGraph,
+    nets: {},
+    links: Object.fromEntries(effective.links
+      .map((link, index) => [String(index), { id: asLinkId(String(index)), from: link.from.endpoint, to: link.to.endpoint }])),
+  }
   // One ephemeral reroute index per scene build; per-trace link scans are O(R x L).
-  const rerouteIndex = buildRerouteIndex(def)
+  const rerouteIndex = buildRerouteIndex(rerouteGraph)
   const graphView = input.document.view.graphs[input.graphId]
   const viewNodes = graphView?.nodes ?? {}
   const collapsedNets = new Set(graphView?.collapsedNets ?? [])
@@ -2064,11 +2073,16 @@ export function buildScene(input: BuildSceneInput): Scene {
   // Reroute junctions: geometry from view state (fallback stack for imports
   // that lost positions), effective type traced through the chain to the
   // driving output so every segment of a chain shares one color.
-  const viewReroutes = graphView?.reroutes ?? {}
+  const localReroutes = input.occurrence === undefined ? undefined
+    : input.document.occurrenceTopologies?.[occurrenceKey(input.occurrence.owner)]?.reroutes
+  const viewReroutes = { ...graphView?.reroutes,
+    ...(input.occurrence === undefined ? {} : input.document.view.occurrenceReroutes?.[occurrenceKey(input.occurrence.owner)]),
+  }
   const reroutes: SceneReroute[] = []
   const rerouteById = new Map<string, SceneReroute>()
   let rerouteFallbackY = 0
   const outputType = (ref: PortRef): TypeExpr | undefined => {
+    if (ref.node === DINKSTER_REGION_PSEUDO_NODE && ref.port === 'index') return { kind: 'concrete', name: 'INT' }
     const producer = byId.get(ref.node)
     const key = ref.port
     // Real output only: a widget tap shares its input's port id on the 'out'
@@ -2082,6 +2096,15 @@ export function buildScene(input: BuildSceneInput): Scene {
     return pin?.type
   }
   const parentRerouteTypes = new Map<string, TypeExpr>()
+  const boundarySchema = def.boundary === undefined ? undefined : input.resolve(`#${def.id}`)
+  const boundaryInputs = boundarySchema === undefined ? [] : inputsOf(boundarySchema)
+  for (const item of boundaryItems(def.boundary, 'inputs')) {
+    const type = boundaryInputs.find((input) => input.id === item.id)?.type
+    if (type === undefined) continue
+    for (const binding of [item.binds, ...(item.alsoBinds ?? [])]) {
+      if (binding.viaReroute !== undefined) parentRerouteTypes.set(binding.viaReroute, type)
+    }
+  }
   for (const link of effective?.projectedParentLinks ?? []) {
     if (link.to.graphId !== def.id || !isRerouteRef(link.to.endpoint)) continue
     const type = parentInputTypes.get(link.identity)
@@ -2091,7 +2114,7 @@ export function buildScene(input: BuildSceneInput): Scene {
     if (isWidgetTapRef(from)) {
       return widgetTapType(from.node, from.tap)
     }
-    const trace = traceEndpoint(def, from, rerouteIndex)
+    const trace = traceEndpoint(rerouteGraph, from, rerouteIndex)
     if (trace.kind === 'tapValue') return widgetTapType(trace.node, trace.input)
     if (trace.kind === 'undriven') return parentRerouteTypes.get(trace.reroute)
     if (trace.kind !== 'output') return undefined
@@ -2153,7 +2176,7 @@ export function buildScene(input: BuildSceneInput): Scene {
   }
   /** Real producers behind bypass and knownValue routes; a muted node stops the walk. */
   const tracedProducers = (from: LinkEndpoint, consumerType?: TypeExpr, seen = new Set<string>()): RerouteTrace[] =>
-    traceEndpointAll(def, from, rerouteIndex).flatMap((t) => {
+    traceEndpointAll(rerouteGraph, from, rerouteIndex).flatMap((t) => {
       if (t.kind !== 'output') return [t]
       const key = portRefKey(t.ref)
       if (seen.has(key)) return []
@@ -2178,10 +2201,10 @@ export function buildScene(input: BuildSceneInput): Scene {
     const traces = tracedProducers(from, consumerType)
     return traces.length > 0 && traces.every((t) => t.kind === 'output' && byId.get(t.ref.node)?.node.mode === 'muted')
   }
-  for (const reroute of Object.values(def.reroutes)) {
+  for (const reroute of Object.values(rerouteGraph.reroutes)) {
     const pos = viewReroutes[reroute.id]?.position ?? { x: 0, y: (rerouteFallbackY += canvasPaintTokens.scene.rerouteFallbackStepY) }
     const typeName = tracedTypeName({ reroute: reroute.id })
-    const sources = traceEndpointAll(def, { reroute: reroute.id }, rerouteIndex)
+    const sources = traceEndpointAll(rerouteGraph, { reroute: reroute.id }, rerouteIndex)
     const dimmed = sources.length > 0 && sources.every((source) => {
       if (source.kind === 'tapValue') return byId.get(source.node)?.layout.pins.some((pin) =>
         pin.widgetTap === true && pin.address.port === source.input && pin.kept !== undefined) === true
@@ -2191,6 +2214,7 @@ export function buildScene(input: BuildSceneInput): Scene {
     })
     const sceneReroute: SceneReroute = {
       id: reroute.id,
+      ...(localReroutes?.[reroute.id] === undefined ? {} : { occurrenceOwner: input.occurrence!.owner }),
       x: pos.x,
       y: pos.y,
       ...(typeName !== undefined ? { typeName } : {}),
@@ -2810,6 +2834,8 @@ export function buildScene(input: BuildSceneInput): Scene {
             : derivedOutputs.find((s) => s.id === item.id)
         const binding = item.binds
         const innerType = side === 'outputs' && binding.viaReroute !== undefined ? tracedType({ reroute: binding.viaReroute })
+          : side === 'outputs' && binding.kind === 'unbound' && binding.fromInput !== undefined
+          ? inputsLayout.pins.find((pin) => pin.portId === binding.fromInput)?.type
           : binding.kind === 'port' && !(side === 'inputs' && baseConnectivityOf(binding.node).isInputConnected(binding.port) && binding.viaReroute === undefined)
           ? solvedTypes.portTypeOf(binding.node, side === 'inputs' ? 'input' : 'output', binding.port)
           : binding.kind === 'widgetTap' ? tracedType(binding) : undefined
@@ -2844,9 +2870,11 @@ export function buildScene(input: BuildSceneInput): Scene {
       })
     }
 
-    const regionIndexSlots: BoundarySlotInfo[] = ownerNode?.region === undefined ? [] : [{
+    const hasCounter = connections.some((connection) => isPortEndpoint(connection.from) &&
+      connection.from.node === DINKSTER_REGION_PSEUDO_NODE && connection.from.port === 'index')
+    const regionIndexSlots: BoundarySlotInfo[] = ownerNode?.region === undefined && !hasCounter ? [] : [{
       id: REGION_INDEX_SLOT,
-      label: ownerNode.region.kind === 'repeat' ? 'counter' : 'round',
+      label: ownerNode?.region === undefined || ownerNode.region.kind === 'repeat' ? 'counter' : 'round',
       type: { kind: 'concrete', name: 'INT' },
       regionIndex: true,
     }]
@@ -2856,7 +2884,7 @@ export function buildScene(input: BuildSceneInput): Scene {
     }]
     const outputsLayout = layoutBoundaryNode('outputs', [...slotsOf(boundaryItems(def.boundary, 'outputs'), 'outputs'), ...untilSlots], input.tokens, measure, boundarySubtitle)
 
-    // Default positions hug the content bounds; a persisted position wins.
+    // Persisted panels stay put unless a retained bend would sit inside them.
     let minX = Infinity
     let maxX = -Infinity
     let minY = Infinity
@@ -2877,8 +2905,17 @@ export function buildScene(input: BuildSceneInput): Scene {
     }
     const BOUNDARY_GAP = canvasPaintTokens.scene.boundaryGap
     const viewBoundary = graphView?.boundary
-    const inputsPos = viewBoundary?.inputs?.position ?? { x: minX - BOUNDARY_GAP - inputsLayout.width, y: minY }
-    const outputsPos = viewBoundary?.outputs?.position ?? { x: maxX + BOUNDARY_GAP, y: minY }
+    const inputsPos = { ...(viewBoundary?.inputs?.position ?? { x: minX - BOUNDARY_GAP - inputsLayout.width, y: minY }) }
+    const outputsPos = { ...(viewBoundary?.outputs?.position ?? { x: maxX + BOUNDARY_GAP, y: minY }) }
+    for (const [position, layout, side] of [[inputsPos, inputsLayout, 'inputs'], [outputsPos, outputsLayout, 'outputs']] as const) {
+      const nearby = reroutes.filter((point) => point.y >= position.y - REROUTE_RADIUS &&
+        point.y <= position.y + layout.height + REROUTE_RADIUS)
+      if (nearby.some((point) => point.x >= position.x - REROUTE_RADIUS &&
+          point.x <= position.x + layout.width + REROUTE_RADIUS)) {
+        position.x = side === 'inputs' ? Math.min(...nearby.map((point) => point.x)) - layout.width - BOUNDARY_GAP
+          : Math.max(...nearby.map((point) => point.x)) + BOUNDARY_GAP
+      }
+    }
     const inputsNode: SceneBoundaryNode = {
       side: 'inputs', x: inputsPos.x, y: inputsPos.y, layout: inputsLayout,
       ...(outsideRows.size > 0 || fieldElaborated !== undefined ? { fields: { node: fieldNode, wired: wiredFields,
@@ -2941,12 +2978,16 @@ export function buildScene(input: BuildSceneInput): Scene {
     const innerAnchor = (
       binds: BoundaryItem['binds'],
       direction: 'in' | 'out',
-    ): { x: number; y: number; kept?: boolean; end: Extract<SceneLinkEnd, { kind: 'port' | 'widgetTap' | 'reroute' }> } | undefined => {
+    ): { x: number; y: number; kept?: boolean; end: SceneLinkEnd } | undefined => {
       if (binds.viaReroute !== undefined) {
         const reroute = rerouteById.get(binds.viaReroute)
         return reroute && { x: reroute.x, y: reroute.y, end: { kind: 'reroute', reroute: reroute.id } }
       }
-      if (binds.kind === 'unbound') return undefined
+      if (binds.kind === 'unbound') {
+        if (direction !== 'out' || binds.fromInput === undefined) return undefined
+        const point = boundaryPin(inputsNode, binds.fromInput)
+        return point === undefined ? undefined : { ...point, end: { kind: 'boundary', side: 'inputs', item: binds.fromInput } }
+      }
       const node = byId.get(binds.node)
       if (!node) return undefined
       const edgeX = direction === 'out' ? node.x + node.layout.width : node.x
@@ -3112,7 +3153,7 @@ export function buildScene(input: BuildSceneInput): Scene {
           if (row.kind === 'section' && b.kind === 'construct' && row.sectionId === `group:${b.port}`)
             return { ...row, ...(label !== undefined ? { subgraphMark: { item: item.id, label } } : {}) }
           if (row.kind !== 'widget' || !(row.address.port === b.port || (b.kind === 'construct' && row.address.port.startsWith(`${b.port}.`)))) return row
-          return { ...row, ...(b.kind === 'construct' ? { readOnly: true as const, boundaryOwned: true as const } : {}),
+          return { ...row, ...(b.kind === 'construct' && row.selector === undefined && row.familyOwner === undefined ? { readOnly: true as const, boundaryOwned: true as const } : {}),
             ...(b.kind === 'port' && row.kept !== undefined && row.derivedValue === undefined && Object.hasOwn(fieldValues, item.id)
               ? { derivedValue: fieldValues[item.id]! } : {}),
             ...(label !== undefined && (b.kind === 'port' || row.inputId === b.port) ? { subgraphMark: { item: item.id, label } } : {}),
@@ -3209,7 +3250,8 @@ export function buildScene(input: BuildSceneInput): Scene {
 export function frameBoundsForMoves(
   scene: Scene,
   moves: ReadonlyMap<string, { readonly dx: number; readonly dy: number }>,
-  paddings: ReadonlyMap<string, { readonly x: number; readonly y: number; readonly bottom?: number }> = new Map(),
+  paddings: ReadonlyMap<string, { readonly x: number; readonly y: number; readonly bottom?: number;
+    readonly left?: number; readonly right?: number }> = new Map(),
 ): ReadonlyMap<string, { readonly x: number; readonly y: number; readonly width: number; readonly height: number }> {
   const bounds = new Map<string, { x: number; y: number; width: number; height: number }>()
   const items = [
@@ -3222,7 +3264,10 @@ export function frameBoundsForMoves(
     if (moves.has(frame.id)) continue
     const children = items.filter((item) => item.source?.frameId === frame.id)
     if (!paddings.has(frame.id) && !children.some((node) => moves.has(node.id) || bounds.has(node.id))) continue
-    const padding = paddings.get(frame.id) ?? frame.frame!.padding!
+    const changedPadding = paddings.get(frame.id)
+    const padding = changedPadding ?? frame.frame!.padding!
+    const leftPadding = changedPadding?.left ?? padding.x
+    const rightPadding = changedPadding?.right ?? padding.x
     const dy = Math.max(0, padding.y - frame.frame!.padding!.y)
     const bottomPadding = padding.bottom ?? padding.y
     const bottomGrowth = Math.max(0, bottomPadding - (frame.frame!.padding!.bottom ?? frame.frame!.padding!.y))
@@ -3233,10 +3278,13 @@ export function frameBoundsForMoves(
     })
     const fits = frame.frame!.offsetX - padding.x >= frame.x && geometry.every((item) =>
       item.x - padding.x >= frame.x && item.x + item.width + padding.x <= frame.x + frame.layout.width)
-    const dx = fits ? 0 : Math.max(0, padding.x - frame.frame!.padding!.x)
-    const x = Math.min(frame.x - dx, ...geometry.map((item) => item.x - padding.x))
+    const dx = fits || changedPadding?.left !== undefined || changedPadding?.right !== undefined
+      ? 0 : Math.max(0, padding.x - frame.frame!.padding!.x)
+    const x = Math.min(frame.x - dx,
+      ...(changedPadding?.left === undefined ? [] : [frame.frame!.offsetX - leftPadding]),
+      ...geometry.map((item) => item.x - leftPadding))
     const y = Math.min(frame.y - dy, ...geometry.map((item) => item.y - padding.y - frame.layout.headerHeight - frame.frame!.stripHeight))
-    const right = Math.max(frame.x + frame.layout.width + dx, ...geometry.map((item) => item.x + item.width + padding.x))
+    const right = Math.max(frame.x + frame.layout.width + dx, ...geometry.map((item) => item.x + item.width + rightPadding))
     const bottom = Math.max(frame.y + frame.layout.height + bottomGrowth, ...geometry.map((item) => item.y + item.height + bottomPadding))
     bounds.set(frame.id, { x, y, width: right - x, height: bottom - y })
   }
@@ -3286,11 +3334,14 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
         path.length === 0 ? input.graphId : input.document.root),
     })
     const countPort = node.node.region?.kind === 'repeat' ? node.node.region.countPort : undefined
-    const pad = Math.max(input.tokens.padX * 2,
-      ...node.layout.pins.filter((pin) => pin.portId !== countPort)
-        .map((pin) => Math.min(input.tokens.nodeMinWidth, input.measure(pin.label ?? '', 'label')) + input.tokens.padX * 2))
     const wallWidth = node.regionKind === 'repeat' ? canvasPaintTokens.region.wallWidth : 0
-    const edgePad = pad + wallWidth
+    const wallPadding = (direction?: 'in' | 'out'): number => wallWidth + Math.max(input.tokens.padX * 2,
+      ...node.layout.pins.filter((pin) => pin.portId !== countPort &&
+        (direction === undefined || (pin.widgetTap !== true && pin.direction === direction)))
+        .map((pin) => Math.min(input.tokens.nodeMinWidth, input.measure(pin.label ?? '', 'label')) + input.tokens.padX * 2))
+    const leftPad = wallPadding('in')
+    const rightPad = wallPadding('out')
+    const edgePad = wallPadding()
     const geometry = [...body.nodes.map((child) => ({ x: child.x, y: child.y, width: child.layout.width, height: child.layout.height })),
       ...body.groups, ...body.reroutes.map((r) => ({ ...r, width: REROUTE_RADIUS * 2, height: REROUTE_RADIUS * 2 }))]
     const left = Math.min(0, ...geometry.map((item) => item.x))
@@ -3304,19 +3355,20 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
     const repeatInset = node.regionKind === 'repeat' ? canvasPaintTokens.region.inset : 0
     const headerExtra = repeatInset * 2
     const headerHeight = node.layout.headerHeight + headerExtra
-    const stripWidth = stripRow?.kind !== 'widget' ? 0 : stripRow.repeatBinding === true
+    const view = input.document.view.graphs[input.graphId]?.nodes[node.id]?.frame
+    const stripWidth = view?.header?.stripWidth ?? (stripRow?.kind !== 'widget' ? 0 : stripRow.repeatBinding === true
       ? input.measure(stripRow.label, 'label') + canvasPaintTokens.widget.labelWidthPadding
         + Math.max(...normalizedComboOptions(stripRow.spec).map((choice) => input.measure(choice.label, 'value')))
         + canvasPaintTokens.widget.textPadding * 2 + input.tokens.rowGeometry.stepperZone
-      : node.layout.minWidth - stripRow.inset * 2
-    const view = input.document.view.graphs[input.graphId]?.nodes[node.id]?.frame
+      : node.layout.minWidth - stripRow.inset * 2)
     const origin = {
-      x: Math.max(view?.origin?.x ?? 0, edgePad - left),
+      x: Math.max(view?.origin?.x ?? 0, (view?.header === undefined ? edgePad : leftPad) - left),
       y: Math.max(view?.origin?.y ?? 0, node.layout.headerHeight + verticalPad - top),
     }
     const offsetX = node.x + origin.x
     const offsetY = node.y + origin.y
-    const minWidth = Math.max(node.layout.minWidth, stripWidth + (stripRow?.kind === 'widget' ? stripRow.inset * 2 : 0), origin.x + right + edgePad)
+    const minWidth = Math.max(node.layout.minWidth, stripWidth + (stripRow?.kind === 'widget' ? stripRow.inset * 2 : 0),
+      origin.x + right + (view?.header === undefined ? edgePad : rightPad))
     const carriedPairs = node.regionKind === 'repeat'
       ? Object.values(node.node.region?.outputRoles ?? {}).filter((role) => role.kind === 'state').length : 0
     const returnRoom = carriedPairs === 0 ? 0 : canvasPaintTokens.region.returnLine.inset
@@ -3413,6 +3465,7 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
     }
     const frame: SceneNode = { ...node, y: node.y - stripHeight - headerExtra,
       frame: { graphId, instancePath, depth: 0, offsetX, offsetY, stripHeight, headerExtra,
+        header: view?.header ?? { x: 0, width, stripWidth }, wallPadding: { left: leftPad, right: rightPad },
         ...(body.occurrence === undefined ? {} : { occurrence: body.occurrence }),
         padding: { x: edgePad, y: verticalPad, bottom: verticalPad + returnRoom } },
       layout: { ...node.layout, headerHeight, width, height: height + stripHeight + headerExtra, minWidth,
@@ -3432,12 +3485,12 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
     const layout = { ...frame.layout }
     if (node.node.region?.kind === 'repeat') layout.pins = [...layout.pins, {
       portId: REGION_INDEX_SLOT, address: { port: REGION_INDEX_SLOT }, label: 'counter',
-      direction: 'out', repeatControl: 'round', x: wallWidth,
+      direction: 'out', repeatControl: 'round', x: frame.frame!.header!.x + wallWidth,
       y: headerHeight + stripHeight + verticalPad,
       type: { kind: 'concrete', name: 'INT' },
     }, {
       portId: REGION_UNTIL_SLOT, address: { port: REGION_UNTIL_SLOT }, label: 'until',
-      direction: 'in', repeatControl: 'until', x: width - wallWidth,
+      direction: 'in', repeatControl: 'until', x: frame.frame!.header!.x + frame.frame!.header!.width - wallWidth,
       y: headerHeight + stripHeight + verticalPad,
       type: { kind: 'concrete', name: 'BOOLEAN' },
     }]
@@ -3475,7 +3528,7 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
         spec: { widgetType: 'COMBO', default: pin.repeatChoice.choices[0]!.value, options: { options: pin.repeatChoice.choices.map((choice) => ({ ...choice })) } },
       }]
     })
-    if (stripRow?.kind === 'widget') layout.rows = [{ ...stripRow, y: headerHeight,
+    if (stripRow?.kind === 'widget') layout.rows = [{ ...stripRow, y: headerHeight, inset: stripRow.inset + (view?.header?.x ?? 0),
       width: stripWidth }, ...layout.rows]
     delete layout.preview
     delete layout.textOutput
@@ -3555,19 +3608,37 @@ export function frameBoundaryGrowthCommands(
   const input = rootFrame === undefined ? undefined : frameSceneInputs.get(rootFrame)?.()
   if (input === undefined || changedFrames.size === 0) return []
   const next = buildScene({ ...input, document, resolve: documentResolver(document, input.resolve), layoutGeneration: undefined })
-  const paddings = new Map(next.nodes.filter((node) => changedFrames.has(node.id))
-    .map((node) => [node.id, node.frame!.padding!] as const))
+  const additions = new Set<string>()
+  const paddings = new Map(next.nodes.filter((node) => changedFrames.has(node.id)).map((node) => {
+    const before = scene.nodes.find((item) => item.id === node.id)!
+    const graphId = node.frame!.graphId
+    const added = (side: 'inputs' | 'outputs'): boolean => boundaryItems(document.graphs[graphId]?.boundary, side)
+      .some((item) => !boundaryItems(input.document.graphs[graphId]?.boundary, side).some((old) => old.id === item.id))
+    const left = added('inputs')
+    const right = added('outputs')
+    if (left || right) additions.add(node.id)
+    const symmetricGrowth = !left && !right && node.frame!.padding!.x > before.frame!.padding!.x
+    return [node.id, { ...node.frame!.padding!, ...(!symmetricGrowth ? {
+      left: node.frame!.wallPadding!.left,
+      right: node.frame!.wallPadding!.right,
+    } : {}) }] as const
+  }))
   const bounds = frameBoundsForMoves(scene, new Map(), paddings)
   const commands: CommandInvocation[] = []
   for (const [id, grown] of bounds) {
     const node = scene.nodes.find((node) => node.id === id)!
     const frame = node.frame!
     const topOffset = frame.stripHeight + (frame.headerExtra ?? 0)
+    const header = frame.header!
+    const stored = input.document.view.graphs[node.source?.graphId ?? scene.graphId]?.nodes[node.source?.nodeId ?? node.id]?.frame
     commands.push({ command: 'view.setNodeSize', params: {
       graphId: node.source?.graphId ?? scene.graphId, nodeId: node.source?.nodeId ?? node.id,
       position: { x: grown.x - (node.source?.offsetX ?? 0), y: grown.y - (node.source?.offsetY ?? 0) + topOffset },
       size: { width: grown.width, height: grown.height - topOffset },
       origin: { x: frame.offsetX - grown.x, y: frame.offsetY - grown.y - topOffset },
+      ...(additions.has(id) || stored?.header !== undefined ? {
+        header: { ...header, x: header.x + node.x - grown.x },
+      } : {}),
     } })
   }
   return commands

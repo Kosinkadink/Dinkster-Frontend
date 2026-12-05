@@ -888,7 +888,7 @@ describe('dynamic layout on plain nodes', () => {
     const docWith = (selected: string, shared: boolean) => docOf({
       g0: {
         nodes: { s: shared ? { type: '#sub' } : { type: 'Slot', dynamic: { slot: { selected } } }, p: { type: 'Src' } },
-        links: [[['p', 'out'], ['s', 'slot']]],
+        links: shared ? [[['p', 'out'], ['s', 'slot']]] : [[['p', 'out'], ['s', 'slot']], [['p', 'out'], ['s', 'slot.strength']]],
       },
       ...(shared ? { sub: {
         nodes: { inner: { type: 'Slot', dynamic: { slot: { selected } } } },
@@ -898,11 +898,12 @@ describe('dynamic layout on plain nodes', () => {
     for (const shared of [false, true]) {
       const stale = sceneOf(docWith('latent', shared))
       expect(stale.diagnostics).toEqual([])
-      expect(stale.links).toHaveLength(1)
-      expect(stale.links[0]?.drivesValue).toBe(false)
+      expect(stale.links).toHaveLength(shared ? 1 : 2)
+      expect(stale.links.every(link => link.dimmed === true && link.drivesValue === false)).toBe(true)
       const fixed = sceneOf(docWith('image', shared))
       expect(fixed.diagnostics).toEqual([])
-      expect(fixed.links[0]?.drivesValue).not.toBe(false)
+      expect(fixed.links).toHaveLength(shared ? 1 : 2)
+      expect(fixed.links.every(link => link.drivesValue !== false)).toBe(true)
       if (shared) {
         for (const selected of ['latent', 'image']) {
           const doc = docWith(selected, true)

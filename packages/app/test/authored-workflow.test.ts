@@ -693,3 +693,61 @@ describe('opening a wire from a member that is gone', () => {
     own.dispose()
   })
 })
+
+it('waits for pending background wire commits before compiling a run', async () => {
+  loadNativeSchemas()
+  const backend = app.backends.get()[0]!
+  const submitted: Array<Record<string, { inputs: Record<string, unknown> }>> = []
+  ;(backend.connection as unknown as { submit: unknown }).submit = vi.fn(async (artifact: { prompt: Record<string, { inputs: Record<string, unknown> }> }) => {
+    submitted.push(artifact.prompt)
+    return { ok: true, promptId: 'run-1', number: 1 }
+  })
+  await app.openDocument({
+    format: 'dinkster-workflow', formatVersion: 1, lineage: 'queue-pending-wire', root: 'root',
+    graphs: {
+      root: {
+        id: 'root', name: 'Root', nextOrdinal: 5, links: {}, nets: {}, reroutes: {},
+        nodes: {
+          source: { id: 'source', type: 'EmptyImage', values: { width: 512, height: 512, batch_size: 1, color: 0 } },
+          wrap: { id: 'wrap', type: '#body', values: {} },
+          preview: { id: 'preview', type: 'PreviewImage', values: {} },
+        },
+      },
+      body: {
+        id: 'body', name: 'Body', nextOrdinal: 2, links: {}, nets: {}, reroutes: {},
+        nodes: { inner: { id: 'inner', type: 'EmptyImage', values: { width: 256, height: 256, batch_size: 1, color: 0 } } },
+        boundary: { body: [{ kind: 'output', id: 'out', binds: { kind: 'port', node: 'inner', port: 'image' } }] },
+      },
+    },
+    view: { graphs: { root: { nodes: {
+      source: { position: { x: 0, y: 0 } }, wrap: { position: { x: 250, y: 0 } }, preview: { position: { x: 550, y: 0 } },
+    } }, body: { nodes: { inner: { position: { x: 0, y: 0 } } } } } },
+  }, 'Pending wire before run')
+  const tab = app.activeTab()!
+  const prepare = tab.store.prepareDispatchAsync!.bind(tab.store)
+  let release!: () => void
+  let began!: () => void
+  const blocked = new Promise<void>((resolve) => { release = resolve })
+  const started = new Promise<void>((resolve) => { began = resolve })
+  vi.spyOn(tab.store as { prepareDispatchAsync: typeof prepare }, 'prepareDispatchAsync').mockImplementation((invocation, evaluate) =>
+    prepare(invocation, async (...args) => {
+      began()
+      await blocked
+      return evaluate(...args)
+    }))
+
+  const connect = app.dispatchEditInBackground(tab, {
+    command: 'link.connect',
+    params: { graphId: 'root', from: { node: 'wrap', port: 'out' }, to: { node: 'preview', port: 'images' } },
+  })
+  await started
+  const queued = app.queue(tab)
+  expect(submitted).toHaveLength(0)
+  release()
+  expect((await connect).ok).toBe(true)
+  await queued
+
+  expect(app.problems.get().filter((entry) => entry.code === 'compile.input.missing')).toEqual([])
+  expect(submitted).toHaveLength(1)
+  expect(submitted[0]!['preview']?.inputs['images']).toEqual(['wrap.inner', 0])
+})

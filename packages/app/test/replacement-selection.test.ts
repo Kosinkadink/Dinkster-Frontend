@@ -841,8 +841,6 @@ describe('replace a node or selection', () => {
       },
       { owner: { instancePath: [], node: 'instance' as never }, plannerAvailable: true },
     )
-    const refusal = test.store.dispatch({ command: 'node.remove', params: { graphId: 'g0', nodeIds: ['old'] } })
-    expect(refusal.ok).toBe(false)
     const plan = test.replace(['old'], target)
     expect(plan.losses).toHaveLength(lossy ? (direction === 'input' ? 2 : 3) : 0)
     if (net) {

@@ -91,6 +91,7 @@ export function projectRegionIterationLabels(args: {
     labels[node.id] = region.iterations === null
       ? `iteration ${index}`
       : `iteration ${index} of ${region.iterations}`
+    if (region.stoppedAtLimit === true) labels[node.id] = `stopped at limit ${index}`
   }
   return labels
 }

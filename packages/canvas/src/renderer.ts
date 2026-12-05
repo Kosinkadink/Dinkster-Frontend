@@ -1424,6 +1424,10 @@ export class CanvasRenderer {
 
   private updateNodePaint(before: Readonly<Record<string, unknown>>, after: Readonly<Record<string, unknown>>, apply: () => void): void {
     const ids = new Set([...Object.keys(before), ...Object.keys(after)].filter((id) => !structuralEqual(before[id], after[id])))
+    if (ids.size === 0) {
+      apply()
+      return
+    }
     this.invalidateNodeTiles(ids)
     apply()
     this.invalidateNodeTiles(ids)
@@ -1835,7 +1839,8 @@ export class CanvasRenderer {
   /** World title box shared by painting and the name editor. */
   getNodeTitleRect(node: SceneNode, badges = this.getNodeBadgeLayout(node)) {
     const t = this.tokens
-    let x = node.x + TITLE_START
+    const headerX = node.x + (node.frame?.header?.x ?? 0)
+    let x = headerX + TITLE_START
     if (node.regionKind !== undefined && node.regionKind !== 'repeat' && this.getDetailLevel() !== 'overview') {
       const paint = canvasPaintTokens.region
       const ctx = this.canvas.getContext('2d')!
@@ -1845,7 +1850,8 @@ export class CanvasRenderer {
       ctx.restore()
     }
     const marks = badges.filter((entry) => entry.badge.placement === 'title')
-    const right = marks.length > 0 ? Math.min(...marks.map((entry) => entry.x)) : node.x + node.layout.width - t.padX
+    const right = marks.length > 0 ? Math.min(...marks.map((entry) => entry.x))
+      : headerX + (node.frame?.header?.width ?? node.layout.width) - t.padX
     const height = t.titleFontSize * canvasPaintTokens.type.titleEditorLeading
     return { x, y: node.y + (node.layout.headerHeight - height) / 2,
       width: Math.max(0, right - x - canvasPaintTokens.node.titleBadgeGap), height }
@@ -1900,6 +1906,7 @@ export class CanvasRenderer {
 
   /** Selection toolbox rows (host-derived, like badges). */
   setToolbox(rows: readonly ToolboxRow[]): void {
+    if (this.toolbox.length === 0 && rows.length === 0) return
     this.toolbox = rows
     this.requestRender()
   }
@@ -2269,7 +2276,10 @@ export class CanvasRenderer {
         mutableIds.add(id)
       }
     }
-    if (mutableIds.size > 0) this.invalidateNodeTiles(mutableIds)
+    if (mutableIds.size > 0) {
+      this.invalidateNodeTiles(mutableIds)
+      this.requestRender()
+    }
     // Body regions follow which nodes have a preview and what each minimized
     // node has to show; caption contents do not change the node's width.
     const regionSignature = (map: PreviewMap): string => [
@@ -5015,13 +5025,15 @@ export class CanvasRenderer {
 
     this.drawMinimizeArrow(ctx, node)
     if (!contentDetail) {
+      const headerX = node.x + (node.frame?.header?.x ?? 0)
+      const headerWidth = node.frame?.header?.width ?? l.width
       ctx.font = `${l.titleRenamed ? 'italic ' : ''}${canvasPaintTokens.type.semiboldWeight} ${t.titleFontSize}px ${t.fontFamily}`
       ctx.fillStyle = t.colors.title
       ctx.textBaseline = 'middle'
       ctx.textAlign = 'left'
-      paintCenteredText(ctx, fitText(ctx, title, l.width - TITLE_START - t.padX), node.x + TITLE_START, node.y + l.headerHeight / 2, t.titleFontSize)
-      if (measureWidth(ctx, title) <= l.width - TITLE_START - t.padX) {
-        this.drawTitleSuffix(ctx, suffix, node.x + TITLE_START + measureWidth(ctx, title), node.x + l.width - t.padX, node.y + l.headerHeight / 2, false)
+      paintCenteredText(ctx, fitText(ctx, title, headerWidth - TITLE_START - t.padX), headerX + TITLE_START, node.y + l.headerHeight / 2, t.titleFontSize)
+      if (measureWidth(ctx, title) <= headerWidth - TITLE_START - t.padX) {
+        this.drawTitleSuffix(ctx, suffix, headerX + TITLE_START + measureWidth(ctx, title), headerX + headerWidth - t.padX, node.y + l.headerHeight / 2, false)
       }
     }
 
@@ -5034,7 +5046,7 @@ export class CanvasRenderer {
       ctx.textBaseline = 'middle'
       ctx.textAlign = 'left'
       const badgeLayout = this.getNodeBadgeLayout(node)
-      let titleX = node.x + TITLE_START
+      let titleX = node.x + (node.frame?.header?.x ?? 0) + TITLE_START
       if (node.regionKind !== undefined && node.regionKind !== 'repeat') {
         const paint = canvasPaintTokens.region
         const glyphX = titleX + paint.glyphInset
@@ -5727,7 +5739,8 @@ export class CanvasRenderer {
           arrow: folded ? 'folded' : 'open',
           label: 'Preview',
           detail: outputText.unknown === true ? 'no value yet'
-            : folded ? lines.find((line) => line.trim().length > 0) ?? '' : textResultLineCount(outputText.text),
+            : folded ? lines.find((line) => line.trim().length > 0) ?? ''
+              : outputText.summary === true ? '' : textResultLineCount(outputText.text),
           detailColor: t.colors.valueMark,
           detailFont: folded ? `${t.fontSize}px ${t.fontFamily}` : smallFont,
           hovered: captionHovered,
