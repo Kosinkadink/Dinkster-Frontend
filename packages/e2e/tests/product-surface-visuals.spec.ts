@@ -906,24 +906,6 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
 })
 
 test('A reopened workflow shows no missing node until the node definitions arrive without its type', async ({ page }) => {
-  page.on('pageerror', (error) => console.log('CATALOG PAGE ERROR', error.message))
-  page.on('console', (entry) => {
-    if (entry.type() === 'error' || entry.text().startsWith('CATALOG')) console.log(entry.text())
-  })
-  await page.addInitScript(() => {
-    const NativeWorker = window.Worker
-    window.Worker = class extends NativeWorker {
-      constructor(url: string | URL, options?: WorkerOptions) {
-        super(url, options)
-        const name = String(url).split('/').at(-1)
-        if (!name?.startsWith('workflow-scenes-worker-entry')) return
-        console.log('CATALOG WORKER START', name, performance.now())
-        this.addEventListener('message', ({ data }) => console.log('CATALOG WORKER MESSAGE', name,
-          data.id, data.error, data.reads?.length, data.result?.[0]?.scene?.nodes?.length, performance.now()))
-        this.addEventListener('error', (error) => console.log('CATALOG WORKER ERROR', name, error.message))
-      }
-    }
-  })
   let release!: () => void
   const released = new Promise<void>((resolve) => { release = resolve })
   await page.route('/api/nodes*', async (route) => {
@@ -979,18 +961,12 @@ test('A reopened workflow shows no missing node until the node definitions arriv
     schemas: 'loading', nodes: {}, problems: 0,
   })
   await expect(page.getByTestId('graph-canvas')).toHaveCount(0)
-  console.log('CATALOG RELEASE', await page.evaluate(() => performance.now()))
   release()
-  try {
-    await expect.poll(drawn).toEqual({
-      schemas: 'ready', nodes: { source: 'resolved', sink: 'resolved', absent: 'missing' }, problems: 1,
-    })
-  } catch (error) {
-    console.log('CATALOG FAILED', await page.evaluate(() => performance.now()))
-    await page.waitForFunction(() => window.__dinksterTest?.renderer?.getScene().nodes.length === 3)
-    console.log('CATALOG LATER', await drawn(), await page.evaluate(() => performance.now()))
-    throw error
-  }
+  // Cold scene-worker readiness measured 3.171s hosted and 8.461s on one CPU;
+  // 30s leaves over 3x margin without changing the catalog-ordering assertions.
+  await expect.poll(drawn, { timeout: 30_000 }).toEqual({
+    schemas: 'ready', nodes: { source: 'resolved', sink: 'resolved', absent: 'missing' }, problems: 1,
+  })
 })
 
 test('A reopened workflow draws from the kept node definitions until the real ones arrive', async ({ page }) => {
