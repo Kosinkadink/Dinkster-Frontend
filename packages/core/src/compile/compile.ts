@@ -1185,11 +1185,7 @@ function compileImpl(
       const missingSingleTarget = problem?.code === 'boundary.danglingNode' && item.alsoBinds === undefined
       if (missingSingleTarget && item.binds.kind !== 'unbound' && child.nodes[item.binds.node] === undefined) return []
       if (problem !== undefined && !missingSingleTarget) {
-        if (problem.inactive) {
-          markMuted(defId, node)
-          lastMutedReason = problem.message
-          return 'muted'
-        }
+        if (problem.inactive) return []
         sink.push(diag('error', 'compile', problem.code, problem.message, { anchor: anchorOf(path, node.id), refs: [{ graphId: defId, nodeId: node.id, portId: item.id, direction: 'input' }],
           ...(problem.source === undefined ? {} : { data: { boundarySource: problem.source } }),
         }))
