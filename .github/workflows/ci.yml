@@ -168,23 +168,18 @@ jobs:
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-      - name: Cache Playwright browsers
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
       - name: Install Chromium
         timeout-minutes: 3
         run: pnpm --filter @dinkster/e2e exec playwright install chromium
       - name: Build and validate site screenshots
-        run: pnpm --filter @dinkster/site test:browser
+        run: pnpm --filter @dinkster/site test:browser --reporter=list
       - name: Validate production screenshots
-        run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.visual.config.ts
+        run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.visual.config.ts --reporter=list
         env:
           DINKSTER_E2E_PORT: "15376"
           DINKSTER_UI_BUILT: "1"
       - name: Validate UI screenshots and interactions
-        run: pnpm --filter @dinkster/ui test:browser
+        run: pnpm --filter @dinkster/ui test:browser --reporter=list
         env:
           DINKSTER_UI_BUILT: "1"
       - name: Validate production startup over plain HTTP

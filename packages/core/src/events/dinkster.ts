@@ -343,10 +343,10 @@ export class DinksterNormalizer implements EventNormalizer {
         const iterations = rawIterations === null ? null : num(rawIterations)
         if (
           nodeId === undefined ||
-          (regionKind !== 'map' && regionKind !== 'fold' && regionKind !== 'while') ||
+          (regionKind !== 'map' && regionKind !== 'fold' && regionKind !== 'while' && regionKind !== 'repeat') ||
           (binding !== 'zip' && binding !== 'cross' && binding !== 'broadcast') ||
           iterations === undefined ||
-          ((regionKind === 'while') !== (iterations === null)) ||
+          (regionKind !== 'repeat' && ((regionKind === 'while') !== (iterations === null))) ||
           (iterations !== null && (!Number.isInteger(iterations) || iterations < 0))
         ) return this.malformed('region_expanded with malformed detail')
         return [{
@@ -365,7 +365,9 @@ export class DinksterNormalizer implements EventNormalizer {
           return this.malformed('region_finished with malformed detail')
         }
         return [
-          { kind: 'regionFinished', execution, timestamp, runtimeNodeId: nodeId, iterations },
+          { kind: 'regionFinished', execution, timestamp, runtimeNodeId: nodeId, iterations,
+            ...(typeof detail?.['stoppedAtLimit'] === 'boolean' ? { stoppedAtLimit: detail['stoppedAtLimit'] } : {}),
+          },
           ...(detail?.['unmadeOutputs'] === undefined ? [] : nodeState({
             state: 'done', ...outputSummariesOf(detail?.['outputs'], detail?.['unmadeOutputs']),
           })),
@@ -377,13 +379,17 @@ export class DinksterNormalizer implements EventNormalizer {
         if (nodeId === undefined || iteration === undefined || !Number.isInteger(iteration) || iteration < 0) {
           return this.malformed(`${msg.type} with malformed detail`)
         }
+        const status = detail?.['status'] ?? 'completed'
+        if (msg.type === 'region_iteration_finished' && status !== 'completed' && status !== 'failed' && status !== 'cancelled') {
+          return this.malformed('region_iteration_finished with malformed status')
+        }
         return [{
           kind: 'regionIteration',
           execution,
           timestamp,
           runtimeNodeId: nodeId,
           iteration,
-          state: msg.type === 'region_iteration_started' ? 'running' : 'completed',
+          state: msg.type === 'region_iteration_started' ? 'running' : status as 'completed' | 'failed' | 'cancelled',
         }]
       }
       case 'node_started':

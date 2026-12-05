@@ -1511,6 +1511,62 @@ test('editable dropdown chooses existing names or retains a new typed name', asy
   await expect(page.getByRole('listbox')).toHaveCount(0)
 })
 
+test('secret dialog keeps its title and Close fixed without revealing the combined answer early', async ({ page }) => {
+  const bundle = await build({ configFile: false, logLevel: 'error', plugins: [solid()],
+    build: { write: false, lib: { entry: fileURLToPath(new URL('./fixtures/secret-dialog.tsx', import.meta.url)),
+      name: 'secretDialogFixture', formats: ['iife'] } } })
+  const output = Array.isArray(bundle) ? bundle[0] : bundle
+  if (!output || !('output' in output)) throw new Error('Missing secret dialog bundle')
+  const script = output.output.find((item) => item.type === 'chunk')
+  if (!script) throw new Error('Missing secret dialog script')
+  type FixtureWindow = typeof window & {
+    secretDialogFixture: typeof import('./fixtures/secret-dialog.js')
+    secretDialogState: ReturnType<typeof import('./fixtures/secret-dialog.js').mount>
+  }
+  for (const width of [1440, 390]) for (const outcome of ['populated', 'empty', 'failure']) for (const namesFirst of [false, true]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/#secrets')
+    await page.addScriptTag({ content: script.code })
+    await page.evaluate(() => { const host = window as FixtureWindow; host.secretDialogState = host.secretDialogFixture.mount() })
+    const dialog = page.getByRole('dialog', { name: 'Set secret', exact: true })
+    const title = dialog.getByRole('heading')
+    const close = dialog.getByRole('button', { name: 'Close', exact: true })
+    await expect(dialog).toBeVisible()
+    await page.evaluate(() => document.fonts.ready)
+    const initialTitle = await title.boundingBox()
+    const initialClose = await close.boundingBox()
+    const undisclosed = async () => {
+      await expect(dialog.locator('form, input, footer, [role="combobox"]')).toHaveCount(0)
+      await expect(dialog).not.toContainText('selected-service')
+      await expect(dialog).not.toContainText('Your account')
+      await expect(dialog.getByRole('button')).toHaveCount(1)
+    }
+    await undisclosed()
+    await page.evaluate(({ namesFirst, outcome }) => {
+      const state = (window as FixtureWindow).secretDialogState
+      if (namesFirst) state.answerNames(outcome === 'empty' ? [] : ['selected-service'])
+      else state.answerAuthority(true)
+    }, { namesFirst, outcome })
+    await undisclosed()
+    expect(await title.boundingBox()).toEqual(initialTitle)
+    expect(await close.boundingBox()).toEqual(initialClose)
+    await page.evaluate(({ namesFirst, outcome }) => {
+      const state = (window as FixtureWindow).secretDialogState
+      if (outcome === 'failure') {
+        if (namesFirst) state.refuseAuthority()
+        else state.refuseNames()
+      }
+      else if (namesFirst) state.answerAuthority(true)
+      else state.answerNames(outcome === 'empty' ? [] : ['selected-service'])
+    }, { namesFirst, outcome })
+    if (outcome === 'failure') await expect(dialog.getByRole('button', { name: 'Try again' })).toBeVisible()
+    else await expect(dialog.getByLabel('Scope', { exact: true })).toBeVisible()
+    expect(await title.boundingBox()).toEqual(initialTitle)
+    expect(await close.boundingBox()).toEqual(initialClose)
+    await page.evaluate(() => (window as FixtureWindow).secretDialogState.dispose())
+  }
+})
+
 test('secret form masks credentials, retains failed edits, and clears them after save or cancel', async ({ page }) => {
   await page.goto('/#secrets')
   await page.clock.install()

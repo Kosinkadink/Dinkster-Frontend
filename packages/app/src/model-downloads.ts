@@ -21,7 +21,7 @@ export interface ModelDownloadTask {
   readonly queued: boolean
 }
 
-type Connection = Pick<DinksterConnection, 'planModelDownload' | 'startModelDownload' | 'fetchModelDownloads' | 'fetchModelDownload' | 'cancelModelDownload'>
+type Connection = Pick<DinksterConnection, 'planModelDownload' | 'startModelDownload' | 'fetchModelDownloads' | 'fetchModelDownload' | 'cancelModelDownload'> & Partial<Pick<DinksterConnection, 'acknowledgeModelLicenses' | 'onModelDownloadsChanged'>>
 const keyOf = (requirement: ModelDownloadRequirement): string => JSON.stringify([requirement.name, requirement.kind, requirement.asset?.digest])
 const active = (job: ModelDownloadJob): boolean => !['completed', 'cancelled', 'failed'].includes(job.status)
 
@@ -66,9 +66,13 @@ export class ModelDownloadsController {
   private poll: ReturnType<typeof setTimeout> | undefined
   private disposed = false
   private observers = 0
+  private hasActiveRemoteJobs = false
+  private readonly unsubscribeDownloads: () => void
 
   constructor(private readonly connection: Connection, private readonly project: string,
-    private readonly onJobs?: (jobs: readonly ModelDownloadJob[]) => void) {}
+    private readonly onJobs?: (jobs: readonly ModelDownloadJob[]) => void) {
+    this.unsubscribeDownloads = this.connection.onModelDownloadsChanged?.(() => { void this.refresh() }) ?? (() => {})
+  }
 
   /** Watch engine-owned transfers without planning a model or consenting to a download. */
   observe(): () => void {
@@ -85,6 +89,7 @@ export class ModelDownloadsController {
 
   private async discover(): Promise<readonly ModelDownloadJob[]> {
     const { jobs } = await this.connection.fetchModelDownloads(this.observation.signal)
+    this.hasActiveRemoteJobs = jobs.some(active)
     if (!this.disposed) this.onJobs?.(jobs)
     return jobs
   }
@@ -250,6 +255,18 @@ export class ModelDownloadsController {
     return next
   }
 
+  async acknowledgeLicense(requirement: ModelDownloadRequirement): Promise<void> {
+    const row = this.row(requirement)
+    if (!row || row.pending || this.disposed || row.plan?.status !== 'consent-required' ||
+      row.plan.licenseDecision?.action !== 'warn' || !this.connection.acknowledgeModelLicenses) return
+    const pending = { ...row, pending: true }
+    if (!this.update(row, pending)) return
+    try {
+      await this.connection.acknowledgeModelLicenses([row.plan.licenseDecision.token])
+      if (this.update(pending, { ...row, pending: false })) await this.review(requirement)
+    } catch (error) { this.update(pending, { ...row, pending: false, error: failureMessage(error) }) }
+  }
+
   download(requirements: readonly ModelDownloadRequirement[]): Promise<void> {
     const keys = new Set(requirements.map(keyOf))
     const selected = this.state.get().filter((row) => keys.has(keyOf(row.requirement)))
@@ -257,6 +274,7 @@ export class ModelDownloadsController {
     for (const requirement of requirements) {
       const row = this.row(requirement)
       if (!row || row.pending || row.queued || row.plan?.status !== 'consent-required' || (row.job && active(row.job))) continue
+      if (row.plan.licenseDecision && !row.plan.licenseDecision.permitted) continue
       this.update(row, { ...row, queued: true })
     }
     return this.pump()
@@ -328,7 +346,9 @@ export class ModelDownloadsController {
 
   private schedulePoll(): void {
     clearTimeout(this.poll)
-    if (!this.disposed && (this.observers > 0 || this.state.get().some((row) => row.queued || (row.job && active(row.job)))))
+    const hasOwnActive = this.state.get().some((row) => row.queued || (row.job && active(row.job)))
+    const hasObservedActive = this.observers > 0 && this.hasActiveRemoteJobs
+    if (!this.disposed && (hasOwnActive || hasObservedActive))
       this.poll = setTimeout(() => { void this.refresh() }, 1000)
   }
 
@@ -361,6 +381,7 @@ export class ModelDownloadsController {
 
   dispose(): void {
     this.disposed = true
+    this.unsubscribeDownloads()
     clearTimeout(this.poll)
     this.observation.abort()
   }

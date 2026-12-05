@@ -70,6 +70,35 @@ describe('reported progress lines', () => {
 })
 
 describe('connection queue status', () => {
+  it('settles cancelled iteration children without changing completed outputs or sibling rounds', () => {
+    const store = new ExecutionStore()
+    const connection = asConnectionId('local')
+    const execution = { connection, prompt: asPromptId('failed-repeat') }
+    const normalizer = new DinksterNormalizer(connection, () => 17)
+    const receive = (wire: Parameters<typeof normalizer.normalize>[0]): void => {
+      for (const event of normalizer.normalize(wire)) store.apply(event)
+    }
+    receive({ type: 'region_expanded', jobId: 'failed-repeat', nodeId: 'r', detail: { kind: 'repeat', binding: 'zip', iterations: 4 } })
+    for (const id of ['r[0]/active', 'r[0]/finished', 'r[0]/nested[2]/active', 'r[1]/failed', 'r[10]/active']) {
+      receive({ type: 'node_started', jobId: 'failed-repeat', nodeId: id })
+    }
+    receive({ type: 'node_finished', jobId: 'failed-repeat', nodeId: 'r[0]/finished', detail: { outputs: { value: { typeId: 'INT', value: 19 } } } })
+    receive({ type: 'node_failed', jobId: 'failed-repeat', nodeId: 'r[1]/failed' })
+    receive({ type: 'region_iteration_finished', jobId: 'failed-repeat', nodeId: 'r', detail: { iteration: 1, status: 'failed' } })
+    receive({ type: 'region_iteration_finished', jobId: 'failed-repeat', nodeId: 'r', detail: { iteration: 0, status: 'cancelled' } })
+    receive({ type: 'region_iteration_finished', jobId: 'failed-repeat', nodeId: 'r', detail: { iteration: 2, status: 'completed' } })
+    const state = store.get(execution)!
+    expect(state.regions['r']!.iterationStates).toEqual({ 0: 'cancelled', 1: 'failed', 2: 'completed' })
+    expect(state.roundFinishedAt).toEqual({ 'r[2]': 17 })
+    expect(state.nodes).toMatchObject({
+      'r[0]/active': { state: 'skipped' },
+      'r[0]/finished': { state: 'done', outputs: { value: { typeId: 'INT', value: 19 } } },
+      'r[0]/nested[2]/active': { state: 'skipped' },
+      'r[1]/failed': { state: 'error' },
+      'r[10]/active': { state: 'running' },
+    })
+  })
+
   it('keeps cancellation distinct from failure and stops late node progress', () => {
     const store = new ExecutionStore()
     const connection = asConnectionId('local')

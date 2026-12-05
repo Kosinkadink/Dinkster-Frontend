@@ -140,15 +140,15 @@ export const LAST_RUN_BADGE: NodeBadge = {
   placement: 'below',
   color: defaultTokens.colors.label,
 }
-/** One engine explanation for the root absence that blocked this node. */
-export const executionBlockedBadge = (message: string): NodeBadge => ({
+/** The full engine explanation opens in the node's problem box. */
+export const EXECUTION_BLOCKED_BADGE: NodeBadge = {
   id: 'core.execution.blocked',
-  glyph: `Blocked: ${message}`,
+  glyph: 'Blocked',
   icon: 'lock',
   placement: 'below',
   color: canvasPaintTokens.badge.colors.warning,
   neutralGround: true,
-})
+}
 /** Runtime work created under a parent node during this execution. */
 export const executionExpandedBadge = (childCount: number): NodeBadge => ({
   id: 'core.execution.expanded',
@@ -277,7 +277,8 @@ export function layoutNodeBadges(
   const result: BadgePlacement[] = []
 
   // The mark sits as far from the node's right edge as from the bar's top and bottom.
-  let markRight = node.x + node.layout.width - (node.layout.headerHeight - mark.size) / 2
+  let markRight = node.x + (node.frame?.header?.x ?? 0) + (node.frame?.header?.width ?? node.layout.width)
+    - (node.layout.headerHeight - mark.size) / 2
   for (const badge of badges) {
     if (badge.placement !== 'title') continue
     const width = titleBadgeWidth(badge.count, (text) => labelWidth(badge.bare === true ? `x${text}` : text))
@@ -407,8 +408,8 @@ export function hitTestBadge(scene: Scene, badges: BadgeMap, wx: number, wy: num
         }
       }
     }
-    // A later-drawn node body occludes badges belonging to nodes below it.
-    if (wx >= node.x && wx <= node.x + node.layout.width && wy >= node.y && wy <= node.y + node.layout.height) return undefined
+    // Frames paint beneath ordinary nodes regardless of scene order.
+    if (node.frame === undefined && wx >= node.x && wx <= node.x + node.layout.width && wy >= node.y && wy <= node.y + node.layout.height) return undefined
   }
   return undefined
 }

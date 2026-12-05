@@ -10,7 +10,7 @@ export interface RegionIterationNode {
   readonly runtimeId: string
   readonly occurrence: Occurrence
   readonly outputIds: readonly string[]
-  readonly state: ExecutionState['nodes'][string]['state']
+  readonly state: ExecutionState['nodes'][string]['state'] | 'cancelled'
   readonly progress?: number
   readonly iterationPath: readonly { readonly nodeId: string; readonly iteration: number }[]
 }
@@ -31,23 +31,19 @@ export interface RegionIterationInventory {
 export interface RegionValuePresentation {
   readonly available: boolean
   readonly typeId: string
-  readonly fingerprint: string
   readonly value?: string
   readonly reason: string
-  readonly error: string
 }
 
 export function regionValuePresentation(result: ValuePeekResult): RegionValuePresentation {
   if (!result.available) {
-    return { available: false, typeId: '', fingerprint: '', reason: result.reason, error: result.error }
+    return { available: false, typeId: '', reason: result.reason }
   }
   return {
     available: true,
     typeId: result.descriptor.typeId,
-    fingerprint: result.descriptor.fingerprint,
     ...(result.descriptor.value === undefined ? {} : { value: String(result.descriptor.value) }),
     reason: '',
-    error: '',
   }
 }
 
@@ -91,12 +87,14 @@ export function regionIterationInventory(
       ...(artifact.prompt[flatId]?.outputIds ?? []),
       ...Object.keys(progress.outputs ?? {}),
     ])
+    const cancelled = region.iterationStates?.[root.iteration] === 'cancelled'
+      && (progress.state === 'skipped' || progress.state === 'running')
     entry.nodes.push({
       runtimeId: bodyRuntimeId,
       occurrence,
       outputIds: [...outputIds],
-      state: progress.state,
-      ...(progress.value === undefined ? {} : { progress: Math.max(0, Math.min(1, progress.value)) }),
+      state: cancelled ? 'cancelled' : progress.state,
+      ...(progress.value === undefined || cancelled ? {} : { progress: Math.max(0, Math.min(1, progress.value)) }),
       iterationPath,
     })
   }

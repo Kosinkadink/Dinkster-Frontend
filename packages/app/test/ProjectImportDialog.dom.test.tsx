@@ -19,6 +19,8 @@ it('browses other projects and keeps a refused row retryable until its copy comp
   let failRead = true
   let failProjects = true
   let held: Promise<void> | undefined
+  let releaseRecords!: () => void
+  const firstRecords = new Promise<void>((resolve) => { releaseRecords = resolve })
   const principalGeneration = createSignal(0)
   const connection = {
     principalGeneration,
@@ -32,7 +34,7 @@ it('browses other projects and keeps a refused row retryable until its copy comp
     listLibrary: async ({ project: id, query, cursor }) => {
       const principal = principalGeneration.get()
       await held
-      if (failRead) { failRead = false; throw new Error('Read refused') }
+      if (failRead) { await firstRecords; failRead = false; throw new Error('Read refused') }
       return { records: principal !== 0 || id !== 'Recent' || query !== '' ? [] : [record(cursor ? 'Second tools' : 'First tools')], ...(principal === 0 && id === 'Recent' && !query && !cursor ? { cursor: 'next' } : {}) }
     },
   } satisfies Parameters<typeof ProjectImportDialog>[0]['connection']
@@ -47,7 +49,13 @@ it('browses other projects and keeps a refused row retryable until its copy comp
     expect(root.querySelector('[role="combobox"]')).toBeNull()
     expect(root.querySelector('input[type="search"]')).toBeNull()
     ;[...root.querySelectorAll('button')].find((button) => button.textContent === 'Try again')!.click()
+    await vi.waitFor(() => expect(root.querySelector('[role="combobox"]')?.textContent).toContain('Recent'))
+    expect(root.querySelector('input[type="search"]')).not.toBeNull()
+    expect(root.textContent).not.toContain('No saved blueprints')
+    releaseRecords()
     await vi.waitFor(() => expect(root.textContent).toContain('Could not read this project'))
+    expect(root.querySelector('[role="combobox"]')?.textContent).toContain('Recent')
+    expect(root.querySelector('input[type="search"]')).not.toBeNull()
     ;[...root.querySelectorAll('button')].find((button) => button.textContent === 'Try again')!.click()
     await vi.waitFor(() => expect(root.textContent).toContain('Second tools'))
     expect(root.querySelector('[role="combobox"]')?.textContent).toContain('Recent')

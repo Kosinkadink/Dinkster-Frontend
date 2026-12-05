@@ -1,7 +1,8 @@
 import { createMemo, createSignal, Show } from 'solid-js'
 import type { DinksterConnection } from '@dinkster/client'
 import type { AssetRef } from '@dinkster/core'
-import { ProductLoading, ProductModelList, ProductPanelMessage, type ProductModel, ProductScrollbar } from '@dinkster/ui'
+import { ProductButton, ProductLoading, ProductModelList, ProductPanelMessage, type ProductModel, ProductScrollbar } from '@dinkster/ui'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import { ProductEmptyState } from '../ProductSurfaces.js'
 import { useAppMessage } from '../locale.js'
 import { ASSET_FAMILY_ICONS } from '../asset-browser/asset-tiles.js'
@@ -24,7 +25,7 @@ export function AssetQuickModels(props: {
 }) {
   const message = useAppMessage()
   const [folder, setFolder] = createSignal('')
-  const models = createModelInventory({ connection: () => props.connection, folder })
+  const models = createModelInventory({ connection: () => props.connection, folder, kind: () => props.kind })
   const shown = createMemo(() => models.visible(props.kind, props.query()))
   const held = () => {
     const initial = props.initial
@@ -34,18 +35,26 @@ export function AssetQuickModels(props: {
   const selected = createMemo(() => {
     const digest = held()
     if (digest === undefined) return []
-    return rows().flatMap((row) => row.versions.flatMap((version) => {
-      const found = models.resolve(shown(), row.id, version.id)
-      return found !== undefined && models.localRef(found.model, found.variant)?.digest === digest ? [{ modelId: row.id, versionId: version.id }] : []
-    }))
+    return shown().flatMap((model) => {
+      const modelId = JSON.stringify([model.kind, model.logicalId])
+      return model.variants.flatMap((variant) =>
+        models.localRef(model, variant)?.digest === digest
+          ? [{ modelId, versionId: models.versionId(variant) }]
+          : [],
+      )
+    })
   })
+  const selectedSet = createMemo(() => new Set(selected().map((item) => `${item.modelId}\0${item.versionId}`)))
   // A model with one version says only its size, not its precision. A model
   // with several says which version is in use and its size, only when one is.
-  const lines = createMemo((): readonly ProductModel[] => rows().map((row) => {
-    if (row.versions.length === 1) return { ...row, versions: row.versions.map(({ precision: _precision, ...version }) => version) }
-    const inUse = row.versions.find((version) => selected().some((item) => item.modelId === row.id && item.versionId === version.id))
-    return inUse === undefined ? row : { ...row, facts: [inUse.name, inUse.size].filter(Boolean).join(', ') }
-  }))
+  const lines = createMemo((): readonly ProductModel[] => {
+    const picked = selectedSet()
+    return rows().map((row) => {
+      if (row.versions.length === 1) return { ...row, versions: row.versions.map(({ precision: _precision, ...version }) => version) }
+      const inUse = row.versions.find((version) => picked.has(`${row.id}\0${version.id}`))
+      return inUse === undefined ? row : { ...row, facts: [inUse.name, inUse.size].filter(Boolean).join(', ') }
+    })
+  })
   const places = () => [{ id: '', label: message('assets.place.all') },
     ...models.locations().map((location) => ({ id: location.id, label: assetPlaceLabel(location.id, message) }))]
   const failure = () => models.loadFailed() ?? models.partialError()
@@ -53,12 +62,16 @@ export function AssetQuickModels(props: {
     <div class="asset-control-row asset-quick-top">
       <AssetPlaceMenu placeIcon={false} places={places()} allId="" selectedId={folder()} folder="" onFolder={() => {}} onSelect={setFolder} />
     </div>
-    <Show when={failure()} keyed>{(error) => <ProductPanelMessage tone="error" message={error.message} />}</Show>
     <div class="asset-quick-model-rows">
       <Show when={!models.loading()} fallback={<Show when={models.page.loading()}><ProductLoading label={message('library.models.loading')} /></Show>}>
-        <Show when={lines().length > 0} fallback={<Show when={!models.loadFailed()}>
-          <ProductEmptyState title={message(props.query() === '' ? 'library.models.empty' : 'library.models.noMatch')} />
-        </Show>}>
+        <Show when={lines().length > 0} fallback={
+          <Show when={failure()} keyed fallback={
+            <ProductEmptyState title={message(props.query() === '' ? 'library.models.empty' : 'library.models.noMatch')} />
+          }>
+            {(error) => <ProductPanelMessage tone="error" message={error.message}
+              action={error.retryable ? <ProductButton density="panel" icon={RotateCcw} onClick={() => { void models.load() }}>{message('common.tryAgain')}</ProductButton> : undefined} />}
+          </Show>
+        }>
           <ProductModelList label={message('assets.kind.models')} models={lines()} icon={ASSET_FAMILY_ICONS.model} factsLine hideKind checkSelected
             inlineDetails={false} selected={selected()} onChoose={(modelId, versionId) => {
               const found = models.resolve(shown(), modelId, versionId)
@@ -66,6 +79,8 @@ export function AssetQuickModels(props: {
             }} />
         </Show>
       </Show>
+      <Show when={lines().length > 0 ? failure() : undefined} keyed>{(error) => <ProductPanelMessage tone="error" message={error.message}
+        action={error.retryable ? <ProductButton density="panel" icon={RotateCcw} onClick={() => { void models.load() }}>{message('common.tryAgain')}</ProductButton> : undefined} />}</Show>
     </div>
     <ProductScrollbar />
   </div>

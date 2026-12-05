@@ -3,6 +3,9 @@
 .graph-editor-canvas > .product-empty-state { margin: calc(var(--dinkster-control-compact-height) + var(--dinkster-space-24)) var(--dinkster-space-16) var(--dinkster-space-16); }
 .templates-page { display: flex; flex-direction: column; width: 100%; height: 100%; min-width: 0; min-height: 0; }
 .templates-page > .dinkster-templates-viewport { flex: 1; min-height: 0; }
+.templates-page-folder-status { display: flex; flex: 0 0 100%; flex-direction: column; align-items: flex-start; height: calc(var(--dinkster-space-32) * 2 + var(--dinkster-space-8)); gap: var(--dinkster-space-8); }
+.templates-page-folder-answer { display: flex; align-items: center; min-height: var(--dinkster-space-32); }
+.templates-page .dinkster-template-folder { flex-wrap: wrap; }
 .tab-new-menu { display: inline-flex; flex: none; align-items: center; }
 .desktop-mount-form-typed { grid-template-columns: auto minmax(0, 1fr); }
 .desktop-mount-form-typed button[type='submit'] { grid-column: 1 / -1; justify-self: start; }

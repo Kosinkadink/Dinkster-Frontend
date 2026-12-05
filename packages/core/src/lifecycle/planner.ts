@@ -20,7 +20,7 @@ import { isNodeBoundaryBinding } from '../format/document.js'
 import { validateGraphDefShape, validateGraphViewShape } from '../format/validate.js'
 import { diag, type Diagnostic } from '../diagnostics.js'
 import type { CommandInvocation } from '../commands/contract.js'
-import { asGraphDefId, asNodeId, asPortId } from '../ids.js'
+import { asGraphDefId, asNodeId, asPortId, occurrenceKey, type OccurrenceRef } from '../ids.js'
 import {
   isPortEndpoint,
   isRerouteRef,
@@ -31,13 +31,13 @@ import {
   type WidgetTapRef,
 } from '../ids.js'
 import { canonicalJson, sha256Hex } from '../compile/hash.js'
-import { subgraphDefIdOf } from '../invariants.js'
+import { occurrenceGraphDepth, subgraphDefIdOf } from '../invariants.js'
 import { constructRowOf, deriveBoundarySchema, resolveBoundaryRoute, type SchemaResolver } from '../schema/derive-boundary.js'
 import { scopeRowsOf, type NodeSchema } from '../schema/model.js'
 import { DEFAULT_ELAB_BUDGET, elaborateInterface, EMPTY_CONNECTIVITY, valueKeyOf } from '../schema/elaborate.js'
 import { decodeModePanelConfig, MODE_PANEL_TYPE } from '../surfaces/mode-panel.js'
 import { boundaryOutputCandidates, innerConstructAddress, matchBoundaryItem, projectConstructs } from '../compile/crossing.js'
-import { rerouteInputTargets, rerouteOutputSource } from '../reroute.js'
+import { rerouteBoundaryInput, rerouteInputTargets, rerouteOutputSource } from '../reroute.js'
 import { boundaryItems } from '../format/document.js'
 import { belongsToGroup, initialGroupMembership } from '../group-membership.js'
 
@@ -261,6 +261,13 @@ export function classifyFlattenBoundaryRoute(
   resolveSchema: SchemaResolver,
   expectedSide?: 'input' | 'output',
 ): FlattenRouteKind {
+  if (expectedSide === 'output' && item.binds.kind === 'unbound') {
+    const fromInput = item.binds.fromInput
+    const input = fromInput === undefined
+      ? item.binds.viaReroute === undefined ? undefined : rerouteBoundaryInput(body, item.binds.viaReroute)
+      : boundaryItems(body.boundary, 'inputs').find((input) => input.id === fromInput)
+    if (input !== undefined) return 'plain'
+  }
   const routes = [item.binds, ...(item.alsoBinds ?? [])].flatMap((binding) => flattenBindingTargets(body, binding, expectedSide)).map((binding) => {
     if (!isNodeBoundaryBinding(binding)) return 'unresolved'
     const node = body.nodes[binding.node]
@@ -780,6 +787,7 @@ interface FingerprintProjection {
   readonly links: readonly unknown[]
   readonly nets: readonly unknown[]
   readonly boundary: readonly unknown[]
+  readonly listCounts: readonly unknown[]
   readonly collapsedNets: readonly string[]
   readonly guideNets: readonly string[]
   readonly groupMembership?: GroupMembership
@@ -849,6 +857,10 @@ export function lifecycleSelectionProjection(
     links,
     nets,
     boundary,
+    listCounts: Object.values(doc.occurrenceListCounts ?? {}).filter((state) => {
+      const depth = occurrenceGraphDepth(doc, state.owner, graphId)
+      return depth !== undefined && selected.nodes.has(state.owner.instancePath[depth] ?? state.owner.node)
+    }).sort((a, b) => compareStrings(canonicalJson(a.owner), canonicalJson(b.owner))),
     collapsedNets: sortedUnique(graphView?.collapsedNets),
     guideNets: sortedUnique(graphView?.guideNets),
     ...(graphView?.groupMembership !== undefined ? { groupMembership: graphView.groupMembership } : {}),
@@ -904,6 +916,8 @@ export function lifecycleFlattenProjection(
   const body = bodyId === undefined ? undefined : doc.graphs[bodyId]
   if (graph === undefined || occurrence === undefined || bodyId === undefined || body === undefined) return undefined
   const graphView = doc.view.graphs[graphId]
+  const topologyPlan = (boundaryRoutePlan as { occurrenceTopologyPlan?: { owner: OccurrenceRef } } | undefined)?.occurrenceTopologyPlan
+  const localBendView = topologyPlan === undefined ? undefined : doc.view.occurrenceReroutes?.[occurrenceKey(topologyPlan.owner)]
   const modePanelBindings = Object.values(doc.surfaces ?? {}).flatMap((surface) => {
     if (surface.type !== MODE_PANEL_TYPE) return []
     const decoded = decodeModePanelConfig(surface.config)
@@ -925,6 +939,7 @@ export function lifecycleFlattenProjection(
     body,
     bodyViewPresent: Object.hasOwn(doc.view.graphs, bodyId),
     ...(Object.hasOwn(doc.view.graphs, bodyId) ? { bodyView: doc.view.graphs[bodyId] } : {}),
+    ...(localBendView === undefined ? {} : { occurrenceReroutes: localBendView }),
     links: Object.values(graph.links)
       .filter((link) =>
         (isPortEndpoint(link.from) || isWidgetTapRef(link.from)) && link.from.node === occurrenceNodeId ||
@@ -940,6 +955,10 @@ export function lifecycleFlattenProjection(
     ],
     boundaryRoutePlan,
     modePanelBindings,
+    listCounts: Object.values(doc.occurrenceListCounts ?? {}).filter((state) => {
+      const depth = occurrenceGraphDepth(doc, state.owner, graphId)
+      return depth !== undefined && (state.owner.instancePath[depth] ?? state.owner.node) === occurrenceNodeId
+    }).sort((a, b) => compareStrings(canonicalJson(a.owner), canonicalJson(b.owner))),
     collapsedNets: sortedUnique(graphView?.collapsedNets),
     guideNets: sortedUnique(graphView?.guideNets),
   }

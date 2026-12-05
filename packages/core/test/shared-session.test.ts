@@ -32,7 +32,7 @@ import { createLocalSession, type SessionOp, type WirePatchOp } from '../src/com
 import { DocumentStore, type DocumentCommandEvaluator } from '../src/commands/store.js'
 import { planClipboardPaste, serializeSelection, type DinksterClipboardEnvelope } from '../src/clipboard.js'
 import type { GraphDef, Json, WorkflowDocument } from '../src/format/document.js'
-import { asGraphDefId, asLineageId, asNodeId } from '../src/ids.js'
+import { asGraphDefId, asLineageId, asNodeId, asPortId, occurrenceKey } from '../src/ids.js'
 import { lifecycleFlattenFingerprint, lifecycleSelectionFingerprint, planFlattenBoundaryRoutes } from '../src/lifecycle/planner.js'
 import type { NodeSchema } from '../src/schema/model.js'
 import { boundaryOf, boundaryItems } from '../src/format/document.js'
@@ -383,11 +383,16 @@ describe('shared DocumentSession', () => {
     await session.settle()
     expect(session.undo()).toBe(true)
     await session.settle()
+    expect(session.doc.view.graphs.g0?.nodes[frame.id]?.frame?.open).not.toBe(true)
+    expect(session.undo()).toBe(true)
+    await session.settle()
     expect(session.doc.graphs.g0!.nodes).toEqual(original.graphs.g0!.nodes)
     expect(session.doc.view.graphs.g0?.nodes[frame.id]).toBeUndefined()
     expect(session.redo()).toBe(true)
     await session.settle()
     expect(session.doc.graphs).toEqual(extracted.graphs)
+    expect(session.redo()).toBe(true)
+    await session.settle()
     expect(conflicts).toEqual([])
     const envelope = JSON.parse(JSON.stringify(
       serializeSelection(session.doc, 'g0', { nodes: [frame.id], reroutes: [] }),
@@ -412,6 +417,8 @@ describe('shared DocumentSession', () => {
     expect(session.dispatch({ command: 'view.setSubgraphFrame', params: { graphId: 'g0', nodeId: frame.id, open: true } }).ok).toBe(true)
     await session.settle()
     conn.appendForeign('peer', [{ op: 'replace', path: ['view', 'graphs', 'g0', 'nodes', frame.id, 'position'], value: { x: 120, y: 85 } }])
+    expect(session.undo()).toBe(true)
+    await session.settle()
     expect(session.undo()).toBe(false)
     expect(session.doc.view.graphs.g0!.nodes[frame.id]!.position).toEqual({ x: 120, y: 85 })
     expect(conflicts).toHaveLength(1)
@@ -419,7 +426,7 @@ describe('shared DocumentSession', () => {
     session.close()
   })
 
-  it('keeps frame navigation outside edit history while sharing and undoing its size', async () => {
+  it('shares and undoes frame opening, size and close separately without overwriting foreign movement', async () => {
     const document = doc({
       g0: graph({ id: 'g0', nodes: { frame: { ...node('frame'), type: '#body' } } }),
       body: graph({ id: 'body', nodes: { inner: node('inner') } }),
@@ -428,19 +435,23 @@ describe('shared DocumentSession', () => {
     const open = (open: boolean) => session.dispatch({ command: 'view.setSubgraphFrame', params: { graphId: 'g0', nodeId: 'frame', open } })
     expect(open(true).ok).toBe(true)
     await session.settle()
-    expect(session.canUndo).toBe(false)
+    expect(session.canUndo).toBe(true)
     expect(session.dispatch({ command: 'view.setNodeSize', params: { graphId: 'g0', nodeId: 'frame', size: { width: 610, height: 340 } } }).ok).toBe(true)
     await session.settle()
     expect(open(false).ok).toBe(true)
     await session.settle()
     expect(session.undo()).toBe(true)
     await session.settle()
-    expect(session.doc.view.graphs.g0!.nodes.frame!.frame).toEqual({ open: false })
-    expect(open(true).ok).toBe(true)
+    expect(session.doc.view.graphs.g0!.nodes.frame!.frame).toEqual({ open: true, width: 610, height: 340 })
+    expect(session.undo()).toBe(true)
     await session.settle()
+    expect(session.doc.view.graphs.g0!.nodes.frame!.frame).toEqual({ open: true })
     expect(session.redo()).toBe(true)
     await session.settle()
     expect(session.doc.view.graphs.g0!.nodes.frame!.frame).toEqual({ open: true, width: 610, height: 340 })
+    expect(session.redo()).toBe(true)
+    await session.settle()
+    expect(session.doc.view.graphs.g0!.nodes.frame!.frame).toEqual({ open: false, width: 610, height: 340 })
     expect(conflicts).toEqual([])
     expect(errors).toEqual([])
     session.close()
@@ -451,8 +462,8 @@ describe('shared DocumentSession', () => {
     await moved.session.settle()
     expect(moved.session.undo()).toBe(true)
     await moved.session.settle()
-    expect(moved.session.doc.view.graphs.g0!.nodes.frame!.position).toBeUndefined()
-    expect(moved.session.doc.view.graphs.g0!.nodes.frame!.frame?.open).toBe(true)
+    expect(moved.session.doc.view.graphs.g0!.nodes.frame!.position).toEqual({ x: 75, y: 40 })
+    expect(moved.session.doc.view.graphs.g0!.nodes.frame!.frame).toBeUndefined()
     expect(moved.conflicts).toEqual([])
     expect(moved.session.redo()).toBe(true)
     await moved.session.settle()
@@ -461,6 +472,8 @@ describe('shared DocumentSession', () => {
     moved.conn.appendForeign('peer', [
       { op: 'replace', path: ['view', 'graphs', 'g0', 'nodes', 'frame', 'position'], value: { x: 120, y: 85 } },
     ])
+    expect(moved.session.undo()).toBe(true)
+    await moved.session.settle()
     expect(moved.session.undo()).toBe(false)
     expect(moved.session.doc.view.graphs.g0!.nodes.frame!.position).toEqual({ x: 120, y: 85 })
     expect(moved.conflicts).toHaveLength(1)
@@ -1241,6 +1254,56 @@ describe('shared DocumentSession', () => {
     expect(session.doc.view.graphs.g0?.nodes.n2?.editors?.curve).toEqual(editor)
     expect(session.doc.view.graphs.g0?.nodes.n2?.size).toEqual(size)
     session.close()
+  })
+
+  it('rebases manual occurrence counts without overriding newly known incoming lengths', async () => {
+    const list = { kind: 'list' as const, element: { kind: 'concrete' as const, name: 'STRING' } }
+    const source: NodeSchema = { type: 'Texts', displayName: 'Texts', category: '', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'input', id: 'texts', type: list, optional: false, widget: { widgetType: 'LIST', options: {}, default: [] } }] }
+    const unpack: NodeSchema = { type: 'Unpack', displayName: 'Unpack', category: '', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'input', id: 'list', type: list, optional: true },
+        { kind: 'input', id: 'count', type: { kind: 'concrete', name: 'INT' }, optional: false, listCountOf: 'list',
+          widget: { widgetType: 'INT', options: { min: 0, max: 512 }, default: 0 } }] }
+    const resolve = (type: string) => type === source.type ? source : type === unpack.type ? unpack : undefined
+    const owner = { instancePath: [asNodeId('left')], node: asNodeId('inner') }
+    const key = occurrenceKey(owner)
+    const initial = doc({ g0: graph({ id: 'g0', nodes: {
+      left: node('left', '#g1'), right: node('right', '#g1'),
+      source: { ...node('source', 'Texts'), values: { texts: ['a', 'b', 'c'] } },
+    } }), g1: graph({ id: 'g1', nodes: { inner: node('inner', 'Unpack') },
+      boundary: boundaryOf([{ id: asPortId('list'), binds: { kind: 'port', node: asNodeId('inner'), port: asPortId('list') } }], []) }) })
+    for (const { known, introduced } of [{ known: false, introduced: false }, { known: true, introduced: false }, { known: true, introduced: true }]) {
+      let available = true
+      const start = introduced ? { ...initial, graphs: { ...initial.graphs, g0: { ...initial.graphs.g0!, nodes: {
+        left: initial.graphs.g0!.nodes.left!, right: initial.graphs.g0!.nodes.right!,
+      } } } } : initial
+      const { conn, session, conflicts } = await makeShared('actorA', start, () => (type) => available ? resolve(type) : undefined)
+      const gate = deferred()
+      conn.postHook = () => { conn.postHook = undefined; return gate.promise }
+      expect(session.dispatch({ command: 'occurrence.setListCount', params: { graphId: 'g1', nodeId: 'inner',
+        instancePath: ['left'], inputId: 'count', value: 2 } }).ok).toBe(true)
+      expect(session.doc.occurrenceListCounts?.[key]?.counts.count).toBe(2)
+      await until(() => conn.postedOps.length === 1)
+      const foreign = createLocalSession(start, coreCommandRegistry([], resolve), { schemaResolverFor: () => resolve })
+      let patch: readonly WirePatchOp[] = []
+      foreign.onOp((op) => { patch = op.patch })
+      const connect = { command: 'link.connect', params: { graphId: 'g0',
+        from: { node: introduced ? 'n100' : 'source', tap: 'texts' }, to: { node: 'left', port: 'list' } } }
+      expect(foreign.dispatch(introduced ? { command: 'batch', params: { invocations: [
+        { command: 'node.add', params: { graphId: 'g0', type: 'Texts', values: { texts: ['a', 'b', 'c'] }, position: { x: 0, y: 0 } } },
+        connect,
+      ] } } : known ? connect : setTitle('right', 'Peer title')).ok).toBe(true)
+      available = false
+      conn.appendForeign('peer', [...patch])
+      expect(session.doc.occurrenceListCounts?.[key]?.counts.count).toBe(known ? 3 : 2)
+      expect(session.doc.graphs.g1).toEqual({ ...initial.graphs.g1, name: known ? initial.graphs.g1!.name : 'Peer title' })
+      gate.resolve()
+      await session.settle()
+      expect(session.doc.occurrenceListCounts?.[key]?.counts.count).toBe(known ? 3 : 2)
+      expect(Object.keys(session.doc.occurrenceListCounts ?? {})).toEqual([key])
+      expect(conflicts).toHaveLength(introduced ? 1 : 0)
+      session.close()
+    }
   })
 
   it('rebases pending intentions over a foreign op and wins the stale-base race', async () => {

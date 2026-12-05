@@ -65,8 +65,9 @@ export function ProductRefusal(props: Omit<JSX.HTMLAttributes<HTMLDivElement>, '
   compact?: boolean
   balanced?: boolean
   messageMaxHeight?: number
+  action?: JSX.Element
 }) {
-  const [local, attributes] = splitProps(props, ['children', 'onDismiss', 'compact', 'balanced', 'messageMaxHeight', 'ref'])
+  const [local, attributes] = splitProps(props, ['children', 'onDismiss', 'compact', 'balanced', 'messageMaxHeight', 'action', 'ref'])
   let element!: HTMLDivElement
   let copy!: HTMLSpanElement
   createEffect(() => { copy.style.maxHeight = local.messageMaxHeight === undefined ? '' : `${local.messageMaxHeight}px` })
@@ -75,9 +76,11 @@ export function ProductRefusal(props: Omit<JSX.HTMLAttributes<HTMLDivElement>, '
     element = node
     ;(local.ref as ((element: HTMLDivElement) => void) | undefined)?.(node)
   }} class="dinkster-refusal" role={attributes.role ?? 'alert'}
-    data-compact={local.compact ? '' : undefined} data-balanced={local.balanced ? '' : undefined}>
+    data-compact={local.compact ? '' : undefined} data-balanced={local.balanced ? '' : undefined}
+    data-action={local.action ? '' : undefined}>
     <span ref={copy}><Show when={!local.compact}><ProductIcon icon={TriangleAlert} /></Show>{local.children}</span>
     <ProductScrollbar target={() => copy} />
+    {local.action}
     <Show when={local.onDismiss}>{(dismiss) => <ProductIconButton icon={X} label="Dismiss refusal message" onClick={dismiss()} />}</Show>
   </div>
 }
@@ -140,20 +143,23 @@ export function ProductPanelMessage(props: {
 /**
  * A failed late answer, shown in the place its value belongs: an error icon, a
  * few words and an optional small Try again button. It is one text line tall,
- * so it moves nothing around it.
+ * so it moves nothing around it. An undefined message keeps its place without
+ * exposing an error or retry control.
  */
 export function ProductInlineProblem(props: {
-  message: string
+  message: string | undefined
   onRetry?: (() => void) | undefined
   retryDisabled?: boolean
 }) {
   const strings = useProductStrings()
   return (
-    <span class="dinkster-inline-problem" role="alert">
+    <span class="dinkster-inline-problem" role={props.message ? 'alert' : undefined}
+      aria-hidden={props.message ? undefined : true} data-empty={props.message ? undefined : ''}>
       <ProductIcon icon={CircleAlert} />
-      <span>{props.message}</span>
+      <span data-tooltip-label={props.message} data-tooltip-visible-label>{props.message}</span>
       <Show when={props.onRetry}>
         {(retry) => <ProductIconButton icon={RotateCcw} fill="outline" label={strings.tryAgain}
+          data-tooltip-label={props.message ? `${strings.tryAgain}: ${props.message}` : strings.tryAgain}
           disabled={props.retryDisabled} onClick={() => retry()()} />}
       </Show>
     </span>
@@ -495,6 +501,7 @@ export function ProductDialog(props: {
   /** The footer action; the dialog owns its preceding Cancel and alignment. */
   action?: JSX.Element
   secondaryAction?: JSX.Element
+  dismissLabel?: string | undefined
   onDismiss: () => void
   pending?: boolean
   /** Keep dismissal controls drawn while a caller's capture guard holds them. */
@@ -585,7 +592,7 @@ export function ProductDialog(props: {
           <footer class="dinkster-dialog-actions">
             <Show when={props.secondaryAction}>{(secondary) => <div class="dinkster-dialog-secondary-action">{secondary()}</div>}</Show>
             <div class="dinkster-dialog-primary-actions">
-              <ProductButton icon={X} tabIndex={props.pending && props.holdDismissal ? -1 : undefined} disabled={props.pending === true && !props.holdDismissal} onClick={() => { if (!props.pending) props.onDismiss() }}>{strings.cancel}</ProductButton>
+              <ProductButton icon={X} tabIndex={props.pending && props.holdDismissal ? -1 : undefined} disabled={props.pending === true && !props.holdDismissal} onClick={() => { if (!props.pending) props.onDismiss() }}>{props.dismissLabel ?? strings.cancel}</ProductButton>
               {action()}
             </div>
           </footer>

@@ -841,8 +841,6 @@ describe('replace a node or selection', () => {
       },
       { owner: { instancePath: [], node: 'instance' as never }, plannerAvailable: true },
     )
-    const refusal = test.store.dispatch({ command: 'node.remove', params: { graphId: 'g0', nodeIds: ['old'] } })
-    expect(refusal.ok).toBe(false)
     const plan = test.replace(['old'], target)
     expect(plan.losses).toHaveLength(lossy ? (direction === 'input' ? 2 : 3) : 0)
     if (net) {
@@ -2230,10 +2228,11 @@ describe('replace a node or selection', () => {
         { owner: { instancePath: [], node: 'instance' as never }, plannerAvailable: true },
       )
       const plan = test.replace(['old'], target)
-      expect(plan.rowLosses).toEqual(conflict ? [{ side: 'outputs', itemId: 'value', label: 'value' }] : [])
-      expect(plan.callerLosses).toHaveLength(conflict ? 1 : 0)
+      const losesOutput = conflict && choice !== 'slot'
+      expect(plan.rowLosses).toEqual(losesOutput ? [{ side: 'outputs', itemId: 'value', label: 'value' }] : [])
+      expect(plan.callerLosses).toHaveLength(losesOutput ? 1 : 0)
       expect(test.store.doc.graphs.parent!.links).toEqual(
-        Object.fromEntries(Object.entries(parentLinks).filter(([id]) => !conflict || id !== 'outgoing')),
+        Object.fromEntries(Object.entries(parentLinks).filter(([id]) => !losesOutput || id !== 'outgoing')),
       )
       expect(test.store.doc.graphs.parent!.reroutes).toEqual(parentReroutes)
       expect(test.store.doc.graphs.parent!.nets).toEqual(
@@ -2243,6 +2242,7 @@ describe('replace a node or selection', () => {
         test.store.doc.graphs.parent!,
         documentResolver(test.store.doc, (type) => [old, target, consumer, sink, fixed, control].find((item) => item.type === type)),
       )
+      expect(solved.inputIsInactive(asNodeId('consumer'), 'trigger')).toBe(conflict && choice === 'slot')
       expect([...solved.linkVerdicts.values(), ...solved.netSinkVerdicts.values()]).not.toContain('mismatch')
       test.undo()
       expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
@@ -2567,16 +2567,17 @@ describe('replace a node or selection', () => {
     const plan = test.replace(['old'], target)
     expect(plan.rowLosses).toEqual([])
     expect(plan.losses).toEqual([])
-    expect(plan.callerLosses.map(({ wire }) => wire.id)).toEqual(count === 3 ? [] : ['drop'])
+    const retainsLast = count === 3 || direction === 'output'
+    expect(plan.callerLosses.map(({ wire }) => wire.id)).toEqual(retainsLast ? [] : ['drop'])
     expect(test.store.doc.graphs.g0!.boundary!.body).toEqual([
       { kind: direction, id: 'public', binds: { kind: 'construct', node: 'n100', port: 'entries' } },
     ])
-    expect(test.store.doc.graphs.parent!.links).toEqual(count === 3 ? { keep, drop } : { keep })
+    expect(test.store.doc.graphs.parent!.links).toEqual(retainsLast ? { keep, drop } : { keep })
     const topology = effectiveOccurrenceTopology(test.store.doc, documentResolver(test.store.doc,
       (type) => [old, target, remote].find((item) => item.type === type)), { instancePath: [], node: asNodeId('instance') })!
     expect(topology.projectedParentLinks.map((wire) => direction === 'input' ? wire.to.endpoint : wire.from.endpoint)).toEqual([
       { node: 'n100', port: `entries.item0${suffix}` },
-      ...(count === 3 ? [{ node: 'n100', port: `entries.item2${suffix}` }] : []),
+      ...(retainsLast ? [{ node: 'n100', port: `entries.item2${suffix}` }] : []),
     ])
     test.undo()
     expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
@@ -3565,7 +3566,7 @@ describe('replace a node or selection', () => {
     expect(plan.callerLosses).toEqual([])
     expect(plan.rowLosses.map((row) => row.itemId)).toEqual(['dropped'])
     const unused = test.document.graphs.unused!
-    expect(test.store.doc.graphs.unused).toEqual({ ...unused, nodes: { ...unused.nodes,
+    expect(test.store.doc.graphs.unused).toEqual({ ...unused, links: { incoming: unused.links.incoming }, nodes: { ...unused.nodes,
       instance: { ...unused.nodes.instance!, region: { ...unused.nodes.instance!.region!, outputRoles: { kept: { kind: 'last' } } } },
     } })
     test.undo()

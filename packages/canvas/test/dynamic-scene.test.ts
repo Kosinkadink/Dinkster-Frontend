@@ -31,6 +31,7 @@ import {
   type CommandInvocation,
   type InputSpec,
   type MaterializeFrame,
+  type NodeData,
   type NodeSchema,
   type OutputSpec,
   type TypeExpr,
@@ -159,6 +160,7 @@ type NodeSpec = {
   type: string
   values?: Record<string, unknown>
   dynamic?: Record<string, unknown>
+  region?: NodeData['region']
 }
 type GraphSpec = {
   nodes: Record<string, NodeSpec>
@@ -187,6 +189,7 @@ const docOf = (
             type: n.type,
             values: n.values ?? {},
             ...(n.dynamic ? { dynamic: n.dynamic } : {}),
+            ...(n.region ? { region: n.region } : {}),
           },
         ]),
       ),
@@ -236,6 +239,273 @@ const sceneOf = (doc: WorkflowDocument, graphId = 'g0'): Scene =>
 
 const makeStore = (doc: WorkflowDocument) => new DocumentStore(doc, coreCommandRegistry())
 const sceneFrom = (store: DocumentStore, graphId = 'g0'): Scene => sceneOf(store.doc, graphId)
+
+it('carries independent counts through nested occurrence wires without using an inner default', () => {
+  const texts: TypeExpr = { kind: 'list', element: { kind: 'concrete', name: 'STRING' } }
+  const local = schemaOf('Local texts', [{
+    ...input('texts', { type: texts }),
+    widget: { widgetType: 'LIST', options: {}, element: { widgetType: 'STRING', options: {} }, default: ['inner default'] },
+  }])
+  const preserve = schemaOf('Preserve texts', [input('texts', { type: texts }), {
+    kind: 'output', id: 'texts', type: texts, listCount: { input: 'texts' },
+  }])
+  const unknown = schemaOf('Unknown texts', [{ kind: 'output', id: 'texts', type: texts }])
+  const document = docOf({
+    g0: {
+      nodes: {
+        two: { type: local.type, values: { texts: ['a', 'b'] } },
+        five: { type: local.type, values: { texts: ['c', 'd', 'e', 'f', 'g'] } },
+        first: { type: '#outer' }, second: { type: '#outer' },
+      },
+      links: [[{ node: 'two', tap: 'texts' }, ['first', 'texts']]],
+      nets: { fiveTexts: { source: { node: 'five', tap: 'texts' }, sinks: [['second', 'texts']] } },
+    },
+    outer: {
+      nodes: { nested: { type: '#inner' } },
+      boundary: { inputs: [{ id: 'texts', binds: { kind: 'port', node: 'nested', port: 'texts' } }], outputs: [] },
+    },
+    inner: {
+      nodes: { local: { type: local.type }, copy: { type: preserve.type } },
+      links: [[{ node: 'local', tap: 'texts' }, ['copy', 'texts']]],
+      boundary: { inputs: [{ id: 'texts', binds: { kind: 'port', node: 'local', port: 'texts' } }],
+        outputs: [{ id: 'result', binds: { kind: 'port', node: 'copy', port: 'texts' } }] },
+    },
+  })
+  const resolve = (type: string) => type === local.type ? local : type === preserve.type ? preserve : type === unknown.type ? unknown : undefined
+  const store = new DocumentStore(document, coreCommandRegistry())
+  const counts = (outer: string) => buildScene({
+    document: store.doc, graphId: 'inner', resolve: documentResolver(store.doc, resolve),
+    occurrence: { owner: { instancePath: [asNodeId(outer)], node: asNodeId('nested') }, plannerAvailable: true },
+    tokens: defaultTokens, measure, widgetMeasure,
+  }).links.map((link) => link.listCount)
+  expect(counts('first')).toEqual([2, 2, 2])
+  expect(counts('second')).toEqual([5, 5, 5])
+  const edit = store.dispatch({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'two', inputId: 'texts', value: [] } })
+  expect(edit.ok, JSON.stringify(edit)).toBe(true)
+  expect(counts('first')).toEqual([0, 0, 0])
+  expect(counts('second')).toEqual([5, 5, 5])
+  expect(store.undo()).toBe(true)
+  expect(counts('first')).toEqual([2, 2, 2])
+  expect(store.doc).toEqual(document)
+  expect(store.dispatch({ command: 'node.add', params: { graphId: 'g0', type: unknown.type, position: { x: 0, y: 0 } } })).toMatchObject({ ok: true })
+  const unknownId = Object.values(store.doc.graphs['g0']!.nodes).find((node) => node.type === unknown.type)!.id
+  expect(store.dispatch({ command: 'link.connect', params: { graphId: 'g0', from: { node: unknownId, port: 'texts' }, to: { node: 'first', port: 'texts' } } })).toMatchObject({ ok: true })
+  expect(counts('first')).toEqual([undefined, undefined, undefined])
+  expect(counts('second')).toEqual([5, 5, 5])
+})
+
+it('keeps held count estimates and their provenance on wires through independent occurrences', () => {
+  const asset = { digest: `blake3:${'a'.repeat(64)}`, name: 'clip.mp4', size: 12, mediaType: 'video/mp4', virtualPath: '' }
+  const other = { ...asset, digest: `blake3:${'b'.repeat(64)}` }
+  const frames = parseDinksterSchema('Frames', { body: [
+    { kind: 'input', id: 'file', type: { kind: 'concrete', types: ['ASSET'] }, required: true },
+    { kind: 'input', id: 'count', type: { kind: 'concrete', types: ['INT'] }, required: true,
+      default: 0, widget: { type: 'INT' }, automatic: { formula: 'frames(file)' } },
+    { kind: 'output', id: 'out', type: { kind: 'list', element: { kind: 'concrete', types: ['IMAGE'] } }, listCount: { formula: 'count' } },
+  ] } as never).schema!
+  const document = docOf({
+    g0: { nodes: { a: { type: '#body', values: { file: asset } }, b: { type: '#body', values: { file: other } },
+      sinkA: { type: 'Sink' }, sinkB: { type: 'Sink' } },
+    links: [[['a', 'result'], ['sinkA', 'in']], [['b', 'result'], ['sinkB', 'in']]] },
+    body: { nodes: { frames: { type: 'Frames' }, sink: { type: 'Sink' } },
+      reroutes: ['route'], links: [[['frames', 'out'], { reroute: 'route' }], [{ reroute: 'route' }, ['sink', 'in']]],
+      boundary: { inputs: [{ id: 'file', binds: { kind: 'port', node: 'frames', port: 'file' } }],
+        outputs: [{ id: 'result', binds: { kind: 'port', node: 'frames', port: 'out' } }] } },
+  })
+  const before = JSON.stringify(document)
+  const resolve = documentResolver(document, (type) => type === 'Frames' ? frames : schemas[type])
+  const scene = (node?: string, runCount?: number, held = true) => buildScene({ document, resolve,
+    graphId: node === undefined ? 'g0' : 'body', tokens: defaultTokens, measure, widgetMeasure,
+    ...(node === undefined ? {} : {
+      occurrence: { owner: { instancePath: [], node: asNodeId(node) }, plannerAvailable: true },
+      occurrenceView: occurrenceDynamicView(document, resolve, [asNodeId(node)]),
+    }),
+    fileFacts: (digest) => held ? { frames: digest === asset.digest ? 7 : 0 } : undefined,
+    ...(runCount === undefined ? {} : { listCountEstimateOf: () => ({ kind: 'estimate', count: runCount, sources: ['last-run'] }) }),
+  })
+  expect(scene().links.map((link) => link.listCountFact)).toEqual([
+    { kind: 'estimate', count: 7, sources: ['asset'] }, { kind: 'estimate', count: 0, sources: ['asset'] },
+  ])
+  for (const [node, count] of [['a', 7], ['b', 0]] as const) {
+    const wires = scene(node).links.filter((link) => link.fromType?.kind === 'list')
+    expect(wires.length).toBeGreaterThan(1)
+    for (const wire of wires) {
+      expect(wire.listCountFact).toEqual({ kind: 'estimate', count, sources: ['asset'] })
+      expect(wire.listCount).toBeUndefined()
+    }
+  }
+  expect(scene('a', 7).links.find((link) => link.fromType?.kind === 'list')?.listCountFact)
+    .toEqual({ kind: 'estimate', count: 7, sources: ['asset', 'last-run'] })
+  expect(scene('a', 3).links.every((link) => link.listCountFact === undefined)).toBe(true)
+  expect(scene('a', 3, false).links.find((link) => link.fromType?.kind === 'list')?.listCountFact)
+    .toEqual({ kind: 'estimate', count: 3, sources: ['last-run'] })
+  expect(scene('a', undefined, false).links.every((link) => link.listCountFact === undefined)).toBe(true)
+  expect(JSON.stringify(document)).toBe(before)
+})
+
+it('draws known list positions as present without changing optional output declarations', () => {
+  const list: TypeExpr = { kind: 'list', element: IMAGE }
+  const unpack = schemaOf('Unpack', [input('list', { type: list, optional: true }),
+    input('count', { type: { kind: 'concrete', name: 'INT' }, listCountOf: 'list',
+      widget: { widgetType: 'INT', options: {}, default: 0 } }),
+    { kind: 'group', id: 'items', displayName: 'Items', keys: { kind: 'numbered', prefix: '', start: 0, pad: 0 },
+      grows: { count: 'count' }, minMembers: 0, maxMembers: 10,
+      value: { kind: 'output', id: 'item', type: IMAGE, optional: true } },
+    { kind: 'output', id: 'other', type: IMAGE, optional: true },
+  ])
+  const document = docOf({ g0: { nodes: { source: { type: 'Source' }, unpack: { type: 'Unpack', values: { count: 3 } },
+    sink: { type: 'Sink' } }, links: [[['source', 'out'], ['unpack', 'list']], [['unpack', 'items.2'], ['sink', 'in']]] } })
+  const before = JSON.stringify({ document, unpack })
+  for (const count of [3, 1, undefined, 'estimate'] as const) {
+    const source = schemaOf('Source', [{ kind: 'output', id: 'out', type: list,
+      ...(typeof count === 'number' ? { listCount: count } : {}) }])
+    const scene = buildScene({ document, graphId: 'g0', tokens: defaultTokens, measure, widgetMeasure,
+      resolve: type => type === 'Unpack' ? unpack : type === 'Source' ? source : schemas[type],
+      ...(count === 'estimate' ? { listCountEstimateOf: () => ({ kind: 'estimate' as const, count: 3, sources: ['last-run' as const] }) } : {}),
+    })
+    const pins = scene.nodes.find(node => node.id === 'unpack')!.layout.pins
+      .filter(pin => pin.direction === 'out' && pin.widgetTap !== true).sort((a, b) => a.portId.localeCompare(b.portId))
+    expect(pins.map(pin => [pin.portId, pin.maybeAbsent === true])).toEqual([
+      ['items.0', typeof count !== 'number'], ['items.1', count !== 3], ['items.2', count !== 3], ['other', true],
+    ])
+    expect(scene.links.find(link => link.from.kind === 'port' && link.from.node === 'unpack')?.maybeAbsent === true).toBe(count !== 3)
+  }
+  expect(JSON.stringify({ document, unpack })).toBe(before)
+})
+
+it('refreshes held counts without requiring a layout generation change', () => {
+  const frames = parseDinksterSchema('Frames', { body: [
+    { kind: 'input', id: 'file', type: { kind: 'concrete', types: ['ASSET'] }, required: true },
+    { kind: 'output', id: 'out', type: { kind: 'list', element: { kind: 'concrete', types: ['IMAGE'] } }, listCount: { formula: 'frames(file)' } },
+  ] } as never).schema!
+  const document = docOf({ g0: {
+    nodes: { source: { type: 'Frames', values: { file: {
+      digest: `blake3:${'a'.repeat(64)}`, name: 'clip.mp4', size: 12, mediaType: 'video/mp4', virtualPath: '',
+    } } }, sink: { type: 'Sink' } }, links: [[['source', 'out'], ['sink', 'in']]],
+  } }, { g0: { nodes: {} } })
+  const input = { document, graphId: 'g0', resolve: documentResolver(document, (type) => type === 'Frames' ? frames : schemas[type]),
+    tokens: defaultTokens, measure, widgetMeasure, layoutGeneration: {} }
+  let count: number | undefined = 7
+  const fileFacts = () => count === undefined ? undefined : { frames: count }
+  const estimate = () => count === undefined ? undefined : { kind: 'estimate' as const, count, sources: ['last-run' as const] }
+  const fact = (providers: Pick<Parameters<typeof buildScene>[0], 'fileFacts' | 'listCountEstimateOf'>) =>
+    buildScene({ ...input, ...providers }).links[0]?.listCountFact
+  for (const providers of [{ fileFacts }, { listCountEstimateOf: estimate }]) {
+    for (count of [7, 3, 0, undefined]) {
+      expect(fact(providers)).toEqual(count === undefined ? undefined : {
+        kind: 'estimate', count, sources: ['fileFacts' in providers ? 'asset' : 'last-run'],
+      })
+    }
+    count = 11
+    expect(fact(providers)?.count).toBe(11)
+    expect(fact({})).toBeUndefined()
+  }
+})
+
+it('counts scalar arrivals into joined lists without treating region iterations as inner list items', () => {
+  const text: TypeExpr = { kind: 'concrete', name: 'STRING' }
+  const texts: TypeExpr = { kind: 'list', element: text }
+  const sources = [
+    schemaOf('Scalar text', [{ kind: 'output', id: 'out', type: text }]),
+    schemaOf('Optional text', [{ kind: 'output', id: 'out', type: text, optional: true }]),
+    schemaOf('Four texts', [{ kind: 'output', id: 'out', type: texts, listCount: 4 }]),
+    schemaOf('Four lists', [{ kind: 'output', id: 'out', type: { kind: 'list', element: texts }, listCount: 4 }]),
+    schemaOf('Local list', [{ ...input('texts', { type: texts }), widget: {
+      widgetType: 'LIST', options: {}, element: { widgetType: 'STRING', options: {} }, default: ['a', 'b', 'c'],
+    } }]),
+    schemaOf('List accepting text', [{ ...input('text', { type: text, acceptsList: true }),
+      widget: { widgetType: 'STRING', options: {}, default: '' } }]),
+  ]
+  const join = schemaOf('Join texts', [
+    group('parts', 'part', { value: input('value', { type: text, acceptsList: true, optional: true }) }, 0, 8),
+    { kind: 'output', id: 'out', type: texts, listCount: { input: 'value', group: 'parts' } },
+  ])
+  const document = docOf({
+    g0: {
+      nodes: {
+        scalar: { type: sources[0]!.type }, optional: { type: sources[1]!.type },
+        texts: { type: sources[2]!.type }, lists: { type: sources[3]!.type },
+        one: { type: '#joined' }, maybe: { type: '#joined' }, four: { type: '#joined' },
+        producer: { type: '#producer' }, sibling: { type: '#joined' }, rerouted: { type: '#rerouted' },
+        tapProducer: { type: '#tapProducer' }, tapSibling: { type: '#joined' }, feedback: { type: '#joined' },
+        tapRerouted: { type: '#tapRerouted' }, tapConsumer: { type: '#joined' },
+        tapped: { type: sources[5]!.type }, directTap: { type: '#joined' }, routedTap: { type: '#joined' },
+        mapped: { type: '#joined', region: { kind: 'map', elementPorts: ['item'] } },
+        nested: { type: '#joined', region: { kind: 'map', elementPorts: ['item'] } },
+      },
+      links: [
+        [['scalar', 'out'], ['one', 'item']], [['optional', 'out'], ['maybe', 'item']],
+        [['texts', 'out'], ['four', 'item']], [['texts', 'out'], ['mapped', 'item']],
+        [['lists', 'out'], ['nested', 'item']],
+        [['producer', 'result'], ['sibling', 'item']], [['texts', 'out'], ['rerouted', 'item']],
+        [['tapProducer', 'result'], ['tapSibling', 'item']], [['feedback', 'result'], ['feedback', 'item']],
+        [['texts', 'out'], ['tapRerouted', 'item']], [['tapRerouted', 'result'], ['tapConsumer', 'item']],
+        [['texts', 'out'], ['tapped', 'text']], [{ node: 'tapped', tap: 'text' }, ['directTap', 'item']],
+        [{ node: 'tapped', tap: 'text' }, { reroute: 'tapRoute' }], [{ reroute: 'tapRoute' }, ['routedTap', 'item']],
+      ],
+      reroutes: ['tapRoute'],
+    },
+    joined: {
+      nodes: { join: { type: join.type, dynamic: { parts: { members: ['part0'] } } } },
+      boundary: {
+        inputs: [{ id: 'item', binds: { kind: 'port', node: 'join', port: 'parts.part0' } }],
+        outputs: [{ id: 'result', binds: { kind: 'port', node: 'join', port: 'out' } }],
+      },
+    },
+    producer: {
+      nodes: { texts: { type: sources[2]!.type } },
+      boundary: { outputs: [{ id: 'result', binds: { kind: 'port', node: 'texts', port: 'out' } }] },
+    },
+    tapProducer: {
+      nodes: { texts: { type: sources[4]!.type } },
+      boundary: { outputs: [{ id: 'result', binds: { kind: 'widgetTap', node: 'texts', tap: 'texts' } }] },
+    },
+    tapRerouted: {
+      nodes: { texts: { type: sources[4]!.type } },
+      reroutes: ['feed'], links: [[{ reroute: 'feed' }, ['texts', 'texts']]],
+      boundary: {
+        inputs: [{ id: 'item', binds: { kind: 'port', node: 'texts', port: 'texts', viaReroute: 'feed' } }],
+        outputs: [{ id: 'result', binds: { kind: 'widgetTap', node: 'texts', tap: 'texts' } }],
+      },
+    },
+    rerouted: {
+      nodes: { join: { type: join.type, dynamic: { parts: { members: ['part0'] } } } },
+      reroutes: ['feed'], links: [[{ reroute: 'feed' }, ['join', 'parts.part0']]],
+      boundary: {
+        inputs: [{ id: 'item', binds: { kind: 'port', node: 'join', port: 'parts.part0', viaReroute: 'feed' } }],
+        outputs: [{ id: 'result', binds: { kind: 'port', node: 'join', port: 'out' } }],
+      },
+    },
+  })
+  const resolve = documentResolver(document, (type) => [...sources, join].find((schema) => schema.type === type))
+  const outputCount = (node: string, graphId = 'joined') => buildScene({
+    document, graphId, resolve,
+    occurrence: { owner: { instancePath: [], node: asNodeId(node) }, plannerAvailable: true },
+    tokens: defaultTokens, measure, widgetMeasure,
+  }).links.find((link) => link.from.kind === 'port' && link.from.port === 'out')?.listCount
+  expect(outputCount('four')).toBe(4)
+  expect(outputCount('one')).toBe(1)
+  expect(outputCount('maybe')).toBeUndefined()
+  expect(outputCount('mapped')).toBe(1)
+  expect(outputCount('nested')).toBeUndefined()
+  expect(outputCount('sibling')).toBe(4)
+  expect(outputCount('tapSibling')).toBe(3)
+  expect(outputCount('rerouted', 'rerouted')).toBe(4)
+  expect(outputCount('feedback')).toBeUndefined()
+  expect(outputCount('tapConsumer')).toBe(4)
+  expect(buildScene({
+    document, graphId: 'tapRerouted', resolve,
+    occurrence: { owner: { instancePath: [], node: asNodeId('tapRerouted') }, plannerAvailable: true },
+    tokens: defaultTokens, measure, widgetMeasure,
+  }).links.map((link) => link.listCount)).toEqual([4, 4, 4])
+  const root = buildScene({ document, graphId: 'g0', resolve, tokens: defaultTokens, measure, widgetMeasure })
+  expect(root.links.filter((link) => link.from.kind === 'widgetTap' && link.from.node === 'tapped').map((link) => link.listCount)).toEqual([4, 4])
+  expect(outputCount('directTap')).toBe(4)
+  expect(outputCount('routedTap')).toBe(4)
+  for (const [node, count] of [['producer', 4], ['tapProducer', 3], ['feedback', undefined]] as const) {
+    expect(root.links.find((link) => link.from.kind === 'port' && link.from.node === node)?.listCount).toBe(count)
+  }
+})
 
 const nodeOf = (scene: Scene, id: string) => {
   const n = scene.nodes.find((x) => x.id === id)
@@ -614,22 +884,37 @@ describe('dynamic layout on plain nodes', () => {
     expect(store.doc).toEqual(doc)
   })
 
-  it('solver diagnostics surface on the scene: a stale specialization is user-visible', () => {
-    // Src produces IMAGE; a stored 'latent' variant is stale the moment the
-    // build runs. The scene must carry the advisory (replaced per build, so
-    // fixing the document clears it) rather than dropping solver output.
-    const docWith = (selected: string) => docOf({
+  it('draws a retained wire inactive when the input uses another declared kind', () => {
+    const docWith = (selected: string, shared: boolean) => docOf({
       g0: {
-        nodes: { s: { type: 'Slot', dynamic: { slot: { selected } } }, p: { type: 'Src' } },
-        links: [[['p', 'out'], ['s', 'slot']]],
+        nodes: { s: shared ? { type: '#sub' } : { type: 'Slot', dynamic: { slot: { selected } } }, p: { type: 'Src' } },
+        links: shared ? [[['p', 'out'], ['s', 'slot']]] : [[['p', 'out'], ['s', 'slot']], [['p', 'out'], ['s', 'slot.strength']]],
       },
+      ...(shared ? { sub: {
+        nodes: { inner: { type: 'Slot', dynamic: { slot: { selected } } } },
+        boundary: { inputs: [{ id: 'slot', binds: { kind: 'port' as const, node: 'inner', port: 'slot' } }] },
+      } } : {}),
     })
-    const stale = sceneOf(docWith('latent'))
-    expect(stale.diagnostics.map((d) => d.code)).toContain('solve.slot.staleSpecialization')
-    expect(stale.diagnostics.find((d) => d.code === 'solve.slot.staleSpecialization')?.anchor?.port?.port).toBe('slot')
-    // Compatible choice: the same graph shape produces a clean scene.
-    const fixed = sceneOf(docWith('image'))
-    expect(fixed.diagnostics).toEqual([])
+    for (const shared of [false, true]) {
+      const stale = sceneOf(docWith('latent', shared))
+      expect(stale.diagnostics).toEqual([])
+      expect(stale.links).toHaveLength(shared ? 1 : 2)
+      expect(stale.links.every(link => link.dimmed === true && link.drivesValue === false)).toBe(true)
+      const fixed = sceneOf(docWith('image', shared))
+      expect(fixed.diagnostics).toEqual([])
+      expect(fixed.links).toHaveLength(shared ? 1 : 2)
+      expect(fixed.links.every(link => link.drivesValue !== false)).toBe(true)
+      if (shared) {
+        for (const selected of ['latent', 'image']) {
+          const doc = docWith(selected, true)
+          const open = sceneOf({ ...doc, view: { graphs: { g0: { nodes: { s: { frame: { open: true } } } } } } })
+          expect(open.diagnostics).toEqual([])
+          const binding = open.links.find((link) => link.boundary)
+          expect(binding).toBeDefined()
+          expect(binding?.drivesValue).toBe(selected === 'latent' ? false : undefined)
+        }
+      }
+    }
   })
 })
 

@@ -488,7 +488,7 @@ describe('Assets dock body', () => {
       await vi.waitFor(() => expect(root.textContent).toContain('indexed.bin'))
       expect(root.textContent).toContain('Inputs: Scanning 4 of 10 files')
       await vi.advanceTimersByTimeAsync(1000)
-      expect(root.querySelector('[data-testid="assets-error"]')?.textContent).toContain('Could not load assets')
+      expect(root.querySelector('[data-testid="assets-error"]')?.textContent).toContain('Could not refresh folders')
       expect(root.textContent).not.toContain('temporary mount listing failure')
       expect(root.textContent).toContain('indexed.bin')
       await vi.advanceTimersByTimeAsync(1000)
@@ -526,6 +526,10 @@ describe('Assets dock body', () => {
     const dispose = render(() => <AssetsBody connection={current()} backendId="native" />, root)
     try {
       await vi.waitFor(() => expect(root.querySelector('[data-testid="assets-error"]')?.textContent).toContain('Could not load assets'))
+      expect(root.querySelector('[data-testid="collection-panel"]')).not.toBeNull()
+      expect(root.querySelector('[data-testid="collection-search"]')).not.toBeNull()
+      expect(root.querySelector('[data-testid="asset-kind"]')).not.toBeNull()
+      expect(root.querySelector('.asset-view-switch')).not.toBeNull()
       expect(root.textContent).not.toContain('mount catalog offline')
       expect(root.textContent).not.toContain('No assets yet')
       root.querySelector<HTMLButtonElement>('[data-testid="assets-retry"]')!.click()
@@ -563,11 +567,16 @@ describe('Models in the Assets panel', () => {
       'library-checkpoint': [['base.safetensors', 6_500_000_000]],
       'library-vae': [],
     }
-    const listMountEntries = vi.fn(async (mount: string) => ({ entries: (files[mount] ?? []).map(([name, size]) => ({
-      virtualPath: `mounts/${mount}/${name}`, name, size, digest: `blake3:${String(size).padStart(64, '0')}`, mediaType: 'application/octet-stream',
-      kind: mount === 'library-lora' ? 'model/lora' : mount === 'library-vae' ? 'model/vae' : 'model/checkpoint',
-      modifiedAt: ({ 'grain.safetensors': 1700000900, 'base.safetensors': 1700000500 } as Record<string, number>)[name] ?? 1700000000,
-    })) }))
+    const listMountEntries = vi.fn(async (mount: string | undefined, request?: { readonly mountIds?: readonly string[] }) => {
+      const selected = mount !== undefined ? [mount] : (request?.mountIds ?? Object.keys(files))
+      return {
+        entries: selected.flatMap((id) => (files[id] ?? []).map(([name, size]) => ({
+          virtualPath: `mounts/${id}/${name}`, name, size, digest: `blake3:${String(size).padStart(64, '0')}`, mediaType: 'application/octet-stream',
+          kind: id === 'library-lora' ? 'model/lora' : id === 'library-vae' ? 'model/vae' : 'model/checkpoint',
+          modifiedAt: ({ 'grain.safetensors': 1700000900, 'base.safetensors': 1700000500 } as Record<string, number>)[name] ?? 1700000000,
+        }))),
+      }
+    })
     const connection = stubConnection({
       listMounts: async () => [
         { id: 'input', mode: 'read', state: 'ready' },

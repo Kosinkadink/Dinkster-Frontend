@@ -163,8 +163,11 @@ test('advanced controls stay collapsed, preserve saved device choices and invali
     const held = new Promise<never>((_resolve, fail) => {
       reject = () => fail(new Error('Private saved environment details'))
     })
+    let releaseRetry!: () => void
+    const retry = new Promise<void>((resolve) => { releaseRetry = resolve })
     Object.assign(window, {
       rejectFirstEnvironmentRead: () => reject(),
+      finishEnvironmentRetry: () => releaseRetry(),
       environmentFrames: [] as string[],
       dinksterProjects: {
         ...bridge,
@@ -172,7 +175,7 @@ test('advanced controls stay collapsed, preserve saved device choices and invali
           if (first) {
             first = false
             await held
-          }
+          } else await retry
           return list()
         },
       },
@@ -186,20 +189,39 @@ test('advanced controls stay collapsed, preserve saved device choices and invali
   })
   await page.goto('/desktop-environments.html')
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Environments')
+  await expect(page.getByRole('heading', { name: 'Saved environments', exact: true })).toBeVisible()
   await expect(page.getByLabel('Environment name', { exact: true })).toHaveCount(0)
   await expect(page.getByText('No environments yet', { exact: true })).toHaveCount(0)
   const loading = page.getByRole('status').filter({ hasText: 'Loading environments' })
   await page.clock.runFor(199)
   await expect(loading).toHaveCount(0)
   await page.clock.runFor(1)
-  await expect(loading).toHaveText('Loading environments')
+  await expect(loading).toHaveText('Loading environments...')
   await page.evaluate(() => (window as unknown as { rejectFirstEnvironmentRead(): void }).rejectFirstEnvironmentRead())
   await page.clock.runFor(300)
   await expect(page.getByRole('alert')).toHaveText('Could not load environments Try again')
   await expect(page.getByText('Private saved environment details')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Local environment', exact: true })).toBeVisible()
+  await expect(page.getByLabel('Environment name', { exact: true })).toBeVisible()
+  await expect(page.getByLabel('Environment name', { exact: true })).toBeDisabled()
+  await expect(page.getByRole('combobox', { name: 'Saved environment', exact: true })).toHaveText('Unavailable')
+  await expect(page.getByRole('combobox', { name: 'Saved environment', exact: true })).toBeDisabled()
+  await expect(page.getByText('No environments yet', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('Connect a remote environment', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Review environment plan', exact: true })).toBeDisabled()
+  await page.getByText('Connect a remote environment', { exact: true }).click()
+  await expect(page.getByLabel('Server URL', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await page.clock.runFor(200)
+  await expect(page.getByLabel('Environment name', { exact: true })).toBeVisible()
+  await expect(page.getByLabel('Server URL', { exact: true })).toBeVisible()
+  await expect(page.getByRole('combobox', { name: 'Saved environment', exact: true })).toBeDisabled()
+  await page.evaluate(() => (window as unknown as { finishEnvironmentRetry(): void }).finishEnvironmentRetry())
+  await page.clock.runFor(300)
   const saved = page.getByRole('list', { name: 'Saved environments', exact: true })
   await expect(saved).toContainText('Local studio')
+  await expect(page.getByLabel('Server URL', { exact: true })).toBeVisible()
+  await page.getByText('Connect a remote environment', { exact: true }).click()
   await page.clock.runFor(32)
   const frames = await page.evaluate(() => (window as unknown as { environmentFrames: string[] }).environmentFrames)
   expect(frames.length).toBeGreaterThan(0)

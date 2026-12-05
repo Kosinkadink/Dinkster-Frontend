@@ -65,7 +65,7 @@ describe('CollectionPanel grouped rows', () => {
     } finally { dispose(); app.dispose(); vi.restoreAllMocks(); vi.unstubAllGlobals() }
   })
 
-  it('keeps both blueprint sources distinct, ranks all saved pages, and retries partial failures without hiding pack choices', async () => {
+  it('keeps pack choices ahead of saved pages and available through pending reads and partial failure', async () => {
     const app = createWorkflowApp()
     const backend = app.backends.get()[0]!
     const registry = backend.registry.get()!
@@ -74,10 +74,14 @@ describe('CollectionPanel grouped rows', () => {
       { id: 'same', name: 'Moon pack', digest },
     ] }]]) })
     let failed = false
+    let release: (() => void) | undefined
     const record = { id: 'same', scope: 'local', name: 'Moon saved', digest: `blake3:${'b'.repeat(64)}`,
       mediaType: 'application/x-dinkster-workflow+json', labels: ['blueprint'], created: 1, modified: 2, revision: 1 }
     vi.spyOn(backend.connection, 'listLibrary').mockImplementation(async (request) => {
-      if (failed) throw new Error('Saved blueprints unavailable')
+      if (failed) {
+        await new Promise<void>((resolve) => { release = resolve })
+        throw new Error('Saved blueprints unavailable')
+      }
       if (request.project !== 'board-project') throw new Error('Wrong project')
       return request.cursor ? { records: [record] } : { records: [{ ...record, id: 'other', name: 'Sun' }], cursor: 'second' }
     })
@@ -88,15 +92,25 @@ describe('CollectionPanel grouped rows', () => {
     try {
       const first = await source.page({ query: 'Moon', limit: 1 })
       const second = await source.page({ query: 'Moon', limit: 1, cursor: first.cursor! })
-      expect([...first.items, ...second.items].map((entry) => entry.title).sort()).toEqual(['Moon pack', 'Moon saved'])
+      expect([...first.items, ...second.items].map((entry) => entry.title)).toEqual(['Moon pack', 'Moon saved'])
       expect(new Set([...first.items, ...second.items].map((entry) => entry.id)).size).toBe(2)
       expect([...first.items, ...second.items].map((entry) => entry.ref)).toEqual(expect.arrayContaining([
         { kind: 'library', recordId: 'same' }, { kind: 'pack', packId: 'pack', blueprintId: 'same', digest },
       ]))
       expect([...first.items, ...second.items].every((entry) => entry.actions === undefined)).toBe(true)
       failed = true
-      dispose = render(() => <CollectionPanel sources={[source]} />, root)
+      dispose = render(() => <CollectionPanel sources={[source]} keepControlsOnError />, root)
+      await vi.waitFor(() => expect(root.textContent).toContain('Moon pack'))
+      expect(root.textContent).toContain('Loading saved blueprints...')
+      expect(root.textContent).not.toContain('Could not load blueprints')
+      const search = root.querySelector('[data-testid="collection-search"]')
+      const packRow = root.querySelector('[data-entry]')
+      expect(root.querySelector('[data-testid="collection-total"]')).toBeNull()
+      await vi.waitFor(() => expect(release).toBeTypeOf('function'))
+      release!()
       await vi.waitFor(() => expect(root.querySelector('[data-testid="collection-retry"]')).not.toBeNull())
+      expect(root.querySelector('[data-testid="collection-search"]')).toBe(search)
+      expect(root.querySelector('[data-entry]')).toBe(packRow)
       expect(root.textContent).toContain('Moon pack')
       expect(root.textContent).toContain('Could not load blueprints')
       failed = false

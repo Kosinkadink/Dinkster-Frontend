@@ -155,7 +155,7 @@ export function adminView(options: AdminOptions) {
       throw new PageLoadError(
         accessDenied
           ? 'You do not have access to administration'
-          : 'Could not load administration',
+          : `Could not load ${current}`,
         !accessDenied,
       )
     }
@@ -449,11 +449,12 @@ export function adminView(options: AdminOptions) {
                 <ProductPageLoad
                   page={current}
                   read={read}
-                  loadingLabel="Loading administration..."
+                  loadingLabel={`Loading ${section()}...`}
+                  loadingPlacement="start"
                   arrival="fade"
                   inert={current.pending() && current.value() !== undefined}
                   known={
-                    <>
+                    <div class="dinkster-stack">
                       <ProductNotice>
                         QA environment - test accounts and data. Not production.
                       </ProductNotice>
@@ -469,7 +470,56 @@ export function adminView(options: AdminOptions) {
                         </ProductLink>
                         .
                       </ProductNotice>
-                    </>
+                      <Show when={section() === 'accounts' && !editing()}>
+                        <form
+                          class="dinkster-actions"
+                          onSubmit={(event) => {
+                            event.preventDefault()
+                            if (current.value() === undefined) return
+                            setOffset(0)
+                            void load()
+                          }}
+                        >
+                          <span class="dinkster-templates-search">
+                            <ProductIcon icon={Search} />
+                            <ProductSearchInput
+                              clearLabel="Clear account search"
+                              aria-label="Search accounts"
+                              placeholder="Search accounts"
+                              disabled={current.value() === undefined}
+                              value={search()}
+                              onInput={(event) =>
+                                setSearch(event.currentTarget.value)
+                              }
+                            />
+                          </span>
+                          <ProductButton
+                            type="submit"
+                            disabled={current.value() === undefined}
+                          >
+                            Search
+                          </ProductButton>
+                        </form>
+                      </Show>
+                      <Show
+                        when={
+                          section() === 'invitations' &&
+                          !adding() &&
+                          !removing()
+                        }
+                      >
+                        <ProductButton
+                          intent="add"
+                          disabled={current.value() === undefined}
+                          onClick={() => {
+                            if (current.value() === undefined) return
+                            setAdding(true)
+                          }}
+                        >
+                          New invitation
+                        </ProductButton>
+                      </Show>
+                    </div>
                   }
                 >
                   {() => (
@@ -485,30 +535,6 @@ export function adminView(options: AdminOptions) {
                           keyed
                           fallback={
                             <>
-                              <form
-                                class="dinkster-actions"
-                                onSubmit={(event) => {
-                                  event.preventDefault()
-                                  setOffset(0)
-                                  void load()
-                                }}
-                              >
-                                <span class="dinkster-templates-search">
-                                  <ProductIcon icon={Search} />
-                                  <ProductSearchInput
-                                    clearLabel="Clear account search"
-                                    aria-label="Search accounts"
-                                    placeholder="Search accounts"
-                                    value={search()}
-                                    onInput={(event) =>
-                                      setSearch(event.currentTarget.value)
-                                    }
-                                  />
-                                </span>
-                                <ProductButton type="submit">
-                                  Search
-                                </ProductButton>
-                              </form>
                               <Show
                                 when={accounts().length}
                                 fallback={
@@ -557,48 +583,40 @@ export function adminView(options: AdminOptions) {
                             <Show
                               when={adding()}
                               fallback={
-                                <>
-                                  <ProductButton
-                                    intent="add"
-                                    onClick={() => setAdding(true)}
+                                <Show
+                                  when={invitations().length}
+                                  fallback={
+                                    <ProductPanelMessage message="No invitations yet" />
+                                  }
+                                >
+                                  <ProductList
+                                    label="Invitations"
+                                    variant="grouped"
                                   >
-                                    New invitation
-                                  </ProductButton>
-                                  <Show
-                                    when={invitations().length}
-                                    fallback={
-                                      <ProductPanelMessage message="No invitations yet" />
-                                    }
-                                  >
-                                    <ProductList
-                                      label="Invitations"
-                                      variant="grouped"
-                                    >
-                                      <For each={invitations()}>
-                                        {(invitation) => (
-                                          <ProductListRow
-                                            title={invitation.email}
-                                            description={
-                                              invitation.real_partner_access
-                                                ? 'Real partner access on'
-                                                : 'Real partner access off'
-                                            }
-                                            action={
-                                              <ProductButton
-                                                intent="remove"
-                                                onClick={() =>
-                                                  setRemoving(invitation)
-                                                }
-                                              >
-                                                Remove
-                                              </ProductButton>
-                                            }
-                                          />
-                                        )}
-                                      </For>
-                                    </ProductList>
-                                  </Show>
-                                </>
+                                    <For each={invitations()}>
+                                      {(invitation) => (
+                                        <ProductListRow
+                                          title={invitation.email}
+                                          description={
+                                            invitation.real_partner_access
+                                              ? 'Real partner access on'
+                                              : 'Real partner access off'
+                                          }
+                                          action={
+                                            <ProductButton
+                                              intent="remove"
+                                              onClick={() =>
+                                                setRemoving(invitation)
+                                              }
+                                            >
+                                              Remove
+                                            </ProductButton>
+                                          }
+                                        />
+                                      )}
+                                    </For>
+                                  </ProductList>
+                                </Show>
                               }
                             >
                               {invitationForm()}

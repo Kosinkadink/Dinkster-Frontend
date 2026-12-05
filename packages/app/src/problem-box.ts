@@ -8,7 +8,7 @@ import { resolveNodeOccurrence, type NodeProblemKind, type NodeProblemLine } fro
 import { listInputActions, listInputDirection, listInputNames, type ListInputRepair } from './list-input-repairs.js'
 
 /** What a line in the node's box offers; none of them fetches anything by itself. */
-export type ProblemBoxAction = ListInputRepair | 'set-secret' | 'replace-secret' | 'trust-machine' | 'edit-field' | 'locate-asset' | 'review-model' | 'model-management' | 'model-storage' | 'apply-problem-fix' | 'check-problem-fix' | 'show-log' | 'dismiss-run' | 'remove-wires'
+export type ProblemBoxAction = ListInputRepair | 'set-secret' | 'replace-secret' | 'trust-machine' | 'edit-field' | 'locate-asset' | 'review-model' | 'model-management' | 'model-storage' | 'apply-problem-fix' | 'check-problem-fix' | 'show-log' | 'dismiss-run' | 'remove-wires' | 'clear-unused-slots'
 
 /** One line in a node's problem box: one cause, with its row's name and its actions. */
 export interface ProblemBoxLine {
@@ -205,6 +205,7 @@ export function problemBoxLines(
         ? wires === undefined || wires.readOnly === true ? [] : listInputActions(wires.document, wires.resolve, anchored)
         : diagnostic.code === 'secret.required.missing'
         ? ['set-secret']
+        : diagnostic.code === 'elab.group.retainedOutputs' ? ['clear-unused-slots']
         : rejected !== undefined ? ['replace-secret']
         : diagnostic.code === 'validation.machine-not-trusted'
           ? typeof diagnostic.data?.['action'] === 'string' && typeof diagnostic.data['machine'] === 'string' ? ['trust-machine'] : []

@@ -14,12 +14,14 @@ import { ProductActionFooter, ProductField } from './ProductForm.js'
 import { ProductSelect } from './ProductSelect.js'
 import { ProductListRow } from './ProductSurfaces.js'
 import { useAppMessage } from './locale.js'
-import { failureMessage } from './request-failure.js'
+import { failureMessage, ProjectNeedsCheckError } from './request-failure.js'
 import { isNativeProjectBackend } from './desktop-bridge.js'
 
 export function ProjectNeedsPrompt(props: { readonly app: AppState; readonly review: ProjectNeedsReview }) {
   const message = useAppMessage()
   const [busy, setBusy] = createSignal(false)
+  const [checking, setChecking] = createSignal(false)
+  const [checkFailed, setCheckFailed] = createSignal(false)
   const [uncertain, setUncertain] = createSignal(props.app.projectPackInstallations.has(props.review.backend))
   const [error, setError] = createSignal<string | undefined>(uncertain() ? message('search.installUnknown') : undefined)
   const [plan, setPlan] = createSignal<ProjectPackInstallationReview>()
@@ -85,9 +87,19 @@ export function ProjectNeedsPrompt(props: { readonly app: AppState; readonly rev
   }
   const reviewAgain = async (): Promise<void> => {
     if (busy()) return
+    clearTimeout(expiry)
+    setPlan(undefined)
+    setProgress(undefined)
     setBusy(true)
+    setChecking(true)
     try { await props.app.checkProjectNeeds(props.review.backend) }
-    finally { setBusy(false) }
+    catch (cause) {
+      if (!disposed) {
+        if (cause instanceof ProjectNeedsCheckError) setCheckFailed(true)
+        else setError(failureMessage(cause))
+      }
+    }
+    finally { if (!disposed) { setBusy(false); setChecking(false) } }
   }
   const openWorkflow = async (open: () => Promise<boolean>): Promise<void> => {
     if (busy()) return
@@ -99,6 +111,7 @@ export function ProjectNeedsPrompt(props: { readonly app: AppState; readonly rev
   return <ModalSurface title={message('projectNeeds.title')} modalId="project-needs" dismissBlocked={busy() && !preparing()} onRequestClose={close}>
     <div class="projects-dialog" data-testid="project-needs">
       <div class="project-needs-content">
+      <Show when={checkFailed()}><ProductNotice>{message('projectNeeds.reviewFailed')}</ProductNotice></Show>
       <Show when={error()}>{(detail) => <ProductErrorBanner onDismiss={() => setError(undefined)}>{detail()}</ProductErrorBanner>}</Show>
       <p>{props.review.project.name}</p>
       <Show when={props.review.enable.length > 0}>
@@ -163,9 +176,9 @@ export function ProjectNeedsPrompt(props: { readonly app: AppState; readonly rev
         <Show when={canConfirm()}>
           <ProductButton icon={Check} variant="primary" loading={busy()} disabled={busy() || uncertain()} onClick={() => { void apply() }}>{message('search.installConfirm')}</ProductButton>
         </Show>
-        <Show when={props.review.enable.length > 0 && !canConfirm()}><ProductButton icon={Package} variant="primary" loading={busy()} disabled={busy() || uncertain()} onClick={() => { void enable() }}>{message('projectNeeds.enable')}</ProductButton></Show>
-        <Show when={props.review.changes.length > 0 && !canConfirm()}><ProductButton icon={Eye} disabled={busy() || uncertain() || projectScope && scope() === undefined} onClick={() => { void reviewInstallation() }}>{message('projectNeeds.reviewInstallation')}</ProductButton></Show>
-        <ProductButton icon={Eye} disabled={busy()} onClick={() => { void reviewAgain() }}>{message('projectNeeds.reviewAgain')}</ProductButton>
+        <Show when={props.review.enable.length > 0 && !canConfirm()}><ProductButton icon={Package} variant="primary" loading={busy() && !checking()} disabled={busy() || uncertain() || checkFailed()} onClick={() => { void enable() }}>{message('projectNeeds.enable')}</ProductButton></Show>
+        <Show when={props.review.changes.length > 0 && !canConfirm()}><ProductButton icon={Eye} disabled={busy() || uncertain() || checkFailed() || projectScope && scope() === undefined} onClick={() => { void reviewInstallation() }}>{message('projectNeeds.reviewInstallation')}</ProductButton></Show>
+        <ProductButton icon={Eye} loading={checking()} disabled={busy()} onClick={() => { void reviewAgain() }}>{message('projectNeeds.reviewAgain')}</ProductButton>
         <ProductButton icon={X} disabled={busy() && !preparing()} onClick={close}>{message('common.close')}</ProductButton>
       </ProductActionFooter>
     </div>

@@ -636,7 +636,9 @@ export class ExecutionStore {
           ...state,
           regions: {
             ...state.regions,
-            [event.runtimeNodeId]: { ...region, finishedIterations: event.iterations },
+            [event.runtimeNodeId]: { ...region, finishedIterations: event.iterations,
+              ...(event.stoppedAtLimit === undefined ? {} : { stoppedAtLimit: event.stoppedAtLimit }),
+            },
           },
         })
         return
@@ -644,8 +646,19 @@ export class ExecutionStore {
       case 'regionIteration': {
         const region = state.regions[event.runtimeNodeId]
         if (region === undefined) return
+        const prefix = `${event.runtimeNodeId}[${event.iteration}]/`
+        const nodes = event.state !== 'cancelled' ? state.nodes
+          : Object.fromEntries(Object.entries(state.nodes).map(([id, node]) => [id,
+            id.startsWith(prefix) && node.state === 'running' ? { ...node, state: 'skipped' as const } : node,
+          ]))
+        const progressReports = event.state !== 'cancelled' ? state.progressReports
+          : Object.fromEntries(Object.entries(state.progressReports ?? {}).map(([id, report]) => [id,
+            id.startsWith(prefix) && report.endedAt === undefined ? { ...report, endedAt: event.timestamp } : report,
+          ]))
         this.put({
           ...state,
+          nodes,
+          ...(progressReports === undefined ? {} : { progressReports }),
           ...(event.state !== 'completed' ? {} : { roundFinishedAt: {
             ...state.roundFinishedAt,
             [`${event.runtimeNodeId}[${event.iteration}]`]: event.timestamp,

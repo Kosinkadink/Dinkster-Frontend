@@ -17,6 +17,7 @@ import {
 import {
   isOccurrenceAncestorOrSelf,
   isPortEndpoint,
+  isRerouteRef,
   occurrenceKey,
   portAddressKey,
   portRefKey,
@@ -31,7 +32,7 @@ import {
   type PortRef,
 } from '../ids.js'
 import { checkGraphTopology, subgraphDefIdOf } from '../invariants.js'
-import type { SchemaResolver } from '../schema/derive-boundary.js'
+import { resolveBoundaryRoute, type SchemaResolver } from '../schema/derive-boundary.js'
 import { buildGraphConnectivity, elaborateInterface, elabInputsOf, elabOutputsOf, type Connectivity } from '../schema/elaborate.js'
 import { documentNodeResolver } from './compile.js'
 import { occurrenceDynamicView } from './occurrence-view.js'
@@ -228,13 +229,14 @@ function resolveOccurrenceEndpoint(
   endpoint: OccurrenceLinkEndpoint,
   side: 'from' | 'to',
   diagnostics: Diagnostic[],
+  projected = false,
 ): ResolvedOccurrenceEndpoint | undefined {
   const bodyPath = [...owner.instancePath, owner.node]
   const source = { kind: 'occurrence' as const, owner, endpoint }
   if (endpoint.kind === 'body') {
     if (isPortEndpoint(endpoint.endpoint) && endpoint.endpoint.node === '$region') {
       const region = resolveOwner(document, owner)?.node.region
-      const index = side === 'from' && endpoint.endpoint.port === 'index' && region !== undefined
+      const index = side === 'from' && endpoint.endpoint.port === 'index'
       const until = side === 'to' && endpoint.endpoint.port === 'until' && region?.kind === 'repeat' && region.untilOutput === undefined
       if (!index && !until) {
         diagnostics.push(diag('error', 'compile', endpoint.endpoint.port === 'until' ? 'occurrence.topology.regionUntil' : 'occurrence.topology.regionIndex',
@@ -300,12 +302,23 @@ function resolveOccurrenceEndpoint(
       continue
     }
     if (!isNodeBoundaryBinding(match.binding)) return undefined
+    // A retained row names the missing node; its old delivery is no longer live.
+    if (projected && at.bodyGraph.nodes[match.binding.node] === undefined) return undefined
     let ref: PortRef = match.binding
     if (match.binding.kind === 'construct') {
       const port = innerConstructAddress(at.bodyGraph, match.binding, item.id, address,
         (node) => resolveNode(at.bodyGraph.id, node, at.bodyPath))
       if (port === undefined) {
-        diagnostics.push(diag('error', 'compile', 'occurrence.topology.routeMissing', `route leg '${leg.boundaryId}' does not resolve address '${address}'`))
+        const targetNode = at.bodyGraph.nodes[match.binding.node]
+        const danglingConstruct = projected && (targetNode === undefined || (() => {
+          const schema = resolveNode(at.bodyGraph.id, targetNode, at.bodyPath)
+          if (schema === undefined) return false
+          const route = resolveBoundaryRoute(schema, match.binding, side === 'from' ? 'output' : 'input', targetNode.values, targetNode.dynamic)
+          return route.ok && route.route.terminal.kind === 'port' && route.route.terminal.slot.unavailable?.code === 'boundary.danglingNode'
+        })())
+        if (!danglingConstruct) {
+          diagnostics.push(diag('error', 'compile', 'occurrence.topology.routeMissing', `route leg '${leg.boundaryId}' does not resolve address '${address}'`))
+        }
         return undefined
       }
       ref = { node: match.binding.node, port: asPortId(port) }
@@ -363,7 +376,7 @@ function projectedEndpoints(
       address: { port: endpoint.port },
       route,
     }
-    const target = resolveOccurrenceEndpoint(document, resolver, owner, at.bodyGraph, occurrenceEndpoint, side, diagnostics)
+    const target = resolveOccurrenceEndpoint(document, resolver, owner, at.bodyGraph, occurrenceEndpoint, side, diagnostics, true)
     if (target) out.push({ endpoint: target, route })
   }
   return out
@@ -499,6 +512,21 @@ function buildEffectiveOccurrenceTopology(
       } : { anchor: { occurrence: owner } }))
     else drivers.set(key, link)
   }
+  for (const link of links) {
+    if (!isPortEndpoint(link.to.endpoint) || link.to.endpoint.node !== '$region' || link.to.endpoint.port !== 'until') continue
+    let source = link.from
+    const seen = new Set<string>()
+    while (isRerouteRef(source.endpoint) && !seen.has(source.endpoint.reroute)) {
+      seen.add(source.endpoint.reroute)
+      const driver = drivers.get(JSON.stringify(source.endpoint))
+      if (driver === undefined) break
+      source = driver.from
+    }
+    if (source.graphId !== at.bodyGraph.id || source.instancePath.length !== at.bodyPath.length ||
+        source.instancePath.some((node, index) => node !== at.bodyPath[index]) ||
+        source.source.kind === 'occurrence' && source.source.endpoint.kind === 'boundary')
+      diagnostics.push(diag('error', 'compile', 'occurrence.topology.regionUntil', 'Until accepts only a source inside its own body'))
+  }
   if (topology) {
     // Local endpoint validation needs the same state as the drilled view.
     const dynamicView = occurrenceDynamicView(document, resolver, at.bodyPath)
@@ -516,7 +544,8 @@ function buildEffectiveOccurrenceTopology(
       occupied.add(id)
       return [id, { id: id as LinkId, from: link.from.endpoint, to: link.to.endpoint }]
     })) as GraphDef['links']
-    const validationGraph: GraphDef = { ...at.bodyGraph, links: validationLinks, nets: {} }
+    const validationGraph: GraphDef = { ...at.bodyGraph,
+      reroutes: { ...at.bodyGraph.reroutes, ...topology.reroutes }, links: validationLinks, nets: {} }
     const effectiveValidationCodes = new Set([
       'doc.link.dangling',
       'doc.link.tapTarget',
@@ -607,7 +636,9 @@ function buildEffectiveOccurrenceTopology(
         : undefined
     return { link, ...(delivery ? { delivery } : {}), route: [] }
   })
-  return { bodyGraph: at.bodyGraph, links, projectedParentLinks, diagnostics, projectable: [...localProjectable, ...projectedProjectable] }
+  return { bodyGraph: topology?.reroutes === undefined ? at.bodyGraph
+    : { ...at.bodyGraph, reroutes: { ...at.bodyGraph.reroutes, ...topology.reroutes } },
+    links, projectedParentLinks, diagnostics, projectable: [...localProjectable, ...projectedProjectable] }
 }
 
 export function effectiveOccurrenceTopology(
