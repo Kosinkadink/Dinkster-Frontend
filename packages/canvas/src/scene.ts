@@ -3442,11 +3442,12 @@ export function frameBoundaryGrowthCommands(
   for (const [id, grown] of bounds) {
     const node = scene.nodes.find((node) => node.id === id)!
     const frame = node.frame!
+    const topOffset = frame.stripHeight + (frame.headerExtra ?? 0)
     commands.push({ command: 'view.setNodeSize', params: {
       graphId: node.source?.graphId ?? scene.graphId, nodeId: node.source?.nodeId ?? node.id,
-      position: { x: grown.x - (node.source?.offsetX ?? 0), y: grown.y - (node.source?.offsetY ?? 0) },
-      size: { width: grown.width, height: grown.height },
-      origin: { x: frame.offsetX - grown.x, y: frame.offsetY - grown.y },
+      position: { x: grown.x - (node.source?.offsetX ?? 0), y: grown.y - (node.source?.offsetY ?? 0) + topOffset },
+      size: { width: grown.width, height: grown.height - topOffset },
+      origin: { x: frame.offsetX - grown.x, y: frame.offsetY - grown.y - topOffset },
     } })
   }
   return commands
