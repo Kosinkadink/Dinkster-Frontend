@@ -88,6 +88,7 @@ export function UniversalSearch(props: { app: AppState }) {
   const [activating, setActivating] = createSignal(false)
   let live = true
   let searchRevision = 0
+  let groupOrder: readonly string[] = []
   const unsubscribeOpen = props.app.searchOpen.subscribe(() => { searchRevision++ })
   const unsubscribeTab = props.app.activeTabId.subscribe(() => { searchRevision++ })
   let dialog!: HTMLDialogElement
@@ -106,8 +107,15 @@ export function UniversalSearch(props: { app: AppState }) {
       const index = searchRecents(props.app.settings).indexOf(`${provider.id}:${item.id}`)
       return index < 0 ? 0 : Math.max(0.005, 0.05 - index * 0.005)
     },
-    onReset: () => setExpanded(new Set<string>()),
-    onGroups: setGroups,
+    onReset: () => { groupOrder = []; setExpanded(new Set<string>()) },
+    onGroups: (next) => {
+      // Initial answers keep priority; unfinished providers cannot insert above drawn results.
+      if (groupOrder.length === 0) groupOrder = [
+        ...next.filter((group) => group.status === 'ready' || group.status === 'error'),
+        ...next.filter((group) => group.status === 'pending' || group.status === 'loading'),
+      ].map((group) => group.id)
+      setGroups([...next].sort((a, b) => groupOrder.indexOf(a.id) - groupOrder.indexOf(b.id)))
+    },
   })
   createEffect(() => { backend(); principal()(); searchRevision++; session.query(query()) })
 
@@ -195,7 +203,8 @@ export function UniversalSearch(props: { app: AppState }) {
   })))
   const kinds = () => [
     { id: 'all', label: message('search.kind.all') },
-    ...props.app.searchRegistry.list()
+    ...[...props.app.searchRegistry.list()]
+      .sort((a, b) => groupOrder.indexOf(a.id) - groupOrder.indexOf(b.id))
       .filter((provider) => !typed() || kind() === provider.id || groups().some((group) => group.id === provider.id && (group.status !== 'ready' || group.results.length > 0)))
       .map((provider) => {
         const group = groups().find((candidate) => candidate.id === provider.id)
