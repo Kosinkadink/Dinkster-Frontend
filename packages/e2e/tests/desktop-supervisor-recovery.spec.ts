@@ -83,6 +83,7 @@ test('project opening distinguishes unanswered Dinkster from an installation sta
   await page.route('**/supervisor/installations', route => route.fulfill({ json: {
     installations: [{ root, frontend: { wire: 2, selected: null, available: true } }],
   } }))
+  await page.route(`**/supervisor/projects/${project.id}/installation`, route => route.fulfill({ json: { root } }))
   await page.route('**/supervisor/setup**', route => route.fulfill({ json: { activeJob: null } }))
   await page.route('**/supervisor/engine', route => failure === 'start'
     ? route.abort('connectionrefused')
@@ -92,6 +93,7 @@ test('project opening distinguishes unanswered Dinkster from an installation sta
     const path = new URL(route.request().url()).pathname
     if (path === '/api/projects') return route.fulfill({ json: { items: [project], cursor: null } })
     if (path === `/api/projects/${project.id}`) return route.fulfill({ json: { project } })
+    if (path === `/api/projects/${project.id}/needs`) return route.fulfill({ json: { packs: [], extra: [], unknown: [] } })
     return route.fulfill({ status: 503, json: { error: 'engine-not-ready', state: 'stopped' } })
   })
   await page.goto('/')
