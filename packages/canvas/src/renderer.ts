@@ -2480,7 +2480,6 @@ export class CanvasRenderer {
     if (overlay.resizePreview !== undefined) ids.add(overlay.resizePreview.nodeId)
     if (overlay.textBoxLines !== undefined) ids.add(overlay.textBoxLines.nodeId)
     if (overlay.pictureHeight !== undefined) ids.add(overlay.pictureHeight.nodeId)
-    for (const id of this.frameDragBounds.keys()) ids.add(id)
     return ids
   }
 
@@ -3011,9 +3010,8 @@ export class CanvasRenderer {
     }
     const animateCarry = this.hasAnimatedCarryLines()
     const scaleChanging = this.isScaleChanging()
-    const dynamicFrameActive = this.frameDragBounds.size > 0 ||
-      (this.overlay.resizePreview !== undefined &&
-        this.scene.nodes.some((n) => n.id === this.overlay.resizePreview?.nodeId && n.frame !== undefined))
+    const dynamicFrameActive = this.overlay.resizePreview !== undefined &&
+      this.scene.nodes.some((n) => n.id === this.overlay.resizePreview?.nodeId && n.frame !== undefined)
     if (
       !scaleChanging && !dynamicFrameActive &&
       typeof OffscreenCanvas !== 'undefined' &&
