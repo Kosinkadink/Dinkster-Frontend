@@ -83,6 +83,10 @@ test('side-panel content fades from its own edge and settles under reduced motio
 
 for (const theme of ['dark'] as const) {
   test(`side and bottom panel selected tabs in ${theme} theme`, async ({ page }) => {
+    await page.route('/memory/status*', (route) => route.fulfill({ json: {
+      devices: {}, queue: { queued: 0, running: [], maxRunningJobs: 1, paused: false },
+      memoryGovernor: null, leases: null,
+    } }))
     await page.addInitScript((selected) => {
       localStorage.setItem('dinkster.settings', JSON.stringify({ v: 1, values: { 'dinkster.theme': selected } }))
     }, theme)
