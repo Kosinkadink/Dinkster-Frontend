@@ -15,6 +15,7 @@ import {
   compile,
   coreCommandRegistry,
   documentResolver,
+  deriveBoundarySchema,
   DocumentStore,
   elaborateInterface,
   effectiveOccurrenceTopology,
@@ -89,6 +90,35 @@ const diagnostic = (refs?: Parameters<typeof diag>[4]) =>
   diag('error', 'command', 'link.connect', "link.connect: unknown port 'model'", refs)
 
 describe('problemDisplay', () => {
+  it('names the drawn choice and option for an inactive wall pin, but not shared choices', () => {
+    const crop: NodeSchema = { type: 'Crop', displayName: 'Crop', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'choice', id: 'set_by', displayName: 'set by', required: true, shared: [], options: [
+        { key: 'mask', rows: [{ kind: 'input', id: 'mask', type: { kind: 'concrete', name: 'MASK' }, optional: false }] },
+        { key: 'rect', label: 'rectangle', rows: [] },
+      ] }],
+    }
+    for (const shared of [false, true]) {
+      const graph: WorkflowDocument['graphs'][string] = {
+        id: asGraphDefId('body'), name: 'Crop body', nextOrdinal: 0, links: {}, nets: {}, reroutes: {},
+        nodes: {
+          crop: { id: asNodeId('crop'), type: 'Crop', title: 'Trim mask', values: {}, dynamic: { set_by: { selected: 'rect' } } },
+          other: { id: asNodeId('other'), type: 'Crop', title: 'Other crop', values: {}, dynamic: { set_by: { selected: 'rect' } } },
+        },
+        boundary: { body: [{ kind: 'input', id: 'mask', binds: { kind: 'port', node: asNodeId('crop'), port: asPortId('set_by.mask') },
+          ...(shared ? { alsoBinds: [{ kind: 'port' as const, node: asNodeId('other'), port: asPortId('set_by.mask') }] } : {}),
+        }] },
+      }
+      const derived = deriveBoundarySchema(graph, () => crop)
+      const elaborated = elaborateInterface(derived.schema!, { values: {} }, {
+        isInputConnected: () => true, isOutputConnected: () => false,
+      })
+      const warning = elaborated.diagnostics.find((entry) => entry.code === 'boundary.branchInactive')!
+      expect(messagePlainText(compilerProblemMessage(warning, undefined, undefined)!)).toBe(shared
+        ? 'This pin is not part of the chosen option inside. Its wire is kept but passes no value.'
+        : "Not used while Trim mask's set by is rectangle. Its wire is kept but passes no value.")
+    }
+  })
+
   it('cleans obsolete layout on open without hiding actionable workflow warnings or their node names', () => {
     const original = document('Image sampler')
     const saved = { ...original, graphs: { g0: { ...original.graphs.g0!, actorCursors: { a1b2: 6, c3d4: 7 } } }, view: { graphs: { g0: {

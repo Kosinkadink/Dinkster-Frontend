@@ -760,6 +760,14 @@ export function compilerProblemMessage(
   document: WorkflowDocument | undefined,
   registry: ProblemSchemaRegistry | undefined,
 ): MessageParts | undefined {
+  const choice = diagnostic.data?.['boundaryChoice']
+  if (diagnostic.code === 'boundary.branchInactive' && choice !== null && typeof choice === 'object' && !Array.isArray(choice) &&
+    'node' in choice && typeof choice.node === 'string' && 'field' in choice && typeof choice.field === 'string' &&
+    'option' in choice && typeof choice.option === 'string') {
+    return tNames('problemBox.boundaryNamedOptionInactive', {
+      node: messageName('node', choice.node), field: messageName('input', choice.field), option: choice.option,
+    })
+  }
   if (diagnostic.severity === 'warning') {
     const workflowSentences: Readonly<Record<string, string>> = {
       'doc.view.groupCycle': 'layoutGroupCycle',

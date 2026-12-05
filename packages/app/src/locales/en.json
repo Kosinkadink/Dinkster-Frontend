@@ -2067,6 +2067,7 @@
   "problemBox.namedInputSourceGone": "{node} no longer has the input it fed.",
   "problemBox.innerNodeGone": "The node it was connected to inside is gone.",
   "problemBox.boundaryOptionInactive": "This pin is not part of the chosen option inside. Its wire is kept but passes no value.",
+  "problemBox.boundaryNamedOptionInactive": "Not used while {node}'s {field} is {option}. Its wire is kept but passes no value.",
   "problemBox.boundaryTypeDisconnected": "This pin's type choice is not connected inside. Its wire is kept but passes no value.",
   "problemBox.memberGone": "the slot it fed on {node} is no longer there.",
   "problemBox.noValueToPass": "{field} has no value to pass on.",

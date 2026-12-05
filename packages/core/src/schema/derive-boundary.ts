@@ -693,11 +693,12 @@ export function deriveBoundarySchema(
   const unavailable = new Map<string, NonNullable<InputSpec['unavailable']>>()
   const knownTypes = new Map<string, TypeExpr>()
   let currentItem: BoundaryItem | undefined
-  const fail = (code: string, msg: string, source?: NonNullable<InputSpec['unavailable']>['source']): void => {
+  const fail = (code: string, msg: string, source?: NonNullable<InputSpec['unavailable']>['source'], choice?: NonNullable<InputSpec['unavailable']>['choice']): void => {
     const inactive = code === 'boundary.branchInactive' || code === 'boundary.slotDisconnected'
     const message = `[${graph.id}] ${msg}`
     if (currentItem !== undefined && (unavailable.get(currentItem.id) === undefined || unavailable.get(currentItem.id)?.inactive === true)) {
-      unavailable.set(currentItem.id, { code, message, ...(inactive ? { inactive: true } : {}), ...(source === undefined ? {} : { source }) })
+      unavailable.set(currentItem.id, { code, message, ...(inactive ? { inactive: true } : {}), ...(source === undefined ? {} : { source }),
+        ...(choice === undefined || (currentItem.alsoBinds?.length ?? 0) > 0 ? {} : { choice }) })
     }
     diags.push(diag(inactive ? 'info' : 'error', 'schema', code, message,
       currentItem === undefined ? undefined : { refs: [{ graphId: graph.id, portId: currentItem.id }] }))
@@ -887,7 +888,7 @@ export function deriveBoundarySchema(
     if (route.terminal.kind === 'port') {
       if (currentItem !== undefined && !knownTypes.has(currentItem.id)) knownTypes.set(currentItem.id, freshenType(route.terminal.slot.type, binds.node, typeBindingsFor(node, route)))
       if (route.terminal.slot.unavailable !== undefined) {
-        fail(route.terminal.slot.unavailable.code, `${describe}: ${route.terminal.slot.unavailable.message}`, route.terminal.slot.unavailable.source)
+        fail(route.terminal.slot.unavailable.code, `${describe}: ${route.terminal.slot.unavailable.message}`, route.terminal.slot.unavailable.source, route.terminal.slot.unavailable.choice)
         if (!route.terminal.slot.unavailable.inactive || route.terminal.slot.unavailable.construct === true) return undefined
         inactiveBindings.add(binds)
       }
@@ -906,7 +907,13 @@ export function deriveBoundarySchema(
         const active = stored ?? hop.spec.default ?? (hop.spec.required ? hop.spec.options[0]?.key : undefined)
         if (active === undefined || !hop.options.includes(active)) {
           inactiveBindings.add(binds)
-          fail('boundary.branchInactive', `${describe}: '${binds.port}' is not a row of the chosen option of '${hop.constructPath}'; the chosen option is '${active ?? ''}'`)
+          const option = hop.spec.options.find((option) => option.key === active)
+          fail('boundary.branchInactive', `${describe}: '${binds.port}' is not a row of the chosen option of '${hop.constructPath}'; the chosen option is '${active ?? ''}'`, undefined,
+            option === undefined || typeof hop.spec.displayName === 'object' ? undefined : {
+              node: node.title ?? schema.displayName,
+              field: hop.spec.displayName ?? hop.spec.id.replaceAll('_', ' '),
+              option: option.label ?? option.key,
+            })
         }
       } else if (hop.kind === 'slotVariant') {
         const active = node.dynamic?.[hop.constructPath]?.selected

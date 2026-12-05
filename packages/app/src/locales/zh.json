@@ -2093,6 +2093,7 @@
   "problemBox.namedInputSourceGone": "{node} 已没有原先接收值的输入。",
   "problemBox.innerNodeGone": "它在内部连接的节点已不存在。",
   "problemBox.boundaryOptionInactive": "此引脚不属于内部所选的选项。连线会保留，但不会传递值。",
+  "problemBox.boundaryNamedOptionInactive": "当 {node} 的 {field} 为 {option} 时不使用。连线会保留，但不会传递值。",
   "problemBox.boundaryTypeDisconnected": "此引脚的类型选项在内部尚未连接。连线会保留，但不会传递值。",
   "problemBox.memberGone": "{node} 上原先接收值的槽位已不存在。",
   "problemBox.noValueToPass": "{field} 没有可传递的值。",
