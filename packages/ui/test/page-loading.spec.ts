@@ -39,6 +39,22 @@ test('returning to a list reserves its last answered height and changed lists gr
   await section.getByRole('button', { name: 'Visit five entries' }).click()
   await page.clock.runFor(1000)
   expect(await height()).toBe(first)
+  const following = section.getByText('Known content after the list', {
+    exact: true,
+  })
+  const top = () =>
+    following.evaluate((element) => element.getBoundingClientRect().y + scrollY)
+  const beforeFailure = await top()
+  await section.getByRole('button', { name: 'Fail remembered refresh' }).click()
+  await page.clock.runFor(1000)
+  await expect(section.getByRole('alert')).toContainText('Could not refresh')
+  await expect(section.getByText('Entry 5', { exact: true })).toBeVisible()
+  expect(await height()).toBe(first)
+  expect(await top()).toBe(beforeFailure)
+  await section.getByRole('button', { name: 'Try again' }).click()
+  await page.clock.runFor(1000)
+  await expect(section.getByRole('alert')).toHaveCount(0)
+  expect(await top()).toBe(beforeFailure)
 })
 
 test('inline reads use quiet feedback and fit their known content without inner scrolling', async ({

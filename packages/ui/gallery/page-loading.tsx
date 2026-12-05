@@ -6,6 +6,7 @@ import {
   ProductListRow,
   ProductPageAnswer,
   ProductPageLoad,
+  ProductPageRefreshProblem,
   ProductProjectHeader,
   ProductProjectFacts,
   ProductProjectListHeader,
@@ -106,36 +107,60 @@ function RememberedListGallery() {
   const [rows, setRows] = createSignal(1)
   const List = () => {
     const page = createPageLoad<readonly string[]>()
+    let fail = false
     const read = async () => {
       await new Promise((resolve) => setTimeout(resolve, 1000))
+      if (fail) {
+        fail = false
+        throw new Error('Could not read entries')
+      }
       return Array.from({ length: rows() }, (_, index) => `Entry ${index + 1}`)
     }
     void page.load(read)
     return (
-      <ProductPageLoad
-        page={page}
-        read={read}
-        reserve="list"
-        reserveKey={{ owner, key: 'entries' }}
-        initialReservation={
-          <ProductList label="Initial entries" variant="plain">
-            <For each={Array.from({ length: 5 }, (_, index) => index)}>
-              {(index) => <ProductListRow title={`Entry ${index + 1}`} />}
-            </For>
-          </ProductList>
-        }
-        presentation="inline"
-        arrival="none"
-        loadingLabel="Reading remembered entries"
-      >
-        {(entries) => (
-          <ProductList label="Remembered entries" variant="plain">
-            <For each={entries}>
-              {(entry) => <ProductListRow title={entry} />}
-            </For>
-          </ProductList>
-        )}
-      </ProductPageLoad>
+      <>
+        <div class="dinkster-read-heading">
+          <strong>Entries</strong>
+          <ProductPageRefreshProblem
+            page={page}
+            read={read}
+            message="Could not refresh"
+          />
+        </div>
+        <ProductButton
+          onClick={() => {
+            fail = true
+            void page.load(read)
+          }}
+        >
+          Fail remembered refresh
+        </ProductButton>
+        <ProductPageLoad
+          page={page}
+          read={read}
+          feedback={page.value() === undefined}
+          reserve="list"
+          reserveKey={{ owner, key: 'entries' }}
+          initialReservation={
+            <ProductList label="Initial entries" variant="plain">
+              <For each={Array.from({ length: 5 }, (_, index) => index)}>
+                {(index) => <ProductListRow title={`Entry ${index + 1}`} />}
+              </For>
+            </ProductList>
+          }
+          presentation="inline"
+          arrival="none"
+          loadingLabel="Reading remembered entries"
+        >
+          {(entries) => (
+            <ProductList label="Remembered entries" variant="plain">
+              <For each={entries}>
+                {(entry) => <ProductListRow title={entry} />}
+              </For>
+            </ProductList>
+          )}
+        </ProductPageLoad>
+      </>
     )
   }
   return (

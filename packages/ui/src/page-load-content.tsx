@@ -22,6 +22,32 @@ import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 
 const listHeights = new WeakMap<object, Map<string, Map<number, number>>>()
 
+/** A kept list reports refresh failure beside its existing heading. */
+export function ProductPageRefreshProblem<T>(props: {
+  page: ReturnType<typeof createPageLoad<T>>
+  read: PageRead<T>
+  message: string
+}) {
+  return (
+    <Show when={props.page.value() !== undefined && props.page.error()} keyed>
+      {(error) => (
+        <ProductInlineProblem
+          message={props.message}
+          retryPresentation="text"
+          onRetry={
+            !(error instanceof PageLoadError) || error.retryable
+              ? () => {
+                  void props.page.load(props.read)
+                }
+              : undefined
+          }
+          retryDisabled={props.page.pending()}
+        />
+      )}
+    </Show>
+  )
+}
+
 /** An additional region shares its main region's read, without duplicate feedback. */
 export function ProductPageAnswer<T>(props: {
   page: ReturnType<typeof createPageLoad<T>>
