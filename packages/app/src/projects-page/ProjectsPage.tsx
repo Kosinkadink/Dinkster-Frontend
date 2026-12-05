@@ -805,8 +805,8 @@ export function ProjectsView(props: {
     const outputs = () => outputPage.value()
     const usage = () => usagePage.value()?.usage
     const definitions = () => definitionsPage.value()
-    const problem = (page: { error: () => Error | undefined; pending: () => boolean; refresh: () => Promise<void> }) => (
-      <Show when={page.error()}>{(error) => <ProductInlineProblem message={error().message}
+    const problem = (page: { error: () => Error | undefined; pending: () => boolean; refresh: () => Promise<void> }, reserve = false) => (
+      <Show when={page.error()} fallback={reserve ? <ProductInlineProblem message={undefined} /> : undefined}>{(error) => <ProductInlineProblem message={error().message}
         onRetry={error() instanceof PageLoadError && !(error() as PageLoadError).retryable ? undefined : () => { void page.refresh() }} retryDisabled={page.pending()} />}</Show>
     )
     const packs = createMemo(() => {
@@ -1076,7 +1076,7 @@ export function ProjectsView(props: {
             </Show>
           </Show>
           {problem(outputPage)}
-          {problem(availabilityPage)}
+          {problem(availabilityPage, true)}
         </ProductProjectSection>
         </div>
         <Show when={dialog() === 'rename'}>
