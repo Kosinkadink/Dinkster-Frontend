@@ -1,7 +1,7 @@
 import { boundaryPositions, buildScene, CanvasRenderer, frameBoundaryGrowthCommands, groupItemGeometry, type BuildSceneInput } from '@dinkster/canvas'
 import { coreCommandRegistry, createTransactionBuilder, executeCommand, jsonSameValue, subgraphDefIdOf, type BoundaryPositionResolver, type CommandInvocation, type GroupGeometryResolver, type Json, type JsonObject, type NodeHeightResolver, type WorkflowDocument } from '@dinkster/core'
 
-/** Opening and boundary edits carry their geometry in the person's undo step. */
+/** Frame navigation and boundary edits carry their complete geometry together. */
 export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocument,
   invocation: CommandInvocation, input: (document: WorkflowDocument, graphId: string) => BuildSceneInput): CommandInvocation[] {
   const room: CommandInvocation[] = []
@@ -137,7 +137,7 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
       append(command)
     }
     // A vacated original spot may have acquired a peer while the frame was open.
-    // Keep that displacement just like a deliberate move, in the same undo step.
+    // Keep that displacement just like a deliberate move.
     for (const view of Object.values(before.view.graphs[graphId]?.nodes ?? {})) {
       for (const boundary of [false, true]) {
         const records = boundary ? view.frame?.boundaryNeighbours : view.frame?.neighbours
@@ -148,7 +148,9 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
           const restored = createTransactionBuilder(working)
           const path = ['view', 'graphs', graphId, boundary ? 'boundary' : 'nodes', id]
           if (displacement.before !== undefined) restored.set([...path, 'position'], displacement.before)
-          else restored.remove(boundary ? path : [...path, 'position'])
+          else if (boundary ? working.view.graphs[graphId]?.boundary?.[id as 'inputs' | 'outputs'] !== undefined
+            : working.view.graphs[graphId]?.nodes[id]?.position !== undefined)
+            restored.remove(boundary ? path : [...path, 'position'])
           const items = (document: WorkflowDocument) => groupItemGeometry(sceneOf(document, graphId))
             .filter((item) => item.kind === 'boundary' || item.kind === 'nodes' && document.graphs[graphId]?.nodes[item.id] !== undefined)
           const kind = boundary ? 'boundary' : 'nodes'
