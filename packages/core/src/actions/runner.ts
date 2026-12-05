@@ -1246,6 +1246,8 @@ class Press {
         if (outcome.kind === 'value') return outcome.value
         if (fallback !== undefined) return fallback
         if (outcome.kind === 'failed') return refuse(`A formula of this button failed: ${outcome.reason}`)
+        // Missing run values or inactive option fields cannot be repaired by the person editing.
+        if (this.options.onEdit === true) throw new Cancelled()
         const needs = unknownWired(context, locals, text)
         return refuse(needs.length > 0 ? `Needs ${needs[0]}, which is not known until a run.` : 'A value this button needs is not known yet.')
       } catch (error) {
@@ -1941,10 +1943,26 @@ export function onEditParts(before: WorkflowDocument, after: WorkflowDocument, i
   const targets = new Map<string, { place: StepPlace; fields: Set<string> }>()
   const wireGraphs = new Set<string>()
   const paths = new Map<string, readonly string[]>()
-  const add = (graphId: string, nodeId: string, field: string): void => {
-    const key = JSON.stringify([graphId, nodeId])
+  const add = (graphId: string, nodeId: string, field: string,
+    path: readonly string[] = graphId === after.root ? [] : paths.get(graphId) ?? instancePath): void => {
+    const node = after.graphs[graphId]?.nodes[nodeId]
+    const child = node && subgraphDefIdOf(node.type)
+    const definition = child === undefined ? undefined : after.graphs[child]
+    if (definition !== undefined) {
+      const match = matchBoundaryItem(boundaryItems(definition.boundary, 'inputs'), { port: field })
+      if (!match.ok) return
+      for (const binding of [match.item.binds, ...(match.item.alsoBinds ?? [])]) {
+        const inner = binding.kind === 'construct'
+          ? innerConstructAddress(definition, binding, match.item.id, field,
+            (node) => host.schemaOf(after, definition.id, node, [...path, nodeId]))
+          : binding.kind === 'port' ? binding.port : undefined
+        if (inner !== undefined && 'node' in binding) add(definition.id, binding.node, inner, [...path, nodeId])
+      }
+      return
+    }
+    const key = JSON.stringify([graphId, path, nodeId])
     const target = targets.get(key) ?? { place: { graphId, nodeId,
-      ...(graphId === after.root ? {} : { instancePath: paths.get(graphId) ?? instancePath }) }, fields: new Set<string>() }
+      ...(path.length === 0 ? {} : { instancePath: path }) }, fields: new Set<string>() }
     target.fields.add(field)
     targets.set(key, target)
   }

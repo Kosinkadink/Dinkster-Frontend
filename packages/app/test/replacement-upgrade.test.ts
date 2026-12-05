@@ -517,6 +517,64 @@ describe('native open-time replacement', () => {
     }
   })
 
+  it('runs exposed choice edits in their inner occurrence and keeps unknown steps quiet without hiding bad formulas', async () => {
+    const backend = app.backends.get()[0]!
+    backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: { Current: { body: [
+      { kind: 'state', id: 'last_width', type: { kind: 'concrete', types: ['INT'] }, partOfRun: false },
+      { kind: 'choice', id: 'mode', default: 'mask', shared: [
+        { kind: 'input', id: 'amount', type: { kind: 'concrete', types: ['INT'] }, default: 7, widget: { type: 'NUMBER', min: 0 } },
+      ], options: [{ key: 'mask', rows: [{ kind: 'use', id: 'amount' }] },
+        { key: 'edges', rows: [{ kind: 'use', id: 'amount' }] },
+        { key: 'other', rows: [{ kind: 'input', id: 'unavailable', type: { kind: 'concrete', types: ['INT'] } }] }],
+      onEdit: [{ step: 'set', field: 'mode.amount', value: { formula: 'last_width - previous(mode.amount) if last_width != None else mode.unavailable' } }] },
+    ] } } }))
+    for (const background of [false, true]) {
+      for (const width of [320, undefined]) {
+        const source = document()
+        const inner = { ...source.graphs.g0, id: 'inner', links: {}, nodes: {
+          crop: { id: 'crop', type: 'Current', values: width === undefined ? {} : { last_width: width }, dynamic: { mode: { selected: 'mask' } } },
+        }, boundary: { body: [{ kind: 'input', id: 'renamed', binds: { kind: 'construct', node: 'crop', port: 'mode' } }] } }
+        await app.openDocument({ ...source, graphs: {
+          g0: { ...source.graphs.g0, links: {}, nodes: {
+            first: { id: 'first', type: '#outer', values: { 'choice.amount': 19 }, dynamic: { choice: { selected: 'mask' } } },
+            second: { id: 'second', type: '#outer', values: { 'choice.amount': 41 }, dynamic: { choice: { selected: 'mask' } } },
+          } },
+          outer: { ...inner, id: 'outer', nodes: { use: { id: 'use', type: '#inner', values: {} } },
+            boundary: { body: [{ kind: 'input', id: 'choice', binds: { kind: 'construct', node: 'use', port: 'renamed' } }] } },
+          inner,
+        } } as never, 'Shared choice action')
+        const tab = app.activeTab()!
+        const before = tab.store.doc
+        const edit = { command: 'dynamic.selectOption', params: { graphId: 'g0', nodeId: 'first', construct: 'choice', option: 'edges' } }
+        const outcome = background ? await app.prepareEditInBackground(tab, edit) : await app.dispatchEditTo(tab, edit)
+        expect(outcome.ok).toBe(true)
+        if (background && outcome.ok && 'commit' in outcome) expect(outcome.commit().ok).toBe(true)
+        expect(app.problems.get().filter((problem) => problem.code === 'onEdit.result')).toEqual([])
+        const after = tab.store.doc
+        expect(after.graphs.g0!.nodes.first!.dynamic?.choice?.selected).toBe('edges')
+        expect(after.graphs.g0!.nodes.first!.values['choice.amount']).toBe(width === undefined ? 19 : 301)
+        expect(after.graphs.g0!.nodes.second).toEqual(before.graphs.g0!.nodes.second)
+        expect(after.graphs.outer).toEqual(before.graphs.outer)
+        expect(after.graphs.inner).toEqual(before.graphs.inner)
+        expect(tab.store.undo()).toBe(true)
+        expect(tab.store.doc).toEqual(before)
+        expect(tab.store.redo()).toBe(true)
+        expect(tab.store.doc).toEqual(after)
+      }
+    }
+    backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: { Current: { body: [
+      { kind: 'input', id: 'amount', type: { kind: 'concrete', types: ['INT'] }, default: 7, widget: { type: 'NUMBER', min: 0 },
+        onEdit: [{ step: 'set', field: 'amount', value: { formula: 'missing_name + 1' } }] },
+    ] } } }))
+    await app.openDocument({ ...document(), graphs: { g0: { ...document().graphs.g0, links: {}, nodes: {
+      first: { id: 'first', type: 'Current', values: { amount: 7 } },
+    } } } } as never, 'Bad formula')
+    const outcome = await app.dispatchEditTo(app.activeTab()!, { command: 'node.setValue', params: {
+      graphId: 'g0', nodeId: 'first', inputId: 'amount', value: 11,
+    } })
+    expect(outcome.diagnostics).toEqual([expect.objectContaining({ code: 'onEdit.result', message: expect.stringContaining('missing_name') })])
+  })
+
   it('joins numeric corrections to a personal edit without correcting unrelated existing causes', async () => {
     const backend = app.backends.get()[0]!
     backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: { Current: { body: [
