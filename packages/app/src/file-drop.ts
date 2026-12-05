@@ -1,4 +1,4 @@
-import { initialValuesOf, type CommandInvocation, type Json, type JsonObject, type NodeSchema, type WorkflowDocument, inputsOf, type InputSpec } from '@dinkster/core'
+import { initialValuesOf, graphAtInstancePath, type AssetRef, type CommandInvocation, type Json, type JsonObject, type NodeSchema, type WorkflowDocument, inputsOf, type InputSpec } from '@dinkster/core'
 import { readLatentMetadata, type LatentMetadata } from './latent-metadata.js'
 import { mediaAcceptsFile } from './asset-browser/helpers.js'
 import { EMBEDDED_DINKSTER_WORKFLOW_KEY, readEmbeddedWorkflow } from './embedded-workflow.js'
@@ -38,9 +38,11 @@ const updateCrc32 = (crc: number, bytes: Uint8Array): number => {
   return crc
 }
 
-/** Cancel a pending drop as soon as its graph is deleted or navigated away from. */
+/** Cancel a pending import when its graph or concrete destination is lost. */
 export function watchFileDropGraphOwner(p: {
   readonly graphId: string
+  readonly instancePath: readonly string[] | undefined
+  readonly instancePathSignal: { readonly subscribe: (listener: (path: readonly string[]) => void) => () => void }
   readonly navigationGraphId?: string
   readonly graphStillOwned?: (document: WorkflowDocument) => boolean
   readonly document: { readonly subscribe: (listener: (document: WorkflowDocument) => void) => () => void }
@@ -56,15 +58,20 @@ export function watchFileDropGraphOwner(p: {
     p.cancel()
   }
   const stopDocument = p.document.subscribe((document) => {
-    if (document.graphs[p.graphId] === undefined || p.graphStillOwned?.(document) === false) cancel(true)
+    if (document.graphs[p.graphId] === undefined || p.graphStillOwned?.(document) === false ||
+        (p.instancePath !== undefined && graphAtInstancePath(document, p.instancePath)?.id !== (p.navigationGraphId ?? p.graphId))) cancel(true)
   })
   const stopStack = p.graphStack.subscribe((stack) => {
     if (stack.at(-1) !== (p.navigationGraphId ?? p.graphId)) cancel(false)
+  })
+  const stopPath = p.instancePathSignal.subscribe((path) => {
+    if (JSON.stringify(path) !== JSON.stringify(p.instancePath)) cancel(false)
   })
   return () => {
     live = false
     stopDocument()
     stopStack()
+    stopPath()
   }
 }
 

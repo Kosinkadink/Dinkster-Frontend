@@ -209,7 +209,7 @@ export function planNodeDrop(
     const paste = planClipboardPaste(current.document, destination.graphId, envelope, {
       x: anchors.length === 0 ? 0 : Math.min(...anchors.map((p) => p.x)),
       y: anchors.length === 0 ? 0 : Math.min(...anchors.map((p) => p.y)),
-    }, actor, false, undefined, true)
+    }, actor, false, undefined, undefined, true)
     if (paste === undefined || !append(paste.invocation)) return
     for (const kind of ['nodes', 'reroutes', 'groups'] as const) {
       const selected = entries.filter((item) => item.kind === kind)

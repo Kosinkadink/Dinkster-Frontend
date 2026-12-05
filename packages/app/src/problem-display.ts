@@ -149,7 +149,8 @@ export function uniqueProblemDiagnostics(diagnostics: readonly Diagnostic[], doc
     const wireMismatch = diagnostic.code === 'solve.linkMismatch' || diagnostic.code === 'compile.inputTypeMismatch' ||
       diagnostic.code === 'solve.listIntoScalar' || diagnostic.code === 'solve.scalarIntoList'
     const rule = diagnostic.code === 'node.rule.failed' ? diagnostic.data?.['rule'] : undefined
-    if (!typeConflict && !wireMismatch && rule === undefined) return true
+    const retained = diagnostic.code === 'elab.group.retainedOutputs' ? diagnostic.data?.['construct'] : undefined
+    if (!typeConflict && !wireMismatch && rule === undefined && retained === undefined) return true
     const occurrence = diagnostic.anchor?.occurrence
     const ref = diagnostic.refs?.find((entry) => entry.nodeId !== undefined)
     const resolved = occurrence === undefined || document === undefined ? undefined : resolveNodeOccurrence(document, occurrence)
@@ -162,7 +163,7 @@ export function uniqueProblemDiagnostics(diagnostics: readonly Diagnostic[], doc
           diagnostic.anchor?.port?.port ?? ref?.portId,
           ...(wireMismatch ? [diagnostic.data?.['sourceNode'], diagnostic.data?.['sourcePort']] : []),
           diagnostic.data?.['nodeMessage'] ?? diagnostic.message]
-        : ['rule', rule])])
+        : retained !== undefined ? ['retained-outputs', retained] : ['rule', rule])])
     if (seen.has(key)) return false
     seen.add(key)
     return true
@@ -280,18 +281,32 @@ function missingBoundaryUsed(document: WorkflowDocument, diagnostic: Diagnostic,
   const ref = diagnostic.refs?.find((ref) => ref.nodeId === nodeId && ref.direction !== undefined && ref.portId !== undefined)
   if (ref?.portId === undefined || path === undefined) return true
   const direction = ref.direction
-  const used = (graphId: string, nodeId: string, port: string, path: readonly string[]): boolean => {
+  const used = (graphId: string, nodeId: string, port: string, path: readonly string[], construct = false): boolean => {
     const graph = document.graphs[graphId]
     if (graph === undefined) return false
     const connectivity = buildGraphConnectivity({ ...graph, boundary: { body: [] } })(asNodeId(nodeId))
     if (direction === 'input' ? connectivity.isInputConnected(port) : connectivity.isOutputConnected(port)) return true
+    if (construct && (
+      (connectivity.inputPorts?.() ?? []).some((p) => p === port || p.startsWith(`${port}.`)) ||
+      (connectivity.outputPorts?.() ?? []).some((p) => p === port || p.startsWith(`${port}.`))
+    )) return true
     const ownerId = path.at(-1)
     const owner = ownerId === undefined ? undefined : resolveNodeOccurrence(document,
       { node: asNodeId(ownerId), instancePath: path.slice(0, -1).map(asNodeId) })
     if (owner === undefined) return false
-    return boundaryItems(graph.boundary, direction === 'input' ? 'inputs' : 'outputs').some((item) =>
-      [item.binds, ...(item.alsoBinds ?? [])].some((binds) => binds.kind === 'port' && binds.node === nodeId && binds.port === port) &&
-      used(owner.graphId, owner.nodeId, item.id, owner.instancePath))
+    const items = direction === 'input'
+      ? boundaryItems(graph.boundary, 'inputs')
+      : [...boundaryItems(graph.boundary, 'outputs'), ...boundaryItems(graph.boundary, 'inputs').filter((item) => item.binds.kind === 'construct')]
+    return items.some((item) => [item.binds, ...(item.alsoBinds ?? [])].some((binds) => {
+      if (binds.kind === 'port' && binds.node === nodeId && binds.port === port) {
+        return used(owner.graphId, owner.nodeId, item.id, owner.instancePath, false)
+      }
+      if (binds.kind === 'construct' && binds.node === nodeId && (binds.port === port || port.startsWith(`${binds.port}.`))) {
+        const nextPort = port.startsWith(`${binds.port}.`) ? `${item.id}${port.slice(binds.port.length)}` : item.id
+        return used(owner.graphId, owner.nodeId, nextPort, owner.instancePath, !port.startsWith(`${binds.port}.`))
+      }
+      return false
+    }))
   }
   return used(graphId, nodeId, ref.portId, path)
 }
@@ -847,7 +862,12 @@ export function compilerProblemMessage(
       const childId = owner === undefined ? undefined : subgraphDefIdOf(owner.type)
       const child = childId === undefined ? undefined : document.graphs[childId]
       const side = ref.direction === 'input' ? 'inputs' : 'outputs'
-      const item = child?.boundary === undefined ? undefined : boundaryItems(child.boundary, side).find((entry) => entry.id === ref.portId)
+      const candidates = child?.boundary === undefined ? []
+        : side === 'inputs'
+          ? boundaryItems(child.boundary, 'inputs')
+          : [...boundaryItems(child.boundary, 'outputs'), ...boundaryItems(child.boundary, 'inputs').filter((entry) => entry.binds.kind === 'construct')]
+      const item = candidates.find((entry) =>
+        entry.id === ref.portId || (entry.binds.kind === 'construct' && ref.portId?.startsWith(`${entry.id}.`) === true))
       if (item === undefined) continue
       if (diagnostic.code === 'boundary.danglingNode') return tNames('problemBox.innerNodeGone')
       if (item.binds.kind !== 'port') continue
