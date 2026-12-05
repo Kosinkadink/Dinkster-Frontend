@@ -7775,7 +7775,8 @@ export class AppState {
         if (growth.length > 0) {
           const leading = invocation.command === 'batch'
             ? (invocation.params as JsonObject)['invocations'] as readonly Json[] : [invocation as unknown as Json]
-          invocation = { ...invocation, command: 'batch', params: { invocations: [...leading, ...growth] as unknown as Json[] } }
+          invocation = { ...invocation, command: invocation.command === 'view.setSubgraphFrame' ? 'view.navigate' : 'batch',
+            params: { invocations: [...leading, ...growth] as unknown as Json[] } }
         }
       }
     }

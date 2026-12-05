@@ -1,7 +1,7 @@
 
 import { expect, nativeTest, openRailPanel, test, waitForWorkspaceReady, subgraphMarkPoint, type Page } from './fixtures.js'
 
-nativeTest('the Open in place toolbox makes room and undoes with its frame', async ({ page }) => {
+nativeTest('the Open in place toolbox makes room without consuming Undo', async ({ page }) => {
   await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$))).*/, (route) => route.fulfill({ status: 503, json: {} }))
   await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'opening-fixture', schemaWire: 2 }, nodes: {},
@@ -43,11 +43,11 @@ nativeTest('the Open in place toolbox makes room and undoes with its frame', asy
     const nodes = window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.root!.nodes!
     return { first: nodes.first!.position, second: nodes.second!.position, open: nodes.first!.frame?.open }
   })).toEqual({ first: { x: 200, y: 100 }, second: { x: 380, y: 25 }, open: true })
-  await page.evaluate(async () => window.__dinksterTest!.app.activeTab()!.store.undo())
+  expect(await page.evaluate(async () => window.__dinksterTest!.app.activeTab()!.store.undo())).toBe(false)
   await expect.poll(() => page.evaluate(() => {
     const nodes = window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.root!.nodes!
     return { second: nodes.second!.position, open: nodes.first!.frame?.open ?? false }
-  })).toEqual({ second: { x: 380, y: 100 }, open: false })
+  })).toEqual({ second: { x: 380, y: 25 }, open: true })
 })
 
 nativeTest('frame corners move without resizing and entered breadcrumbs follow rename Undo', async ({ page }) => {

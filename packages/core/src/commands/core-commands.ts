@@ -2013,6 +2013,7 @@ const viewSetAllNetsDisplay: CommandDefinition = {
 
 const viewSetSubgraphFrame: CommandDefinition = {
   id: 'view.setSubgraphFrame',
+  history: 'omit',
   run(doc, params, tx) {
     if (!isObj(params) || typeof params.graphId !== 'string' || typeof params.nodeId !== 'string' || typeof params.open !== 'boolean')
       return [err('params.invalid', 'view.setSubgraphFrame: expected graphId, nodeId and open')]
@@ -3292,9 +3293,10 @@ export const CORE_COMMANDS: readonly CommandDefinition[] = [
 // in a log is always a flat, bounded list of primitive commands.
 // ---------------------------------------------------------------------------
 
-function batchCommand(registry: ReadonlyMap<string, CommandDefinition>): CommandDefinition {
+function batchCommand(registry: ReadonlyMap<string, CommandDefinition>, navigation = false): CommandDefinition {
   return {
-    id: 'batch',
+    id: navigation ? 'view.navigate' : 'batch',
+    ...(navigation ? { history: 'omit' as const } : {}),
     prepareForSharedReplay(doc, params, context, actor) {
       if (!isObj(params) || !Array.isArray(params.invocations)) return undefined
       const tx = createTransactionBuilder(doc, actor)
@@ -3349,6 +3351,8 @@ function batchCommand(registry: ReadonlyMap<string, CommandDefinition>): Command
         if (!isObj(inv) || typeof inv.command !== 'string')
           return [err('params.invalid', 'batch: each invocation must be {command, params}')]
         if (inv.command === 'batch') return [err('batch.nested', 'batch: nested batches are not allowed')]
+        if (navigation && !['view.setSubgraphFrame', 'node.move', 'view.moveBoundaryNode'].includes(inv.command))
+          return [err('params.invalid', 'view.navigate: expected frame navigation geometry')]
         const def = registry.get(inv.command)
         if (!def) return [err('command.unknown', `batch: unknown command '${inv.command}'`)]
         // Later sub-commands must see earlier writes: run against the
@@ -3388,5 +3392,6 @@ export function coreCommandRegistry(
     map.set(cmd.id, cmd)
   }
   map.set('batch', batchCommand(map))
+  map.set('view.navigate', batchCommand(map, true))
   return map
 }
