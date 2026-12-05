@@ -410,7 +410,7 @@ describe('CollabPanel', () => {
       expect(mounted.root.textContent).not.toContain('private source error')
       expect(mounted.root.querySelector('[data-testid="collab-empty"]')).toBeNull()
       answer = deferred()
-      mounted.root.querySelector<HTMLButtonElement>('[aria-label="Try again"]')!.click()
+      mounted.root.querySelector<HTMLButtonElement>('[data-testid="collab-list-error"] button')!.click()
       await nextTask()
       expect(mounted.root.querySelector(`[data-session-id="${readyId}"]`)).toBe(ready)
       answer.resolve([late === 'workflow' ? workflow : board])

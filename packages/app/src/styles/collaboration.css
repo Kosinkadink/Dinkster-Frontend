@@ -141,7 +141,7 @@
 .collab-sources { min-width: 0; }
 .collab-source { min-width: 0; position: relative; display: flex; flex-direction: column-reverse; }
 .collab-source-status { box-sizing: border-box; }
-.collab-source-feedback { padding-inline: var(--dinkster-space-4); }
+.collab-source-feedback { display: flex; align-items: center; gap: var(--dinkster-space-4); padding-inline: var(--dinkster-space-4); }
 .collab-source[data-reserved] { min-height: calc((var(--dinkster-type-body-line) + var(--dinkster-type-metadata-line) + var(--dinkster-space-8) * 2 + var(--dinkster-border-width)) * 5 + var(--dinkster-space-8) * 4 + var(--dinkster-space-4) * 2); justify-content: flex-end; }
 .collab-session-list { display: grid; gap: var(--dinkster-space-8); margin: 0; padding: var(--dinkster-space-4); padding-inline-end: calc(var(--dinkster-space-4) + var(--dinkster-scrollbar-size)); list-style: none; }
 .product-button > .collab-spinner { margin-inline-end: var(--dinkster-space-8); }

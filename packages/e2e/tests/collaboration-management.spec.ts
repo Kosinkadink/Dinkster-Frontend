@@ -270,7 +270,7 @@ test('management list distinguishes loading, empty, unavailable, and failure', a
 
   fail = true
   await page.getByTestId('collab-refresh').click()
-  await expect(page.getByTestId('collab-list-error')).toHaveText(['Could not load shared workflows', 'Could not load Boards'])
+  await expect(page.getByTestId('collab-list-error')).toContainText(['Could not load shared workflows', 'Could not load Boards'])
   await expect(page.getByTestId('collab-empty')).toHaveCount(0)
   await page.screenshot({ path: `${evidenceDir}/after-wide-list-error.png`, fullPage: true })
 

@@ -6,7 +6,7 @@ import type { AppState, CollabTabState, Tab } from './app-state.js'
 import type { BoardEntry } from './board-workspace.js'
 import { actorColor, actorLabel } from './collab-presence.js'
 import { ProductNotice } from './ProductForm.js'
-import { createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductInlineProblem, ProductConfirmation, ProductScrollbar } from '@dinkster/ui'
+import { createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductInlineProblem, ProductButton as SharedButton, ProductConfirmation, ProductScrollbar } from '@dinkster/ui'
 import { ProductButton } from './ProductControls.js'
 import { ProductEmptyState, ProductListRow, ProductPanelHeader } from './ProductSurfaces.js'
 import { useSignal } from './solid-adapter.js'
@@ -642,9 +642,9 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
         <Show when={listStates()[source] === 'error' && pages[source].error()} keyed>{(error) => (
           <div class="collab-source-feedback" data-testid="collab-list-error"><ProductInlineProblem
             message={message(source === 'board' ? 'collab.loadBoardsFailed' : 'collab.loadWorkflowsFailed')}
-            onRetry={error instanceof PageLoadError && !error.retryable ? undefined : () => void refresh()}
-            retryDisabled={isPending('refresh') || backend() === undefined}
-          /></div>
+          /><Show when={!(error instanceof PageLoadError) || error.retryable}>
+            <SharedButton density="panel" disabled={isPending('refresh') || backend() === undefined} onClick={() => void refresh()}>{message('common.tryAgain')}</SharedButton>
+          </Show></div>
         )}</Show>
         <Show when={source === 'workflow' && sources().every((source) => listStates()[source] === 'ready') && sessions().length === 0}>
           <ProductEmptyState testId="collab-empty" title="No shared sessions" hint="Refresh when someone else starts a session." />
