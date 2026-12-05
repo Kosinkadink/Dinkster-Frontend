@@ -899,7 +899,7 @@ it('does not turn unavailable pack metadata into an empty installed pack list', 
   }))
   const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
   await settle()
-  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not read installed pack requests')
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not read pack requests')
   expect(document.body.textContent).not.toContain('Snapshot cannot report pack requests')
   expect(document.body.textContent).not.toContain('No packs installed')
   unavailable = false

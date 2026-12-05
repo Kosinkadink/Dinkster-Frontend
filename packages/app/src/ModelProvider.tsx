@@ -6,7 +6,7 @@ import RotateCw from 'lucide-solid/icons/rotate-cw'
 import KeyRound from 'lucide-solid/icons/key-round'
 import Save from 'lucide-solid/icons/save'
 import type { DinksterConnection, ModelProviderSignIn, ModelProviderStatus } from '@dinkster/client'
-import { createPageLoad, ProductPageLoad, ProductButton, ProductConfirmation, ProductField, ProductLink, ProductNotice, ProductTextInput, useProductStrings } from '@dinkster/ui'
+import { createPageLoad, ProductPageLoad, ProductReservedControl, ProductButton, ProductConfirmation, ProductField, ProductLink, ProductNotice, ProductTextInput, useProductStrings } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 import { pageLoadFailure } from './request-failure.js'
 
@@ -129,18 +129,21 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
     setToken('')
     void perform(() => connection.saveModelProviderToken(value))
   }
+  const Actions = (props: { reserve?: boolean }) => <div class="dinkster-actions">
+    <ProductButton icon={LogIn} disabled={busy()} onClick={() => void signIn()}>{message('modelProvider.signIn')}</ProductButton>
+    <ProductButton icon={RotateCw} disabled={busy()} onClick={refresh}>{message('modelProvider.refresh')}</ProductButton>
+    <ProductButton icon={KeyRound} disabled={busy()} onClick={() => { setFallback(!fallback()); setToken(''); setForgetting(false) }}>{message('modelProvider.fallback')}</ProductButton>
+    <Show when={props.reserve || status()?.configured || status()?.expired}><ProductButton icon={LogOut} disabled={busy()} onClick={() => { setForgetting(true); setFallback(false); setToken('') }}>{message('modelProvider.forget')}</ProductButton></Show>
+  </div>
   return <section class="dinkster-stack dinkster-model-provider" data-testid="model-provider">
     <h4 class="dinkster-heading">{message('modelProvider.title')}</h4>
-    <ProductPageLoad page={page} read={() => readStatus()} loadingLabel={strings.loading} presentation="inline" inert={working() && !!page.error()}>
     <Show when={error()}><ProductNotice tone="error" dismissLabel={message('modelProvider.dismiss')} onDismiss={() => setError(false)}>{message('modelProvider.error')}</ProductNotice></Show>
+    <ProductReservedControl layout="block" visible={false} fallback={<ProductPageLoad page={page} read={() => readStatus()} loadingLabel={strings.loading} presentation="inline" inert={working() && !!page.error()}>
     <p class="dinkster-description" role="status">{message(status()?.expired ? 'modelProvider.expired' : status()?.configured ? 'modelProvider.connected' : 'modelProvider.disconnected')}</p>
-    <Show when={!flow()}><div class="dinkster-actions">
-      <ProductButton icon={LogIn} disabled={busy()} onClick={() => void signIn()}>{message('modelProvider.signIn')}</ProductButton>
-      <ProductButton icon={RotateCw} disabled={busy()} onClick={refresh}>{message('modelProvider.refresh')}</ProductButton>
-      <ProductButton icon={KeyRound} disabled={busy()} onClick={() => { setFallback(!fallback()); setToken(''); setForgetting(false) }}>{message('modelProvider.fallback')}</ProductButton>
-      <Show when={status()?.configured || status()?.expired}><ProductButton icon={LogOut} disabled={busy()} onClick={() => { setForgetting(true); setFallback(false); setToken('') }}>{message('modelProvider.forget')}</ProductButton></Show>
-    </div></Show>
-    </ProductPageLoad>
+    <Show when={!flow()}><Actions /></Show>
+    </ProductPageLoad>}>
+      <div><p class="dinkster-description">{message('modelProvider.expired')}</p><Actions reserve /></div>
+    </ProductReservedControl>
     <Show when={flow()}>{(current) => <>
       <ProductNotice tone="info">{message('modelProvider.pending')}</ProductNotice>
       <Show when={current().method === 'device'}><div class="dinkster-stack"><span class="dinkster-description">{message('modelProvider.code')}</span><code class="dinkster-mono">{current().method === 'device' ? (current() as Extract<ModelProviderSignIn, { method: 'device' }>).userCode : ''}</code></div></Show>

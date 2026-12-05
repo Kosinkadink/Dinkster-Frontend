@@ -219,7 +219,7 @@ export function LibraryStorageSettings(props: {
         modified={false} resetLabel="" menuLabel={message('settingsPage.actions', { name: message('storageSettings.readFoldersWhileRunning') })}
         copyIdLabel={message('runtimeSettings.page.copyId')} onReset={() => {}} onCopyId={() => props.onCopyId?.('library-storage-reading')}
         menuItems={props.onCopyId ? [{ label: message('runtimeSettings.page.copyId'), description: 'library-storage-reading', onSelect: () => props.onCopyId?.('library-storage-reading') }] : []}>
-        <ProductPageAnswer page={load().readingPage} arrival="none" fallback={
+        <ProductReservedControl visible={false} fallback={<ProductPageAnswer page={load().readingPage} arrival="none" fallback={
           <Show when={!load().readingPage.error()}><span class="dinkster-setting-locked" role="status">{strings.loading}</span></Show>
         }>
         {() => <>
@@ -230,7 +230,7 @@ export function LibraryStorageSettings(props: {
           onChange={(enabled) => { void saveReading(enabled) }} />
         </Show>
         </>}
-        </ProductPageAnswer>
+        </ProductPageAnswer>}><span class="dinkster-setting-locked">{strings.loading}</span></ProductReservedControl>
       </ProductSettingRow>
       <p class="dinkster-settings-note"><ProductReservedControl visible={modelSettings()?.changesAllowed === false && !load().readingPage.error()} fallback={
         <Show when={load().readingPage.error()}>

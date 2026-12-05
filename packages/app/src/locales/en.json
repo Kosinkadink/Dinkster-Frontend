@@ -3294,7 +3294,7 @@
   "installations.sandbox.setupWsl": "Set up in WSL2",
   "installations.sandbox.nextStart": "Changes apply when the engine restarts.",
   "installations.sandbox.saved": "Sandbox setting saved",
-  "installations.sandbox.packsUnavailable": "Could not read installed pack requests",
+  "installations.sandbox.packsUnavailable": "Could not read pack requests",
   "installations.sandbox.packsLoading": "Reading pack requests",
   "installations.sandbox.packs": "Installed pack access",
   "installations.sandbox.noPacks": "No packs installed",

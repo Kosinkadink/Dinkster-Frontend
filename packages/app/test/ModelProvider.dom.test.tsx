@@ -18,7 +18,7 @@ function fixture() {
     cancelModelProviderSignIn: async () => ({ status: 'cancelled' }),
   }
   const root = document.createElement('div'); document.body.append(root)
-  const button = (label: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent === label)!
+  const button = (label: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent === label && !row.closest('[aria-hidden="true"]'))!
   return { connection, root, button }
 }
 
@@ -76,7 +76,7 @@ it('can forget expired credentials without replacing them', async () => {
   connection.forgetModelProvider = async () => { expired = false; return { provider: 'huggingface', configured: false } }
   const dispose = render(() => <ModelProvider connection={connection} />, root)
   try {
-    await vi.waitFor(() => expect(root.textContent).toContain('Sign-in expired.'))
+    await vi.waitFor(() => expect(root.querySelector('[role="status"]')?.textContent).toContain('Sign-in expired.'))
     button('Forget sign-in').click()
     ;[...root.querySelectorAll<HTMLButtonElement>('button')].reverse().find((row) => row.textContent === 'Forget sign-in')!.click()
     await vi.waitFor(() => expect(root.textContent).toContain('Not signed in on this engine.'))
