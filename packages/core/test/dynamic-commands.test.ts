@@ -1113,6 +1113,72 @@ describe('materializeFramesOf', () => {
 })
 
 describe('a count that shrinks', () => {
+  it('ignores retained inactive arrivals when synchronizing a saved count through a formula', () => {
+    const list = (name: string) => ({ kind: 'list', element: { kind: 'concrete', types: [name] } })
+    for (const [selected, count, expected] of [
+      ['images', 7, 7], ['latents', 7, 1], ['disconnected', 7, 1],
+      ['images', 0, 0], ['latents', 0, 1],
+    ] as const) {
+      const declarations = {
+        Source: { body: [{ kind: 'output', id: 'out', type: list('IMAGE'), listCount: count }] },
+        Pass: { body: [
+          { kind: 'typeChoice', id: 'source', required: true, typeVariable: 'T', default: 'images', variants: [
+            { key: 'images', type: list('IMAGE') }, { key: 'latents', type: list('LATENT') },
+          ] },
+          { kind: 'output', id: 'out', type: list('LATENT'), listCount: { formula: 'list_count(source)' } },
+        ] },
+        Count: { body: [
+          { kind: 'input', id: 'items', type: list('LATENT'), required: true },
+          { kind: 'input', id: 'count', type: { kind: 'concrete', types: ['INT'] }, pin: false, default: 2,
+            widget: { type: 'INT', options: { min: 0, max: 20 } }, listCountOf: 'items' },
+        ] },
+      }
+      const schemas = new Map(Object.entries(declarations).map(([type, wire]) => {
+        const parsed = parseDinksterSchema(type, wire as never)
+        if (parsed.schema === undefined) throw new Error(JSON.stringify(parsed.diagnostics))
+        return [type, parsed.schema] as const
+      }))
+      const resolve = (type: string) => schemas.get(type)
+      for (const projected of [false, true]) {
+        const body = graph({ id: projected ? 'body' : 'g0', nodes: {
+          ...(projected ? {} : { source: node('source', { type: 'Source' }) }),
+          pass: node('pass', { type: 'Pass', dynamic: { source: { selected: selected === 'images' ? 'images' : 'latents' } } }),
+          count: node('count', { type: 'Count', values: { count: 2 } }),
+        }, links: {
+          ...(projected || selected === 'disconnected' ? {} : {
+            arrival: { id: asLinkId('arrival'), from: port('source', 'out'), to: port('pass', 'source') },
+          }),
+          feed: { id: asLinkId('feed'), from: port('pass', 'out'), to: port('count', 'items') },
+        }, ...(projected ? { boundary: boundaryOf([{ id: 'in', binds: { kind: 'port', ...port('pass', 'source') } }], []) } : {}) })
+        const initial = doc(projected ? { body, g0: graph({ id: 'g0', nodes: {
+          source: node('source', { type: 'Source' }),
+          use: node('use', { type: '#body' }),
+          sibling: node('sibling', { type: '#body' }),
+        }, links: selected === 'disconnected' ? {} : {
+          arrival: { id: asLinkId('arrival'), from: port('source', 'out'), to: port('use', 'in') },
+        } }) } : { g0: body })
+        const store = new DocumentStore(initial, coreCommandRegistry([], resolve), 200, undefined,
+          () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+        const edit = projected
+          ? { command: 'occurrence.setListCount', params: { graphId: 'body', nodeId: 'count', instancePath: ['use'], inputId: 'count', value: 1 } }
+          : { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'count', inputId: 'count', value: 1 } }
+        expect(store.dispatch(edit).ok).toBe(true)
+        const saved = () => projected
+          ? store.doc.occurrenceListCounts?.[occurrenceKey({ instancePath: [asNodeId('use')], node: asNodeId('count') })]?.counts['count']
+          : store.doc.graphs['g0']!.nodes['count']!.values['count']
+        expect(saved()).toBe(expected)
+        if (projected) {
+          expect(store.doc.graphs['body']!.nodes['count']!.values['count']).toBe(2)
+          expect(Object.keys(store.doc.occurrenceListCounts ?? {})).toHaveLength(1)
+        }
+        expect(store.undo()).toBe(true)
+        expect(store.doc).toEqual(initial)
+        expect(store.redo()).toBe(true)
+        expect(saved()).toBe(expected)
+      }
+    }
+  })
+
   it('stores a declared list count in the causing edit, preserves wired positions and undoes once', () => {
     const listType = { kind: 'list' as const, element: { kind: 'concrete' as const, name: 'STRING' } }
     const source = { ...schemaOf([{

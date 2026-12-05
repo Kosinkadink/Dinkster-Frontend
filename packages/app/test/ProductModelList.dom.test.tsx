@@ -370,4 +370,31 @@ describe('ProductModelList', () => {
       dispose()
     }
   })
+
+  it('renders large model lists in pages and loads more on keyboard End navigation', async () => {
+    const many: ProductModel[] = Array.from({ length: 150 }, (_, index) => ({
+      id: `m-${index}`,
+      name: `model-${String(index).padStart(3, '0')}.safetensors`,
+      kind: 'Diffusion model',
+      versions: [{ id: `v-${index}`, name: 'default', size: '1 GB', state: 'installed' as const }],
+    }))
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(
+      () => <ProductModelList label="Large library" models={many} pageSize={25} />,
+      root,
+    )
+    try {
+      const buttons = () => root.querySelectorAll<HTMLButtonElement>('button.dinkster-row-main')
+      expect(buttons()).toHaveLength(25)
+      buttons()[0]!.focus()
+      buttons()[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
+      await Promise.resolve()
+      expect(buttons()).toHaveLength(150)
+      expect(document.activeElement).toBe(buttons()[149])
+    } finally {
+      dispose()
+      root.remove()
+    }
+  })
 })

@@ -77,13 +77,19 @@ export async function mountAssetSources(
       if (assetKindMatches(mount.kind, kind)) return mount
       if (!kind.startsWith('model/')) return undefined
       // A file in this typed model folder can take another typed folder's
-      // canonical kind when it is the same file, so this mount is probed.
+      // canonical kind when it is the same file, so this mount is checked.
     } else if (kind.startsWith('model/')) {
       // A plain mount is not a model location: its model files are never a
       // model picker's choices, even with a kind read from a folder name.
       return undefined
     }
-    // Any other mount must prove it currently contains the requested kind.
+    if (mount.state === 'ready') {
+      if (mount.entryCount === 0) return undefined
+      if (mount.kinds !== undefined) {
+        return mount.kinds.some((entryKind) => assetKindMatches(entryKind, kind)) ? mount : undefined
+      }
+    }
+    // Scanning mounts or older backends without mount.kinds prove matching entries.
     // One failed probe hides only that unproven source; it must not suppress
     // independently matching typed mounts.
     const page = await connection.listMountEntries(mount.id, { path: '', recursive: true, limit: 1, kind }).catch(() => undefined)

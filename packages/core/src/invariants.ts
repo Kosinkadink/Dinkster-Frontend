@@ -749,7 +749,10 @@ function checkRegion(
         binding.kind === 'port' && binding.node === node.id && binding.port === id))
 
   for (const id of elements) {
-    if (!inputIds.has(id)) report('error', 'doc.region.elementPortUndeclared', `element port '${id}' is not a boundary input`, id, 'input')
+    const match = matchBoundaryItem(boundaryItems(body.boundary, 'inputs'), { port: id })
+    if (!match.ok || (match.item.binds.kind === 'construct' &&
+        (region.kind !== 'repeat' || id === match.item.id)))
+      report('error', 'doc.region.elementPortUndeclared', `element port '${id}' is not a boundary input`, id, 'input')
     if (states.has(id)) report('error', 'doc.region.portRoleOverlap', `input '${id}' is both an element and state port`, id, 'input')
     const boundary = boundaryItems(body.boundary, 'inputs').find((item) => item.id === id)
     if (boundary?.promoted === true) {

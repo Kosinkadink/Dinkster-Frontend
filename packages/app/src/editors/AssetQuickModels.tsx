@@ -24,7 +24,7 @@ export function AssetQuickModels(props: {
 }) {
   const message = useAppMessage()
   const [folder, setFolder] = createSignal('')
-  const models = createModelInventory({ connection: () => props.connection, folder })
+  const models = createModelInventory({ connection: () => props.connection, folder, kind: () => props.kind })
   const shown = createMemo(() => models.visible(props.kind, props.query()))
   const held = () => {
     const initial = props.initial
@@ -34,18 +34,26 @@ export function AssetQuickModels(props: {
   const selected = createMemo(() => {
     const digest = held()
     if (digest === undefined) return []
-    return rows().flatMap((row) => row.versions.flatMap((version) => {
-      const found = models.resolve(shown(), row.id, version.id)
-      return found !== undefined && models.localRef(found.model, found.variant)?.digest === digest ? [{ modelId: row.id, versionId: version.id }] : []
-    }))
+    return shown().flatMap((model) => {
+      const modelId = JSON.stringify([model.kind, model.logicalId])
+      return model.variants.flatMap((variant) =>
+        models.localRef(model, variant)?.digest === digest
+          ? [{ modelId, versionId: models.versionId(variant) }]
+          : [],
+      )
+    })
   })
+  const selectedSet = createMemo(() => new Set(selected().map((item) => `${item.modelId}\0${item.versionId}`)))
   // A model with one version says only its size, not its precision. A model
   // with several says which version is in use and its size, only when one is.
-  const lines = createMemo((): readonly ProductModel[] => rows().map((row) => {
-    if (row.versions.length === 1) return { ...row, versions: row.versions.map(({ precision: _precision, ...version }) => version) }
-    const inUse = row.versions.find((version) => selected().some((item) => item.modelId === row.id && item.versionId === version.id))
-    return inUse === undefined ? row : { ...row, facts: [inUse.name, inUse.size].filter(Boolean).join(', ') }
-  }))
+  const lines = createMemo((): readonly ProductModel[] => {
+    const picked = selectedSet()
+    return rows().map((row) => {
+      if (row.versions.length === 1) return { ...row, versions: row.versions.map(({ precision: _precision, ...version }) => version) }
+      const inUse = row.versions.find((version) => picked.has(`${row.id}\0${version.id}`))
+      return inUse === undefined ? row : { ...row, facts: [inUse.name, inUse.size].filter(Boolean).join(', ') }
+    })
+  })
   const places = () => [{ id: '', label: message('assets.place.all') },
     ...models.locations().map((location) => ({ id: location.id, label: assetPlaceLabel(location.id, message) }))]
   const failure = () => models.loadFailed() ?? models.partialError()
