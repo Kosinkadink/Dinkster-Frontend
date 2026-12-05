@@ -1492,10 +1492,7 @@ test('node buttons keep entered availability and edits when opened in place', as
     await page.evaluate(async (view) => {
       const app = window.__dinksterTest!.app
       const doc = structuredClone(app.activeTab()!.store.doc)
-      const body = doc.graphs.g0!
-      body.id = 'body' as never
-      body.name = 'Button tools'
-      body.boundary = { body: [] }
+      const body = { ...doc.graphs.g0!, id: 'body', name: 'Button tools', boundary: { body: [] } }
       doc.graphs = {
         body,
         g0: { id: 'g0', name: 'Root', nodes: { box: { id: 'box', type: '#body', values: {} } }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 },
