@@ -8532,14 +8532,21 @@ export class AppState {
   }
 
   /** Joinable workflows and, when enabled, this project's Boards. */
-  async listCollabSessions(): Promise<readonly CollabSessionDescriptor[]> {
+  async listCollabSessions(kind?: 'workflow' | 'board'): Promise<readonly CollabSessionDescriptor[]> {
     const backend = this.collabBackend()
     if (backend === undefined) return []
+    if (kind === 'workflow') {
+      return (await this.collabTransport.list(backend.baseUrl, COLLAB_SCOPE))
+        .filter((descriptor) => (descriptor.documentKind ?? 'workflow') === 'workflow')
+    }
+    if (kind === 'board') {
+      return this.settings.get<boolean>('features.board.enabled') ? this.boards.discover() : []
+    }
     const [workflows, boards] = await Promise.all([
-      this.collabTransport.list(backend.baseUrl, COLLAB_SCOPE),
-      this.settings.get<boolean>('features.board.enabled') ? this.boards.discover() : [],
+      this.listCollabSessions('workflow'),
+      this.listCollabSessions('board'),
     ])
-    return [...workflows.filter((descriptor) => (descriptor.documentKind ?? 'workflow') === 'workflow'), ...boards]
+    return [...workflows, ...boards]
   }
 
   /**
