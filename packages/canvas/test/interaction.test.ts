@@ -933,6 +933,67 @@ it('moves and resizes persisted groups inside nested frames without adopting cov
   harness.controller.dispose()
 })
 
+it('connects an outside source to a member of an already exposed construct without creating a sibling pin', () => {
+  const source: NodeSchema = { type: 'Source', displayName: 'Source', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'output', id: 'image', type: { kind: 'concrete', name: 'IMAGE' } }] }
+  const list: NodeSchema = { type: 'List', displayName: 'List', category: 'test', source: 'v3', isOutputNode: false, body: [
+    { kind: 'group', id: 'images', keys: { kind: 'numbered', prefix: 'image', start: 0, pad: 0 }, grows: 'filled', minMembers: 1,
+      member: [{ kind: 'input', id: 'value', type: { kind: 'concrete', name: 'IMAGE' }, optional: false }] },
+  ] }
+  for (const depth of [1, 2]) {
+    const graph = (id: string, nodes: unknown, body?: unknown) => ({ id, name: id, nodes, links: {}, nets: {}, reroutes: {}, nextOrdinal: 10,
+      ...(body === undefined ? {} : { boundary: { body } }) })
+    const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'exposed-member-crossing', root: 'root', graphs: {
+      root: graph('root', {
+        ...Object.fromEntries([0, 1, 2].map((index) => [`outside${index}`, { id: `outside${index}`, type: 'Source', values: {} }])),
+        frame: { id: 'frame', type: depth === 1 ? '#body' : '#wrapper', values: {} },
+      }),
+      body: graph('body', { list: { id: 'list', type: 'List', values: {} } },
+        [{ kind: 'input', id: 'exposed', binds: { kind: 'construct', node: 'list', port: 'images' } }]),
+      ...(depth === 1 ? {} : { wrapper: graph('wrapper', { nested: { id: 'nested', type: '#body', values: {} } },
+        [{ kind: 'input', id: 'exposed', binds: { kind: 'construct', node: 'nested', port: 'exposed' } }]) }),
+    }, view: { graphs: {
+      root: { nodes: { ...Object.fromEntries([0, 1, 2].map((index) => [`outside${index}`, { position: { x: 0, y: index * 200 } }])),
+        frame: { position: { x: 400, y: 0 }, frame: { open: true } } } },
+      wrapper: { nodes: { nested: { position: { x: 40, y: 40 }, frame: { open: true } } } },
+      body: { nodes: { list: { position: { x: 80, y: 80 } } } },
+    } } })
+    expect(loaded.document, JSON.stringify(loaded)).toBeDefined()
+    const document = loaded.document!
+    const resolve = (type: string) => type === 'List' ? list : type === 'Source' ? source : undefined
+    const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
+      () => ({ kind: 'initial', schemaResolverFor: (doc) => documentResolver(doc, resolve) }))
+    for (const index of [0, 1, 2]) {
+      const scene = buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, resolve), tokens: defaultTokens,
+        measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      const inner = scene.nodes.find((node) => node.source?.nodeId === 'list')!
+      const input = inner.layout.pins.find((pin) => pin.portId === `images.image${index}.value`)!
+      expect(input, `${depth}/${index}: ${JSON.stringify(inner.layout.pins)}`).toBeDefined()
+      const from = { node: `outside${index}`, port: 'image' }
+      const connect: CommandInvocation = { command: 'link.connect', params: { graphId: 'root', from,
+        to: { node: inner.id, port: input.portId } } }
+      const invocation: CommandInvocation = input.materialize === undefined ? connect : { command: 'batch', params: { invocations: [
+        { command: 'dynamic.materialize', params: { graphId: 'root', nodeId: inner.id, frames: input.materialize as unknown as Json } },
+        connect as unknown as Json,
+      ] } }
+      expect(store.dispatch(commandForScene(scene, commandForScene(scene, invocation), store.doc)).ok).toBe(true)
+    }
+    expect(Object.values(store.doc.graphs.root!.links).map(({ from, to }) => ({ from, to }))).toEqual([0, 1, 2].map((index) =>
+      ({ from: { node: `outside${index}`, port: 'image' }, to: { node: 'frame', port: `exposed.image${index}.value` } })))
+    expect(store.doc.graphs.body!.boundary).toEqual(document.graphs.body!.boundary)
+    expect(store.doc.graphs.body!.links).toEqual({})
+    expect(store.doc.graphs.body!.nodes.list).toEqual(document.graphs.body!.nodes.list)
+    expect(store.doc.graphs.root!.nodes.frame!.dynamic?.exposed?.members).toEqual(['image0', 'image1', 'image2'])
+    if (depth === 2) expect(store.doc.graphs.wrapper).toEqual(document.graphs.wrapper)
+    expect(store.undo()).toBe(true)
+    expect(Object.keys(store.doc.graphs.root!.links)).toHaveLength(2)
+    expect(store.redo()).toBe(true)
+    const reopened = loadDocument(JSON.parse(JSON.stringify(store.doc))).document!
+    expect(Object.values(reopened.graphs.root!.links).map((link) => link.to)).toEqual([0, 1, 2].map((index) =>
+      ({ node: 'frame', port: `exposed.image${index}.value` })))
+  }
+})
+
 it('connects through nested frame edges atomically and reuses their boundary pins', () => {
   const schema: NodeSchema = { type: 'Amount', displayName: 'Amount', category: 'test', source: 'v3', isOutputNode: false,
     body: [{ kind: 'input', id: 'amount', type: { kind: 'concrete', name: 'INT' }, optional: false },
