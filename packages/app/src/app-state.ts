@@ -7759,7 +7759,7 @@ export class AppState {
     origin: 'edit' | 'automatic' = 'edit', yieldControl?: () => Promise<void>): CommandOutcome | Promise<CommandOutcome> {
     if (isReadOnlyTab(tab) && !this.frozenPresentationCommand(invocation)) return this.refuseFrozenEdit(tab)
     if (origin === 'edit') invocation = this.withListCountAnswers(tab, invocation)
-    const editsFrame = (edit: CommandInvocation): boolean => edit.command.startsWith('boundary.') || edit.command === 'view.setSubgraphFrame' ||
+    const editsFrame = (edit: CommandInvocation): boolean => edit.command.startsWith('boundary.') || edit.command === 'view.setSubgraphFrame' || edit.command === 'subgraph.extract' ||
       edit.command === 'batch' && Array.isArray((edit.params as JsonObject)?.invocations) &&
         ((edit.params as JsonObject).invocations as unknown as CommandInvocation[]).some(editsFrame)
     const before = tab.store.doc
