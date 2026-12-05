@@ -364,21 +364,21 @@ export function documentNodeResolver(
     }
   }
   const derive = (graphId: string, node: NodeData, instancePath: readonly NodeId[] | undefined, defId: string) => {
-    const key = JSON.stringify([graphId, node.id, instancePath, node.dynamic, node.values])
+    const def = doc.graphs[defId]
+    const exposedKinds = Object.fromEntries(boundaryItems(def?.boundary, 'inputs').flatMap((item) => {
+      const selected = node.dynamic?.[item.id]?.selected
+      return item.binds.kind === 'port' && !item.alsoBinds?.length && selected !== undefined
+        ? [[item.id, { selected }]] : []
+    }))
+    const key = JSON.stringify([graphId, node.id, instancePath, exposedKinds])
     const cached = cache.get(key)
     if (cached !== undefined) return cached
-    const def = doc.graphs[defId]
     if (!def) {
       const missing = { schema: undefined, displaySchema: undefined, diagnostics: [] }
       cache.set(key, missing)
       return missing
     }
     const childPath = instancePath === undefined ? undefined : [...instancePath, node.id]
-    const exposedKinds = Object.fromEntries(boundaryItems(def.boundary, 'inputs').flatMap((item) => {
-      const selected = node.dynamic?.[item.id]?.selected
-      return item.binds.kind === 'port' && !item.alsoBinds?.length && selected !== undefined
-        ? [[item.id, { selected }]] : []
-    }))
     const projected = Object.keys(exposedKinds).length === 0 ? undefined
       : projectConstructs(def, { values: {}, dynamic: exposedKinds }, (inner) => resolveNode(def.id, inner, childPath))
     const effectiveDef = projected === undefined || projected.dynamic.size === 0 ? def : {
@@ -1234,7 +1234,6 @@ function compileImpl(
     const ctx = occCtxByPath.get(pathKey(path))
     const state = ctx === undefined ? node : { ...node,
       ...(ctx.overlays.has(node.id) ? { dynamic: ctx.overlays.get(node.id)! } : {}),
-      values: valuesAt(ctx, node) ?? node.values,
     }
     const row = scopeRowsOf(resolveNode(defId, state, path)?.body ?? []).find((row) => 'id' in row && row.id === itemId)
     return row?.kind === 'input' || row?.kind === 'output' ? row.unavailable : undefined
