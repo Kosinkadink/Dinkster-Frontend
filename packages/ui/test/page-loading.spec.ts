@@ -159,7 +159,7 @@ test('replacing a pending read keeps an already visible loading sign until its m
   ).toBeVisible()
 })
 
-test('the content frame stays fixed, centres loading, and retains the last answer below a failed refresh and retry', async ({
+test('the content frame stays fixed, centres loading, and retains the last answer above a failed refresh and retry', async ({
   page,
 }) => {
   const section = page.getByRole('region', { name: 'Page loading' })
@@ -205,7 +205,7 @@ test('the content frame stays fixed, centres loading, and retains the last answe
   const answerBounds = await answer.boundingBox()
   expect(retryBounds!.y).toBeGreaterThanOrEqual(alertBounds!.y)
   expect(retryBounds!.y + retryBounds!.height).toBeLessThanOrEqual(alertBounds!.y + alertBounds!.height)
-  expect(alertBounds!.y + alertBounds!.height).toBeLessThan(answerBounds!.y)
+  expect(answerBounds!.y + answerBounds!.height).toBeLessThan(alertBounds!.y)
   expect(await frame.boundingBox()).toEqual(bounds)
   await retry.click()
   await page.clock.runFor(200)

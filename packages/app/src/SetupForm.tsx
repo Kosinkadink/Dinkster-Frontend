@@ -20,7 +20,7 @@ export type SetupStatus = 'not-set-up' | 'setting-up'
 
 /** The projects page and empty editor use the same process-owned setup job. */
 export function SetupForm(props: {
-  readonly surface: 'projects' | 'editor'
+  readonly surface: 'projects' | 'editor' | 'dialog'
   readonly initialHost?: 'wsl' | undefined
   readonly onInstallation?: (installation: NonNullable<SetupJob['installation']>) => void
   readonly onStatusChange?: ((status: SetupStatus | undefined) => void) | undefined
@@ -222,8 +222,10 @@ export function SetupForm(props: {
       <Show when={setup.plan()}>
         {(plan) => <section class="setup-form">
           <Show when={props.surface === 'editor'}><ProductBrandMark /></Show>
+          <Show when={props.surface !== 'dialog'}>
           <Show when={props.surface === 'projects'} fallback={<h1 class="dinkster-title">{message('setup.editorTitle')}</h1>}>
             <ProductProjectHeader title={message('projects.setup.title')} />
+          </Show>
           </Show>
           <Show when={wslSupported()}><ProductField label={message('installations.host')} layout="responsive">{() =>
             <Show when={!busy() && canChange()} fallback={<span>{isWsl() ? 'WSL2' : 'Windows'}</span>}>

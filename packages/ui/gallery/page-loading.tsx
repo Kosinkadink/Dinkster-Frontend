@@ -1,4 +1,4 @@
-import { createSignal, createUniqueId } from 'solid-js'
+import { createSignal, createUniqueId, Show } from 'solid-js'
 import {
   createPageLoad,
   ProductButton,
@@ -11,6 +11,10 @@ import {
   ProductProjectSection,
   ProductProjectsView,
   ProductSection,
+  ProductPanelMessage,
+  ProductInlineProblem,
+  ProductTile,
+  ProductTileGrid,
 } from '../src/index.js'
 
 export function PageLoadingGallery(props: { activity: string }) {
@@ -90,6 +94,25 @@ export function PageLoadingGallery(props: { activity: string }) {
             </p>
           )}
         </ProductPageAnswer>
+      </ProductSection>
+      <ProductSection title="Independent project sections">
+        <ProductProjectSection title="Workflows">
+          <Show when={page.value()} fallback={<ProductPanelMessage message={page.error() ? 'Could not read workflows' : 'Reading workflows'} />}>
+            <ProductTileGrid size="wide">
+              <ProductTile label="Evening study" caption="Evening study" empty={<>Workflow</>} onClick={() => {}} />
+              <ProductTile label="Lighting study" caption="Lighting study" empty={<>Workflow</>} onClick={() => {}} />
+              <ProductTile label="Material study" caption="Material study" empty={<>Workflow</>} onClick={() => {}} />
+            </ProductTileGrid>
+          </Show>
+        </ProductProjectSection>
+        <Show when={page.value()}><ProductProjectSection title="Latest outputs">
+          <ProductTileGrid size="narrow">
+            <ProductTile label="Evening result.png" disabled empty={<><span>Evening result.png</span>
+              <span>{page.error() ? undefined : 'Reading...'}</span></>} onClick={() => {}} />
+          </ProductTileGrid>
+          <ProductInlineProblem message={page.error() ? 'Could not check output files' : undefined}
+            onRetry={() => { void read(80) }} />
+        </ProductProjectSection></Show>
       </ProductSection>
     </>
   )
