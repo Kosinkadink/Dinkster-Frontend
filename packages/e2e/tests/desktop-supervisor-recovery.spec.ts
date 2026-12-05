@@ -118,19 +118,27 @@ test('project opening distinguishes unanswered Dinkster from an installation sta
   }
 })
 
-test('Projects and editor discovery stay usable while setup planning is unresolved', async ({ page }) => {
+test('Projects and editor discovery do not plan setup for inactive jobs', async ({ page }) => {
   const project = { id: 'default', name: 'Bookshop diorama', created: '2026-01-01T00:00:00Z', revision: 1, deleted: false }
   let retained: null | { state: string } = null
+  let planningRequests = 0
   let finishPlan!: () => void
   const planning = new Promise<void>((resolve) => { finishPlan = resolve })
   await page.route('**/supervisor/status', (route) => route.fulfill({ json: {
     protocol: 1, role: 'home', state: 'stopped', installations: 1,
   } }))
+  await page.route('**/supervisor/projects/default/installation', (route) => route.fulfill({ json: { root: '/installs/bookshop' } }))
+  await page.route('**/supervisor/engine', (route) => route.fulfill({ json: {
+    protocol: 1, role: 'home', state: 'stopped', open: { root: '/installs/bookshop', engine: 'main' },
+  } }))
   await page.route('**/supervisor/installations', (route) => route.fulfill({ json: {
     installations: [{ root: '/installs/bookshop' }],
   } }))
   await page.route('**/supervisor/setup**', async (route) => {
-    if (new URL(route.request().url()).pathname === '/supervisor/setup') await planning
+    if (new URL(route.request().url()).pathname === '/supervisor/setup') {
+      planningRequests++
+      await planning
+    }
     return route.fulfill({ json: { activeJob: retained } })
   })
   await page.route('**/api/**', (route) => {
@@ -149,6 +157,7 @@ test('Projects and editor discovery stay usable while setup planning is unresolv
       await page.goto('/?dinksterProject=default')
       await expect(page.getByTestId('engine-start')).toBeVisible()
       await expect(page.getByTestId('setup-form')).toBeHidden()
+      expect(planningRequests).toBe(0)
     }
   } finally {
     finishPlan()
