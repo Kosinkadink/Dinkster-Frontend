@@ -352,6 +352,7 @@ it('keeps recorded facts with their selected installation through late replies, 
   }) }} />, document.body)
   await settle()
   const summary = () => document.querySelector('.dinkster-project-header')!
+  expect(summary().textContent).toContain('Loading')
   expect(summary().textContent).not.toContain('Reading project usage')
   expect(summary().textContent).not.toContain('used by')
   expect(document.querySelector('[aria-label="About this installation"]')?.textContent).toContain(stable.root)
@@ -445,7 +446,7 @@ it('keeps recorded facts with their selected installation through late replies, 
   expect(sizeFailures.some((failure) => failure.path === '/supervisor/installations/space'
     && failure.serverMessage === 'Allocation cannot be measured')).toBe(true)
   expect(facts().textContent).toContain('0.3.7')
-  expect(facts().textContent).not.toContain('Not known')
+  expect(facts().textContent).toContain('Not known')
   sizeUnavailable = false
   size = 2 * 1024 ** 3
   document.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
@@ -484,12 +485,12 @@ it('keeps recorded facts with their selected installation through late replies, 
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('No access to usage')
   expect(summary().querySelector('[role="alert"]')?.textContent).toContain('No access to usage')
   expect(document.querySelector('[role="alert"] button')).toBeNull()
-  expect(summary().textContent).not.toContain('used by')
+  expect(summary().textContent).toContain('used by 1 project')
   expect(facts().textContent).toContain('2 GB')
   sizeUnavailable = true
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
-  expect(facts().textContent).not.toContain('2 GB')
+  expect(facts().textContent).toContain('2 GB')
   expect(facts().querySelector('[role="alert"]')?.textContent).toBe('No access')
   expect(facts().querySelector('[role="alert"] button')).toBeNull()
   dispose()
@@ -555,15 +556,24 @@ it('offers setup only after a failed installations read recovers to a known empt
   dispose()
 })
 
-it('reveals saved sandbox controls only with the installed-pack answer', async () => {
+it('shows saved sandbox authority independently of pack metadata and restart facts', async () => {
   let finishPacks!: (response: Response) => void
-  vi.stubGlobal('fetch', vi.fn(async (input) => String(input).includes('/readiness')
-    ? Response.json({ sandboxPacks: true, available: true, detail: '' })
-    : new Promise<Response>((resolve) => { finishPacks = resolve })))
-  const dispose = render(() => <InstallationSandbox root="/installation" engine="main" />, document.body)
+  let finishFacts!: (response: Response) => void
+  vi.stubGlobal('fetch', vi.fn(async (input) => {
+    if (String(input).includes('/readiness')) return Response.json({ sandboxPacks: true, available: true, detail: '' })
+    if (String(input).includes('/facts')) return new Promise<Response>((resolve) => { finishFacts = resolve })
+    return new Promise<Response>((resolve) => { finishPacks = resolve })
+  }))
+  const dispose = render(() => <InstallationSandbox root="/installation" engine="main" onRestart={async () => {}} />, document.body)
   try {
     await settle()
-    expect(document.querySelector('[role="switch"]')).toBeNull()
+    expect(document.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true')
+    expect(document.body.textContent).not.toContain('No packs installed')
+    expect(document.body.textContent).not.toContain('Changes apply when the engine restarts.')
+    finishFacts(Response.json({}, { status: 503 }))
+    await settle()
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not load installation facts')
+    expect(document.querySelector<HTMLButtonElement>('[role="switch"]')?.disabled).toBe(false)
     finishPacks(Response.json({ available: true, packs: [
       { pack: 'image-tools', graphicsCard: { requested: true, granted: true }, internetAddresses: [] },
     ] }))
@@ -571,6 +581,12 @@ it('reveals saved sandbox controls only with the installed-pack answer', async (
     expect(document.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true')
     expect(document.body.textContent).toContain('image-tools')
     expect(document.querySelector('table')?.textContent).toContain('Uses it')
+    document.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
+    finishFacts(Response.json({ engines: [{ name: 'main', state: 'ready', sandboxPacks: false }] }))
+    await settle()
+    expect(document.querySelector('[role="alert"]')).toBeNull()
+    expect(document.body.textContent).toContain('Changes apply when the engine restarts.')
+    expect(document.body.textContent).toContain('image-tools')
   } finally { dispose() }
 })
 
@@ -653,7 +669,8 @@ it('reads saved sandbox authority per installation and keeps unavailable prerequ
   enable.click()
   enable.click()
   expect(writes).toBe(1)
-  expect(toggle()).toBeNull()
+  expect(toggle()).toBe(enable)
+  expect(toggle().disabled).toBe(true)
   expect([...document.querySelectorAll('button')].some((button) => button.textContent === 'Check again')).toBe(false)
   finishWrite()
   await settle()
@@ -673,7 +690,7 @@ it('reads saved sandbox authority per installation and keeps unavailable prerequ
   expect(document.querySelector('details p')?.textContent).toBe(detail)
   expect(document.body.textContent?.split(detail)).toHaveLength(2)
   toggle().click()
-  expect(toggle()).toBeNull()
+  expect(toggle().disabled).toBe(true)
   finishWrite()
   await settle()
   expect(toggle()).toBeNull()
@@ -2003,7 +2020,7 @@ it.each(['stop', 'restart'] as const)('%s targets only the selected open engine 
     engineAction.click()
     expect(posts).toBe(1)
     expect(button('Stop')).toBeUndefined()
-    expect(button('Restart engine')).toBeUndefined()
+    expect(button('Restart engine')?.disabled).toBe(true)
     expect(document.querySelector('button[aria-label="Installation actions"]')).toBeNull()
     expect(button('Restore')).toBeUndefined()
     engine = 'ready'

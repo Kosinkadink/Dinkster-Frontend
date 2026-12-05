@@ -29,7 +29,6 @@ interface Pack {
 
 interface Readiness {
   readonly sandboxPacks: boolean
-  readonly restartRequired: boolean
   readonly available: boolean
   readonly detail: string
   readonly platform?: 'windows' | 'linux' | 'macos' | 'linux-wsl' | 'unknown'
@@ -45,6 +44,7 @@ export function InstallationSandbox(props: {
 }) {
   const message = useAppMessage()
   const readiness = createPageLoad<Readiness>()
+  const running = createPageLoad<{ engines: readonly { name: string; state: string; sandboxPacks?: boolean }[] }>()
   const packs = createPageLoad<readonly Pack[]>()
   const [changing, setChanging] = createSignal(false)
   const [error, setError] = createSignal<string>()
@@ -61,32 +61,23 @@ export function InstallationSandbox(props: {
     return response.json()
   }
   const readReadiness = retainedPageRead(fetch, JSON.stringify(['installation-sandbox', props.root, props.engine, Boolean(props.onRestart)]), async () => {
-    const statusRead = Promise.all([
-      request<Omit<Readiness, 'restartRequired'>>(`sandbox/readiness?${new URLSearchParams({ root: props.root })}`),
-      props.onRestart
-        ? request<{ engines: readonly { name: string; state: string; sandboxPacks?: boolean }[] }>(`facts?${new URLSearchParams({ root: props.root })}`)
-        : Promise.resolve({ engines: [] }),
-    ]).catch((failure) => { throw pageLoadFailure(failure, message('installations.sandbox.readFailed')) })
-    const packRead = packs.load(async () => {
-      const result = await readPacks().then((value) => ({ value }), (error: unknown) => ({ error }))
-      await statusRead
-      if ('error' in result) throw result.error
-      return result.value
-    }, { cache: readPacks.retained })
-    const [status, facts] = await statusRead
-    const windows = status.status === 'ok' && status.platform === 'windows' && status.mechanism === 'windows-process-container'
-    if (status.sandboxPacks && !(windows && !status.available)) await packRead
-    const running = facts.engines.find((engine) => engine.name === props.engine && (engine.state === 'ready' || engine.state === 'starting'))
-    return { ...status, restartRequired: running !== undefined && (running.sandboxPacks === true) !== status.sandboxPacks }
-  }, () => !packs.error())
+    return request<Readiness>(`sandbox/readiness?${new URLSearchParams({ root: props.root })}`)
+      .catch((failure) => { throw pageLoadFailure(failure, message('installations.sandbox.readFailed')) })
+  })
+  const readRunning = retainedPageRead(fetch, JSON.stringify(['installation-sandbox-running', props.root, props.engine]), async () => {
+    return request<{ engines: readonly { name: string; state: string; sandboxPacks?: boolean }[] }>(`facts?${new URLSearchParams({ root: props.root })}`)
+      .catch((failure) => { throw pageLoadFailure(failure, message('installations.factsReadFailed')) })
+  })
   const readPacks = retainedPageRead(fetch, JSON.stringify(['installation-sandbox-packs', props.root, props.engine]), async () => {
     const result = await request<{ available: boolean; packs: readonly Pack[] | null; message?: string }>(`packs?${query()}`)
       .catch((failure) => { throw pageLoadFailure(failure, message('installations.sandbox.packsUnavailable')) })
     if (!result.available || result.packs === null) throw new Error(message('installations.sandbox.packsUnavailable'))
     return result.packs
   })
-  const refresh = async () => {
-    await readiness.load(readReadiness)
+  const refresh = () => {
+    void packs.load(readPacks)
+    if (props.onRestart) void running.load(readRunning)
+    return readiness.load(readReadiness)
   }
   void refresh()
 
@@ -101,7 +92,7 @@ export function InstallationSandbox(props: {
   }
 
   async function change(enabled: boolean) {
-    if (changing() || readiness.pending()) return
+    if (changing() || readiness.pending() || readiness.error()) return
     setChanging(true)
     setError(undefined)
     try {
@@ -130,6 +121,8 @@ export function InstallationSandbox(props: {
             const windows = status.status === 'ok' && status.platform === 'windows' && status.mechanism === 'windows-process-container'
             const switchAvailable = !(windows && !status.available) && (status.available || status.sandboxPacks)
             const optionalUnavailable = !windows && !status.available && !status.sandboxPacks
+            const restartRequired = () => running.value()?.engines.some((engine) => engine.name === props.engine
+              && (engine.state === 'ready' || engine.state === 'starting') && (engine.sandboxPacks === true) !== status.sandboxPacks)
             const cause = detail.startsWith('pack sandbox requires bubblewrap user and PID namespaces;') ? 'namespaces'
               : detail.startsWith('AppArmor restricts') ? 'apparmor'
               : detail.startsWith('user namespaces are disabled') ? 'namespaces'
@@ -146,14 +139,15 @@ export function InstallationSandbox(props: {
             </>
             return <div class="dinkster-stack">
             <div class={optionalUnavailable ? 'dinkster-project-section-header' : 'dinkster-actions'}>
-              <Show when={switchAvailable && !changing() && !readiness.pending() && !readiness.error()}>
+              <Show when={switchAvailable}>
                 <ProductSwitch label={message('installations.sandbox.switch')} checked={status.sandboxPacks}
+                  disabled={changing() || readiness.pending() || !!readiness.error()}
                   onChange={(next) => { void change(next) }} />
               </Show>
               <span>{message('installations.sandbox.switch')}</span>
               <Show when={optionalUnavailable}><span class="dinkster-description">{message('installations.sandbox.unavailableComputer')}</span></Show>
             </div>
-            <Show when={windows && !status.available || switchAvailable && !status.sandboxPacks && !changing() && !readiness.pending() && !readiness.error()}><p class="dinkster-description">{message('installations.sandbox.explanation')}</p></Show>
+            <Show when={windows && !status.available || switchAvailable && !status.sandboxPacks}><p class="dinkster-description">{message('installations.sandbox.explanation')}</p></Show>
             <Show when={windows && status.available && status.sandboxPacks}><p class="dinkster-description">{message('installations.sandbox.windowsLimits')}</p></Show>
             <Show when={windows && !status.available}>
               <p class="dinkster-description">{message('installations.sandbox.windowsUnavailable')}</p>
@@ -184,23 +178,25 @@ export function InstallationSandbox(props: {
                       ? 'installations.sandbox.unknown' : pack.graphicsCard.requested ? 'installations.sandbox.usesGraphics' : 'installations.sandbox.noGraphics') },
                     { label: message('installations.sandbox.internet'), cell: (pack) => <Show when={pack.internetAddresses !== null}
                       fallback={message('installations.sandbox.unknown')}>
-                      <Show when={!changing() && !packs.pending() && !packs.error()}
-                        fallback={message('installations.sandbox.addresses', { count: pack.internetAddresses!.length })}>
-                        <ProductButton density="panel" icon={Globe}
-                          ref={(button) => { addressButtons.set(pack.pack, button) }} onClick={() => setOpened(pack.pack)}>{message('installations.sandbox.addresses', { count: pack.internetAddresses!.length })}</ProductButton>
-                      </Show>
+                      <ProductButton density="panel" icon={Globe}
+                        disabled={changing() || packs.pending() || !!packs.error()}
+                        ref={(button) => { addressButtons.set(pack.pack, button) }} onClick={() => setOpened(pack.pack)}>{message('installations.sandbox.addresses', { count: pack.internetAddresses!.length })}</ProductButton>
                     </Show> },
                   ]} />
                 </Show>}
               </ProductPageLoad>
             </Show>
-            <Show when={status.restartRequired && props.onRestart && !(windows && !status.available)}>
-              <div class="dinkster-installation-restart">
-                <p class="dinkster-description">{message('installations.sandbox.nextStart')}</p>
-                <Show when={!changing() && !readiness.pending() && !props.restartDisabled}><ProductButton
-                  icon={RotateCw}
-                  onClick={async () => { await props.onRestart?.(); await refresh() }}>{message('installations.restart.action')}</ProductButton></Show>
-              </div>
+            <Show when={props.onRestart && !(windows && !status.available) && (running.pending() || running.error() || restartRequired())}>
+              <ProductPageLoad page={running} read={readRunning} loadingLabel={message('installations.sandbox.loading')}>
+                {() => <Show when={restartRequired()}>
+                  <div class="dinkster-installation-restart">
+                    <p class="dinkster-description">{message('installations.sandbox.nextStart')}</p>
+                    <ProductButton disabled={changing() || readiness.pending() || !!readiness.error() || running.pending() || !!running.error() || props.restartDisabled}
+                      icon={RotateCw}
+                      onClick={async () => { await props.onRestart?.(); await refresh() }}>{message('installations.restart.action')}</ProductButton>
+                  </div>
+                </Show>}
+              </ProductPageLoad>
             </Show>
           </div>}}
         </ProductPageLoad>

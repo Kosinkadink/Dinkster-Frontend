@@ -64,6 +64,7 @@ interface InstallationSpace {
 
 function SelectedInstallationHeader(props: { readonly root: string; readonly name: string; readonly status: string; readonly revision?: number | undefined; readonly actions?: JSX.Element }) {
   const message = useAppMessage()
+  const strings = useProductStrings()
   const usage = createPageLoad<{ readonly projects: number | null }>()
   const read = createMemo(() => retainedPageRead(fetch, JSON.stringify(['installation-usage', props.root]), async () => {
     const root = props.root
@@ -82,11 +83,12 @@ function SelectedInstallationHeader(props: { readonly root: string; readonly nam
     onCleanup(() => globalThis.removeEventListener('focus', refresh))
   })
   const detail = () => {
+    if (usage.value() === undefined) return usage.error() ? undefined : strings.loading
     const count = usage.value()?.projects
     return count == null ? undefined : message('installations.usedBy', { count })
   }
-  return <ProductProjectHeader title={props.name} subtitle={props.status} detail={usage.error() ? undefined : detail()}
-    actions={props.actions} problem={<Show when={usage.error()}>{(error) => <ProductInlineProblem message={error().message}
+  return <ProductProjectHeader title={props.name} subtitle={props.status} detail={detail()}
+    actions={props.actions} problem={<Show when={usage.error()}>{(error) => <ProductInlineProblem compact message={error().message}
       onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? refresh : undefined} retryDisabled={usage.pending()} />}</Show>} />
 }
 
@@ -215,6 +217,9 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
   const FactValue = (props: { children: (value: InstallationFacts) => JSX.Element }) => <ProductPageAnswer page={page} arrival="none" fallback={
     <Show when={page.error()} fallback={<span class="dinkster-project-fact-detail" role="status">{strings.loading}</span>}><FactProblem /></Show>
   }>{(value) => <>{props.children(value)}<Show when={page.error()}>{' '}<FactProblem compact /></Show></>}</ProductPageAnswer>
+  const SpaceProblem = () => <Show when={space.error()}>{(error) => <ProductInlineProblem compact message={error().message}
+    onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? () => { void space.load(readSpace()) } : undefined}
+    retryDisabled={space.pending()} />}</Show>
   const primaryFacts = createMemo(() => [
         { label: message('installations.folder'), value: <ProductPath value={props.root} />, action: <Show when={props.openFolder && !openingFolder()}>
           <ProductButton density="panel" icon={ExternalLink} onClick={() => { void openFolder() }}>{message('projects.facts.showInFolder')}</ProductButton>
@@ -231,15 +236,10 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
             <ProductButton density="panel" icon={CircleArrowUp}
               onClick={() => props.onUpdate(update.value()!.plan.id)}>{message('installations.update.to', { version: update.value()!.plan.version })}</ProductButton>
           </Show> },
-        { label: message('installations.size'), value: <Show when={space.error()} fallback={
-          <Show when={space.value()} fallback={space.pending()
-            ? <span class="dinkster-project-fact-detail">{message('installations.sizeLoading')}</span> : message('installations.sizeUnknown')}>
-            {(result) => <>{result().space.allocatedBytes === null ? message('installations.sizeUnknown') : formatByteSize(result().space.allocatedBytes!)}</>}
-          </Show>}>
-          {(error) => <ProductInlineProblem message={error().message}
-            onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? () => { void space.load(readSpace()) } : undefined}
-            retryDisabled={space.pending()} />}
-        </Show>, info: message('installations.sizeInfo') },
+        { label: message('installations.size'), value: <ProductPageAnswer page={space} arrival="none" fallback={
+          <Show when={space.error()} fallback={<span class="dinkster-project-fact-detail" role="status">{message('installations.sizeLoading')}</span>}><SpaceProblem /></Show>
+        }>{(result) => <>{result.space.allocatedBytes === null ? message('installations.sizeUnknown') : formatByteSize(result.space.allocatedBytes)}{' '}<SpaceProblem /></>}</ProductPageAnswer>,
+          info: message('installations.sizeInfo') },
   ])
   return <>
     <Show when={folderError()}>{(error) => <ProductErrorBanner onDismiss={() => setFolderError(undefined)}>{error()}</ProductErrorBanner>}</Show>
