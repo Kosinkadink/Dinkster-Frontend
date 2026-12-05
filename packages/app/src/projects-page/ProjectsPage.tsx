@@ -965,13 +965,12 @@ export function ProjectsView(props: {
           asideAfterTitle
           aside={<Show when={workflows()?.length}><span class="dinkster-metadata">{workflows()!.length}</span></Show>}
         >
-          {problem(workflowPage)}
             <Show
               when={(workflows()?.length ?? 0) > 0}
               fallback={
                 <ProductPanelMessage
                   message={workflowPage.error() ? '' : message(workflows() === undefined ? 'projects.workflows.loading'
-                    : (unsavedPage.value()?.get(project().id) ?? 0) > 0 ? 'projects.workflows.noSaved' : 'projects.workflows.empty')}
+                    : unsavedPage.value() === undefined || (unsavedPage.value()?.get(project().id) ?? 0) > 0 ? 'projects.workflows.noSaved' : 'projects.workflows.empty')}
                 />
               }
             >
@@ -1002,6 +1001,7 @@ export function ProjectsView(props: {
                 </For>
               </ProductTileGrid>
             </Show>
+          {problem(workflowPage)}
         </ProductProjectSection>
         <ProductProjectSection
           title={message('projects.outputs.title')}
@@ -1031,7 +1031,6 @@ export function ProjectsView(props: {
             </Show>
           }
         >
-          {problem(outputPage)}
           <Show
             when={(outputs()?.length ?? 0) > 0}
             fallback={
@@ -1069,6 +1068,7 @@ export function ProjectsView(props: {
               </ProductTileGrid>
             </Show>
           </Show>
+          {problem(outputPage)}
         </ProductProjectSection>
         </div>
         <Show when={dialog() === 'rename'}>

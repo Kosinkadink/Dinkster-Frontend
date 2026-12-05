@@ -175,10 +175,12 @@ it('shows known projects before installation and unsaved-workflow reads finish',
   try {
     await vi.waitFor(() => expect(rows()).toHaveLength(3))
     expect(rows().join(' ')).toContain('Valley matte paintings')
+    expect(rows().join(' ')).toContain('Reading unsaved workflows')
     const row = [...document.querySelectorAll('[data-project-selection]')].find((node) => node.textContent?.includes('Valley matte paintings'))!
     finishInstallations({ all: [stable], open: stable, engine: 'ready' })
     await settle()
     expect(rows()).toHaveLength(3)
+    expect(rows().join(' ')).toContain('Reading unsaved workflows')
     finishUnsaved(new Map([['p-valley', 2]]))
     await vi.waitFor(() => expect(rows().join(' ')).toContain('2 unsaved workflows'))
     expect(row.isConnected).toBe(true)
