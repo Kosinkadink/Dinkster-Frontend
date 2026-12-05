@@ -116,7 +116,9 @@ export function occurrenceDynamicView(
     const childValueOwners = new Map<string, Map<string, ValueOwner>>()
     // A recorded route ends in this body; only unrecorded deliveries may continue freely.
     const instanceEvidence = inputEvidence.filter(({ ref, route }) => ref.node === node.id && route?.length !== 0)
-    const unavailable = new Map(scopeRowsOf(resolveNode(def.id, node)?.body ?? []).flatMap((row) =>
+    const unavailable = new Map(scopeRowsOf(resolveNode(def.id, { ...node, values: instanceValues,
+      ...(instanceDynamic !== undefined ? { dynamic: instanceDynamic } : {}),
+    }, traversedPath.map(asNodeId))?.body ?? []).flatMap((row) =>
       (row.kind === 'input' || row.kind === 'output') && row.unavailable !== undefined ? [[row.id, row.unavailable] as const] : []))
     const childEvidence = authoredInputEvidence(doc, child, [...traversedPath, hop])
     const childOwner = { instancePath: traversedPath.map(asNodeId), node: asNodeId(hop) }

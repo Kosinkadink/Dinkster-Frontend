@@ -364,7 +364,7 @@ export function documentNodeResolver(
     }
   }
   const derive = (graphId: string, node: NodeData, instancePath: readonly NodeId[] | undefined, defId: string) => {
-    const key = JSON.stringify([graphId, node.id, instancePath])
+    const key = JSON.stringify([graphId, node.id, instancePath, node.dynamic, node.values])
     const cached = cache.get(key)
     if (cached !== undefined) return cached
     const def = doc.graphs[defId]
@@ -374,8 +374,22 @@ export function documentNodeResolver(
       return missing
     }
     const childPath = instancePath === undefined ? undefined : [...instancePath, node.id]
+    const exposedKinds = Object.fromEntries(boundaryItems(def.boundary, 'inputs').flatMap((item) => {
+      const selected = node.dynamic?.[item.id]?.selected
+      return item.binds.kind === 'port' && !item.alsoBinds?.length && selected !== undefined
+        ? [[item.id, { selected }]] : []
+    }))
+    const projected = Object.keys(exposedKinds).length === 0 ? undefined
+      : projectConstructs(def, { values: {}, dynamic: exposedKinds }, (inner) => resolveNode(def.id, inner, childPath))
+    const effectiveDef = projected === undefined || projected.dynamic.size === 0 ? def : {
+      ...def,
+      nodes: Object.fromEntries(Object.entries(def.nodes).map(([id, inner]) => [id, {
+        ...inner,
+        ...(projected.dynamic.has(inner.id) ? { dynamic: projected.dynamic.get(inner.id)! } : {}),
+      }])),
+    }
     const derived = deriveBoundarySchema(
-      def,
+      effectiveDef,
       definitionResolve,
       node.region,
       (inner) => resolveNode(def.id, inner, childPath),
@@ -1216,8 +1230,13 @@ function compileImpl(
   // main list). Note elabOf pushes to the main list directly by design:
   // elaboration facts are definition-level, not edge-level.
 
-  const boundaryProblem = (defId: string, node: NodeData, itemId: string): InputSpec['unavailable'] => {
-    const row = scopeRowsOf(resolveNode(defId, node)?.body ?? []).find((row) => 'id' in row && row.id === itemId)
+  const boundaryProblem = (defId: string, node: NodeData, itemId: string, path: readonly NodeId[]): InputSpec['unavailable'] => {
+    const ctx = occCtxByPath.get(pathKey(path))
+    const state = ctx === undefined ? node : { ...node,
+      ...(ctx.overlays.has(node.id) ? { dynamic: ctx.overlays.get(node.id)! } : {}),
+      values: valuesAt(ctx, node) ?? node.values,
+    }
+    const row = scopeRowsOf(resolveNode(defId, state, path)?.body ?? []).find((row) => 'id' in row && row.id === itemId)
     return row?.kind === 'input' || row?.kind === 'output' ? row.unavailable : undefined
   }
 
@@ -1245,7 +1264,7 @@ function compileImpl(
     if (childId !== undefined) {
       const child = graphOf(childId)
       const match = matchBoundaryItem(boundaryItems(child?.boundary, 'inputs'), ref)
-      const problem = match.ok ? boundaryProblem(defId, node, match.item.id) : undefined
+      const problem = match.ok ? boundaryProblem(defId, node, match.item.id, path) : undefined
       // A missing retained target is absent for ordinary and repeating frames alike.
       const missingSingleTarget = problem?.code === 'boundary.danglingNode' && match.ok && match.item.alsoBinds === undefined
       if (missingSingleTarget && match.item.binds.kind !== 'unbound' && child?.nodes[match.item.binds.node] === undefined) return []
@@ -1400,7 +1419,7 @@ function compileImpl(
     if (childId !== undefined) {
       const child = graphOf(childId)
       const match = matchBoundaryItem(boundaryOutputCandidates(child?.boundary), ref)
-      const problem = match.ok ? boundaryProblem(defId, node, match.item.id) : undefined
+      const problem = match.ok ? boundaryProblem(defId, node, match.item.id, path) : undefined
       if (problem?.code === 'boundary.danglingNode') return 'absent'
       const regionRuntimeId = occurrenceKey({ instancePath: path, node: node.id })
       if (node.region !== undefined && openRegion !== regionRuntimeId) {
@@ -2011,7 +2030,7 @@ function compileImpl(
         for (const projected of connected) {
           const match = matchBoundaryItem(boundaryItems(child.boundary, 'inputs'), projected.address)
           if (!match.ok) continue
-          if (boundaryProblem(defId, node, match.item.id) !== undefined) continue
+          if (boundaryProblem(defId, node, match.item.id, path) !== undefined) continue
           if (match.item.binds.kind === 'construct') {
             for (const source of [match.item.binds, ...(match.item.alsoBinds ?? [])]) {
               if (source.kind !== 'construct') continue
@@ -2110,7 +2129,7 @@ function compileImpl(
         for (const input of parentElab?.inputs ?? []) {
           if (!valueKeyOf(input).startsWith(`${item.id}.`) || input.apiName === undefined ||
             input.spec.sent === false || input.spec.widget?.controller !== 'after_generate') continue
-          if (boundaryProblem(parentCtx.defId, node, item.id) !== undefined) continue
+          if (boundaryProblem(parentCtx.defId, node, item.id, parentCtx.path) !== undefined) continue
           let ownerPriority = 0
           for (const binding of [item.binds, ...(item.alsoBinds ?? [])]) {
             if (binding.kind !== 'construct') continue
@@ -2127,7 +2146,7 @@ function compileImpl(
         continue
       }
       if (item.binds.kind !== 'port') continue
-      if (boundaryProblem(parentCtx.defId, node, item.id) !== undefined) continue
+      if (boundaryProblem(parentCtx.defId, node, item.id, parentCtx.path) !== undefined) continue
       const v = node.values[item.id]
       const ownerInput = item.promoted === true ? parentElab?.inputsByValueKey.get(item.id) : undefined
       if (v === undefined && ownerInput === undefined) continue
@@ -3394,7 +3413,7 @@ function compileImpl(
     endpoint?: LinkEndpoint,
   ): { readonly node: string; readonly output: string } | undefined => {
     if (endpoint === undefined && outputId !== region.node.region?.continueOutput && outputId !== region.node.region?.untilOutput &&
-      boundaryProblem(region.parentDefId, region.node, outputId)?.code === 'boundary.danglingNode') return undefined
+      boundaryProblem(region.parentDefId, region.node, outputId, region.occ.instancePath)?.code === 'boundary.danglingNode') return undefined
     const source = endpoint !== undefined
       ? { structuralSource: { path: region.childPath, defId: region.childId, endpoint } }
       : resolveOutputPort(

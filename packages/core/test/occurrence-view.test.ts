@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { compile, documentResolver } from '../src/compile/compile.js'
+import { compile, documentNodeResolver, documentResolver } from '../src/compile/compile.js'
 import { occurrenceDynamicView } from '../src/compile/occurrence-view.js'
 import { occurrenceTypeSolver } from '../src/compile/occurrence-solve.js'
 import type { WorkflowDocument } from '../src/format/document.js'
@@ -42,32 +42,39 @@ describe('occurrenceDynamicView', () => {
       body: [
         { kind: 'typeChoice', id: 'input', typeVariable: 'T', required: false, default: 'image', rows: [], variants: [
           { key: 'image', type: { kind: 'concrete', name: 'IMAGE' }, rows: [] },
-          { key: 'mask', type: { kind: 'concrete', name: 'MASK' }, rows: [] },
+          { key: 'mask', type: { kind: 'concrete', name: 'MASK' }, rows: [
+            { kind: 'input', id: 'gain', type: { kind: 'concrete', name: 'FLOAT' }, optional: true },
+          ] },
         ] },
         { kind: 'output', id: 'output', type: { kind: 'variable', templateId: 'T' } },
       ] }
     const resolver = (type: string): NodeSchema | undefined => type === 'Crop' ? crop :
-      type === 'IMAGE' || type === 'MASK' ? { type, displayName: type, category: 'test', source: 'v3', isOutputNode: false,
+      type === 'IMAGE' || type === 'MASK' || type === 'FLOAT' ? { type, displayName: type, category: 'test', source: 'v3', isOutputNode: false,
         body: [{ kind: 'output', id: 'out', type: { kind: 'concrete', name: type } }] } : undefined
     const doc = docOf({
       g0: graph('g0', {
         image: { id: 'image', type: 'IMAGE', values: {} },
         mask: { id: 'mask', type: 'MASK', values: {} },
+        gain: { id: 'gain', type: 'FLOAT', values: {} },
         a: { id: 'a', type: '#outer', values: {}, dynamic: { feed: { selected: 'image' } } },
         b: { id: 'b', type: '#outer', values: {}, dynamic: { feed: { selected: 'mask' } } },
       }),
       outer: graph('outer', { i: { id: 'i', type: '#inner', values: {} } }, { body: [
         { kind: 'input', id: 'feed', binds: { kind: 'port', node: 'i', port: 'feed' } },
+        { kind: 'input', id: 'gain', binds: { kind: 'port', node: 'i', port: 'gain' } },
         { kind: 'output', id: 'result', binds: { kind: 'port', node: 'i', port: 'result' } },
       ] }),
       inner: graph('inner', { crop: { id: 'crop', type: 'Crop', values: {}, dynamic: { input: { selected: 'image' } } } }, { body: [
         { kind: 'input', id: 'feed', binds: { kind: 'port', node: 'crop', port: 'input' } },
+        { kind: 'input', id: 'gain', binds: { kind: 'port', node: 'crop', port: 'input.gain' } },
         { kind: 'output', id: 'result', binds: { kind: 'port', node: 'crop', port: 'output' } },
       ] }),
     })
     Object.assign(doc.graphs.g0!.links, {
       image: { id: 'image', from: { node: 'image', port: 'out' }, to: { node: 'a', port: 'feed' } },
       mask: { id: 'mask', from: { node: 'mask', port: 'out' }, to: { node: 'b', port: 'feed' } },
+      gainA: { id: 'gainA', from: { node: 'gain', port: 'out' }, to: { node: 'a', port: 'gain' } },
+      gainB: { id: 'gainB', from: { node: 'gain', port: 'out' }, to: { node: 'b', port: 'gain' } },
     })
     for (const [use, kind] of [['a', 'image'], ['b', 'mask']] as const) {
       const view = occurrenceDynamicView(doc, resolver, [use, 'i'])
@@ -75,12 +82,18 @@ describe('occurrenceDynamicView', () => {
       expect(view.valueOwners.get('crop')?.get('input')).toEqual({ graphId: 'g0', nodeId: use, valueKey: 'feed' })
       const solved = occurrenceTypeSolver(doc, resolver).solve('g0', [])!
       expect(solved.result.portTypeOf(asNodeId(use), 'output', asPortId('result'))).toEqual({ kind: 'concrete', name: kind.toUpperCase() })
+      const node = doc.graphs.g0!.nodes[use]!
+      const schema = documentNodeResolver(doc, resolver)('g0', node)!
+      const gain = elabInputsOf(elaborateInterface(schema, node)).find((input) => input.address.port === 'gain')
+      expect(gain !== undefined && gain.spec.unavailable?.inactive !== true).toBe(kind === 'mask')
     }
     const result = compile({ document: doc, revision: 0, resolve: resolver, scope: { kind: 'full' }, connection: asConnectionId('kinds'), schemaHash: 'kinds' })
     expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
     if (!result.ok) throw new Error('kind compilation failed')
     expect(result.artifact.prompt['a.i.crop']?.slotVariants, JSON.stringify(result.artifact.prompt)).toEqual({ input: 'image' })
     expect(result.artifact.prompt['b.i.crop']?.slotVariants).toEqual({ input: 'mask' })
+    expect(result.artifact.prompt['a.i.crop']?.inputs['input.gain']).toBeUndefined()
+    expect(result.artifact.prompt['b.i.crop']?.inputs['input.gain']).toEqual(['gain', 0])
     expect(doc.graphs.inner!.nodes.crop!.dynamic!.input!.selected).toBe('image')
     const unplugged = { ...doc, graphs: { ...doc.graphs, g0: { ...doc.graphs.g0!, links: {} } } }
     const unpluggedTypes = occurrenceTypeSolver(unplugged, resolver).solve('g0', [])!.result
