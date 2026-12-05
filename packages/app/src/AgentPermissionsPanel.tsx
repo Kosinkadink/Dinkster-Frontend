@@ -24,7 +24,7 @@ const orderedCategories = (categories: Readonly<Record<string, boolean>>): reado
   return [...KNOWN_CATEGORIES.filter((category) => keys.includes(category)), ...keys.filter((category) => !KNOWN_CATEGORIES.includes(category as typeof KNOWN_CATEGORIES[number]))]
 }
 
-export function AgentPermissionsPanel(props: { readonly connection: PermissionsConnection; readonly backendLabel: string }) {
+export function AgentPermissionsPanel(props: { readonly connection: PermissionsConnection; readonly backendLabel: string; readonly reserve?: boolean }) {
   const message = useAppMessage()
   const [principals, setPrincipals] = createSignal<readonly PrincipalSummary[]>()
   const writes = new Map<string, { pending: Promise<void>; revision: number; stored: Readonly<Record<string, boolean>>; errors: Map<string, string> }>()
@@ -184,11 +184,42 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
     <Show when={row.sizing || !busy()}><button type="button" disabled={row.sizing || authorityPending() || load().delegationsPage.pending() || !!load().delegationsPage.error()} onClick={() => void revoke(row.delegation.id)}>{message('agentPermissions.revoke')}</button></Show>
   </div>
 
+  const PrincipalRow = (row: { principal: PrincipalSummary; sizing?: boolean }) => {
+    const person = () => row.principal.kind === 'human'
+    const label = () => person() ? message('agentPermissions.you') : row.principal.principalId
+    return <div class="agent-permissions-row dinkster-list-row" data-testid={row.sizing ? undefined : 'agent-permissions-row'}>
+      <div class="agent-permissions-identity">
+        <strong>{label()}</strong>
+        <Show when={!person()}><span class="backend-badge">{row.principal.kind}</span></Show>
+      </div>
+      <div class="agent-permissions-controls">
+        <For each={orderedCategories(row.principal.categories)}>{(category) => <label>
+          <ProductCheckbox checked={row.principal.categories[category] === true}
+            disabled={row.sizing || authorityPending()}
+            {...(row.sizing ? {} : { testId: 'agent-permission-toggle' })}
+            dataAttributes={{ 'data-category': category }}
+            ariaLabel={message('agentPermissions.aria.category', { category: categoryLabel(category), principal: label() })}
+            onChange={(checked) => void toggle(row.principal, category, checked)} />
+          <span>{categoryLabel(category)}</span>
+        </label>}</For>
+      </div>
+      <Show when={!row.sizing && errors()[row.principal.principalId]}>{(message) => <ProductNotice tone="error" testId="agent-permissions-error">{message()}</ProductNotice>}</Show>
+    </div>
+  }
+
   return (
-    <ProductPageLoad page={load().page} read={load().read} presentation="inline" arrival="none" loadingLabel={message('agentPermissions.loading')}>
+    <ProductPageLoad page={load().page} read={load().read} reserve={props.reserve ? 'list' : undefined} presentation="inline" feedback={(principals()?.length ?? 0) === 0} arrival="none" loadingLabel={message('agentPermissions.loading')}
+      initialReservation={<Show when={props.reserve}><section class="agent-permissions">
+        <div class="dinkster-read-heading"><h3>{message('agentPermissions.title')}</h3></div>
+        <p>{message('agentPermissions.description')}</p>
+        <div class="agent-permissions-list dinkster-list-rows">
+          <For each={Array.from({ length: 5 }, () => ({}))}>{() => <PrincipalRow sizing principal={{ principalId: '', kind: 'human', self: true, local: true, categories: { edit: false, execute: false } }} />}</For>
+        </div>
+      </section></Show>}>
     <Show when={(principals()?.length ?? 0) > 0}>
       <section class="agent-permissions" data-testid="agent-permissions" aria-label={message('agentPermissions.aria.panel', { backend: props.backendLabel })}>
         <div class="dinkster-read-heading"><h3>{message('agentPermissions.title')}</h3>
+          <ProductPageRefreshProblem page={load().page} read={load().read} message={message('request.refreshFailed')} />
           <ProductPageRefreshProblem page={load().delegationsPage} read={load().readDelegations} message={message('request.refreshFailed')} />
         </div>
         <p>{message('agentPermissions.description')}</p>
@@ -227,36 +258,7 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
           </div>
         </Show>
         <div class="agent-permissions-list dinkster-list-rows">
-          <Index each={principals()}>{(principal) => {
-            const person = () => principal().kind === 'human'
-            const label = () => person() ? message('agentPermissions.you') : principal().principalId
-            return (
-            <div class="agent-permissions-row dinkster-list-row" data-testid="agent-permissions-row">
-              <div class="agent-permissions-identity">
-                <strong>{label()}</strong>
-                <Show when={!person()}><span class="backend-badge">{principal().kind}</span></Show>
-              </div>
-              <div class="agent-permissions-controls">
-                <For each={orderedCategories(principal().categories)}>{(category) => (
-                  <label>
-                    <ProductCheckbox
-                      checked={principal().categories[category] === true}
-                      disabled={authorityPending()}
-                      testId="agent-permission-toggle"
-                      dataAttributes={{ 'data-category': category }}
-                      ariaLabel={message('agentPermissions.aria.category', { category: categoryLabel(category), principal: label() })}
-                      onChange={(checked) => void toggle(principal(), category, checked)}
-                    />
-                    <span>{categoryLabel(category)}</span>
-                  </label>
-                )}</For>
-              </div>
-              <Show when={errors()[principal().principalId]}>{(message) => (
-                <ProductNotice tone="error" testId="agent-permissions-error">{message()}</ProductNotice>
-              )}</Show>
-            </div>
-            )
-          }}</Index>
+          <Index each={principals()}>{(principal) => <PrincipalRow principal={principal()} />}</Index>
         </div>
       </section>
     </Show>
