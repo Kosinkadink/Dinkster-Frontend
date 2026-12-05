@@ -7,7 +7,7 @@ import RotateCw from 'lucide-solid/icons/rotate-cw'
 import Check from 'lucide-solid/icons/check'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
-import { createPageLoad, retainedPageRead, retainedPageValue, invalidatePageReads, PageLoadError, ProductPageLoad, ProductLoading, ProductIcon, ProductPanelMessage, ProductSelect as SharedProductSelect, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductButton as SharedButton, ProductScrollbar } from '@dinkster/ui'
+import { createPageLoad, retainedPageRead, retainedPageValue, invalidatePageReads, PageLoadError, ProductPageLoad, ProductPageRefreshProblem, ProductLoading, ProductIcon, ProductPanelMessage, ProductSelect as SharedProductSelect, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductButton as SharedButton, ProductScrollbar } from '@dinkster/ui'
 import {
   RuntimeSettingsError,
   type DinksterConnection,
@@ -386,9 +386,11 @@ function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0])
     } catch (cause) {
       const current = data()
       if ((request !== requestSequence || activeSaves > 0) && current) return { settings: current, request: requestSequence }
-      return { failure: props.settingsPage
+      const failure = props.settingsPage
         ? pageLoadFailure(cause, message('runtimeSettings.engine.loadFailed'), message('runtimeSettings.engine.accessDenied'))
-        : pageLoadFailure(cause, message('request.settingsLoadFailed')), request }
+        : pageLoadFailure(cause, message('request.settingsLoadFailed'))
+      if (props.settingsPage && current) throw failure
+      return { failure, request }
     }
   }
   const read = props.settingsPage ? retainedPageRead(props.connection, JSON.stringify(['runtime-settings', props.connection.principalGeneration?.get() ?? 0]), fetchSettings, (answer) => answer.settings !== undefined) : fetchSettings
@@ -487,10 +489,14 @@ function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0])
       </Show>
     </section>}>
       <section class="dinkster-stack dinkster-engine-settings" data-testid="runtime-settings" data-empty={page.value()?.settings && categories().length === 0 ? '' : undefined} aria-label={message('runtimeSettings.panel.ariaLabel', { backend: props.backendLabel ?? message('runtimeSettings.backend') })}>
-        <ProductPageLoad page={page} read={read} presentation="inline" arrival="none" loadingLabel={message('runtimeSettings.engine.loading')}>
+        <ProductPageLoad page={page} read={read} presentation="inline" feedback={data() === undefined || categories().length === 0} arrival="none" loadingLabel={message('runtimeSettings.engine.loading')}>
         <Show when={data()}>
           <For each={[true, false, null]}>{(workers) => <Show when={pageCategories(workers).length > 0}>
-            <ProductSettingsSection title={<><Show when={workers === null}><ProductIcon icon={LockKeyhole} /></Show>{props.backendLabel ?? message('runtimeSettings.backend')}<Show when={workers !== null}>{` - ${message(workers ? 'runtimeSettings.page.workerNotice' : 'runtimeSettings.page.immediate')}`}</Show></>}>
+            <ProductSettingsSection title={<><Show when={workers === null}><ProductIcon icon={LockKeyhole} /></Show>{props.backendLabel ?? message('runtimeSettings.backend')}<Show when={workers !== null}>{` - ${message(workers ? 'runtimeSettings.page.workerNotice' : 'runtimeSettings.page.immediate')}`}</Show>
+              <Show when={workers === ([true, false, null] as const).find((group) => pageCategories(group).length > 0)}>
+                <ProductPageRefreshProblem page={page} read={read} message={message('request.refreshFailed')} />
+              </Show>
+            </>}>
           <Show when={workers === null}><p class="dinkster-settings-note">{message('runtimeSettings.page.locked')}</p></Show>
           <For each={pageCategories(workers)}>{(category) => <Show when={data()?.settings[category]}>{(section) => <EngineSettingRows category={category} section={section()}
             editable={editable(category, section()) && knownEditor(category)}

@@ -127,13 +127,16 @@ export function InstallationSandbox(props: {
   ]} />
 
   return <ProductProjectSection title={message('installations.sandbox.title')} asideAfterTitle
-    aside={<Show when={readiness.value()?.sandboxPacks && !(windowsSandbox(readiness.value()) && !readiness.value()?.available)}>
+    aside={<>
+      <ProductPageRefreshProblem page={readiness} read={readReadiness} message={message('request.refreshFailed')} />
+      <ProductPageRefreshProblem page={running} read={readRunning} message={message('request.refreshFailed')} />
+      <Show when={readiness.value()?.sandboxPacks && !(windowsSandbox(readiness.value()) && !readiness.value()?.available)}>
       <ProductPageRefreshProblem page={packs} read={readPacks} message={message('request.refreshFailed')} />
-    </Show>}>
+    </Show></>}>
     <div class="dinkster-stack">
       <Show when={error()}>{(failure) => <ProductErrorBanner onDismiss={() => setError(undefined)}>{failure()}</ProductErrorBanner>}</Show>
       <ProductPanel fill="quiet">
-        <ProductPageLoad page={readiness} read={readReadiness} presentation="inline" loadingLabel={message('installations.sandbox.loading')}>
+        <ProductPageLoad page={readiness} read={readReadiness} presentation="inline" feedback={readiness.value() === undefined} loadingLabel={message('installations.sandbox.loading')}>
           {(status) => {
             const detail = status.detail.trim()
             const windows = windowsSandbox(status)
@@ -196,7 +199,7 @@ export function InstallationSandbox(props: {
               </ProductPageLoad>
             </Show>
             <Show when={props.onRestart && !(windows && !status.available)}>
-              <ProductPageLoad page={running} read={readRunning} presentation="inline" loadingLabel={message('installations.sandbox.loading')}>
+              <ProductPageLoad page={running} read={readRunning} presentation="inline" feedback={running.value() === undefined} loadingLabel={message('installations.sandbox.loading')}>
                 {() => <Show when={restartRequired()}>
                   <div class="dinkster-installation-restart">
                     <p class="dinkster-description">{message('installations.sandbox.nextStart')}</p>
