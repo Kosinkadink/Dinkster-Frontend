@@ -2320,6 +2320,8 @@
   "problems.queueRefused": "Run refused",
   "problems.empty": "None.",
   "problems.hint.code": "Diagnostic code: {code}",
+  "regionInspector.cancelledByFailure": "Stopped when another iteration failed.",
+  "regionInspector.cancelledByIteration": "Stopped when iteration {index} failed.",
   "regionInspector.empty": "No retained iteration activity is available for this region.",
   "regionInspector.iteration": "Iteration {index}",
   "regionInspector.iterationLabel": "Iteration",

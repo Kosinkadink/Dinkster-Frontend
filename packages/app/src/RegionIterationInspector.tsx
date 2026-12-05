@@ -116,6 +116,23 @@ export function RegionIterationInspector(props: {
     const state = node()?.state
     return state === undefined || state === 'done' || state === 'cached' ? '' : message(`regionInspector.state.${state}`)
   }
+  const refusal = (): string => {
+    const current = node()
+    if (current?.state === 'error') {
+      return props.execution.errors.find((error) => error.data?.['runtimeId'] === current.runtimeId)?.message
+        ?? message('regionInspector.valueUnavailable')
+    }
+    if (current?.state === 'cancelled') {
+      const regionId = inventory()?.runtimeId
+      const failed = Object.entries(regionId === undefined ? {} : props.execution.regions[regionId]?.iterationStates ?? {})
+        .find(([, state]) => state === 'failed')
+      return failed === undefined ? message('regionInspector.cancelledByFailure')
+        : message('regionInspector.cancelledByIteration', { index: Number(failed[0]) + 1 })
+    }
+    const reason = resultView()?.reason
+    return message((current?.state === 'done' || current?.state === 'cached') && (reason === 'not-retained' || reason === 'evicted')
+      ? 'regionInspector.notKept' : 'regionInspector.valueUnavailable')
+  }
 
   return (
     <section class="region-iteration-inspector" data-testid="region-iteration-inspector">
@@ -156,7 +173,7 @@ export function RegionIterationInspector(props: {
                     <Show when={resultView()} keyed>
                       {(value) => <Show when={value.available} fallback={
                         <div data-state="refused" role="status">
-                          <ProductEmptyState title={message(value.reason === 'not-retained' || value.reason === 'evicted' ? 'regionInspector.notKept' : 'regionInspector.valueUnavailable')} />
+                          <ProductEmptyState title={refusal()} />
                         </div>
                       }>
                         <dl class="region-iteration-value" data-state="available">

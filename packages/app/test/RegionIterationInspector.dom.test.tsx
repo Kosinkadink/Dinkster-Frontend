@@ -116,21 +116,28 @@ describe('RegionIterationInspector', () => {
       : Promise.resolve({ available: false, reason: 'not-retained', status: 410, error: 'Value is no longer retained' }))
     mount(peek, {
       ...execution,
-      nodes: { ...execution.nodes, 'outer[1]/source': { state: 'skipped' } },
-      regions: { outer: { ...execution.regions['outer']!, iterationStates: { 0: 'completed', 1: 'cancelled' } } },
+      nodes: { ...execution.nodes, 'outer[1]/source': { state: 'skipped' }, 'outer[2]/source': { state: 'error' } },
+      errors: [{ severity: 'error', origin: 'runtime', code: 'runtime.execution', message: 'division by zero', data: { runtimeId: 'outer[2]/source' } }],
+      regions: { outer: { ...execution.regions['outer']!, iterationStates: { 0: 'completed', 1: 'cancelled', 2: 'failed' } } },
     })
     await vi.waitFor(() => expect(peek).toHaveBeenCalledTimes(1))
     const firstSignal = peek.mock.calls[0]![1]?.signal
     root.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Iteration"]')!.click()
     ;[...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')].find((entry) => entry.textContent === 'Iteration 2')!.click()
     expect(firstSignal?.aborted).toBe(true)
-    await vi.waitFor(() => expect(root.textContent).toContain('This value is no longer kept.'))
+    await vi.waitFor(() => expect(root.textContent).toContain('Stopped when iteration 3 failed.'))
     expect(root.textContent).toContain('Cancelled')
+    expect(root.textContent).not.toContain('This value is no longer kept.')
     expect(root.textContent).not.toMatch(/Running|Skipped/)
     expect(root.querySelector('.region-iteration-value')).toBeNull()
     resolveOld({ available: true, descriptor: { typeId: 'INT', fingerprint: 'stale', value: 99 }, renditions: [] })
     await Promise.resolve()
     expect(root.textContent).not.toContain('stale')
+    root.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Iteration"]')!.click()
+    ;[...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')].find((entry) => entry.textContent === 'Iteration 3')!.click()
+    await vi.waitFor(() => expect(root.textContent).toContain('division by zero'))
+    expect(root.textContent).toContain('Failed')
+    expect(root.textContent).not.toContain('This value is no longer kept.')
   })
 
   it('keeps an absent lifecycle total unknown instead of deriving it from observed iterations', () => {
