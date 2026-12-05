@@ -3021,8 +3021,9 @@ export class CanvasRenderer {
     }
     const animateCarry = this.hasAnimatedCarryLines()
     const scaleChanging = this.isScaleChanging()
-    const dynamicFrameActive = this.overlay.resizePreview !== undefined &&
-      this.scene.nodes.some((n) => n.id === this.overlay.resizePreview?.nodeId && n.frame !== undefined)
+    // Moving labels also change gaps in otherwise stationary crossing wires.
+    const dynamicFrameActive = this.scene.nodes.some((n) => n.frame !== undefined &&
+      (n.id === this.overlay.resizePreview?.nodeId || this.overlay.dragOffsets?.has(n.id)))
     if (
       !scaleChanging && !dynamicFrameActive &&
       typeof OffscreenCanvas !== 'undefined' &&
