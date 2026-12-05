@@ -51,6 +51,7 @@ import { canvasPaintTokens, defaultTokens, presentedType } from '../src/tokens.j
 import { TITLE_START, type TextMeasurer, type WidgetMeasure } from '../src/layout.js'
 import { layoutNodeBadges, subgraphBadge } from '../src/badges.js'
 import { hitTestPin } from '../src/hit.js'
+import { commandForScene } from '../src/interaction.js'
 import english from '../../app/src/locales/en.json'
 import { boundarySample, resolveBoundarySample } from '../../core/test/fixtures/boundary-sample.js'
 
@@ -73,7 +74,25 @@ it('draws open-frame bindings only between visible sockets while retaining const
     tokens: defaultTokens, measure, widgetMeasure })
   const frame = scene.nodes.find((node) => node.id === 'first')!
   const visible = scene.links.filter((link) => link.source?.frameId === frame.id && !link.hidden)
-  expect(visible).toHaveLength(9)
+  expect(visible).toHaveLength(15)
+  for (const [port, item, side] of [
+    ['mode.picture', 'mode', 'inputs'], ['mode.mix', 'mode', 'inputs'], ['source.gain', 'source', 'inputs'],
+    ['outputs.o0', 'outputs', 'outputs'], ['outputs.o1', 'outputs', 'outputs'], ['outputs.o2', 'outputs', 'outputs'],
+  ] as const) {
+    const link = visible.find((link) => side === 'inputs'
+      ? link.from.kind === 'port' && link.from.node === frame.id && link.from.port === port
+      : link.to.kind === 'port' && link.to.node === frame.id && link.to.port === port)!
+    expect(link).toBeDefined()
+    const inner = side === 'inputs' ? link.to : link.from
+    expect(inner).toMatchObject({ kind: 'port', port })
+    const invocation = commandForScene(scene, { command: 'link.disconnect', params: { graphId: 'root', linkId: link.id } }, document)
+    expect(invocation).toMatchObject({ command: 'boundary.unbind', params: {
+      graphId: 'detail', side, itemId: item, kind: 'construct', node: 'sample', port: item,
+    } })
+    const store = new DocumentStore(document, coreCommandRegistry())
+    expect(store.dispatch(invocation).ok).toBe(true)
+    expect(boundaryItems(store.doc.graphs.detail!.boundary, side).some((entry) => entry.id === item)).toBe(false)
+  }
   for (const link of visible) {
     for (const [end, direction, x, y] of [
       [link.from, 'out', link.x1, link.y1], [link.to, 'in', link.x2, link.y2],

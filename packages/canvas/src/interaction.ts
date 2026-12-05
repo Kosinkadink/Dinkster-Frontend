@@ -383,7 +383,7 @@ function routeCommandForScene(
     const boundary = link?.to.kind === 'boundary' ? link.to : link?.from.kind === 'boundary' ? link.from : undefined
     const frameEnd = link?.to.kind === 'port' && link.to.node === link.source?.frameId ? link.to
       : link?.from.kind === 'port' && link.from.node === link.source?.frameId ? link.from : undefined
-    const itemId = boundary?.item ?? frameEnd?.port
+    const itemId = link?.boundaryItem ?? boundary?.item ?? frameEnd?.port
     if (link?.boundary && binding !== undefined && itemId !== undefined) {
       const position = params.position
       return { command: 'boundary.insertReroute', params: {
@@ -432,7 +432,7 @@ function routeCommandForScene(
     const boundary = link?.to.kind === 'boundary' ? link.to : link?.from.kind === 'boundary' ? link.from : undefined
     const frameEnd = link?.to.kind === 'port' && link.to.node === link.source?.frameId ? link.to
       : link?.from.kind === 'port' && link.from.node === link.source?.frameId ? link.from : undefined
-    const item = boundary?.item ?? frameEnd?.port
+    const item = link?.boundaryItem ?? boundary?.item ?? frameEnd?.port
     const graphId = link?.source?.graphId ?? scene.graphId
     if (link?.boundary && (document !== undefined ||
         link.effectiveIdentity === undefined && link.effectiveIdentities === undefined) &&
