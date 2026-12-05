@@ -3504,6 +3504,13 @@ export class InteractionController {
     }
     const side = hit.bnode.side
     const item = hit.item === BOUNDARY_ADD_SLOT ? undefined : hit.item
+    if (side === 'inputs' && item !== undefined && hit.bnode.layout.rows.some((row) =>
+        row.kind === 'widget' && row.inputId === item && row.selector !== undefined)) {
+      return {
+        kind: 'link', anchor: { x: hit.x, y: hit.y }, seeking: 'in', anchorType: { kind: 'wildcard' },
+        boundarySource: { side, item, choice: true }, dropTargets: new Set(), moved: false,
+      }
+    }
     // Shift-grab of a bound inputs item: pick up the WHOLE binding fan-out
     // and seek a replacement source, exactly like Shift-grab of a real
     // output pin's fan-out. A legal drop on a real output unbinds every
