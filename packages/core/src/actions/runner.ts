@@ -233,8 +233,8 @@ export interface PressOutcome {
   /** Fields and members the press left as they were, and why. */
   readonly skipped: readonly Skip[]
   readonly notes: readonly string[]
-  /** Edit conversions left unchanged because their source values are not known. */
-  readonly unconverted?: readonly { readonly target: StepPlace; readonly label: string }[]
+  /** Edit values kept because conversion was unavailable or explicitly not declared. */
+  readonly unconverted?: readonly { readonly target: StepPlace; readonly label: string; readonly reason?: string }[]
 }
 
 /** A field or member left unchanged because of its owner, a wire, or an edit while the press waited. */
@@ -1090,7 +1090,7 @@ class Press {
   readonly actions: Action[] = []
   readonly notes: string[] = []
   readonly skipped: Skip[] = []
-  readonly unconverted: string[] = []
+  readonly unconverted: { readonly label: string; readonly reason?: string }[] = []
   readonly sharedWrites: { readonly graphId: string; readonly nodeId: string; readonly valueKey: string; readonly store: 'values' | 'controllers' }[] = []
   nodeAdded = false
   view: View
@@ -1377,6 +1377,15 @@ class Press {
 
   async run(step: Step): Promise<void> {
     switch (step.step) {
+      case 'keep': {
+        const applies = await this.value(step.when)
+        if (typeof applies !== 'boolean') return refuse('A kept-values condition must be yes or no.')
+        if (applies) for (const name of step.fields) {
+          const field = this.fieldOf(name).field
+          this.unconverted.push({ label: field.spec.displayName ?? name, reason: step.reason })
+        }
+        return
+      }
       case 'set':
         if (this.options.onEdit === true && this.context.scope.inputs?.has(step.field) &&
           inputAt(this.view, this.pathOf(step.field)) === undefined) return
@@ -1628,7 +1637,7 @@ class Press {
         evaluated.push([context, await this.value(value, shown)])
       } catch (error) {
         if (!(error instanceof UnavailableEditValue)) throw error
-        this.unconverted.push(this.fieldOf(row, context).field.spec.displayName ?? row)
+        this.unconverted.push({ label: this.fieldOf(row, context).field.spec.displayName ?? row })
       }
     }
     this.stage(evaluated.flatMap(([context, item]) => this.write(row, item, context)))
@@ -2066,7 +2075,7 @@ async function run(session: ActionSession, parts: readonly StepPart[], host: Act
   const original = session.doc
   const stale = options.staleMessage ?? STALE_MESSAGE
   if (options.onEdit === true && parts.some((part) => part.steps.some((step) =>
-    !['set', 'reset', 'swap', 'setEach'].includes(step.step)))) return failedOutcome('A field change can only Set, Reset, Swap or SetEach.')
+    !['set', 'reset', 'swap', 'setEach', 'keep'].includes(step.step)))) return failedOutcome('A field change can only Set, Reset, Swap, SetEach or Keep.')
   if (options.insideOnly === true || options.noWait === true) {
     const steps = parts.flatMap((part) => part.steps)
     if (steps.some((step) => isOutsideStep(step) || ASKS_THE_USER.has(step.step))) return failedOutcome(INSIDE_ONLY_MESSAGE)
@@ -2144,7 +2153,7 @@ async function run(session: ActionSession, parts: readonly StepPart[], host: Act
           if (!(error instanceof UnavailableEditValue)) throw error
           for (const name of targetsOf([step]).fields) {
             const field = press.fieldOf(name).field
-            press.unconverted.push(field.spec.displayName ?? name)
+            press.unconverted.push({ label: field.spec.displayName ?? name })
           }
         }
       }
@@ -2249,7 +2258,7 @@ async function run(session: ActionSession, parts: readonly StepPart[], host: Act
       notes,
     }
   }
-  const unconverted = presses.flatMap((press) => press.unconverted.map((label) => ({ target: press.target, label })))
+  const unconverted = presses.flatMap((press) => press.unconverted.map((item) => ({ target: press.target, ...item })))
   return { kind: 'done', ...(message !== undefined ? { message } : {}), skipped, notes,
     ...(unconverted.length === 0 ? {} : { unconverted }) }
 }
@@ -2274,7 +2283,7 @@ function targetsOf(steps: readonly Step[]): { readonly fields: readonly string[]
         if (step.download === undefined) fields.push(...step.writes)
         else other = true
         break
-      case 'pick': case 'ask':
+      case 'pick': case 'ask': case 'keep':
         break
       default:
         other = true
@@ -2387,7 +2396,7 @@ export function buttonAvailability(doc: WorkflowDocument, target: PressTarget, h
     targets.push(...scopes.flatMap((scope) => writes.fields.map((name) => wiredName(name, scope))))
     const texts: string[] = []
     const names: string[] = []
-    const values = ['value', 'low', 'high', 'options', 'url'].map((key) => (step as Record<string, unknown>)[key] as StepValue | undefined)
+    const values = ['value', 'low', 'high', 'options', 'url', 'when'].map((key) => (step as Record<string, unknown>)[key] as StepValue | undefined)
     if (step.step === 'addMember' || step.step === 'addNode') values.push(...Object.values(step.values))
     for (const value of values) {
       texts.push(...formulasOf(value))

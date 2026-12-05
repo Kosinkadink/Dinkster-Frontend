@@ -569,6 +569,7 @@ describe('native open-time replacement', () => {
         { step: 'set', field: 'mode.remaining', value: { formula: "last_width - mode.amount if previous(mode) == 'mask' and mode == 'edges' else mode.remaining" } },
         { step: 'set', field: 'mode.copied', value: { formula: 'mode.amount + 2' } },
         { step: 'set', field: 'mode.amount', value: { formula: "last_width - mode.remaining if previous(mode) == 'edges' and mode == 'mask' else mode.amount" } },
+        { step: 'keep', fields: ['mode.unavailable'], when: { formula: "mode == 'other'" }, reason: 'This mode has no box to convert.' },
       ] },
     ] } } }))
     for (const background of [false, true]) {
@@ -617,6 +618,19 @@ describe('native open-time replacement', () => {
         expect(tab.store.canUndo).toBe(false)
         expect(tab.store.redo()).toBe(true)
         expect(tab.store.doc).toEqual(after)
+        await app.dispatchEditTo(tab, { command: 'dynamic.selectOption', params: {
+          graphId: 'g0', nodeId: 'first', construct: 'choice', option: 'other',
+        } })
+        expect(tab.store.doc.graphs.g0!.nodes.first!.values).toEqual(after.graphs.g0!.nodes.first!.values)
+        expect(app.conversionNotices.get().filter((notice) => notice.tab === tab)).toEqual([
+          expect.objectContaining({ graphId: 'g0', nodeId: 'first', labels: [], kept: [
+            { labels: ['unavailable'], reason: 'This mode has no box to convert.' },
+          ] }),
+        ])
+        expect(app.problems.get().filter((problem) => problem.code === 'onEdit.result')).toEqual([])
+        expect(tab.store.undo()).toBe(true)
+        expect(tab.store.doc).toEqual(after)
+        expect(app.conversionNotices.get().filter((notice) => notice.tab === tab)).toEqual([])
         if (width !== undefined) {
           await app.dispatchEditTo(tab, { command: 'node.setValue', params: {
             graphId: 'g0', nodeId: 'first', inputId: 'choice.remaining', value: 113,
