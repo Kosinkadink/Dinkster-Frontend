@@ -108,7 +108,7 @@ test('Projects counts only this browser and person recoverable unsaved workflows
   await expect(row('Mountain lanterns')).not.toContainText('unsaved')
 })
 
-for (const scenario of ['saved selection', 'unsaved recovery'] as const)
+for (const scenario of ['navigation layout', 'deleted saved selection', 'moved saved selection', 'saved selection', 'unsaved recovery'] as const)
 test(`Projects Open preserves ${scenario}`, async ({ page }, testInfo) => {
   let person = 'alice'
   let homeAvailable = true
@@ -176,7 +176,7 @@ test(`Projects Open preserves ${scenario}`, async ({ page }, testInfo) => {
   })
   await page.goto('/')
   await expect(page.getByTestId('projects-page')).toBeVisible()
-  if (scenario === 'saved selection') {
+  if (scenario === 'navigation layout') {
   const projectsPage = page.getByTestId('projects-page')
   for (const width of [1440, 900, 769, 768, 480]) {
     await page.setViewportSize({ width, height: 900 })
@@ -202,6 +202,31 @@ test(`Projects Open preserves ${scenario}`, async ({ page }, testInfo) => {
     expect(mark.top).toBe(mark.bottom)
   }
   await page.setViewportSize({ width: 1440, height: 900 })
+  return
+  }
+
+  if (scenario === 'deleted saved selection' || scenario === 'moved saved selection') {
+    recordGate = undefined
+    releaseRecord()
+    tablesGate = undefined
+    releaseTables()
+    availability = scenario === 'deleted saved selection' ? 'deleted' : 'moved'
+    await page.evaluate(selected => {
+      localStorage.setItem('dinkster.person.alice.p.bookshop.openTabs', JSON.stringify({
+        v: 1, active: selected.lineage, tabs: [{
+          title: 'Unavailable selected', doc: selected, unsaved: false,
+          library: { recordId: 'chosen', revision: 1, baseUrl: '' },
+        }],
+      }))
+    }, document('chosen-document', 'Unavailable saved contents'))
+    await openProject(page, projects[0]!.name)
+    await expect(page.locator('.tab')).toHaveCount(1)
+    await expect(page.locator('.tab.active')).toContainText('Untitled')
+    await home(page)
+    return
+  }
+
+  if (scenario === 'saved selection') {
   await page.evaluate(({ selected, background }) => {
     const prefix = 'dinkster.person.alice.p.bookshop.'
     localStorage.setItem(`${prefix}openTabs`, JSON.stringify({
@@ -298,24 +323,6 @@ test(`Projects Open preserves ${scenario}`, async ({ page }, testInfo) => {
   await openProject(page, projects[0]!.name)
   await expect(page.locator('.tab.active')).toContainText('Selected saved workflow')
   await home(page)
-
-  for (const missing of ['deleted', 'moved'] as const) {
-    availability = missing
-    await page.goto('/')
-    await expect(page.getByTestId('projects-page')).toBeVisible()
-    await page.evaluate(selected => {
-      localStorage.setItem('dinkster.person.alice.p.bookshop.openTabs', JSON.stringify({
-        v: 1, active: selected.lineage, tabs: [{
-          title: 'Unavailable selected', doc: selected, unsaved: false,
-          library: { recordId: 'chosen', revision: 1, baseUrl: '' },
-        }],
-      }))
-    }, document('chosen-document', 'Unavailable saved contents'))
-    await openProject(page, projects[0]!.name)
-    await expect(page.locator('.tab')).toHaveCount(1)
-    await expect(page.locator('.tab.active')).toContainText('Untitled')
-    await home(page)
-  }
 
   return
   }
