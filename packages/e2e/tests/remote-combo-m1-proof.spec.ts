@@ -126,7 +126,7 @@ test('engine-provided choices keep the saved value through loading, refresh fail
     }
     await page.screenshot({ path: testInfo.outputPath(`${prefix}-ready.png`), animations: 'disabled' })
     await surface.getByRole('button', { name: 'Refresh', exact: true }).click()
-    await expect(surface.getByText('Could not refresh', { exact: true })).toBeVisible()
+    await expect(surface.getByText('Could not refresh options', { exact: true })).toBeVisible()
     await expect(surface.getByRole('option')).toHaveText(['a', portrait])
     if (multi) {
       await expect.poll(() => actions.boundingBox()).toEqual(pendingActions)

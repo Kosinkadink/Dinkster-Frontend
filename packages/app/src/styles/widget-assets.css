@@ -80,7 +80,9 @@
 }
 .combo-results-fixed > .combo-status { flex: none; }
 .combo-results-fixed > .combo-options { flex: 1; }
+.widget-editor-popover.multi-combo-dropdown:has(> .combo-results-fixed) { width: min(360px, calc(100% - 8px)); }
 .combo-action-footer.product-action-footer { flex-direction: row; align-items: center; gap: var(--dinkster-space-8); }
+.combo-action-footer .product-action-status { flex: none; }
 .combo-action-footer .product-action-buttons { width: auto; flex-wrap: nowrap; }
 .combo-refresh-place { display: inline-flex; }
 

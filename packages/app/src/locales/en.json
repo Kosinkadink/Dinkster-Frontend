@@ -152,7 +152,7 @@
   "fieldSide.wiredEdit": "A wire now feeds this field. Your edit was not kept.",
   "fieldSide.rangeUnknown": "Showing Number until the range is known.",
   "choiceList.refreshing": "Refreshing options",
-  "choiceList.refreshFailed": "Could not refresh",
+  "choiceList.refreshFailed": "Could not refresh options",
   "choiceList.loadFailed": "Could not load options",
   "choiceList.refresh": "Refresh",
   "choiceList.empty": "No options available",
