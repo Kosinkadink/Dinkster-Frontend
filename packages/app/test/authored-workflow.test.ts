@@ -90,7 +90,7 @@ describe('authored workflows on a native backend', () => {
       const pending = app.dispatchTo(tab, { command: 'batch', params: { invocations: [
         { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n0', inputId: 'width', value: 77 } },
         { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n0', inputId: 'height', value: 43 } },
-      ] } }, undefined, () => gate)
+      ] } }, undefined, 'edit', () => gate)
       expect(tab.store.doc.graphs['g0']!.nodes['n0']!.values).toMatchObject({ width: 61, height: 29 })
       expect(tab.store.canUndo).toBe(false)
       if (intervenes) await app.dispatchTo(tab, { command: 'node.setValue', params: {

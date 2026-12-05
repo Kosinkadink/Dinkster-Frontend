@@ -27,8 +27,8 @@ import type { SchemaResolver } from '../schema/derive-boundary.js'
 import { buildGraphConnectivity, elabInputsOf, elaborateInterface, inGoneMember, valueKeyOf } from '../schema/elaborate.js'
 import type { Json, JsonObject } from '../format/document.js'
 import { groupAllocationFloor } from '../group-alloc.js'
-import { asNodeId, asPortId, isPortEndpoint, isRerouteRef, isWidgetTapRef, sameEndpoint, samePortRef, type LinkEndpoint, type PortRef } from '../ids.js'
-import { subgraphDefIdOf } from '../invariants.js'
+import { asNodeId, asPortId, isPortEndpoint, isRerouteRef, isWidgetTapRef, occurrenceKey, sameEndpoint, samePortRef, type LinkEndpoint, type PortRef } from '../ids.js'
+import { graphAtInstancePath, subgraphDefIdOf } from '../invariants.js'
 import { allocateOne, graphAllocator } from './alloc.js'
 import { buildRerouteIndex, rerouteDriverOf, wouldCreateRerouteCycle, wouldCreateTapCycle } from '../reroute.js'
 import { createTransactionBuilder, executeCommand, type CommandDefinition, type CommandExecutionContext, type TransactionBuilder } from './contract.js'
@@ -44,7 +44,7 @@ import { EXPOSED_PREVIEW_COMMANDS } from './exposed-preview-commands.js'
 import { APP_LAYOUT_COMMANDS } from './app-layout-commands.js'
 import { OCCURRENCE_LINK_COMMANDS } from './occurrence-link-commands.js'
 import { occurrenceBoundaryTargets, occurrenceEndpointReferencesDefinition } from '../compile/effective-topology.js'
-import { pruneNetDisplayState, removeAuthoredNetViews, removeDefinitionLink, removeDriver, removeNetDeliverySuppressions } from './occurrence-cleanup.js'
+import { pruneNetDisplayState, removeAuthoredNetViews, removeDefinitionLink, removeDriver, removeNet, removeNetDeliverySuppressions } from './occurrence-cleanup.js'
 import { spliceDiff, transformSplice } from './text-splice.js'
 import { registeredExtensionCommands } from '../extensions/commands/registry.js'
 import {
@@ -55,8 +55,9 @@ import {
   isCompleteAssetRef,
   schemaResolverForCommand,
 } from './command-support.js'
-import { boundaryItems, withBoundaryItems } from '../format/document.js'
-import { documentPrimitiveResolver } from '../compile/compile.js'
+import { boundaryItems, listCountAnswerKey, withBoundaryItems } from '../format/document.js'
+import { documentNodeResolver, documentPrimitiveResolver } from '../compile/compile.js'
+import { solveOccurrenceTypes } from '../compile/occurrence-solve.js'
 import { primitiveOf } from '../primitive.js'
 
 // Finite only (CO2): NaN/Infinity are not JSON and would poison geometry.
@@ -249,7 +250,12 @@ const regionSetRepeat: CommandDefinition = {
     if (params.enabled) {
       if (node.region?.kind === 'repeat') return []
       const elementPorts = [...new Set(params.elementPorts as string[] | undefined ?? [])]
-      const inputs = new Set(boundaryItems(body.boundary, 'inputs').map((item) => String(item.id)))
+      const resolve = schemaResolverForCommand(doc, context)
+      const schema = resolve && documentNodeResolver(doc, resolve)(graphId, node)
+      const inputs = new Set(schema === undefined
+        ? boundaryItems(body.boundary, 'inputs').filter((item) => item.binds.kind !== 'construct').map((item) => String(item.id))
+        : elabInputsOf(elaborateInterface(schema, node, buildGraphConnectivity(doc.graphs[graphId]!)(node.id), { promoteGhosts: false }))
+          .filter((input) => input.apiName !== undefined).map((input) => input.address.port))
       if (elementPorts.some((id) => !inputs.has(id)))
         return [err('boundary.itemMissing', 'Repeat each item inputs must be entering pins')]
       tx.set(['graphs', graphId, 'nodes', nodeId, 'region'], { kind: 'repeat',
@@ -1001,7 +1007,8 @@ export function wiresFromNode(def: GraphDef, nodeId: string): readonly WireFromN
 }
 
 /**
- * A count that shrank removes wires on its later members in the same step.
+ * Remove wires on members that no longer elaborate. Count-grown members
+ * with wired outputs remain as inactive rows and keep their connections.
  */
 function removeWiresOfGoneMembers(
   doc: WorkflowDocument,
@@ -1050,6 +1057,76 @@ function nodeSetValueOf(resolve?: SchemaResolver): CommandDefinition {
         )
       }
       removeWiresOfGoneMembers(doc, params.graphId as string, params.nodeId, tx, context, resolve)
+      return []
+    },
+  }
+}
+
+// ---------------------------------------------------------------------------
+// occurrence.setListCount {graphId, nodeId, instancePath, inputId, value?}
+// ---------------------------------------------------------------------------
+
+function occurrenceSetListCountOf(resolve?: SchemaResolver): CommandDefinition {
+  return {
+    id: 'occurrence.setListCount',
+    prepareForSharedReplay(doc, params, context) {
+      if (!isObj(params) || typeof params.graphId !== 'string' || typeof params.nodeId !== 'string') return undefined
+      const resolver = schemaResolverForCommand(doc, context, resolve)
+      if (resolver === undefined) return undefined
+      const schemas: Record<string, NodeSchema> = {}
+      for (const graph of Object.values(doc.graphs)) for (const node of Object.values(graph.nodes)) {
+        const schema = resolver(node.type)
+        if (schema !== undefined) schemas[node.type] = schema
+      }
+      return { ok: true, params: { ...params, schemaSnapshot: schemas as unknown as Json } }
+    },
+    run(doc, params, tx, context) {
+      if (!isObj(params) || typeof params.graphId !== 'string' || typeof params.nodeId !== 'string' ||
+          typeof params.inputId !== 'string' || !Array.isArray(params.instancePath) || params.instancePath.length === 0 ||
+          !params.instancePath.every((hop) => typeof hop === 'string')) {
+        return [err('params.invalid', 'occurrence.setListCount: params must include graphId, nodeId, inputId and a nonempty instancePath')]
+      }
+      const instancePath = (params.instancePath as string[]).map(asNodeId)
+      const graph = graphAtInstancePath(doc, instancePath)
+      const node = graph?.nodes[params.nodeId]
+      if (graph?.id !== params.graphId || node === undefined) return [err('occurrence.missing', 'occurrence.setListCount: node occurrence is gone')]
+      const snapshot = params.schemaSnapshot
+      const resolver: SchemaResolver | undefined = context.kind === 'shared-replay'
+        ? isObj(snapshot) ? (type) => snapshot[type] as unknown as NodeSchema | undefined : undefined
+        : schemaResolverForCommand(doc, context, resolve)
+      const schema = resolver?.(node.type)
+      const input = schema && inputsOf(schema).find((input) => input.id === params.inputId && input.listCountOf !== undefined)
+      if (input === undefined) return [err('input.notListCount', 'occurrence.setListCount: field is not a declared list count')]
+      let value = params.value
+      const min = input.widget?.options['min']
+      const max = input.widget?.options['max']
+      if (value !== undefined && (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 ||
+          typeof min === 'number' && value < min || typeof max === 'number' && value > max)) {
+        return [err('value.invalid', 'occurrence.setListCount: count is outside the declared limits')]
+      }
+      let missingSchema = false
+      const countResolver: SchemaResolver = (type) => {
+        const schema = resolver!(type)
+        if (schema === undefined && subgraphDefIdOf(type) === undefined) missingSchema = true
+        return schema
+      }
+      const known = solveOccurrenceTypes(doc, countResolver, graph.id, instancePath)?.listCountOf(node.id, 'input', input.listCountOf!)
+      if (context.kind === 'shared-replay' && missingSchema) return [err('schema.missing', 'occurrence.setListCount: incoming count needs a declaration unavailable to this edit')]
+      if (known !== undefined) {
+        if (typeof min === 'number' && known < min || typeof max === 'number' && known > max) return []
+        value = known
+      }
+      const owner = { instancePath, node: node.id }
+      const key = occurrenceKey(owner)
+      const state = tx.current.occurrenceListCounts?.[key]
+      if (state?.counts[params.inputId] === value) return []
+      if (value === undefined) {
+        tx.remove(['occurrenceListCounts', key, 'counts', params.inputId])
+        if (Object.keys(tx.current.occurrenceListCounts![key]!.counts).length === 0) tx.remove(['occurrenceListCounts', key])
+      } else {
+        if (tx.current.occurrenceListCounts === undefined) tx.set(['occurrenceListCounts'], {})
+        tx.set(['occurrenceListCounts', key], { owner, graphId: graph.id, counts: { ...state?.counts, [params.inputId]: value } } as unknown as Json)
+      }
       return []
     },
   }
@@ -1745,13 +1822,6 @@ const netRename: CommandDefinition = {
 // net.remove {graphId, netId}  (the whole net: source binding + every sink)
 // ---------------------------------------------------------------------------
 
-function removeNet(graphId: string, netId: string, tx: TransactionBuilder): void {
-  removeNetDeliverySuppressions(graphId, netId, undefined, tx)
-  tx.remove(['graphs', graphId, 'nets', netId])
-  removeAuthoredNetViews(tx, (position) => position.graphId === graphId && position.netId === netId)
-  pruneNetDisplayState(graphId, netId, tx)
-}
-
 const netRemove: CommandDefinition = {
   id: 'net.remove',
   run(doc, params, tx) {
@@ -2172,6 +2242,30 @@ const viewSetWidgetRepresentation: CommandDefinition = {
         params.representation,
       )
     }
+    return []
+  },
+}
+
+const viewAnswerListCountEstimate: CommandDefinition = {
+  id: 'view.answerListCountEstimate',
+  run(doc, params, tx) {
+    if (!isObj(params) || typeof params.graphId !== 'string' || typeof params.nodeId !== 'string' ||
+        typeof params.inputId !== 'string' || params.inputId === '' || !Array.isArray(params.instancePath) ||
+        !params.instancePath.every((hop) => typeof hop === 'string') ||
+        typeof params.count !== 'number' || !Number.isSafeInteger(params.count) || params.count < 0) {
+      return [err('params.invalid', 'view.answerListCountEstimate: expected a count field, instance path and nonnegative whole count')]
+    }
+    const graph = params.instancePath.length === 0 ? doc.graphs[params.graphId]
+      : graphAtInstancePath(doc, (params.instancePath as string[]).map(asNodeId))
+    if (graph?.id !== params.graphId || graph.nodes[params.nodeId] === undefined)
+      return [err('node.missing', 'view.answerListCountEstimate: the node occurrence is gone')]
+    ensureViewGraph(tx, params.graphId)
+    const view = tx.current.view.graphs[params.graphId]!.nodes[params.nodeId]
+    const key = listCountAnswerKey(params.instancePath as string[], params.inputId)
+    if (view?.listCountAnswers?.[key] === params.count) return []
+    tx.set(['view', 'graphs', params.graphId, 'nodes', params.nodeId], {
+      ...view, listCountAnswers: { ...view?.listCountAnswers, [key]: params.count },
+    } as unknown as Json)
     return []
   },
 }
@@ -3011,6 +3105,7 @@ export const CORE_COMMANDS: readonly CommandDefinition[] = [
   nodeMove,
   selectionMove,
   nodeSetValueOf(),
+  occurrenceSetListCountOf(),
   imageApplyAssetOf(),
   ...registeredExtensionCommands(),
   textSplice,
@@ -3045,6 +3140,7 @@ export const CORE_COMMANDS: readonly CommandDefinition[] = [
   viewSetNodeColor,
   viewSetNodeVideo,
   viewSetWidgetRepresentation,
+  viewAnswerListCountEstimate,
   viewSetTextBoxLines,
   viewSetPreviewFolded,
   viewSetSectionCollapsed,
@@ -3166,11 +3262,13 @@ export function coreCommandRegistry(
       candidate.id !== 'node.setController' &&
       candidate.id !== 'node.setValue' &&
       candidate.id !== 'node.setValues' &&
+      candidate.id !== 'occurrence.setListCount' &&
       candidate.id !== 'image.applyAsset' &&
       candidate.id !== 'image.compositorApply'),
     nodeSetControllerOf(resolve),
     nodeSetValueOf(resolve),
     nodeSetValuesOf(resolve),
+    occurrenceSetListCountOf(resolve),
     imageApplyAssetOf(resolve),
     ...registeredExtensionCommands(resolve),
     ...extra,

@@ -585,6 +585,18 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-refusal svg { width: 15px; height: 15px; }
 .dinkster-refusal[data-balanced] { align-items: center; width: max-content; max-width: var(--dinkster-canvas-attached-max-width); }
 .dinkster-refusal[data-balanced] > span { text-wrap: balance; }
+.dinkster-refusal[data-action] { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+.dinkster-refusal[data-action] > button:not([aria-label]) {
+  grid-row: 2;
+  justify-self: start;
+  width: auto;
+  height: auto;
+  padding: var(--dinkster-space-4) var(--dinkster-space-8);
+  border: 1px solid var(--dinkster-border-subtle);
+  white-space: nowrap;
+}
+.dinkster-refusal[data-action] > button[aria-label] { grid-column: 2; grid-row: 1; }
+.dinkster-refusal + .context-menu-cascade { z-index: 31; }
 
 .dinkster-pointer-choice {
   position: fixed;
