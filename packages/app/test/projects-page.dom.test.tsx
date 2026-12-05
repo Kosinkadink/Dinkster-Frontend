@@ -973,7 +973,7 @@ it('shows independent project facts before workflows arrive', async () => {
   expect(loading('Loading projects')).toBeUndefined()
   expect(document.querySelector('h2')?.textContent).toBe('Film grain tests')
   expect(document.querySelector('h3')?.textContent).toBe('Workflows')
-  expect(document.body.textContent).toContain('Latest outputs')
+  expect(document.body.textContent).not.toContain('Latest outputs')
   expect(document.querySelector('[data-testid="projects-open"]')).not.toBeNull()
   expect(document.body.textContent).toContain('Reading workflows')
   expect(document.body.textContent).not.toContain('No workflows yet')
@@ -1112,12 +1112,13 @@ it('loads Default details and distinguishes missing output bytes from installati
   const account = new Promise<Response>((resolve) => { finishAccount = resolve })
   const needs = new Promise<Response>((resolve) => { finishNeeds = resolve })
   const availability = new Promise<Response>((resolve) => { finishAvailability = resolve })
+  let availabilityRead = () => availability
   let needsReads = 0
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     const path = new URL(url, 'http://localhost').pathname
     if (path === '/api/account') return account
     if (path === '/api/projects/default/needs') { needsReads++; return needs }
-    if (path === '/api/assets/availability') return availability
+    if (path === '/api/assets/availability') return availabilityRead()
     return Response.json(path === '/supervisor/status' ? { state: 'stopped' }
       : path === '/supervisor/installations' ? { installations: [{ root: stable.root }] }
       : path === '/supervisor/setup/active' ? { activeJob: null }
@@ -1151,11 +1152,17 @@ it('loads Default details and distinguishes missing output bytes from installati
     expect(knownOutput.textContent).toContain('Reading...')
     expect(knownOutput.textContent).not.toContain('File missing')
     expect(knownOutput.querySelector('img')).toBeNull()
-    finishAvailability(Response.json({ assets: [
+    finishAvailability(Response.json({ detail: 'File check unavailable' }, { status: 503 }))
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Could not check output files'))
+    expect(knownOutput.textContent).toContain('gone.png')
+    expect(knownOutput.textContent).not.toContain('Reading...')
+    expect(knownOutput.textContent).not.toContain('File missing')
+    availabilityRead = async () => Response.json({ assets: [
       { digest: `blake3:${'a'.repeat(64)}`, status: 'missing' },
       { digest: `blake3:${'b'.repeat(64)}`, status: 'missing' },
       { digest: `blake3:${'c'.repeat(64)}`, status: 'available' },
-    ] }))
+    ] })
+    document.querySelector<HTMLButtonElement>('[aria-label="Try again"]')!.click()
     await vi.waitFor(() => expect(knownOutput.textContent).toContain('File missing'))
     expect(knownOutput.isConnected).toBe(true)
     for (const name of ['gone.png', 'gone.wav']) {
@@ -1653,7 +1660,14 @@ it('offers setup for each selected project and offers Open only after setup comp
     row.click()
     await settle()
     expect(document.querySelector('h2')?.textContent).toBe(row.textContent?.split(/Opened|Never opened/)[0])
-    expect(document.querySelector('[data-testid="setup-form"]')?.textContent).toContain('Set up Dinkster')
+    expect(document.querySelector('[data-testid="setup-form"]')).toBeNull()
+    button('Set up Dinkster')!.click()
+    await settle()
+    expect(document.querySelector('dialog h2')?.textContent).toBe('Set up Dinkster')
+    expect(document.querySelector('[data-testid="setup-form"]')).not.toBeNull()
+    document.querySelector<HTMLButtonElement>('dialog button[aria-label="Close"]')!.click()
+    await settle()
+    expect(document.querySelector('dialog')).toBeNull()
     expect(document.querySelector('[data-testid="projects-open"]')).toBeNull()
     expect(document.querySelector('[aria-label="Project actions"]')).not.toBeNull()
   }
@@ -1661,7 +1675,7 @@ it('offers setup for each selected project and offers Open only after setup comp
   settingUp = true
   window.dispatchEvent(new Event('focus'))
   await settle()
-  expect(document.querySelector('[data-testid="setup-form"]')).not.toBeNull()
+  expect(button('Set up Dinkster')).not.toBeUndefined()
   expect(document.querySelector('[data-testid="projects-open"]')).toBeNull()
   settingUp = false
   window.dispatchEvent(new Event('focus'))
@@ -1757,7 +1771,8 @@ it('keeps projects readable without an installation, but cannot open an editor f
   expect(document.querySelector('[data-testid="projects-first-run"]')).toBeNull()
   expect(rows()).toHaveLength(3)
   expect(document.querySelector('h2')?.textContent).toBe('Film grain tests')
-  expect(document.querySelector('[data-testid="setup-form"]')).not.toBeNull()
+  expect(document.querySelector('[data-testid="setup-form"]')).toBeNull()
+  expect(runsOn().textContent).toContain('Set up Dinkster')
   expect(document.querySelector('[data-testid="projects-open"]')).toBeNull()
   const tile = document.querySelector<HTMLButtonElement>('.dinkster-tile')!
   expect(tile.disabled).toBe(true)
@@ -1817,7 +1832,7 @@ it('keeps selection working when the process cannot list workflows or outputs', 
   render(() => <ProjectsView shell={shell()} source={data} />, document.body)
   await settle()
   expect(document.body.textContent).toContain('Could not load workflows')
-  expect(document.body.textContent).toContain('Could not load outputs')
+  expect(document.body.textContent).not.toContain('Latest outputs')
   expect(document.body.textContent).not.toContain('No workflows yet')
   expect(document.body.textContent).not.toContain('No outputs yet')
   ;[...document.querySelectorAll('[role="option"]')].find((row) => row.textContent?.startsWith('Bookshop'))!
@@ -1826,6 +1841,9 @@ it('keeps selection working when the process cannot list workflows or outputs', 
   expect(document.querySelector('h2')?.textContent).toBe('Bookshop diorama')
   expect(document.querySelector('[role="option"][aria-selected="true"]')?.textContent).toContain('Bookshop diorama')
   unavailable = false
+  for (const retry of document.querySelectorAll<HTMLButtonElement>('[aria-label="Try again"]')) retry.click()
+  await settle()
+  expect(document.body.textContent).toContain('Could not load outputs')
   for (const retry of document.querySelectorAll<HTMLButtonElement>('[aria-label="Try again"]')) retry.click()
   await settle()
   expect(document.querySelector('[role="alert"]')).toBeNull()

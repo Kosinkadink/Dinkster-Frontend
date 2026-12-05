@@ -41,6 +41,7 @@ import {
 import {
   ProductBrandMark,
   ProductButton,
+  ProductDialog,
   ProductToast,
   ProductErrorBanner,
   ProductInlineProblem,
@@ -721,7 +722,7 @@ export function ProjectsView(props: {
     })))
   })
 
-  const [dialog, setDialog] = createSignal<'rename' | 'delete'>()
+  const [dialog, setDialog] = createSignal<'rename' | 'delete' | 'setup'>()
   const [logProject, setLogProject] = createSignal<string>()
   const closeDialog = () => {
     setDialog(undefined)
@@ -863,11 +864,13 @@ export function ProjectsView(props: {
           <Show when={installation()}><span class="dinkster-project-fact-detail">{' - '}{message('projects.facts.thisComputer')}</span></Show>
         </Show><Show when={!noInstallations()}>{problem(bindingPage)}</Show><Show when={installationPage.error()}><ProductInlineProblem
           message={message('projects.facts.unknownInstallation')} onRetry={() => { void installationPage.load(installationRead()) }} retryDisabled={installationPage.pending()} /></Show></>,
-        action: <Show when={(installations()?.all.length ?? 0) > 1}>
+        action: <Show when={firstRun()} fallback={<Show when={(installations()?.all.length ?? 0) > 1}>
           <ProductMenu label={message('projects.facts.change')} disabled={installationChanging()} items={(installations()?.all ?? []).map((row) => ({
             label: row.name,
             onSelect: () => { void selectInstallation(project(), row.root) },
           }))} />
+        </Show>}>
+          <ProductButton density="panel" intent="add" onClick={() => setDialog('setup')}>{message('projects.setup.title')}</ProductButton>
         </Show>,
       },
     ])
@@ -947,7 +950,6 @@ export function ProjectsView(props: {
             {message('projects.facts.folderFailed')}
           </ProductErrorBanner>
         </Show>
-        <Show when={firstRun()}>{setupInstructions()}</Show>
         <ProductProjectFacts
           label={message('projects.facts.label')}
           columns={[
@@ -967,7 +969,6 @@ export function ProjectsView(props: {
         />
         <ProductProjectSection
           title={message('projects.workflows.title')}
-          viewport
           asideAfterTitle
           aside={<Show when={workflows()?.length}><span class="dinkster-metadata">{workflows()!.length}</span></Show>}
         >
@@ -1007,8 +1008,9 @@ export function ProjectsView(props: {
                 </For>
               </ProductTileGrid>
             </Show>
-          {problem(workflowPage)}
+          {problem(workflowPage, true)}
         </ProductProjectSection>
+        <Show when={workflows() !== undefined}>
         <ProductProjectSection
           title={message('projects.outputs.title')}
           asideAfterTitle
@@ -1056,7 +1058,8 @@ export function ProjectsView(props: {
                       <ProductTile
                         label={output.asset.name}
                         disabled={availability() !== 'available' || !installation()}
-                        tooltip={missing() ? message('projects.outputs.missing') : availability() === undefined ? message('projects.facts.reading') : installation() ? undefined : unavailable()}
+                        tooltip={missing() ? message('projects.outputs.missing') : availability() === undefined
+                          ? availabilityPage.error() ? undefined : message('projects.facts.reading') : installation() ? undefined : unavailable()}
                         picture={availability() === 'available' && output.asset.mediaType.startsWith('image/') && !pictureFailed()
                           ? <img src={`/api/assets/${encodeURIComponent(output.asset.digest)}/preview`} alt="" loading="lazy" onError={() => setPictureFailed(true)} />
                           : undefined}
@@ -1064,7 +1067,8 @@ export function ProjectsView(props: {
                           <>
                             <ProductIcon icon={output.asset.mediaType.startsWith('image/') ? ImageIcon : output.asset.mediaType.startsWith('audio/') ? AudioLines : File} />
                             <span>{output.asset.name}</span>
-                            <span>{missing() ? message('projects.outputs.missing') : availability() === undefined ? message('projects.facts.reading') : output.asset.mediaType.split('/')[0]}</span>
+                            <span>{missing() ? message('projects.outputs.missing') : availability() === undefined
+                              ? availabilityPage.error() ? undefined : message('projects.facts.reading') : output.asset.mediaType.split('/')[0]}</span>
                           </>
                         }
                         onClick={open}
@@ -1078,7 +1082,13 @@ export function ProjectsView(props: {
           {problem(outputPage)}
           {problem(availabilityPage, true)}
         </ProductProjectSection>
+        </Show>
         </div>
+        <Show when={dialog() === 'setup' && firstRun()}>
+          <ProductDialog title={message('projects.setup.title')} size="wide" growth="down" onDismiss={closeDialog}>
+            {setupInstructions('dialog')}
+          </ProductDialog>
+        </Show>
         <Show when={dialog() === 'rename'}>
           <RenameDialog title={message('projects.rename.title')} name={project().name} onDismiss={closeDialog}
             onSave={async (name) => {
@@ -1318,9 +1328,9 @@ export function ProjectsView(props: {
     </>
   )
 
-  const setupInstructions = createMemo(() => firstRun() ? (
-    <SetupForm surface="projects" onStatusChange={props.onSetupStatusChange} onInstallation={() => void rereadPage()} />
-  ) : undefined)
+  const setupInstructions = (surface: 'projects' | 'dialog' = 'projects') => <Show when={firstRun()}>
+    <SetupForm surface={surface} onStatusChange={props.onSetupStatusChange} onInstallation={() => void rereadPage()} />
+  </Show>
   const setup = () => (
       <><div class="projects-page-first-run" data-testid="projects-first-run">
         <Show when={projects() === null}>

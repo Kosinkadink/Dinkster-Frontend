@@ -96,7 +96,7 @@ export function PageLoadingGallery(props: { activity: string }) {
         </ProductPageAnswer>
       </ProductSection>
       <ProductSection title="Independent project sections">
-        <ProductProjectSection title="Workflows" viewport>
+        <ProductProjectSection title="Workflows">
           <Show when={page.value()} fallback={<ProductPanelMessage message={page.error() ? 'Could not read workflows' : 'Reading workflows'} />}>
             <ProductTileGrid size="wide">
               <ProductTile label="Evening study" caption="Evening study" empty={<>Workflow</>} onClick={() => {}} />
@@ -105,11 +105,14 @@ export function PageLoadingGallery(props: { activity: string }) {
             </ProductTileGrid>
           </Show>
         </ProductProjectSection>
-        <ProductProjectSection title="Latest outputs">
-          <ProductPanelMessage message="No outputs yet" />
+        <Show when={page.value()}><ProductProjectSection title="Latest outputs">
+          <ProductTileGrid size="narrow">
+            <ProductTile label="Evening result.png" disabled empty={<><span>Evening result.png</span>
+              <span>{page.error() ? undefined : 'Reading...'}</span></>} onClick={() => {}} />
+          </ProductTileGrid>
           <ProductInlineProblem message={page.error() ? 'Could not check output files' : undefined}
             onRetry={() => { void read(80) }} />
-        </ProductProjectSection>
+        </ProductProjectSection></Show>
       </ProductSection>
     </>
   )
