@@ -259,64 +259,102 @@ function Library() {
                 }
                 keyed
               >
-                {(selectedProject) => (
-                  <div class="dinkster-stack">
-                    <Show when={typeof bridge?.history === 'function'}>
-                      <SoftwareHistory
-                        load={() =>
-                          bridge!.history!(
-                            selectedInstallation.id,
-                            selectedProject.id,
-                          )
-                        }
-                        review={
-                          typeof bridge?.reviewRestore === 'function' &&
-                          typeof bridge?.applyRestore === 'function'
-                            ? (entry, scope) =>
-                                bridge.reviewRestore!(
-                                  selectedInstallation.id,
-                                  selectedProject.id,
-                                  entry,
-                                  scope,
-                                )
-                            : undefined
-                        }
-                        apply={(token, alternative) =>
-                          bridge!.applyRestore!(token, alternative)
-                        }
-                        onSuccess={() =>
-                          setNotification({
-                            message: 'Software restored and project opened.',
-                          })
-                        }
-                      />
-                    </Show>
-                    <Entries
-                      title="Saved workflows"
-                      noun="workflows"
-                      empty="No workflows yet"
-                      load={(cursor) =>
-                        bridge!.workflows(
-                          selectedInstallation.id,
-                          selectedProject.id,
-                          cursor,
-                        )
-                      }
-                    />
-                    <Entries
-                      title="Files"
-                      noun="files"
-                      empty="No files yet"
-                      load={(cursor) =>
-                        bridge!.assets(
-                          selectedInstallation.id,
-                          selectedProject.id,
-                          cursor,
-                        )
-                      }
-                    />
-                  </div>
-                )}
+                {(selectedProject) => {
+                  const hasHistory = typeof bridge?.history === 'function'
+                  const history = hasHistory
+                    ? bridge.history!(
+                        selectedInstallation.id,
+                        selectedProject.id,
+                      )
+                    : undefined
+                  const workflows = bridge!.workflows(
+                    selectedInstallation.id,
+                    selectedProject.id,
+                    null,
+                  )
+                  const assets = bridge!.assets(
+                    selectedInstallation.id,
+                    selectedProject.id,
+                    null,
+                  )
+                  const [historySettled, setHistorySettled] =
+                    createSignal(!hasHistory)
+                  const [workflowsSettled, setWorkflowsSettled] =
+                    createSignal(false)
+                  void history?.then(
+                    () => setHistorySettled(true),
+                    () => setHistorySettled(true),
+                  )
+                  void workflows.then(
+                    () => setWorkflowsSettled(true),
+                    () => setWorkflowsSettled(true),
+                  )
+                  return (
+                    <div class="dinkster-stack">
+                      <Show when={hasHistory}>
+                        <SoftwareHistory
+                          initial={history}
+                          load={() =>
+                            bridge!.history!(
+                              selectedInstallation.id,
+                              selectedProject.id,
+                            )
+                          }
+                          review={
+                            typeof bridge?.reviewRestore === 'function' &&
+                            typeof bridge?.applyRestore === 'function'
+                              ? (entry, scope) =>
+                                  bridge.reviewRestore!(
+                                    selectedInstallation.id,
+                                    selectedProject.id,
+                                    entry,
+                                    scope,
+                                  )
+                              : undefined
+                          }
+                          apply={(token, alternative) =>
+                            bridge!.applyRestore!(token, alternative)
+                          }
+                          onSuccess={() =>
+                            setNotification({
+                              message: 'Software restored and project opened.',
+                            })
+                          }
+                        />
+                      </Show>
+                      <Show when={historySettled()}>
+                        <Entries
+                          title="Saved workflows"
+                          noun="workflows"
+                          empty="No workflows yet"
+                          initial={workflows}
+                          load={(cursor) =>
+                            bridge!.workflows(
+                              selectedInstallation.id,
+                              selectedProject.id,
+                              cursor,
+                            )
+                          }
+                        />
+                      </Show>
+                      <Show when={historySettled() && workflowsSettled()}>
+                        <Entries
+                          title="Files"
+                          noun="files"
+                          empty="No files yet"
+                          initial={assets}
+                          load={(cursor) =>
+                            bridge!.assets(
+                              selectedInstallation.id,
+                              selectedProject.id,
+                              cursor,
+                            )
+                          }
+                        />
+                      </Show>
+                    </div>
+                  )
+                }}
               </Show>
             </>
           )}
@@ -327,6 +365,7 @@ function Library() {
 }
 
 function SoftwareHistory(props: {
+  initial?: Promise<LibraryHistory> | undefined
   load: () => Promise<LibraryHistory>
   review:
     | ((entry: number, scope: RestoreScope) => Promise<RestoreReview>)
@@ -336,10 +375,13 @@ function SoftwareHistory(props: {
 }) {
   const [restoring, setRestoring] =
     createSignal<LibraryHistory['entries'][number]>()
+  let initial = props.initial
   const history = createPageLoad<LibraryHistory>()
   const readHistory = async () => {
+    const first = initial
+    initial = undefined
     try {
-      return await props.load()
+      return await (first ?? props.load())
     } catch {
       throw new PageLoadError('Could not load software history')
     }
@@ -616,14 +658,18 @@ function Entries(props: {
   title: string
   noun: string
   empty: string
+  initial?: Promise<LibraryPage>
   load: (cursor: string | null) => Promise<LibraryPage>
   onSelect?: (entry: LibraryEntry) => void
 }) {
   const page = createPageLoad<LibraryPage>()
+  let initial = props.initial
   const read = async () => {
+    const first = initial
+    initial = undefined
     const previous = page.value()
     try {
-      const result = await props.load(previous?.cursor ?? null)
+      const result = await (first ?? props.load(previous?.cursor ?? null))
       return {
         items: [...(previous?.items ?? []), ...result.items],
         cursor: result.cursor,

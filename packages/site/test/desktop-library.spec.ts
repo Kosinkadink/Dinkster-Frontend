@@ -377,27 +377,14 @@ test('software history keeps snapshot identity, compatibility notices and empty/
     exact: true,
   })
   await expect(history).toBeVisible()
-  await expect(workflowsRegion).toBeVisible()
-  await expect(filesRegion).toBeVisible()
-  await expect(
-    filesRegion.getByRole('status').filter({ hasText: /^No files yet$/ }),
-  ).toBeVisible()
+  await expect(workflowsRegion).toHaveCount(0)
+  await expect(filesRegion).toHaveCount(0)
   await expect(
     history.getByRole('status').filter({ hasText: 'Loading software history' }),
-  ).toHaveCount(0)
-  await expect(
-    workflowsRegion
-      .getByRole('status')
-      .filter({ hasText: 'Loading saved workflows' }),
   ).toHaveCount(0)
   await page.clock.runFor(200)
   await expect(
     history.getByRole('status').filter({ hasText: 'Loading software history' }),
-  ).toBeVisible()
-  await expect(
-    workflowsRegion
-      .getByRole('status')
-      .filter({ hasText: 'Loading saved workflows' }),
   ).toBeVisible()
   await page.evaluate(() => {
     const frames: string[] = []
@@ -417,20 +404,27 @@ test('software history keeps snapshot identity, compatibility notices and empty/
   })
   await page.clock.runFor(300)
   await expect(history).toContainText('Resolved studio: active snapshot 3.')
+  await expect(workflowsRegion).toBeVisible()
   await expect(
     workflowsRegion
       .getByRole('status')
       .filter({ hasText: 'Loading saved workflows' }),
   ).toBeVisible()
+  await expect(filesRegion).toHaveCount(0)
+  const historyBoundsBeforeWorkflows = await history.boundingBox()
   await page.evaluate(() =>
     (window as unknown as { releaseWorkflows(): void }).releaseWorkflows(),
   )
-  await page.clock.runFor(32)
+  await page.clock.runFor(300)
   await expect(
     workflowsRegion
       .getByRole('status')
       .filter({ hasText: /^No workflows yet$/ }),
   ).toBeVisible()
+  await expect(
+    filesRegion.getByRole('status').filter({ hasText: /^No files yet$/ }),
+  ).toBeVisible()
+  expect(await history.boundingBox()).toEqual(historyBoundsBeforeWorkflows)
   await expect(history).toContainText(
     'Snapshot 12 cannot open the migrated library without library-helper/1.',
   )
