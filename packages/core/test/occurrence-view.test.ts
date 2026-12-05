@@ -3,9 +3,13 @@ import { compile, documentResolver } from '../src/compile/compile.js'
 import { occurrenceDynamicView } from '../src/compile/occurrence-view.js'
 import { occurrenceTypeSolver } from '../src/compile/occurrence-solve.js'
 import type { WorkflowDocument } from '../src/format/document.js'
-import { asConnectionId, asNodeId, asPortId } from '../src/ids.js'
+import { asConnectionId, asLineageId, asNodeId, asPortId } from '../src/ids.js'
 import type { InputSpec, NodeSchema } from '../src/schema/model.js'
 import { elaborateInterface, elabInputsOf } from '../src/schema/elaborate.js'
+import { blueprintFromSubgraph } from '../src/blueprint.js'
+import { planFlattenBoundaryRoutes } from '../src/lifecycle/planner.js'
+import { createLocalSession } from '../src/commands/session.js'
+import { coreCommandRegistry } from '../src/commands/core-commands.js'
 
 const countOutputSchema: NodeSchema = {
   type: 'CountOutput', displayName: 'CountOutput', category: 'test', source: 'v3', isOutputNode: false,
@@ -82,6 +86,21 @@ describe('occurrenceDynamicView', () => {
     const unpluggedTypes = occurrenceTypeSolver(unplugged, resolver).solve('g0', [])!.result
     expect(unpluggedTypes.portTypeOf(asNodeId('a'), 'output', asPortId('result'))).toEqual({ kind: 'concrete', name: 'IMAGE' })
     expect(unpluggedTypes.portTypeOf(asNodeId('b'), 'output', asPortId('result'))).toEqual({ kind: 'concrete', name: 'MASK' })
+    const blueprint = blueprintFromSubgraph(doc, 'g0', 'b', asLineageId('mask-blueprint'))
+    expect(blueprint.ok).toBe(true)
+    if (!blueprint.ok) throw new Error('blueprint failed')
+    const blueprintView = occurrenceDynamicView(blueprint.document, resolver, ['i'])
+    expect(blueprintView.dynamic.get('crop')?.input?.selected).toBe('mask')
+    expect(doc.graphs.outer!.nodes.i!.dynamic).toBeUndefined()
+    const flattened = planFlattenBoundaryRoutes(doc.graphs.outer!, documentResolver(doc, resolver), doc.graphs.g0!.nodes.b!, doc.graphs.g0!)
+    expect(flattened.statePlan.status, JSON.stringify(flattened.statePlan)).toBe('ready')
+    if (flattened.statePlan.status !== 'ready') throw new Error('flatten failed')
+    expect(flattened.statePlan.nodes.find((node) => node.node === 'i')?.dynamic?.feed?.selected).toBe('mask')
+    const session = createLocalSession(doc, coreCommandRegistry(), { schemaResolverFor: () => resolver })
+    const removed = session.dispatch({ command: 'boundary.unbind', params: { graphId: 'outer', side: 'inputs', itemId: 'feed', removeItem: true } })
+    expect(removed.ok, JSON.stringify(removed)).toBe(true)
+    expect(session.doc.graphs.g0!.nodes.a!.dynamic?.feed).toBeUndefined()
+    expect(session.doc.graphs.g0!.nodes.b!.dynamic?.feed).toBeUndefined()
   })
 
   it('preserves socket-only stored values beside promoted fields through nested instances', () => {

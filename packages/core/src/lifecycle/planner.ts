@@ -414,20 +414,23 @@ function planFlattenState(
   const constructItems = new Set([...(boundaryItems(body.boundary, 'inputs') ?? []), ...(boundaryItems(body.boundary, 'outputs') ?? [])]
     .filter((item) => item.binds.kind === 'construct').map((item) => item.id))
   const underConstruct = (key: string): boolean => constructItems.has(key.split('.', 1)[0]!)
+  const projected = projectConstructs(body, occurrence, (node) => resolveSchema(node.type))
+  const exposedKinds = new Set([...projected.owners.values()].flatMap((owners) => [...owners.values()])
+    .filter((id) => inputItems.get(id)?.binds.kind === 'port' &&
+      scopeRowsOf(occurrenceSchema.schema?.body ?? []).some((row) => row.kind === 'typeChoice' && row.id === id)))
   if (occurrenceSchema.schema !== undefined) {
     const walked = walkFlattenStoredState(occurrence, occurrenceSchema.schema, occurrencePorts, boundaryPlan)
     if (!walked.ok) {
       fail(walked.code, walked.message)
     } else {
       for (const path of walked.inventory.dynamicPaths) {
-        if (underConstruct(path)) continue
+        if (underConstruct(path) || exposedKinds.has(path)) continue
         fail('subgraph.flatten.stateUnresolved', `occurrence dynamic state '${path}' has no eligible flattened owner`)
       }
     }
   } else fail('subgraph.lifecycle.boundaryUnresolved', 'body boundary cannot be derived into one occurrence schema')
 
-  if (constructItems.size > 0) {
-    const projected = projectConstructs(body, occurrence, (node) => resolveSchema(node.type))
+  if (constructItems.size > 0 || exposedKinds.size > 0) {
     for (const [id, dynamic] of projected.dynamic) {
       const target = nodes.get(id as string)
       if (target !== undefined) target.dynamic = structuredClone({ ...dynamic })

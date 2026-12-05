@@ -52,6 +52,10 @@ export function disconnectUses(tx: TransactionBuilder, def: GraphDef, removed: R
     const uses = Object.values(graph.nodes).filter((node) => node.type === `#${def.id}`)
     if (!uses.length) continue
     for (const node of uses) {
+      for (const key of Object.keys(node.dynamic ?? {})) {
+        if (matches('inputs', key) || matches('outputs', key))
+          tx.remove(['graphs', graph.id, 'nodes', node.id, 'dynamic', key])
+      }
       const region = node.region
       if (!region) continue
       const path = ['graphs', graph.id, 'nodes', node.id, 'region']
