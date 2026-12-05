@@ -140,16 +140,18 @@ export function ProductPanelMessage(props: {
 /**
  * A failed late answer, shown in the place its value belongs: an error icon, a
  * few words and an optional small Try again button. It is one text line tall,
- * so it moves nothing around it.
+ * so it moves nothing around it. An undefined message keeps its place without
+ * exposing an error or retry control.
  */
 export function ProductInlineProblem(props: {
-  message: string
+  message: string | undefined
   onRetry?: (() => void) | undefined
   retryDisabled?: boolean
 }) {
   const strings = useProductStrings()
   return (
-    <span class="dinkster-inline-problem" role="alert">
+    <span class="dinkster-inline-problem" role={props.message ? 'alert' : undefined}
+      aria-hidden={props.message ? undefined : true} data-empty={props.message ? undefined : ''}>
       <ProductIcon icon={CircleAlert} />
       <span>{props.message}</span>
       <Show when={props.onRetry}>

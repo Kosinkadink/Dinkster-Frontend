@@ -12,6 +12,7 @@ import {
   ProductProjectsView,
   ProductSection,
   ProductPanelMessage,
+  ProductInlineProblem,
   ProductTile,
   ProductTileGrid,
 } from '../src/index.js'
@@ -106,6 +107,8 @@ export function PageLoadingGallery(props: { activity: string }) {
         </ProductProjectSection>
         <ProductProjectSection title="Latest outputs">
           <ProductPanelMessage message="No outputs yet" />
+          <ProductInlineProblem message={page.error() ? 'Could not check output files' : undefined}
+            onRetry={() => { void read(80) }} />
         </ProductProjectSection>
       </ProductSection>
     </>
