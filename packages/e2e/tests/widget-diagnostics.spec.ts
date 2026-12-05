@@ -270,6 +270,7 @@ test('a stored value of the wrong JSON shape reports badValue instead of crashin
 
 test('unknown stored COMBO option reports and clears when a listed option is picked', async ({ page }) => {
   await openFixture(page, { choice: 'omega' })
+  await openRailPanel(page, 'Problems')
   await expect(problems(page)).toContainText("choice 'omega' is not in the option list")
   await openEditor(page, 'widgets', 'choice')
   const search = page.locator('[data-editor-surface="in-row-list"] input')
