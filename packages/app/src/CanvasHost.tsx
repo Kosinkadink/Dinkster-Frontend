@@ -1835,7 +1835,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     if (diagnostic.code !== 'Frozen' && diagnostic.code !== 'subgraph.extract.mixedSurfaces' &&
       diagnostic.code !== 'replacement.unstable' && wire === undefined) {
       props.app.showTransientStatus((diagnostic?.code.startsWith('solve.') || diagnostic?.code === 'subgraph.flatten.repeatUnsupported' ||
-        diagnostic?.code === 'subgraph.flatten.modeUnsupported' || diagnostic?.code === 'clipboard.recursive') && diagnostic.message
+        diagnostic?.code === 'subgraph.flatten.modeUnsupported' || diagnostic?.code === 'boundary.tapUnsupported' ||
+        diagnostic?.code === 'boundary.choiceOptionsMismatch' || diagnostic?.code === 'clipboard.recursive') && diagnostic.message
         ? diagnostic.message : message(diagnostic?.code === 'dynamic.notReorderable'
           ? 'canvas.members.cannotReorder' : 'canvas.editRefused'), { tone: 'info' }, 'canvas-gesture-refusal')
       return
@@ -1871,6 +1872,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const names = tab === undefined ? undefined : props.app.registryForTab(tab)?.typeDisplayNames
     const text = diagnostic.code === 'wire.typeRefused' && types !== undefined
       ? `Expected ${typeProblemWords(types.to, 'value', names)}; got ${typeProblemWords(types.from, 'value', names)}.`
+      : diagnostic.code === 'boundary.tapUnsupported'
+        ? diagnostic.message
       : message(diagnostic.code === 'wire.direction' ? 'canvas.wire.direction'
         : diagnostic.code === 'link.selfLoop' ? 'canvas.wire.selfLoop'
         : diagnostic.code === 'boundary.duplicateBind' ? 'canvas.wire.boundaryDriven'

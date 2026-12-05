@@ -1697,7 +1697,7 @@ type Gesture =
        * blank "expose..." slot (drop creates a boundary item); present =
        * an existing item (inputs drop fans out, outputs drop re-points).
        */
-      readonly boundarySource?: { readonly side: 'inputs' | 'outputs'; readonly item?: string }
+      readonly boundarySource?: { readonly side: 'inputs' | 'outputs'; readonly item?: string; readonly choice?: true }
       readonly frameBoundary?: { readonly frameId: string; readonly side: 'inputs' | 'outputs'; readonly item: string }
       /** A zero-width wall shares one socket; the first drag chooses its inside or outside face. */
       readonly framePinPress?: { readonly hit: Extract<Hit, { kind: 'pin' }>; readonly shift: boolean; readonly alt: boolean }
@@ -2250,7 +2250,15 @@ export class InteractionController {
       if (staleLinkMidpoint) this.hoveredLinkMidpoint = undefined
       if (staleAffordance) this.clearAffordanceHoverFields()
       const g = this.gesture
+      // Choice fan-out carries an item id, not cached pin targets. Re-resolve
+      // its source row just as release resolves the destination Choice.
+      const choicePanel = g.kind === 'link' && g.boundarySource?.choice === true
+        ? scene.boundaryNodes.find((node) => node.side === 'inputs') : undefined
+      const choiceRow = g.kind === 'link' ? choicePanel?.layout.rows.find((row) =>
+        row.kind === 'widget' && row.inputId === g.boundarySource?.item && row.selector !== undefined,
+      ) : undefined
       const idResolved =
+        choiceRow !== undefined ||
         g.kind === 'marquee' ||
         g.kind === 'link-press' ||
         g.kind === 'node' ||
@@ -2275,12 +2283,22 @@ export class InteractionController {
         this.cancelGesture('scene-replaced')
         return
       }
+      if (g.kind === 'link' && choicePanel !== undefined && choiceRow !== undefined) {
+        g.anchor.x = choicePanel.x + choicePanel.layout.width
+        g.anchor.y = choicePanel.y + choiceRow.y + choiceRow.height / 2
+      }
       if (staleNode || staleReroute || staleLinkMidpoint || staleAffordance) {
         // A surviving gesture keeps its transient visuals: pushOverlay
         // replaces the WHOLE overlay, so carry the live marquee, drag
         // ghosts, and resize previews through (ids stayed same-graph valid;
         // the next pointermove refreshes them anyway).
-        this.pushOverlay(this.liveGestureOverlay())
+        const live = this.liveGestureOverlay()
+        this.pushOverlay({
+          ...live,
+          ...(g.kind === 'link' && choiceRow !== undefined && live.ghostLink !== undefined ? { ghostLink: { ...live.ghostLink,
+            x1: g.anchor.x, y1: g.anchor.y,
+          } } : {}),
+        })
       }
     })
     canvas.addEventListener('wheel', onWheel, { passive: false })
@@ -4822,6 +4840,17 @@ export class InteractionController {
       case 'widget':
         if (passed && !g.moved) {
           g.moved = true
+          if (g.hit.bnode?.side === 'inputs' && g.hit.row.selector !== undefined) {
+            this.gesture = {
+              kind: 'link',
+              anchor: { x: g.hit.bnode.x + g.hit.bnode.layout.width, y: g.hit.bnode.y + g.hit.row.y + g.hit.row.height / 2 },
+              seeking: 'in', anchorType: { kind: 'wildcard' },
+              boundarySource: { side: 'inputs', item: g.hit.row.inputId, choice: true },
+              dropTargets: new Set(), moved: true,
+            }
+            this.processPointerMove(e)
+            return
+          }
           const drag = this.numberDragStart(g.hit, e.pointerType)
           if (drag !== undefined) {
             this.gesture = drag
@@ -5536,6 +5565,16 @@ export class InteractionController {
       widgetTaps: this.widgetTapHits(scene, g.dropTargets),
       pinRevealed: this.pinRevealed(scene, g.dropTargets),
     })), g)
+    if (g.boundarySource?.choice === true) {
+      if (rawHit.kind === 'widget' && rawHit.bnode === undefined && rawHit.row.selector !== undefined &&
+          (rawHit.node.source === undefined || rawHit.node.source.graphId === scene.graphId)) {
+        this.host.dispatch({ command: 'boundary.addBinding', params: {
+          graphId: scene.graphId, itemId: g.boundarySource.item!,
+          node: rawHit.node.source?.nodeId ?? rawHit.node.id, port: rawHit.row.selector.construct,
+        } })
+      }
+      return
+    }
     if (selectedPin === undefined && list?.row === undefined &&
         ((rawHit.kind === 'pin' && rawHit.direction === g.seeking) || (rawHit.kind === 'widgetTap' && g.seeking === 'out')) &&
         this.showFoldedLine(rawHit)) {
@@ -6722,7 +6761,7 @@ export class InteractionController {
     return { sx: e.clientX - rect.left, sy: e.clientY - rect.top }
   }
 
-  private liveGestureOverlay(): Parameters<InteractionController['pushOverlay']>[0] {
+  private liveGestureOverlay() {
     if (this.gesture.kind === 'idle') return {}
     const live = this.renderer.getOverlay()
     return {

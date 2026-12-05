@@ -485,7 +485,7 @@ export function constructsAround(schema: NodeSchema, port: string): readonly Enc
     if (row === undefined) break
     const full = `${prefix}${row.id}`
     if (row.kind === 'group' || row.kind === 'choice' || row.kind === 'typeChoice' || row.kind === 'described') {
-      const label = typeof row.displayName === 'string' && row.displayName !== '' ? row.displayName : row.id
+      const label = typeof row.displayName === 'string' && row.displayName !== '' ? row.displayName : row.id.replaceAll('_', ' ').toLowerCase()
       found.push({ path: full, kind: row.kind, label, side: holdsInput([row]) ? 'inputs' : 'outputs' })
     }
     if (row.kind === 'group') {
