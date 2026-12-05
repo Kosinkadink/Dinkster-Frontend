@@ -271,6 +271,11 @@ for (const name of templates) test(`imports and drills into official nested subg
   await expect(page.getByTestId('graph-breadcrumb').locator('.crumb-level')).toHaveCount(2)
   await enterInstance(page, result.inner!)
   await expect(page.getByTestId('graph-breadcrumb').locator('.crumb-level')).toHaveCount(3)
+  await expect.poll(() => page.evaluate(() => {
+    const { app, renderer } = window.__dinksterTest!
+    return renderer!.getScene().graphId === app.activeTab()!.graphStack.get().at(-1)
+  })).toBe(true)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.fitToScene(140))
   await page.screenshot({ path: testInfo.outputPath('nested.png') })
   const reopened = await page.evaluate(async (doc) => {
     const app = window.__dinksterTest!.app
