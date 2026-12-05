@@ -1357,6 +1357,12 @@ interface TabGraphViewport extends Viewport {
   readonly update: TabViewUpdate
 }
 
+interface SubmittedEditView {
+  readonly stack: readonly string[]
+  readonly path: readonly string[]
+  readonly companions: readonly ((tab: Tab, invocation: CommandInvocation, after: WorkflowDocument) => CommandInvocation | undefined)[]
+}
+
 interface TabViewState {
   readonly graphViewports: Readonly<Record<string, TabGraphViewport>>
   readonly appScroll?: {
@@ -7776,7 +7782,7 @@ export class AppState {
    * the picture merely opens or its source changes. Each sees the document
    * the edit alone would make.
    */
-  readonly editCompanions = new Set<(tab: Tab, invocation: CommandInvocation, after: WorkflowDocument) => CommandInvocation | undefined>()
+  readonly editCompanions = new Set<SubmittedEditView['companions'][number]>()
 
   private readonly workflowCommandWorker = new WorkflowCommandWorker()
   private readonly backgroundEdits = new WeakMap<DocumentSession, Promise<CommandOutcome>>()
@@ -7784,7 +7790,7 @@ export class AppState {
   private readonly restoringPendingEdits = new WeakSet<CommandInvocation>()
   private readonly pendingEditAuthority = new WeakMap<CommandInvocation, {
     cancelled: boolean; readonly order: number; readonly current: () => boolean
-    readonly view: { readonly stack: readonly string[]; readonly path: readonly string[] }
+    readonly view: SubmittedEditView
   }>()
   private readonly undonePendingEdits = new WeakMap<DocumentSession, readonly (CommandInvocation | 'accepted')[]>()
   readonly pendingEdits = createSignal<ReadonlyMap<DocumentSession, readonly CommandInvocation[]>>(new Map())
@@ -7874,7 +7880,7 @@ export class AppState {
       const failure = diagnostics[0]
       if (failure !== undefined) this.editFailure.set({ tabId: tab.id, message: failure.message })
     },
-    view = { stack: tab.graphStack.get(), path: tab.instancePath.get() }): Promise<CommandOutcome> {
+    view: SubmittedEditView = { stack: tab.graphStack.get(), path: tab.instancePath.get(), companions: [...this.editCompanions] }): Promise<CommandOutcome> {
     if (isReadOnlyTab(tab)) return Promise.resolve(this.dispatchTo(tab, invocation, reportFailure))
     const restored = this.restoringPendingEdits.delete(invocation) ? this.pendingEditAuthority.get(invocation)! : undefined
     const order = restored?.order ?? ++this.pendingEditOrder
@@ -7968,7 +7974,7 @@ export class AppState {
 
   /** Capture command authority now; evaluate and publish only against that same schema and view context. */
   async prepareEditInBackground(tab: Tab, invocation: CommandInvocation, origin: 'edit' | 'automatic' = 'edit',
-    submittedView?: { readonly stack: readonly string[]; readonly path: readonly string[] }): Promise<PreparedDocumentDispatch & {
+    submittedView?: SubmittedEditView): Promise<PreparedDocumentDispatch & {
     readonly analysis?: { readonly parts: WorkflowEditAnalysis['parts']; readonly numberFixes: readonly StoredNumberFix[] }
   }> {
     if (isReadOnlyTab(tab)) return this.refuseFrozenEdit(tab)
@@ -7979,7 +7985,7 @@ export class AppState {
     invocation = owned.value as unknown as CommandInvocation
     const store = tab.store
     const document = store.doc
-    const companions = [...this.editCompanions]
+    const companions = submittedView?.companions ?? [...this.editCompanions]
     const activeRegistry = this.registryForTab(tab)
     const registry = activeRegistry ?? this.keptRegistryForTab(tab)
     const extensionRevision = this.extensionRevision.get()
@@ -7999,7 +8005,7 @@ export class AppState {
       return { ok: false, diagnostics: [diag('error', 'command', 'command.edit.refused', t('workflow.editRefused'))] }
     }
     const current = (): boolean => !this.disposed && this.tabs.get().includes(tab) && tab.store === store && store.doc === document &&
-      this.editCompanions.size === companions.length && companions.every((companion) => this.editCompanions.has(companion)) &&
+      (submittedView !== undefined || this.editCompanions.size === companions.length && companions.every((companion) => this.editCompanions.has(companion))) &&
       this.registryForTab(tab) === activeRegistry &&
       (this.registryForTab(tab) ?? this.keptRegistryForTab(tab)) === registry && this.extensionRevision.get() === extensionRevision &&
       activeLocale.get().tag === locale && this.settings.get<boolean>('features.seedController.enabled') === seedControllerEnabled &&

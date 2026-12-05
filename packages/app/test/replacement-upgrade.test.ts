@@ -367,6 +367,8 @@ describe('native open-time replacement', () => {
     params.value = 'pixels'
     const second = app.dispatchEditInBackground(tab, backToPixels)
     await started
+    const submittedCompanions = [...app.editCompanions]
+    app.editCompanions.clear()
     expect(values()).toEqual(original)
     expect(app.pendingEdits.get().get(tab.store)?.map((edit) => (edit.params as JsonObject).value)).toEqual(['percent', 'pixels'])
     expect(app.pendingStoredValue(tab, 'g0', 'first', 'unit')).toBe('pixels')
@@ -374,6 +376,7 @@ describe('native open-time replacement', () => {
     expect((await first).ok).toBe(true)
     expect((await second).ok).toBe(true)
     expect(values()).toEqual({ unit: 'pixels', amount: 120, offset: 187, remembered: 60 })
+    for (const companion of submittedCompanions) app.editCompanions.add(companion)
     expect(app.pendingEdits.get().has(tab.store)).toBe(false)
     expect(tab.store.undo()).toBe(true)
     expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127, remembered: 120 })
