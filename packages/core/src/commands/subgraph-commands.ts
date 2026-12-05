@@ -612,14 +612,8 @@ const subgraphExtract: CommandDefinition = {
     }
 
     const parent = doc.graphs[graphId]!
-    if (!Array.isArray(params.specializedSlotRoots) || !Array.isArray(params.widgetTapSources)) {
-      return [err('params.invalid', 'subgraph.extract: specializedSlotRoots and widgetTapSources coverage are required and must be arrays')]
-    }
-    const specializedSlotRoots: PortRef[] = []
-    for (const value of params.specializedSlotRoots) {
-      const parsed = portRefFromJson(value)
-      if (parsed === undefined) return [err('params.invalid', 'subgraph.extract: specializedSlotRoots contains an invalid port reference')]
-      specializedSlotRoots.push(parsed)
+    if (!Array.isArray(params.widgetTapSources)) {
+      return [err('params.invalid', 'subgraph.extract: widgetTapSources coverage is required and must be an array')]
     }
     const widgetTapSources: WidgetTapRef[] = []
     for (const value of params.widgetTapSources) {
@@ -630,7 +624,7 @@ const subgraphExtract: CommandDefinition = {
       }
       widgetTapSources.push({ node: asNodeId(value.node), tap: asPortId(value.tap) })
     }
-    const audit = auditExtractionCuts(parent, selection, { specializedSlotRoots, widgetTapSources })
+    const audit = auditExtractionCuts(parent, selection, { widgetTapSources })
     if (audit.refusals.length > 0) {
       return audit.refusals.map((refusal) => {
         const port = refusal.endpoint !== undefined && isPortEndpoint(refusal.endpoint) ? refusal.endpoint : undefined

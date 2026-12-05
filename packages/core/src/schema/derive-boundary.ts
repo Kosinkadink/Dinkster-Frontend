@@ -763,7 +763,7 @@ export function deriveBoundarySchema(
   // default is not a definition-wide constraint on the matching outputs.
   const forwardedSlots = new Set(inputs.flatMap((item) => [item.binds, ...(item.alsoBinds ?? [])]
     .flatMap((binding) => binding.kind === 'construct' ||
-      (binding.kind === 'port' && !item.alsoBinds?.length)
+      (region === undefined && binding.kind === 'port' && !item.alsoBinds?.length)
       ? [JSON.stringify([binding.node, binding.port])] : [])))
   const forwardedSlot = (node: string, port: string): boolean => forwardedSlots.has(JSON.stringify([node, port]))
   const definitionTypes = () => solved ??= solveGraphTypes(def, resolve, {
@@ -1205,11 +1205,14 @@ export function deriveBoundarySchema(
     if (route.terminal.kind !== 'port') continue
     const constructRoute = resolveBoundaryRoute(resolveNode(node)!, { kind: 'construct', node: item.binds.node, port: item.binds.port }, 'input', node.values, node.dynamic)
     const slot = constructRoute.ok ? constructRowOf(constructRoute.route) : undefined
-    if (region === undefined && !item.alsoBinds?.length && slot?.kind === 'typeChoice' && slot.variants !== undefined) {
+    if (!item.alsoBinds?.length && slot?.kind === 'typeChoice' && slot.variants !== undefined) {
       const selected = node.dynamic?.[item.binds.port]?.selected ?? slot.default
       const fresh = freshenRow(slot, item.binds.node, typeBindingsFor(node, route))
+      // A region's outside list can differ from the type its body receives.
+      // Its outputs use the body's selected type, not the lifted input type.
+      const { typeVariable, ...pin } = fresh
       items.push({
-        ...fresh, id: item.id, rows: [],
+        ...pin, ...(region === undefined && typeVariable !== undefined ? { typeVariable } : {}), id: item.id, rows: [],
         variants: fresh.variants!.map((variant) => ({ ...variant, rows: [] })),
         ...(selected !== undefined ? { default: selected } : {}),
         ...(item.displayName !== undefined ? { displayName: item.displayName } : {}),
@@ -1488,6 +1491,12 @@ export function deriveBoundarySchema(
     )
     const projected: BodyRow[] = []
     for (const item of items) {
+      if (item.kind === 'typeChoice' && item.variants !== undefined && elements.has(item.id)) {
+        projected.push({ ...item, variants: item.variants.map((variant) => ({ ...variant,
+          type: { kind: 'list' as const, element: variant.type },
+        })) })
+        continue
+      }
       if (item.kind !== 'input' && item.kind !== 'output') {
         projected.push(item)
         continue

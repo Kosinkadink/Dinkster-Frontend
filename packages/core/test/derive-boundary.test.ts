@@ -1450,7 +1450,7 @@ describe('Boundary sample acceptance compilation', () => {
     const extraction = store.dispatch({ command: 'subgraph.extract', params: {
       graphId: 'detail', instancePath: ['first', 'detail'], selection: { nodeIds: ['sample'] },
       selectionFingerprint: lifecycleSelectionFingerprint(doc, 'detail', { nodeIds: ['sample'] })!,
-      specializedSlotRoots: [], widgetTapSources: [], placementCenter: { x: 0, y: 0 },
+      widgetTapSources: [], placementCenter: { x: 0, y: 0 },
       resolvedGeometry: [{ id: 'sample', kind: 'node', x: 0, y: 0, width: 400, height: 600 }], name: 'Extracted sample',
     } })
     expect(extraction.ok, JSON.stringify(extraction.diagnostics)).toBe(true)

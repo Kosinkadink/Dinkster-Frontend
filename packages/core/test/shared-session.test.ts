@@ -371,7 +371,7 @@ describe('shared DocumentSession', () => {
       params: {
         graphId: 'g0', instancePath: [], selection: { nodeIds: ['n1'] },
         selectionFingerprint: lifecycleSelectionFingerprint(session.doc, 'g0', { nodeIds: ['n1'] })!,
-        specializedSlotRoots: [], widgetTapSources: [], placementCenter: { x: 0, y: 0 },
+        widgetTapSources: [], placementCenter: { x: 0, y: 0 },
         resolvedGeometry: [{ id: 'n1', kind: 'node', x: 0, y: 0, width: 140, height: 80 }],
         name: 'Extracted',
       },
@@ -846,7 +846,6 @@ describe('shared DocumentSession', () => {
         instancePath: [],
         selection: { nodeIds: ['n1'] },
         selectionFingerprint: lifecycleSelectionFingerprint(document, 'g0', { nodeIds: ['n1'] })!,
-        specializedSlotRoots: [],
         widgetTapSources: [],
         placementCenter: { x: 0, y: 0 },
         resolvedGeometry: [{ id: 'n1', kind: 'node', x: 0, y: 0, width: 140, height: 80 }],
