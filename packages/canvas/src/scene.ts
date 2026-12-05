@@ -377,6 +377,8 @@ export interface SceneNode {
     readonly stripHeight: number
     readonly occurrence?: Scene['occurrence']
     readonly headerExtra?: number
+    readonly header?: { readonly x: number; readonly width: number; readonly stripWidth: number }
+    readonly wallPadding?: { readonly left: number; readonly right: number }
     readonly padding?: { readonly x: number; readonly y: number; readonly bottom?: number }
   }
   readonly layout: NodeLayout
@@ -3246,7 +3248,8 @@ export function buildScene(input: BuildSceneInput): Scene {
 export function frameBoundsForMoves(
   scene: Scene,
   moves: ReadonlyMap<string, { readonly dx: number; readonly dy: number }>,
-  paddings: ReadonlyMap<string, { readonly x: number; readonly y: number; readonly bottom?: number }> = new Map(),
+  paddings: ReadonlyMap<string, { readonly x: number; readonly y: number; readonly bottom?: number;
+    readonly left?: number; readonly right?: number }> = new Map(),
 ): ReadonlyMap<string, { readonly x: number; readonly y: number; readonly width: number; readonly height: number }> {
   const bounds = new Map<string, { x: number; y: number; width: number; height: number }>()
   const items = [
@@ -3259,7 +3262,10 @@ export function frameBoundsForMoves(
     if (moves.has(frame.id)) continue
     const children = items.filter((item) => item.source?.frameId === frame.id)
     if (!paddings.has(frame.id) && !children.some((node) => moves.has(node.id) || bounds.has(node.id))) continue
-    const padding = paddings.get(frame.id) ?? frame.frame!.padding!
+    const changedPadding = paddings.get(frame.id)
+    const padding = changedPadding ?? frame.frame!.padding!
+    const leftPadding = changedPadding?.left ?? padding.x
+    const rightPadding = changedPadding?.right ?? padding.x
     const dy = Math.max(0, padding.y - frame.frame!.padding!.y)
     const bottomPadding = padding.bottom ?? padding.y
     const bottomGrowth = Math.max(0, bottomPadding - (frame.frame!.padding!.bottom ?? frame.frame!.padding!.y))
@@ -3270,10 +3276,13 @@ export function frameBoundsForMoves(
     })
     const fits = frame.frame!.offsetX - padding.x >= frame.x && geometry.every((item) =>
       item.x - padding.x >= frame.x && item.x + item.width + padding.x <= frame.x + frame.layout.width)
-    const dx = fits ? 0 : Math.max(0, padding.x - frame.frame!.padding!.x)
-    const x = Math.min(frame.x - dx, ...geometry.map((item) => item.x - padding.x))
+    const dx = fits || changedPadding?.left !== undefined || changedPadding?.right !== undefined
+      ? 0 : Math.max(0, padding.x - frame.frame!.padding!.x)
+    const x = Math.min(frame.x - dx,
+      ...(changedPadding?.left === undefined ? [] : [frame.frame!.offsetX - leftPadding]),
+      ...geometry.map((item) => item.x - leftPadding))
     const y = Math.min(frame.y - dy, ...geometry.map((item) => item.y - padding.y - frame.layout.headerHeight - frame.frame!.stripHeight))
-    const right = Math.max(frame.x + frame.layout.width + dx, ...geometry.map((item) => item.x + item.width + padding.x))
+    const right = Math.max(frame.x + frame.layout.width + dx, ...geometry.map((item) => item.x + item.width + rightPadding))
     const bottom = Math.max(frame.y + frame.layout.height + bottomGrowth, ...geometry.map((item) => item.y + item.height + bottomPadding))
     bounds.set(frame.id, { x, y, width: right - x, height: bottom - y })
   }
@@ -3323,11 +3332,14 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
         path.length === 0 ? input.graphId : input.document.root),
     })
     const countPort = node.node.region?.kind === 'repeat' ? node.node.region.countPort : undefined
-    const pad = Math.max(input.tokens.padX * 2,
-      ...node.layout.pins.filter((pin) => pin.portId !== countPort)
-        .map((pin) => Math.min(input.tokens.nodeMinWidth, input.measure(pin.label ?? '', 'label')) + input.tokens.padX * 2))
     const wallWidth = node.regionKind === 'repeat' ? canvasPaintTokens.region.wallWidth : 0
-    const edgePad = pad + wallWidth
+    const wallPadding = (direction?: 'in' | 'out'): number => wallWidth + Math.max(input.tokens.padX * 2,
+      ...node.layout.pins.filter((pin) => pin.portId !== countPort &&
+        (direction === undefined || (pin.widgetTap !== true && pin.direction === direction)))
+        .map((pin) => Math.min(input.tokens.nodeMinWidth, input.measure(pin.label ?? '', 'label')) + input.tokens.padX * 2))
+    const leftPad = wallPadding('in')
+    const rightPad = wallPadding('out')
+    const edgePad = wallPadding()
     const geometry = [...body.nodes.map((child) => ({ x: child.x, y: child.y, width: child.layout.width, height: child.layout.height })),
       ...body.groups, ...body.reroutes.map((r) => ({ ...r, width: REROUTE_RADIUS * 2, height: REROUTE_RADIUS * 2 }))]
     const left = Math.min(0, ...geometry.map((item) => item.x))
@@ -3341,19 +3353,20 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
     const repeatInset = node.regionKind === 'repeat' ? canvasPaintTokens.region.inset : 0
     const headerExtra = repeatInset * 2
     const headerHeight = node.layout.headerHeight + headerExtra
-    const stripWidth = stripRow?.kind !== 'widget' ? 0 : stripRow.repeatBinding === true
+    const view = input.document.view.graphs[input.graphId]?.nodes[node.id]?.frame
+    const stripWidth = view?.header?.stripWidth ?? (stripRow?.kind !== 'widget' ? 0 : stripRow.repeatBinding === true
       ? input.measure(stripRow.label, 'label') + canvasPaintTokens.widget.labelWidthPadding
         + Math.max(...normalizedComboOptions(stripRow.spec).map((choice) => input.measure(choice.label, 'value')))
         + canvasPaintTokens.widget.textPadding * 2 + input.tokens.rowGeometry.stepperZone
-      : node.layout.minWidth - stripRow.inset * 2
-    const view = input.document.view.graphs[input.graphId]?.nodes[node.id]?.frame
+      : node.layout.minWidth - stripRow.inset * 2)
     const origin = {
-      x: Math.max(view?.origin?.x ?? 0, edgePad - left),
+      x: Math.max(view?.origin?.x ?? 0, (view?.header === undefined ? edgePad : leftPad) - left),
       y: Math.max(view?.origin?.y ?? 0, node.layout.headerHeight + verticalPad - top),
     }
     const offsetX = node.x + origin.x
     const offsetY = node.y + origin.y
-    const minWidth = Math.max(node.layout.minWidth, stripWidth + (stripRow?.kind === 'widget' ? stripRow.inset * 2 : 0), origin.x + right + edgePad)
+    const minWidth = Math.max(node.layout.minWidth, stripWidth + (stripRow?.kind === 'widget' ? stripRow.inset * 2 : 0),
+      origin.x + right + (view?.header === undefined ? edgePad : rightPad))
     const carriedPairs = node.regionKind === 'repeat'
       ? Object.values(node.node.region?.outputRoles ?? {}).filter((role) => role.kind === 'state').length : 0
     const returnRoom = carriedPairs === 0 ? 0 : canvasPaintTokens.region.returnLine.inset
@@ -3450,6 +3463,7 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
     }
     const frame: SceneNode = { ...node, y: node.y - stripHeight - headerExtra,
       frame: { graphId, instancePath, depth: 0, offsetX, offsetY, stripHeight, headerExtra,
+        header: view?.header ?? { x: 0, width, stripWidth }, wallPadding: { left: leftPad, right: rightPad },
         ...(body.occurrence === undefined ? {} : { occurrence: body.occurrence }),
         padding: { x: edgePad, y: verticalPad, bottom: verticalPad + returnRoom } },
       layout: { ...node.layout, headerHeight, width, height: height + stripHeight + headerExtra, minWidth,
@@ -3512,7 +3526,7 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
         spec: { widgetType: 'COMBO', default: pin.repeatChoice.choices[0]!.value, options: { options: pin.repeatChoice.choices.map((choice) => ({ ...choice })) } },
       }]
     })
-    if (stripRow?.kind === 'widget') layout.rows = [{ ...stripRow, y: headerHeight,
+    if (stripRow?.kind === 'widget') layout.rows = [{ ...stripRow, y: headerHeight, inset: stripRow.inset + (view?.header?.x ?? 0),
       width: stripWidth }, ...layout.rows]
     delete layout.preview
     delete layout.textOutput
@@ -3592,19 +3606,37 @@ export function frameBoundaryGrowthCommands(
   const input = rootFrame === undefined ? undefined : frameSceneInputs.get(rootFrame)?.()
   if (input === undefined || changedFrames.size === 0) return []
   const next = buildScene({ ...input, document, resolve: documentResolver(document, input.resolve), layoutGeneration: undefined })
-  const paddings = new Map(next.nodes.filter((node) => changedFrames.has(node.id))
-    .map((node) => [node.id, node.frame!.padding!] as const))
+  const additions = new Set<string>()
+  const paddings = new Map(next.nodes.filter((node) => changedFrames.has(node.id)).map((node) => {
+    const before = scene.nodes.find((item) => item.id === node.id)!
+    const graphId = node.frame!.graphId
+    const added = (side: 'inputs' | 'outputs'): boolean => boundaryItems(document.graphs[graphId]?.boundary, side)
+      .some((item) => !boundaryItems(input.document.graphs[graphId]?.boundary, side).some((old) => old.id === item.id))
+    const left = added('inputs')
+    const right = added('outputs')
+    if (left || right) additions.add(node.id)
+    const symmetricGrowth = !left && !right && node.frame!.padding!.x > before.frame!.padding!.x
+    return [node.id, { ...node.frame!.padding!, ...(!symmetricGrowth ? {
+      left: node.frame!.wallPadding!.left,
+      right: node.frame!.wallPadding!.right,
+    } : {}) }] as const
+  }))
   const bounds = frameBoundsForMoves(scene, new Map(), paddings)
   const commands: CommandInvocation[] = []
   for (const [id, grown] of bounds) {
     const node = scene.nodes.find((node) => node.id === id)!
     const frame = node.frame!
     const topOffset = frame.stripHeight + (frame.headerExtra ?? 0)
+    const header = frame.header!
+    const stored = input.document.view.graphs[node.source?.graphId ?? scene.graphId]?.nodes[node.source?.nodeId ?? node.id]?.frame
     commands.push({ command: 'view.setNodeSize', params: {
       graphId: node.source?.graphId ?? scene.graphId, nodeId: node.source?.nodeId ?? node.id,
       position: { x: grown.x - (node.source?.offsetX ?? 0), y: grown.y - (node.source?.offsetY ?? 0) + topOffset },
       size: { width: grown.width, height: grown.height - topOffset },
       origin: { x: frame.offsetX - grown.x, y: frame.offsetY - grown.y - topOffset },
+      ...(additions.has(id) || stored?.header !== undefined ? {
+        header: { ...header, x: header.x + node.x - grown.x },
+      } : {}),
     } })
   }
   return commands

@@ -635,6 +635,11 @@ function checkNodeView(c: ShapeChecker, v: unknown, path: string): void {
     if (v['frame']['width'] !== undefined) c.num(v['frame']['width'], `${path}.frame.width`)
     if (v['frame']['height'] !== undefined) c.num(v['frame']['height'], `${path}.frame.height`)
     if (v['frame']['origin'] !== undefined) checkVec2(c, v['frame']['origin'], `${path}.frame.origin`)
+    if (v['frame']['header'] !== undefined && c.obj(v['frame']['header'], `${path}.frame.header`)) {
+      c.num(v['frame']['header']['x'], `${path}.frame.header.x`)
+      c.num(v['frame']['header']['width'], `${path}.frame.header.width`)
+      c.num(v['frame']['header']['stripWidth'], `${path}.frame.header.stripWidth`)
+    }
     if (v['frame']['neighbours'] !== undefined && c.obj(v['frame']['neighbours'], `${path}.frame.neighbours`)) {
       for (const [id, entry] of Object.entries(v['frame']['neighbours'])) {
         const entryPath = `${path}.frame.neighbours.${id}`
