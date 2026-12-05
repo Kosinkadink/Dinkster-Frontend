@@ -326,6 +326,8 @@
 .dinkster-reserved-control-content { display: inline-flex; }
 .dinkster-reserved-control-content[data-visible='false'] { visibility: hidden; }
 .dinkster-reserved-control-fallback { position: absolute; inset: 0; display: flex; align-items: center; }
+.dinkster-reserved-control[data-layout='block'] { display: grid; }
+.dinkster-reserved-control[data-layout='block'] > .dinkster-reserved-control-content, .dinkster-reserved-control[data-layout='block'] > .dinkster-reserved-control-fallback { display: block; position: static; grid-area: 1 / 1; min-width: 0; }
 .dinkster-canvas-hint { position: absolute; z-index: 7; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--dinkster-text-muted); font-size: var(--dinkster-type-section-size); line-height: var(--dinkster-type-section-line); pointer-events: none; }
 .dinkster-canvas-hint .dinkster-button[data-density='panel'] { height: auto; padding-block: var(--dinkster-space-4); font-size: inherit; pointer-events: auto; }
 .dinkster-canvas-hint .dinkster-button[data-density='panel'] > .dinkster-icon { width: 16px; height: 16px; }
@@ -3163,7 +3165,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-setting-row[data-control-kind='switch'] { align-items: start; }
 .dinkster-setting-row[data-control-kind='switch'] > .dinkster-setting-control { width: auto; min-height: calc(var(--dinkster-type-body-line) + 2 * var(--dinkster-border-width)); }
 .dinkster-setting-row[data-control-kind='switch'] .dinkster-setting-copy > label { display: block; padding-block: var(--dinkster-border-width); }
-.dinkster-setting-switch-value { display: flex; flex: none; align-items: center; justify-content: end; width: var(--dinkster-space-32); height: calc(var(--dinkster-type-body-line) + 2 * var(--dinkster-border-width)); white-space: nowrap; }
+.dinkster-setting-switch-value { display: flex; flex: none; align-items: center; justify-content: start; min-width: var(--dinkster-space-32); height: calc(var(--dinkster-type-body-line) + 2 * var(--dinkster-border-width)); white-space: nowrap; }
 
 .product-text-input,
 .product-text-area {

@@ -174,9 +174,11 @@ export function ProductSettingRow(props: {
       <Show when={props.warning}><p id={`${controlId()}-warning`} class="dinkster-setting-warning" role="status">{props.warning}</p></Show>
     </div>
     <div class="dinkster-setting-control">
+      <Show when={props.resetLabel}>
       <span data-setting-reset data-label={props.resetLabel}>
         <Show when={props.modified}><ProductButton density="panel" icon={Undo2} disabled={props.disabled} onClick={props.onReset}>{props.resetLabel}</ProductButton></Show>
       </span>
+      </Show>
       <Show when={props.controlKind === 'switch'} fallback={content()}>
         <span class="dinkster-setting-switch-value">{content()}</span>
       </Show>

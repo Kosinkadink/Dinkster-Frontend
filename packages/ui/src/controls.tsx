@@ -60,10 +60,11 @@ export function ProductIcon(props: { icon: LucideIcon }) {
 /** Keep a conditional control's actual dimensions without exposing an unavailable action. */
 export function ProductReservedControl(props: {
   readonly visible: boolean
+  readonly layout?: 'block'
   readonly fallback?: JSX.Element
   readonly children: JSX.Element
 }) {
-  return <span class="dinkster-reserved-control">
+  return <span class="dinkster-reserved-control" data-layout={props.layout}>
     <span class="dinkster-reserved-control-content" data-visible={props.visible}
       aria-hidden={!props.visible || undefined} inert={!props.visible}>{props.children}</span>
     <Show when={!props.visible}><span class="dinkster-reserved-control-fallback">{props.fallback}</span></Show>

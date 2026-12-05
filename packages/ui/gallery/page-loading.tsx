@@ -154,7 +154,7 @@ export function ReservedAnswerGallery() {
           </ProductList>
         )}
       </ProductPageLoad>
-      <ProductPageLoad
+      <ProductReservedControl layout="block" visible={false} fallback={<ProductPageLoad
         page={page}
         read={read}
         presentation="inline"
@@ -162,7 +162,9 @@ export function ReservedAnswerGallery() {
         loadingLabel="Reading action"
       >
         <ProductButton>Open entries</ProductButton>
-      </ProductPageLoad>
+      </ProductPageLoad>}>
+        <div class="dinkster-stack"><p class="dinkster-description">Entries are available.</p><div class="dinkster-actions"><ProductButton>Open entries</ProductButton><ProductButton>Check entries</ProductButton></div></div>
+      </ProductReservedControl>
       <ProductPageLoad
         page={page}
         read={read}

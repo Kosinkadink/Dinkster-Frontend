@@ -3,6 +3,9 @@ import { expect, test } from '../../e2e/visual.js'
 test('inline reads use quiet feedback and fit their known content without inner scrolling', async ({ page }) => {
   const section = page.getByRole('region', { name: 'Reserved answers' })
   const inline = section.locator('[data-presentation="inline"]').last()
+  const actions = section.locator('.dinkster-reserved-control[data-layout="block"]')
+  const reserved = await actions.boundingBox()
+  await expect(section.getByRole('button', { name: 'Check entries', exact: true })).toHaveCount(0)
   await section.getByRole('button', { name: 'Read entries', exact: true }).click()
   await page.clock.runFor(220)
   const pending = inline.getByRole('status')
@@ -11,6 +14,8 @@ test('inline reads use quiet feedback and fit their known content without inner 
   await expect(pending.locator('svg')).toHaveCount(0)
   await page.clock.runFor(780)
   await expect(inline.getByText('Image tools', { exact: true })).toBeVisible()
+  expect(await actions.boundingBox()).toEqual(reserved)
+  await expect(actions.getByRole('button', { name: 'Open entries', exact: true })).toBeVisible()
   const dimensions = await inline.evaluate((element) => ({
     viewport: element.clientHeight, full: element.scrollHeight,
     content: element.querySelector('.dinkster-page-load-content')!.getBoundingClientRect().height,
