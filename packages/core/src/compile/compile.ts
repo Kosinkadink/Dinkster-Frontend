@@ -338,7 +338,8 @@ export function documentNodeResolver(
         return traceEndpointAll(sourceGraph, source.endpoint, buildRerouteIndex(sourceGraph)).some((trace) => {
           if (trace.kind !== 'output') return false
           const producer = sourceGraph.nodes[trace.ref.node]
-          if (producer === undefined || producer.mode === 'muted') return false
+          if (producer === undefined) return false
+          if (producer.mode === 'muted') return true
           const schema = resolveNode(source.graphId, producer, source.instancePath)
           if (schema === undefined) return false
           const elaborated = elaborateInterface(schema, producer, buildGraphConnectivity(sourceGraph)(producer.id))
