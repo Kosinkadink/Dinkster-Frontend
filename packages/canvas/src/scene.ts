@@ -3483,12 +3483,12 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
     const layout = { ...frame.layout }
     if (node.node.region?.kind === 'repeat') layout.pins = [...layout.pins, {
       portId: REGION_INDEX_SLOT, address: { port: REGION_INDEX_SLOT }, label: 'counter',
-      direction: 'out', repeatControl: 'round', x: wallWidth,
+      direction: 'out', repeatControl: 'round', x: frame.frame!.header!.x + wallWidth,
       y: headerHeight + stripHeight + verticalPad,
       type: { kind: 'concrete', name: 'INT' },
     }, {
       portId: REGION_UNTIL_SLOT, address: { port: REGION_UNTIL_SLOT }, label: 'until',
-      direction: 'in', repeatControl: 'until', x: width - wallWidth,
+      direction: 'in', repeatControl: 'until', x: frame.frame!.header!.x + frame.frame!.header!.width - wallWidth,
       y: headerHeight + stripHeight + verticalPad,
       type: { kind: 'concrete', name: 'BOOLEAN' },
     }]

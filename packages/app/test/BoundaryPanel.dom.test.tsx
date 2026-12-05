@@ -206,6 +206,8 @@ describe('BoundaryPanel rows and settings', () => {
     const headers = () => scene().nodes.filter((node) => node.source === undefined && node.frame !== undefined)
       .map((node) => ({ id: node.id, arrow: minimizeArrowRect(node),
         marks: layoutNodeBadges(node, [subgraphBadge(2)], { tokens: defaultTokens }),
+        controls: node.layout.pins.filter((pin) => pin.repeatControl !== undefined)
+          .map((pin) => ({ id: pin.portId, x: node.x + pin.x!, y: node.y + pin.y })),
         rows: node.layout.rows.flatMap((row) => row.kind === 'widget' && row.repeatPin === undefined
           ? [{ x: node.x + row.inset, y: node.y + row.y, width: row.width }] : []),
       }))
