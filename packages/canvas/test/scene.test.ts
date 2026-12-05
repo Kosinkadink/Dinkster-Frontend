@@ -309,6 +309,52 @@ it('names a Repeat frame that nothing leaves and gives it the reason as an error
   }))
 })
 
+it('offers Join on closed and open Repeat outputs only when their occurrence produces a list', () => {
+  const integer = { kind: 'concrete', name: 'INT' } as const
+  const variable = { kind: 'variable', templateId: 'T' } as const
+  const source: NodeSchema = { type: 'Source', displayName: 'Source', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'output', id: 'out', type: integer }] }
+  const pass: NodeSchema = { ...source, type: 'Pass', body: [
+    { kind: 'input', id: 'in', type: variable, optional: false },
+    { kind: 'output', id: 'out', type: variable, optional: true },
+  ] }
+  for (const list of [true, false]) for (const open of [false, true]) {
+    const producer: NodeSchema = { ...pass, type: 'Producer', body: [
+      { kind: 'input', id: 'in', type: variable, optional: false },
+      { kind: 'output', id: 'out', type: list ? { kind: 'list', element: variable } : variable },
+    ] }
+    const resolve = (type: string) => [source, pass, producer].find((schema) => schema.type === type)
+    const doc = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'repeat-list-choice', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 4, nets: {}, reroutes: {}, nodes: {
+        source: { id: 'source', type: 'Source', values: {} },
+        repeat: { id: 'repeat', type: '#body', values: { $times: 2 }, region: { kind: 'repeat', countPort: '$times' } },
+      }, links: { incoming: { id: 'incoming', from: { node: 'source', port: 'out' }, to: { node: 'repeat', port: 'input' } } } },
+      body: { id: 'body', name: 'Body', nextOrdinal: 4, nets: {}, reroutes: {}, nodes: {
+        producer: { id: 'producer', type: 'Producer', values: {} }, gate: { id: 'gate', type: 'Pass', values: {} },
+      }, links: { wire: { id: 'wire', from: { node: 'producer', port: 'out' }, to: { node: 'gate', port: 'in' } } },
+      boundary: { body: [
+        { kind: 'input', id: 'input', binds: { kind: 'port', node: 'producer', port: 'in' } },
+        { kind: 'output', id: 'result', binds: { kind: 'port', node: 'gate', port: 'out' } },
+      ] } },
+    }, view: { graphs: { root: { nodes: { repeat: { position: { x: 300, y: 100 }, frame: { open } } } } } } }).document!
+    const store = new DocumentStore(doc, coreCommandRegistry())
+    for (const role of ['gather', 'compact', 'last', ...(list ? ['flatten'] as const : [])] as const) {
+      expect(store.dispatch({ command: 'region.setOutputRole', params: {
+        graphId: 'root', nodeId: 'repeat', outputId: 'result', role,
+      } }).ok).toBe(true)
+      const scene = buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, resolve),
+        tokens: defaultTokens, measure, widgetMeasure })
+      const pin = scene.nodes.find((node) => node.id === 'repeat')!.layout.pins.find((pin) => pin.direction === 'out' && pin.portId === 'result')!
+      expect(pin.repeatChoice).toEqual({ value: role, choices: [
+        { value: 'gather', label: 'collect into a list' },
+        { value: 'compact', label: 'collect, skipping empty rounds' },
+        ...(list ? [{ value: 'flatten', label: "join the rounds' lists" }] : []),
+        { value: 'last', label: 'last value' },
+      ] })
+    }
+  }
+})
+
 it('draws collected lists as present unless an incoming region value may be absent', () => {
   const integer = { kind: 'concrete', name: 'INT' } as const
   const source: NodeSchema = { type: 'Source', displayName: 'Source', category: 'test', source: 'v3', isOutputNode: false,
