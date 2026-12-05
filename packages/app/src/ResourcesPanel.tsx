@@ -197,7 +197,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
               <Show when={index() === 0}><ProductPageRefreshProblem page={detailPage} read={readDetails} message={message('request.refreshFailed')} /></Show>
             </div><Show when={cardUsed(row()) !== undefined}>{usedOfTotal(cardUsed(row())!, row().measured!.totalBytes)}</Show>
             </header>
-            <Show when={row().measured}>{(measured) => <ProductResourceUsage label={message('resources.cardMemory', { name: name() })} total={measured().totalBytes} used={cardUsed(row())!} unknownLabel={!cardProps.sizing && detailPage.error() ? '' : undefined} segments={cardProps.sizing ? [
+            <Show when={row().measured}>{(measured) => <ProductResourceUsage label={message('resources.cardMemory', { name: name() })} total={measured().totalBytes} used={cardUsed(row())!} unknownLabel={!cardProps.sizing && detailPage.error() ? message('resources.notKnown') : undefined} segments={cardProps.sizing ? [
               { label: message('resources.models'), value: undefined, tone: 'models' },
               { label: message('resources.otherMemory'), value: undefined, tone: 'other' },
             ] : segments(device)} samples={history()[device] ?? []} now={clock()} {...(limit(device) === undefined ? {} : { limit: limit(device)! })} format={formatByteSize} historyLabel={message('resources.history')} limitLabel={message('resources.limit')} compact={!cardProps.sizing && cards().length > 1} />}</Show>
@@ -206,7 +206,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
               <Show when={row().measured?.gpuTemperatureCelsius !== undefined}><div><dt>{message('resources.temperatureLabel')}</dt><dd>{message('resources.temperature', { value: row().measured!.gpuTemperatureCelsius! })}</dd></div></Show>
               <Show when={row().measured?.gpuPowerMilliwatts !== undefined}><div><dt>{message('resources.powerLabel')}</dt><dd>{message('resources.power', { value: (row().measured!.gpuPowerMilliwatts! / 1000).toFixed(0) })}</dd></div></Show>
             </dl>
-            <ProductPageLoad page={detailPage} read={readDetails} reserve="list" reserveKey={{ owner: connection(), key: JSON.stringify(['loaded-models', principalGeneration(), device]) }} presentation="inline" feedback={index() === 0 && detailPage.value() === undefined} arrival="none" loadingLabel={message('resources.loading')}
+            <ProductPageLoad page={detailPage} read={readDetails} reserve="list" reserveKey={{ owner: connection(), key: JSON.stringify(['loaded-models', principalGeneration(), device]) }} presentation="inline" feedback={index() === 0 && detailPage.value() === undefined} arrival="none" loadingLabel={message('resources.modelDetailsLoading')}
               initialReservation={<div class="dinkster-resource-models"><div class="dinkster-resource-models-heading">{message('resources.loadedOnCard')}</div><For each={Array.from({ length: 5 }, () => ({}))}>{() => <div class="dinkster-resource-model"><span>{message('resources.models')}</span><span>{formatByteSize(0)}</span><span class="dinkster-resource-model-action"><span aria-hidden="true">{message('resources.unload')}</span><ProductButton density="panel" icon={MemoryStick} disabled>{message('resources.unload')}</ProductButton></span></div>}</For></div>}>
             <Show when={details() !== undefined && models(device).length > 0}>
               <div class="dinkster-resource-models">

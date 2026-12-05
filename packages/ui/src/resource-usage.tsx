@@ -100,7 +100,7 @@ export function ProductResourceUsage(props: {
                 <i data-tone={segment.tone} />
                 {segment.label}
               </dt>
-              <dd>{segmentValue(segment)}</dd>
+              <dd data-unknown={segment.value === undefined ? '' : undefined}>{segmentValue(segment)}</dd>
             </div>
           )}
         </For>
