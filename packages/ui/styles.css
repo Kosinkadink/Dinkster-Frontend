@@ -3145,6 +3145,10 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-setting-row[data-modified='true']:has(.dinkster-select, .dinkster-input, .product-number) .dinkster-setting-copy > label::before { top: calc((var(--dinkster-input-primary-height) - 6px) / 2); }
 .dinkster-setting-row[data-modified='true']:has(.dinkster-switch) .dinkster-setting-copy > label::before { top: calc((var(--dinkster-type-body-line) + 2 * var(--dinkster-border-width) - 6px) / 2); }
 .dinkster-settings-section .dinkster-switch { vertical-align: middle; }
+.dinkster-setting-row[data-control-kind='switch'] { align-items: start; }
+.dinkster-setting-row[data-control-kind='switch'] > .dinkster-setting-control { width: auto; min-height: calc(var(--dinkster-type-body-line) + 2 * var(--dinkster-border-width)); }
+.dinkster-setting-row[data-control-kind='switch'] .dinkster-setting-copy > label { display: block; padding-block: var(--dinkster-border-width); }
+.dinkster-setting-switch-value { display: flex; flex: none; align-items: center; justify-content: end; width: var(--dinkster-space-32); height: calc(var(--dinkster-type-body-line) + 2 * var(--dinkster-border-width)); white-space: nowrap; }
 
 .product-text-input,
 .product-text-area {
