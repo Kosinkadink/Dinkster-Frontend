@@ -129,6 +129,7 @@ function occurrenceEndpointIntersectsSelection(
   graphId: string,
   selection: LifecycleSelection,
   doc: WorkflowDocument,
+  movingOwner = false,
 ): boolean {
   const nodes = new Set(selection.nodeIds)
   const endpointSelected = (value: LinkEndpoint): boolean => {
@@ -136,7 +137,7 @@ function occurrenceEndpointIntersectsSelection(
     return selection.rerouteIds.includes(value.reroute)
   }
   if (endpoint.kind === 'body') return topologyBody === graphId && endpointSelected(endpoint.endpoint)
-  return occurrenceRefIntersectsNodes(doc, endpoint.occurrence, graphId, nodes) ||
+  return (!movingOwner && occurrenceRefIntersectsNodes(doc, endpoint.occurrence, graphId, nodes)) ||
     endpoint.route.some((leg) => leg.graph === graphId && isNodeBoundaryBinding(leg.binding) && nodes.has(leg.binding.node))
 }
 
@@ -145,14 +146,16 @@ function extractionIntersectsOccurrenceTopology(
   graphId: string,
   selection: LifecycleSelection,
   excludedTopologyKey?: string,
+  moveWholeOwners = false,
 ): boolean {
   const selectedNodes = new Set(selection.nodeIds)
   for (const topology of Object.values(doc.occurrenceTopologies ?? {})) {
     if (occurrenceKey(topology.owner) === excludedTopologyKey) continue
-    if (occurrenceRefIntersectsNodes(doc, topology.owner, graphId, selectedNodes)) return true
+    const movingOwner = moveWholeOwners && occurrenceRefIntersectsNodes(doc, topology.owner, graphId, selectedNodes)
+    if (!movingOwner && occurrenceRefIntersectsNodes(doc, topology.owner, graphId, selectedNodes)) return true
     for (const link of Object.values(topology.links)) {
-      if (occurrenceEndpointIntersectsSelection(link.from, topology.bodyGraph, graphId, selection, doc) ||
-          occurrenceEndpointIntersectsSelection(link.to, topology.bodyGraph, graphId, selection, doc)) return true
+      if (occurrenceEndpointIntersectsSelection(link.from, topology.bodyGraph, graphId, selection, doc, movingOwner) ||
+          occurrenceEndpointIntersectsSelection(link.to, topology.bodyGraph, graphId, selection, doc, movingOwner)) return true
     }
     for (const suppression of topology.suppressedDeliveries ?? []) {
       if (suppression.kind === 'link' && topology.bodyGraph === graphId) {
@@ -553,7 +556,7 @@ const subgraphExtract: CommandDefinition = {
         entity.kind === 'nodeIds' ? entity.id : selection.nodeIds[0],
       ))
     }
-    if (extractionIntersectsOccurrenceTopology(doc, graphId, selection)) {
+    if (extractionIntersectsOccurrenceTopology(doc, graphId, selection, undefined, true)) {
       return [lifecycleError(
         'subgraph.extract.occurrenceTopologyIntersect',
         'subgraph.extract: selection intersects occurrence-owned topology; explicit remapping is not available',
@@ -1030,17 +1033,38 @@ const subgraphExtract: CommandDefinition = {
       boundary: new Map(['inputs', 'outputs'].map((side) => [side, side])),
     }) as unknown as Json)
     const listCounts = { ...doc.occurrenceListCounts }
+    const moveOwner = (owner: OccurrenceRef): OccurrenceRef => {
+      const depth = occurrenceGraphDepth(doc, owner, graphId)
+      if (depth === undefined) return owner
+      const direct = depth === owner.instancePath.length
+      const node = nodeIds.get(owner.instancePath[depth] ?? owner.node)
+      if (node === undefined) return owner
+      return {
+        node: direct ? asNodeId(node) : owner.node,
+        instancePath: [...owner.instancePath.slice(0, depth), occurrenceId,
+          ...(direct ? [] : [node, ...owner.instancePath.slice(depth + 1)])].map(asNodeId),
+      }
+    }
+    if (doc.occurrenceTopologies !== undefined) {
+      const topologies = Object.fromEntries(Object.values(doc.occurrenceTopologies).map((topology) => {
+        const owner = moveOwner(topology.owner)
+        const moveEndpoint = (endpoint: OccurrenceLinkEndpoint): OccurrenceLinkEndpoint => endpoint.kind === 'body'
+          ? endpoint : { ...endpoint, occurrence: moveOwner(endpoint.occurrence) }
+        return [occurrenceKey(owner), owner === topology.owner ? topology : {
+          ...topology, owner,
+          links: Object.fromEntries(Object.entries(topology.links).map(([key, link]) => [key, {
+            ...link, from: moveEndpoint(link.from), to: moveEndpoint(link.to),
+          }])),
+        }]
+      }))
+      tx.set(['occurrenceTopologies'], topologies as unknown as Json)
+    }
     for (const [key, state] of Object.entries(doc.occurrenceListCounts ?? {})) {
       const depth = occurrenceGraphDepth(doc, state.owner, graphId)
       if (depth === undefined) continue
       const direct = depth === state.owner.instancePath.length
-      const node = nodeIds.get(state.owner.instancePath[depth] ?? state.owner.node)
-      if (node === undefined) continue
-      const owner = {
-        node: direct ? asNodeId(node) : state.owner.node,
-        instancePath: [...state.owner.instancePath.slice(0, depth), occurrenceId,
-          ...(direct ? [] : [node, ...state.owner.instancePath.slice(depth + 1)])].map(asNodeId),
-      }
+      const owner = moveOwner(state.owner)
+      if (owner === state.owner) continue
       delete listCounts[key]
       listCounts[occurrenceKey(owner)] = { ...state, owner, graphId: direct ? asGraphDefId(freshGraphId) : state.graphId }
     }
