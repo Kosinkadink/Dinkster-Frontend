@@ -80,12 +80,12 @@ export function RegionIterationInspector(props: {
   const nodeLabel = (entry: RegionIterationNode): string => {
     const resolved = resolveNodeOccurrence(props.document, entry.occurrence)
     const stored = resolved === undefined ? undefined : props.document.graphs[resolved.graphId]?.nodes[resolved.nodeId]
-    return stored?.title ?? (stored === undefined ? undefined : props.resolveSchema(stored.type)?.displayName) ?? entry.runtimeId
+    return stored?.title ?? (stored === undefined ? undefined : props.resolveSchema(stored.type)?.displayName) ?? message('regionInspector.nodeLabel')
   }
   const iterationLabel = (entry: RegionIteration): string => entry.path
     .map((segment, index) => index === 0
       ? message('regionInspector.iteration', { index: segment.iteration + 1 })
-      : message('regionInspector.nestedIteration', { region: segment.nodeId, index: segment.iteration + 1 }))
+      : message('regionInspector.nestedIteration', { index: segment.iteration + 1 }))
     .join(' / ')
   const observedCount = (): number => new Set(inventory()?.iterations.flatMap((entry) => {
     const root = entry.path[0]
@@ -134,7 +134,6 @@ export function RegionIterationInspector(props: {
                       <ProductProgress label={message('regionInspector.progress', { percent: Math.round(node()!.progress! * 100) })} value={node()!.progress} />
                     </div>
                   </Show>
-                  <code>{node()?.runtimeId}</code>
                 </div>
                 <Show when={props.values !== undefined} fallback={<ProductEmptyState title={message('regionInspector.ownerUnavailable')} />}>
                   <Show when={!loading()} fallback={<ProductEmptyState tone="loading" title={message('regionInspector.loading')} />}>
@@ -146,7 +145,6 @@ export function RegionIterationInspector(props: {
                       }>
                         <dl class="region-iteration-value" data-state="available">
                           <dt>{message('regionInspector.type')}</dt><dd>{value.typeId}</dd>
-                          <dt>{message('regionInspector.fingerprint')}</dt><dd><code>{value.fingerprint}</code></dd>
                           <Show when={value.value !== undefined}>
                             <dt>{message('regionInspector.value')}</dt><dd>{value.value}</dd>
                           </Show>

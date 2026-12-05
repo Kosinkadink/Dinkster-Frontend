@@ -76,7 +76,8 @@ describe('RegionIterationInspector', () => {
       renditions: [],
     }))
     mount(peek)
-    await vi.waitFor(() => expect(root.textContent).toContain('outer[0]/source:value'))
+    await vi.waitFor(() => expect(root.querySelector('.region-iteration-value')?.textContent).toBe('TypeINTValue4'))
+    expect(root.textContent).not.toMatch(/outer\[|Fingerprint|source:value/)
     expect(root.textContent).toContain('2 observed of 2 iterations')
     expect(root.textContent).toContain('Renamed source')
     expect(root.textContent).toContain('Running')
