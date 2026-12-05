@@ -566,7 +566,7 @@ test('App view and in-node value failures stay below their controls without noti
   await editor.locator('textarea').fill('A brighter lake')
   await editor.locator('textarea').press('Control+Enter')
   const error = editor.getByTestId('widget-commit-error')
-  await expect(error).toHaveText('This value could not be saved.')
+  await expect(error).toHaveText('Could not set notes to A brighter lake. Nothing changed. Try again.')
   const surface = editor.locator('.app-tooltip')
   for (const [width, height] of [[1440, 900], [900, 700]] as const) {
     await page.setViewportSize({ width, height })

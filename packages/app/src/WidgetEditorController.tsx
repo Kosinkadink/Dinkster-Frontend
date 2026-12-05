@@ -357,7 +357,8 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
     const store = ed.tab.store
     const params = invocation.params
     const value = params !== null && typeof params === 'object' && !Array.isArray(params)
-      ? invocation.command === 'dynamic.selectOption' ? params['option'] : invocation.command === 'node.setValue' ? params['value'] : undefined
+      ? invocation.command === 'dynamic.selectOption' && 'option' in params ? params.option
+        : invocation.command === 'node.setValue' && 'value' in params ? params.value : undefined
       : undefined
     const refused = () => ['string', 'number', 'boolean'].includes(typeof value)
       ? message('widgetEditor.changeRefused', { field: ed.label, value: String(value) }) : message('workflow.editRefused')
