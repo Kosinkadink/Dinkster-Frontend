@@ -12,6 +12,20 @@ const PAGE_SHARE = 0.875
 
 let anchors = 0
 
+const measurements = new Set<() => () => void>()
+let measurementFrame = 0
+function scheduleMeasurement(read: () => () => void): void {
+  measurements.add(read)
+  if (measurementFrame !== 0) return
+  measurementFrame = requestAnimationFrame(() => {
+    measurementFrame = 0
+    const reads = [...measurements]
+    measurements.clear()
+    const writes = reads.map((measure) => measure())
+    for (const write of writes) write()
+  })
+}
+
 interface AxisParts {
   readonly bar: HTMLDivElement
   readonly thumb: HTMLDivElement
@@ -77,7 +91,6 @@ function bindScrollbars(target: HTMLElement, page: boolean, y: AxisParts, x: Axi
   }
   const source: HTMLElement | Window = page ? window : target
   const visible = { x: false, y: false }
-  let frame = 0
   let repeat: ReturnType<typeof setTimeout> | undefined
 
   const scrollRange = (axis: Axis): number => axis === 'y'
@@ -86,62 +99,51 @@ function bindScrollbars(target: HTMLElement, page: boolean, y: AxisParts, x: Axi
   const scrollPosition = (axis: Axis): number => axis === 'y' ? target.scrollTop : target.scrollLeft
   const parts = (axis: Axis): AxisParts => axis === 'y' ? y : x
   const trackLength = (axis: Axis): number => axis === 'y' ? parts(axis).bar.clientHeight : parts(axis).bar.clientWidth
-  const scrolls = (style: CSSStyleDeclaration, axis: Axis): boolean =>
-    (page || /^(?:auto|scroll)$/u.test(axis === 'y' ? style.overflowY : style.overflowX)) && scrollRange(axis) >= 1
-
-  const placeThumb = (axis: Axis): void => {
-    if (!visible[axis]) return
-    const track = trackLength(axis)
-    const range = scrollRange(axis)
-    const viewport = axis === 'y' ? target.clientHeight : target.clientWidth
-    const length = Math.min(track, Math.max(MINIMUM_THUMB, track * viewport / (viewport + range)))
-    const offset = range > 0 ? (track - length) * Math.min(1, Math.max(0, scrollPosition(axis) / range)) : 0
-    const thumb = parts(axis).thumb
-    if (axis === 'y') {
-      thumb.style.height = `${length}px`
-      thumb.style.top = `${offset}px`
-    } else {
-      thumb.style.width = `${length}px`
-      thumb.style.left = `${offset}px`
-    }
-  }
-
-  const measure = (): void => {
-    frame = 0
+  const measure = (): (() => void) => {
     const style = getComputedStyle(target)
     const shown = target.isConnected && style.display !== 'none'
-    visible.y = shown && scrolls(style, 'y')
-    visible.x = shown && scrolls(style, 'x')
-    y.bar.hidden = !visible.y
-    x.bar.hidden = !visible.x
-    if (!page) {
-      // Bars inside a popover, or beside a fixed element, are fixed to the window as it is.
-      y.bar.dataset['placement'] = x.bar.dataset['placement'] = style.position === 'fixed' || target.contains(y.bar) ? 'fixed' : 'absolute'
-      // Beside a layered element the bars take its layer, later in the page, so they draw over it.
-      const layer = Number.parseInt(style.zIndex, 10)
-      y.bar.style.zIndex = x.bar.style.zIndex = Number.isNaN(layer) ? '' : String(layer)
-      // The bars sit inside the element's border, and share the corner when both show.
-      const top = Number.parseFloat(style.borderTopWidth) || 0
-      const right = Number.parseFloat(style.borderRightWidth) || 0
-      const bottom = Number.parseFloat(style.borderBottomWidth) || 0
-      const left = Number.parseFloat(style.borderLeftWidth) || 0
-      y.bar.style.top = `calc(anchor(top) + ${top}px)`
-      y.bar.style.right = `calc(anchor(right) + ${right}px)`
-      y.bar.style.bottom = `calc(anchor(bottom) + ${bottom}px${visible.x ? ' + var(--dinkster-scrollbar-size)' : ''})`
-      x.bar.style.left = `calc(anchor(left) + ${left}px)`
-      x.bar.style.right = `calc(anchor(right) + ${right}px${visible.y ? ' + var(--dinkster-scrollbar-size)' : ''})`
-      x.bar.style.bottom = `calc(anchor(bottom) + ${bottom}px)`
+    const height = target.clientHeight
+    const width = target.clientWidth
+    const rangeY = target.scrollHeight - height
+    const rangeX = target.scrollWidth - width
+    const showY = shown && (page || /^(?:auto|scroll)$/u.test(style.overflowY)) && rangeY >= 1
+    const showX = shown && (page || /^(?:auto|scroll)$/u.test(style.overflowX)) && rangeX >= 1
+    const barSize = Number.parseFloat(style.getPropertyValue('--dinkster-scrollbar-size')) || 0
+    const placement = style.position === 'fixed' || target.contains(y.bar) ? 'fixed' : 'absolute'
+    const layer = Number.parseInt(style.zIndex, 10)
+    const top = Number.parseFloat(style.borderTopWidth) || 0
+    const right = Number.parseFloat(style.borderRightWidth) || 0
+    const bottom = Number.parseFloat(style.borderBottomWidth) || 0
+    const left = Number.parseFloat(style.borderLeftWidth) || 0
+    const thumb = (viewport: number, range: number, position: number, corner: boolean) => {
+      const track = Math.max(0, viewport - (corner && !page ? barSize : 0))
+      const length = range > 0 ? Math.min(track, Math.max(MINIMUM_THUMB, track * viewport / (viewport + range))) : track
+      return { length, offset: range > 0 ? (track - length) * Math.min(1, Math.max(0, position / range)) : 0 }
     }
-    placeThumb('y')
-    placeThumb('x')
+    const vertical = thumb(height, rangeY, target.scrollTop, showX)
+    const horizontal = thumb(width, rangeX, target.scrollLeft, showY)
+    return () => {
+      visible.y = showY
+      visible.x = showX
+      y.bar.hidden = !showY
+      x.bar.hidden = !showX
+      if (!page) {
+        y.bar.dataset['placement'] = x.bar.dataset['placement'] = placement
+        y.bar.style.zIndex = x.bar.style.zIndex = Number.isNaN(layer) ? '' : String(layer)
+        y.bar.style.top = `calc(anchor(top) + ${top}px)`
+        y.bar.style.right = `calc(anchor(right) + ${right}px)`
+        y.bar.style.bottom = `calc(anchor(bottom) + ${bottom}px${showX ? ' + var(--dinkster-scrollbar-size)' : ''})`
+        x.bar.style.left = `calc(anchor(left) + ${left}px)`
+        x.bar.style.right = `calc(anchor(right) + ${right}px${showY ? ' + var(--dinkster-scrollbar-size)' : ''})`
+        x.bar.style.bottom = `calc(anchor(bottom) + ${bottom}px)`
+      }
+      y.thumb.style.height = `${vertical.length}px`
+      y.thumb.style.top = `${vertical.offset}px`
+      x.thumb.style.width = `${horizontal.length}px`
+      x.thumb.style.left = `${horizontal.offset}px`
+    }
   }
-  const schedule = (): void => {
-    if (frame === 0) frame = requestAnimationFrame(measure)
-  }
-  const onScroll = (): void => {
-    placeThumb('y')
-    placeThumb('x')
-  }
+  const schedule = (): void => scheduleMeasurement(measure)
 
   // Content can grow or shrink without the element changing size, so its
   // children are watched as well as the element itself.
@@ -157,7 +159,7 @@ function bindScrollbars(target: HTMLElement, page: boolean, y: AxisParts, x: Axi
   const added = new MutationObserver(watchChildren)
   added.observe(page ? document.body : target, { childList: true })
   watchChildren()
-  source.addEventListener('scroll', onScroll, { passive: true })
+  source.addEventListener('scroll', schedule, { passive: true })
   target.addEventListener('input', schedule)
   // Content that arrives with a movement overflows only while it moves, and its end changes no size.
   target.addEventListener('animationend', schedule)
@@ -272,11 +274,11 @@ function bindScrollbars(target: HTMLElement, page: boolean, y: AxisParts, x: Axi
   }
 
   return () => {
-    if (frame !== 0) cancelAnimationFrame(frame)
+    measurements.delete(measure)
     stopRepeat()
     resized.disconnect()
     added.disconnect()
-    source.removeEventListener('scroll', onScroll)
+    source.removeEventListener('scroll', schedule)
     target.removeEventListener('input', schedule)
     target.removeEventListener('animationend', schedule)
     window.removeEventListener('resize', schedule)

@@ -20,6 +20,9 @@ export interface WorkflowScenesInput {
   )
   readonly onlyCurrent?: boolean
   readonly live: boolean
+  readonly widgetMeasureKey?: string
+  readonly listCountChoices?: BuildSceneInput['listCountChoices']
+  readonly listCountFallback?: BuildSceneInput['listCountFallback']
 }
 export type WorkflowScenes = readonly { readonly scene: Scene; readonly path: readonly string[] }[]
 
@@ -42,6 +45,9 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
     const scene = isCurrent && 'scene' in input.current
       ? input.current.scene : buildScene({
         document: input.document, graphId, resolve, schemasPending: input.schemasPending,
+        ...(input.listCountChoices === undefined ? {} : { listCountChoices: input.listCountChoices }),
+        ...(input.listCountFallback === undefined ? {} : { listCountFallback: input.listCountFallback }),
+        listCountEstimateOf: (path, node, port) => ask('listCount', [path, node, port]) as ReturnType<NonNullable<BuildSceneInput['listCountEstimateOf']>>,
         tokens: { ...defaultTokens, typeDisplayNames: input.typeDisplayNames },
         seedControllerEnabled: input.seedControllerEnabled,
         ...(path.length === 0 ? {} : { occurrence: {

@@ -43,10 +43,12 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
   private readonly frames = new Map<number, number>()
   private readonly timers = new Map<number, ReturnType<typeof setTimeout>>()
   private readonly executionOnly: boolean
+  private readonly immediate: boolean
 
   constructor(private readonly spawn: () => Worker, private readonly evaluate: (input: Input, read?: (query: ViewRead) => unknown) => Result,
-    private readonly changed: () => void, options?: { readonly executionOnly?: boolean }) {
+    private readonly changed: () => void, options?: { readonly executionOnly?: boolean; readonly immediate?: boolean }) {
     this.executionOnly = options?.executionOnly === true
+    this.immediate = options?.immediate === true
   }
 
   snapshot(key: string, input: Input, signature: string, read?: (query: ViewRead) => unknown): { readonly result: Result | undefined; readonly pending: boolean; readonly completion: Promise<void> } {
@@ -106,7 +108,7 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
       slot.running = slot.desired
       this.sender.send(this.worker!, id, slot.running.input)
     }
-    if (typeof requestAnimationFrame === 'undefined') send()
+    if (this.immediate || typeof requestAnimationFrame === 'undefined') send()
     else this.frames.set(id, requestAnimationFrame(() => {
       this.frames.delete(id)
       this.timers.set(id, setTimeout(send, 0))

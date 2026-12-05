@@ -116,6 +116,7 @@ export function setupMinimap(deps: {
     graph: (sc) => minimapSceneInput(sc, settings, states),
     viewport: () => ({ ...renderer.getViewport(), canvasWidth: mainCanvas.clientWidth, canvasHeight: mainCanvas.clientHeight }),
     setViewport: (viewport) => renderer.setViewport(viewport),
+    zoomViewport: (viewport) => renderer.setViewport(viewport, { interactiveZoom: true }),
     tokens: () => renderer.getTokens(),
     overlay: () => ({
       remoteViewports: renderer.getPresence().flatMap((actor) =>
@@ -138,6 +139,7 @@ export function setupMinimapSurface<Scene>(deps: {
   graph: (scene: Scene) => Pick<MinimapInput, 'nodes' | 'groups' | 'nodeColors' | 'renderErrorState' | 'visibility' | 'links' | 'linkColors' | 'reroutes'>
   viewport: () => NonNullable<MinimapInput['viewport']>
   setViewport: (viewport: Viewport) => void
+  zoomViewport?: (viewport: Viewport) => void
   tokens: () => MinimapInput['tokens']
   overlay?: () => Pick<MinimapInput, 'remoteViewports' | 'markers'>
 }) {
@@ -257,7 +259,7 @@ export function setupMinimapSurface<Scene>(deps: {
     if (!tf) return
     const point = localPoint(e)
     const vp = deps.viewport()
-    deps.setViewport(minimapWheelViewport(
+    ;(deps.zoomViewport ?? deps.setViewport)(minimapWheelViewport(
       tf,
       point.x,
       point.y,

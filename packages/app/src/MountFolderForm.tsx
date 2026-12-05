@@ -121,6 +121,11 @@ export function MountFolderForm(props: {
         <label class="project-folder-shared"><ProductCheckbox checked={shared()} disabled={busy()} ariaLabel={message('projectFolders.shared')} onChange={setShared} />{message('projectFolders.shared')}</label>
         <p>{message('projectFolders.projectOnly')}</p>
       </div>
+      <Show when={folderChooser.ready()} fallback={
+        <div class="desktop-management-actions">
+          <folderChooser.Action label={message('desktopManagement.folders.choose')} disabled={busy()} onClick={() => void choose()} />
+        </div>
+      }>
       <Show when={folderChooser.available()} fallback={
         <form class="desktop-mount-form desktop-mount-form-typed" onSubmit={(event) => { event.preventDefault(); void addMount() }}>
           <label for="desktop-mount-path">{message('importAssetResolution.fact.path')}</label>
@@ -142,6 +147,7 @@ export function MountFolderForm(props: {
           </form>
         </Show>
       </Show>
+      </Show>
       <Show when={status()}>
         <p class="desktop-management-message" role="status">{statusText()}</p>
       </Show>
@@ -150,7 +156,7 @@ export function MountFolderForm(props: {
         <SharedField label={message('storagePanel.mountFolder')} error={status() && 'raw' in status()! ? statusText() : ''}>
           {(attributes) => <div class="dinkster-actions" data-layout="input">
             <ProductPathInput {...attributes} value={mountPath()} disabled={busy()} required onInput={(event) => enterPath(event.currentTarget.value)} />
-            <Show when={folderChooser.available()}><SharedButton density="panel" icon={Folder} disabled={busy()} onClick={() => void choose()}>{message('desktopManagement.folders.choose')}</SharedButton></Show>
+            <folderChooser.Action label={message('desktopManagement.folders.choose')} disabled={busy()} onClick={() => void choose()} />
           </div>}
         </SharedField>
         <SharedField label={message('storagePanel.mountName')}>

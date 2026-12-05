@@ -564,6 +564,8 @@ export interface RuleSpec {
   readonly message: Formulated<string>
   readonly fix: readonly StepSpec[]
   readonly fixLabel?: string
+  readonly severity?: 'error' | 'warning'
+  readonly automaticFix?: 'itemOutsideList'
 }
 
 // ---------------------------------------------------------------------------
@@ -585,7 +587,7 @@ interface PortSpecBase {
   readonly outer?: OuterScope
   readonly visibleWhen?: readonly ScopedVisibility[]
   /** Derived boundary row with no executable route; its pin is presentation only. */
-  readonly unavailable?: { readonly code: string; readonly message: string; readonly inactive?: true; readonly source?: { readonly graphId: string; readonly nodeId: string } }
+  readonly unavailable?: { readonly code: string; readonly message: string; readonly inactive?: true; readonly construct?: true; readonly source?: { readonly graphId: string; readonly nodeId: string } }
   /** Alpha handling at this port; undefined is the default 'preserve'. */
   readonly alphaPolicy?: AlphaPolicy
   readonly maskPolarity?: MaskPolarity
@@ -621,6 +623,14 @@ export interface InputSpec extends PortSpecBase {
   readonly kind: 'input'
   readonly type: TypeExpr
   readonly optional: boolean
+  /** A boundary pin edits the kind stored on its shared inner node. */
+  readonly sharedKind?: {
+    readonly graphId: string
+    readonly nodeId: string
+    readonly construct: string
+    readonly selected?: string
+    readonly variants: readonly { readonly key: string; readonly type: TypeExpr }[]
+  }
   /** Derived boundary input forwarding an edit-time schema literal. */
   readonly outputSchemaSource?: true
   /** Declared record behind a promoted field selector, independent of its saved choice. */
@@ -684,6 +694,10 @@ export interface InputSpec extends PortSpecBase {
    * is found.
    */
   readonly automatic?: FormulaSpec | LookupSpec | UpstreamSpec
+  /** Store this list input's known count with its causing edit, never from a run. */
+  readonly listCountOf?: string
+  /** The runtime default safely handles facts deferred until execution. */
+  readonly automaticFallbackSafe?: boolean
   /**
    * Set by elaboration, never declared: the flattened id of the field drawn
    * before this one on a line of several fields.
@@ -761,6 +775,10 @@ export interface OutputSpec extends PortSpecBase {
   readonly knownValue?: OutputKnownValue
   /** Display-only estimate over held inputs, never an exact known value. */
   readonly mirror?: FormulaSpec
+  /** Layout only: on a subgraph node, never share the line of the input pin above. */
+  readonly ownRow?: true
+  /** Pre-run media facts over held inputs, never values sent for execution. */
+  readonly mediaFacts?: Readonly<Partial<Record<'width' | 'height' | 'frames' | 'fps' | 'duration', FormulaSpec>>>
   /** Declared list count or count formula; file-derived answers remain estimates. */
   readonly listCount?: number | OutputListCount | FormulaSpec
 }

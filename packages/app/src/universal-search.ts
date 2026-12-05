@@ -12,9 +12,17 @@ export const SEARCH_RECENTS_SETTING = 'search.recentActivations'
 const fields = (title: string, detail = '', keywords: readonly string[] = []) => [
   { text: title, weight: 3 }, { text: detail, weight: 1 }, ...keywords.map((text) => ({ text, weight: 1 })),
 ]
-export const catalogNodeKey = (entry: CatalogNode): string => sha256Hex(JSON.stringify([
-  entry.pack.name, entry.pack.version, entry.pack.digest, placementSchemaKey(entry.schema),
-]))
+const catalogKeys = new WeakMap<NodeSchema, { readonly pack: string; readonly key: string }>()
+export const catalogNodeKey = (entry: CatalogNode): string => {
+  const pack = JSON.stringify([entry.pack.name, entry.pack.version, entry.pack.digest])
+  const cached = catalogKeys.get(entry.schema)
+  if (cached?.pack === pack) return cached.key
+  const key = sha256Hex(JSON.stringify([
+    entry.pack.name, entry.pack.version, entry.pack.digest, placementSchemaKey(entry.schema),
+  ]))
+  catalogKeys.set(entry.schema, { pack, key })
+  return key
+}
 const result = (q: string, id: string, title: string, detail: string | undefined, action: SearchAction, keywords: readonly string[] = []): SearchResult | undefined => {
   const score = scoreMatch(q, fields(title, detail, keywords))
   return score === undefined ? undefined : { id, title, ...(detail !== undefined ? { detail } : {}), score, action, keywords }
