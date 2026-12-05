@@ -1,7 +1,9 @@
-import { createSignal, createUniqueId } from 'solid-js'
+import { createSignal, createUniqueId, For } from 'solid-js'
 import {
   createPageLoad,
   ProductButton,
+  ProductList,
+  ProductListRow,
   ProductPageAnswer,
   ProductPageLoad,
   ProductProjectHeader,
@@ -91,7 +93,76 @@ export function PageLoadingGallery(props: { activity: string }) {
           )}
         </ProductPageAnswer>
       </ProductSection>
+      <ReservedAnswerGallery />
     </>
+  )
+}
+
+export function ReservedAnswerGallery() {
+  const page = createPageLoad<readonly string[]>()
+  let reject = false
+  const read = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+    if (reject) throw new Error('The entries could not be read.')
+    return [
+      'Image tools',
+      'Video tools',
+      'Local utilities',
+      'Model tools',
+      'Training tools',
+      'Other tools',
+    ]
+  }
+  return (
+    <ProductSection title="Reserved answers">
+      <p class="dinkster-description">
+        A list or action keeps its place while answers arrive. Longer lists
+        scroll; refresh failures follow the retained answer.
+      </p>
+      <div class="dinkster-actions">
+        <ProductButton
+          onClick={() => {
+            reject = false
+            void page.load(read)
+          }}
+        >
+          Read entries
+        </ProductButton>
+        <ProductButton
+          onClick={() => {
+            reject = true
+            void page.load(read)
+          }}
+        >
+          Fail to read entries
+        </ProductButton>
+      </div>
+      <ProductPageLoad
+        page={page}
+        read={read}
+        reserve="list"
+        arrival="none"
+        loadingLabel="Reading entries"
+      >
+        {(entries) => (
+          <ProductList label="Entries" variant="plain">
+            <For each={entries}>
+              {(entry) => <ProductListRow title={entry} />}
+            </For>
+          </ProductList>
+        )}
+      </ProductPageLoad>
+      <ProductPageLoad
+        page={page}
+        read={read}
+        reserve="action"
+        arrival="none"
+        loadingLabel="Reading action"
+      >
+        <ProductButton>Open entries</ProductButton>
+      </ProductPageLoad>
+      <p class="dinkster-metadata">This known text stays in place.</p>
+    </ProductSection>
   )
 }
 
@@ -129,7 +200,15 @@ export function ProjectLoadingGallery() {
                 {
                   label: 'Owner',
                   value: (
-                    <ProductPageAnswer page={page} arrival="none" fallback={<span class="dinkster-metadata" role="status">Reading</span>}>
+                    <ProductPageAnswer
+                      page={page}
+                      arrival="none"
+                      fallback={
+                        <span class="dinkster-metadata" role="status">
+                          Reading
+                        </span>
+                      }
+                    >
                       {(account) => account[0]}
                     </ProductPageAnswer>
                   ),
@@ -139,7 +218,15 @@ export function ProjectLoadingGallery() {
                 {
                   label: 'Email',
                   value: (
-                    <ProductPageAnswer page={page} arrival="none" fallback={<span class="dinkster-metadata" role="status">Reading</span>}>
+                    <ProductPageAnswer
+                      page={page}
+                      arrival="none"
+                      fallback={
+                        <span class="dinkster-metadata" role="status">
+                          Reading
+                        </span>
+                      }
+                    >
                       {(account) => account[1]}
                     </ProductPageAnswer>
                   ),

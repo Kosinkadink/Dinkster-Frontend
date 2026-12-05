@@ -9,7 +9,7 @@ import {
 } from 'solid-js'
 import { ProductButton } from './controls.js'
 import { ProductLoading } from './layout.js'
-import { ProductPanelMessage } from './messages.js'
+import { ProductInlineProblem, ProductPanelMessage } from './messages.js'
 import { createPageLoad, PageLoadError } from './page-load.js'
 import { useProductStrings } from './strings.js'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
@@ -59,6 +59,8 @@ export function ProductPageLoad<T>(props: {
   read: () => Promise<T>
   loadingLabel: string
   arrival?: 'fade' | 'rise' | 'none'
+  /** Keep later siblings fixed while a list or action answers; excess content scrolls. */
+  reserve?: 'list' | 'action'
   /** Retained content stays visually unchanged but cannot be activated. */
   inert?: boolean
   /** Known headings and facts stay mounted outside the arriving answer. */
@@ -73,24 +75,39 @@ export function ProductPageLoad<T>(props: {
   const hasMore = () => props.page.value() !== undefined && !!moreContent()
   const Failure = () => (
     <Show when={props.page.error()} keyed>
-      {(error) => (
-        <ProductPanelMessage
-          tone="error"
-          message={error.message}
-          action={
-            !(error instanceof PageLoadError) || error.retryable ? (
-              <ProductButton
-                density="panel"
-                icon={RotateCcw}
-                disabled={props.page.pending()}
-                onClick={() => void props.page.load(props.read)}
-              >
-                {strings.tryAgain}
-              </ProductButton>
-            ) : undefined
-          }
-        />
-      )}
+      {(error) => {
+        const retry =
+          !(error instanceof PageLoadError) || error.retryable
+            ? () => {
+                void props.page.load(props.read)
+              }
+            : undefined
+        return props.reserve && props.page.value() !== undefined ? (
+          <ProductInlineProblem
+            compact
+            message={error.message}
+            onRetry={retry}
+            retryDisabled={props.page.pending()}
+          />
+        ) : (
+          <ProductPanelMessage
+            tone="error"
+            message={error.message}
+            action={
+              retry ? (
+                <ProductButton
+                  density="panel"
+                  icon={RotateCcw}
+                  disabled={props.page.pending()}
+                  onClick={retry}
+                >
+                  {strings.tryAgain}
+                </ProductButton>
+              ) : undefined
+            }
+          />
+        )
+      }}
     </Show>
   )
   let host!: HTMLDivElement
@@ -132,49 +149,59 @@ export function ProductPageLoad<T>(props: {
   })
   onCleanup(() => observer?.disconnect())
   return (
-    <><div
-      ref={host}
-      class="dinkster-page-load"
-      data-arrival={props.arrival}
-      data-known={knownContent() ? '' : undefined}
-      inert={props.inert}
-      aria-busy={props.page.pending()}
-    >
-      <Show when={knownContent()}>
-        <div ref={known} class="dinkster-page-load-known">
-          {knownContent()}
-        </div>
-      </Show>
-      <Show when={props.page.loading()}>
-        <div class="dinkster-page-load-loading">
-          <div
-            ref={(element) => {
-              if (loading) observer?.unobserve(loading)
-              loading = element
-              observer?.observe(element)
-              onCleanup(() => {
-                observer?.unobserve(element)
-                loading = undefined
-              })
-            }}
-          >
-            <ProductLoading label={props.loadingLabel} />
+    <>
+      <div
+        ref={host}
+        class="dinkster-page-load"
+        data-arrival={props.arrival}
+        data-known={knownContent() ? '' : undefined}
+        data-reserve={props.reserve}
+        inert={props.inert}
+        aria-busy={props.page.pending()}
+      >
+        <Show when={knownContent()}>
+          <div ref={known} class="dinkster-page-load-known">
+            {knownContent()}
           </div>
-        </div>
-      </Show>
-      <div class="dinkster-page-load-content">
-        <Show when={!hasMore()}>
-          <Failure />
         </Show>
-        <ProductPageAnswer page={props.page} arrival={props.arrival ?? 'rise'}>
-          {props.children}
-        </ProductPageAnswer>
-        <Show when={hasMore()}>
-          <Show when={!props.page.error()} fallback={<Failure />}>
-            {moreContent()}
+        <Show when={props.page.loading()}>
+          <div class="dinkster-page-load-loading">
+            <div
+              ref={(element) => {
+                if (loading) observer?.unobserve(loading)
+                loading = element
+                observer?.observe(element)
+                onCleanup(() => {
+                  observer?.unobserve(element)
+                  loading = undefined
+                })
+              }}
+            >
+              <ProductLoading label={props.loadingLabel} />
+            </div>
+          </div>
+        </Show>
+        <div class="dinkster-page-load-content">
+          <Show when={!hasMore() && !props.reserve}>
+            <Failure />
           </Show>
-        </Show>
+          <ProductPageAnswer
+            page={props.page}
+            arrival={props.arrival ?? 'rise'}
+          >
+            {props.children}
+          </ProductPageAnswer>
+          <Show when={!hasMore() && props.reserve}>
+            <Failure />
+          </Show>
+          <Show when={hasMore()}>
+            <Show when={!props.page.error()} fallback={<Failure />}>
+              {moreContent()}
+            </Show>
+          </Show>
+        </div>
       </div>
-    </div><ProductScrollbar /></>
+      <ProductScrollbar />
+    </>
   )
 }

@@ -79,6 +79,9 @@
 .dinkster-page-load[data-known] { display: flex; flex-direction: column; gap: var(--dinkster-space-16); }
 .dinkster-page-load-known { display: grid; gap: inherit; flex: none; }
 .dinkster-page-load[data-known] > .dinkster-page-load-loading { position: absolute; inset: 0; height: auto; pointer-events: none; }
+.dinkster-page-load[data-reserve] { flex: none; height: calc(var(--dinkster-control-compact-height) * 5); overflow: auto; }
+.dinkster-page-load[data-reserve='action'] { height: calc(var(--dinkster-control-compact-height) * 4); }
+.dinkster-page-load[data-reserve] > .dinkster-page-load-loading { position: absolute; inset: 0; height: auto; pointer-events: none; }
 .dinkster-page-load-content { display: grid; align-content: start; gap: var(--dinkster-space-16); }
 .dinkster-page-load-answer { overflow: inherit; text-overflow: inherit; animation: dinkster-page-arrival 200ms var(--dinkster-motion-easing); }
 .dinkster-page-load-answer[data-arrival='rise'] { animation-name: dinkster-page-rise; animation-duration: 240ms; animation-timing-function: cubic-bezier(.2, .7, .2, 1); }
