@@ -2544,5 +2544,27 @@ describe('formula-mirrored non-inline completed output summary', () => {
       resolveSchema: resolve, mirrorPreviews: true, frozen: false, exactProducer: () => true,
     })
     expect(afterRun.outputTexts['latList']).toEqual({ text: '1 latent (12 x 8 latent cells)', summary: true })
+    const varied = exec({
+      nodes: { latList: { state: 'cached', outputs: { list: { typeId: 'list<LATENT>', length: 2 } } } },
+      outputs: { latList: { list: { typeId: 'list<LATENT>', length: 2, elements: [
+        { typeId: 'LATENT', meta: { shape: [1, 4, 8, 12] } },
+        { typeId: 'LATENT', meta: { shape: [1, 4, 16, 5] } },
+      ] } } },
+    })
+    const variedOverlay = deriveSceneOverlays({
+      ...base, scene: viewed, exec: varied, doc, graphId: 'root', def: doc.graphs.root,
+      resolveSchema: resolve, mirrorPreviews: true, frozen: false, exactProducer: () => true,
+    })
+    expect(variedOverlay.outputTexts['latList']).toEqual({ text: '2 latents, sizes vary', summary: true })
+    const partial = exec({
+      nodes: varied.nodes,
+      outputs: { latList: { list: { typeId: 'list<LATENT>', length: 2,
+        elementsTruncated: true, elements: [{ typeId: 'LATENT', meta: { shape: [1, 4, 8, 12] } }],
+      } } },
+    })
+    expect(deriveSceneOverlays({
+      ...base, scene: viewed, exec: partial, doc, graphId: 'root', def: doc.graphs.root,
+      resolveSchema: resolve, mirrorPreviews: true, frozen: false, exactProducer: () => true,
+    }).outputTexts['latList']).toEqual({ text: '2 latents', summary: true })
   })
 })

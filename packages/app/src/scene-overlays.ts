@@ -59,7 +59,6 @@ import {
   parseOccurrenceKey,
   supportsFormulaMirror,
   supportsOutputRepresentation,
-  t,
   documentIdentityOf,
   occurrencesForView,
   runtimeIdsFor,
@@ -730,7 +729,9 @@ const formatRecordedNonInlineSummary = (
   summary: { readonly typeId: string; readonly length?: number | undefined; readonly meta?: unknown },
   detail: unknown,
 ): string => {
-  const detailObj = typeof detail === 'object' && detail !== null ? detail as { readonly meta?: unknown; readonly elements?: readonly unknown[] } : undefined
+  const detailObj = typeof detail === 'object' && detail !== null ? detail as {
+    readonly meta?: unknown; readonly elements?: readonly unknown[]; readonly elementsTruncated?: boolean
+  } : undefined
   const inner = parseListTypeId(summary.typeId)
   if (inner !== undefined && summary.length !== undefined) {
     const count = summary.length
@@ -741,8 +742,13 @@ const formatRecordedNonInlineSummary = (
       ? undefined
       : new Set(elements.map((item) =>
         typeof item === 'object' && item !== null ? shapeFromMeta(inner, (item as { readonly meta?: unknown }).meta) : undefined))
-    const sharedShape = shapes !== undefined && shapes.size === 1 ? [...shapes][0] : undefined
-    return sharedShape === undefined ? `${count} ${noun}` : `${count} ${noun} (${sharedShape})`
+    if (shapes !== undefined && !shapes.has(undefined)) {
+      if (shapes.size > 1) return `${count} ${noun}, sizes vary`
+      if (elements?.length === count && detailObj?.elementsTruncated !== true) {
+        return `${count} ${noun} (${[...shapes][0]})`
+      }
+    }
+    return `${count} ${noun}`
   }
   const noun = kindNoun(summary.typeId)
   const shape = shapeFromMeta(summary.typeId, summary.meta) ?? shapeFromMeta(summary.typeId, detailObj?.meta)
@@ -771,7 +777,7 @@ const recordedNonInlineSummary = (
   }
   if (summaries.length === 0) return undefined
   const unique = new Set(summaries)
-  const text = unique.size === 1 ? summaries[0]! : t('canvas.results.varies')
+  const text = [...unique].join('; ')
   return exact ? { text } : { text, stale: true }
 }
 
