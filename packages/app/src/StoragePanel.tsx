@@ -11,7 +11,7 @@ import Plus from 'lucide-solid/icons/plus'
 import Upload from 'lucide-solid/icons/upload'
 import Lock from 'lucide-solid/icons/lock'
 import Trash2 from 'lucide-solid/icons/trash-2'
-import { createPageLoad, retainedPageRead, invalidatePageReads, ProductButton, ProductConfirmation, ProductCountStrip, ProductDisclosure, ProductField, ProductFieldError, ProductIcon, ProductIconButton, ProductList, ProductListRow, ProductMenu, ProductNotice, ProductPageLoad, ProductPanelMessage, ProductProgress, ProductSelect, ProductToast, type ProductMenuItem } from '@dinkster/ui'
+import { createPageLoad, retainedPageRead, invalidatePageReads, ProductButton, ProductConfirmation, ProductCountStrip, ProductDisclosure, ProductField, ProductFieldError, ProductIcon, ProductIconButton, ProductInlineProblem, ProductList, ProductListRow, ProductLoading, ProductMenu, ProductNotice, ProductPanelMessage, ProductProgress, ProductSelect, ProductToast, type ProductMenuItem } from '@dinkster/ui'
 import type { AppState, Backend } from './app-state.js'
 import { PanelPage } from './PanelPage.js'
 import { useSignal } from './solid-adapter.js'
@@ -98,17 +98,15 @@ export function StorageFolders(props: {
   readonly onOpenModels?: ((modelLocationId: string) => void) | undefined
 }) {
   const message = useAppMessage()
-  const page = createPageLoad<{
-    settings: MountSettings
-    locations: MountLocations | undefined
-    models: ModelSettingsState | undefined
-    removal: Awaited<ReturnType<DinksterConnection['folderRemovals']>> | undefined
-    operatorNotice: boolean
-  } | undefined>()
-  const settings = () => page.value()?.settings
-  const locations = () => page.value()?.locations
-  const models = () => page.value()?.models
-  const operatorNotice = () => page.value()?.operatorNotice
+  const settingsPage = createPageLoad<MountSettings | undefined>()
+  const locationsPage = createPageLoad<MountLocations | undefined>()
+  const modelsPage = createPageLoad<ModelSettingsState | undefined>()
+  const removalsPage = createPageLoad<Awaited<ReturnType<DinksterConnection['folderRemovals']>> | undefined>()
+  const settings = () => settingsPage.value()
+  const locations = () => locationsPage.error() ? undefined : locationsPage.value()
+  const models = () => modelsPage.error() ? undefined : modelsPage.value()
+  const isAccessRefusal = (failure: Error | undefined) => failure instanceof RequestFailure && (failure.status === 401 || failure.status === 403)
+  const operatorNotice = () => isAccessRefusal(locationsPage.error()) || isAccessRefusal(modelsPage.error())
   const kindLabel = useModelKindLabel()
   const [error, setError] = createSignal('')
   const [busy, setBusy] = createSignal(false)
@@ -126,41 +124,65 @@ export function StorageFolders(props: {
   const [openedModels, setOpenedModels] = createSignal<readonly string[]>([])
   const [openedOtherChildren, setOpenedOtherChildren] = createSignal<readonly string[]>([])
   let generation = 0
-  let read = 0
-  const readFolders = async () => {
-    const request = ++read
+  let settingsSeq = 0
+  let locationsSeq = 0
+  let modelsSeq = 0
+  let removalsSeq = 0
+  const cancelReads = () => { settingsSeq++; locationsSeq++; modelsSeq++; removalsSeq++ }
+  const readSettings = async () => {
+    const request = ++settingsSeq
     const owner = generation
-    const current = () => owner === generation && request === read
+    const current = () => owner === generation && request === settingsSeq
     try {
       const next = await props.connection.fetchMountSettings()
-      if (!current()) return page.value()
-      const [paths, modelState, removal] = await Promise.allSettled([
-        props.connection.fetchMountLocations(), props.connection.fetchModelSettings(),
-        Promise.resolve().then(() => props.connection.folderRemovals()),
-      ])
-      // A write invalidates an older refresh without removing its retained answer.
-      if (!current()) return page.value()
+      if (!current()) return settingsPage.value()
       for (const mount of next.mounts) {
         if (mount.state === 'failed' && mount.error) props.onFailure?.(mount.error)
         if (mount.saveError) props.onFailure?.(mount.saveError)
       }
-      return {
-        settings: next,
-        locations: paths.status === 'fulfilled' ? paths.value : undefined,
-        models: modelState.status === 'fulfilled' ? modelState.value : undefined,
-        removal: removal.status === 'fulfilled' ? removal.value : undefined,
-        operatorNotice: paths.status === 'rejected' || modelState.status === 'rejected',
-      }
+      return next
     } catch {
-      if (!current() || restartPending()) return page.value()
+      if (!current() || restartPending()) return settingsPage.value()
       throw new Error(message('panel.storageLoadFailed'))
     }
   }
+  const readLocations = async () => {
+    const request = ++locationsSeq
+    const owner = generation
+    const current = () => owner === generation && request === locationsSeq
+    const next = await props.connection.fetchMountLocations()
+    return current() ? next : locationsPage.value()
+  }
+  const readModels = async () => {
+    const request = ++modelsSeq
+    const owner = generation
+    const current = () => owner === generation && request === modelsSeq
+    const next = await props.connection.fetchModelSettings()
+    return current() ? next : modelsPage.value()
+  }
+  const readRemovals = async () => {
+    const request = ++removalsSeq
+    const owner = generation
+    const current = () => owner === generation && request === removalsSeq
+    const next = await Promise.resolve().then(() => props.connection.folderRemovals())
+    return current() ? next : removalsPage.value()
+  }
   const principal = createMemo(() => useSignal(props.connection.principalGeneration))
-  const folderRead = createMemo(() => retainedPageRead(props.connection,
-    JSON.stringify(['storage-folders', principal()()]), () => readFolders(),
-    (answer) => answer !== undefined && !answer.operatorNotice))
-  const load = () => page.load(folderRead())
+  const settingsRead = createMemo(() => retainedPageRead(props.connection,
+    JSON.stringify(['storage-settings', principal()()]), () => readSettings(), (answer) => answer !== undefined))
+  const locationsRead = createMemo(() => retainedPageRead(props.connection,
+    JSON.stringify(['storage-locations', principal()()]), () => readLocations(), (answer) => answer !== undefined))
+  const modelsRead = createMemo(() => retainedPageRead(props.connection,
+    JSON.stringify(['storage-models', principal()()]), () => readModels(), (answer) => answer !== undefined))
+  const removalsRead = createMemo(() => retainedPageRead(props.connection,
+    JSON.stringify(['storage-removals', principal()()]), () => readRemovals(), (answer) => answer !== undefined))
+  const load = async () => {
+    const settingsTask = settingsPage.load(settingsRead())
+    void locationsPage.load(locationsRead())
+    void modelsPage.load(modelsRead())
+    void removalsPage.load(removalsRead())
+    await settingsTask
+  }
   createEffect(() => {
     props.onRestartActivity?.(restartPending() || restartError())
   })
@@ -184,7 +206,7 @@ export function StorageFolders(props: {
     setLeaving(undefined)
     setDeleting(undefined)
     onCleanup(connection.onMountsChanged(() => { invalidatePageReads(connection); void load() }))
-    onCleanup(() => { generation++; read++ })
+    onCleanup(() => { generation++; cancelReads() })
     untrack(() => { void load() })
   })
   createEffect(() => {
@@ -203,7 +225,7 @@ export function StorageFolders(props: {
   const perform = async (action: () => Promise<unknown>, notify = true) => {
     if (busy()) return
     const owner = generation
-    read++
+    cancelReads()
     setBusy(true)
     setError('')
     setNotification(undefined)
@@ -213,7 +235,7 @@ export function StorageFolders(props: {
       if (owner !== generation) return
       setLeaving(undefined)
       await load()
-      if (owner === generation && notify && !page.error()) setNotification({ message: message('storagePanel.saved') })
+      if (owner === generation && notify && !settingsPage.error()) setNotification({ message: message('storagePanel.saved') })
     } catch (cause) {
       if (owner === generation) {
         if (cause instanceof RequestFailure && cause.status === 409) {
@@ -277,7 +299,7 @@ export function StorageFolders(props: {
   const unusedCount = () => unusedPlaces().length
   const path = (mount: MountDescriptor) => all().find((row) => row.id === mount.id)?.path ?? mount.path
   const disabled = () => busy() || settings()?.mountChangesAllowed !== true
-  const removal = (id: string) => page.value()?.removal?.folders.find((folder) => folder.id === id)
+  const removal = (id: string) => removalsPage.value()?.folders.find((folder) => folder.id === id)
   const removalBlocked = (folder: FolderRemovalPreview) => !folder.writable ? message('storagePanel.delete.readOnly')
     : folder.usedBy.length ? message('storagePanel.delete.usedBy', { projects: folder.usedBy.map((project) => `"${project.name}"`).join(', ') })
     : !folder.available ? message('storagePanel.delete.unavailable') : undefined
@@ -367,7 +389,7 @@ export function StorageFolders(props: {
       if (owner !== generation) return
       await load()
       if (owner !== generation) return
-      if (page.error()) throw page.error()
+      if (settingsPage.error()) throw settingsPage.error()
       current = settings()!
     }
     if (current.revision === undefined) throw new Error(message('request.storageLoadFailed'))
@@ -504,10 +526,20 @@ export function StorageFolders(props: {
     <Show when={color}>{(fill) => <svg class="storage-place-color" aria-hidden="true" width="8" height="8"><rect width="100%" height="100%" rx="2" fill={fill()} /></svg>}</Show>
     <strong>{placeName(place)}</strong>
   </span>
-  const placeFacts = (place: Place) => <span class="storage-place-facts">
-    <Show when={place.location?.path ?? (place.mount ? path(place.mount) : undefined)}>{(value) => <FolderPath value={value()} />}</Show>
-    <Show when={placeFiles(place) !== undefined}><span class="storage-place-files">{message('storagePanel.files', { count: placeFiles(place)! })}</span></Show>
-  </span>
+  const placeFacts = (place: Place) => {
+    const knownPath = () => place.location?.path ?? (place.mount ? path(place.mount) : undefined)
+    return <span class="storage-place-facts">
+      <Show when={knownPath()} fallback={
+        <Show when={place.mount && locationsPage.pending() && locations() === undefined} fallback={
+          <Show when={place.mount && locationsPage.error() && !isAccessRefusal(locationsPage.error()) && locations() === undefined}>
+            <ProductInlineProblem message={message('storagePanel.pathsFailed')} retryDisabled={locationsPage.pending()}
+              onRetry={() => { void locationsPage.load(locationsRead()) }} />
+          </Show>
+        }><span class="storage-folder-path dinkster-description">{message('storagePanel.readingPath')}</span></Show>
+      }>{(value) => <FolderPath value={value()} />}</Show>
+      <Show when={placeFiles(place) !== undefined}><span class="storage-place-files">{message('storagePanel.files', { count: placeFiles(place)! })}</span></Show>
+    </span>
+  }
   const placeDescription = (place: Place) => {
     const location = place.location
     const mount = place.mount
@@ -733,11 +765,34 @@ export function StorageFolders(props: {
     ...(settings()?.mountChangesAllowed ? [{ label: message('storagePanel.addMount'), disabled: busy(), onSelect: () => setEditing('folders') }] : []),
   ]
 
+  const hasKnown = () => settings() !== undefined || models() !== undefined
+  const headingStatus = () => {
+    if (settingsPage.error() && settings() === undefined) {
+      return <ProductInlineProblem message={message('storagePanel.mountsFailed')} retryDisabled={settingsPage.pending()}
+        onRetry={() => { void settingsPage.load(settingsRead()) }} />
+    }
+    if (modelsPage.error() && !isAccessRefusal(modelsPage.error()) && models() === undefined) {
+      return <ProductInlineProblem message={message('storagePanel.modelsFailed')} retryDisabled={modelsPage.pending()}
+        onRetry={() => { void modelsPage.load(modelsRead()) }} />
+    }
+    if ((settingsPage.pending() && settings() === undefined) || (modelsPage.pending() && models() === undefined)) {
+      return message('storagePanel.readingFolders')
+    }
+    return usedPlaces().length > 0 ? placeTotal() : ''
+  }
+
   return <div class="storage-folders" data-testid="storage-folders">
     <Show when={error() && !leaving()}><ProductPanelMessage tone="error" message={error()} /></Show>
-    <ProductPageLoad page={page} read={folderRead()} loadingLabel={message('projectFolders.loading')} arrival="fade">
+    <Show when={hasKnown()} fallback={
+      <Show when={settingsPage.error() && !modelsPage.pending()} fallback={
+        <div class="dinkster-page-load-loading"><ProductLoading label={message('projectFolders.loading')} /></div>
+      }>
+        <ProductPanelMessage tone="error" message={message('panel.storageLoadFailed')}
+          action={<ProductButton density="panel" icon={RotateCcw} onClick={() => { void load() }}>{message('common.tryAgain')}</ProductButton>} />
+      </Show>
+    }>
       <Show when={operatorNotice()}><ProductNotice>{message('storagePanel.operatorOnly')}</ProductNotice></Show>
-      <Show when={!settings()?.mountChangesAllowed}><ProductNotice>{message('projectFolders.disabled')}</ProductNotice></Show>
+      <Show when={settings() && !settings()!.mountChangesAllowed}><ProductNotice>{message('projectFolders.disabled')}</ProductNotice></Show>
       <Show when={editing()} fallback={<>
         <Show when={models() && (settings()?.restartRequired || models()?.restartRequired)}><ProductPanelMessage tone={restartError() ? 'error' : 'info'} testId="storage-restart-required"
           message={message(restartError() ? 'storagePanel.restartFailed' : 'storagePanel.restart')}
@@ -745,13 +800,13 @@ export function StorageFolders(props: {
         <Show when={confirmRestart()}><EngineRestartConfirmation
           onCancel={() => setConfirmRestart(false)} onConfirm={() => { void restart(true) }} /></Show>
         <div class="storage-places-heading">
-          <span class="dinkster-metadata">{usedPlaces().length > 0 ? placeTotal() : ''}</span>
+          <span class="dinkster-metadata">{headingStatus()}</span>
           <span class="storage-places-actions">
             <Show when={usedPlaces().length > 1}><ProductButton icon={ListOrdered} onClick={() => setEditing('order')}>{message('storagePanel.order')}</ProductButton></Show>
             <Show when={addItems().length > 0}><ProductMenu intent="add" icon={Plus} label={message('storagePanel.add')} items={addItems()} align="end" /></Show>
           </span>
         </div>
-        <Show when={usedPlaces().length > 0} fallback={<Show when={models()}><ProductPanelMessage message={message('storagePanel.noPlaces')} /></Show>}>
+        <Show when={usedPlaces().length > 0} fallback={<Show when={settings() && models()}><ProductPanelMessage message={message('storagePanel.noPlaces')} /></Show>}>
           <ProductCountStrip label={message('storagePanel.places')} segments={placeBar()} legend={false} />
           <ProductList label={message('storagePanel.places')} variant="plain">
             <For each={usedPlaces()}>{(place, index) => placeRow(place, placeColor(index()), true)}</For>
@@ -771,7 +826,7 @@ export function StorageFolders(props: {
           <Show when={editor() === 'folders'}><MountFolderForm variant="storage" connection={props.connection} backendUrl={props.backendUrl} onFailure={props.onFailure} onCancel={() => setEditing(undefined)} onGranted={() => { setEditing(undefined); void load() }} /></Show>
         </PanelPage>}
       </Show>
-    </ProductPageLoad>
+    </Show>
     <Show when={deleting()}>{(selection) => <DeleteFolderDialog folder={selection().folder} name={selection().name} connection={props.connection}
       trackingOnly={selection().trackingOnly} location={selection().location}
       blocked={removalBlocked} onCancel={() => setDeleting(undefined)} onDeleted={async (_folder, result) => {

@@ -122,7 +122,7 @@
 .storage-order-size { flex: none; font-variant-numeric: tabular-nums; }
 .storage-place-title { display: inline-flex; align-items: center; gap: var(--dinkster-space-8); min-width: 0; }
 .storage-place-color { flex: none; width: var(--dinkster-space-8); height: var(--dinkster-space-8); }
-.storage-place-facts { display: flex; justify-content: space-between; align-items: baseline; gap: var(--dinkster-space-8); min-width: 0; }
+.storage-place-facts { display: flex; justify-content: space-between; align-items: center; gap: var(--dinkster-space-8); min-width: 0; min-height: var(--dinkster-type-body-line); }
 .storage-place-facts > .storage-folder-path { flex: 1; }
 .storage-place-files { flex: none; font-variant-numeric: tabular-nums; }
 .storage-folder-role { display: inline-flex; align-items: center; gap: var(--dinkster-space-4); }
@@ -643,6 +643,9 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-inline-problem > .dinkster-icon { flex: none; width: 1em; height: 1em; }
 .dinkster-inline-problem > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dinkster-inline-problem > .dinkster-button > .dinkster-icon { width: 12px; height: 12px; }
+.dinkster-folder-choice-slot { display: inline-flex; align-items: center; min-height: var(--dinkster-control-compact-height); min-width: 0; }
+.dinkster-field-slot { display: flex; align-items: center; min-height: var(--dinkster-input-primary-height); min-width: 0; }
+.dinkster-field > .dinkster-description { min-height: var(--dinkster-type-body-line); }
 .dinkster-message-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--dinkster-space-4); margin-top: var(--dinkster-space-8); }
 /* Toasts use a neutral raised surface; only the meaning icon carries color. */
 .dinkster-toast { position: fixed; inset: auto auto var(--dinkster-space-12) var(--dinkster-space-12); max-width: calc(100vw - var(--dinkster-space-24)); z-index: 2; border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-raised); }

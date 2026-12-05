@@ -1202,3 +1202,45 @@ it('keeps a pending folder removal visible when edit controls are activated', as
     await vi.waitFor(() => expect(root.querySelector('.dinkster-confirmation')).toBeNull())
   }
 })
+
+it('draws known places before slower reads finish and retries failed location reads in place', async () => {
+  let resolveLocations!: (value: { mounts: MountDescriptor[] }) => void
+  let rejectLocations!: (error: Error) => void
+  let resolveModels!: (value: { settings: { locations: [] }; locations: []; changesAllowed: boolean }) => void
+  let locationCalls = 0
+  const mounts: MountDescriptor[] = [
+    { id: 'outputs', mode: 'readwrite', state: 'ready' },
+  ]
+  const connection = {
+    principalGeneration: createCoreSignal(0),
+    fetchMountSettings: async () => ({ mounts, outputMount: 'outputs', mountChangesAllowed: true }),
+    fetchMountLocations: () => {
+      locationCalls += 1
+      if (locationCalls === 1) {
+        return new Promise<{ mounts: MountDescriptor[] }>((_, reject) => { rejectLocations = reject })
+      }
+      return new Promise<{ mounts: MountDescriptor[] }>((resolve) => { resolveLocations = resolve })
+    },
+    fetchModelSettings: () =>
+      new Promise<{ settings: { locations: [] }; locations: []; changesAllowed: boolean }>((resolve) => {
+        resolveModels = resolve
+      }),
+    onMountsChanged: () => () => {},
+  } as unknown as DinksterConnection
+  const root = document.createElement('div'); document.body.append(root)
+  disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
+  await vi.waitFor(() => expect(root.querySelector('[data-mount-id="outputs"]')).not.toBeNull())
+  expect(root.querySelector('[data-mount-id="outputs"]')?.textContent).toContain('Reading path...')
+  rejectLocations(new Error('Could not read paths'))
+  await vi.waitFor(() =>
+    expect(root.querySelector('[data-mount-id="outputs"]')?.textContent).toContain('Could not read paths'),
+  )
+  expect(root.querySelector('[data-mount-id="outputs"]')).not.toBeNull()
+  root.querySelector<HTMLButtonElement>('[data-mount-id="outputs"] button[aria-label="Try again"]')!.click()
+  await vi.waitFor(() => expect(locationCalls).toBe(2))
+  resolveLocations({ mounts: [{ ...mounts[0]!, path: '/data/outputs' }] })
+  resolveModels({ settings: { locations: [] }, locations: [], changesAllowed: true })
+  await vi.waitFor(() =>
+    expect(root.querySelector('[data-mount-id="outputs"]')?.textContent).toContain('/data/outputs'),
+  )
+})

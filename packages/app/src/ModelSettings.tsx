@@ -356,7 +356,7 @@ export function ModelSettings(props: {
         description={listed() ? recognised().length > 0 ? foundLine() : message('storagePanel.nothingRecognised') : editing() ? undefined : '\u00a0'}>
         {(attributes) => <div class="dinkster-actions" data-layout="input">
           <ProductPathInput {...attributes} value={path()} placeholder={message('storagePanel.noFolderChosen')} disabled={disabled()} onInput={(event) => enterPath(event.currentTarget.value)} />
-          <Show when={folderChooser.available()}><SharedButton icon={Folder} disabled={disabled()} onClick={() => void choose()}>{message('storagePanel.choose')}</SharedButton></Show>
+          <folderChooser.Action label={message('storagePanel.choose')} disabled={disabled()} onClick={() => void choose()} />
         </div>}
       </SharedField>
       <Show when={needsKind()}>
