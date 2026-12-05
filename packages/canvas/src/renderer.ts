@@ -5739,7 +5739,8 @@ export class CanvasRenderer {
           arrow: folded ? 'folded' : 'open',
           label: 'Preview',
           detail: outputText.unknown === true ? 'no value yet'
-            : folded ? lines.find((line) => line.trim().length > 0) ?? '' : textResultLineCount(outputText.text),
+            : folded ? lines.find((line) => line.trim().length > 0) ?? ''
+              : outputText.summary === true ? '' : textResultLineCount(outputText.text),
           detailColor: t.colors.valueMark,
           detailFont: folded ? `${t.fontSize}px ${t.fontFamily}` : smallFont,
           hovered: captionHovered,
