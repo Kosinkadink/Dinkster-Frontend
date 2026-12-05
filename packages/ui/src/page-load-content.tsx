@@ -220,15 +220,30 @@ export function ProductPageLoad<T>(props: {
         inert={props.inert}
         aria-busy={props.page.pending()}
       >
-        <Show when={props.initialReservation}>
-          <div
-            ref={sizing}
-            class="dinkster-page-load-sizing"
-            aria-hidden="true"
-            inert
-          >
-            {props.initialReservation}
-          </div>
+        <Show
+          when={
+            props.page.value() === undefined
+              ? props.initialReservation
+              : undefined
+          }
+        >
+          {(reservation) => (
+            <div
+              ref={(element) => {
+                sizing = element
+                observer?.observe(element)
+                onCleanup(() => {
+                  observer?.unobserve(element)
+                  sizing = undefined
+                })
+              }}
+              class="dinkster-page-load-sizing"
+              aria-hidden="true"
+              inert
+            >
+              {reservation()}
+            </div>
+          )}
         </Show>
         <Show when={knownContent()}>
           <div ref={known} class="dinkster-page-load-known">
