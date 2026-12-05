@@ -30,7 +30,7 @@ import { groupAllocationFloor } from '../group-alloc.js'
 import { asNodeId, asPortId, isPortEndpoint, isRerouteRef, isWidgetTapRef, occurrenceKey, sameEndpoint, samePortRef, type LinkEndpoint, type PortRef } from '../ids.js'
 import { graphAtInstancePath, subgraphDefIdOf } from '../invariants.js'
 import { allocateOne, graphAllocator } from './alloc.js'
-import { buildRerouteIndex, rerouteDriverOf, wouldCreateRerouteCycle, wouldCreateTapCycle } from '../reroute.js'
+import { buildRerouteIndex, rerouteBoundaryInput, rerouteDriverOf, wouldCreateRerouteCycle, wouldCreateTapCycle } from '../reroute.js'
 import { createTransactionBuilder, executeCommand, type CommandDefinition, type CommandExecutionContext, type TransactionBuilder } from './contract.js'
 import { BOUNDARY_COMMANDS } from './boundary-commands.js'
 import { SUBGRAPH_COMMANDS } from './subgraph-commands.js'
@@ -43,7 +43,7 @@ import { EXPOSED_COMMANDS } from './exposed-commands.js'
 import { EXPOSED_PREVIEW_COMMANDS } from './exposed-preview-commands.js'
 import { APP_LAYOUT_COMMANDS } from './app-layout-commands.js'
 import { OCCURRENCE_LINK_COMMANDS } from './occurrence-link-commands.js'
-import { occurrenceBoundaryTargets, occurrenceEndpointReferencesDefinition } from '../compile/effective-topology.js'
+import { occurrenceBoundaryTargets } from '../compile/effective-topology.js'
 import { pruneNetDisplayState, removeAuthoredNetViews, removeDefinitionLink, removeDriver, removeNet, removeNetDeliverySuppressions } from './occurrence-cleanup.js'
 import { spliceDiff, transformSplice } from './text-splice.js'
 import { registeredExtensionCommands } from '../extensions/commands/registry.js'
@@ -55,10 +55,11 @@ import {
   isCompleteAssetRef,
   schemaResolverForCommand,
 } from './command-support.js'
-import { boundaryItems, listCountAnswerKey, withBoundaryItems } from '../format/document.js'
+import { boundaryItems, listCountAnswerKey, mapBoundaryItems, withBoundaryItems, type BoundaryBinding } from '../format/document.js'
 import { documentNodeResolver, documentPrimitiveResolver } from '../compile/compile.js'
 import { solveOccurrenceTypes } from '../compile/occurrence-solve.js'
 import { primitiveOf } from '../primitive.js'
+import { solveGraphTypes } from '../schema/solve.js'
 
 // Finite only (CO2): NaN/Infinity are not JSON and would poison geometry.
 const isVec2 = (v: Json | undefined): v is JsonObject & { x: number; y: number } =>
@@ -395,6 +396,17 @@ const regionSetPortRole: CommandDefinition = {
       }
     }
     tx.set(['graphs', graphId, 'nodes', nodeId, 'region'], next as Json)
+    if (region.kind === 'repeat' && params.role === 'broadcast' && region.elementPorts?.includes(params.portId)) {
+      const resolve = schemaResolverForCommand(tx.current, context)
+      if (resolve !== undefined) {
+        const resolveNode = documentNodeResolver(tx.current, resolve)
+        const solved = solveGraphTypes(tx.current.graphs[graphId]!, resolve, { resolveNode: (node) => resolveNode(graphId, node) })
+        if (solved.diagnostics.some((diagnostic) => diagnostic.code === 'solve.listIntoScalar' &&
+            diagnostic.refs?.some((ref) => ref.nodeId === nodeId && ref.portId === params.portId))) {
+          return [err('region.listNeedsEachItem', 'Cannot use the same value every time: a list is wired here, so this input repeats for each item.')]
+        }
+      }
+    }
     return []
   },
 }
@@ -519,6 +531,32 @@ function deleteCascade(
     if (isRerouteRef(e)) return removedReroutes.has(e.reroute)
     return removed.has(e.node)
   }
+  for (const [key, topology] of Object.entries(tx.current.occurrenceTopologies ?? {})) {
+    let parent = doc.graphs[doc.root]
+    let ownerRemoved = false
+    for (const id of [...topology.owner.instancePath, topology.owner.node]) {
+      if (parent?.id === graphId && removed.has(id)) {
+        ownerRemoved = true
+        break
+      }
+      const node = parent?.nodes[id]
+      const childId = node && subgraphDefIdOf(node.type)
+      parent = childId === undefined ? undefined : doc.graphs[childId]
+    }
+    if (ownerRemoved) {
+      tx.remove(['occurrenceTopologies', key])
+      if (tx.current.view.occurrenceReroutes?.[key] !== undefined) tx.remove(['view', 'occurrenceReroutes', key])
+      continue
+    }
+    for (const [id, link] of Object.entries(topology.links)) {
+      if ([link.from, link.to].some((endpoint) => endpoint.kind === 'body'
+        ? topology.bodyGraph === graphId && touchesRemoved(endpoint.endpoint)
+        : endpoint.route.some((leg) => leg.graph === graphId && (
+          leg.binding.node !== undefined && removed.has(leg.binding.node) ||
+          leg.binding.viaReroute !== undefined && removedReroutes.has(leg.binding.viaReroute)
+        )))) tx.remove(['occurrenceTopologies', key, 'links', id])
+    }
+  }
   const dropLinks = new Set(linkIds)
   for (const [linkId, link] of Object.entries(def.links)) {
     if (touchesRemoved(link.from) || touchesRemoved(link.to)) dropLinks.add(linkId)
@@ -574,40 +612,6 @@ function deleteCascade(
       tx.remove(['view', 'graphs', graphId, 'nodes', id])
     }
   }
-}
-
-function occurrenceDeletionConflict(
-  doc: WorkflowDocument,
-  graphId: string,
-  nodeIds: ReadonlySet<string>,
-  rerouteIds: ReadonlySet<string> = new Set(),
-  tx?: TransactionBuilder,
-): boolean {
-  if (!doc.occurrenceTopologies) return false
-  const graph = doc.graphs[graphId]!
-  const boundaryNodes = new Set(graph.keepUnusedPins ? [] : [...boundaryItems(graph.boundary, 'inputs'), ...boundaryItems(graph.boundary, 'outputs')]
-    .flatMap((item) => [item.binds, ...item.alsoBinds ?? []]).flatMap((b) => b.kind === 'unbound' ? [] : [String(b.node)]))
-  return Object.entries(doc.occurrenceTopologies).some(([key, topology]) => {
-    let parent = doc.graphs[doc.root]
-    for (const hop of topology.owner.instancePath) {
-      if (parent?.id === graphId && nodeIds.has(hop)) return true
-      const node = parent?.nodes[hop]
-      const childId = node && subgraphDefIdOf(node.type)
-      parent = childId === undefined ? undefined : doc.graphs[childId]
-    }
-    if (parent?.id === graphId && nodeIds.has(topology.owner.node)) return true
-    return Object.values(topology.links).some((link) => {
-      const refs = [link.from, link.to].flatMap<string | undefined>((endpoint) => endpoint.kind === 'boundary'
-        ? [...nodeIds].filter((id) => occurrenceEndpointReferencesDefinition(endpoint, graphId, id))
-        : topology.bodyGraph !== graphId ? [] : isRerouteRef(endpoint.endpoint)
-          ? rerouteIds.has(endpoint.endpoint.reroute) ? [undefined] : []
-          : nodeIds.has(endpoint.endpoint.node) ? [String(endpoint.endpoint.node)] : [])
-      if (!refs.length) return false
-      if (!tx || !refs.every((id) => id !== undefined && boundaryNodes.has(id))) return true
-      tx.remove(['occurrenceTopologies', key, 'links', link.id])
-      return false
-    })
-  })
 }
 
 const nodeRemove: CommandDefinition = {
@@ -750,8 +754,6 @@ const nodeRemove: CommandDefinition = {
         }
       }
     }
-    if (occurrenceDeletionConflict(tx.current, graphId, new Set(ids), new Set(), tx))
-      return [err('occurrence.topology.definitionReferenced', 'node.remove: an occurrence-local link references a selected node')]
     deleteCascade(tx.current, tx.current.graphs[graphId]!, graphId, ids, [], [], [], tx)
     return []
   },
@@ -805,14 +807,6 @@ const graphDeleteItems: CommandDefinition = {
           `graph.deleteItems: no net sink feeds ${missingSinks.map((p) => `${p.node}.${p.port}`).join(', ')}`,
         ),
       ]
-
-    if (occurrenceDeletionConflict(
-      doc,
-      graphId,
-      new Set(nodeIds),
-      new Set(rerouteIds),
-      tx,
-    )) return [err('occurrence.topology.definitionReferenced', 'graph.deleteItems: occurrence-local topology references a selected entity')]
 
     deleteCascade(doc, def, graphId, nodeIds, linkIds, netSinks, rerouteIds, tx)
     return []
@@ -2114,7 +2108,7 @@ const viewSetNodeSize: CommandDefinition = {
     const viewNode = doc.view.graphs[graphId]?.nodes[params.nodeId]
     if (params.size === null) {
       if (viewNode?.frame?.open === true) {
-        for (const side of ['width', 'height'] as const)
+        for (const side of ['width', 'height', 'header'] as const)
           if (viewNode.frame[side] !== undefined) tx.remove(['view', 'graphs', graphId, 'nodes', params.nodeId, 'frame', side])
         return []
       }
@@ -2128,6 +2122,11 @@ const viewSetNodeSize: CommandDefinition = {
       return [err('params.invalid', 'view.setNodeSize: position must be {x,y}')]
     if (params.origin !== undefined && !isVec2(params.origin))
       return [err('params.invalid', 'view.setNodeSize: origin must be {x,y}')]
+    if (params.header !== undefined && (!isObj(params.header) ||
+        typeof params.header.x !== 'number' || !Number.isFinite(params.header.x) ||
+        typeof params.header.width !== 'number' || !Number.isFinite(params.header.width) || params.header.width <= 0 ||
+        typeof params.header.stripWidth !== 'number' || !Number.isFinite(params.header.stripWidth) || params.header.stripWidth < 0))
+      return [err('params.invalid', 'view.setNodeSize: header must have finite x, positive width and nonnegative stripWidth')]
     if (!viewNode) {
       // A semantic node can legally lack view state (the scene paints it at
       // a fallback position). A resize commit always carries the position it
@@ -2148,6 +2147,10 @@ const viewSetNodeSize: CommandDefinition = {
       tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId, 'frame', 'height'], params.size.height)
       if (params.origin !== undefined)
         tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId, 'frame', 'origin'], params.origin)
+      if (params.header !== undefined)
+        tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId, 'frame', 'header'], params.header)
+      else if (viewNode.frame.header !== undefined)
+        tx.remove(['view', 'graphs', graphId, 'nodes', params.nodeId, 'frame', 'header'])
     } else {
       tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId, 'size'], {
         width: params.size.width,
@@ -3073,7 +3076,8 @@ const rerouteRemove: CommandDefinition = {
     const missing = ids.filter((id) => !def.reroutes[id])
     if (missing.length > 0)
       return [err('reroute.missing', `reroute.remove: unknown reroute(s) ${missing.join(', ')}`)]
-    if (occurrenceDeletionConflict(doc, graphId, new Set(), new Set(ids)))
+    if (Object.values(doc.occurrenceTopologies ?? {}).some((topology) => topology.bodyGraph === graphId &&
+        Object.values(topology.links).some((link) => link.to.kind === 'body' && isRerouteRef(link.to.endpoint) && ids.includes(link.to.endpoint.reroute))))
       return [err('occurrence.topology.definitionReferenced', 'reroute.remove: an occurrence-local link references a selected reroute')]
     const reconnect = params.reconnect !== false
     const removed = new Set(ids)
@@ -3092,6 +3096,43 @@ const rerouteRemove: CommandDefinition = {
         if (!inRemoved(driver.from)) return driver.from
         current = (driver.from as { reroute: string }).reroute
       }
+    }
+
+    for (const [key, topology] of Object.entries(doc.occurrenceTopologies ?? {})) {
+      if (topology.bodyGraph !== graphId) continue
+      for (const link of Object.values(topology.links)) {
+        if (link.from.kind !== 'body' || !isRerouteRef(link.from.endpoint) || !removed.has(link.from.endpoint.reroute)) continue
+        const source = reconnect ? survivingSource(link.from.endpoint.reroute) : undefined
+        if (source === undefined) tx.remove(['occurrenceTopologies', key, 'links', link.id])
+        else tx.set(['occurrenceTopologies', key, 'links', link.id, 'from'], { kind: 'body', endpoint: source } as unknown as Json)
+      }
+    }
+
+    if (reconnect && def.boundary !== undefined) {
+      const survivingTargets = (id: string, visited = new Set<string>()): LinkEndpoint[] => {
+        if (visited.has(id)) return []
+        const next = new Set([...visited, id])
+        return (rerouteIndex.successorsOf.get(id) ?? []).flatMap((link) =>
+          inRemoved(link.to) ? survivingTargets((link.to as { reroute: string }).reroute, next) : [link.to])
+      }
+      const replace = (binding: BoundaryBinding, side: 'inputs' | 'outputs'): BoundaryBinding[] => {
+        if (binding.viaReroute === undefined || !removed.has(binding.viaReroute)) return [binding]
+        const { viaReroute, ...direct } = binding
+        const ends = side === 'inputs' ? survivingTargets(viaReroute) : [survivingSource(viaReroute)].filter((end) => end !== undefined)
+        if (ends.length === 0 && side === 'outputs' && binding.kind === 'unbound') {
+          const input = rerouteBoundaryInput(def, viaReroute)
+          if (input !== undefined) return [{ kind: 'unbound', type: binding.type, fromInput: input.id }]
+        }
+        return ends.length === 0 ? [direct] : ends.map((end): BoundaryBinding => isRerouteRef(end)
+          ? { ...direct, viaReroute: end.reroute }
+          : isWidgetTapRef(end) ? { kind: 'widgetTap', node: end.node, tap: end.tap }
+            : { kind: 'port', node: end.node, port: end.port })
+      }
+      tx.set(['graphs', graphId, 'boundary'], mapBoundaryItems(def.boundary, (item, side) => {
+        const bindings = [item.binds, ...(item.alsoBinds ?? [])].flatMap((binding) => replace(binding, side))
+        const { alsoBinds: _also, ...single } = item
+        return { ...single, binds: bindings[0]!, ...(bindings.length > 1 ? { alsoBinds: bindings.slice(1) } : {}) }
+      }) as unknown as Json)
     }
 
     const alloc = graphAllocator(tx, graphId, def)

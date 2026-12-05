@@ -269,7 +269,7 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
     <ProductScrollbar />
     <ProductActionFooter>
       <ProductButton icon={X} onClick={props.close}>{message('common.cancel')}</ProductButton>
-      <Show when={destinationAvailable()}><ProductButton icon={Check} variant="primary" disabled={busy()} loading={busy()} onClick={() => void apply()}>{message('common.apply')}</ProductButton></Show>
+      <ProductButton icon={Check} variant="primary" disabled={!destinationAvailable() || busy()} loading={busy()} onClick={() => void apply()}>{message('common.apply')}</ProductButton>
     </ProductActionFooter>
     <ProductScrollbar inside />
   </div>

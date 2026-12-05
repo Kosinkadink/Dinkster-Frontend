@@ -193,6 +193,7 @@ test('paste, palette placement and double click use the innermost frame body', a
     }, 'Pointer placement')
     if (result.length > 0) throw new Error(JSON.stringify(result))
   })
+  await waitForWorkspaceReady(page)
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
     .filter((node) => node.source?.nodeId === 'inner').length)).toBe(2)
   await page.evaluate(() => {
@@ -211,14 +212,30 @@ test('paste, palette placement and double click use the innermost frame body', a
     })) }
   })
   const original = await documentState()
+  const sceneState = () => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes
+      .map((node) => ({
+        id: node.id,
+        x: node.x,
+        y: node.y,
+        width: node.layout.width,
+        height: node.layout.height,
+        offsetX: node.frame?.offsetX,
+        offsetY: node.frame?.offsetY,
+      }))
+      .sort((a, b) => a.id.localeCompare(b.id)))
+  const originalScene = await sceneState()
   for (const action of ['paste', 'palette', 'double-click'] as const) {
     for (const surface of ['body', 'bar', 'wall', 'bottom', 'nested-body', 'nested-bar', 'nested-wall', 'nested-bottom', 'canvas', 'crowded-wall']) {
       if (action === 'double-click' && surface !== 'body' && surface !== 'nested-body') continue
-      if (surface === 'crowded-wall') await page.evaluate(async () => {
-        const app = window.__dinksterTest!.app
-        const result = await app.dispatchEditTo(app.activeTab()!, { command: 'node.move', params: { graphId: 'root', positions: { second: { x: 850, y: 100 } } } })
-        if (!result.ok) throw new Error(JSON.stringify(result))
-      })
+      if (surface === 'crowded-wall') {
+        await page.evaluate(async () => {
+          const app = window.__dinksterTest!.app
+          const result = await app.dispatchEditTo(app.activeTab()!, { command: 'node.move', params: { graphId: 'root', positions: { second: { x: 850, y: 100 } } } })
+          if (!result.ok) throw new Error(JSON.stringify(result))
+        })
+        await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'second')?.x)).toBe(850)
+      }
       const target = await page.evaluate((surface) => {
         const scene = window.__dinksterTest!.renderer!.getScene()
         const outer = scene.nodes.find((node) => node.id === 'first')!
@@ -311,6 +328,9 @@ test('paste, palette placement and double click use the innermost frame body', a
       await page.keyboard.press('Control+z')
       if (surface === 'crowded-wall') await page.keyboard.press('Control+z')
       await expect.poll(documentState).toEqual(original)
+      // Wait for the asynchronous scene worker to apply the undone frame bounds
+      // before the next iteration reads target geometry from renderer.getScene().
+      await expect.poll(sceneState).toEqual(originalScene)
     }
   }
 })

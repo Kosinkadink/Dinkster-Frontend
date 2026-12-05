@@ -207,6 +207,7 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
     const occurrenceView = occurrenceDynamicView(document, resolve, instancePath)
     const solveGraph: GraphDef = {
       ...graph,
+      reroutes: effective?.bodyGraph.reroutes ?? graph.reroutes,
       nodes: Object.fromEntries(Object.entries(graph.nodes).map(([id, node]) => {
         const dynamic = occurrenceView?.dynamic.get(id)
         const values = occurrenceView?.values.get(id)

@@ -85,7 +85,10 @@ export function AssetsBody(props: {
   const [widenSearch, setWidenSearch] = createSignal<(() => void)>()
   const [widerLabel, setWiderLabel] = createSignal<string>()
   let finishDiscovery!: () => void
-  const firstDiscovery = new Promise<void>((resolve) => { finishDiscovery = resolve })
+  let discoveryGate = new Promise<void>((resolve) => { finishDiscovery = resolve })
+  const resetDiscoveryGate = () => {
+    discoveryGate = new Promise<void>((resolve) => { finishDiscovery = resolve })
+  }
 
   createEffect(() => {
     retryTick()
@@ -95,13 +98,21 @@ export function AssetsBody(props: {
     let timer: ReturnType<typeof setTimeout> | undefined
     let generation = 0
     let scanning = false
+    if (untrack(() => discovery.value()) === undefined) resetDiscoveryGate()
     const discover = async (): Promise<void> => {
       const request = ++generation
       if (timer !== undefined) clearTimeout(timer)
       try {
+        const hadMounts = untrack(() => discovery.value()) !== undefined
         await discovery.load(retainedPageRead(connection, JSON.stringify(['asset-mounts', principal]), async () => {
           try { return await connection.fetchMountSettings() }
-          catch (reason) { throw pageLoadFailure(reason, message('panel.assetsLoadFailed'), message('request.access.assets')) }
+          catch (reason) {
+            throw pageLoadFailure(
+              reason,
+              message(hadMounts ? 'assets.folders.refreshFailed' : 'panel.assetsLoadFailed'),
+              message('request.access.assets'),
+            )
+          }
         }))
         if (!active || request !== generation) return
         scanning = discovery.value()?.mounts.some((mount) => !mount.kind?.startsWith('model/')
@@ -156,7 +167,8 @@ export function AssetsBody(props: {
       return {
         ...source,
         page: async (request) => {
-          await firstDiscovery
+          await discoveryGate
+          if (discoveryError() && mounts().length === 0) return { items: [], owner }
           return { ...await source.page(request), owner }
         },
         label: adapter.id === 'all-mounts' ? message('assets.place.all') : placeLabel(adapter.label),
@@ -165,7 +177,7 @@ export function AssetsBody(props: {
     })
   })
 
-  return <div class="assets-panel" data-testid="assets-overlay">
+  const DiscoveryStatus = () => <>
     <Show when={discoveryError()} keyed>{(failure) =>
       <ProductPanelMessage testId="assets-error" tone="error" message={failure.message} action={failure.retryable
         ? <ProductFilledButton density="panel" icon={RotateCcw} data-testid="assets-retry" onClick={() => setRetryTick((tick) => tick + 1)}>{message('common.tryAgain')}</ProductFilledButton> : undefined} />
@@ -180,11 +192,13 @@ export function AssetsBody(props: {
           ? mount.scanProgress.filesDone / mount.scanProgress.filesTotal : undefined} />
       </div>
     }}</For>
+  </>
+
+  return <div class="assets-panel" data-testid="assets-overlay">
     <Show when={kindId() !== 'models'} fallback={<AssetModels connection={props.connection} kinds={<KindRow />} onOpenStorage={props.onOpenStorage}
       onAddModelFolder={props.onAddModelFolder} downloadJobs={props.modelDownloads} onDownload={props.onModelDownload} focus={props.modelsFocus} />}>
-    <Show when={!discoveryError() || mounts().length > 0}>
       <CollectionPanel sources={sources()} pageSize={60} pagination="scroll" virtualize recursive={recursive()} sort={assetSort()}
-        hostFolders hideCount hostFilters={kind().kind === undefined ? {} : { kind: kind().kind! }}
+        hostFolders hideCount keepControlsOnError afterItems={DiscoveryStatus} hostFilters={kind().kind === undefined ? {} : { kind: kind().kind! }}
         drag={{
           enabled: (entry, owner) => owner === (props.baseUrl ?? '') && activeProjectId() === project && draggableMediaAsset(entry) !== undefined,
           start: (entry, event, owner) => {
@@ -245,7 +259,8 @@ export function AssetsBody(props: {
               scope={JSON.stringify([selectedId(), folder()])} onOpen={(id) => { const entry = shownFolders().find((candidate) => candidate.id === id); if (entry) openFolder(entry) }} />
           </>
         }}
-        renderState={(state) => loading() && state.kind !== 'loading' ? <></> : assetState(state, message, widenSearch(), widerLabel())}
+        renderState={(state) => (loading() && state.kind !== 'loading') || (discoveryError() && mounts().length === 0)
+          ? <></> : assetState(state, message, widenSearch(), widerLabel())}
         entryContent={(entry, selected, scope) => <Show when={scope.mode() === 'grid'}
           fallback={<AssetRow entry={entry()} assetUrl={assetUrl} />}>
           <AssetCard entry={entry()} assetUrl={assetUrl} picked={selected() ? true : undefined} />
@@ -253,7 +268,6 @@ export function AssetsBody(props: {
         detailPlacement="inline" detailRail={(entry) => <Show when={entry}>{(selected) => <AssetEntrySelection entry={selected()} adapters={adapters()}
           backendId={props.backendId} connection={props.connection} backendUrl={props.baseUrl ?? ''} backendLabel={props.backendLabel} />}</Show>}
       />
-    </Show>
     </Show>
   </div>
 }

@@ -172,6 +172,7 @@ export interface DynamicAnnotations {
     readonly construct: string
     readonly variants: readonly { readonly key: string; readonly type: TypeExpr }[]
     readonly selected?: string
+    readonly owner?: { readonly graphId: string; readonly nodeId: string }
   }
   /** The branch the stored pick of a document-time selector names; display-only. */
   readonly picked?: true
@@ -1498,7 +1499,10 @@ export function layoutNode(
       (item.origin.kind === 'member' && item.origin.ghost === true) ||
       item.ancestry?.some((a) => a.ghost) === true
     const frames = materializeFramesOf(items, item)
-    const dynamicSlot = item.origin.kind === 'slot' && item.origin.variants !== undefined
+    const sharedKind = item.kind === 'input' ? item.spec.sharedKind : undefined
+    const dynamicSlot = sharedKind !== undefined
+      ? { ...sharedKind, owner: { graphId: sharedKind.graphId, nodeId: sharedKind.nodeId } }
+      : item.origin.kind === 'slot' && item.origin.variants !== undefined
       ? {
           construct: item.origin.construct,
           variants: item.origin.variants,
@@ -2277,7 +2281,7 @@ export function layoutNode(
         // pressed together with the curve's own as on a closed box's row.
         const pressed = w.histogram !== undefined && w.histogram.connected && w.unfolded !== true && w.kept === undefined
         const pitch = pressed ? box.clusterPitch.two / 2 : 0
-        if (!w.socketless && w.editor !== true && w.kept === undefined) pins.push({
+        if (!w.socketless && w.editor !== true && (w.kept === undefined || isConnected('in', w.inputId))) pins.push({
           ...annotationsOf(w), portId: w.inputId, label: w.name ?? w.label, direction: 'in', y: y + tokens.rowHeight / 2 - pitch, type: w.type,
           ...(w.optional ? { optional: true as const } : {}),
           widgetBacked: true as const,
@@ -2809,7 +2813,7 @@ export function layoutBoundaryNode(
       height,
       ...(direction === 'in' ? { input: portSlot } : { output: { ...portSlot, index: pins.length } }),
     })
-    if (slot.pinless !== true) pins.push({ address: { port: slot.id }, portId: slot.id, direction, y: y + height / 2, type, ...(slot.repeatChoice === undefined ? {} : { repeatChoice: slot.repeatChoice }), ...(slot.regionIndex ? { regionIndex: true } : {}), ...(slot.regionUntil ? { regionUntil: true } : {}), ...(slot.acceptsList ? { acceptsList: true } : {}) })
+    if (slot.pinless !== true) pins.push({ address: { port: slot.id }, portId: slot.id, label, direction, y: y + height / 2, type, ...(slot.repeatChoice === undefined ? {} : { repeatChoice: slot.repeatChoice }), ...(slot.regionIndex ? { regionIndex: true } : {}), ...(slot.regionUntil ? { regionUntil: true } : {}), ...(slot.acceptsList ? { acceptsList: true } : {}) })
     y += height
   }
   {

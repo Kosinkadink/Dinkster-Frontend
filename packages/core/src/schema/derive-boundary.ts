@@ -74,6 +74,8 @@ export interface SchemaResolver {
 export interface DeriveResult {
   /** Row-local failures retain an inert row; only definition-wide failures withhold the schema. */
   readonly schema?: NodeSchema
+  /** Known rows of an incomplete region, for display only, never execution. */
+  readonly displaySchema?: NodeSchema
   readonly diagnostics: readonly Diagnostic[]
 }
 
@@ -483,7 +485,7 @@ export function constructsAround(schema: NodeSchema, port: string): readonly Enc
     if (row === undefined) break
     const full = `${prefix}${row.id}`
     if (row.kind === 'group' || row.kind === 'choice' || row.kind === 'typeChoice' || row.kind === 'described') {
-      const label = typeof row.displayName === 'string' && row.displayName !== '' ? row.displayName : row.id
+      const label = typeof row.displayName === 'string' && row.displayName !== '' ? row.displayName : row.id.replaceAll('_', ' ').toLowerCase()
       found.push({ path: full, kind: row.kind, label, side: holdsInput([row]) ? 'inputs' : 'outputs' })
     }
     if (row.kind === 'group') {
@@ -1192,6 +1194,11 @@ export function deriveBoundarySchema(
     }
     if (route.terminal.kind !== 'port') continue
     const inner = route.terminal.slot as InputSpec
+    const origin = elabInputsOf(interfaceOf(node)).find((input) => input.address.port === item.binds.port)?.origin
+    const sharedKind = inner.sharedKind ?? (origin?.kind === 'slot' && origin.variants !== undefined
+      ? { graphId: def.id, nodeId: node.id, construct: origin.construct,
+          variants: origin.variants, ...(origin.selected === undefined ? {} : { selected: origin.selected }) }
+      : undefined)
     const promoted = (item.promoted === true || inner.secret === true) && inner.widget !== undefined
     const primaryType = inner.type.kind === 'concrete' ? inner.type :
       definitionTypes().portTypeOf(node.id, 'input', item.binds.port, true) ??
@@ -1273,6 +1280,7 @@ export function deriveBoundarySchema(
     items.push({
       ...inherited,
       id: item.id,
+      ...(sharedKind === undefined ? {} : { sharedKind }),
       // An unlabelled row reads as its pin reads on the inner node: `a`, not its path `values.a`.
       ...displayNameOf(item, inner, elabInputsOf(interfaceOf(node)).find((input) => input.spec.id === item.binds.port)?.spec.displayName),
       ...tooltipOf(item, inner),
@@ -1312,7 +1320,14 @@ export function deriveBoundarySchema(
       continue
     }
     if (item.binds.kind === 'unbound') {
-      items.push({ kind: 'output', id: item.id, ...(item.displayName !== undefined ? { displayName: item.displayName } : {}), ...tooltipOf(item), type: item.binds.type })
+      const fromInput = item.binds.fromInput ?? (item.binds.viaReroute === undefined
+        ? undefined : rerouteBoundaryInput(graph, item.binds.viaReroute)?.id)
+      const input = fromInput === undefined ? undefined : items.find((row) => row.kind === 'input' && row.id === fromInput)
+      if (item.binds.fromInput !== undefined && input?.kind !== 'input') {
+        fail('boundary.missingInput', `boundary output '${item.id}' passes through a missing input '${item.binds.fromInput}'`)
+        continue
+      }
+      items.push({ kind: 'output', id: item.id, ...(item.displayName !== undefined ? { displayName: item.displayName } : {}), ...tooltipOf(item), type: input?.kind === 'input' ? input.type : item.binds.type })
       continue
     }
     if (item.alsoBinds !== undefined) {
@@ -1460,7 +1475,12 @@ export function deriveBoundarySchema(
           if (item.widget !== undefined) {
             fail('doc.region.elementPromoted', `region element input '${item.id}' cannot promote a scalar widget`)
           }
-          projected.push({ ...named, type: { kind: 'list', element: item.type } })
+          projected.push({ ...named, type: { kind: 'list', element: item.type },
+            ...(named.sharedKind === undefined ? {} : { sharedKind: { ...named.sharedKind,
+              variants: named.sharedKind.variants.map((variant) => ({ ...variant,
+                type: { kind: 'list' as const, element: variant.type } })),
+            } }),
+          })
         } else {
           // State and broadcast ports retain the ordinary boundary contract.
           projected.push(named)
@@ -1537,7 +1557,8 @@ export function deriveBoundarySchema(
       routeCache.get(binding)?.input !== undefined && !inactiveBindings.has(binding))) unavailable.delete(item.id)
   }
 
-  if (diags.some((d) => d.severity === 'error' && (d.refs === undefined || d.code === 'boundary.duplicateId'))) return { diagnostics: diags }
+  if (diags.some((d) => d.severity === 'error' && d.code !== 'doc.region.outputRequired'
+    && (d.refs === undefined || d.code === 'boundary.duplicateId'))) return { diagnostics: diags }
 
   // A wildcard here is a neutral display pin, never an executable type.
   // Keep the source's type when it is still known (for example a missing member).
@@ -1610,17 +1631,19 @@ export function deriveBoundarySchema(
   const repeatRow = region?.kind === 'repeat'
     ? derivedItems.find((row) => 'id' in row && row.id === (region.countPort ?? '$lists')) : undefined
   if (repeatRow !== undefined) body.unshift(repeatRow)
+  const schema: NodeSchema = {
+    type: `#${def.id}`,
+    displayName: def.name,
+    category: 'subgraph',
+    source: 'subgraph',
+    body,
+    isOutputNode,
+    ...(emitsPreviews ? { emitsPreviews: true } : {}),
+    ...(mayExpandGraph ? { mayExpandGraph: true } : {}),
+  }
   return {
-    schema: {
-      type: `#${def.id}`,
-      displayName: def.name,
-      category: 'subgraph',
-      source: 'subgraph',
-      body,
-      isOutputNode,
-      ...(emitsPreviews ? { emitsPreviews: true } : {}),
-      ...(mayExpandGraph ? { mayExpandGraph: true } : {}),
-    },
+    ...(diags.some((d) => d.severity === 'error' && d.code === 'doc.region.outputRequired')
+      ? { displaySchema: schema } : { schema }),
     diagnostics: diags,
   }
 }

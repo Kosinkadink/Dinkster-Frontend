@@ -99,6 +99,18 @@ const defOf = (parts: {
 const n = asNodeId
 
 describe('declared record connections', () => {
+  it('presents accepted type alternatives as a list in problem sentences', () => {
+    for (const [names, expected] of [
+      [['IMAGE'], ['an image', 'image', 'images', 'one image']],
+      [['IMAGE', 'MASK'], ['an image or a mask', 'image or mask', 'images or masks', 'one image or one mask']],
+      [['IMAGE', 'MASK', 'VIDEO'], ['an image, a mask or a video', 'image, mask or video', 'images, masks or videos', 'one image, one mask or one video']],
+    ] as const) {
+      for (const type of [{ kind: 'union', names: [...names] }, T('T', [...names])] as TypeExpr[]) {
+        expect((['value', 'name', 'plural', 'one'] as const).map((form) => typeProblemWords(type, form))).toEqual(expected)
+      }
+    }
+  })
+
   it('formats group counts through the active locale plural rules', () => {
     registerCatalog('zh', chinese)
     try {

@@ -29,7 +29,6 @@ import { memberSpans, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPi
 import {
   boundaryFieldNode,
   boundarySceneId,
-  frameBoundsForMoves,
   GROUP_HEADER_HEIGHT,
   previewFoldedOf,
   REROUTE_RADIUS,
@@ -654,6 +653,8 @@ export interface OverlayState {
   readonly groupDragOffset?: { readonly groupId: string; readonly dx: number; readonly dy: number }
   /** Groups that directly dragged nodes would join on release. */
   readonly receivingGroups?: ReadonlySet<string>
+  /** Innermost open frame under the dragged selection's pointer. */
+  readonly receivingFrame?: string
   /** Live group-resize preview; committed as view.setGroupBounds on release. */
   readonly groupResizeGhost?: { readonly groupId: string; readonly x: number; readonly y: number; readonly width: number; readonly height: number }
   /** Pending node placement preview, centered near the live pointer in world coordinates. */
@@ -1200,7 +1201,6 @@ export class CanvasRenderer {
   }
 
   private overlay: OverlayState = {}
-  private frameDragBounds: ReturnType<typeof frameBoundsForMoves> = new Map()
 
   /** Hold the wire and optional outlined preview until the placement's edit reaches the scene. */
   setPlacementWire(nodeId: string, wire: GhostLink | { readonly linkId: string } | undefined, ghost?: PlacementGhost): void {
@@ -1297,13 +1297,6 @@ export class CanvasRenderer {
 
   setOverlay(overlay: OverlayState): void {
     const previous = this.overlay
-    const previousFrameBounds = this.frameDragBounds
-    this.frameDragBounds = frameBoundsForMoves(this.scene, overlay.dragOffsets ?? new Map())
-    if (previousFrameBounds.size > 0 || this.frameDragBounds.size > 0) {
-      this.overlay = overlay
-      this.invalidate()
-      return
-    }
     if (this.getDetailLevel() === 'overview' &&
         (((this.scene.links.length >= 256 || this.scene.reroutes.length >= 256) &&
           (previous.dragOffsets === undefined) !== (overlay.dragOffsets === undefined)) ||
@@ -1431,6 +1424,10 @@ export class CanvasRenderer {
 
   private updateNodePaint(before: Readonly<Record<string, unknown>>, after: Readonly<Record<string, unknown>>, apply: () => void): void {
     const ids = new Set([...Object.keys(before), ...Object.keys(after)].filter((id) => !structuralEqual(before[id], after[id])))
+    if (ids.size === 0) {
+      apply()
+      return
+    }
     this.invalidateNodeTiles(ids)
     apply()
     this.invalidateNodeTiles(ids)
@@ -1842,7 +1839,8 @@ export class CanvasRenderer {
   /** World title box shared by painting and the name editor. */
   getNodeTitleRect(node: SceneNode, badges = this.getNodeBadgeLayout(node)) {
     const t = this.tokens
-    let x = node.x + TITLE_START
+    const headerX = node.x + (node.frame?.header?.x ?? 0)
+    let x = headerX + TITLE_START
     if (node.regionKind !== undefined && node.regionKind !== 'repeat' && this.getDetailLevel() !== 'overview') {
       const paint = canvasPaintTokens.region
       const ctx = this.canvas.getContext('2d')!
@@ -1852,7 +1850,8 @@ export class CanvasRenderer {
       ctx.restore()
     }
     const marks = badges.filter((entry) => entry.badge.placement === 'title')
-    const right = marks.length > 0 ? Math.min(...marks.map((entry) => entry.x)) : node.x + node.layout.width - t.padX
+    const right = marks.length > 0 ? Math.min(...marks.map((entry) => entry.x))
+      : headerX + (node.frame?.header?.width ?? node.layout.width) - t.padX
     const height = t.titleFontSize * canvasPaintTokens.type.titleEditorLeading
     return { x, y: node.y + (node.layout.headerHeight - height) / 2,
       width: Math.max(0, right - x - canvasPaintTokens.node.titleBadgeGap), height }
@@ -1907,15 +1906,16 @@ export class CanvasRenderer {
 
   /** Selection toolbox rows (host-derived, like badges). */
   setToolbox(rows: readonly ToolboxRow[]): void {
+    if (this.toolbox.length === 0 && rows.length === 0) return
     this.toolbox = rows
     this.requestRender()
   }
 
   /**
    * Live toolbox placement, or undefined when hidden: no buttons, no node
-   * selection, or a marquee, wire or resize in flight - chrome must never
-   * sit under an active gesture. It stays through node drags and follows
-   * the selection where this frame paints it: drag offsets, open-in-place
+   * selection, or a marquee, wire, node drag or resize in flight - chrome
+   * must never cover the drop target. It follows the selection where this
+   * frame paints it: open-in-place
    * and fold morphs, and the grow-in of placed nodes. One shared answer for
    * drawing AND hit-testing, so a click can never land on an invisible button.
    */
@@ -1923,7 +1923,7 @@ export class CanvasRenderer {
     if (this.toolbox.length === 0) return undefined
     if (this.getDetailLevel() === 'overview') return undefined
     const o = this.overlay
-    if (o.marquee || o.ghostLink || o.ghostLinks || o.resizePreview) return undefined
+    if (o.marquee || o.ghostLink || o.ghostLinks || o.resizePreview || o.dragOffsets?.size) return undefined
     if (!o.selection || o.selection.size === 0) return undefined
     const union = this.selectionUnionOutlineRect()
     const unionOuterTop = union
@@ -2276,7 +2276,10 @@ export class CanvasRenderer {
         mutableIds.add(id)
       }
     }
-    if (mutableIds.size > 0) this.invalidateNodeTiles(mutableIds)
+    if (mutableIds.size > 0) {
+      this.invalidateNodeTiles(mutableIds)
+      this.requestRender()
+    }
     // Body regions follow which nodes have a preview and what each minimized
     // node has to show; caption contents do not change the node's width.
     const regionSignature = (map: PreviewMap): string => [
@@ -2487,7 +2490,6 @@ export class CanvasRenderer {
     if (overlay.resizePreview !== undefined) ids.add(overlay.resizePreview.nodeId)
     if (overlay.textBoxLines !== undefined) ids.add(overlay.textBoxLines.nodeId)
     if (overlay.pictureHeight !== undefined) ids.add(overlay.pictureHeight.nodeId)
-    for (const id of this.frameDragBounds.keys()) ids.add(id)
     return ids
   }
 
@@ -3018,9 +3020,8 @@ export class CanvasRenderer {
     }
     const animateCarry = this.hasAnimatedCarryLines()
     const scaleChanging = this.isScaleChanging()
-    const dynamicFrameActive = this.frameDragBounds.size > 0 ||
-      (this.overlay.resizePreview !== undefined &&
-        this.scene.nodes.some((n) => n.id === this.overlay.resizePreview?.nodeId && n.frame !== undefined))
+    const dynamicFrameActive = this.overlay.resizePreview !== undefined &&
+      this.scene.nodes.some((n) => n.id === this.overlay.resizePreview?.nodeId && n.frame !== undefined)
     if (
       !scaleChanging && !dynamicFrameActive &&
       typeof OffscreenCanvas !== 'undefined' &&
@@ -4498,8 +4499,7 @@ export class CanvasRenderer {
   ): { readonly x: number; readonly y: number } {
     if ((end.kind !== 'port' && end.kind !== 'widgetTap') ||
         (end.node !== this.overlay.resizePreview?.nodeId && end.node !== this.overlay.textBoxLines?.nodeId &&
-          end.node !== this.overlay.pictureHeight?.nodeId && !this.folds.has(end.node) && !this.placements.has(end.node) &&
-          !this.frameDragBounds.has(end.node))) {
+          end.node !== this.overlay.pictureHeight?.nodeId && !this.folds.has(end.node) && !this.placements.has(end.node))) {
       return { x: fallbackX, y: fallbackY }
     }
     const sceneNode = this.scene.nodes.find((candidate) => candidate.id === end.node)
@@ -4525,7 +4525,7 @@ export class CanvasRenderer {
   nodeForPaint(node: SceneNode): SceneNode {
     const preview = this.overlay.resizePreview
     const frameBounds = node.frame !== undefined && preview?.nodeId === node.id
-      ? preview : this.frameDragBounds.get(node.id)
+      ? preview : undefined
     if (frameBounds !== undefined) {
       const dx = node.x - frameBounds.x
       const dy = node.y - frameBounds.y
@@ -4962,7 +4962,8 @@ export class CanvasRenderer {
               ? t.colors.nodeOutline
               : progress
                 ? t.stateColors[progress.state]
-                : selected ? t.colors.nodeSelectedEdge : t.colors.nodeIdleOutline
+                : this.overlay.receivingFrame === node.id ? t.colors.label
+                  : selected ? t.colors.nodeSelectedEdge : t.colors.nodeIdleOutline
     // Running and, in the frozen view, done and cached draw quieter than an
     // error: 2 px, the running colour at 90%, done at half strength, cached
     // dashed in the neutral outline.
@@ -5024,13 +5025,15 @@ export class CanvasRenderer {
 
     this.drawMinimizeArrow(ctx, node)
     if (!contentDetail) {
+      const headerX = node.x + (node.frame?.header?.x ?? 0)
+      const headerWidth = node.frame?.header?.width ?? l.width
       ctx.font = `${l.titleRenamed ? 'italic ' : ''}${canvasPaintTokens.type.semiboldWeight} ${t.titleFontSize}px ${t.fontFamily}`
       ctx.fillStyle = t.colors.title
       ctx.textBaseline = 'middle'
       ctx.textAlign = 'left'
-      paintCenteredText(ctx, fitText(ctx, title, l.width - TITLE_START - t.padX), node.x + TITLE_START, node.y + l.headerHeight / 2, t.titleFontSize)
-      if (measureWidth(ctx, title) <= l.width - TITLE_START - t.padX) {
-        this.drawTitleSuffix(ctx, suffix, node.x + TITLE_START + measureWidth(ctx, title), node.x + l.width - t.padX, node.y + l.headerHeight / 2, false)
+      paintCenteredText(ctx, fitText(ctx, title, headerWidth - TITLE_START - t.padX), headerX + TITLE_START, node.y + l.headerHeight / 2, t.titleFontSize)
+      if (measureWidth(ctx, title) <= headerWidth - TITLE_START - t.padX) {
+        this.drawTitleSuffix(ctx, suffix, headerX + TITLE_START + measureWidth(ctx, title), headerX + headerWidth - t.padX, node.y + l.headerHeight / 2, false)
       }
     }
 
@@ -5043,7 +5046,7 @@ export class CanvasRenderer {
       ctx.textBaseline = 'middle'
       ctx.textAlign = 'left'
       const badgeLayout = this.getNodeBadgeLayout(node)
-      let titleX = node.x + TITLE_START
+      let titleX = node.x + (node.frame?.header?.x ?? 0) + TITLE_START
       if (node.regionKind !== undefined && node.regionKind !== 'repeat') {
         const paint = canvasPaintTokens.region
         const glyphX = titleX + paint.glyphInset

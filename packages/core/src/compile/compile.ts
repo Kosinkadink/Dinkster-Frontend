@@ -303,16 +303,18 @@ export function documentNodeResolver(
 ): DocumentNodeResolver & {
   /** Why a subgraph node's own interface did not derive; empty when it did or the node is not a subgraph. */
   readonly failureOf: (graphId: string, node: NodeData, instancePath?: readonly NodeId[]) => readonly Diagnostic[]
+  /** Includes the known controls of an incomplete region without making it executable. */
+  readonly displayOf: DocumentNodeResolver
 } {
   const definitionResolve = documentResolver(doc, base)
-  const cache = new Map<string, { readonly schema: NodeSchema | undefined; readonly diagnostics: readonly Diagnostic[] }>()
+  const cache = new Map<string, { readonly schema: NodeSchema | undefined; readonly displaySchema: NodeSchema | undefined; readonly diagnostics: readonly Diagnostic[] }>()
   const derive = (graphId: string, node: NodeData, instancePath: readonly NodeId[] | undefined, defId: string) => {
     const key = JSON.stringify([graphId, node.id, instancePath])
     const cached = cache.get(key)
     if (cached !== undefined) return cached
     const def = doc.graphs[defId]
     if (!def) {
-      const missing = { schema: undefined, diagnostics: [] }
+      const missing = { schema: undefined, displaySchema: undefined, diagnostics: [] }
       cache.set(key, missing)
       return missing
     }
@@ -327,6 +329,7 @@ export function documentNodeResolver(
     const shape = resolvePrimitive && derived.schema && primitiveOf(derived.schema)
     const effective = shape && resolvePrimitive(graphId, node, instancePath)
     const result = { schema: shape && effective ? withPrimitiveValue(derived.schema!, shape, effective) : derived.schema,
+      displaySchema: derived.displaySchema,
       diagnostics: derived.schema === undefined ? derived.diagnostics.filter((d) => d.severity === 'error') : [] }
     cache.set(key, result)
     return result
@@ -342,6 +345,12 @@ export function documentNodeResolver(
     return derive(graphId, node, instancePath, defId).schema
   }
   return Object.assign(resolveNode, {
+    displayOf: (graphId: string, node: NodeData, instancePath?: readonly NodeId[]): NodeSchema | undefined => {
+      const defId = subgraphDefIdOf(node.type)
+      if (defId === undefined) return resolveNode(graphId, node, instancePath)
+      const derived = derive(graphId, node, instancePath, defId)
+      return derived.schema ?? derived.displaySchema
+    },
     failureOf: (graphId: string, node: NodeData, instancePath?: readonly NodeId[]): readonly Diagnostic[] => {
       const defId = subgraphDefIdOf(node.type)
       return defId === undefined ? [] : derive(graphId, node, instancePath, defId).diagnostics
@@ -929,7 +938,9 @@ function compileImpl(
       const id = `__effective_${index}` as LinkId
       return [id, { id, from: connection.from, to: connection.to }]
     }))
-    return { ...def, links, nets: {} }
+    const owner = path.length === 0 ? undefined : { instancePath: path.slice(0, -1), node: path[path.length - 1]! }
+    const local = owner === undefined ? undefined : doc.occurrenceTopologies?.[occurrenceKey(owner)]?.reroutes
+    return { ...def, reroutes: local === undefined ? def.reroutes : { ...def.reroutes, ...local }, links, nets: {} }
   }
 
   // -- Elaborated interfaces (occurrence-aware, memoized) --------------------
@@ -1379,6 +1390,11 @@ function compileImpl(
           ...(problem.source === undefined ? {} : { data: { boundarySource: problem.source } }),
         }))
         return undefined
+      }
+      if (item.binds.kind === 'unbound' && item.binds.fromInput !== undefined) {
+        const route = [...boundaryRoute, { graph: child.id, boundaryId: item.id, binding: item.binds }]
+        if (routeIsSuppressed([...path, node.id], delivery, route)) return undefined
+        return { structuralSource: { path, defId, endpoint: { node: node.id, tap: asPortId(item.binds.fromInput) } } }
       }
       if (item.binds.viaReroute !== undefined) {
         const route = [...boundaryRoute, { graph: child.id, boundaryId: item.id, binding: item.binds }]
