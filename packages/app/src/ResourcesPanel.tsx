@@ -167,12 +167,17 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
     const allocated = row.measured?.torchAllocatedBytes
     const loaded = details() === undefined ? undefined : models(device).reduce((sum, model) => sum + model.bytes, 0)
     const held = reserved === undefined || allocated === undefined ? undefined : reserved - allocated
+    if (!detailPage.value()) return [
+      { label: message('resources.models'), value: undefined, tone: 'models' },
+      ...(held === undefined || held < 0 || held > used ? [] : [{ label: message('resources.heldUnused'), value: held, tone: 'held' as const }]),
+      { label: message('resources.otherMemory'), value: undefined, tone: 'other' },
+    ]
     const known: ProductResourceSegment[] = [
       ...(loaded === undefined ? [] : [{ label: message('resources.models'), value: loaded, tone: 'models' as const }]),
       ...(held === undefined ? [] : [{ label: message('resources.heldUnused'), value: held, tone: 'held' as const }]),
     ]
-    const accounted = known.reduce((sum, part) => sum + part.value, 0)
-    if (known.length === 0 || known.some((part) => part.value < 0) || accounted > used) return [{ label: message('resources.used'), value: used, tone: 'other' }]
+    const accounted = known.reduce((sum, part) => sum + part.value!, 0)
+    if (known.length === 0 || known.some((part) => part.value! < 0) || accounted > used) return [{ label: message('resources.used'), value: used, tone: 'other' }]
     return [...known, { label: message('resources.otherMemory'), value: used - accounted, tone: 'other' }]
   }
   const loadedModels = () => Object.values(details() ?? {}).flat().filter((item) => Object.values(item.bytesByResidency).some((bytes) => bytes > 0))
@@ -192,7 +197,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
           const name = () => graphicsCardName(row().measured?.gpuName ?? device)
           return <section class="dinkster-resource-card" aria-label={name()}>
             <header class="dinkster-resource-card-heading"><strong>{name()}<Show when={cards().length > 1}><span class="dinkster-metadata"> {message('resources.cardPosition', { number: index() + 1, count: cards().length })}</span></Show></strong><Show when={cardUsed(row()) !== undefined}>{usedOfTotal(cardUsed(row())!, row().measured!.totalBytes)}</Show></header>
-            <Show when={row().measured}>{(measured) => <ProductResourceUsage label={message('resources.cardMemory', { name: name() })} total={measured().totalBytes} segments={segments(device)} samples={history()[device] ?? []} now={clock()} {...(limit(device) === undefined ? {} : { limit: limit(device)! })} format={formatByteSize} historyLabel={message('resources.history')} limitLabel={message('resources.limit')} compact={cards().length > 1} />}</Show>
+            <Show when={row().measured}>{(measured) => <ProductResourceUsage label={message('resources.cardMemory', { name: name() })} total={measured().totalBytes} used={cardUsed(row())!} unknownLabel={detailPage.error() ? message('fieldSide.unavailable') : undefined} segments={segments(device)} samples={history()[device] ?? []} now={clock()} {...(limit(device) === undefined ? {} : { limit: limit(device)! })} format={formatByteSize} historyLabel={message('resources.history')} limitLabel={message('resources.limit')} compact={cards().length > 1} />}</Show>
             <dl class="dinkster-resource-live">
               <Show when={row().measured?.gpuUtilizationPercent !== undefined}><div><dt>{message('resources.busyLabel')}</dt><dd>{row().measured!.gpuUtilizationPercent!}%</dd></div></Show>
               <Show when={row().measured?.gpuTemperatureCelsius !== undefined}><div><dt>{message('resources.temperatureLabel')}</dt><dd>{message('resources.temperature', { value: row().measured!.gpuTemperatureCelsius! })}</dd></div></Show>
