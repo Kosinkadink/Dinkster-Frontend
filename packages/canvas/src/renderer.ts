@@ -5678,7 +5678,9 @@ export class CanvasRenderer {
       const maxWidth = Math.max(0, body.width - padding * 2)
       ctx.save()
       ctx.font = `italic ${t.fontSize}px ${t.fontFamily}`
-      const lines = outputText.text.replace(/\r\n?/g, '\n').split('\n').flatMap((line) => wrapText(ctx, line, maxWidth))
+      const sourceLines = outputText.text.replace(/\r\n?/g, '\n').split('\n')
+      const wrappedLines = sourceLines.map((line) => wrapText(ctx, line, maxWidth))
+      const lines = wrappedLines.flat()
       ctx.restore()
       const color = outputText.stale === true
         ? t.colors.companionUnproven
@@ -5728,7 +5730,16 @@ export class CanvasRenderer {
             ctx.font = smallFont
             ctx.fillStyle = t.colors.label
             ctx.textAlign = 'right'
-            ctx.fillText(`+${lines.length - shown.length} more`, body.x + body.width - padding, textY)
+            let rowsShown = 0
+            const lastShownLine = wrappedLines.findIndex((line) => {
+              rowsShown += line.length
+              return rowsShown >= shown.length
+            })
+            const remaining = sourceLines.length - lastShownLine - 1 - (sourceLines.at(-1) === '' ? 1 : 0)
+            const footer = rowsShown === shown.length && remaining > 0
+              ? `+${remaining} more ${remaining === 1 ? 'line' : 'lines'}`
+              : 'Text continues'
+            ctx.fillText(footer, body.x + body.width - padding, textY)
           }
         }
         ctx.restore()
