@@ -1,5 +1,30 @@
 import { expect, test } from '../../e2e/visual.js'
 
+test('inline reads use quiet feedback and fit their known content without inner scrolling', async ({ page }) => {
+  const section = page.getByRole('region', { name: 'Reserved answers' })
+  const inline = section.locator('[data-presentation="inline"]').last()
+  await section.getByRole('button', { name: 'Read entries', exact: true }).click()
+  await page.clock.runFor(220)
+  const pending = inline.getByRole('status')
+  await expect(pending).toHaveText('Reading section')
+  expect((await pending.boundingBox())!.x).toBe((await inline.boundingBox())!.x)
+  await expect(pending.locator('svg')).toHaveCount(0)
+  await page.clock.runFor(780)
+  await expect(inline.getByText('Image tools', { exact: true })).toBeVisible()
+  const dimensions = await inline.evaluate((element) => ({
+    viewport: element.clientHeight, full: element.scrollHeight,
+    content: element.querySelector('.dinkster-page-load-content')!.getBoundingClientRect().height,
+    height: element.getBoundingClientRect().height,
+  }))
+  expect(dimensions.viewport).toBe(dimensions.full)
+  expect(dimensions.height).toBe(dimensions.content)
+  await section.getByRole('button', { name: 'Fail to read entries' }).click()
+  await page.clock.runFor(1000)
+  await expect(inline.getByRole('alert')).toHaveText('The entries could not be read.Try again')
+  await expect(inline.getByText('Image tools', { exact: true })).toBeVisible()
+  await expect(inline.getByRole('button', { name: 'Try again' })).toBeVisible()
+})
+
 test('conditional facts and actions keep known facts fixed and unavailable actions inaccessible', async ({ page }) => {
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 })

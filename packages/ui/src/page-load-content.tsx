@@ -60,7 +60,11 @@ export function ProductPageLoad<T>(props: {
   loadingLabel: string
   arrival?: 'fade' | 'rise' | 'none'
   /** Keep later siblings fixed while an answer arrives; excess content scrolls. */
-  reserve?: 'heading' | 'summary' | 'list' | 'action' | 'section' | undefined
+  reserve?: 'heading' | 'summary' | 'list' | undefined
+  /** A section fills normal page flow with quiet, left-aligned read feedback. */
+  presentation?: 'inline'
+  /** Another place for the same read owns its pending and failure feedback. */
+  feedback?: boolean
   /** Retained content stays visually unchanged but cannot be activated. */
   inert?: boolean
   /** Known headings and facts stay mounted outside the arriving answer. */
@@ -74,7 +78,7 @@ export function ProductPageLoad<T>(props: {
   const moreContent = children(() => props.more)
   const hasMore = () => props.page.value() !== undefined && !!moreContent()
   const Failure = () => (
-    <Show when={props.page.error()} keyed>
+    <Show when={props.feedback !== false && props.page.error()} keyed>
       {(error) => {
         const retry =
           !(error instanceof PageLoadError) || error.retryable
@@ -82,10 +86,11 @@ export function ProductPageLoad<T>(props: {
                 void props.page.load(props.read)
               }
             : undefined
-        return props.reserve && (props.page.value() !== undefined || props.reserve === 'summary' || props.reserve === 'heading') ? (
+        return props.presentation === 'inline' || props.reserve && (props.page.value() !== undefined || props.reserve === 'summary' || props.reserve === 'heading') ? (
           <ProductInlineProblem
-            compact={props.reserve !== 'summary' && props.reserve !== 'heading'}
+            compact={props.presentation !== 'inline' && props.reserve !== 'summary' && props.reserve !== 'heading'}
             message={error.message}
+            retryPresentation={props.presentation === 'inline' ? 'text' : undefined}
             onRetry={retry}
             retryDisabled={props.page.pending()}
           />
@@ -156,6 +161,7 @@ export function ProductPageLoad<T>(props: {
         data-arrival={props.arrival}
         data-known={knownContent() ? '' : undefined}
         data-reserve={props.reserve}
+        data-presentation={props.presentation}
         inert={props.inert}
         aria-busy={props.page.pending()}
       >
@@ -164,7 +170,7 @@ export function ProductPageLoad<T>(props: {
             {knownContent()}
           </div>
         </Show>
-        <Show when={props.page.loading()}>
+        <Show when={props.feedback !== false && props.page.loading()}>
           <div class="dinkster-page-load-loading">
             <div
               ref={(element) => {
@@ -177,12 +183,14 @@ export function ProductPageLoad<T>(props: {
                 })
               }}
             >
-              <ProductLoading label={props.loadingLabel} />
+              <Show when={props.presentation === 'inline'} fallback={<ProductLoading label={props.loadingLabel} />}>
+                <span class="dinkster-metadata" role="status">{props.loadingLabel}</span>
+              </Show>
             </div>
           </div>
         </Show>
         <div class="dinkster-page-load-content">
-          <Show when={!hasMore() && !props.reserve}>
+          <Show when={!hasMore() && !props.reserve && props.presentation !== 'inline'}>
             <Failure />
           </Show>
           <ProductPageAnswer
@@ -191,7 +199,7 @@ export function ProductPageLoad<T>(props: {
           >
             {props.children}
           </ProductPageAnswer>
-          <Show when={!hasMore() && props.reserve}>
+          <Show when={!hasMore() && (props.reserve || props.presentation === 'inline')}>
             <Failure />
           </Show>
           <Show when={hasMore()}>

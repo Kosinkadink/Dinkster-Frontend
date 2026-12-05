@@ -118,8 +118,8 @@ export function ReservedAnswerGallery() {
   return (
     <ProductSection title="Reserved answers">
       <p class="dinkster-description">
-        A list or action keeps its place while answers arrive. Longer lists
-        scroll; refresh failures follow the retained answer.
+        Lists keep their reserved places while answers arrive. Other sections
+        fit their content and use quiet read feedback. Refresh failures follow the retained answer.
       </p>
       <div class="dinkster-actions">
         <ProductButton
@@ -157,7 +157,7 @@ export function ReservedAnswerGallery() {
       <ProductPageLoad
         page={page}
         read={read}
-        reserve="action"
+        presentation="inline"
         arrival="none"
         loadingLabel="Reading action"
       >
@@ -184,7 +184,7 @@ export function ReservedAnswerGallery() {
       <ProductPageLoad
         page={page}
         read={read}
-        reserve="section"
+        presentation="inline"
         arrival="none"
         loadingLabel="Reading section"
       >
