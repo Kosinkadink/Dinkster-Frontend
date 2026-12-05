@@ -221,7 +221,7 @@ test('keeps incomplete candidates visible but disabled and unresolved', async ({
 
 test('Escape cancels without mutation and restores focus to the opener', async ({ page }) => {
   await setup(page, { [RAW_MODEL]: [{ digest: DIGEST, name: RAW_MODEL, confidence: 'name', held: true, size: MODEL_SIZE, mediaType: 'application/octet-stream' }] })
-  const opener = page.getByRole('button', { name: 'New workflow' })
+  const opener = page.getByRole('button', { name: 'Search Dinkster' })
   await opener.focus()
   await openImportedDocument(page, workflow(), 'Cancel assets')
   const dialog = page.getByTestId('import-asset-resolution-dialog')
@@ -237,7 +237,7 @@ test('Escape cancels without mutation and restores focus to the opener', async (
 
 test('backdrop cancels without mutation and restores focus to the opener', async ({ page }) => {
   await setup(page, { [RAW_MODEL]: [{ digest: DIGEST, name: RAW_MODEL, confidence: 'name', held: true, size: MODEL_SIZE, mediaType: 'application/octet-stream' }] })
-  const opener = page.getByRole('button', { name: 'New workflow' })
+  const opener = page.getByRole('button', { name: 'Search Dinkster' })
   await opener.focus()
   await openImportedDocument(page, workflow(), 'Backdrop assets')
   const dialog = page.getByTestId('import-asset-resolution-dialog')
@@ -307,8 +307,11 @@ test('lookup failure stays out of the dialog and reports through Problems', asyn
   await page.route(`${MOCK}/api/assets/guess`, (route) => route.fulfill({ status: 500, body: 'resolver unavailable' }))
   await openImportedDocument(page, workflow(), 'Resolver failure')
   await expect(page.getByTestId('import-asset-resolution-dialog')).not.toBeVisible()
-  await expect(page.getByTestId('problems-panel')).toContainText('import.assets.guessFailed')
-  await expect(page.getByTestId('problems-panel')).toContainText('POST /api/assets/guess failed: 500')
+  await page.getByTestId('status-problems').click()
+  await expect(page.getByTestId('problems-panel')).toBeVisible()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.problems.get()
+    .filter((problem) => problem.code === 'import.assets.guessFailed').length)).toBe(1)
+  await expect(page.getByTestId('problems-panel')).toContainText('The engine reported an error.')
   await capture(page, 'after-import-failure-problems')
 })
 

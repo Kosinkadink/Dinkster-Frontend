@@ -17,13 +17,14 @@ import { useAppMessage, useModelKindLabel } from './locale.js'
 import { placeLabel } from './storage-places.js'
 import { desktopFileBridge } from './desktop-bridge.js'
 import { ModelProvider, type ModelProviderConnection } from './ModelProvider.js'
+import { ModelLicenseSettings } from './ModelLicenseSettings.js'
 import { createFolderChooser } from './ChooseFolder.js'
 import { copyText, createPageLoad, retainedPageRead, invalidatePageReads, ProductPageLoad, ProductButton as SharedButton, ProductField as SharedField, ProductPathInput, ProductSelect as SharedSelect, ProductSwitch, ProductTextInput as SharedInput } from '@dinkster/ui'
 import { failureMessage, folderFailureMessage, pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
 
 export function ModelSettings(props: {
-  readonly connection: Pick<DinksterConnection, 'fetchModelSettings' | 'updateModelSettings' | 'setModelLocationEnabled' | 'onMountsChanged' | 'principalGeneration'> & Partial<Pick<DinksterConnection, 'inspectModelFolder'>>
+  readonly connection: Pick<DinksterConnection, 'fetchModelSettings' | 'updateModelSettings' | 'setModelLocationEnabled' | 'onMountsChanged' | 'principalGeneration'> & Partial<Pick<DinksterConnection, 'inspectModelFolder' | 'fetchModelLicenseSettings' | 'updateModelLicenseSettings'>>
   readonly providerConnection?: ModelProviderConnection
   readonly visibilityConnection?: Pick<DinksterConnection, 'unhideModel'>
   readonly backendUrl?: string
@@ -293,6 +294,9 @@ export function ModelSettings(props: {
           props.onChanged?.()
         }} />}</Show>
         <p>{message('modelSettings.project')}</p>
+        <Show when={props.connection.fetchModelLicenseSettings && props.connection.updateModelLicenseSettings}>
+          <ModelLicenseSettings connection={props.connection as Pick<DinksterConnection, 'fetchModelLicenseSettings' | 'updateModelLicenseSettings' | 'principalGeneration'>} />
+        </Show>
         <Show when={props.visibilityConnection}>
           <section data-testid="hidden-models" ref={(element) => {
             if (props.focusHiddenModels) queueMicrotask(() => { if (element.isConnected) element.scrollIntoView({ block: 'start' }) })
@@ -356,7 +360,7 @@ export function ModelSettings(props: {
         description={listed() ? recognised().length > 0 ? foundLine() : message('storagePanel.nothingRecognised') : editing() ? undefined : '\u00a0'}>
         {(attributes) => <div class="dinkster-actions" data-layout="input">
           <ProductPathInput {...attributes} value={path()} placeholder={message('storagePanel.noFolderChosen')} disabled={disabled()} onInput={(event) => enterPath(event.currentTarget.value)} />
-          <Show when={folderChooser.available()}><SharedButton icon={Folder} disabled={disabled()} onClick={() => void choose()}>{message('storagePanel.choose')}</SharedButton></Show>
+          <folderChooser.Action label={message('storagePanel.choose')} disabled={disabled()} onClick={() => void choose()} />
         </div>}
       </SharedField>
       <Show when={needsKind()}>

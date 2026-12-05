@@ -48,6 +48,7 @@ import {
   type ElaboratedOutput,
   type InputSpec,
   type Json,
+  type ListCountFact,
   type LookedState,
   type LookupCallSpec,
   type MaterializeFrame,
@@ -171,6 +172,7 @@ export interface DynamicAnnotations {
     readonly construct: string
     readonly variants: readonly { readonly key: string; readonly type: TypeExpr }[]
     readonly selected?: string
+    readonly owner?: { readonly graphId: string; readonly nodeId: string }
   }
   /** The branch the stored pick of a document-time selector names; display-only. */
   readonly picked?: true
@@ -575,6 +577,8 @@ export interface PinLayout extends DynamicAnnotations {
   /** Center y, node-local. */
   readonly y: number
   readonly type: TypeExpr
+  /** Held count for wire-opened search, never a matching constraint. */
+  readonly listCountFact?: ListCountFact
   /** Declared match identity retained after the displayed type resolves. */
   readonly matchVariable?: string
   /** Declared finite match constraint, including list/asset wrappers, retained after inference. */
@@ -1325,6 +1329,8 @@ export function layoutNode(
     boxes: readonly string[]
     input?: PortSlot
     output?: PortSlot & { index: number }
+    /** Do not pair an output onto this pin-only input line (e.g. unavailable construct fallback). */
+    noPair?: true
     removable?: true
     remove?: MemberRemoval
     reorder?: PendingGrip
@@ -1493,7 +1499,10 @@ export function layoutNode(
       (item.origin.kind === 'member' && item.origin.ghost === true) ||
       item.ancestry?.some((a) => a.ghost) === true
     const frames = materializeFramesOf(items, item)
-    const dynamicSlot = item.origin.kind === 'slot' && item.origin.variants !== undefined
+    const sharedKind = item.kind === 'input' ? item.spec.sharedKind : undefined
+    const dynamicSlot = sharedKind !== undefined
+      ? { ...sharedKind, owner: { graphId: sharedKind.graphId, nodeId: sharedKind.nodeId } }
+      : item.origin.kind === 'slot' && item.origin.variants !== undefined
       ? {
           construct: item.origin.construct,
           variants: item.origin.variants,
@@ -1693,10 +1702,11 @@ export function layoutNode(
       if (schema.source === 'subgraph') {
         // A subgraph node's outputs keep the place the author gave them: an
         // output shares the line of the pin-only input directly above it in
-        // the same box.
+        // the same box, unless either side stands in for a forwarded construct.
         const above = pending.at(-1)
         if (above?.kind === 'ports' && above.input !== undefined &&
-          above.output === undefined && chainKey(above.boxes) === chainKey(chain)) above.output = slot
+          above.output === undefined && above.noPair !== true &&
+          spec.unavailable?.construct !== true && chainKey(above.boxes) === chainKey(chain)) above.output = slot
         else pending.push({ kind: 'ports', boxes: chain, output: slot })
         continue
       }
@@ -1757,6 +1767,7 @@ export function layoutNode(
           ...(spec.optional ? { optional: true } : {}),
           ...annotate(item),
         },
+        ...(spec.unavailable?.construct === true ? { noPair: true as const } : {}),
         ...(removable(item, chain) ? { removable: true as const } : {}),
         ...rowRemoval(item, chain),
         ...withGrip(rowGrip(item, chain)),
@@ -2270,7 +2281,7 @@ export function layoutNode(
         // pressed together with the curve's own as on a closed box's row.
         const pressed = w.histogram !== undefined && w.histogram.connected && w.unfolded !== true && w.kept === undefined
         const pitch = pressed ? box.clusterPitch.two / 2 : 0
-        if (!w.socketless && w.editor !== true && w.kept === undefined) pins.push({
+        if (!w.socketless && w.editor !== true && (w.kept === undefined || isConnected('in', w.inputId))) pins.push({
           ...annotationsOf(w), portId: w.inputId, label: w.name ?? w.label, direction: 'in', y: y + tokens.rowHeight / 2 - pitch, type: w.type,
           ...(w.optional ? { optional: true as const } : {}),
           widgetBacked: true as const,
@@ -2747,7 +2758,10 @@ export function layoutBoundaryNode(
     if (slot.tree !== undefined && direction === 'out') {
       const tree = slot.tree
       const first = rows.length
-      if (slot.pinless !== true) pins.push({ address: { port: slot.id }, portId: slot.id, label: slot.label, direction, y: y + tokens.rowHeight / 2, type })
+      if (slot.pinless !== true) {
+        if (tree.pins.length > 0) pins.push(...tree.pins.map((pin) => ({ ...pin, y: pin.y + y })))
+        else pins.push({ address: { port: slot.id }, portId: slot.id, label: slot.label, direction, y: y + tokens.rowHeight / 2, type })
+      }
       rows.push(...tree.rows.map((row): LayoutRow => ({ ...row, y: row.y + y,
         ...('top' in row ? { top: row.top + y } : {}),
       })))
@@ -2799,7 +2813,7 @@ export function layoutBoundaryNode(
       height,
       ...(direction === 'in' ? { input: portSlot } : { output: { ...portSlot, index: pins.length } }),
     })
-    if (slot.pinless !== true) pins.push({ address: { port: slot.id }, portId: slot.id, direction, y: y + height / 2, type, ...(slot.repeatChoice === undefined ? {} : { repeatChoice: slot.repeatChoice }), ...(slot.regionIndex ? { regionIndex: true } : {}), ...(slot.regionUntil ? { regionUntil: true } : {}), ...(slot.acceptsList ? { acceptsList: true } : {}) })
+    if (slot.pinless !== true) pins.push({ address: { port: slot.id }, portId: slot.id, label, direction, y: y + height / 2, type, ...(slot.repeatChoice === undefined ? {} : { repeatChoice: slot.repeatChoice }), ...(slot.regionIndex ? { regionIndex: true } : {}), ...(slot.regionUntil ? { regionUntil: true } : {}), ...(slot.acceptsList ? { acceptsList: true } : {}) })
     y += height
   }
   {

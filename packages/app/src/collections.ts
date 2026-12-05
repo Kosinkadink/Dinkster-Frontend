@@ -462,12 +462,21 @@ export function blueprintsSource(app: AppState): CollectionSource {
 export function boardBlueprintsSource(backendForPage: () => Backend | undefined, project: string): CollectionSource {
   return backendCollectionSource({
     id: 'board-blueprints', label: 'Blueprints',
+    loadingLabel: t('collection.state.loadingSavedBlueprints'),
     page: async (req) => {
       const backend = backendForPage()
       if (!backend) return { items: [], total: 0 }
       const cursor = decodeOwnedCursor(backend.id, req.cursor)
-      const items: CollectionEntry[] = []
+      const items: CollectionEntry[] = [...packBlueprintEntries(backend)]
       const errors: string[] = []
+      const readPage = () => localCollectionSource({ id: 'board-blueprints', label: 'Blueprints', corpus: () => items, preserveOrder: true })
+        .page({ ...req, ...(cursor === undefined ? {} : { cursor }) })
+      const publish = async () => {
+        const page = await readPage()
+        req.signal?.throwIfAborted()
+        req.onPage?.({ items: page.items, owner: backend.id })
+      }
+      await publish()
       try {
         let next: string | undefined
         do {
@@ -475,17 +484,18 @@ export function boardBlueprintsSource(backendForPage: () => Backend | undefined,
           const page = await backend.connection.listLibrary({ scope: LIBRARY_SCOPE, project,
             label: 'blueprint', limit: 200, ...(next === undefined ? {} : { cursor: next }) })
           items.push(...page.records.map((record) => savedBlueprintEntry(record, backend)))
+          await publish()
           next = page.cursor
         } while (next !== undefined)
       } catch (reason) { errors.push(reason instanceof Error ? reason.message : String(reason)) }
       const registry = backend.registry.get()
       if (!registry) errors.push('Blueprint packs are unavailable')
-      items.push(...packBlueprintEntries(backend))
       req.signal?.throwIfAborted()
-      const page = await localCollectionSource({ id: 'board-blueprints', label: 'Blueprints', corpus: () => items })
-        .page({ ...req, ...(cursor === undefined ? {} : { cursor }) })
+      const page = await readPage()
       const next = encodeOwnedCursor(backend.id, page.cursor)
-      return { ...page, owner: backend.id, ...(next === undefined ? {} : { cursor: next }),
+      const { total, ...result } = page
+      return { ...result, owner: backend.id, ...(next === undefined ? {} : { cursor: next }),
+        ...(errors.length === 0 && total !== undefined ? { total } : {}),
         ...(errors.length === 0 ? {} : { error: errors.join('; ') }) }
     },
   }, backendForPage, () => project)

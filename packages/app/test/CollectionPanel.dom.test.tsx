@@ -23,6 +23,29 @@ afterEach(() => {
 })
 
 describe('CollectionPanel folder navigation', () => {
+  it('ignores obsolete partial answers after replacing a source with the same id', async () => {
+    let request!: CollectionPageRequest
+    let finish!: (page: CollectionPage) => void
+    const [source, setSource] = createSignal<CollectionSource>({ id: 'blueprints', label: 'Blueprints',
+      page: (next) => { request = next; return new Promise((resolve) => { finish = resolve }) },
+    })
+    const root = document.createElement('div'); document.body.append(root)
+    const dispose = render(() => <CollectionPanel sources={[source()]} />, root)
+    try {
+      await vi.waitFor(() => expect(request).toBeDefined())
+      request.onPage?.({ items: [file('known')] })
+      await vi.waitFor(() => expect(root.querySelector('[data-entry="known"]')).not.toBeNull())
+      expect(root.querySelector('[data-testid="collection-total"]')).toBeNull()
+      setSource({ id: 'blueprints', label: 'Blueprints', page: async () => ({ items: [file('current')] }) })
+      await vi.waitFor(() => expect(root.querySelector('[data-entry="current"]')).not.toBeNull())
+      expect(request.signal?.aborted).toBe(true)
+      request.onPage?.({ items: [file('obsolete')] })
+      finish({ items: [file('obsolete-final')] })
+      await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      expect([...root.querySelectorAll('[data-entry]')].map((row) => row.getAttribute('data-entry'))).toEqual(['current'])
+    } finally { dispose() }
+  })
+
   it('shows finished-list controls only with entries, retaining search for no matches', async () => {
     const [tick, refresh] = createSignal(0)
     let records: CollectionEntry[] = []

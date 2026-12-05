@@ -238,6 +238,9 @@ export function nodeResizeHandle(
   const top = node.y
   const right = left + node.layout.width
   const bottom = top + node.layout.height
+  if (node.frame !== undefined) {
+    return Math.abs(wx - right) <= corner && Math.abs(wy - bottom) <= corner ? 'se' : undefined
+  }
   if (Math.abs(wx - left) <= corner && Math.abs(wy - top) <= corner) return 'nw'
   if (Math.abs(wx - right) <= corner && Math.abs(wy - top) <= corner) return 'ne'
   if (Math.abs(wx - right) <= corner && Math.abs(wy - bottom) <= corner) return 'se'
@@ -311,7 +314,8 @@ export function minimizeArrowRect(node: SceneNode): { x: number; y: number; widt
   const { left, target } = canvasPaintTokens.node.minimizeArrow
   const size = Math.min(target, node.layout.headerHeight)
   const inset = node.frame !== undefined && node.regionKind === 'repeat' ? canvasPaintTokens.region.inset : 0
-  return { x: node.x + left + inset, y: node.y + (node.layout.headerHeight - size) / 2, width: size, height: size }
+  return { x: node.x + (node.frame?.header?.x ?? 0) + left + inset,
+    y: node.y + (node.layout.headerHeight - size) / 2, width: size, height: size }
 }
 
 /**

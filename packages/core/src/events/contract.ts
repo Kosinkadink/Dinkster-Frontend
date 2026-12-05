@@ -145,12 +145,13 @@ export interface NodeExpansion {
 }
 
 export interface RegionProgress {
-  readonly kind: 'map' | 'fold' | 'while'
+  readonly kind: 'map' | 'fold' | 'while' | 'repeat'
   readonly binding: 'zip' | 'cross' | 'broadcast'
-  /** Fixed expansion count for map/fold; null for while. */
+  /** Fixed expansion count, or null for condition-ended repetition. */
   readonly iterations: number | null
   /** Actual terminal count from region_finished. */
   readonly finishedIterations?: number
+  readonly stoppedAtLimit?: boolean
   /** Per-iteration lifecycle keyed by zero-based iteration index. */
   readonly iterationStates?: Readonly<Record<number, 'running' | 'completed'>>
 }
@@ -237,6 +238,7 @@ export type NormalizedEvent =
       readonly timestamp: number
       readonly runtimeNodeId: string
       readonly iterations: number
+      readonly stoppedAtLimit?: boolean
     }
   | {
       /**

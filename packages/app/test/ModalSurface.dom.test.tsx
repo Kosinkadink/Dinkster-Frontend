@@ -441,11 +441,21 @@ describe('ASSET widget modal integration', () => {
         { id: 'left', mode: 'read', state: 'ready', kind },
         { id: 'right', mode: 'read', state: 'ready', kind },
       ]),
-      listMountEntries: vi.fn(async (mountId: string | undefined, _request?: { q?: string; cursor?: string }) => ({
-        entries: mountId === 'left'
-          ? [{ digest: digestA, name: 'shared.safetensors', size: 100, mediaType: 'application/x-safetensors', kind, virtualPath: 'a/shared.safetensors' }]
-          : [{ digest: digestB, name: 'shared.safetensors', size: 200, mediaType: 'application/x-safetensors', kind, virtualPath: 'b/shared.safetensors' }],
-      })),
+      listMountEntries: vi.fn(async (mountId: string | undefined, request?: { q?: string; cursor?: string; mountIds?: readonly string[] }) => {
+        if (mountId === undefined && kind?.startsWith('model/') === true) {
+          const all = [
+            { digest: digestA, name: 'shared.safetensors', size: 100, mediaType: 'application/x-safetensors', kind, virtualPath: 'mounts/left/a/shared.safetensors' },
+            { digest: digestB, name: 'shared.safetensors', size: 200, mediaType: 'application/x-safetensors', kind, virtualPath: 'mounts/right/b/shared.safetensors' },
+          ]
+          const wanted = new Set(request?.mountIds ?? ['left', 'right'])
+          return { entries: all.filter((entry) => wanted.has(entry.virtualPath.split('/')[1]!)) }
+        }
+        return {
+          entries: mountId === 'left'
+            ? [{ digest: digestA, name: 'shared.safetensors', size: 100, mediaType: 'application/x-safetensors', kind, virtualPath: 'a/shared.safetensors' }]
+            : [{ digest: digestB, name: 'shared.safetensors', size: 200, mediaType: 'application/x-safetensors', kind, virtualPath: 'b/shared.safetensors' }],
+        }
+      }),
       assetUrl: vi.fn((digest: string) => `/api/assets/${digest}`),
       fetchModelSettings: vi.fn(modelSettings(['left', 'right'])),
       principalGeneration: createCoreSignal(0),
@@ -808,7 +818,10 @@ describe('ASSET widget modal integration', () => {
     expect(mounted.root.querySelectorAll('[data-testid="logical-model-conflict"]')).toHaveLength(0)
     expect(mounted.root.querySelector('input[aria-label="Search checkpoints"]')).not.toBeNull()
     expect(mounted.root.querySelector('[data-testid="asset-upload-trigger"]')).toBeNull()
-    expect(mounted.connection.listMountEntries).toHaveBeenCalledWith('left', expect.objectContaining({ recursive: true }))
+    expect(mounted.connection.listMountEntries).toHaveBeenCalledTimes(1)
+    expect(mounted.connection.listMountEntries).toHaveBeenCalledWith(undefined, expect.objectContaining({
+      mountIds: ['left', 'right'], kind: 'model/checkpoint', recursive: true,
+    }))
     choices[1]!.click()
     await vi.waitFor(() => expect(choices[1]!.getAttribute('aria-pressed')).toBe('true'))
     expect(mounted.root.querySelectorAll('[data-testid="logical-model-conflict"]')).toHaveLength(0)
@@ -836,7 +849,7 @@ describe('ASSET widget modal integration', () => {
           name: 'shared.safetensors',
           size: 200,
           mediaType: 'application/x-safetensors',
-          virtualPath: 'b/shared.safetensors',
+          virtualPath: 'mounts/right/b/shared.safetensors',
         },
       },
     })
@@ -846,10 +859,12 @@ describe('ASSET widget modal integration', () => {
   it('scopes model grouping to the chosen folder without changing the staged file', async () => {
     const mounted = catalogAssetEditor('model/checkpoint', undefined, null, false)
     const right = { digest: mounted.digestA, name: 'shared.safetensors', size: 100,
-      mediaType: 'application/x-safetensors', kind: 'model/checkpoint', virtualPath: 'z/shared.safetensors' }
-    mounted.connection.listMountEntries.mockImplementation(async (mount) => ({ entries: [
-      mount === 'right' ? right : { ...right, virtualPath: 'a/shared.safetensors' },
-    ] }))
+      mediaType: 'application/x-safetensors', kind: 'model/checkpoint', virtualPath: 'mounts/right/z/shared.safetensors' }
+    mounted.connection.listMountEntries.mockImplementation(async (mount) => ({
+      entries: mount === undefined
+        ? [{ ...right, virtualPath: 'mounts/left/a/shared.safetensors' }, right]
+        : [mount === 'right' ? right : { ...right, virtualPath: 'mounts/left/a/shared.safetensors' }],
+    }))
     const unmount = render(() => <WidgetEditor app={prepareAssetEditorApp(mounted.app, mounted.ed)} ed={mounted.ed}
       viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={mounted.close} />, mounted.root)
     try {
@@ -1005,7 +1020,7 @@ describe('ASSET widget modal integration', () => {
         name: 'shared.safetensors',
         size: 200,
         mediaType: 'application/x-safetensors',
-        virtualPath: 'b/shared.safetensors',
+        virtualPath: 'mounts/right/b/shared.safetensors',
       }] },
     })
     mounted.unmount()
@@ -1040,7 +1055,7 @@ describe('ASSET widget modal integration', () => {
       name: 'shared.safetensors',
       size: 100,
       mediaType: 'application/x-safetensors',
-      virtualPath: 'a/shared.safetensors',
+      virtualPath: 'mounts/left/a/shared.safetensors',
     })
     expect(new Set(value.map((ref) => ref.digest)).size).toBe(value.length)
     mounted.unmount()
@@ -1070,7 +1085,7 @@ describe('ASSET widget modal integration', () => {
     const mounted = catalogAssetEditor('model/checkpoint')
     const readEntries = mounted.connection.listMountEntries.getMockImplementation()!
     mounted.connection.listMountEntries.mockRejectedValue(new RequestFailure('GET', '/api/mounts/left/entries', 503, 'catalog unavailable'))
-    await vi.waitFor(() => expect(mounted.root.querySelector('[role="alert"]')?.textContent).toBe('Could not load models Try again'))
+    await vi.waitFor(() => expect(mounted.root.querySelector('[role="alert"]')?.textContent).toBe('Could not read models Try again'))
     expect(mounted.root.textContent).not.toContain('The engine reported an error')
 
     const refresh = () => optionItem(mounted.root, 'Refresh')
@@ -1083,7 +1098,7 @@ describe('ASSET widget modal integration', () => {
     expect(mounted.root.textContent).not.toContain('No matching models')
     search.value = ''; search.dispatchEvent(new InputEvent('input', { bubbles: true }))
     mounted.connection.listMountEntries.mockImplementation(async (...args) => {
-      if (args[0] === 'left') throw new RequestFailure('GET', '/api/mounts/left/entries', 503, 'catalog unavailable')
+      if (args[0] === undefined || args[0] === 'left') throw new RequestFailure('GET', '/api/mounts/left/entries', 503, 'catalog unavailable')
       return readEntries(...args)
     })
     mounted.root.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
@@ -1209,7 +1224,7 @@ describe('ASSET widget modal integration', () => {
     mounted.root.querySelector<HTMLButtonElement>('[data-testid="asset-apply"]')!.click()
     expect(mounted.dispatchTo).toHaveBeenCalledOnce()
     expect(mounted.dispatchTo.mock.calls[0]?.[1]).toMatchObject({
-      command: 'node.setValue', params: { value: { digest: mounted.digestB, virtualPath: 'b/shared.safetensors' } },
+      command: 'node.setValue', params: { value: { digest: mounted.digestB, virtualPath: 'mounts/right/b/shared.safetensors' } },
     })
     unmount()
   })

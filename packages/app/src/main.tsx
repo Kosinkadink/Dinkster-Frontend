@@ -12,7 +12,6 @@ import { desktopBridge } from './desktop-bridge.js'
 import { bindLocale, bindPersistedLocale } from './locale.js'
 import { initializeProjectScope, projectIdFromSearch, PROJECT_URL_PARAM, validProjectId } from './projects.js'
 import type { CanvasTestHandles } from './test-bridge.js'
-import './fonts.css'
 import './styles.css'
 
 // The project scope namespaces every per-project storage key and shared
@@ -108,7 +107,9 @@ async function bootstrap(): Promise<void> {
     : undefined
   const home = await homeRead
   if (home !== undefined && projectsPage !== undefined) {
-    const [initialProject, frontends] = await Promise.all([installationRead, frontendsRead])
+    const [initialProject, frontends] = home.libraryPause !== undefined
+      ? [undefined, undefined]
+      : await Promise.all([installationRead, frontendsRead])
     // The projects page shares the editor's language.
     bindPersistedLocale(globalThis.localStorage, document.documentElement, navigator.language, desktopLocale)
     render(() => <Shell home={home} page={projectsPage!}
@@ -250,7 +251,7 @@ async function startEditor(
       requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
     }), () => undefined)
     : undefined
-  void app.loadKeptSchemas(emptyFrame).catch((error: unknown) => console.warn('Kept node tables unavailable', error))
+  void app.loadKeptSchemas(emptyFrame, started).catch((error: unknown) => console.warn('Kept node tables unavailable', error))
 
   const disposeRender = render(() => <App
     app={app}

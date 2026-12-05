@@ -10,24 +10,24 @@
 import { diag, type Diagnostic } from '../diagnostics.js'
 import { validateBoundaryBindingShape, validateGraphDefShape } from '../format/validate.js'
 import { canonicalJson } from '../compile/hash.js'
-import { isDisconnectedBoundaryItem, mapBoundaryItems, type BoundaryRouteLeg, type OccurrenceLinkEndpoint } from '../format/document.js'
-import { resolveOwner } from '../compile/effective-topology.js'
-import { subgraphDefIdOf } from '../invariants.js'
-import type { LinkEndpoint } from '../ids.js'
 import { boundaryBindingKey, boundaryButtons, boundaryItems, boundaryItemsWithPaths, isNodeBoundaryBinding, withBoundaryItems, type Boundary, type BoundaryBinding, type BoundaryEntry, type BoundaryInputEntry, type BoundaryItem, type GraphDef, type Json, type JsonObject, type NodeBoundaryBinding, type WorkflowDocument } from '../format/document.js'
 import { buttonWriteFields } from '../actions/steps.js'
-import { asNodeId, asPortId, asRerouteId, isPortEndpoint, samePortRef, type PortRef } from '../ids.js'
+import { asNodeId, asPortId, asRerouteId, isPortEndpoint, isRerouteRef, occurrenceKey, sameEndpoint, samePortRef, type LinkEndpoint, type OccurrenceRef, type PortRef } from '../ids.js'
 import { Formula, FormulaRefused } from '../mirror/formula.js'
 import type { CommandDefinition, CommandExecutionContext, SharedReplayPreparation, TransactionBuilder } from './contract.js'
 import { createTransactionBuilder } from './contract.js'
 import { boundaryConditionScope, boundaryInnerInput, constructsAround, deriveBoundarySchema, familyStateAt, numberFieldRange, resolveBoundaryRoute } from '../schema/derive-boundary.js'
 import { inputsOf, outputsOf, type InputSpec } from '../schema/model.js'
 import { documentNodeResolver, documentResolver } from '../compile/compile.js'
-import { newBoundaryDisplayName, schemaResolverForCommand } from './command-support.js'
+import { ensureCommandViewGraph, newBoundaryDisplayName, schemaResolverForCommand } from './command-support.js'
+import { graphAllocator } from './alloc.js'
 import { buildGraphConnectivity, elabInputsOf, elaborateInterface } from '../schema/elaborate.js'
 import { solveGraphTypes, typeProblemWords } from '../schema/solve.js'
 import { typesCompatible } from '../schema/type-relations.js'
-import { pruneNetDisplayState, removeAuthoredNetViews, removeDefinitionLink, removeDriver, removeNetDeliverySuppressions } from './occurrence-cleanup.js'
+import { removeDriver } from './occurrence-cleanup.js'
+import { rerouteOutputSource } from '../reroute.js'
+import { isDisconnectedBoundaryItem, mapBoundaryItems } from '../format/document.js'
+import { disconnectUses } from './unused-boundary-pins.js'
 
 const err = (code: string, message: string): Diagnostic => diag('error', 'command', code, message)
 
@@ -70,6 +70,13 @@ function findItem(
 
 const bindingTargetKey = (node: string, port: string): string => JSON.stringify([node, port])
 
+function inputWithLiveBinding(def: GraphDef, item: BoundaryItem, binding: BoundaryBinding): BoundaryItem {
+  const targets = [...[item.binds, ...(item.alsoBinds ?? [])].filter((target) =>
+    target.kind !== 'unbound' && (!isNodeBoundaryBinding(target) || def.nodes[target.node] !== undefined)), binding]
+  const { alsoBinds: _previous, ...rest } = item
+  return { ...rest, binds: targets[0]!, ...(targets.length > 1 ? { alsoBinds: targets.slice(1) } : {}) }
+}
+
 const boundaryAddBinding: CommandDefinition = {
   id: 'boundary.addBinding',
   validateDispatch(doc, params, context) {
@@ -81,9 +88,14 @@ const boundaryAddBinding: CommandDefinition = {
     const resolve = schemaResolverForCommand(doc, context)
     if (binding === undefined || resolve === undefined) return []
     const resolveNode = (node: typeof def.nodes[string]) => documentNodeResolver(doc, resolve)(def.id, node)
+    const withTarget = { ...def, boundary: withBoundaryItems(def.boundary, 'inputs', boundaryItems(def.boundary, 'inputs').map((item) =>
+      item.id === params.itemId ? inputWithLiveBinding(def, item, binding) : item)) }
     if ((found.item.binds.kind === 'port' || found.item.binds.kind === 'unbound') && binding.kind === 'port') {
       const resolver = documentResolver(doc, resolve)
-      const schema = deriveBoundarySchema(def, resolver, undefined, resolveNode).schema
+      // Adding a branch checks the authored field contract, not requirements
+      // inferred from the body's current wires. The resulting graph reports
+      // any incompatible shared demand without preventing the boundary edit.
+      const schema = deriveBoundarySchema({ ...def, links: {}, nets: {} }, resolver, undefined, resolveNode).schema
       const source = schema === undefined ? undefined : inputsOf(schema).find((input) => input.id === found.item.id)
       const from = source?.type
       const solved = solveGraphTypes(def, resolver, { resolveNode })
@@ -108,12 +120,22 @@ const boundaryAddBinding: CommandDefinition = {
       }
       return []
     }
-    const withTarget = { ...def, boundary: withBoundaryItems(def.boundary, 'inputs', boundaryItems(def.boundary, 'inputs').map((item) =>
-      item.id === params.itemId ? { ...item, alsoBinds: [...(item.alsoBinds ?? []), binding] } : item)) }
     const errorsOf = (graph: GraphDef) => deriveBoundarySchema(graph, documentResolver(doc, resolve), undefined, resolveNode).diagnostics
       .filter((d) => d.severity === 'error')
     const before = new Set(errorsOf(def).map((d) => JSON.stringify([d.code, d.message])))
     const errors = errorsOf(withTarget).filter((d) => !before.has(JSON.stringify([d.code, d.message])))
+    if (errors.length > 0 && found.item.binds.kind === 'construct' && binding.kind === 'construct') {
+      const primaryPort = found.item.binds.port
+      const primary = def.nodes[found.item.binds.node]
+      const target = def.nodes[binding.node]
+      const primarySchema = primary && resolveNode(primary)
+      const targetSchema = target && resolveNode(target)
+      if (primarySchema && targetSchema &&
+          constructsAround(primarySchema, primaryPort).some((row) => row.path === primaryPort && row.kind === 'choice') &&
+          constructsAround(targetSchema, binding.port).some((row) => row.path === binding.port && row.kind === 'choice'))
+        return errors.map((diagnostic) => diagnostic.code === 'boundary.constructShapeMismatch'
+          ? err('boundary.choiceOptionsMismatch', 'These choices have different options, so one choice cannot set both.') : diagnostic)
+    }
     if (errors.length > 0) return errors
     // A new target can narrow a group's capacity on every containing boundary.
     // Check stored members there too, before changing any definition or instance.
@@ -184,14 +206,7 @@ const boundaryAddBinding: CommandDefinition = {
     const conflict = itemConflict('boundary.addBinding', def, entry)
     if (conflict !== undefined) return [conflict]
     if (entry.kind === 'port') removeDriver(def, def.id, entry.viaReroute === undefined ? entry : { reroute: entry.viaReroute }, tx)
-    if (found.item.binds.kind === 'unbound') {
-      tx.set([...found.path, 'binds'], entry as unknown as Json)
-      return []
-    }
-    tx.set(
-      [...found.path, 'alsoBinds'],
-      [...(found.item.alsoBinds ?? []), entry] as unknown as Json,
-    )
+    tx.set(found.path, inputWithLiveBinding(def, found.item, entry) as unknown as Json)
     return []
   },
 }
@@ -366,24 +381,110 @@ function idTaken(def: GraphDef, binding: BoundaryBinding, id: string): boolean {
     (item.binds.kind === 'construct' && id.startsWith(`${item.id}.`)))
 }
 
+function validateOutputTap(doc: WorkflowDocument, params: Json, context: CommandExecutionContext): readonly Diagnostic[] {
+  if (!isObj(params) || params.side !== 'outputs' || typeof params.tap !== 'string') return []
+  const def = graphOf(doc, params.graphId)
+  const node = typeof params.node === 'string' ? def?.nodes[params.node] : undefined
+  const resolve = schemaResolverForCommand(doc, context)
+  const schema = node && def && resolve && documentNodeResolver(doc, resolve)(def.id, node)
+  if (!schema || !node || !def) return []
+  const enclosing = constructsAround(schema, params.tap).find((entry) => entry.kind === 'group' || entry.kind === 'choice')
+  const elaborated = elaborateInterface(schema, node, buildGraphConnectivity(def)(node.id))
+  const input = elabInputsOf(elaborated).find((input) => input.address.port === params.tap)?.spec
+  const sectionId = input?.section
+  const section = elaborated.items.find((item) => item.kind === 'section' && item.spec.id === sectionId)
+  const label = enclosing?.label ?? (section?.kind === 'section' ? section.spec.displayName ?? section.spec.id : undefined)
+  const field = input?.displayName ?? params.tap.split('.').at(-1)!.replaceAll('_', ' ').toLowerCase()
+  return label === undefined ? [] : [err('boundary.tapUnsupported', enclosing?.kind === 'choice'
+    ? `${field} is part of the ${label} choice, so it cannot be a subgraph output on its own.`
+    : `${field} is inside ${label}, so it cannot be a subgraph output on its own.`)]
+}
+
 const boundaryAddItem: CommandDefinition = {
   id: 'boundary.addItem',
+  validateDispatch: validateOutputTap,
   prepareForSharedReplay(doc, params, context) {
     return isObj(params) ? { ok: true, params: newBindingParams(doc, params, context) } : undefined
   },
   run(doc, params, tx, context) {
+    if (isObj(params) && params.side === 'outputs' && typeof params.graphId === 'string' &&
+        typeof params.viaReroute === 'string' && isObj(params.occurrenceOwner)) {
+      const raw = params.occurrenceOwner
+      if (!Array.isArray(raw.instancePath) || !raw.instancePath.every((id) => typeof id === 'string') || typeof raw.node !== 'string')
+        return [err('params.invalid', 'boundary.addItem: invalid occurrence owner')]
+      const owner = raw as unknown as OccurrenceRef
+      const key = occurrenceKey(owner)
+      const topology = doc.occurrenceTopologies?.[key]
+      const def = doc.graphs[params.graphId]
+      if (topology?.bodyGraph !== def?.id || topology?.reroutes?.[params.viaReroute] === undefined || def === undefined)
+        return [err('reroute.missing', 'boundary.addItem: local junction is missing')]
+      const chain: string[] = []
+      const drivers = [] as typeof topology.links[string][]
+      let source: LinkEndpoint = { reroute: asRerouteId(params.viaReroute) }
+      while (isRerouteRef(source) && topology.reroutes?.[source.reroute] !== undefined) {
+        if (chain.includes(source.reroute)) return [err('reroute.cycle', 'boundary.addItem: cyclic local junction source')]
+        chain.push(source.reroute)
+        const id: string = source.reroute
+        const driver: typeof topology.links[string] | undefined = Object.values(topology.links).find((link) => link.to.kind === 'body' &&
+          isRerouteRef(link.to.endpoint) && link.to.endpoint.reroute === id)
+        if (driver?.from.kind !== 'body') return [err('boundary.sourceMissing', 'boundary.addItem: output needs an inner source')]
+        drivers.push(driver)
+        source = driver.from.endpoint
+      }
+      const binding = bindingFromParams(params, 'outputs')
+      const expected = binding?.kind === 'port' ? { node: binding.node, port: binding.port }
+        : binding?.kind === 'widgetTap' ? { node: binding.node, tap: binding.tap } : undefined
+      const terminal = isRerouteRef(source) ? rerouteOutputSource(def, source.reroute) : source
+      if (expected === undefined || terminal === undefined || !sameEndpoint(terminal, expected))
+        return [err('boundary.sourceMissing', 'boundary.addItem: output must use the junction source')]
+      const allocator = graphAllocator(tx, def.id, def)
+      const ids = new Map(chain.map((id) => [id, allocator.mint('r')]))
+      for (const [oldId, id] of ids) {
+        tx.set(['graphs', def.id, 'reroutes', id], { ...topology.reroutes![oldId], id } as unknown as Json)
+        ensureCommandViewGraph(tx, def.id)
+        if (tx.current.view.graphs[def.id]?.reroutes === undefined) tx.set(['view', 'graphs', def.id, 'reroutes'], {})
+        const view = doc.view.occurrenceReroutes?.[key]?.[oldId]
+        if (view !== undefined) tx.set(['view', 'graphs', def.id, 'reroutes', id], view as unknown as Json)
+        tx.remove(['occurrenceTopologies', key, 'reroutes', oldId])
+        if (view !== undefined) tx.remove(['view', 'occurrenceReroutes', key, oldId])
+      }
+      const remap = (end: LinkEndpoint): LinkEndpoint => isRerouteRef(end) && ids.has(end.reroute)
+        ? { reroute: asRerouteId(ids.get(end.reroute)!) } : end
+      for (const driver of drivers) {
+        const id = allocator.mint('l')
+        tx.set(['graphs', def.id, 'links', id], { id,
+          from: remap((driver.from as Extract<typeof driver.from, { kind: 'body' }>).endpoint),
+          to: remap((driver.to as Extract<typeof driver.to, { kind: 'body' }>).endpoint),
+          ...(driver.ext === undefined ? {} : { ext: driver.ext }),
+        } as unknown as Json)
+        tx.remove(['occurrenceTopologies', key, 'links', driver.id])
+      }
+      for (const link of Object.values(topology.links)) {
+        if (drivers.some((driver) => driver.id === link.id)) continue
+        for (const side of ['from', 'to'] as const) {
+          const end = link[side]
+          if (end.kind === 'body' && remap(end.endpoint) !== end.endpoint)
+            tx.set(['occurrenceTopologies', key, 'links', link.id, side], { ...end, endpoint: remap(end.endpoint) } as unknown as Json)
+        }
+      }
+      allocator.commit()
+      const { occurrenceOwner: _owner, ...shared } = params
+      return boundaryAddItem.run(tx.current, { ...shared, viaReroute: ids.get(params.viaReroute)! }, tx, context)
+    }
     if (isObj(params) && params.kind === 'unbound' && isSide(params.side)) {
       const def = graphOf(doc, params.graphId)
       const binding = { kind: 'unbound', type: params.type,
         ...(params.viaReroute === undefined ? {} : { viaReroute: params.viaReroute }) }
-      if (!def || typeof params.itemId !== 'string' || params.itemId.length === 0 ||
+      if (!def || (params.itemId !== undefined && (typeof params.itemId !== 'string' || params.itemId.length === 0)) ||
           typeof params.displayName !== 'string' ||
           (params.viaReroute !== undefined && (typeof params.viaReroute !== 'string' || def.reroutes[params.viaReroute] === undefined)) ||
           validateBoundaryBindingShape(binding).length > 0)
-        return [err('params.invalid', 'boundary.addItem: an unbound slot needs its type, name, item id and, if supplied, an existing junction')]
-      if (idTaken(def, binding as BoundaryBinding, params.itemId))
+        return [err('params.invalid', 'boundary.addItem: an unbound slot needs its type, name and, if supplied, an existing junction and a nonempty item id')]
+      if (typeof params.itemId === 'string' && idTaken(def, binding as BoundaryBinding, params.itemId))
         return [err('boundary.duplicateId', `boundary.addItem: boundary item '${params.itemId}' already exists`)]
-      appendItem(tx, def, params.side, binding as BoundaryBinding, { itemId: params.itemId, displayName: params.displayName })
+      appendItem(tx, def, params.side, binding as BoundaryBinding, {
+        ...(typeof params.itemId === 'string' ? { itemId: params.itemId } : {}), displayName: params.displayName,
+      })
       return []
     }
     if (
@@ -440,8 +541,13 @@ function appendItem(
   let id = fields.itemId
   if (id === undefined) {
     const base = binding.kind === 'unbound' ? 'value' : binding.kind === 'widgetTap' ? binding.tap : binding.port
+    // Suffix the root, not the leaf: every child of an existing construct id
+    // is reserved, so changing only the leaf can never escape that namespace.
+    const dot = base.indexOf('.')
+    const root = dot === -1 ? base : base.slice(0, dot)
+    const path = dot === -1 ? '' : base.slice(dot)
     id = base
-    for (let suffix = 2; idTaken(def, binding, id); suffix++) id = `${base}_${suffix}`
+    for (let suffix = 2; idTaken(def, binding, id); suffix++) id = `${root}_${suffix}${path}`
   }
   const { itemId: _itemId, ...rest } = fields
   const item = { id, ...(rest.displayName !== undefined ? { displayName: rest.displayName } : {}), binds: binding,
@@ -770,6 +876,7 @@ const boundaryRenameItem: CommandDefinition = {
 
 const boundarySetBinding: CommandDefinition = {
   id: 'boundary.setBinding',
+  validateDispatch: validateOutputTap,
   run(doc, params, tx) {
     if (!isObj(params) || typeof params.graphId !== 'string' || !isSide(params.side) || typeof params.itemId !== 'string' || bindingFromParams(params, params.side) === undefined ||
         (params.construct !== undefined && typeof params.construct !== 'boolean') ||
@@ -834,6 +941,16 @@ const boundaryUnbind: CommandDefinition = {
     return isObj(params) ? { ok: true, params: unbindParams(doc, params, context) } : undefined
   },
   run(doc, params, tx, context) {
+    if (isObj(params) && params.side === 'outputs' && params.kind === 'unbound' && typeof params.itemId === 'string') {
+      const def = graphOf(doc, params.graphId)
+      const found = def && findItem(def, 'outputs', params.itemId)
+      if (found?.item.binds.kind !== 'unbound' ||
+          found.item.binds.viaReroute !== params.viaReroute || found.item.binds.fromInput !== params.fromInput)
+        return [err('boundary.bindMissing', 'boundary.unbind: output source is missing')]
+      tx.set(['graphs', def!.id, 'boundary'], withBoundaryItems(def!.boundary, 'outputs',
+        boundaryItems(def!.boundary, 'outputs').filter((item) => item.id !== params.itemId)) as unknown as Json)
+      return []
+    }
     if (!isObj(params) || typeof params.graphId !== 'string' || !isSide(params.side) || typeof params.itemId !== 'string' ||
       (params.removeItem !== true && bindingFromParams(params, params.side) === undefined))
       return [err('params.invalid', "boundary.unbind: params must identify one port binding, or one outputs-side widget tap")]
@@ -848,6 +965,7 @@ const boundaryUnbind: CommandDefinition = {
       boundaryItems(def.boundary, side).filter((_, index) => index !== found.index)) as unknown as Json)
     if (params.removeItem === true) {
       removeItem()
+      disconnectUses(tx, def, { inputs: side === 'inputs' ? [found.item] : [], outputs: side === 'outputs' ? [found.item] : [] })
       return []
     }
     const also = found.item.alsoBinds ?? []
@@ -855,7 +973,9 @@ const boundaryUnbind: CommandDefinition = {
       if (!bindingMatchesEndpoint(found.item.binds, target)) return [err('boundary.bindMissing', `boundary.unbind: boundary ${side.slice(0, -1)} '${params.itemId}' does not bind '${params.node}/${params.port}'`)]
       const prepared = unbindParams(doc, params, context)
       if ((params.keepItem === true || params.keepInput === true) && prepared.retainType === undefined) return [err('params.invalid', 'boundary.unbind: cannot retain a pin without its declared type')]
-      if (prepared.retainType === undefined) removeItem()
+      if (prepared.retainType === undefined && !def.keepUnusedPins)
+        tx.set([...path, 'binds'], { kind: 'unbound', type: { kind: 'wildcard' } })
+      else if (prepared.retainType === undefined) removeItem()
       else {
         const binding = { kind: 'unbound', type: prepared.retainType }
         const boundary = withBoundaryItems(def.boundary, side, boundaryItems(def.boundary, side).map((item) =>
@@ -1103,88 +1223,94 @@ const boundarySetVisible: CommandDefinition = {
   },
 }
 
-const boundaryRemoveDisconnected: CommandDefinition = {
-  id: 'boundary.removeDisconnected',
-  run(doc, params, tx) {
-    if (!isObj(params) || typeof params.graphId !== 'string')
-      return [err('params.invalid', 'boundary.removeDisconnected: params must be {graphId}')]
+const boundaryInsertReroute: CommandDefinition = {
+  id: 'boundary.insertReroute',
+  run(doc, params, tx, context) {
+    if (!isObj(params) || typeof params.graphId !== 'string' || !isSide(params.side) ||
+        typeof params.itemId !== 'string' || !isObj(params.binding) ||
+        !isObj(params.position) || !Number.isFinite(params.position.x) || !Number.isFinite(params.position.y))
+      return [err('params.invalid', 'boundary.insertReroute: params must identify a binding and position')]
     const def = graphOf(doc, params.graphId)
-    if (!def) return [err('graph.missing', `boundary.removeDisconnected: unknown graph '${params.graphId}'`)]
-    const removed = {
-      inputs: new Map(boundaryItems(def.boundary, 'inputs').filter(isDisconnectedBoundaryItem).map((item) => [item.id, item])),
-      outputs: new Map(boundaryItems(def.boundary, 'outputs').filter(isDisconnectedBoundaryItem).map((item) => [item.id, item])),
+    if (!def) return [err('graph.missing', 'boundary.insertReroute: graph is missing')]
+    const found = findItem(def, params.side, params.itemId)
+    const bindings = found === undefined ? [] : [found.item.binds, ...(found.item.alsoBinds ?? [])]
+    const index = bindings.findIndex((binding) => canonicalJson(binding as unknown as Json) === canonicalJson(params.binding!))
+    const binding = bindings[index]
+    if (binding?.kind === 'unbound' && binding.fromInput !== undefined && params.side === 'outputs') {
+      const input = findItem(def, 'inputs', binding.fromInput)
+      if (input === undefined) return [err('boundary.bindMissing', 'boundary.insertReroute: input source is missing')]
+      const diagnostics = boundaryInsertReroute.run(doc, {
+        ...params, side: 'inputs', itemId: input.item.id, binding: input.item.binds as unknown as Json,
+      }, tx, context)
+      if (diagnostics.length > 0) return diagnostics
+      const updated = findItem(tx.current.graphs[def.id]!, 'inputs', input.item.id)!
+      tx.set([...found!.path, 'binds'], { kind: 'unbound', type: binding.type,
+        viaReroute: updated.item.binds.viaReroute } as unknown as Json)
+      return []
     }
-    if (removed.inputs.size + removed.outputs.size === 0) return []
-    for (const side of SIDES) {
-      for (const id of removed[side].keys()) {
-        if (doc.view.graphs[def.id]?.boundaryPinHeights?.[side]?.[id] !== undefined)
-          tx.remove(['view', 'graphs', def.id, 'boundaryPinHeights', side, id])
-      }
-    }
-    const touches = (graph: GraphDef, endpoint: LinkEndpoint, side: Side): boolean =>
-      isPortEndpoint(endpoint) && subgraphDefIdOf(graph.nodes[endpoint.node]?.type ?? '') === def.id && removed[side].has(endpoint.port)
-    for (const graph of Object.values(doc.graphs)) {
-      for (const [id, link] of Object.entries(graph.links)) {
-        if (touches(graph, link.from, 'outputs') || touches(graph, link.to, 'inputs')) removeDefinitionLink(graph.id, id, tx)
-      }
-      for (const [id, net] of Object.entries(graph.nets)) {
-        if (touches(graph, net.source, 'outputs')) {
-          removeNetDeliverySuppressions(graph.id, id, undefined, tx)
-          removeAuthoredNetViews(tx, (position) => position.graphId === graph.id && position.netId === id)
-          pruneNetDisplayState(graph.id, id, tx)
-          tx.remove(['graphs', graph.id, 'nets', id])
-        } else {
-          for (const sink of net.sinks.filter((sink) => touches(graph, sink, 'inputs')))
-            removeDriver(tx.current.graphs[graph.id]!, graph.id, sink, tx)
-        }
-      }
-      if (graph.boundary) {
-        const boundary = mapBoundaryItems(graph.boundary, (item, side) => {
-          if (graph.id === def.id && removed[side].has(item.id)) return undefined
-          const bindings = [item.binds, ...(item.alsoBinds ?? [])]
-          const kept = bindings.filter((binding) => binding.kind === 'unbound' || binding.kind === 'widgetTap' || !touches(graph, binding, side))
-          if (kept.length === bindings.length) return item
-          const { alsoBinds: _also, ...plain } = item
-          if (kept.length > 0) return { ...plain, binds: kept[0]!, ...(kept.length > 1 ? { alsoBinds: kept.slice(1) as NodeBoundaryBinding[] } : {}) }
-          const first = item.binds
-          const removedItem = removed[side].get((first as { readonly port: string }).port)!
-          return { ...plain, binds: removedItem.binds }
-        })
-        if (canonicalJson(boundary) !== canonicalJson(graph.boundary))
-          tx.set(['graphs', graph.id, 'boundary'], boundary as unknown as Json)
-      }
-    }
-    const routeTouches = (route: readonly BoundaryRouteLeg[]): boolean => route.some((leg) => {
-      if (leg.graph === def.id && (removed.inputs.has(leg.boundaryId) || removed.outputs.has(leg.boundaryId))) return true
-      const graph = doc.graphs[leg.graph]
-      return graph !== undefined && leg.binding.kind !== 'unbound' && leg.binding.kind !== 'widgetTap' &&
-        (touches(graph, leg.binding, 'inputs') || touches(graph, leg.binding, 'outputs'))
-    })
-    const occurrenceTouches = (bodyGraph: string, endpoint: OccurrenceLinkEndpoint, side: Side): boolean => {
-      if (endpoint.kind === 'body') {
-        const graph = doc.graphs[bodyGraph]
-        return graph !== undefined && touches(graph, endpoint.endpoint, side)
-      }
-      return resolveOwner(doc, endpoint.occurrence)?.bodyGraph.id === def.id && removed[side].has(endpoint.address.port) ||
-        routeTouches(endpoint.route)
-    }
-    for (const [key, topology] of Object.entries(tx.current.occurrenceTopologies ?? {})) {
-      for (const [id, link] of Object.entries(topology.links)) {
-        if (occurrenceTouches(topology.bodyGraph, link.from, 'outputs') || occurrenceTouches(topology.bodyGraph, link.to, 'inputs'))
-          tx.remove(['occurrenceTopologies', key, 'links', id])
-      }
-      const suppressions = topology.suppressedDeliveries ?? []
-      const kept = suppressions.filter((suppression) => suppression.kind !== 'projectedLeg' || !routeTouches(suppression.route))
-      if (kept.length !== suppressions.length) {
-        if (kept.length === 0) tx.remove(['occurrenceTopologies', key, 'suppressedDeliveries'])
-        else tx.set(['occurrenceTopologies', key, 'suppressedDeliveries'], kept as unknown as Json)
-      }
-    }
+    if (found === undefined || binding === undefined || binding.kind === 'construct' ||
+        binding.kind === 'unbound' && binding.viaReroute === undefined && params.side !== 'inputs')
+      return [err('boundary.bindMissing', 'boundary.insertReroute: wire binding is missing')]
+    const alloc = graphAllocator(tx, def.id, def)
+    const rerouteId = alloc.mint('r')
+    const linkId = alloc.mint('l')
+    alloc.commit()
+    const endpoint = binding.viaReroute !== undefined ? { reroute: binding.viaReroute }
+      : binding.kind === 'widgetTap' ? { node: binding.node, tap: binding.tap }
+        : binding.kind === 'unbound' ? undefined : { node: binding.node, port: binding.port }
+    tx.set(['graphs', def.id, 'reroutes', rerouteId], { id: rerouteId })
+    if (endpoint !== undefined) tx.set(['graphs', def.id, 'links', linkId], {
+      id: linkId,
+      from: params.side === 'inputs' ? { reroute: rerouteId } : endpoint,
+      to: params.side === 'inputs' ? endpoint : { reroute: rerouteId },
+    } as unknown as Json)
+    tx.set(index === 0 ? [...found.path, 'binds'] : [...found.path, 'alsoBinds', index - 1],
+      { ...binding, viaReroute: asRerouteId(rerouteId) } as unknown as Json)
+    ensureCommandViewGraph(tx, def.id)
+    if (tx.current.view.graphs[def.id]?.reroutes === undefined) tx.set(['view', 'graphs', def.id, 'reroutes'], {})
+    tx.set(['view', 'graphs', def.id, 'reroutes', rerouteId], { position: params.position })
+    return []
+  },
+}
+
+const boundarySetKeepUnusedPins: CommandDefinition = {
+  id: 'boundary.setKeepUnusedPins',
+  run(doc, params, tx) {
+    if (!isObj(params) || typeof params.graphId !== 'string' || typeof params.keep !== 'boolean')
+      return [err('params.invalid', 'boundary.setKeepUnusedPins: expected graphId and a boolean keep value')]
+    const def = doc.graphs[params.graphId]
+    if (!def?.boundary) return [err('graph.missing', 'Choose a subgraph to change its pin settings.')]
+    if (params.keep === (def.keepUnusedPins === true)) return []
+    const path = ['graphs', def.id, 'keepUnusedPins']
+    if (params.keep) tx.set(path, true)
+    else tx.remove(path)
     return []
   },
 }
 
 export const BOUNDARY_COMMANDS: readonly CommandDefinition[] = [
+  boundaryInsertReroute,
+  {
+    id: 'boundary.removeDisconnected',
+    run(doc, params, tx) {
+      if (!isObj(params) || typeof params.graphId !== 'string') return [err('params.invalid', 'boundary.removeDisconnected: expected graphId')]
+      const def = graphOf(doc, params.graphId)
+      if (!def) return [err('graph.missing', `Unknown graph '${params.graphId}'`)]
+      if (!def.keepUnusedPins || !def.boundary) return []
+      const removed: Record<Side, BoundaryItem[]> = { inputs: [], outputs: [] }
+      const boundary = mapBoundaryItems(def.boundary, (item, side) => {
+        if (!isDisconnectedBoundaryItem(def, item)) return item
+        removed[side].push(item)
+        return undefined
+      })
+      if (removed.inputs.length || removed.outputs.length) {
+        tx.set(['graphs', def.id, 'boundary'], boundary as unknown as Json)
+        disconnectUses(tx, def, removed)
+      }
+      return []
+    },
+  },
+  boundarySetKeepUnusedPins,
   boundaryShowButton,
   boundaryHideButton,
   boundaryArrange,
@@ -1200,5 +1326,4 @@ export const BOUNDARY_COMMANDS: readonly CommandDefinition[] = [
   boundarySetVisible,
   boundarySetBinding,
   boundaryUnbind,
-  boundaryRemoveDisconnected,
 ]

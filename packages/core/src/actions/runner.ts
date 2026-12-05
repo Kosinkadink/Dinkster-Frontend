@@ -33,9 +33,9 @@ import { buildBypassCandidates, matchBypassInput } from '../compile/bypass.js'
 import { innerConstructAddress, matchBoundaryItem, outerConstructAddress } from '../compile/crossing.js'
 import { effectiveOccurrenceTopology, occurrenceMemberReferenced, type EffectiveLink } from '../compile/effective-topology.js'
 import { occurrenceDynamicView, type ValueOwner } from '../compile/occurrence-view.js'
-import { occurrenceTypeSolver } from '../compile/occurrence-solve.js'
+import { occurrenceTypeSolver, solveOccurrenceTypes } from '../compile/occurrence-solve.js'
 import type { ControllerMode, GraphDef, Json, JsonObject, NodeData, WorkflowDocument } from '../format/document.js'
-import { asNodeId, asPortId, isExactWidgetTapRef, isPortEndpoint, portAddressKey, sameEndpoint, type LinkEndpoint } from '../ids.js'
+import { asNodeId, asPortId, isExactWidgetTapRef, isPortEndpoint, occurrenceKey, portAddressKey, sameEndpoint, type LinkEndpoint } from '../ids.js'
 import { subgraphDefIdOf } from '../invariants.js'
 import { buildRerouteIndex, traceEndpoint } from '../reroute.js'
 import { boundaryItems, resolveDynamicAddress } from '../format/document.js'
@@ -233,6 +233,8 @@ export interface PressOutcome {
   /** Fields and members the press left as they were, and why. */
   readonly skipped: readonly Skip[]
   readonly notes: readonly string[]
+  /** Edit values kept because conversion was unavailable or explicitly not declared. */
+  readonly unconverted?: readonly { readonly target: StepPlace; readonly label: string; readonly reason?: string }[]
 }
 
 /** A field or member left unchanged because of its owner, a wire, or an edit while the press waited. */
@@ -268,6 +270,7 @@ const refuse = (message: string, own = false): never => {
 }
 
 class Cancelled extends Error {}
+class UnavailableEditValue extends Error {}
 
 class AutomaticNeeded extends Error {
   constructor(readonly field: ElaboratedInput) { super() }
@@ -394,6 +397,7 @@ interface View {
   readonly valueOwners: ReadonlyMap<string, ValueOwner>
   readonly incomingValue: (path: string, onRead?: (place: StepPlace, path: string) => void) => Json | undefined
   readonly incomingType: (path: string, onRead?: (place: StepPlace, path: string) => void) => string | undefined
+  readonly listCountOf: (path: string) => number | undefined
 }
 
 function viewOf(doc: WorkflowDocument, target: StepPlace, host: ActionViewHost, reading = new Set<string>()): View | undefined {
@@ -543,9 +547,14 @@ function viewOf(doc: WorkflowDocument, target: StepPlace, host: ActionViewHost, 
     return field.automatic?.value ?? (readWhenUnset(field.spec) as Json | undefined)
   }
   const contexts = new Map<string, FormulaContext>()
+  let counts: ReturnType<typeof solveOccurrenceTypes>
+  const listCountOf = (port: string): number | undefined => {
+    counts ??= solveOccurrenceTypes(doc, resolve, target.graphId, path.map(asNodeId))
+    return counts?.listCountOf(node.id, 'input', port)
+  }
   let typeSolver: ReturnType<typeof occurrenceTypeSolver> | undefined
   const elaborated = elaborateInterface(schema, node, connectivity, {
-    nodeId: node.id, formulaContexts: contexts, incomingValue, incomingType,
+    nodeId: node.id, formulaContexts: contexts, incomingValue, incomingType, listCountOf,
     incomingCardinality: (port, source) => {
       typeSolver ??= occurrenceTypeSolver(doc, resolve)
       return typeSolver.incomingCardinalityOf(graph.id, path.map(asNodeId), node.id, port, source)
@@ -553,7 +562,7 @@ function viewOf(doc: WorkflowDocument, target: StepPlace, host: ActionViewHost, 
     ...(host.fileFacts === undefined ? {} : { fileFacts: host.fileFacts }),
     ...(host.lookupAnswers === undefined ? {} : { lookupAnswers: host.lookupAnswers }),
   })
-  return { doc, graph, node, schema, elaborated, contexts, connectivity, incomingValue, incomingType, valueOwners: occurrence?.valueOwners.get(node.id) ?? new Map() }
+  return { doc, graph, node, schema, elaborated, contexts, connectivity, incomingValue, incomingType, listCountOf, valueOwners: occurrence?.valueOwners.get(node.id) ?? new Map() }
 }
 
 /** One stored-number correction, expressed as the same steps a declared button runs. */
@@ -641,13 +650,16 @@ export interface StoredRuleFix {
   readonly rule: number
   readonly label: string
   readonly message: string
+  readonly severity: 'error' | 'warning'
+  readonly automaticFix?: 'itemOutsideList'
   readonly fields: readonly string[]
+  readonly cause: string
   readonly stamp: string
 }
 
 export type StoredProblemFix = StoredNumberFix | StoredRuleFix
 
-/** Rules are always offered, never applied merely because their check failed. */
+/** A failed rule stays manual unless its declaration explicitly enrolls a local fix. */
 export function storedRuleFixes(doc: WorkflowDocument, target: StepPlace, host: ActionViewHost): readonly StoredRuleFix[] {
   const view = viewOf(doc, target, host)
   if (view === undefined) return []
@@ -657,7 +669,7 @@ export function storedRuleFixes(doc: WorkflowDocument, target: StepPlace, host: 
   const incoming = elabInputsOf(view.elaborated).filter((field) => view.connectivity.isInputConnected(valueKeyOf(field)))
     .map((field) => {
       const path = valueKeyOf(field)
-      return { path, value: view.incomingValue(path), type: view.incomingType(path) }
+      return { path, value: view.incomingValue(path), type: view.incomingType(path), count: view.listCountOf(path) }
     })
   const stamp = JSON.stringify([doc.root, doc.graphs, view.schema, incoming])
   return (view.schema.validate ?? []).flatMap((rule, index): StoredRuleFix[] => {
@@ -666,7 +678,38 @@ export function storedRuleFixes(doc: WorkflowDocument, target: StepPlace, host: 
     const fields = diagnostic.data?.['fields'] as readonly string[]
     let steps: readonly Step[]
     try { steps = decodeSteps(rule.fix) } catch { return [] }
-    return [{ kind: 'rule', rule: index, label: rule.fixLabel, message: diagnostic.message, fields, stamp,
+    const context = view.contexts.get('')
+    // Diagnostic fields exclude opaque inputs; list_count still depends on them.
+    const dependencies = new Set(fields)
+    if (context !== undefined) {
+      const formulas = [rule.check.formula, ...steps.flatMap(step =>
+        step.step === 'set' && step.value.kind === 'formula' ? [step.value.text] : [])]
+      for (const text of formulas) {
+        let names: ReadonlySet<string>
+        try { names = Formula.parse(text, context.scope).uses().names } catch (error) {
+          if (error instanceof FormulaRefused) continue
+          throw error
+        }
+        for (const name of names) {
+          const path = context.paths.get(name)
+          if (path !== undefined) dependencies.add(path)
+        }
+      }
+    }
+    const cause = JSON.stringify([rule, [...dependencies].map(path => [path, view.node.values[path],
+      view.incomingValue(path), view.incomingType(path), view.listCountOf(path)])])
+    const automatic = rule.automaticFix === 'itemOutsideList' && context !== undefined && steps.every(step => {
+      if (step.step !== 'set' || step.value.kind === 'lookup') return false
+      if (step.value.kind === 'literal') return true
+      const outcome = evaluateIn(context, { kinds: new Map(), values: new Map() }, step.value.text, name => {
+        const path = context.paths.get(name)
+        if (path !== undefined && inputAt(view, path)?.spec.automatic !== undefined && !Object.hasOwn(view.node.values, path)) return UNKNOWN
+        return context.values.values?.get(name)
+      })
+      return outcome.kind === 'value'
+    })
+    return [{ kind: 'rule', rule: index, label: rule.fixLabel, message: diagnostic.message, severity: rule.severity ?? 'warning', fields, cause, stamp,
+      ...(automatic ? { automaticFix: rule.automaticFix! } : {}),
       part: { ...target, prefix: '', steps } }]
   })
 }
@@ -755,6 +798,9 @@ function shownWriteOwners(doc: WorkflowDocument, target: PressTarget, host: Acti
 
 const inputAt = (view: View, path: string): ElaboratedInput | undefined =>
   elabInputsOf(view.elaborated).find((input) => valueKeyOf(input) === path)
+
+const isOccurrenceListCount = (view: View, target: StepPlace, path: string): boolean =>
+  (target.instancePath?.length ?? 0) > 0 && inputAt(view, path)?.spec.listCountOf !== undefined
 
 /** Route construct state and member addresses through the same boundary mapping as values. */
 function constructOwnerOf(doc: WorkflowDocument, target: StepPlace, address: string, host: ActionHost): ValueOwner {
@@ -851,6 +897,7 @@ function occurrenceDriverOf(doc: WorkflowDocument, target: StepPlace, port: stri
 // What a press stages
 
 type Action =
+  | { readonly kind: 'listCount'; readonly path: string; readonly count: number | undefined }
   | {
       readonly kind: 'read'
       readonly target?: StepPlace
@@ -885,11 +932,19 @@ type Action =
     }
 
 function invocationsOf(action: Action, doc: WorkflowDocument, target: StepPlace, actor: string | undefined, host: ActionHost): CommandInvocation[] {
+  const view = action.kind === 'value' || action.kind === 'mode' ? viewOf(doc, target, host) ?? refuse('The node is gone.') : undefined
+  if (action.kind === 'value' && isOccurrenceListCount(view!, target, action.path)) {
+    return [{ command: 'occurrence.setListCount', params: {
+      graphId: target.graphId, nodeId: target.nodeId, instancePath: target.instancePath!, inputId: action.path,
+      ...(action.value === undefined ? {} : { value: action.value }),
+    } }]
+  }
   const owner = action.kind === 'value' || action.kind === 'mode'
-    ? (viewOf(doc, target, host) ?? refuse('The node is gone.')).valueOwners.get(action.path) : undefined
+    ? view!.valueOwners.get(action.path) : undefined
   const { graphId, nodeId } = owner ?? target
   const path = owner?.valueKey ?? (action.kind === 'value' || action.kind === 'mode' ? action.path : '')
   switch (action.kind) {
+    case 'listCount':
     case 'read':
       return []
     case 'value':
@@ -1035,10 +1090,12 @@ class Press {
   readonly actions: Action[] = []
   readonly notes: string[] = []
   readonly skipped: Skip[] = []
+  readonly unconverted: { readonly label: string; readonly reason?: string }[] = []
   readonly sharedWrites: { readonly graphId: string; readonly nodeId: string; readonly valueKey: string; readonly store: 'values' | 'controllers' }[] = []
   nodeAdded = false
   view: View
   context: FormulaContext
+  readonly previousView: View | undefined
   readonly signal: AbortSignal
 
   /** Runs on `store`, a scratch copy shared by every part of one run, so a later part sees what an earlier one staged. */
@@ -1054,6 +1111,7 @@ class Press {
     this.view = viewOf(store.doc, target, host) ?? refuse('The node is not in the workflow.')
     if (options.onEdit === true) {
       const previous = viewOf(session.doc, target, host)
+      this.previousView = previous
       this.view = { ...this.view, contexts: new Map([...this.view.contexts].map(([key, context]) => [key, {
         ...context, scope: { ...context.scope, inOnEdit: true },
         values: { ...context.values, previous: previous?.contexts.get(key)?.values ?? {} },
@@ -1151,6 +1209,10 @@ class Press {
     if (path === undefined) return context.values.values?.get(name)
     if (this.automaticValues.has(path)) return this.automaticValues.get(path)
     const field = inputAt(this.view, path)
+    // A Choice transition can convert the fields it just hid into the newly shown fields.
+    if (field === undefined && this.previousView !== undefined && inputAt(this.previousView, path) !== undefined) return context.values.previous?.values?.get(name)
+    if (field === undefined && this.options.onEdit === true && context.scope.inputs?.has(name) &&
+      Object.hasOwn(this.view.node.values, path)) return localOf(this.view.node.values[path], context.scope.names.get(name)!)
     if (field?.spec.automatic !== undefined && !this.wired(path) && !Object.hasOwn(this.view.node.values, path)) {
       // A setting found upstream is never worked out here.
       if (this.resolvingAutomatic.has(path) || isUpstreamSpec(field.spec.automatic)) return UNKNOWN
@@ -1183,14 +1245,24 @@ class Press {
     for (;;) {
       let pending: ElaboratedInput
       try {
-        const outcome = evaluateIn(context, locals, text, (name, availability) => this.formulaRead(name, context, availability), (name) => {
+        const outcome = evaluateIn(context, locals, text, (name, availability) => {
+          const value = this.formulaRead(name, context, availability)
+          const kind = context.scope.names.get(name)
+          // An unset numeric State is None in ordinary formulas, but cannot supply an edit conversion.
+          return this.options.onEdit === true && !availability && value === null &&
+            !context.scope.inputs?.has(name) && (kind === 'int' || kind === 'float') ? UNKNOWN : value
+        }, (name, fact) => {
           if (locals.values.has(name)) return
           const path = context.paths.get(name)
-          if (path !== undefined) this.retainRead(path, context.scope.names.get(name) === 'group')
+          if (path !== undefined) {
+            this.retainRead(path, context.scope.names.get(name) === 'group')
+            if (fact === 'list_count') this.actions.push({ kind: 'listCount', path, count: this.view.listCountOf(path) })
+          }
         })
         if (outcome.kind === 'value') return outcome.value
         if (fallback !== undefined) return fallback
         if (outcome.kind === 'failed') return refuse(`A formula of this button failed: ${outcome.reason}`)
+        if (this.options.onEdit === true) throw new UnavailableEditValue()
         const needs = unknownWired(context, locals, text)
         return refuse(needs.length > 0 ? `Needs ${needs[0]}, which is not known until a run.` : 'A value this button needs is not known yet.')
       } catch (error) {
@@ -1305,7 +1377,18 @@ class Press {
 
   async run(step: Step): Promise<void> {
     switch (step.step) {
+      case 'keep': {
+        const applies = await this.value(step.when)
+        if (typeof applies !== 'boolean') return refuse('A kept-values condition must be yes or no.')
+        if (applies) for (const name of step.fields) {
+          const field = this.fieldOf(name).field
+          this.unconverted.push({ label: field.spec.displayName ?? name, reason: step.reason })
+        }
+        return
+      }
       case 'set':
+        if (this.options.onEdit === true && this.context.scope.inputs?.has(step.field) &&
+          inputAt(this.view, this.pathOf(step.field)) === undefined) return
         this.stage(this.write(step.field, await this.value(step.value)))
         return
       case 'toggle': {
@@ -1550,7 +1633,12 @@ class Press {
     const shownMembers = contexts.map((context) => context.values.memberKey!)
     for (const [index, context] of contexts.entries()) {
       const shown = this.shownWrites === undefined ? context : shownMemberContext(context, group.path, index, shownMembers)
-      evaluated.push([context, await this.value(value, shown)])
+      try {
+        evaluated.push([context, await this.value(value, shown)])
+      } catch (error) {
+        if (!(error instanceof UnavailableEditValue)) throw error
+        this.unconverted.push({ label: this.fieldOf(row, context).field.spec.displayName ?? row })
+      }
     }
     this.stage(evaluated.flatMap(([context, item]) => this.write(row, item, context)))
   }
@@ -1691,7 +1779,10 @@ class Press {
     const written = new Set<string>()
     for (const action of this.actions) {
       const view = viewOf(live.doc, action.kind === 'read' ? action.target ?? this.target : this.target, this.host) ?? refuse('The node was removed while the button waited.')
-      if (action.kind === 'read') {
+      if (action.kind === 'listCount') {
+        if (view.listCountOf(action.path) !== action.count) return refuse(this.options.staleMessage ?? STALE_MESSAGE, this.options.staleMessage !== undefined)
+        continue
+      } else if (action.kind === 'read') {
         for (const { construct, member } of action.members) {
           if (view.node.dynamic?.[construct]?.members?.includes(member) !== true) return refuse('A member this button needs was removed while it waited.')
         }
@@ -1753,7 +1844,8 @@ class Press {
       }
       if (built.length === 0) continue
       dispatchOn(live, built, this.session.allocationActor)
-      if ((action.kind === 'value' || action.kind === 'mode') && (this.target.instancePath?.length ?? 0) > 0) {
+      if ((action.kind === 'value' || action.kind === 'mode') && (this.target.instancePath?.length ?? 0) > 0 &&
+          !(action.kind === 'value' && isOccurrenceListCount(view, this.target, action.path))) {
         const owner = view.valueOwners.get(action.path) ?? this.target
         if (owner.graphId !== live.doc.root) {
           this.sharedWrites.push({ graphId: owner.graphId, nodeId: owner.nodeId,
@@ -1771,6 +1863,10 @@ class Press {
     const writes = new Map<string, string>()
     for (const action of this.actions) {
       if (action.kind !== 'value' && action.kind !== 'mode') continue
+      if (action.kind === 'value' && isOccurrenceListCount(this.view, this.target, action.path)) {
+        writes.set(`${JSON.stringify([this.target.instancePath, this.target.nodeId])} counts:${action.path}`, JSON.stringify(action.value) ?? 'unset')
+        continue
+      }
       const owner = this.view.valueOwners.get(action.path)
       const { graphId, nodeId } = owner ?? this.target
       const path = owner?.valueKey ?? action.path
@@ -1878,10 +1974,26 @@ export function onEditParts(before: WorkflowDocument, after: WorkflowDocument, i
   const targets = new Map<string, { place: StepPlace; fields: Set<string> }>()
   const wireGraphs = new Set<string>()
   const paths = new Map<string, readonly string[]>()
-  const add = (graphId: string, nodeId: string, field: string): void => {
-    const key = JSON.stringify([graphId, nodeId])
+  const add = (graphId: string, nodeId: string, field: string,
+    path: readonly string[] = graphId === after.root ? [] : paths.get(graphId) ?? instancePath): void => {
+    const node = after.graphs[graphId]?.nodes[nodeId]
+    const child = node && subgraphDefIdOf(node.type)
+    const definition = child === undefined ? undefined : after.graphs[child]
+    if (definition !== undefined) {
+      const match = matchBoundaryItem(boundaryItems(definition.boundary, 'inputs'), { port: field })
+      if (!match.ok) return
+      for (const binding of [match.item.binds, ...(match.item.alsoBinds ?? [])]) {
+        const inner = binding.kind === 'construct'
+          ? innerConstructAddress(definition, binding, match.item.id, field,
+            (node) => host.schemaOf(after, definition.id, node, [...path, nodeId]))
+          : binding.kind === 'port' ? binding.port : undefined
+        if (inner !== undefined && 'node' in binding) add(definition.id, binding.node, inner, [...path, nodeId])
+      }
+      return
+    }
+    const key = JSON.stringify([graphId, path, nodeId])
     const target = targets.get(key) ?? { place: { graphId, nodeId,
-      ...(graphId === after.root ? {} : { instancePath: paths.get(graphId) ?? instancePath }) }, fields: new Set<string>() }
+      ...(path.length === 0 ? {} : { instancePath: path }) }, fields: new Set<string>() }
     target.fields.add(field)
     targets.set(key, target)
   }
@@ -1963,7 +2075,7 @@ async function run(session: ActionSession, parts: readonly StepPart[], host: Act
   const original = session.doc
   const stale = options.staleMessage ?? STALE_MESSAGE
   if (options.onEdit === true && parts.some((part) => part.steps.some((step) =>
-    !['set', 'reset', 'swap', 'setEach'].includes(step.step)))) return failedOutcome('A field change can only Set, Reset, Swap or SetEach.')
+    !['set', 'reset', 'swap', 'setEach', 'keep'].includes(step.step)))) return failedOutcome('A field change can only Set, Reset, Swap, SetEach or Keep.')
   if (options.insideOnly === true || options.noWait === true) {
     const steps = parts.flatMap((part) => part.steps)
     if (steps.some((step) => isOutsideStep(step) || ASKS_THE_USER.has(step.step))) return failedOutcome(INSIDE_ONLY_MESSAGE)
@@ -1986,6 +2098,12 @@ async function run(session: ActionSession, parts: readonly StepPart[], host: Act
         gone = true
         continue
       }
+      const countOwner = occurrenceKey({ instancePath: (place.instancePath ?? []).map(asNodeId), node: asNodeId(place.nodeId) })
+      const oldCounts = was.doc.occurrenceListCounts?.[countOwner]?.counts ?? {}
+      const newCounts = now.doc.occurrenceListCounts?.[countOwner]?.counts ?? {}
+      for (const field of new Set([...Object.keys(oldCounts), ...Object.keys(newCounts)])) {
+        if (oldCounts[field] !== newCounts[field]) edited.get(key)!.add(`values:${field}`)
+      }
       for (const store of ['values', 'controllers'] as const) {
         const old = was.node[store] ?? {}
         const next = now.node[store] ?? {}
@@ -1994,15 +2112,17 @@ async function run(session: ActionSession, parts: readonly StepPart[], host: Act
         }
       }
       for (const field of new Set([...was.valueOwners.keys(), ...now.valueOwners.keys()])) {
+        const localCount = isOccurrenceListCount(was, place, field) && isOccurrenceListCount(now, place, field)
         const oldOwner = was.valueOwners.get(field)
         const newOwner = now.valueOwners.get(field)
         if (JSON.stringify(oldOwner) !== JSON.stringify(newOwner)) {
-          edited.get(key)!.add(`values:${field}`)
+          if (!localCount) edited.get(key)!.add(`values:${field}`)
           edited.get(key)!.add(`controllers:${field}`)
         } else if (oldOwner !== undefined && newOwner !== undefined) {
           const oldNode = was.doc.graphs[oldOwner.graphId]?.nodes[oldOwner.nodeId]
           const newNode = now.doc.graphs[newOwner.graphId]?.nodes[newOwner.nodeId]
           for (const store of ['values', 'controllers'] as const) {
+            if (localCount && store === 'values') continue
             if (JSON.stringify(oldNode?.[store]?.[oldOwner.valueKey]) !== JSON.stringify(newNode?.[store]?.[newOwner.valueKey])) {
               edited.get(key)!.add(`${store}:${field}`)
             }
@@ -2027,7 +2147,15 @@ async function run(session: ActionSession, parts: readonly StepPart[], host: Act
       for (const step of part.steps) {
         if (isOutsideStep(step)) break
         press.checkAbort()
-        await press.run(step)
+        try {
+          await press.run(step)
+        } catch (error) {
+          if (!(error instanceof UnavailableEditValue)) throw error
+          for (const name of targetsOf([step]).fields) {
+            const field = press.fieldOf(name).field
+            press.unconverted.push({ label: field.spec.displayName ?? name })
+          }
+        }
       }
     }
     presses[0]?.checkAbort()
@@ -2130,7 +2258,9 @@ async function run(session: ActionSession, parts: readonly StepPart[], host: Act
       notes,
     }
   }
-  return { kind: 'done', ...(message !== undefined ? { message } : {}), skipped, notes }
+  const unconverted = presses.flatMap((press) => press.unconverted.map((item) => ({ target: press.target, ...item })))
+  return { kind: 'done', ...(message !== undefined ? { message } : {}), skipped, notes,
+    ...(unconverted.length === 0 ? {} : { unconverted }) }
 }
 
 // ---------------------------------------------------------------------------
@@ -2153,7 +2283,7 @@ function targetsOf(steps: readonly Step[]): { readonly fields: readonly string[]
         if (step.download === undefined) fields.push(...step.writes)
         else other = true
         break
-      case 'pick': case 'ask':
+      case 'pick': case 'ask': case 'keep':
         break
       default:
         other = true
@@ -2266,7 +2396,7 @@ export function buttonAvailability(doc: WorkflowDocument, target: PressTarget, h
     targets.push(...scopes.flatMap((scope) => writes.fields.map((name) => wiredName(name, scope))))
     const texts: string[] = []
     const names: string[] = []
-    const values = ['value', 'low', 'high', 'options', 'url'].map((key) => (step as Record<string, unknown>)[key] as StepValue | undefined)
+    const values = ['value', 'low', 'high', 'options', 'url', 'when'].map((key) => (step as Record<string, unknown>)[key] as StepValue | undefined)
     if (step.step === 'addMember' || step.step === 'addNode') values.push(...Object.values(step.values))
     for (const value of values) {
       texts.push(...formulasOf(value))

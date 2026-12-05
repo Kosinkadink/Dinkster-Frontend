@@ -29,7 +29,7 @@ it('uses current disk counts and sizes for used and unused folders instead of sc
         locations: [], changesAllowed: true, project: 'default', revision: 'models', restartRequired: false, pendingRemovals: [] })
       throw new Error(`Unexpected request: ${path}`)
     } })
-  connection.onMountsChanged = (listener) => { changed = listener; return () => {} }
+  connection.onMountsChanged = (listener) => { changed = () => { connection.invalidateMountSettings(); listener() }; return () => {} }
   const root = document.createElement('div'); document.body.append(root)
   disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
   const count = (id: string) => root.querySelector(`[data-mount-id="${id}"] .storage-place-files`)
@@ -163,7 +163,7 @@ it('shows free room only beside the folder downloads land in and never invents u
       } : { mounts: [], mountChangesAllowed: true }
       return new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
     } })
-  connection.onMountsChanged = (listener) => { changed = listener; return () => {} }
+  connection.onMountsChanged = (listener) => { changed = () => { connection.invalidateMountSettings(); listener() }; return () => {} }
   const root = document.createElement('div'); document.body.append(root)
   disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
   const row = (id: string) => root.querySelector(`[data-model-location="${id}"]`)!
@@ -877,6 +877,7 @@ it('shows current model sizes without comparing unknown counts as bytes and keep
   const app = new AppState()
   const backend = app.addBackend('http://studio.test:8188', 'Studio', false, 'dinkster', false)!
   if (backend.protocol !== 'dinkster') throw new Error('Native backend missing')
+  vi.spyOn(backend.connection, 'folderRemovals').mockResolvedValue({ folders: [], revision: 0 })
   const mounts: MountDescriptor[] = [
     { id: 'lora-a', mode: 'read', state: 'ready', kind: 'model/lora', entryCount: 2 },
     { id: 'lora-b', mode: 'read', state: 'ready', kind: 'model/lora', entryCount: 5 },
@@ -1200,4 +1201,68 @@ it('keeps a pending folder removal visible when edit controls are activated', as
     finish()
     await vi.waitFor(() => expect(root.querySelector('.dinkster-confirmation')).toBeNull())
   }
+})
+
+it('draws known places before slower reads finish and retries failed location reads in place', async () => {
+  let resolveLocations!: (value: { mounts: MountDescriptor[] }) => void
+  let rejectLocations!: (error: Error) => void
+  let resolveModels!: (value: {
+    settings: { version: number; locations: { id: string; path: string; mode: 'readwrite'; visibility: 'default-on' }[]; downloadLocation: string | null }
+    locations: { id: string; path: string; mode: 'readwrite'; visibility: 'default-on'; enabled: boolean; active: boolean; mounts: string[] }[]
+    revision: string
+    changesAllowed: boolean
+  }) => void
+  let locationCalls = 0
+  const mounts: MountDescriptor[] = [
+    { id: 'outputs', mode: 'readwrite', state: 'ready' },
+  ]
+  const connection = {
+    principalGeneration: createCoreSignal(0),
+    fetchMountSettings: async () => ({ mounts, outputMount: 'outputs', mountChangesAllowed: true }),
+    fetchMountLocations: () => {
+      locationCalls += 1
+      if (locationCalls === 1) {
+        return new Promise<{ mounts: MountDescriptor[] }>((_, reject) => { rejectLocations = reject })
+      }
+      return new Promise<{ mounts: MountDescriptor[] }>((resolve) => { resolveLocations = resolve })
+    },
+    fetchModelSettings: () =>
+      new Promise<Parameters<typeof resolveModels>[0]>((resolve) => {
+        resolveModels = resolve
+      }),
+    onMountsChanged: () => () => {},
+  } as unknown as DinksterConnection
+  const root = document.createElement('div'); document.body.append(root)
+  disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
+  await vi.waitFor(() => expect(root.querySelector('[data-mount-id="outputs"]')).not.toBeNull())
+  const originalOutputsRow = root.querySelector('[data-mount-id="outputs"]')!
+  expect(originalOutputsRow.textContent).toContain('Reading path...')
+  rejectLocations(new Error('Could not read paths'))
+  await vi.waitFor(() =>
+    expect(root.querySelector('.storage-places-heading')?.textContent).toContain('Could not read paths'),
+  )
+  expect(root.querySelector('[data-mount-id="outputs"]')).toBe(originalOutputsRow)
+  expect(originalOutputsRow.textContent).not.toContain('Could not read paths')
+  root.querySelector<HTMLButtonElement>('.storage-places-heading button[aria-label="Try again"]')!.click()
+  await vi.waitFor(() => expect(locationCalls).toBe(2))
+  resolveLocations({ mounts: [{ ...mounts[0]!, path: '/data/outputs' }] })
+  await vi.waitFor(() =>
+    expect(root.querySelector('[data-mount-id="outputs"]')?.textContent).toContain('/data/outputs'),
+  )
+  expect(root.querySelector('[data-mount-id="outputs"]')).toBe(originalOutputsRow)
+  const studio = { id: 'studio-models', path: '/data/models', mode: 'readwrite' as const, visibility: 'default-on' as const }
+  resolveModels({
+    settings: { version: 1, locations: [studio], downloadLocation: null },
+    locations: [{ ...studio, enabled: true, active: true, mounts: [] }],
+    revision: 'm-1',
+    changesAllowed: true,
+  })
+  await vi.waitFor(() =>
+    expect(root.querySelector('[data-model-location="studio-models"]')).not.toBeNull(),
+  )
+  const orderedIds = [...root.querySelectorAll('ul[aria-label="Places"] > li')].map(
+    (row) => row.getAttribute('data-mount-id') ?? row.getAttribute('data-model-location'),
+  )
+  expect(orderedIds).toEqual(['outputs', 'studio-models'])
+  expect(root.querySelector('[data-mount-id="outputs"]')).toBe(originalOutputsRow)
 })

@@ -536,6 +536,17 @@ export function replacementSlotMappings(
       const callerNets: Record<string, GraphDef['nets'][string]> = {}
       const callerReroutes: Record<string, GraphDef['reroutes'][string]> = {}
       for (const link of effective.projectedParentLinks) {
+        // A new inner requirement can conflict with another consumer of an
+        // outside variable. Its conflicted display type alone cannot carry
+        // that failure back through the projected input.
+        if (link.to.graphId === graph.id && link.from.graphId !== graph.id) {
+          const key = JSON.stringify([link.from.graphId, link.from.instancePath])
+          if (!prospectiveCallers.has(key)) prospectiveCallers.set(key, {
+            graphId: link.from.graphId,
+            path: link.from.instancePath,
+            baseline: occurrenceTypeSolver(document, resolve).solve(link.from.graphId, link.from.instancePath),
+          })
+        }
         if (link.from.graphId !== graph.id || link.to.graphId === graph.id) continue
         if (regionDefinitions.has(graph.id)) {
           const key = JSON.stringify([link.to.graphId, link.to.instancePath])

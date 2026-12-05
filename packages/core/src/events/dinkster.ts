@@ -343,10 +343,10 @@ export class DinksterNormalizer implements EventNormalizer {
         const iterations = rawIterations === null ? null : num(rawIterations)
         if (
           nodeId === undefined ||
-          (regionKind !== 'map' && regionKind !== 'fold' && regionKind !== 'while') ||
+          (regionKind !== 'map' && regionKind !== 'fold' && regionKind !== 'while' && regionKind !== 'repeat') ||
           (binding !== 'zip' && binding !== 'cross' && binding !== 'broadcast') ||
           iterations === undefined ||
-          ((regionKind === 'while') !== (iterations === null)) ||
+          (regionKind !== 'repeat' && ((regionKind === 'while') !== (iterations === null))) ||
           (iterations !== null && (!Number.isInteger(iterations) || iterations < 0))
         ) return this.malformed('region_expanded with malformed detail')
         return [{
@@ -365,7 +365,9 @@ export class DinksterNormalizer implements EventNormalizer {
           return this.malformed('region_finished with malformed detail')
         }
         return [
-          { kind: 'regionFinished', execution, timestamp, runtimeNodeId: nodeId, iterations },
+          { kind: 'regionFinished', execution, timestamp, runtimeNodeId: nodeId, iterations,
+            ...(typeof detail?.['stoppedAtLimit'] === 'boolean' ? { stoppedAtLimit: detail['stoppedAtLimit'] } : {}),
+          },
           ...(detail?.['unmadeOutputs'] === undefined ? [] : nodeState({
             state: 'done', ...outputSummariesOf(detail?.['outputs'], detail?.['unmadeOutputs']),
           })),

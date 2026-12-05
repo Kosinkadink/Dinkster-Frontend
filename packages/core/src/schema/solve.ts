@@ -57,8 +57,8 @@ import { messageName, messageParts, messagePlainText, names, type MessageName, t
 import { boundaryItems, type GraphDef, type LinkData, type NodeData } from '../format/document.js'
 import { asPortId, isPortEndpoint, portRefKey, type LinkId, type NodeId, type PortRef } from '../ids.js'
 import { subgraphDefIdOf } from '../invariants.js'
-import { Formula, FormulaRefused, UNKNOWN, type FormulaValue } from '../mirror/formula.js'
 import { buildRerouteIndex, traceEndpointAll } from '../reroute.js'
+import { Formula, FormulaRefused, UNKNOWN, type FormulaValue } from '../mirror/formula.js'
 import { admittedInputType, assetCoercible, atomNamesOf, catalogAdmittedTypeIds, catalogTypesCompatible, coercionTargetsOf, containsRecord, recordConnectionProblem, typesCompatible } from './type-relations.js'
 import type { SchemaResolver } from './derive-boundary.js'
 import { typeHasProblemWords, typeProblemWords, typeListOwners, type TypeDisplayNames } from './type-presentation.js'
@@ -122,6 +122,23 @@ export type EdgeVerdict = 'ok' | 'mismatch' | 'unknown'
 /** Key for a named-net sink's verdict: the net id plus sink ordinal. */
 export const netSinkKey = (netId: string, sinkIndex: number): string => `${netId}[${sinkIndex}]`
 
+/** A workflow fact or an estimate; repeated runs never make an estimate exact. */
+export type ListCountFact =
+  | { readonly kind: 'known'; readonly count: number }
+  | { readonly kind: 'estimate'; readonly count: number; readonly sources: readonly ('asset' | 'last-run')[] }
+
+/** Conflicting estimates stay unknown; workflow facts take precedence. */
+export function combineListCountFacts(facts: readonly (ListCountFact | undefined)[]): ListCountFact | undefined {
+  if (facts.length === 0 || facts.some((fact) => fact === undefined)) return undefined
+  const present = facts as readonly ListCountFact[]
+  const known = present.filter((fact) => fact.kind === 'known')
+  const candidates = known.length > 0 ? known : present
+  const first = candidates[0]!
+  if (!candidates.every((fact) => fact.count === first.count)) return undefined
+  return known.length > 0 ? first : { kind: 'estimate', count: first.count,
+    sources: [...new Set(present.flatMap((fact) => fact.kind === 'estimate' ? fact.sources : []))] }
+}
+
 export interface SolveResult {
   /** Resolution of variable `templateId` as it occurs on node `node`. */
   resolutionOf(node: NodeId, templateId: string): VarResolution
@@ -133,10 +150,18 @@ export interface SolveResult {
   portTypeOf(node: NodeId, side: 'input' | 'output', port: string, namespaceVariables?: boolean): TypeExpr | undefined
   /** Outer shape delivered by wires, before any consumer-side list adaptation. */
   incomingCardinalityOf(node: NodeId, port: string): 'list' | 'scalar' | 'unknown'
-  /** Exact list length; unknown and non-list ports return undefined, not zero. */
-  listCountOf(node: NodeId, side: 'input' | 'output', port: string): number | undefined
-  /** Exact joining contribution: a scalar contributes one, a list its length. */
+  /** A retained wire does not drive an input set up for another declared kind. */
+  inputIsInactive(node: NodeId, port: string): boolean
+  /** Exact contribution to a joined list: one scalar or a list's length; absent means unknown. */
   itemCountOf(node: NodeId, side: 'input' | 'output', port: string): number | undefined
+  /** Exact list length, separate from type; undefined means unknown or not a list. */
+  listCountOf(node: NodeId, side: 'input' | 'output', port: string): number | undefined
+  /** List length and provenance; estimates never become exact item counts. */
+  listCountFactOf(node: NodeId, side: 'input' | 'output', port: string): ListCountFact | undefined
+  /** Selected files read by this count, including facts that are not available yet. */
+  listCountFilesOf(node: NodeId, side: 'input' | 'output', port: string): readonly string[]
+  /** Current estimates read by this count, even when they disagree. */
+  listCountEstimateReadOf(node: NodeId, side: 'input' | 'output', port: string): boolean
   /** Type delivered by a projected input after this graph's constraints. */
   projectedInputTypeOf(index: number): TypeExpr | undefined
   /** Domain shared by the undriven branches of a boundary input. */
@@ -296,8 +321,12 @@ export interface SolveOptions extends ElaborateOptions {
   readonly resolveNode?: (node: NodeData) => NodeSchema | undefined
   /** Optional occurrence-aware connectivity used by scene projections. */
   readonly connectivityOf?: (nodeId: NodeId) => Connectivity
-  /** Count resolved from a concrete subgraph occurrence, never an estimate. */
+  /** Resolve a list output whose producer lives inside a concrete subgraph occurrence. */
   readonly outputListCountOf?: (node: NodeId, port: string) => number | undefined
+  /** Held metadata for a list output, never a workflow fact. */
+  readonly outputListCountEstimateOf?: (node: NodeId, port: string) => Extract<ListCountFact, { kind: 'estimate' }> | undefined
+  readonly outputListCountFilesOf?: (node: NodeId, port: string) => readonly string[]
+  readonly outputListCountEstimateReadOf?: (node: NodeId, port: string) => boolean
   /** Leave a matched slot's choice to its caller, retaining all other constraints. */
   readonly unboundSlot?: (node: NodeId, port: string) => boolean
   /** A solved wall pin constrains its inner match variables without supplying a value. */
@@ -306,7 +335,11 @@ export interface SolveOptions extends ElaborateOptions {
   readonly projectedInputs?: readonly {
     readonly type: TypeExpr
     readonly to: PortRef
+    /** Exact count from this occurrence's producer; absent means unknown. */
     readonly itemCount?: number
+    readonly itemCountEstimate?: Extract<ListCountFact, { kind: 'estimate' }>
+    readonly countFiles?: readonly string[]
+    readonly countEstimateRead?: boolean
     readonly label?: string
     /** Shared identity for multiple edges from one projected producer node. */
     readonly variableSource?: symbol
@@ -358,7 +391,9 @@ export function solveGraphTypes(
     node: NodeId
     ref: PortRef
     selectedType: TypeExpr
+    variants: readonly { readonly key: string; readonly type: TypeExpr }[]
   }[] = []
+  const inactiveInputs = new Set<string>()
   const optionalOutputs = new Map<NodeId, Set<string>>()
   const failInputs = new Map<NodeId, Set<string>>()
   const wholeListInputs = new Map<NodeId, Set<string>>()
@@ -386,6 +421,7 @@ export function solveGraphTypes(
     countInputs.set(node.id, new Map([...elabInputsOf(e)].filter(item => item.apiName !== undefined && item.kept === undefined).map(item => [item.address.port, item])))
     countOutputs.set(node.id, new Map([...elabOutputsOf(e)].filter(item => item.wireable !== false && item.kept === undefined).map(item => [item.address.port, item])))
     dormantInputs.set(node.id, (port) => {
+      if (elabInputsOf(e).some((item) => item.address.port === port && item.apiName !== undefined)) return false
       const census = elaborateInterface(schema, node, connectivityOf(node.id), { ...options, includeDormant: true, inputPort: port, inputContext: e })
       return elabInputsOf(census).some((item) => item.address.port === port && item.inactiveOption === true)
     })
@@ -414,13 +450,14 @@ export function solveGraphTypes(
         if (!set) wholeListInputs.set(node.id, (set = new Set()))
         set.add(key)
       }
+      const selectedSlot = item.spec.sharedKind ?? (item.origin.kind === 'slot' ? item.origin : undefined)
       if (item.origin.kind === 'slot' && (item.origin.selected === undefined || options.unboundSlot?.(node.id, key)) &&
           item.origin.typeTemplateId !== undefined && item.origin.variants !== undefined) {
         unselectedChoices.add(varKeyOf(node.id, item.origin.typeTemplateId))
         inputs.set(key, { kind: 'variable', templateId: item.origin.typeTemplateId, allowedTypes: item.origin.variants.map(({ type }) => type) })
-      } else if (item.origin.kind === 'slot' && item.origin.selected !== undefined) {
-        const selected = item.origin.selected
-        const variant = item.origin.variants?.find(
+      } else if (selectedSlot?.selected !== undefined) {
+        const selected = selectedSlot.selected
+        const variant = selectedSlot.variants?.find(
           (candidate) => candidate.key === selected,
         )
         if (variant) {
@@ -432,8 +469,9 @@ export function solveGraphTypes(
             node: node.id,
             ref,
             selectedType: variant.type,
+            variants: selectedSlot.variants!,
           })
-          if (item.origin.typeTemplateId !== undefined) {
+          if (item.origin.kind === 'slot' && item.origin.typeTemplateId !== undefined) {
             slotBindings.push({
               templateId: item.origin.typeTemplateId,
               type: variant.type,
@@ -646,6 +684,16 @@ export function solveGraphTypes(
       ? admittedInputType(type, wholeListInputs.get(to.node)?.has(to.port) === true, cardinalityOf(from))
       : type
 
+  const retainInactiveInput = (fromType: TypeExpr | undefined, to: PortRef): boolean => {
+    const slot = specializedSlots.find((slot) => slot.node === to.node && slot.ref.port === to.port)
+    if (dormantInputs.get(to.node)?.(to.port) || slot !== undefined && fromType !== undefined &&
+        !typesCompatible(fromType, slot.selectedType) && slot.variants.some((variant) => typesCompatible(fromType, variant.type))) {
+      inactiveInputs.add(JSON.stringify([to.node, to.port]))
+      return true
+    }
+    return false
+  }
+
   const constrain = (
     from: PortRef,
     to: PortRef,
@@ -656,6 +704,10 @@ export function solveGraphTypes(
     const fromType = fileRow === undefined ? typeAt(from, fromSide)
       : fileTapOutput(fileRow, typeAt(to, 'input'), resolve)?.type ?? typeAt(from, fromSide)
     const toType = admittedTypeAt(fromType, to, typeAt(to, 'input'))
+    if (retainInactiveInput(fromType, to)) {
+      setVerdict(source, 'ok')
+      return
+    }
     if (fromType !== undefined && toType !== undefined && (hasTuple(fromType) || hasVariable(fromType)))
       dependentEdges.push({ fromType, toType, from, to, source })
     if (fromType === undefined || toType === undefined) {
@@ -1017,6 +1069,7 @@ export function solveGraphTypes(
   const projectedVariablesBySource = new Map<symbol, Map<string, VarKey>>()
   const projectedVariablesByIndex = new Map<number, Map<string, VarKey>>()
   for (const [index, projected] of projections.entries()) {
+    if (retainInactiveInput(projected.type, projected.to)) continue
     const toType = admittedTypeAt(
       projected.type,
       projected.to,
@@ -1298,6 +1351,7 @@ export function solveGraphTypes(
       if (declared === undefined) continue
       const solved = substitute(declared, trace.ref.node)
       if (!isKnown(solved) || typesCompatible(solved, slot.selectedType)) continue
+      if (inactiveInputs.has(JSON.stringify([slot.node, slot.ref.port]))) continue
       if (diagnostics.some((diagnostic) => diagnostic.severity === 'error' &&
           diagnostic.anchor?.port?.node === slot.ref.node && diagnostic.anchor.port.port === slot.ref.port &&
           diagnostic.data?.['sourceNode'] === trace.ref.node && diagnostic.data['sourcePort'] === trace.ref.port)) continue
@@ -1351,17 +1405,21 @@ export function solveGraphTypes(
     const key = JSON.stringify([node, port])
     if (seen.has(key)) return false
     const next = new Set([...seen, key])
-    const projected = (options.projectedInputs ?? []).filter(input => input.to.node === node && input.to.port === port)
+    const projected = (options.projectedInputs ?? []).filter((input) => input.to.node === node && input.to.port === port)
+    const traces = traceEndpointAll(def, { node, tap: asPortId(port) }, reroutes)
     const arrivals = [
-      ...projected.map(input => cardinalityOf(input.type) === 'list'),
-      ...traceEndpointAll(def, { node, tap: asPortId(port) }, reroutes).flatMap((trace): boolean[] =>
-        projected.length > 0 && (trace.kind === 'undriven' || trace.kind === 'tapValue' && trace.node === node && trace.input === port) ? []
-          : [trace.kind === 'output' ? isListPort(trace.ref.node, 'output', trace.ref.port, next)
-            : trace.kind === 'tapValue' ? isListPort(trace.node, 'input', trace.input, next) : false]),
+      ...projected.map((input) => cardinalityOf(input.type) === 'list'),
+      ...traces.flatMap((trace): boolean[] => projected.length > 0 && (trace.kind === 'undriven' ||
+        trace.kind === 'tapValue' && trace.node === node && trace.input === port) ? []
+        : [trace.kind === 'output' ? isListPort(trace.ref.node, 'output', trace.ref.port, next)
+          : trace.kind === 'tapValue' ? isListPort(trace.node, 'input', trace.input, next) : false]),
     ]
     return arrivals.length > 0 && arrivals.every(Boolean)
   }
-  const formulaFact = (node: NodeId, text: string, context: FormulaContext): FormulaValue | undefined => {
+  const knownCount = (count: number): ListCountFact => ({ kind: 'known', count })
+  let activeCountFiles: Set<string> | undefined
+  const formulaFact = (node: NodeId, text: string, context: FormulaContext): { readonly value: FormulaValue; readonly asset: boolean } | undefined => {
+    let asset = false
     let unresolved = false
     const reading = new Set<string>()
     const checked = new Set<string>()
@@ -1375,13 +1433,15 @@ export function solveGraphTypes(
           const paths = path === undefined ? [] : [path]
           if (path !== undefined && context.scope.names.get(name)?.endsWith('[]') && !context.fixed?.has(name)) {
             const dot = path.lastIndexOf('.')
-            for (const key of context.values.groupKeys?.get(name.slice(0, name.lastIndexOf('.'))) ?? [])
+            for (const key of context.values.groupKeys?.get(name.slice(0, name.lastIndexOf('.'))) ?? []) {
               paths.push(`${path.slice(0, dot)}.${key}${path.slice(dot)}`)
+            }
           }
           for (const path of paths) {
             const parts = path.split('.')
-            for (let depth = 1; depth <= parts.length; depth++)
+            for (let depth = 1; depth <= parts.length; depth++) {
               if (!membershipKnown(node, countPaths.get(node)?.[parts.slice(0, depth).join('.')])) unresolved = true
+            }
           }
           if (fact === undefined || fact === 'linked' || fact === 'linked_type') return
           if (fact === 'linked_list') {
@@ -1390,25 +1450,43 @@ export function solveGraphTypes(
             if (cardinality !== 'unknown') facts.set(`linked_list(${name})`, cardinality === 'list')
             return
           }
+          if (fact === 'selected_variant') {
+            unresolved = true
+            return
+          }
           if (fact === 'list_count') {
-            const count = path === undefined || context.fixed?.has(name) || context.unknown?.has(name) || !isListPort(node, 'input', path)
+            const count = path === undefined || context.fixed?.has(name) || context.unknown?.has(name) ||
+              !isListPort(node, 'input', path)
               ? undefined : countOf(node, 'input', path)
-            if (count !== undefined) facts.set(`list_count(${name})`, BigInt(count))
+            if (count?.kind === 'known') facts.set(`list_count(${name})`, BigInt(count.count))
             else unresolved = true
-          } else unresolved = true
+            return
+          }
+          asset = true
+          if (fact !== 'filename' && fact !== 'kind') {
+            const digest = context.fileFactDigests?.get(name)
+            if (digest !== undefined) activeCountFiles?.add(digest)
+          }
+          const key = `${fact}(${name})`
+          const value = context.values.facts?.get(key)
+          if (value === undefined) unresolved = true
+          else facts.set(key, value)
         },
         read: (name, availability) => {
           const path = context.paths.get(name)
           const input = path === undefined ? undefined : countInputs.get(node)?.get(path)
           const inputs = context.fixed?.has(name) ? [] : input !== undefined ? [input] : context.scope.names.get(name)?.endsWith('[]')
-            ? [...countInputs.get(node)?.values() ?? []].filter(candidate => candidate.ancestry?.some(ancestor =>
-              path?.startsWith(`${ancestor.construct}.`) && candidate.address.port === `${ancestor.construct}.${ancestor.member}${path.slice(ancestor.construct.length)}`)) : []
+            ? [...countInputs.get(node)?.values() ?? []].filter((candidate) => candidate.ancestry?.some((ancestor) =>
+              path?.startsWith(`${ancestor.construct}.`) &&
+              candidate.address.port === `${ancestor.construct}.${ancestor.member}${path.slice(ancestor.construct.length)}`)) : []
           let pending = false
           for (const input of inputs) {
             if (input.automatic === undefined || checked.has(input.address.port)) continue
+            // Defaults and held lookup answers cannot establish a workflow count.
             const automatic = input.spec.automatic
             const address = input.address.port
-            if (reading.has(address) || automatic === undefined || !('formula' in automatic) || input.automaticContext === undefined) {
+            if (reading.has(address) ||
+                automatic === undefined || !('formula' in automatic) || input.automaticContext === undefined) {
               unresolved = true
               pending = true
               continue
@@ -1419,7 +1497,9 @@ export function solveGraphTypes(
             if (input.automatic.state !== 'worked-out' || result.kind !== 'value') {
               unresolved = true
               pending = true
-            } else checked.add(address)
+              continue
+            }
+            checked.add(address)
           }
           if (pending) return UNKNOWN
           const value = context.values.read === undefined ? context.values.values?.get(name) : context.values.read(name, availability)
@@ -1430,104 +1510,194 @@ export function solveGraphTypes(
     }
     try {
       const result = evaluate(text, context)
-      return unresolved || result.kind !== 'value' ? undefined : result.value
+      return unresolved || result.kind !== 'value' ? undefined : { value: result.value, asset }
     } catch (error) {
       if (error instanceof FormulaRefused) return undefined
       throw error
     }
   }
+  const formulaCount = (node: NodeId, text: string, context: FormulaContext): ListCountFact | undefined => {
+    const result = formulaFact(node, text, context)
+    if (result === undefined || (typeof result.value !== 'bigint' && typeof result.value !== 'number')) return undefined
+    const count = Number(result.value)
+    if (!Number.isSafeInteger(count) || count < 0) return undefined
+    return result.asset ? { kind: 'estimate', count, sources: ['asset'] } : knownCount(count)
+  }
   const checkingConditions = new Set<NonNullable<ElaboratedOutput['countConditions']>[number]>()
   const membershipKnown = (node: NodeId, conditions: ElaboratedOutput['countConditions']): boolean =>
-    (conditions ?? []).every(condition => {
+    (conditions ?? []).every((condition) => {
       if (checkingConditions.has(condition)) return false
       checkingConditions.add(condition)
       try {
-        const value = formulaFact(node, condition.formula, condition.context)
-        return value !== undefined && (condition.value === undefined || value === condition.value)
+        const result = formulaFact(node, condition.formula, condition.context)
+        return result?.asset === false && (condition.value === undefined || result.value === condition.value)
       } finally { checkingConditions.delete(condition) }
     })
-  const counts = new Map<string, number | undefined>()
+  const counts = new Map<string, ListCountFact | undefined>()
+  const countFiles = new Map<string, Set<string>>()
+  const countEstimateReads = new Map<string, { read: boolean }>()
+  let activeCountEstimateRead: { read: boolean } | undefined
+  const projectedCounts = new Map<string, (ListCountFact | undefined)[]>()
+  for (const input of options.projectedInputs ?? []) {
+    const key = JSON.stringify([input.to.node, input.to.port])
+    const arrivals = projectedCounts.get(key) ?? []
+    arrivals.push(input.itemCount === undefined ? input.itemCountEstimate : knownCount(input.itemCount))
+    projectedCounts.set(key, arrivals)
+  }
   const reading = new Set<string>()
-  const countOf = (node: NodeId, side: 'input' | 'output', port: string): number | undefined => {
+  let cycleVersion = 0
+  const countOf = (node: NodeId, side: 'input' | 'output', port: string): ListCountFact | undefined => {
     const key = JSON.stringify([node, side, port])
-    if (reading.has(key)) return undefined
+    if (reading.has(key)) {
+      cycleVersion += 1
+      return undefined
+    }
+    const parentFiles = activeCountFiles
+    const parentEstimateRead = activeCountEstimateRead
+    let fact = counts.get(key)
     if (!counts.has(key)) {
       reading.add(key)
-      try { counts.set(key, readCount(node, side, port)) }
-      finally { reading.delete(key) }
+      activeCountFiles = new Set()
+      countFiles.set(key, activeCountFiles)
+      activeCountEstimateRead = { read: false }
+      countEstimateReads.set(key, activeCountEstimateRead)
+      const started = cycleVersion
+      try {
+        fact = readCount(node, side, port)
+        // A back edge can hide files found later by an ancestor. Revisit
+        // that traversal instead of caching its incomplete dependencies.
+        if (started === cycleVersion) counts.set(key, fact)
+      } finally {
+        activeCountFiles = parentFiles
+        activeCountEstimateRead = parentEstimateRead
+        reading.delete(key)
+      }
     }
-    return counts.get(key)
+    for (const digest of countFiles.get(key) ?? []) parentFiles?.add(digest)
+    if (countEstimateReads.get(key)?.read && parentEstimateRead !== undefined) parentEstimateRead.read = true
+    return fact
   }
-  const readCount = (node: NodeId, side: 'input' | 'output', port: string): number | undefined => {
+  const readCount = (node: NodeId, side: 'input' | 'output', port: string): ListCountFact | undefined => {
     const data = def.nodes[node]
-    if (data === undefined || data.mode !== undefined && data.mode !== 'active') return undefined
+    if (data === undefined || (data.mode !== undefined && data.mode !== 'active')) return undefined
     if (side === 'input') {
+      if (inactiveInputs.has(JSON.stringify([node, port]))) return undefined
       const input = countInputs.get(node)?.get(port)
       if (input === undefined || !membershipKnown(node, input.countConditions)) return undefined
-      const projected = (options.projectedInputs ?? []).filter(input => input.to.node === node && input.to.port === port)
-      const results = [...projected.map(input => input.itemCount),
-        ...traceEndpointAll(def, { node, tap: asPortId(port) }, reroutes).flatMap((trace): (number | undefined)[] => {
-          if (trace.kind === 'output') return [countOf(trace.ref.node, 'output', trace.ref.port)]
-          if (trace.kind === 'undriven' && projected.length > 0) return []
-          if (trace.kind !== 'tapValue') return [undefined]
-          if (trace.node !== node || trace.input !== port) return [countOf(trace.node, 'input', trace.input)]
-          if (projected.length > 0 || connectivityOf(node).isInputConnected(port)) return []
-          const value = Object.hasOwn(data.values, port) ? data.values[port] : input.derivedValue ??
-            (input.spec.widget === undefined ? input.spec.ext?.['default'] : effectiveWidgetDefault(input.spec.widget))
-          if (value === undefined || value === null) return [undefined]
-          return [cardinalityOf(portTypeOf(node, side, port) ?? input.spec.type) === 'list' || input.spec.acceptsList && Array.isArray(value)
-            ? Array.isArray(value) ? value.length : undefined : 1]
-        })]
-      return results.length > 0 && results.every(count => count === results[0]) ? results[0] : undefined
+      const projected = projectedCounts.get(JSON.stringify([node, port])) ?? []
+      for (const input of options.projectedInputs ?? []) {
+        if (input.to.node === node && input.to.port === port) {
+          for (const digest of input.countFiles ?? []) activeCountFiles?.add(digest)
+          if ((input.countEstimateRead || input.itemCountEstimate !== undefined) && activeCountEstimateRead !== undefined)
+            activeCountEstimateRead.read = true
+        }
+      }
+      const traces = traceEndpointAll(def, { node, tap: asPortId(port) }, reroutes)
+      const results = [...projected, ...traces.flatMap((trace): (ListCountFact | undefined)[] => {
+        if (trace.kind === 'output') return [countOf(trace.ref.node, 'output', trace.ref.port)]
+        if (trace.kind === 'undriven' && projected.length > 0) return []
+        if (trace.kind !== 'tapValue') return [undefined]
+        if (trace.node !== node || trace.input !== port) return [countOf(trace.node, 'input', trace.input)]
+        // An arriving occurrence value replaces the inner widget's value,
+        // even when its producer's count is not known.
+        if (projected.length > 0 || connectivityOf(node).isInputConnected(port)) return []
+        const value = Object.hasOwn(data.values, port) ? data.values[port] : input.derivedValue ??
+          (input.spec.widget === undefined ? input.spec.ext?.['default'] : effectiveWidgetDefault(input.spec.widget))
+        if (value === undefined || value === null) return [undefined]
+        if (cardinalityOf(portTypeOf(node, side, port) ?? input.spec.type) === 'list' || input.spec.acceptsList && Array.isArray(value)) return [Array.isArray(value) ? knownCount(value.length) : undefined]
+        return [knownCount(1)]
+      })]
+      return combineListCountFacts(results)
     }
     const item = countOutputs.get(node)?.get(port)
     const output = item?.spec
-    if (output === undefined || output.optional || !membershipKnown(node, item?.countConditions)) return undefined
+    if (output === undefined || output.optional) return undefined
     const type = portTypeOf(node, side, port)
     if (type === undefined) return undefined
     const cardinality = cardinalityOf(type)
-    if (cardinality === 'scalar') return 1
+    if (cardinality === 'scalar') return membershipKnown(node, item?.countConditions) ? knownCount(1) : undefined
     if (cardinality !== 'list') return undefined
-    // Forwarded declaration defaults are not this concrete occurrence's inputs.
-    if (subgraphDefIdOf(data.type) !== undefined && options.outputListCountOf !== undefined)
-      return options.outputListCountOf(node, port)
+    for (const digest of options.outputListCountFilesOf?.(node, port) ?? []) activeCountFiles?.add(digest)
+    if (options.outputListCountEstimateReadOf?.(node, port) && activeCountEstimateRead !== undefined)
+      activeCountEstimateRead.read = true
+    const heldEstimate = () => {
+      const held = options.outputListCountEstimateOf?.(node, port)
+      if (held !== undefined && activeCountEstimateRead !== undefined) activeCountEstimateRead.read = true
+      return held
+    }
+    if (!membershipKnown(node, item?.countConditions)) return heldEstimate()
+    // A forwarded formula's captured defaults are not this occurrence's inputs.
+    if (subgraphDefIdOf(data.type) !== undefined && options.outputListCountOf !== undefined) {
+      const exact = options.outputListCountOf(node, port)
+      return exact === undefined ? heldEstimate() : knownCount(exact)
+    }
     const source = output.listCount
-    if (typeof source === 'number') return source
-    if (source === undefined) return options.outputListCountOf?.(node, port)
+    if (typeof source === 'number') return knownCount(source)
+    if (source === undefined) {
+      const exact = options.outputListCountOf?.(node, port)
+      return exact === undefined ? heldEstimate() : knownCount(exact)
+    }
     if ('formula' in source) {
-      const value = item?.countContext === undefined ? undefined : formulaFact(node, source.formula, item.countContext)
-      const count = typeof value === 'bigint' || typeof value === 'number' ? Number(value) : NaN
-      return Number.isSafeInteger(count) && count >= 0 ? count : undefined
+      const formula = item?.countContext === undefined ? undefined : formulaCount(node, source.formula, item.countContext)
+      const held = heldEstimate()
+      return formula === undefined ? held : held === undefined ? formula : combineListCountFacts([formula, held])
     }
     if (source.group === undefined) return countOf(node, 'input', source.input)
-    if (!membershipKnown(node, countPaths.get(node)?.[source.group])) return undefined
-    const group = [...scopeRowsOf(schemas.get(node)!.body)].find(row => row.kind === 'group' && row.id === source.group)
+    if (!membershipKnown(node, countPaths.get(node)?.[source.group])) return heldEstimate()
+    const group = [...scopeRowsOf(schemas.get(node)!.body)].find((row) => row.kind === 'group' && row.id === source.group)
     if (group?.kind !== 'group') return undefined
     let total = 0
+    const sources = new Set<'asset' | 'last-run'>()
+    let estimated = false
+    let unknown = false
     const members = new Set<string>()
     for (const [path, input] of countInputs.get(node) ?? []) {
-      const member = input.ancestry?.find(ancestor => ancestor.construct === source.group)
-      if (member === undefined || path !== `${source.group}.${member.member}${group.value === undefined ? `.${source.input}` : ''}`) continue
+      const member = input.ancestry?.find((ancestor) => ancestor.construct === source.group)
+      if (member === undefined) continue
+      const expected = `${source.group}.${member.member}${group.value === undefined ? `.${source.input}` : ''}`
+      if (path !== expected) continue
       members.add(member.member)
       const traces = traceEndpointAll(def, { node, tap: asPortId(path) }, reroutes)
-      if (input.spec.optional && traces.length === 1 && traces[0]?.kind === 'tapValue' && traces[0].node === node && traces[0].input === path &&
-          !Object.hasOwn(data.values, path) && !connectivityOf(node).isInputConnected(path) &&
-          !(options.projectedInputs ?? []).some(input => input.to.node === node && input.to.port === path) &&
+      if (input.spec.optional && traces.length === 1 && traces[0]?.kind === 'tapValue' &&
+          traces[0].node === node && traces[0].input === path && !Object.hasOwn(data.values, path) &&
+          !connectivityOf(node).isInputConnected(path) &&
+          !projectedCounts.has(JSON.stringify([node, path])) &&
           input.derivedValue === undefined && input.spec.widget === undefined && input.spec.ext?.['default'] === undefined) continue
       const count = countOf(node, 'input', path)
-      if (count === undefined) return undefined
-      total += count
-      if (!Number.isSafeInteger(total)) return undefined
+      if (count === undefined) { unknown = true; continue }
+      total += count.count
+      if (count.kind === 'estimate') {
+        estimated = true
+        for (const source of count.sources) sources.add(source)
+      }
+      if (!Number.isSafeInteger(total)) unknown = true
     }
-    return members.size < group.minMembers ? undefined : total
+    return unknown || members.size < group.minMembers ? undefined : estimated
+      ? { kind: 'estimate', count: total, sources: [...sources] } : knownCount(total)
+  }
+  const exactCountOf = (node: NodeId, side: 'input' | 'output', port: string): number | undefined => {
+    const fact = countOf(node, side, port)
+    return fact?.kind === 'known' ? fact.count : undefined
   }
 
   return {
     resolutionOf: (node, templateId) => vars.resolutionOf(varKeyOf(node, templateId)),
     portTypeOf,
     incomingCardinalityOf,
-    itemCountOf: countOf,
-    listCountOf: (node, side, port) => isListPort(node, side, port) ? countOf(node, side, port) : undefined,
+    inputIsInactive: (node, port) => inactiveInputs.has(JSON.stringify([node, port])),
+    itemCountOf: exactCountOf,
+    listCountOf: (node, side, port) => isListPort(node, side, port) ? exactCountOf(node, side, port) : undefined,
+    listCountFactOf: (node, side, port) => isListPort(node, side, port) ? countOf(node, side, port) : undefined,
+    listCountFilesOf: (node, side, port) => {
+      if (!isListPort(node, side, port)) return []
+      countOf(node, side, port)
+      return [...countFiles.get(JSON.stringify([node, side, port])) ?? []]
+    },
+    listCountEstimateReadOf: (node, side, port) => {
+      if (!isListPort(node, side, port)) return false
+      countOf(node, side, port)
+      return countEstimateReads.get(JSON.stringify([node, side, port]))?.read ?? false
+    },
     fanTypeOf: (item, namespaceVariables) => {
       const index = fans.get(item)
       if (index === undefined) return undefined

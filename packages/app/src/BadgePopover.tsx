@@ -69,7 +69,7 @@ export function BadgePopover(props: {
             <>
               <div class="badge-popover-title">Subgraph: {info().name}</div>
               <p class="badge-popover-line">
-                definition {info().defId}, {info().nodeCount} nodes (shared; edits affect all instances)
+                {message(info().nodeCount === 1 ? 'badge.subgraph.oneNode' : 'badge.subgraph.nodes', { count: info().nodeCount })}
               </p>
               <ProductButton size="compact"
                 data-testid="badge-open-subgraph"

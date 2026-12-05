@@ -44,10 +44,13 @@ describe('import destination', () => {
     const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
     try {
       await flush()
-      expect(document.body.textContent).toBe('')
+      expect(document.querySelector('[data-testid="upload-destination-folder"]')).not.toBeNull()
+      expect(document.querySelector('[data-testid="upload-destination-remember"]')).not.toBeNull()
+      expect(document.body.textContent).toContain('Checking folders...')
       expect(available).toBe(false)
       settingsReady(); await flush()
-      expect(document.body.textContent).toBe('')
+      expect(document.body.textContent).toContain('Checking folders...')
+      expect(available).toBe(false)
       locationsReady(); await flush()
       expect(available).toBe(true)
       const field = document.querySelector<HTMLInputElement>('[data-testid="upload-destination-folder"]')!
@@ -83,7 +86,8 @@ describe('import destination', () => {
       settingsGate = new Promise<void>((resolve) => { settingsReady = resolve })
       locationsGate = new Promise<void>((resolve) => { locationsReady = resolve })
       connection.principalGeneration.set(1)
-      expect(document.querySelector('[data-testid="upload-destination-folder"]')).toBeNull()
+      expect(document.querySelector('[data-testid="upload-destination-mount"]')).toBeNull()
+      expect(document.body.textContent).toContain('Checking folders...')
       settingsReady(); locationsReady(); await flush()
       expect(document.querySelector<HTMLInputElement>('[data-testid="upload-destination-folder"]')?.value).toBe('unsaved-draft')
     } finally { dispose() }

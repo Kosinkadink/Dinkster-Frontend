@@ -48,10 +48,15 @@ export type ProductModelDownloadRow = {
       readonly initiallyExpanded?: boolean
     }
   | {
-      readonly state: 'needs' | 'failed'
+      readonly state: 'needs'
+      readonly reason: string
+      readonly action?: RowAction
+      readonly details?: JSX.Element
+    }
+  | {
+      readonly state: 'failed'
       readonly reason: string
       readonly action: RowAction
-      readonly details?: JSX.Element
     }
   | {
       readonly state: 'waiting' | 'downloading' | 'checking'
@@ -93,7 +98,7 @@ function ModelRow(props: { readonly row: ProductModelDownloadRow }) {
   }
   createEffect(() => {
     void props.row.name
-    void needs()?.action.label
+    void needs()?.action?.label
     queueMicrotask(placeAction)
   })
   onMount(() => {
@@ -143,15 +148,11 @@ function ModelRow(props: { readonly row: ProductModelDownloadRow }) {
             </For>
           </strong>
           <span class="dinkster-model-download-meta">
-            <Show when={needs()}>
-              {(entry) => (
-                <span class="dinkster-model-download-reason">
-                  {entry().reason} -{' '}
-                </span>
-              )}
-            </Show>
             {props.row.metadata}
           </span>
+          <Show when={needs()}>
+            {(entry) => <span class="dinkster-model-download-reason">{entry().reason}</span>}
+          </Show>
         </div>
         <Show when={props.row.folder}>
           {(folder) => (
@@ -178,15 +179,15 @@ function ModelRow(props: { readonly row: ProductModelDownloadRow }) {
             />
           )}
         </Show>
-        <Show when={needs()}>
+        <Show when={needs()?.action}>
           {(entry) => (
             <ProductButton
               density="panel"
-              icon={entry().action.icon}
-              disabled={entry().action.disabled === true}
-              onClick={() => entry().action.onClick()}
+              icon={entry().icon}
+              disabled={entry().disabled === true}
+              onClick={() => entry().onClick()}
             >
-              {entry().action.label}
+              {entry().label}
             </ProductButton>
           )}
         </Show>
