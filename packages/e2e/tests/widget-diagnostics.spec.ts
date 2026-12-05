@@ -264,6 +264,7 @@ test('a stored value of the wrong JSON shape reports badValue instead of crashin
   // A hand-edited document can store anything; the kind's valueSchema gate
   // must catch the shape mismatch BEFORE validate() sees the value.
   await openFixture(page, { count: 'not a number' })
+  await openRailPanel(page, 'Problems')
   await expect(problems(page)).toContainText('count The saved value does not fit this field.')
 })
 

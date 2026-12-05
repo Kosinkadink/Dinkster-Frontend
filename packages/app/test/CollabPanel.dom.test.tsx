@@ -64,6 +64,7 @@ function mount(options: {
   readonly sessions?: readonly CollabSessionDescriptor[]
   readonly current?: CollabTabState
   readonly list?: () => Promise<readonly CollabSessionDescriptor[]>
+  readonly boardList?: () => Promise<readonly CollabSessionDescriptor[]>
   readonly join?: (sessionId: string) => Promise<string | undefined>
   readonly end?: (tabId: string) => Promise<string | undefined>
   readonly tab?: 'none'
@@ -77,7 +78,10 @@ function mount(options: {
   const collabTabs = createCoreSignal<ReadonlyMap<string, CollabTabState>>(
     options.current === undefined ? new Map() : new Map([[tab.id, options.current]]),
   )
-  const list = vi.fn(options.list ?? (async () => options.sessions ?? []))
+  const workflowList = options.list ?? (async () => options.sessions ?? [])
+  const list = vi.fn((source?: 'workflow' | 'board'): Promise<readonly CollabSessionDescriptor[]> => options.boardList
+    ? AppState.prototype.listCollabSessions.call(app, source)
+    : workflowList())
   const join = vi.fn(options.join ?? (async () => undefined))
   const leave = vi.fn((tabId: string) => {
     const next = new Map(collabTabs.get())
@@ -91,13 +95,14 @@ function mount(options: {
   const requestClose = vi.fn()
   const settings = new SettingsRegistry(undefined)
   settings.register({ id: 'canvas.grid.visible', name: 'Show canvas grid', type: 'boolean', defaultValue: true })
-  settings.register({ id: 'features.board.enabled', name: 'Enable Boards', type: 'boolean', defaultValue: false })
+  settings.register({ id: 'features.board.enabled', name: 'Enable Boards', type: 'boolean', defaultValue: options.boardList !== undefined })
   const backend = { baseUrl: 'http://collab.test', connection: { principalGeneration: createCoreSignal(0) } }
   const app = {
     tabs,
     activeTabId,
     collabTabs,
-    boards: { entries: createCoreSignal([]) },
+    boards: { entries: createCoreSignal([]), discover: options.boardList },
+    collabTransport: { list: workflowList },
     backends: createCoreSignal([]),
     backendsTick: createCoreSignal(0),
     collabActorId: 'local-actor-with-a-deliberately-long-identity',
@@ -378,9 +383,44 @@ describe('CollabPanel', () => {
 
     const failed = mount({ list: async () => { throw new RequestFailure('GET', '/api/sessions', 503, 'backend unavailable') } })
     await flush()
-    expect(failed.root.querySelector('[data-testid="collab-list-error"]')?.textContent).toContain('Shared sessions could not be loaded')
-    expect(failed.root.querySelector('[data-testid="collab-list-error"]')?.getAttribute('role')).toBe('alert')
+    expect(failed.root.querySelector('[data-testid="collab-list-error"]')?.textContent).toContain('Could not load shared workflows')
+    expect(failed.root.querySelector('[data-testid="collab-list-error"] [role="alert"]')).not.toBeNull()
     expect(failed.root.querySelector('[data-testid="collab-empty"]')).toBeNull()
+  })
+
+  it('publishes either answered session source before its sibling and retains it through failure and recovery', async () => {
+    for (const late of ['workflow', 'board'] as const) {
+      let answer = deferred<readonly CollabSessionDescriptor[]>()
+      const workflow = descriptor('workflow-session')
+      const board = { ...descriptor('board-session'), documentKind: 'board' as const, title: 'Shared Board' }
+      const mounted = mount({
+        list: () => late === 'workflow' ? answer.promise : Promise.resolve([workflow]),
+        boardList: () => late === 'board' ? answer.promise : Promise.resolve([board]),
+      })
+      await nextTask()
+      const readyId = late === 'workflow' ? board.sessionId : workflow.sessionId
+      const ready = mounted.root.querySelector(`[data-session-id="${readyId}"]`)
+      expect(ready).not.toBeNull()
+      expect(mounted.root.querySelectorAll('[data-testid="collab-session"]')).toHaveLength(1)
+      expect(mounted.root.querySelector('[data-testid="collab-empty"]')).toBeNull()
+      answer.reject(new Error('private source error'))
+      await nextTask()
+      expect(mounted.root.querySelector(`[data-session-id="${readyId}"]`)).toBe(ready)
+      expect(mounted.root.querySelector('[data-testid="collab-list-error"]')).not.toBeNull()
+      expect(mounted.root.textContent).not.toContain('private source error')
+      expect(mounted.root.querySelector('[data-testid="collab-empty"]')).toBeNull()
+      answer = deferred()
+      mounted.root.querySelector<HTMLButtonElement>('[data-testid="collab-list-error"] button')!.click()
+      await nextTask()
+      expect(mounted.root.querySelector(`[data-session-id="${readyId}"]`)).toBe(ready)
+      answer.resolve([late === 'workflow' ? workflow : board])
+      await nextTask()
+      expect(mounted.root.querySelectorAll('[data-testid="collab-session"]')).toHaveLength(2)
+      expect(mounted.root.querySelector(`[data-session-id="${readyId}"]`)).toBe(ready)
+      expect(mounted.root.querySelector('[data-testid="collab-list-error"]')).toBeNull()
+      mounted.unmount()
+      mounted.root.remove()
+    }
   })
 
   it('presents authoritative statuses, long identities, and bounded participant overflow', async () => {

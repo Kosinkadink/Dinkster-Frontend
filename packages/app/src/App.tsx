@@ -568,6 +568,7 @@ export function App(props: {
   const boardForTab = (id: string) => boards().find((entry) => `page:board:${entry.id}` === id)
   const executions = useSignal(app.store.executions)
   const problems = useSignal(app.problems)
+  const editFailure = useSignal(app.editFailure)
   const solveDiagnostics = useSignal(app.solveDiagnostics)
   const logs = useSignal(app.logs)
   const overlayPins = useSignal(app.overlayPins)
@@ -3565,6 +3566,15 @@ export function App(props: {
               <div class="canvas-library-error-banner dinkster-root" data-testid="library-error-banner">
                 <ProductErrorBanner onDismiss={dismissLibraryError}>
                   {problem()}
+                </ProductErrorBanner>
+              </div>
+            )}
+          </Show>
+          <Show when={paneActiveTab()?.id === editFailure()?.tabId && editFailure()}>
+            {(failure) => (
+              <div class="canvas-library-error-banner dinkster-root" data-testid="edit-error-banner">
+                <ProductErrorBanner onDismiss={() => app.editFailure.set(undefined)}>
+                  {failure().message}
                 </ProductErrorBanner>
               </div>
             )}

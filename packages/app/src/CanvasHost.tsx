@@ -11631,7 +11631,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           <WidgetEditor
             app={props.app}
             ed={ed}
-            dispatchEdit={(invocation) => props.app.dispatchEditInBackground(ed.tab, invocation)}
+            dispatchEdit={(invocation, reportFailure) => props.app.dispatchEditInBackground(ed.tab, invocation, reportFailure)}
             boundary={canvasEl.parentElement!}
             viewport={editorViewport}
             previewValue={(value) => setWidgetDraft((current) => value === undefined

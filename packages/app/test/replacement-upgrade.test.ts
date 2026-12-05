@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildDinksterRegistry, type MountSettings } from '@dinkster/client'
 import { storedSaveTargetFixes, serializeSelection, type CommandOutcome, type DinksterNodesPayload, type JsonObject } from '@dinkster/core'
 import { pasteClipboardIntoTab } from '../src/clipboard-paste.js'
-import { AppState } from '../src/app-state.js'
+import { AppState, restoreNavigation } from '../src/app-state.js'
 import { createActionHost } from '../src/button-presses.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 
@@ -367,6 +367,8 @@ describe('native open-time replacement', () => {
     params.value = 'pixels'
     const second = app.dispatchEditInBackground(tab, backToPixels)
     await started
+    const submittedCompanions = [...app.editCompanions]
+    app.editCompanions.clear()
     expect(values()).toEqual(original)
     expect(app.pendingEdits.get().get(tab.store)?.map((edit) => (edit.params as JsonObject).value)).toEqual(['percent', 'pixels'])
     expect(app.pendingStoredValue(tab, 'g0', 'first', 'unit')).toBe('pixels')
@@ -374,6 +376,7 @@ describe('native open-time replacement', () => {
     expect((await first).ok).toBe(true)
     expect((await second).ok).toBe(true)
     expect(values()).toEqual({ unit: 'pixels', amount: 120, offset: 187, remembered: 60 })
+    for (const companion of submittedCompanions) app.editCompanions.add(companion)
     expect(app.pendingEdits.get().has(tab.store)).toBe(false)
     expect(tab.store.undo()).toBe(true)
     expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127, remembered: 120 })
@@ -459,8 +462,9 @@ describe('native open-time replacement', () => {
     tab.instancePath.set([...tab.instancePath.get()])
     expect(redo.enabled!()).toBe(true)
     redo.run()
-    expect(values()).toEqual({ unit: 'pixels', amount: 120, offset: 187, remembered: 60 })
     expect((await abandoned).ok).toBe(false)
+    await vi.waitFor(() => expect(app.pendingEdits.get().has(tab.store)).toBe(false))
+    expect(values()).toEqual({ unit: 'pixels', amount: 120, offset: 187, remembered: 60 })
 
     const cancelled = app.dispatchEditInBackground(tab, { command: 'node.setValue', params: { ...params, value: 'percent' } })
     undo.run()
@@ -590,9 +594,30 @@ describe('native open-time replacement', () => {
         const tab = app.activeTab()!
         const before = tab.store.doc
         const edit = { command: 'dynamic.selectOption', params: { graphId: 'g0', nodeId: 'first', construct: 'choice', option: 'edges' } }
-        const outcome = background ? await app.prepareEditInBackground(tab, edit) : await app.dispatchEditTo(tab, edit)
+        let outcome: CommandOutcome
+        if (background) {
+          restoreNavigation(tab, ['g0', 'outer', 'inner'], ['first', 'use'])
+          const prepare = tab.store.prepareDispatchAsync!.bind(tab.store)
+          let release!: () => void
+          let began!: () => void
+          const blocked = new Promise<void>((resolve) => { release = resolve })
+          const started = new Promise<void>((resolve) => { began = resolve })
+          let hold = true
+          const gate = vi.spyOn(tab.store as { prepareDispatchAsync: typeof prepare }, 'prepareDispatchAsync').mockImplementation((invocation, evaluate) =>
+            prepare(invocation, async (...args) => {
+              if (hold) { hold = false; began(); await blocked }
+              return evaluate(...args)
+            }))
+          const pending = app.dispatchEditInBackground(tab, edit)
+          await started
+          restoreNavigation(tab, ['g0', 'outer', 'inner'], ['second', 'use'])
+          expect(tab.store.doc).toEqual(before)
+          release()
+          outcome = await pending
+          gate.mockRestore()
+          restoreNavigation(tab, ['g0'], [])
+        } else outcome = await app.dispatchEditTo(tab, edit)
         expect(outcome.ok).toBe(true)
-        if (background && outcome.ok && 'commit' in outcome) expect(outcome.commit().ok).toBe(true)
         expect(app.problems.get().filter((problem) => problem.code === 'onEdit.result')).toEqual([])
         const after = tab.store.doc
         expect(after.graphs.g0!.nodes.first!.dynamic?.choice?.selected).toBe('edges')
@@ -640,6 +665,17 @@ describe('native open-time replacement', () => {
           } })
           expect(tab.store.doc.graphs.g0!.nodes.first!.values['choice.amount']).toBe(207)
           expect(tab.store.doc.graphs.g0!.nodes.first!.values['choice.remaining']).toBe(113)
+        }
+        if (background) {
+          restoreNavigation(tab, ['g0', 'outer', 'inner'], ['first', 'use'])
+          const pending = app.dispatchEditInBackground(tab, edit)
+          expect(tab.store.dispatch({ command: 'node.remove', params: { graphId: 'g0', nodeIds: ['first'] } }).ok).toBe(true)
+          const removed = tab.store.doc
+          expect((await pending).ok).toBe(false)
+          expect(tab.store.doc).toBe(removed)
+          expect(app.editFailure.get()?.message).toBe('Could not apply that change. Nothing changed. Try again.')
+          expect(app.problems.get().some((problem) => problem.code === 'command.candidate.stale')).toBe(false)
+          restoreNavigation(tab, ['g0'], [])
         }
       }
     }
