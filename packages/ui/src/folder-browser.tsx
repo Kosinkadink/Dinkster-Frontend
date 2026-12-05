@@ -2,6 +2,7 @@ import { ProductScrollbar } from './scroll.js'
 import { For, Show, createSignal, onCleanup, onMount } from 'solid-js'
 import ArrowUp from 'lucide-solid/icons/arrow-up'
 import Check from 'lucide-solid/icons/check'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import X from 'lucide-solid/icons/x'
 import Folder from 'lucide-solid/icons/folder'
 import { formatByteSize } from '@dinkster/core'
@@ -12,7 +13,7 @@ import {
   ProductIconButton,
   ProductTextInput,
 } from './controls.js'
-import { ProductDialog } from './messages.js'
+import { ProductDialog, ProductPanelMessage } from './messages.js'
 import { ProductLoading } from './layout.js'
 import {
   createPageLoad,
@@ -73,6 +74,7 @@ export function ProductFolderDialog(props: {
   let nameField: HTMLInputElement | undefined
   let generation = 0
   let read: AbortController | undefined
+  let lastOpen = { path: '', nearest: true }
   onCleanup(() => {
     generation++
     read?.abort()
@@ -84,6 +86,7 @@ export function ProductFolderDialog(props: {
   }
 
   const show = async (path: string, nearest = false) => {
+    lastOpen = { path, nearest }
     const request = ++generation
     read?.abort()
     const controller = new AbortController()
@@ -277,7 +280,7 @@ export function ProductFolderDialog(props: {
               />
             </div>
           </div>
-          <Show when={error()}>
+          <Show when={listing() ? error() : undefined}>
             {(detail) => <ProductFieldError>{detail()}</ProductFieldError>}
           </Show>
           <div
@@ -302,6 +305,28 @@ export function ProductFolderDialog(props: {
               <div class="dinkster-page-load-loading">
                 <ProductLoading label={strings.loading} />
               </div>
+            </Show>
+            <Show when={!busy() && !listing() && error()}>
+              {(detail) => (
+                <div class="dinkster-page-load-loading">
+                  <ProductPanelMessage
+                    tone="error"
+                    message={detail()}
+                    action={
+                      <ProductButton
+                        density="panel"
+                        icon={RotateCcw}
+                        disabled={busy()}
+                        onClick={() => {
+                          void show(lastOpen.path, lastOpen.nearest)
+                        }}
+                      >
+                        {strings.tryAgain}
+                      </ProductButton>
+                    }
+                  />
+                </div>
+              )}
             </Show>
             <Show when={newName() !== undefined}>
               <div class="dinkster-folder-new">

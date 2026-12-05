@@ -1134,7 +1134,7 @@ export function withPendingSceneEdits(scene: Scene, edits: readonly CommandInvoc
         layout = projectNodeLayoutWidth(projectNodeLayoutHeight(layout, size.height, defaultTokens), width)
       } else {
         const width = Math.max(layout.minWidth, size.width)
-        const height = Math.max(layout.minHeight, size.height)
+        const height = Math.max(layout.minHeight, size.height + node.frame.stripHeight + (node.frame.headerExtra ?? 0))
         const widthDelta = width - layout.width
         if (width !== layout.width || height !== layout.height) {
           layout = {
@@ -1828,10 +1828,10 @@ export function buildScene(input: BuildSceneInput): Scene {
           ...(occurrenceDynamic !== undefined ? { dynamic: occurrenceDynamic } : {}),
           ...(occurrenceControllers !== undefined ? { controllers: occurrenceControllers } : {}),
         }
-    const schema = resolveNode(input.graphId, occurrenceNode, sourcePath)
+    const schema = resolveNode.displayOf(input.graphId, occurrenceNode, sourcePath)
     // A subgraph whose own interface cannot be worked out has a known reason:
     // it is this node's error, and the node is not drawn as unrecognized.
-    const failure = schema ? [] : resolveNode.failureOf(input.graphId, occurrenceNode, sourcePath)
+    const failure = resolveNode.failureOf(input.graphId, occurrenceNode, sourcePath)
     for (const diagnostic of failure) {
       const anchored = { ...diagnostic, origin: 'compile' as const, refs: [{ graphId: input.graphId, nodeId: node.id }] }
       fieldDiagnostics.set(JSON.stringify(anchored), anchored)
@@ -3598,11 +3598,12 @@ export function frameBoundaryGrowthCommands(
   for (const [id, grown] of bounds) {
     const node = scene.nodes.find((node) => node.id === id)!
     const frame = node.frame!
+    const topOffset = frame.stripHeight + (frame.headerExtra ?? 0)
     commands.push({ command: 'view.setNodeSize', params: {
       graphId: node.source?.graphId ?? scene.graphId, nodeId: node.source?.nodeId ?? node.id,
-      position: { x: grown.x - (node.source?.offsetX ?? 0), y: grown.y - (node.source?.offsetY ?? 0) },
-      size: { width: grown.width, height: grown.height },
-      origin: { x: frame.offsetX - grown.x, y: frame.offsetY - grown.y },
+      position: { x: grown.x - (node.source?.offsetX ?? 0), y: grown.y - (node.source?.offsetY ?? 0) + topOffset },
+      size: { width: grown.width, height: grown.height - topOffset },
+      origin: { x: frame.offsetX - grown.x, y: frame.offsetY - grown.y - topOffset },
     } })
   }
   return commands

@@ -12,6 +12,7 @@ test('a sandbox refusal opens its installation without changing settings and hid
   await page.route('**/supervisor/**', (route) => {
     const url = new URL(route.request().url())
     if (url.pathname === '/supervisor/status') return route.fulfill({ json: status })
+    if (url.pathname === '/supervisor/projects/default/installation') return route.fulfill({ json: { root } })
     if (url.pathname === '/supervisor/installations') return route.fulfill({ json: {
       installations: [{ root: '/installs/Stable' }, { root }],
     } })

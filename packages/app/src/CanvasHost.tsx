@@ -8,7 +8,7 @@
  * links) lives in the controller/renderer overlay, never in the document.
  */
 
-import { createEffect, createMemo, createSignal as createSolidSignal, on, onCleanup, onMount, Show, For, Index, Switch, Match, untrack, type JSX } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal as createSolidSignal, on, onCleanup, onMount, Show, For, Index, Switch, Match, untrack, type JSX } from 'solid-js'
 import { classifyLibraryChange, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PreviewData } from '@dinkster/client'
 import {
   autoSpecialization,
@@ -29,6 +29,7 @@ import {
   hoveredNodeAt,
   InteractionController,
   commandForScene,
+  planNodeDrop,
   linkDropDestination,
   placementDestination,
   frameInsertionGrowthCommands,
@@ -78,7 +79,6 @@ import {
   type NodePreview,
   type OccurrenceLinkIntention,
   type OccurrenceMutationPlanner,
-  type BoundaryExposureSource,
   type ButtonPaint,
   type ButtonPaintMap,
   type NodeBadge,
@@ -1114,27 +1114,6 @@ export function selectionDeleteInvocation(args: {
     : { command: 'batch', params: { invocations } } as unknown as CommandInvocation
 }
 
-export function reportBoundaryExposureRefusal(args: {
-  readonly tabId: string | undefined
-  readonly reportProblems: (tabId: string, diagnostics: readonly Diagnostic[]) => void
-  readonly source: BoundaryExposureSource
-  readonly side: 'inputs' | 'outputs'
-}): void {
-  if (args.tabId === undefined) return
-  const producer = args.source.kind === 'widgetTap'
-    ? `widget tap '${args.source.node}.${args.source.tap}'`
-    : `${args.source.kind} '${args.source.id}'`
-  const reason = args.source.kind === 'widgetTap'
-    ? 'widget taps are output bindings only'
-    : 'structural producers require stamped public output types'
-  args.reportProblems(args.tabId, [diag(
-    'warning',
-    'command',
-    'boundary.structuralProducerUnsupported',
-    `Cannot expose ${producer} on boundary ${args.side}: ${reason}`,
-  )])
-}
-
 function NodeMediaWorld(props: { readonly rect: EditorWorldRect; readonly scale: number; readonly children: JSX.Element }) {
   return <div class="node-media-world" style={{
     width: `${props.rect.width / props.scale}px`,
@@ -1883,6 +1862,32 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     if (wire?.read === undefined) gestureRefusalTimer = setTimeout(() => dismissRefusal(), 4_000)
   }
 
+  const showWireRefusal = (diagnostics: readonly Diagnostic[], pin: WireDropPin, types?: { readonly from: TypeExpr; readonly to: TypeExpr }): void => {
+    const diagnostic = diagnostics[0]
+    if (diagnostic === undefined) return
+    if (diagnostic.code === 'Frozen') { showGestureRefusal(diagnostics); return }
+    const tab = activeTab()
+    const names = tab === undefined ? undefined : props.app.registryForTab(tab)?.typeDisplayNames
+    const text = diagnostic.code === 'wire.typeRefused' && types !== undefined
+      ? `Expected ${typeProblemWords(types.to, 'value', names)}; got ${typeProblemWords(types.from, 'value', names)}.`
+      : message(diagnostic.code === 'wire.direction' ? 'canvas.wire.direction'
+        : diagnostic.code === 'link.selfLoop' ? 'canvas.wire.selfLoop'
+        : diagnostic.code === 'boundary.duplicateBind' ? 'canvas.wire.boundaryDriven'
+        : diagnostic.code === 'occurrence.topology.definitionReferenced' ? 'canvas.wire.useDriven'
+        : diagnostic.code === 'link.tapCycle' ? 'canvas.wire.fieldCycle'
+        : diagnostic.code === 'wire.fieldThroughOutputs' ? 'canvas.wire.fieldThroughOutputs'
+        : diagnostic.code === 'wire.rerouteUnfed' ? 'canvas.wire.rerouteUnfed'
+        : 'canvas.wire.refused')
+    const rect = canvasEl.getBoundingClientRect()
+    const viewport = editorViewport()
+    showGestureRefusal([{ ...diagnostic, message: text }], { input: {
+      x: rect.left + viewport.x + pin.x * viewport.scale,
+      y: rect.top + viewport.y + pin.y * viewport.scale,
+      nodeTop: rect.top + viewport.y + pin.nodeTop * viewport.scale,
+      nodeBottom: rect.top + viewport.y + pin.nodeBottom * viewport.scale,
+    } })
+  }
+
   createEffect(on(useSignal(props.app.frozenEditRefusal), (attempt) => {
     if (attempt?.tabId === activeTabId()) {
       showGestureRefusal([diag('info', 'command', 'Frozen', message('frozen.editHint'))])
@@ -2009,6 +2014,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   let semanticPinPoint: (item: CanvasSemanticItem) => { x: number; y: number } | undefined = () => undefined
   let focusCanvas = (): void => {}
   const [editorViewport, setEditorViewport] = createSolidSignal({ x: 0, y: 0, scale: 1 })
+  const [settledEditorViewport, setSettledEditorViewport] = createSolidSignal({ x: 0, y: 0, scale: 1 })
   const [canvasClientRect, setCanvasClientRect] = createSolidSignal({ left: 0, top: 0, width: 0, height: 0 })
   const [mediaPreviews, setMediaPreviews] = createSolidSignal<readonly {
     readonly id: string
@@ -2062,12 +2068,55 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   }))
   const editorSpaceByKey = createMemo(() => new Map(liveEditorSpaces().map((item) => [item.key, item])))
   /** Every node's box in the order the canvas draws them, so a later one is drawn in front. */
-  const [nodeBoxes, setNodeBoxes] = createSolidSignal<readonly { readonly id: string; readonly box: EditorWorldRect }[]>([])
-  const [nodeDrag, setNodeDrag] = createSolidSignal<ReadonlyMap<string, { readonly dx: number; readonly dy: number }>>()
+  const [nodeBoxes, setNodeBoxesRaw] = createSolidSignal<readonly { readonly id: string; readonly box: EditorWorldRect }[]>([])
+  type DragOffset = { readonly dx: number; readonly dy: number }
+  const nodeDragSignals = new Map<string, ReturnType<typeof createSolidSignal<DragOffset | undefined>>>()
+  let activeDraggedIds = new Set<string>()
+  const setNodeBoxes = (boxes: readonly { readonly id: string; readonly box: EditorWorldRect }[]): void => {
+    const liveIds = new Set(boxes.map((entry) => entry.id))
+    for (const id of nodeDragSignals.keys()) {
+      if (!liveIds.has(id) && !activeDraggedIds.has(id)) nodeDragSignals.delete(id)
+    }
+    setNodeBoxesRaw(boxes)
+  }
+  const dragOffsetFor = (nodeId: string): DragOffset | undefined => {
+    let entry = nodeDragSignals.get(nodeId)
+    if (entry === undefined) {
+      entry = createSolidSignal<DragOffset | undefined>(undefined)
+      nodeDragSignals.set(nodeId, entry)
+    }
+    return entry[0]()
+  }
+  const updateNodeDragOffsets = (offsets: ReadonlyMap<string, DragOffset> | undefined): void => {
+    const nextIds = new Set<string>(offsets?.keys() ?? [])
+    batch(() => {
+      for (const id of activeDraggedIds) {
+        if (!nextIds.has(id)) nodeDragSignals.get(id)?.[1](undefined)
+      }
+      if (offsets !== undefined) {
+        for (const [id, offset] of offsets) {
+          let entry = nodeDragSignals.get(id)
+          if (entry === undefined) {
+            entry = createSolidSignal<DragOffset | undefined>(offset)
+            nodeDragSignals.set(id, entry)
+            continue
+          }
+          const prev = untrack(entry[0])
+          if (prev?.dx !== offset.dx || prev?.dy !== offset.dy) entry[1](offset)
+        }
+      }
+    })
+    activeDraggedIds = nextIds
+  }
+  const sameWorldRects = (a: readonly EditorWorldRect[], b: readonly EditorWorldRect[]): boolean =>
+    a.length === b.length && a.every((r, i) =>
+      r.x === b[i]!.x && r.y === b[i]!.y && r.width === b[i]!.width && r.height === b[i]!.height)
+  const sameStringKeys = (a: readonly string[], b: readonly string[]): boolean =>
+    a.length === b.length && a.every((key, index) => key === b[index])
   const dragged = (box: EditorWorldRect, nodeId: string): EditorWorldRect => {
     const resized = resizingNode()
     if (resized?.id === nodeId) box = { x: resized.x, y: resized.y, width: resized.layout.width, height: resized.layout.height }
-    const offset = nodeDrag()?.get(nodeId)
+    const offset = dragOffsetFor(nodeId)
     return offset === undefined ? box : { ...box, x: box.x + offset.dx, y: box.y + offset.dy }
   }
   /** The screen rectangles of nodes drawn in front of a node's DOM contents. */
@@ -2075,10 +2124,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const boxes = nodeBoxes()
     const at = boxes.findIndex((entry) => entry.id === nodeId)
     if (at < 0) return []
+    const viewport = editorViewport()
+    const canvas = canvasClientRect()
     return boxes.slice(at + 1).flatMap((entry) => {
       if (presentationNodes().get(entry.id)?.frame !== undefined) return []
       const box = dragged(entry.box, entry.id)
-      const screen = mediaScreenRect({ x: 0, y: 0, width: 0, height: 0 }, box, editorViewport(), canvasClientRect())
+      const screen = mediaScreenRect({ x: 0, y: 0, width: 0, height: 0 }, box, viewport, canvas)
       return screen === undefined ? [] : [screen]
     })
   }
@@ -2088,17 +2139,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       box.x < space.x + space.width && box.x + box.width > space.x && box.y < space.y + space.height && box.y + box.height > space.y)
   }
   const audioRecorders = createAudioRecorders()
-  const visibleEditorSpaceKeys = (): readonly string[] => {
-    const viewport = editorViewport()
+  const visibleEditorSpaceKeys = createMemo((): readonly string[] => {
+    const viewport = settledEditorViewport()
     if (viewport.scale < detailMinScale()) return []
     const canvas = canvasClientRect()
     return boundedVisibleOverlayKeys(
       liveEditorSpaces(),
       (item) => item.key,
-      (item) => mediaScreenRect(item.node, item.space, viewport, canvas) !== undefined,
+      (item) => mediaScreenRect(dragged(item.node, item.nodeId), item.space, viewport, canvas) !== undefined,
       (item) => selectedNodeIds().has(item.nodeId),
     )
-  }
+  }, [], { equals: sameStringKeys })
   // 3D views pressed while still, most recent first: each takes a live place ahead of the views by distance.
   const [wokenModelViews, setWokenModelViews] = createSolidSignal<readonly string[]>([])
   /**
@@ -2106,12 +2157,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
    * view's centre, at most LIVE_MODEL_VIEWS; the others show a still picture.
    */
   const liveModelViews = createMemo((): ReadonlySet<string> => {
-    const viewport = editorViewport()
+    const viewport = settledEditorViewport()
     const canvas = canvasClientRect()
     const centre = { x: (canvas.width / 2 - viewport.x) / viewport.scale, y: (canvas.height / 2 - viewport.y) / viewport.scale }
     const woken = wokenModelViews()
-    const distance = (item: EditorSpaceItem): number => Math.hypot(
-      item.node.x + item.space.x + item.space.width / 2 - centre.x, item.node.y + item.space.y + item.space.height / 2 - centre.y)
+    const distance = (item: EditorSpaceItem): number => {
+      const node = dragged(item.node, item.nodeId)
+      return Math.hypot(
+        node.x + item.space.x + item.space.width / 2 - centre.x, node.y + item.space.y + item.space.height / 2 - centre.y)
+    }
     const views = visibleEditorSpaceKeys().flatMap((key) => {
       const item = editorSpaceByKey().get(key)
       return item?.row.viewId === 'core.load3d' ? [item] : []
@@ -2144,7 +2198,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       opacity: paint.opacity,
       paintScale: paint.scale,
       ...(node === undefined ? {} : {
-        node: dragged({ x: node.x, y: node.y, width: node.layout.width, height: node.layout.height }, item.id),
+        node: { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height },
       }),
       ...(resized?.id !== item.id || preview === undefined ? {} : {
         preview: splitPreviewRect(preview, defaultTokens.previewCaptionHeight, item.media?.savedCaptionHeight).media,
@@ -2172,8 +2226,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const outputImagePreviewByKey = createMemo(() => new Map(outputImagePreviews().map((item) => [item.output.key, livePreview(item)])))
   const outputImagePreviewFor = (key: string) => outputImagePreviewByKey().get(key)
   const [outputViewerKey, setOutputViewerKey] = createSolidSignal<string>()
-  const visibleMediaPreviewIds = (): readonly string[] => {
-    const viewport = editorViewport()
+  const visibleMediaPreviewIds = createMemo((): readonly string[] => {
+    const viewport = settledEditorViewport()
     if (viewport.scale < detailMinScale()) return []
     const canvas = canvasClientRect()
     const active = activeCanvasMedia()
@@ -2181,12 +2235,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     return boundedVisibleOverlayKeys(
       [...mediaPreviewById().values()],
       (item) => item.id,
-      (item) => mediaScreenRect(item.node, item.preview, viewport, canvas) !== undefined,
+      (item) => mediaScreenRect(dragged(item.node, item.id), item.preview, viewport, canvas) !== undefined,
       (item) => active.has(`media:${item.id}`) || selected.has(item.id),
     )
-  }
-  const visibleOutputPreviewKeys = (): readonly string[] => {
-    const viewport = editorViewport()
+  }, [], { equals: sameStringKeys })
+  const visibleOutputPreviewKeys = createMemo((): readonly string[] => {
+    const viewport = settledEditorViewport()
     if (viewport.scale < detailMinScale()) return []
     const canvas = canvasClientRect()
     const active = activeCanvasMedia()
@@ -2196,7 +2250,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       [...outputImagePreviewByKey().values()].filter((item) => item.output.count > 1 || item.download !== undefined || item.output.batch !== undefined || item.output.refusal !== undefined || item.output.images[item.output.index]?.virtualPath !== undefined),
       (item) => item.output.key,
       (item) => {
-        const rect = mediaScreenRect(item.node, item.preview, viewport, canvas)
+        const rect = mediaScreenRect(dragged(item.node, item.id), item.preview, viewport, canvas)
         // A refusal's alert is not drawn, so it needs no room for controls;
         // heading controls are clipped to the canvas with their row.
         return rect !== undefined && (item.output.refusal !== undefined || item.heading !== undefined ||
@@ -2204,7 +2258,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       },
       (item) => active.has(`pager:${item.output.key}`) || selected.has(item.id) || viewer === item.output.key,
     )
-  }
+  }, [], { equals: sameStringKeys })
   const outputViewerPreview = createMemo(() => {
     const key = outputViewerKey()
     return key === undefined ? undefined : outputImagePreviewFor(key)
@@ -2956,7 +3010,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly initial: string
   }
   const [boundaryPrompt, setBoundaryPrompt] = createSolidSignal<BoundaryPromptState | undefined>(undefined)
-  let lifecycleSelectNodes: ((ids: readonly string[]) => void) | undefined
+  let lifecycleSelectNodes: ((ids: readonly string[], reroutes?: readonly string[], groups?: readonly string[]) => void) | undefined
 
   const boundaryPromptCommit = (name: string): CommandOutcome | Promise<CommandOutcome> | undefined => {
     const p = boundaryPrompt()
@@ -3990,17 +4044,46 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         tab.graphStack.get() === stack && tab.instancePath.get() === path && currentGraphId(tab) === graphId
       return {
         isCurrent,
-        selectNodes: (nodeIds: readonly string[]) => { if (isCurrent()) select!(nodeIds) },
+        selectNodes: (nodeIds: readonly string[], reroutes?: readonly string[], groups?: readonly string[]) => {
+          if (isCurrent()) select!(nodeIds, reroutes, groups)
+        },
         dispose: unsubscribe,
       }
     }
     let pointerDownPath: readonly string[] | undefined
-    const dispatchGesture = async (tab: Tab, invocation: CommandInvocation, path = pointerDownPath ?? tab.instancePath.get()): Promise<CommandOutcome> => {
+    const dispatchGesture = async (tab: Tab, invocation: CommandInvocation, path = pointerDownPath ?? tab.instancePath.get(), pin?: WireDropPin): Promise<CommandOutcome> => {
       const target = captureLifecycleTarget(tab, currentGraphId(tab))
       try {
         const before = tab.store.doc
+        if (invocation.command === 'node.drop' && sceneBuildInput !== undefined) {
+          const reg = props.app.registryForTab(tab)
+          const params = invocation.params as { positions: Record<string, { x: number; y: number }>; point: { x: number; y: number };
+            reroutes?: Record<string, { x: number; y: number }>; groups?: Record<string, { x: number; y: number }>;
+            boundary?: Partial<Record<'inputs' | 'outputs', { x: number; y: number }>>; netViews?: JsonObject[] }
+          const planned = planNodeDrop(renderer.getScene(), before, params.positions, params.point, (candidate) => {
+            const tx = createTransactionBuilder(before, tab.store.allocationActor)
+            const diagnostics = executeCommand(coreCommandRegistry().get(candidate.command)!, before, candidate.params, tx, {
+              kind: 'initial', schemaResolverFor: () => (type) => props.app.virtualNodeSchema(type) ?? reg?.resolve(type),
+            })
+            if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return
+            const resolve = documentResolver(tx.current, (type) => props.app.virtualNodeSchema(type) ?? reg?.resolve(type))
+            return { document: tx.current, scene: buildScene({ ...sceneBuildInput!, document: tx.current, resolve,
+              occurrenceView: occurrenceDynamicView(tx.current, resolve, viewInstancePath(tab) ?? []),
+            }) }
+          }, tab.store.allocationActor, params, (type) => props.app.virtualNodeSchema(type) ?? reg?.resolve(type))
+          if (planned === undefined) return { ok: false, diagnostics: [] }
+          const outcome = await props.app.dispatchEditInBackground(tab, planned.invocation, logGestureRefusal)
+          if (outcome.ok) target.selectNodes(planned.nodeIds, planned.rerouteIds, planned.groupIds)
+          else if (target.isCurrent()) showGestureRefusal(outcome.diagnostics)
+          if (outcome.ok && target.isCurrent())
+            showUnusedPinNotices(props.app, tab, before, outcome.doc, path)
+          return outcome
+        }
         const outcome = await props.app.dispatchEditInBackground(tab, commandForScene(renderer.getScene(), invocation, tab.store.doc), logGestureRefusal)
-        if (!outcome.ok && target.isCurrent()) showGestureRefusal(outcome.diagnostics)
+        if (!outcome.ok && target.isCurrent()) {
+          if (pin === undefined) showGestureRefusal(outcome.diagnostics)
+          else showWireRefusal(outcome.diagnostics, pin)
+        }
         if (outcome.ok && target.isCurrent())
           showUnusedPinNotices(props.app, tab, before, outcome.doc, path)
         return outcome
@@ -4200,7 +4283,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         } },
       }
     }
-    lifecycleSelectNodes = (ids) => controller.setSelection(ids)
+    lifecycleSelectNodes = (ids, reroutes, groups) => controller.setSelection(ids, [], reroutes, groups)
     /** A node's own menu buttons share the body button availability rules. */
     const nodeMenuButtonGroups = (tab: Tab, target: MenuTarget, schema: NodeSchema | undefined): ResolvedMenuGroup[] => {
       if (target.kind !== 'node' || schema?.menu === undefined) return []
@@ -4584,10 +4667,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (invocation !== undefined) dispatchGesture(tab, invocation)
     }
     controller = editorPictureHeights = new InteractionController(canvasEl, renderer, {
-      dispatch: (invocation) => {
+      dispatch: (invocation, pin) => {
         const tab = activeTab()
         if (!tab) return { ok: false }
-        return dispatchGesture(tab, selectConnectedKind(invocation))
+        return dispatchGesture(tab, selectConnectedKind(invocation), undefined, pin)
+      },
+      onLinkDropRefused: (code, pin, types) => {
+        if (refuseFrozenEdit()) return
+        const diagnostics = [diag('warning', 'command', code, code)]
+        logGestureRefusal(diagnostics)
+        showWireRefusal(diagnostics, pin, types)
       },
       onLinkTypeRefused: (context) => {
         const tab = activeTab()
@@ -4642,7 +4731,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           (answer) => typeof answer === 'string')
       },
       frozen,
-      dispatchOccurrenceMutation: (intention) => {
+      dispatchOccurrenceMutation: (intention, pin) => {
         const tab = activeTab()
         const reg = tab ? props.app.registryForTab(tab) : undefined
         if (!tab || refuseFrozenEdit() || !reg) return { ok: false }
@@ -4651,26 +4740,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           resolver: documentResolver(tab.store.doc, reg.resolve),
           intention,
           planner: occurrencePlanner(),
-          dispatch: (invocation) => dispatchGesture(tab, invocation),
-          report: reportGestureRefusal,
+          dispatch: (invocation) => dispatchGesture(tab, invocation, undefined, pin),
+          report: (diagnostics) => {
+            logGestureRefusal(diagnostics)
+            if (pin === undefined) showGestureRefusal(diagnostics)
+            else showWireRefusal(diagnostics, pin)
+          },
         })
       },
       onOccurrenceMutationRefused: (code, message) => {
         const tab = activeTab()
         if (tab && !refuseFrozenEdit()) reportGestureRefusal([diag('warning', 'command', code, message)])
-      },
-      onLinkDropRefused: (code, pin) => {
-        if (refuseFrozenEdit()) return
-        const rect = canvasEl.getBoundingClientRect()
-        const viewport = editorViewport()
-        showGestureRefusal([diag('warning', 'command', code, message('canvas.wire.rerouteUnfed'))], {
-          input: {
-            x: rect.left + viewport.x + pin.x * viewport.scale,
-            y: rect.top + viewport.y + pin.y * viewport.scale,
-            nodeTop: rect.top + viewport.y + pin.nodeTop * viewport.scale,
-            nodeBottom: rect.top + viewport.y + pin.nodeBottom * viewport.scale,
-          },
-        })
       },
       resolveWidgetDefault: effectiveWidgetDefault,
       sectionCollapsed: (hit) => {
@@ -4689,16 +4769,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         return stored === undefined ? undefined : { value: props.app.pendingStoredValue(tab,
           owner?.graphId ?? node.source?.graphId ?? scene.graphId,
           owner?.nodeId ?? node.source?.nodeId ?? node.id, owner?.valueKey ?? row.valueKey) }
-      },
-      onBoundaryExposureRefused: (_code, source, side) => {
-        const tab = activeTab()
-        if (refuseFrozenEdit()) return
-        reportBoundaryExposureRefusal({
-          tabId: tab?.id,
-          reportProblems: (_tabId, diagnostics) => reportGestureRefusal(diagnostics),
-          source,
-          side,
-        })
       },
       onSelectionChange: (nodes, links, reroutes, groups) => {
         if (!pruningSelection) {
@@ -4726,7 +4796,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       },
       onDragOffsets: (offsets) => {
         dragOffsets = offsets
-        setNodeDrag(offsets)
+        updateNodeDragOffsets(offsets)
         publishPresence()
       },
       onNodeResize: setResizingNode,
@@ -4881,7 +4951,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }
         if (b.id === 'core.toggleSubgraphFrame') {
           const nodeId = nodeIds[0]!
-          tab.store.dispatch({ command: 'view.setSubgraphFrame', params: {
+          void props.app.dispatchTo(tab, { command: 'view.setSubgraphFrame', params: {
             graphId, nodeId,
             open: tab.store.doc.view.graphs[graphId]?.nodes[nodeId]?.frame?.open !== true,
           } })
@@ -5078,22 +5148,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         // fixed anchor to drop point, oriented by what the drag was seeking.
         controller.setPaletteGhost(linkDropPaletteGhost(context, worldX, worldY))
       },
-      onLinkDropTypeMismatch: (from, to, target, port) => {
-        if (refuseFrozenEdit()) return
-        const schemas = registry() ?? keptRegistry()
-        const names = schemas?.typeDisplayNames
-        const row = target?.elaborated && elabInputsOf(target.elaborated).find((input) => input.address.port === port)
-        const defId = subgraphDefIdOf(target?.node.type ?? '')
-        const def = defId === undefined ? undefined : activeTab()?.store.doc.graphs[defId]
-        const item = boundaryItems(def?.boundary, 'inputs').find((input) => input.id === port)
-        const receiver = def && item && !item.alsoBinds?.length && (item.binds.kind === 'construct' || item.binds.kind === 'port')
-          ? def.nodes[item.binds.node] : target?.node
-        const title = row?.origin.kind === 'slot' && receiver ? receiver.title ?? schemas?.resolve(receiver.type)?.displayName : undefined
-        const expected = typeProblemWords(to, 'value', names)
-        const actual = typeProblemWords(from, 'value', names)
-        reportGestureRefusal([diag('warning', 'schema', 'solve.linkMismatch',
-          title ? `${title} needs ${expected} here; ${actual} cannot be used.` : `Expected ${expected}; got ${actual}.`)])
-      },
       onContextMenu: (hit, worldX, worldY) => {
         const tab = activeTab()
         if (!tab) return
@@ -5280,9 +5334,54 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       markers: minimapMarkers,
     })
     repaintMinimap = minimap.paint
-    setEditorViewport({ ...renderer.getViewport() })
+    const initialViewport = { ...renderer.getViewport() }
+    setEditorViewport(initialViewport)
+    setSettledEditorViewport(initialViewport)
     setCanvasClientRect(canvasEl.getBoundingClientRect())
-    const unsubscribeEditorViewport = renderer.onViewportChange(() => setEditorViewport({ ...renderer.getViewport() }))
+    let settledViewportTimer: ReturnType<typeof setTimeout> | undefined
+    let flushEditorViewportBeforePaint: (() => void) | undefined
+    const syncSettledViewport = (): void => {
+      if (settledViewportTimer !== undefined) {
+        clearTimeout(settledViewportTimer)
+        settledViewportTimer = undefined
+      }
+      if (flushEditorViewportBeforePaint !== undefined) {
+        renderer.cancelBeforePaint(flushEditorViewportBeforePaint)
+        flushEditorViewportBeforePaint = undefined
+      }
+      const current = { ...renderer.getViewport() }
+      setEditorViewport(current)
+      setSettledEditorViewport(current)
+    }
+    const unsubscribeEditorViewport = renderer.onViewportChange(() => {
+      const next = { ...renderer.getViewport() }
+      if (!renderer.isScaleChanging()) {
+        syncSettledViewport()
+        return
+      }
+      if (flushEditorViewportBeforePaint === undefined) {
+        const flush = (): void => {
+          flushEditorViewportBeforePaint = undefined
+          setEditorViewport({ ...renderer.getViewport() })
+        }
+        flushEditorViewportBeforePaint = flush
+        renderer.scheduleBeforePaint(flush)
+      }
+      if (!renderer.hasActiveZoomAnimation() && settledViewportTimer === undefined) {
+        setSettledEditorViewport(next)
+      }
+      if (settledViewportTimer !== undefined) clearTimeout(settledViewportTimer)
+      settledViewportTimer = setTimeout(() => {
+        settledViewportTimer = undefined
+        const settled = { ...renderer.getViewport() }
+        setEditorViewport(settled)
+        setSettledEditorViewport(settled)
+      }, canvasPaintTokens.graphCache.scaleSettleMs)
+    })
+    onCleanup(() => {
+      if (flushEditorViewportBeforePaint !== undefined) renderer.cancelBeforePaint(flushEditorViewportBeforePaint)
+      if (settledViewportTimer !== undefined) clearTimeout(settledViewportTimer)
+    })
     nodePresentationForPaint = (nodeId) => renderer.nodePresentationForPaint(nodeId)
     rowPresentationForPaint = (nodeId, row) => renderer.rowPresentationForPaint(nodeId, row)
     const refreshPresentationNodes = () => {
@@ -6866,7 +6965,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         nonCurrentSources.every((source, index) => source === workflowSceneNonCurrent!.sources[index]) &&
         nonCurrentViews.size === workflowSceneNonCurrent.nonCurrentViews.size &&
         [...nonCurrentViews].every(([id, view]) => workflowSceneNonCurrent!.nonCurrentViews.get(id) === view)
-      if (!sameNonCurrent) {
+      const hasNonCurrentGraphs = Object.keys(doc.graphs).some((id) => id !== graphId) || path.length > 0
+      if (!hasNonCurrentGraphs) {
+        workflowSceneNonCurrent = { sources: nonCurrentSources, nonCurrentViews, ready: true }
+        publishWorkflowScenes = undefined
+        if (workflowScenes.length > 1) {
+          workflowSceneGeneration += 1
+          workflowScenes = [workflowSceneCurrent]
+          if (!refreshSceneDiagnostics(tab)) refreshSceneOverlays(tab)
+        }
+      } else if (!sameNonCurrent) {
         const state = { sources: nonCurrentSources, nonCurrentViews, ready: false }
         workflowSceneNonCurrent = state
         const input = { document: doc, schemas, typeDisplayNames: shown?.typeDisplayNames,
@@ -10009,8 +10117,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }
         const projected = () => {
           const current = item()
-          return current === undefined ? undefined : mediaScreenRect(current.node, current.preview, editorViewport(), canvasClientRect(), current.paintScale)
+          return current === undefined ? undefined
+            : mediaScreenRect(dragged(current.node, current.id), current.preview, editorViewport(), canvasClientRect(), current.paintScale)
         }
+        const covers = createMemo(() => nodeCovers(id), [], { equals: sameWorldRects })
         return (
           <Show when={item() !== undefined && projected() !== undefined}>
             <Show when={currentItem().media.kind === 'model3d'} fallback={
@@ -10021,7 +10131,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 scale={editorViewport().scale * currentItem().paintScale}
                 opacity={currentItem().opacity}
                 canvas={canvasEl}
-                covers={nodeCovers(id)}
+                covers={covers()}
                 videoPreferences={(() => {
                   docTick()
                   const tab = activeTab()
@@ -10048,7 +10158,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 scale={editorViewport().scale * currentItem().paintScale}
                 opacity={currentItem().opacity}
                 canvas={canvasEl}
-                covers={nodeCovers(id)}
+                covers={covers()}
                 onActiveChange={(active) => setCanvasMediaActive(`media:${id}`, active)}
               />
             </Show>
@@ -10090,7 +10200,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             ...stop,
           }
         }
-        return <Show when={projected()}>{(rect) => <EditorSpaceOverlay rect={rect()} canvas={canvasEl} covers={editorCovers(item()!)}
+        const importCovers = createMemo(() => {
+          const current = item()
+          return current === undefined ? [] : editorCovers(current)
+        }, [], { equals: sameWorldRects })
+        return <Show when={projected()}>{(rect) => <EditorSpaceOverlay rect={rect()} canvas={canvasEl} covers={importCovers()}
           world={{ x: 0, y: 0, width: item()!.space.width, height: item()!.space.height }} scale={editorViewport().scale}
           testId="asset-field-import-status" phase={item()!.state.phase}>
           <CanvasEditorSpace ref={(element) => { element.style.inset = '0' }}>
@@ -10110,10 +10224,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const current = item()
           return current === undefined ? undefined : mediaScreenRect(dragged(current.node, current.nodeId), current.space, editorViewport(), canvasClientRect(), current.paintScale)
         }
-        const covers = () => {
+        const covers = createMemo(() => {
           const current = item()
           return current === undefined ? [] : editorCovers(current)
-        }
+        }, [], { equals: sameWorldRects })
         // While anything in front overlaps the editor, a live view shows its still picture.
         const covered = () => covers().length > 0
         /** Where the editor's value is written: a group member's goes to its family's owner. */
@@ -10762,11 +10876,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const projected = () => {
           const current = item()
           if (current === undefined) return undefined
-          const rect = mediaScreenRect(current.node, current.preview, editorViewport(), canvasClientRect(), current.paintScale)
+          const rect = mediaScreenRect(dragged(current.node, current.id), current.preview, editorViewport(), canvasClientRect(), current.paintScale)
           return rect === undefined || current.output.refusal !== undefined || current.heading !== undefined
             ? rect
             : visibleOutputPagerRect(rect, canvasClientRect(), editorViewport().scale * current.paintScale)
         }
+        const outputCovers = createMemo(() => {
+          const current = item()
+          return current === undefined ? [] : nodeCovers(current.id)
+        }, [], { equals: sameWorldRects })
         const page = (index: number): void => {
           const currentItem = item()
           if (currentItem === undefined) return
@@ -10798,7 +10916,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                     scale={editorViewport().scale * current().paintScale}
                     opacity={current().opacity}
                     heading={current().heading}
-                    covers={nodeCovers(current().id)}
+                    covers={outputCovers()}
                     hovered={(() => {
                       const pointer = previewPointer()
                       const area = rect()
