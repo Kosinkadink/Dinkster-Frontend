@@ -12,6 +12,7 @@ import {
   ProductProjectRows,
   ProductProjectSection,
   ProductProjectsView,
+  ProductReservedControl,
   ProductSection,
 } from '../src/index.js'
 
@@ -100,6 +101,7 @@ export function PageLoadingGallery(props: { activity: string }) {
 
 export function ReservedAnswerGallery() {
   const page = createPageLoad<readonly string[]>()
+  const [controlVisible, setControlVisible] = createSignal(false)
   let reject = false
   const read = async () => {
     await new Promise((resolve) => setTimeout(resolve, 1000))
@@ -162,6 +164,13 @@ export function ReservedAnswerGallery() {
         <ProductButton>Open entries</ProductButton>
       </ProductPageLoad>
       <p class="dinkster-metadata">This known text stays in place.</p>
+      <div class="dinkster-actions">
+        <ProductButton onClick={() => setControlVisible(!controlVisible())}>Show or hide action</ProductButton>
+        <ProductReservedControl visible={controlVisible()} fallback="Waiting for action">
+          <ProductButton>Conditional action</ProductButton>
+        </ProductReservedControl>
+        <ProductButton>Known action</ProductButton>
+      </div>
     </ProductSection>
   )
 }
