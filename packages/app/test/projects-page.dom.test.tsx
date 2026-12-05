@@ -416,6 +416,7 @@ it('keeps recorded facts with their selected installation through late replies, 
   document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()
   await settle()
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not load installation facts')
+  expect(facts().querySelectorAll('[role="alert"]')).toHaveLength(1)
   expect(document.body.textContent).not.toContain('Selected snapshot cannot be read')
   expect(facts().textContent).toContain('0.3.7')
   expect(facts().textContent).not.toContain('0.1.2')

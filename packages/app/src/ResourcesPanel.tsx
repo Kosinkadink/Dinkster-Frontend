@@ -190,20 +190,20 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
     <Show when={connectionState() !== 'connected'}><ProductPanelMessage tone="warning" message={message('panel.engineNotConnected')}
       action={<ProductButton density="panel" icon={RotateCcw} onClick={() => connection().connect()}>{message('common.tryAgain')}</ProductButton>} /></Show>
     <Show when={connectionState() === 'connected' && open()}>
-      <ProductPageLoad page={page} read={read} reserve="section" arrival="none" loadingLabel={message('resources.loading')}>
+      <ProductPageLoad page={page} read={read} presentation="inline" arrival="none" loadingLabel={message('resources.loading')}>
       <div class="dinkster-stack">
         <For each={cards()}>{(device, index) => {
           const row = () => status()!.memoryGovernor![device]!
           const name = () => graphicsCardName(row().measured?.gpuName ?? device)
           return <section class="dinkster-resource-card" aria-label={name()}>
             <header class="dinkster-resource-card-heading"><strong>{name()}<Show when={cards().length > 1}><span class="dinkster-metadata"> {message('resources.cardPosition', { number: index() + 1, count: cards().length })}</span></Show></strong><Show when={cardUsed(row()) !== undefined}>{usedOfTotal(cardUsed(row())!, row().measured!.totalBytes)}</Show></header>
-            <Show when={row().measured}>{(measured) => <ProductResourceUsage label={message('resources.cardMemory', { name: name() })} total={measured().totalBytes} used={cardUsed(row())!} unknownLabel={detailPage.error() ? message('fieldSide.unavailable') : undefined} segments={segments(device)} samples={history()[device] ?? []} now={clock()} {...(limit(device) === undefined ? {} : { limit: limit(device)! })} format={formatByteSize} historyLabel={message('resources.history')} limitLabel={message('resources.limit')} compact={cards().length > 1} />}</Show>
+            <Show when={row().measured}>{(measured) => <ProductResourceUsage label={message('resources.cardMemory', { name: name() })} total={measured().totalBytes} used={cardUsed(row())!} unknownLabel={detailPage.error() ? '' : undefined} segments={segments(device)} samples={history()[device] ?? []} now={clock()} {...(limit(device) === undefined ? {} : { limit: limit(device)! })} format={formatByteSize} historyLabel={message('resources.history')} limitLabel={message('resources.limit')} compact={cards().length > 1} />}</Show>
             <dl class="dinkster-resource-live">
               <Show when={row().measured?.gpuUtilizationPercent !== undefined}><div><dt>{message('resources.busyLabel')}</dt><dd>{row().measured!.gpuUtilizationPercent!}%</dd></div></Show>
               <Show when={row().measured?.gpuTemperatureCelsius !== undefined}><div><dt>{message('resources.temperatureLabel')}</dt><dd>{message('resources.temperature', { value: row().measured!.gpuTemperatureCelsius! })}</dd></div></Show>
               <Show when={row().measured?.gpuPowerMilliwatts !== undefined}><div><dt>{message('resources.powerLabel')}</dt><dd>{message('resources.power', { value: (row().measured!.gpuPowerMilliwatts! / 1000).toFixed(0) })}</dd></div></Show>
             </dl>
-            <ProductPageLoad page={detailPage} read={readDetails} reserve="list" arrival="none" loadingLabel={message('resources.loading')}>
+            <ProductPageLoad page={detailPage} read={readDetails} reserve="list" presentation="inline" feedback={index() === 0} arrival="none" loadingLabel={message('resources.loading')}>
             <Show when={details() !== undefined && models(device).length > 0}>
               <div class="dinkster-resource-models">
               <div class="dinkster-resource-models-heading">{message('resources.loadedOnCard')}</div>
@@ -227,7 +227,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
         <Show when={status() && stale()}><ProductPanelMessage tone="warning" message={message('resources.stale')} /></Show>
       </div>
       </ProductPageLoad>
-      <ProductPageLoad page={detailPage} read={readDetails} reserve="summary" loadingLabel={message('resources.loading')} arrival="none">
+      <ProductPageLoad page={detailPage} read={readDetails} reserve="heading" presentation="inline" feedback={cards().length === 0} loadingLabel={message('resources.loading')} arrival="none">
         <Show when={details() !== undefined}><div class="dinkster-resource-footer">
           <span class="dinkster-metadata">{loadedModels().every((item) => item.inUse !== undefined) ? message('resources.loadedAndInUse', { loaded: loadedModels().length, inUse: loadedModels().filter((item) => item.inUse === true).length }) : message('resources.loadedCount', { loaded: loadedModels().length })}</span>
           <ProductReservedControl visible={unload().length > 0}><ProductButton density="panel" icon={MemoryStick} disabled={stale() || pending() || detailPage.pending() || !!detailPage.error()} onClick={() => {
@@ -237,7 +237,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
         </div></Show>
       </ProductPageLoad>
         <div class="dinkster-resource-folds">
-        <ProductPageLoad page={page} read={read} reserve={detailsOpen() ? undefined : 'heading'} loadingLabel={message('resources.loading')} arrival="none">
+        <ProductPageLoad page={page} read={read} reserve={detailsOpen() ? undefined : 'heading'} presentation="inline" feedback={false} loadingLabel={message('resources.loading')} arrival="none">
         <Show when={cards().length > 0}>
           <ProductDisclosure title={message('resources.details')} onToggle={setDetailsOpen}>
             <For each={cards()}>{(device) => {
@@ -263,7 +263,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
           </ProductDisclosure>
         </Show>
         </ProductPageLoad>
-        <ProductPageLoad page={settingsPage} read={readSettings} reserve={limitsOpen() ? undefined : 'heading'} loadingLabel={message('resources.loading')} arrival="none">
+        <ProductPageLoad page={settingsPage} read={readSettings} reserve={limitsOpen() ? undefined : 'heading'} presentation="inline" loadingLabel={message('resources.loading')} arrival="none">
         <Show when={settings() && ['memory-budgets', 'memory-headroom', 'aimdo-policy'].some((category) => settings()!.settings[category] !== undefined)}>
           <ProductDisclosure title={message('resources.limits')} onToggle={setLimitsOpen}>
             <ResourceLimits connection={connection()} settings={settings()!} devicesPage={page} readDevices={read} stale={stale() || settingsPage.pending() || !!settingsPage.error()} onSaved={setSettings}

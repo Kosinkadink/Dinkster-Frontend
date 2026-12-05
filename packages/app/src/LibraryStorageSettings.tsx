@@ -220,11 +220,7 @@ export function LibraryStorageSettings(props: {
         copyIdLabel={message('runtimeSettings.page.copyId')} onReset={() => {}} onCopyId={() => props.onCopyId?.('library-storage-reading')}
         menuItems={props.onCopyId ? [{ label: message('runtimeSettings.page.copyId'), description: 'library-storage-reading', onSelect: () => props.onCopyId?.('library-storage-reading') }] : []}>
         <ProductPageAnswer page={load().readingPage} arrival="none" fallback={
-          <Show when={load().readingPage.error()} fallback={<span class="dinkster-setting-locked" role="status">{strings.loading}</span>}>
-            {(error) => <ProductInlineProblem compact message={error().message}
-              onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? () => { void load().readingPage.load(load().readReading) } : undefined}
-              retryDisabled={load().readingPage.pending()} />}
-          </Show>
+          <Show when={!load().readingPage.error()}><span class="dinkster-setting-locked" role="status">{strings.loading}</span></Show>
         }>
         {() => <>
         <Show when={modelSettings()?.changesAllowed} fallback={<output id="library-storage-reading" class="dinkster-setting-locked">{message(modelSettings()?.settings.readFoldersWhileRunning ? 'runtimeSettings.page.on' : 'runtimeSettings.page.off')}</output>}>
@@ -236,7 +232,13 @@ export function LibraryStorageSettings(props: {
         </>}
         </ProductPageAnswer>
       </ProductSettingRow>
-      <p class="dinkster-settings-note"><ProductReservedControl visible={modelSettings()?.changesAllowed === false}>
+      <p class="dinkster-settings-note"><ProductReservedControl visible={modelSettings()?.changesAllowed === false && !load().readingPage.error()} fallback={
+        <Show when={load().readingPage.error()}>
+          {(error) => <ProductInlineProblem message={message('storageSettings.readingLoadFailed')} retryPresentation="text"
+            onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? () => { void load().readingPage.load(load().readReading) } : undefined}
+            retryDisabled={load().readingPage.pending()} />}
+        </Show>
+      }>
         {message('runtimeSettings.page.locked')}
       </ProductReservedControl></p>
     </ProductSettingsSection>

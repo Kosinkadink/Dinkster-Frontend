@@ -177,7 +177,7 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
   }
 
   return (
-    <ProductPageLoad page={load().page} read={load().read} reserve="section" arrival="none" loadingLabel={message('agentPermissions.loading')}>
+    <ProductPageLoad page={load().page} read={load().read} presentation="inline" arrival="none" loadingLabel={message('agentPermissions.loading')}>
     <Show when={(principals()?.length ?? 0) > 0}>
       <section class="agent-permissions" data-testid="agent-permissions" aria-label={message('agentPermissions.aria.panel', { backend: props.backendLabel })}>
         <h3>{message('agentPermissions.title')}</h3>
@@ -209,7 +209,7 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
                 })
               }}>{message('agentPermissions.copy')}</button>
             </Show>
-            <ProductPageLoad page={load().delegationsPage} read={load().readDelegations} reserve="list" arrival="none" loadingLabel={message('agentPermissions.loading')}>
+            <ProductPageLoad page={load().delegationsPage} read={load().readDelegations} reserve="list" presentation="inline" arrival="none" loadingLabel={message('agentPermissions.loading')}>
             <For each={delegations()}>{(delegation) => (
               <div class="agent-permissions-identity" data-testid="delegation">
                 <strong>{delegation.displayName}</strong>

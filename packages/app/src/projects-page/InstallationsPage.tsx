@@ -209,14 +209,16 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
   })
 
   const facts = page.value
-  const FactProblem = (props: { compact?: boolean }) => <Show when={page.error()}>
-    {(error) => <ProductInlineProblem message={error().message} compact={props.compact === true}
+  const FactProblem = () => <Show when={page.error()}>
+    {(error) => <ProductInlineProblem message={error().message} retryPresentation="text"
       onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? () => { void page.load(read()) } : undefined}
       retryDisabled={page.pending()} />}
   </Show>
-  const FactValue = (props: { children: (value: InstallationFacts) => JSX.Element }) => <ProductPageAnswer page={page} arrival="none" fallback={
-    <Show when={page.error()} fallback={<span class="dinkster-project-fact-detail" role="status">{strings.loading}</span>}><FactProblem /></Show>
-  }>{(value) => <>{props.children(value)}<Show when={page.error()}>{' '}<FactProblem compact /></Show></>}</ProductPageAnswer>
+  const FactValue = (props: { primary?: boolean; children: (value: InstallationFacts) => JSX.Element }) => <ProductPageAnswer page={page} arrival="none" fallback={
+    <Show when={page.error()} fallback={<span class="dinkster-project-fact-detail" role="status">{strings.loading}</span>}>
+      <Show when={props.primary} fallback={<span class="dinkster-project-fact-detail">{message('installations.factsNotLoaded')}</span>}><FactProblem /></Show>
+    </Show>
+  }>{(value) => <>{props.children(value)}<Show when={page.error() && props.primary}>{' '}<FactProblem /></Show></>}</ProductPageAnswer>
   const SpaceProblem = () => <Show when={space.error()}>{(error) => <ProductInlineProblem compact message={error().message}
     onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? () => { void space.load(readSpace()) } : undefined}
     retryDisabled={space.pending()} />}</Show>
@@ -224,7 +226,7 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
         { label: message('installations.folder'), value: <ProductPath value={props.root} />, action: <Show when={props.openFolder && !openingFolder()}>
           <ProductButton density="panel" icon={ExternalLink} onClick={() => { void openFolder() }}>{message('projects.facts.showInFolder')}</ProductButton>
         </Show> },
-        { label: message('installations.host'), value: <FactValue>{(facts) => facts.host.kind === 'wsl' ? message('wsl.hostDescription') : message('resources.thisComputer')}</FactValue> },
+        { label: message('installations.host'), value: <FactValue primary>{(facts) => facts.host.kind === 'wsl' ? message('wsl.hostDescription') : message('resources.thisComputer')}</FactValue> },
         { label: message('setup.build'), value: <FactValue>{(facts) => facts.build?.label ?? message('installations.noSelectedBuild')}</FactValue> },
   ])
   const modelCopyFact = createMemo(() => ({ label: message('wsl.models'), value: message('wsl.modelsOnLinux'),

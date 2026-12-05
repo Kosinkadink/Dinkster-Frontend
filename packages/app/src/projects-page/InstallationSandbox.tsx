@@ -115,7 +115,7 @@ export function InstallationSandbox(props: {
     <div class="dinkster-stack">
       <Show when={error()}>{(failure) => <ProductErrorBanner onDismiss={() => setError(undefined)}>{failure()}</ProductErrorBanner>}</Show>
       <ProductPanel fill="quiet">
-        <ProductPageLoad page={readiness} read={readReadiness} reserve="section" loadingLabel={message('installations.sandbox.loading')}>
+        <ProductPageLoad page={readiness} read={readReadiness} presentation="inline" loadingLabel={message('installations.sandbox.loading')}>
           {(status) => {
             const detail = status.detail.trim()
             const windows = status.status === 'ok' && status.platform === 'windows' && status.mechanism === 'windows-process-container'
@@ -170,7 +170,7 @@ export function InstallationSandbox(props: {
               <Show when={!changing() && !readiness.pending()}><ProductButton icon={RotateCw} onClick={() => { void refresh() }}>{message('setup.retry')}</ProductButton></Show>
             </Show>
             <Show when={status.sandboxPacks && !(windows && !status.available)}>
-              <ProductPageLoad page={packs} read={readPacks} reserve="list" loadingLabel={message('installations.sandbox.packsLoading')}>
+              <ProductPageLoad page={packs} read={readPacks} reserve="list" presentation="inline" loadingLabel={message('installations.sandbox.packsLoading')}>
                 {() => <Show when={packs.value()?.length} fallback={<p class="dinkster-description">{message('installations.sandbox.noPacks')}</p>}>
                   <ProductTable variant="quiet" label={message('installations.sandbox.packs')} rows={packs.value() ?? []} columns={[
                     { label: message('installations.sandbox.pack'), cell: (pack) => pack.pack },
@@ -187,7 +187,7 @@ export function InstallationSandbox(props: {
               </ProductPageLoad>
             </Show>
             <Show when={props.onRestart && !(windows && !status.available)}>
-              <ProductPageLoad page={running} read={readRunning} reserve="action" loadingLabel={message('installations.sandbox.loading')}>
+              <ProductPageLoad page={running} read={readRunning} presentation="inline" loadingLabel={message('installations.sandbox.loading')}>
                 {() => <Show when={restartRequired()}>
                   <div class="dinkster-installation-restart">
                     <p class="dinkster-description">{message('installations.sandbox.nextStart')}</p>

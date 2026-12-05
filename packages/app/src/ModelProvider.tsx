@@ -41,7 +41,7 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
       return value
     } catch (cause) {
       if (owner !== generation) return page.value()
-      throw pageLoadFailure(cause, message('request.settingsLoadFailed'))
+      throw pageLoadFailure(cause, message('modelProvider.checkFailed'))
     }
   }
   const stop = () => {
@@ -131,7 +131,7 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
   }
   return <section class="dinkster-stack dinkster-model-provider" data-testid="model-provider">
     <h4 class="dinkster-heading">{message('modelProvider.title')}</h4>
-    <ProductPageLoad page={page} read={() => readStatus()} loadingLabel={strings.loading} reserve="action" inert={working() && !!page.error()}>
+    <ProductPageLoad page={page} read={() => readStatus()} loadingLabel={strings.loading} presentation="inline" inert={working() && !!page.error()}>
     <Show when={error()}><ProductNotice tone="error" dismissLabel={message('modelProvider.dismiss')} onDismiss={() => setError(false)}>{message('modelProvider.error')}</ProductNotice></Show>
     <p class="dinkster-description" role="status">{message(status()?.expired ? 'modelProvider.expired' : status()?.configured ? 'modelProvider.connected' : 'modelProvider.disconnected')}</p>
     <Show when={!flow()}><div class="dinkster-actions">
