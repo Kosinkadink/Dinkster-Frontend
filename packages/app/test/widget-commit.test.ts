@@ -10,7 +10,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Json, WidgetKind, WidgetSpec } from '@dinkster/core'
 import { assetKind, intKind, listKind } from '@dinkster/widgets'
-import { parseNumericCommit, parsePrimitiveListCommit, resolveTextCommit, widgetCommitError } from '../src/widget-commit.js'
+import { parseNumericCommit, parsePrimitiveListCommit, resolveTextCommit, resolveTypedNumber, stepTypedNumber, storedNumberNote, widgetCommitError } from '../src/widget-commit.js'
+import '../src/locale.js'
 
 const spec = (widgetType: string, options: Record<string, unknown> = {}): WidgetSpec => ({ widgetType, options })
 
@@ -53,9 +54,9 @@ describe('widgetCommitError', () => {
     for (const raw of ['7', '[[7]]', '[true]', '[1.5]', '[9007199254740993]', '["07"]']) {
       expect(parsePrimitiveListCommit(raw, integer).ok).toBe(false)
     }
-    const floating: WidgetSpec = { widgetType: 'LIST', options: {}, element: spec('FLOAT', { round: false }) }
+    const floating: WidgetSpec = { widgetType: 'LIST', options: {}, element: spec('FLOAT') }
     expect(parsePrimitiveListCommit('[1.234567,-2.75]', floating)).toEqual({ ok: true, value: [1.234567, -2.75] })
-    expect(parsePrimitiveListCommit('[1.234567,-2.75]', { ...floating, element: spec('FLOAT', { round: 0.1 }) })).toEqual({ ok: true, value: [1.2, -2.7] })
+    expect(parsePrimitiveListCommit('[1.234567,-2.75]', { ...floating, element: spec('FLOAT', { multiple: 0.1 }) })).toEqual({ ok: true, value: [1.2, -2.7] })
     expect(parsePrimitiveListCommit('["1.5"]', floating).ok).toBe(false)
     const strings: WidgetSpec = { widgetType: 'LIST', options: {}, element: spec('STRING') }
     expect(parsePrimitiveListCommit('["red","a,b","line\\nnext"]', strings)).toEqual({ ok: true, value: ['red', 'a,b', 'line\nnext'] })
@@ -69,32 +70,29 @@ describe('widgetCommitError', () => {
     expect(parseNumericCommit('-9223372036854775808', 'INT')).toEqual({ ok: true, value: '-9223372036854775808' })
     expect(parseNumericCommit('18446744073709551616', 'INT')).toEqual({
       ok: false,
-      error: 'Enter an exact integer from -9223372036854775808 to 18446744073709551615.',
+      error: 'Enter a whole number.',
     })
-    for (const raw of ['01', '-0', '1e3', '1.5']) {
+    for (const raw of ['', '01', '-0', '1e3', '1.5']) {
       expect(parseNumericCommit(raw, 'INT')).toEqual({
         ok: false,
-        error: 'Enter an exact integer from -9223372036854775808 to 18446744073709551615.',
+        error: 'Enter a whole number.',
       })
     }
   })
 
-  // ComfyUI_frontend 2dde8ae00c36b43e0ec84bc6f3a60caad5119303:
-  // useFloatWidget.ts onFloatValueChange supplies these literal expectations.
-  it('matches NumberWidget round and precision without treating step as round', () => {
-    expect(parseNumericCommit('1.2346', 'FLOAT', 0.001)).toEqual({ ok: true, value: 1.235 })
-    expect(parseNumericCommit('1.24', 'FLOAT', 0.25)).toEqual({ ok: true, value: 1.3 })
-    expect(parseNumericCommit('1.24', 'FLOAT', 0.25, 2)).toEqual({ ok: true, value: 1.25 })
-    expect(parseNumericCommit('1.375', 'FLOAT', 0.25, 2)).toEqual({ ok: true, value: 1.5 })
-    expect(parseNumericCommit('-1.375', 'FLOAT', 0.25, 2)).toEqual({ ok: true, value: -1.25 })
-    expect(parseNumericCommit('1.2346', 'FLOAT', 0.001, 0)).toEqual({ ok: true, value: 1 })
-    expect(parseNumericCommit('1.2346', 'FLOAT', 0.001, 2)).toEqual({ ok: true, value: 1.24 })
-    expect(parseNumericCommit('1.2346', 'FLOAT', false, 2)).toEqual({ ok: true, value: 1.2346 })
-    expect(parseNumericCommit('123456789012345.6', 'FLOAT', 0.1)).toEqual({ ok: true, value: 123456789012345.6 })
-    expect(parseNumericCommit('1.23456789e-20', 'FLOAT', 1e-22)).toEqual({ ok: true, value: 1.23e-20 })
-    expect(parseNumericCommit(String(Number.MAX_VALUE), 'FLOAT', Number.MIN_VALUE)).toEqual({ ok: true, value: Number.MAX_VALUE })
-    expect(parseNumericCommit('1.2346', 'FLOAT')).toEqual({ ok: true, value: 1.2346 })
-    expect(parseNumericCommit('1.2346', 'FLOAT', false)).toEqual({ ok: true, value: 1.2346 })
+  it('keeps typed decimals independently of step and applies the commit precision', () => {
+    expect(resolveTypedNumber('0.405', spec('FLOAT', { step: 0.1 }), 0.7)).toMatchObject({ kind: 'store', value: 0.405 })
+    expect(parseNumericCommit('0.1234569', 'FLOAT')).toEqual({ ok: true, value: 0.123457 })
+    expect(parseNumericCommit('0.123456789', 'FLOAT', 9)).toEqual({ ok: true, value: 0.123456789 })
+    expect(parseNumericCommit('1.2346', 'FLOAT', 3)).toEqual({ ok: true, value: 1.235 })
+    expect(parseNumericCommit('1.2346', 'FLOAT', 0)).toEqual({ ok: true, value: 1 })
+  })
+
+  it('moves typed values to the nearest declared multiple', () => {
+    expect(resolveTypedNumber('1.24', spec('FLOAT', { multiple: 0.25 }), 0)).toMatchObject({ kind: 'store', value: 1.25 })
+    expect(parseNumericCommit('1.375', 'FLOAT', 6, 0.25)).toEqual({ ok: true, value: 1.5 })
+    expect(parseNumericCommit('-1.375', 'FLOAT', 6, 0.25)).toEqual({ ok: true, value: -1.25 })
+    expect(parseNumericCommit('123456789012345.6', 'FLOAT', 6, 0.1)).toEqual({ ok: true, value: 123456789012345.6 })
   })
 
   it('blocks shape-invalid values instead of letting them fall through to node.setValue', () => {
@@ -128,4 +126,80 @@ describe('widgetCommitError', () => {
     expect(widgetCommitError(undefined, { anything: true }, spec('MYSTERY'))).toBeUndefined()
   })
 
+})
+
+describe('resolveTypedNumber', () => {
+  const steps: WidgetSpec = { widgetType: 'INT', options: { min: 1, max: 10000 } }
+  const width: WidgetSpec = { widgetType: 'INT', options: { min: 64, max: 4096, step: 64 } }
+  const seed: WidgetSpec = { widgetType: 'INT', options: { min: 0, max: '18446744073709551615' } }
+  const cfg: WidgetSpec = { widgetType: 'FLOAT', options: { min: 0, max: 100, step: 0.01 } }
+
+  it('stores typed arithmetic and plain numbers, saying the result of arithmetic only', () => {
+    expect(resolveTypedNumber('6*8', steps, 20)).toEqual({ kind: 'store', value: 48, result: '= 48' })
+    expect(resolveTypedNumber('2**3', steps, 20)).toEqual({ kind: 'store', value: 8, result: '= 8' })
+    expect(resolveTypedNumber(' 48 ', steps, 20)).toEqual({ kind: 'store', value: 48 })
+    expect(resolveTypedNumber('1/3', cfg, 7)).toEqual({ kind: 'store', value: 0.333333, result: `= ${1 / 3}` })
+  })
+
+  it('corrects a number past a limit or off a whole-number step instead of refusing it', () => {
+    expect(resolveTypedNumber('20000', steps, 20)).toEqual({ kind: 'store', value: 10000, result: '= 10000', problem: 'Above 10000.' })
+    expect(resolveTypedNumber('6*8000', steps, 20)).toEqual({ kind: 'store', value: 10000, result: '= 10000', problem: 'Above 10000.' })
+    expect(resolveTypedNumber('0', steps, 20)).toEqual({ kind: 'store', value: 1, result: '= 1', problem: 'Below 1.' })
+    expect(resolveTypedNumber('10/4', steps, 20)).toEqual({ kind: 'store', value: 3, result: '= 3', problem: 'Whole numbers only.' })
+    expect(resolveTypedNumber('300', width, 512)).toEqual({ kind: 'store', value: 320, result: '= 320', problem: 'Not a multiple of 64.' })
+    expect(resolveTypedNumber('330', width, 512)).toEqual({ kind: 'store', value: 320, result: '= 320', problem: 'Not a multiple of 64.' })
+    expect(resolveTypedNumber('150', cfg, 7)).toEqual({ kind: 'store', value: 100, result: '= 100.0', problem: 'Above 100.0.' })
+    expect(resolveTypedNumber('7.555', cfg, 7)).toEqual({ kind: 'store', value: 7.555 })
+    // While a worked-out offset is not known, a whole number is not moved onto a step; limits still hold.
+    const unknownOffset: WidgetSpec = { widgetType: 'INT', options: { min: 64, max: 4096, step: 64, offsetUnknown: true } }
+    expect(resolveTypedNumber('330', unknownOffset, 512)).toEqual({ kind: 'store', value: 330 })
+    expect(resolveTypedNumber('10', unknownOffset, 512)).toEqual({ kind: 'store', value: 64, result: '= 64', problem: 'Below 64.' })
+  })
+
+  it('keeps 64-bit whole numbers exact', () => {
+    expect(resolveTypedNumber('18446744073709551615', seed, 1)).toEqual({ kind: 'store', value: '18446744073709551615' })
+    expect(resolveTypedNumber('18446744073709551616', seed, 1)).toEqual({
+      kind: 'store', value: '18446744073709551615', result: '= 18446744073709551615', problem: 'Above 18446744073709551615.',
+    })
+  })
+
+  it('keeps the stored value for text that is not a number, and refuses ^ as a power', () => {
+    expect(resolveTypedNumber('abc', steps, 20)).toEqual({ kind: 'keep', problem: 'Not a number.', result: 'Enter keeps 20.' })
+    expect(resolveTypedNumber('', steps, 20)).toEqual({ kind: 'keep', problem: 'Not a number.', result: 'Enter keeps 20.' })
+    expect(resolveTypedNumber('steps/2', steps, 20)).toEqual({ kind: 'keep', problem: 'Not a number.', result: 'Enter keeps 20.' })
+    expect(resolveTypedNumber('2^3', steps, 20)).toEqual({ kind: 'keep', problem: 'Use ** for a power.', result: 'Enter keeps 20.' })
+  })
+
+  it('notes a stored value past a limit or step that moved later, and steps from the limit', () => {
+    expect(storedNumberNote(steps, 12000)).toBe('Above 10000. Kept until you change it.')
+    expect(storedNumberNote(steps, 0)).toBe('Below 1. Kept until you change it.')
+    expect(storedNumberNote(width, 300)).toBe('Not a multiple of 64. Kept until you change it.')
+    expect(storedNumberNote(steps, 20)).toBeUndefined()
+    expect(storedNumberNote(cfg, 7.555)).toBeUndefined()
+    expect(stepTypedNumber('12000', steps, 12000, -1, false)).toBe('9999')
+    expect(stepTypedNumber('12000', steps, 12000, 1, false)).toBe('10000')
+  })
+
+  it('stores a special value as typed, notes nothing for it, and counts the step from the offset', () => {
+    const frames: WidgetSpec = { widgetType: 'INT', options: { min: 1, step: 4, special: [{ value: 0, label: 'off' }] } }
+    expect(resolveTypedNumber('0', frames, 5)).toEqual({ kind: 'store', value: 0 })
+    expect(resolveTypedNumber('-1', frames, 5)).toEqual({ kind: 'store', value: 1, result: '= 1', problem: 'Below 1.' })
+    expect(storedNumberNote(frames, 0)).toBeUndefined()
+    const auto: WidgetSpec = { widgetType: 'FLOAT', options: { min: 0, max: 100, special: [{ value: -1, label: 'auto' }] } }
+    expect(resolveTypedNumber('-1', auto, 7)).toEqual({ kind: 'store', value: -1 })
+    expect(resolveTypedNumber('-1.5', auto, 7)).toEqual({ kind: 'store', value: 0, result: '= 0.0', problem: 'Below 0.0.' })
+    // Allowed values are 1, 5, 9, ...: 6 is nearer 5 than 9.
+    const shifted: WidgetSpec = { widgetType: 'INT', options: { step: 4, offset: 1 } }
+    expect(resolveTypedNumber('6', shifted, 5)).toEqual({ kind: 'store', value: 5, result: '= 5', problem: 'Not a multiple of 4.' })
+    // Counted from 0 the nearest is 0, below the limit, so the next value up is used.
+    const lifted: WidgetSpec = { widgetType: 'INT', options: { min: 1, step: 4, offset: 0 } }
+    expect(resolveTypedNumber('1', lifted, 4)).toEqual({ kind: 'store', value: 4, result: '= 4', problem: 'Not a multiple of 4.' })
+  })
+
+  it('steps an open field from what Enter would store', () => {
+    expect(stepTypedNumber('6*8', steps, 20, 1, false)).toBe('49')
+    expect(stepTypedNumber('abc', steps, 20, 1, false)).toBe('21')
+    expect(stepTypedNumber('20000', steps, 20, -1, false)).toBe('9999')
+    expect(stepTypedNumber('20', steps, 20, 1, true)).toBe('30')
+  })
 })

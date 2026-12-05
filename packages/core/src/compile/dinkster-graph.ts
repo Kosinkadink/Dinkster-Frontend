@@ -38,6 +38,7 @@
  */
 
 import { diag, type Diagnostic, type DiagnosticAnchor } from '../diagnostics.js'
+import { messageName, messageParts, messagePlainText } from '../message-names.js'
 import type { Json } from '../format/document.js'
 import type { PortRef } from '../ids.js'
 import { canonicalTypeIdOf, parseAssetTypeId, parseListTypeId, parseStreamTypeId, type NodeSchema, type TypeExpr } from '../schema/model.js'
@@ -50,6 +51,7 @@ import { isCanonicalUnsafeInteger } from '../schema/numeric-step.js'
 
 /** Reserved body pseudo-node: body links read region ports through it. */
 export const DINKSTER_REGION_PSEUDO_NODE = '$region'
+export const DINKSTER_SEEDS_PSEUDO_NODE = '$seeds'
 
 /** Characters banned in document node ids at every nesting level (95106fd). */
 export const DINKSTER_NODE_ID_FORBIDDEN = /[/[\]]/
@@ -102,11 +104,26 @@ export const parseTypedLiteralWire = (v: Json): { readonly type: string; readonl
  */
 export const DINKSTER_GRAPH_FEATURE_TYPED_LITERAL = 'typedLiteral'
 
+/**
+ * The /api/nodes graph feature advertising the `{"$absent": {"reason"}}`
+ * input marker: a wire that gives nothing, which the receiving input's
+ * on_absent policy then decides. Absent flag = leave the input out instead.
+ */
+export const DINKSTER_GRAPH_FEATURE_ABSENT_INPUT = 'absentInput'
+
+/** Build the `$absent` input marker (the ONE constructor). */
+export const absentInputWire = (reason: string): Json => ({ $absent: { reason } })
+
+/** True when `v` is an `$absent` marker: not a literal, so it needs no runtime type. */
+export const isAbsentInputWire = (v: Json): boolean =>
+  typeof v === 'object' && v !== null && !Array.isArray(v) && Object.keys(v).length === 1 && '$absent' in v
+
 /** The /api/nodes graph feature advertising lossless unsafe INT literals. */
 export const DINKSTER_GRAPH_FEATURE_DECIMAL_INT = 'decimalInt'
 
 /** The /api/nodes graph feature advertising first-class region execution. */
 export const DINKSTER_GRAPH_FEATURE_REGIONS = 'regions'
+export const DINKSTER_GRAPH_FEATURE_SEED_FIELDS = 'seedFields'
 
 /** Build the canonical typed-literal marker (the ONE constructor). */
 export const typedLiteralWire = (type: string, value: Json): DinksterTypedLiteralWire =>
@@ -134,6 +151,8 @@ export type DinksterInputWire = DinksterLinkWire | DinksterTypedLiteralWire | Di
 export interface DinksterNodeEntryWire {
   readonly nodeType: string
   readonly inputs: Readonly<Record<string, DinksterInputWire>>
+  /** Wired constants inlined by the compiler must not derive a receiver's seed. */
+  readonly fixedSeedInputs?: readonly string[]
   readonly outputMembers?: Readonly<Record<string, readonly string[]>>
   /**
    * Stored DynamicCombo and DynamicSlot choices, sibling of inputs. Omitted
@@ -143,7 +162,7 @@ export interface DinksterNodeEntryWire {
   readonly slotVariants?: Readonly<Record<string, string>>
 }
 
-export type DinksterRegionKind = 'map' | 'fold' | 'while'
+export type DinksterRegionKind = 'map' | 'fold' | 'while' | 'repeat'
 export type DinksterRegionBinding = 'zip' | 'cross' | 'broadcast'
 export type DinksterRegionOutputMode = 'gather' | 'compact' | 'state' | 'flatten' | 'last'
 
@@ -155,6 +174,8 @@ export interface DinksterRegionOutputWire {
 
 export interface DinksterRegionWire {
   readonly kind: DinksterRegionKind
+  readonly countPort?: string
+  readonly untilSource?: { readonly node: string; readonly output: string }
   /** Port id -> TypeExpr wire (the same shape the schema wire uses). */
   readonly ports: Readonly<Record<string, Json>>
   /** Ports bound one element per iteration (outer side expects list<T>). Default []. */
@@ -184,6 +205,13 @@ export type DinksterGraphEntryWire = DinksterNodeEntryWire | DinksterRegionEntry
 
 export interface DinksterGraphWire {
   readonly nodes: Readonly<Record<string, DinksterGraphEntryWire>>
+  readonly seedFields?: Readonly<Record<string, {
+    readonly node: string
+    readonly nodeType: string
+    readonly input: string
+    readonly value: Json
+    readonly context?: Readonly<Record<string, DinksterNodeEntryWire>>
+  }>>
 }
 
 export const isDinksterRegionEntry = (e: DinksterGraphEntryWire): e is DinksterRegionEntryWire =>
@@ -227,8 +255,19 @@ export function typeExprToDinksterWire(t: TypeExpr): Json | undefined {
         : undefined
     case 'wildcard':
       return { kind: 'wildcard' }
-    case 'family_tuple':
-      return { kind: 'family_tuple', input: t.input }
+    case 'record': {
+      const fields: Json[] = []
+      for (const field of t.fields) {
+        const type = typeExprToDinksterWire(field.type)
+        if (type === undefined) return undefined
+        fields.push({ id: field.id, name: field.name, type, optional: field.optional,
+          ...(field.default !== undefined ? { default: field.default as Json } : {}) })
+      }
+      return { kind: 'record', types: [t.name], fields,
+        ...(t.templateId !== undefined ? { templateId: t.templateId } : {}) }
+    }
+    case 'record_field':
+      return { kind: 'record_field', input: t.input, index: t.index }
     case 'tuple_element': {
       const element = t.element === undefined ? undefined : typeExprToDinksterWire(t.element)
       return { kind: 'tuple_element', ...(t.input !== undefined ? { input: t.input } : element !== undefined ? { element } : {}), index: t.index }
@@ -264,11 +303,13 @@ export function typeExprToDinksterWire(t: TypeExpr): Json | undefined {
 // Structural validator
 // ---------------------------------------------------------------------------
 
-const REGION_KINDS: ReadonlySet<string> = new Set(['map', 'fold', 'while'])
+const REGION_KINDS: ReadonlySet<string> = new Set(['map', 'fold', 'while', 'repeat'])
 const OUTPUT_MODES: ReadonlySet<string> = new Set(['gather', 'compact', 'state', 'flatten', 'last'])
 
 export interface DinksterGraphValidationNode {
   readonly anchor: DiagnosticAnchor
+  /** The node's title as the workflow shows it. */
+  readonly title?: string
   readonly inputTypes: Readonly<Record<string, TypeExpr>>
   readonly inputPorts: Readonly<Record<string, PortRef>>
   readonly outputTypes: Readonly<Record<string, TypeExpr>>
@@ -348,6 +389,7 @@ function mayHoldResident(type: TypeExpr, types: readonly string[]): boolean {
     case 'list':
     case 'stream': return mayHoldResident(type.element, types)
     case 'tuple': return type.elements.some((element) => mayHoldResident(element, types))
+    case 'record': return type.fields.some((field) => mayHoldResident(field.type, types))
     case 'variable': return type.allowedTypes?.some((element) => mayHoldResident(element, types)) ?? false
     case 'tuple_element': return type.element !== undefined && mayHoldResident(type.element, types)
     default: return false
@@ -467,9 +509,9 @@ function validateScope(
         diag('error', 'compile', 'dinksterGraph.invalidNodeId', `node id '${id}' at '${path}' is empty or contains a banned character ('/', '[' or ']')`, anchorData(context, path)),
       )
     }
-    if (id === DINKSTER_REGION_PSEUDO_NODE) {
+    if (id === DINKSTER_REGION_PSEUDO_NODE || id === DINKSTER_SEEDS_PSEUDO_NODE) {
       out.push(
-        diag('error', 'compile', 'dinksterGraph.reservedNodeId', `'${DINKSTER_REGION_PSEUDO_NODE}' is reserved for region port reads and cannot name a node ('${path}')`, anchorData(context, path)),
+        diag('error', 'compile', 'dinksterGraph.reservedNodeId', `'${id}' is reserved for engine-owned references and cannot name a node ('${path}')`, anchorData(context, path)),
       )
     }
     const entry = graph.nodes[id]!
@@ -483,8 +525,12 @@ function validateScope(
 
     const inputs = isDinksterRegionEntry(entry) ? entry.region.inputs : entry.inputs
     for (const [inputId, value] of Object.entries(inputs)) {
+      const link = asDinksterLink(value)
+      if (link?.node === DINKSTER_SEEDS_PSEUDO_NODE && graph.seedFields?.[link.output] === undefined) {
+        out.push(diag('error', 'compile', 'dinksterGraph.danglingSeedField', `${path}.${inputId}: seed field '${link.output}' does not exist in this body`, anchorData(context, path, inputId)))
+      }
       const expected = nodeContext?.inputTypes[inputId]
-      if (expected === undefined || asDinksterLink(value) !== undefined ||
+      if (expected === undefined || asDinksterLink(value) !== undefined || isAbsentInputWire(value as Json) ||
           parseTypedLiteralWire(value as Json) !== undefined || parseDecimalIntegerWire(value as Json) !== undefined) continue
       if (canonicalTypeIdOf(expected) === undefined) {
         out.push(diag(
@@ -573,6 +619,26 @@ function validateRegion(
     shape(`maxIterations must be a positive integer, got ${String(region.maxIterations)}`)
 
   switch (region.kind) {
+    case 'repeat': {
+      if ((region.countPort === undefined) === (elementPorts.length === 0)) shape('repeat requires either a count port or each-item ports')
+      if (region.continueSource !== undefined || region.maxIterations !== undefined) shape('repeat does not take continueSource or maxIterations')
+      if (region.countPort !== undefined) {
+        const port = region.countPort
+        if (!ports.has(port) || elementPorts.includes(port) || statePorts.includes(port)) shape('repeat count must be a declared, independent port', port)
+        try {
+          if (canonicalTypeIdOf(typeExprFromDinksterWire(region.ports[port])) !== 'INT') shape('repeat count must be a whole number', port)
+        } catch { shape('repeat count must be a whole number', port) }
+        const count = region.inputs[port]
+        const decimal = parseDecimalIntegerWire((count ?? null) as Json)
+        const integer = decimal !== undefined ? BigInt(decimal)
+          : typeof count === 'number' && Number.isSafeInteger(count) ? BigInt(count) : undefined
+        if (asDinksterLink(count ?? null) === undefined &&
+            (integer === undefined || integer < (region.untilSource === undefined ? 0n : 1n))) {
+          shape('repeat count must be a nonnegative whole number, or positive with until', port)
+        }
+      }
+      break
+    }
     case 'map':
       if (elementPorts.length === 0) shape('map requires at least one element port')
       if (statePorts.length > 0) shape('map does not take state ports')
@@ -597,8 +663,9 @@ function validateRegion(
   // Outputs: existence in the body, mode/type validity, and state chaining.
   const bodyNodes = region.body.nodes
   const requireBodySource = (source: { node: string; output: string }, what: string, inputId?: string): void => {
+    if (source.node === DINKSTER_SEEDS_PSEUDO_NODE && region.body.seedFields?.[source.output] !== undefined) return
     if (source.node === DINKSTER_REGION_PSEUDO_NODE) {
-      if (!ports.has(source.output)) {
+      if (source.output !== 'index' && !ports.has(source.output)) {
         out.push(
           diag('error', 'compile', 'dinksterGraph.danglingOutput', `region '${path}': ${what} references region port '${source.output}', which does not exist`, anchorData(context, path, inputId, 'output')),
         )
@@ -659,6 +726,13 @@ function validateRegion(
 
   if (region.continueSource !== undefined) requireBodySource(region.continueSource, 'continueSource')
 
+  if (region.untilSource !== undefined) {
+    if (region.kind !== 'repeat') shape('untilSource is only available on repeat')
+    requireBodySource(region.untilSource, 'until')
+    const type = bodyOutputType(region, region.untilSource, path, context)
+    if (type !== undefined && canonicalTypeIdOf(type) !== 'BOOLEAN') shape('until must be yes or no')
+  }
+
   // The body is a full nested scope: recurse with this region's ports bound.
   validateScope(region.body, path, ports, context, out)
 }
@@ -670,7 +744,9 @@ function bodyOutputType(
   path: string,
   context: DinksterGraphValidationContext | undefined,
 ): TypeExpr | undefined {
+  if (source.node === DINKSTER_SEEDS_PSEUDO_NODE && region.body.seedFields?.[source.output] !== undefined) return { kind: 'concrete', name: 'INT' }
   if (source.node === DINKSTER_REGION_PSEUDO_NODE) {
+    if (source.output === 'index') return { kind: 'concrete', name: 'INT' }
     const port = region.ports[source.output]
     if (port === undefined) return undefined
     try {
@@ -744,8 +820,11 @@ function detectCycle(
       if (s === 'visiting') {
         const from = stack.findIndex((f) => f.id === producer)
         const members = stack.slice(from).map((f) => joinPath(prefix, f.id))
+        const titles = members.map((member) => context?.get(member)?.title ?? member)
+        const parts = messageParts('link cycle: ', ...[...titles, titles[0]!].flatMap((title, index) => [...(index === 0 ? [] : [' -> ']), messageName('node', title)]))
+        const anchored = anchorData(context, joinPath(prefix, producer))
         out.push(
-          diag('error', 'compile', 'dinksterGraph.cycle', `link cycle: ${members.join(' -> ')} -> ${joinPath(prefix, producer)}`, anchorData(context, joinPath(prefix, producer))),
+          diag('error', 'compile', 'dinksterGraph.cycle', messagePlainText(parts), { ...anchored, messageParts: parts, data: { ...anchored.data, cycle: titles } }),
         )
         continue
       }

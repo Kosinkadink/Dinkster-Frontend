@@ -187,7 +187,7 @@ export interface AppCommand {
   /** Invocation-time availability shared by every command surface. */
   readonly enabled?: () => boolean
 }
-export interface KeybindingDefinition { readonly command: string; readonly combo: string; readonly allowInInput?: boolean }
+export interface KeybindingDefinition { readonly command: string; readonly combo: string; readonly additionalCombos?: readonly string[]; readonly allowInInput?: boolean }
 
 export class CommandRegistry {
   private readonly commands = new Map<string, AppCommand>()
@@ -208,8 +208,11 @@ export function normalizeCombo(combo: string): string {
   return [...(['ctrl', 'meta', 'alt', 'shift'] as const).filter((m) => modifiers.has(m)), key].join('+')
 }
 
-export function comboFromEvent(event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>): string {
-  let key = event.key.toLowerCase()
+export function comboFromEvent(event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'> & Partial<Pick<KeyboardEvent, 'code'>>): string {
+  // Number-row shortcuts keep their digit when Shift produces punctuation or a different layout changes the character.
+  let key = /^Digit[0-9]$/.test(event.code ?? '') ? event.code!.slice(5) : event.key.toLowerCase()
+  // Option can produce a symbol or dead key instead of the shortcut's letter.
+  if (event.altKey && /^Key[A-Z]$/.test(event.code ?? '')) key = event.code!.slice(3).toLowerCase()
   if (key === ' ') key = 'space'
   const modifiers = [event.ctrlKey && 'ctrl', event.metaKey && 'meta', event.altKey && 'alt', event.shiftKey && 'shift'].filter(Boolean)
   return [...modifiers, key].join('+')
@@ -220,7 +223,7 @@ export type KeyCaptureResult =
   | { readonly kind: 'complete'; readonly combo: string }
   | { readonly kind: 'cancel' }
 
-export function captureKeydown(event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>): KeyCaptureResult {
+export function captureKeydown(event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'> & Partial<Pick<KeyboardEvent, 'code'>>): KeyCaptureResult {
   // Escape is reserved for leaving capture so a mistaken click never traps keyboard users.
   if (event.key === 'Escape') return { kind: 'cancel' }
   const modifier = ['Control', 'Shift', 'Alt', 'Meta'].includes(event.key)
@@ -228,6 +231,7 @@ export function captureKeydown(event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'm
   const combo = comboFromEvent({
     ...event,
     key: modifier ? '' : event.key,
+    code: event.code ?? '',
     ctrlKey: event.ctrlKey || event.key === 'Control',
     shiftKey: event.shiftKey || event.key === 'Shift',
     altKey: event.altKey || event.key === 'Alt',
@@ -290,48 +294,77 @@ export function shortcutSuppressed(event: KeyboardEvent): boolean {
 export class KeybindingRegistry {
   private readonly defaults = new Map<string, KeybindingDefinition>()
   private overridesRaw: string | undefined
-  private overridesCache = new Map<string, string | null>()
-  constructor(private readonly settings: SettingsRegistry) {
+  private overridesCache = new Map<string, string | readonly string[] | null>()
+  constructor(private readonly settings: SettingsRegistry, private readonly commands?: CommandRegistry) {
     settings.register({ id: 'keybindings.overrides', get name() { return t('settings.keybindings.overrides') }, category: 'keybindings', type: 'string', defaultValue: '{}' })
   }
-  private overrides(): Map<string, string | null> {
+  private overrides(): Map<string, string | readonly string[] | null> {
     const raw = this.settings.get<string>('keybindings.overrides')
     if (raw === this.overridesRaw) return this.overridesCache
     this.overridesRaw = raw
     this.overridesCache = new Map()
     try {
-      const values = JSON.parse(raw) as Record<string, string | null>
+      const values = JSON.parse(raw) as Record<string, string | readonly string[] | null>
       for (const [id, combo] of Object.entries(values)) this.overridesCache.set(id, combo)
     } catch { /* malformed legacy override is equivalent to no overrides */ }
+    // Old commands stored each alternate independently, including unbound slots.
+    for (const [command, alternate, primaryDefault, alternateDefault] of [
+      ['edit.delete', 'edit.deleteBackspace', 'delete', 'backspace'],
+      ['edit.redo', 'edit.redoLegacy', 'ctrl+shift+z', 'ctrl+y'],
+    ] as const) {
+      const primary = this.overridesCache.get(command)
+      if (!Array.isArray(primary) && (primary !== undefined || this.overridesCache.has(alternate))) {
+        const secondary = this.overridesCache.get(alternate)
+        const slots = (value: string | readonly string[] | null | undefined, fallback: string): readonly string[] =>
+          value === null ? [] : value === undefined ? [fallback] : typeof value === 'string' ? [value] : value
+        this.overridesCache.set(command, [...new Set([...slots(primary, primaryDefault), ...slots(secondary, alternateDefault)].map(normalizeCombo))])
+      }
+      this.overridesCache.delete(alternate)
+    }
     return this.overridesCache
   }
   register(binding: KeybindingDefinition): () => void {
     if (this.defaults.has(binding.command)) throw new Error(`binding for '${binding.command}' already registered`)
-    this.defaults.set(binding.command, { ...binding, combo: normalizeCombo(binding.combo) })
+    this.defaults.set(binding.command, { ...binding, combo: normalizeCombo(binding.combo),
+      ...(binding.additionalCombos === undefined ? {} : { additionalCombos: binding.additionalCombos.map(normalizeCombo) }),
+    })
     return () => void this.defaults.delete(binding.command)
   }
   combo(command: string): string | undefined {
+    return this.combos(command)[0]
+  }
+  combos(command: string): readonly string[] {
     const override = this.overrides().get(command)
-    return override === null ? undefined : override ?? this.defaults.get(command)?.combo
+    if (override === null) return []
+    if (typeof override === 'string') return [override]
+    const defaults = this.defaultCombos(command)
+    return override === undefined ? defaults : [...defaults.filter((keys) => override.includes(keys)), ...override.filter((keys) => !defaults.includes(keys))]
   }
   defaultCombo(command: string): string | undefined { return this.defaults.get(command)?.combo }
-  set(command: string, combo: string | null): void {
-    this.overrides().set(command, combo === null ? null : normalizeCombo(combo))
+  defaultCombos(command: string): readonly string[] {
+    const definition = this.defaults.get(command)
+    return definition === undefined ? [] : [definition.combo, ...(definition.additionalCombos ?? [])].filter(Boolean)
+  }
+  set(command: string, combo: string | readonly string[] | null): void {
+    this.overrides().set(command, [...new Set((combo === null ? [] : typeof combo === 'string' ? [combo] : combo).map(normalizeCombo).filter(Boolean))])
     this.save()
   }
   reset(command: string): void { this.overrides().delete(command); this.save() }
   conflicts(): ReadonlyMap<string, readonly string[]> {
     const byCombo = new Map<string, string[]>()
-    for (const command of this.defaults.keys()) {
-      const combo = this.combo(command)
-      if (combo) byCombo.set(combo, [...(byCombo.get(combo) ?? []), command])
+    for (const command of new Set([...this.defaults.keys(), ...this.overrides().keys()])) {
+      if (this.commands && !this.commands.get(command)) continue
+      for (const combo of new Set(this.combos(command))) {
+        if (combo) byCombo.set(combo, [...(byCombo.get(combo) ?? []), command])
+      }
     }
     return new Map([...byCombo].filter(([, ids]) => ids.length > 1))
   }
   match(event: KeyboardEvent): string | undefined {
     const combo = comboFromEvent(event)
-    for (const [command, definition] of this.defaults) {
-      if (this.combo(command) === combo && (!isTextTarget(event.target) || definition.allowInInput)) return command
+    for (const command of new Set([...this.defaults.keys(), ...this.overrides().keys()])) {
+      if (this.commands && !this.commands.get(command)) continue
+      if (this.combos(command).includes(combo) && (!isTextTarget(event.target) || this.defaults.get(command)?.allowInInput)) return command
     }
     return undefined
   }
@@ -340,11 +373,4 @@ export class KeybindingRegistry {
     this.overridesRaw = raw
     this.settings.set('keybindings.overrides', raw)
   }
-}
-
-export function initialSettingsCategory(
-  definitions: readonly SettingDefinition[],
-  categoryOf: (definition: SettingDefinition) => string,
-): string {
-  return definitions.length > 0 ? categoryOf(definitions[0]!) : 'keybindings'
 }

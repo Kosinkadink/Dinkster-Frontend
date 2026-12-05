@@ -14,7 +14,7 @@ describe('AppView document-owned previews', () => {
   it('reveals a saved output from App View through its execution owner', async () => {
     const app = createWorkflowApp([{
       type: 'ImageOutput', displayName: 'Image output', category: 'test', source: 'v3', isOutputNode: true,
-      emitsPreviews: true, items: [],
+      emitsPreviews: true, body: [],
     }])
     const owner = app.addBackend('http://owner.test:3639', 'Execution owner', false, 'dinkster')!
     owner.registry.set({ ...app.registry.get()!, connection: owner.id })
@@ -50,8 +50,11 @@ describe('AppView document-owned previews', () => {
     const dispose = render(() => <AppView app={app} />, root)
     try {
       const button = (label: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((candidate) => candidate.textContent === label)
-      await vi.waitFor(() => expect(button('Open image viewer')).toBeDefined())
-      button('Open image viewer')!.click()
+      const open = () => root.querySelector<HTMLButtonElement>('.app-view-row-head button[aria-label="Open image"]') ?? undefined
+      await vi.waitFor(() => expect(open()).toBeDefined())
+      open()!.click()
+      await vi.waitFor(() => expect(root.ownerDocument.querySelector('button[aria-label="Details"]')).not.toBeNull())
+      root.ownerDocument.querySelector<HTMLButtonElement>('button[aria-label="Details"]')!.click()
       await vi.waitFor(() => expect(button('Show in folder')).toBeDefined())
       button('Show in folder')!.click()
       await vi.waitFor(() => expect(revealFile).toHaveBeenCalledWith('http://owner.test:3639/', {
@@ -65,7 +68,7 @@ describe('AppView document-owned previews', () => {
   it.each(['live', 'edited', 'closed'] as const)('loads exposed input images directly and discards stale responses: %s', async (scenario) => {
     const app = createWorkflowApp([{
       type: 'ImageInput', displayName: 'Image input', category: 'test', source: 'v3', isOutputNode: false,
-      items: [{ kind: 'input', id: 'image', optional: false, type: { kind: 'concrete', name: 'core.ASSET' },
+      body: [{ kind: 'input', id: 'image', optional: false, type: { kind: 'concrete', name: 'core.ASSET' },
         widget: { widgetType: 'ASSET', options: { accept: ['image/png'] }, default: null } }],
     }])
     app.widgetRegistry.registerPreviewRenderer({ id: 'test.image', canRender: (mime) => mime === 'image/png', mediaKind: 'image', drawCompact: () => {} })

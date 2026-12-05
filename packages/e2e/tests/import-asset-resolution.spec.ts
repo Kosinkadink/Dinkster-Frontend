@@ -61,10 +61,10 @@ const modelOnlyWorkflow = (model = RAW_MODEL) => ({
 async function setup(page: Page, guesses: Guesses): Promise<void> {
   await page.routeWebSocket('ws://asset-guesses.test/api/events?*', () => {})
   await page.route(`${MOCK}/api/nodes*`, (route) => void route.fulfill({ json: {
-    schemaVersion: 1, epoch: 1, dinkster: { version: 'test', schemaWire: 1 },
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'test', schemaWire: 2 },
     nodes: {
-      TestModelLoader: { schemaVersion: 1, nodeType: 'TestModelLoader', displayName: 'Test Model Loader', interface: [{ role: 'input', id: 'model', type: { kind: 'asset', element: { kind: 'concrete', types: ['core.asset'] } }, widget: { type: 'ASSET', accept: ['*/*'] } }] },
-      TestImageLoader: { schemaVersion: 1, nodeType: 'TestImageLoader', displayName: 'Test Image Loader', interface: [{ role: 'input', id: 'image', type: { kind: 'asset', element: { kind: 'concrete', types: ['core.asset'] } }, widget: { type: 'ASSET', accept: ['image/*'] } }] },
+      TestModelLoader: { schemaVersion: 2, nodeType: 'TestModelLoader', displayName: 'Test Model Loader', body: [{ kind: 'input', id: 'model', type: { kind: 'asset', element: { kind: 'concrete', types: ['core.asset'] } }, widget: { type: 'ASSET', accept: ['*/*'] } }] },
+      TestImageLoader: { schemaVersion: 2, nodeType: 'TestImageLoader', displayName: 'Test Image Loader', body: [{ kind: 'input', id: 'image', type: { kind: 'asset', element: { kind: 'concrete', types: ['core.asset'] } }, widget: { type: 'ASSET', accept: ['image/*'] } }] },
     },
   } }))
   await page.route(`${MOCK}/api/assets/guess`, async (route) => {
@@ -221,7 +221,7 @@ test('keeps incomplete candidates visible but disabled and unresolved', async ({
 
 test('Escape cancels without mutation and restores focus to the opener', async ({ page }) => {
   await setup(page, { [RAW_MODEL]: [{ digest: DIGEST, name: RAW_MODEL, confidence: 'name', held: true, size: MODEL_SIZE, mediaType: 'application/octet-stream' }] })
-  const opener = page.getByRole('button', { name: 'New workflow' })
+  const opener = page.getByRole('button', { name: 'Search Dinkster' })
   await opener.focus()
   await openImportedDocument(page, workflow(), 'Cancel assets')
   const dialog = page.getByTestId('import-asset-resolution-dialog')
@@ -237,7 +237,7 @@ test('Escape cancels without mutation and restores focus to the opener', async (
 
 test('backdrop cancels without mutation and restores focus to the opener', async ({ page }) => {
   await setup(page, { [RAW_MODEL]: [{ digest: DIGEST, name: RAW_MODEL, confidence: 'name', held: true, size: MODEL_SIZE, mediaType: 'application/octet-stream' }] })
-  const opener = page.getByRole('button', { name: 'New workflow' })
+  const opener = page.getByRole('button', { name: 'Search Dinkster' })
   await opener.focus()
   await openImportedDocument(page, workflow(), 'Backdrop assets')
   const dialog = page.getByTestId('import-asset-resolution-dialog')
@@ -307,8 +307,11 @@ test('lookup failure stays out of the dialog and reports through Problems', asyn
   await page.route(`${MOCK}/api/assets/guess`, (route) => route.fulfill({ status: 500, body: 'resolver unavailable' }))
   await openImportedDocument(page, workflow(), 'Resolver failure')
   await expect(page.getByTestId('import-asset-resolution-dialog')).not.toBeVisible()
-  await expect(page.getByTestId('problems-panel')).toContainText('import.assets.guessFailed')
-  await expect(page.getByTestId('problems-panel')).toContainText('POST /api/assets/guess failed: 500')
+  await page.getByTestId('status-problems').click()
+  await expect(page.getByTestId('problems-panel')).toBeVisible()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.problems.get()
+    .filter((problem) => problem.code === 'import.assets.guessFailed').length)).toBe(1)
+  await expect(page.getByTestId('problems-panel')).toContainText('The engine reported an error.')
   await capture(page, 'after-import-failure-problems')
 })
 

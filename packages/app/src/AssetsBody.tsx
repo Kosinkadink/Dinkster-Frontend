@@ -1,309 +1,273 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
-import type { DinksterConnection, MountDescriptor } from '@dinkster/client'
-import type { CollectionSource, MessageParams } from '@dinkster/core'
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
+import { classifyLibraryChange, type DinksterConnection, type ModelDownloadJob, type MountSettings } from '@dinkster/client'
+import { formatNumber, type CollectionEntry, type CollectionSource, type MessageParams, type ReadonlySignal } from '@dinkster/core'
+import { createPageLoad, retainedPageRead, type PageLoadError, ProductButton as ProductFilledButton, ProductLoading, ProductNotice, ProductPanelMessage, ProductProgress } from '@dinkster/ui'
+import Folder from 'lucide-solid/icons/folder'
+import FolderOpen from 'lucide-solid/icons/folder-open'
+import Info from 'lucide-solid/icons/info'
+import LayoutGrid from 'lucide-solid/icons/layout-grid'
+import type { LucideIcon } from 'lucide-solid'
 import { CollectionPanel, type CollectionPanelState } from './CollectionPanel.js'
+import type { CollectionViewMode } from './collections.js'
 import { assetCollectionSource } from './asset-browser/collection-adapter.js'
-import { allAssetsCollectionSource, mountPresentationKey, type AssetSourceFailure } from './asset-browser/cross-mount-collection-source.js'
-import { VIEW_PREFERENCE_KEY } from './asset-browser/helpers.js'
-import { mountAssetSources } from './asset-browser/mountAssetSource.js'
-import { localAssetSource } from './asset-browser/localAssetSource.js'
-import { AssetEntryFallback } from './asset-browser/presentation.js'
+import { mountAssetSource } from './asset-browser/mountAssetSource.js'
+import { ASSET_FAMILY_ICONS, AssetCard, AssetRow } from './asset-browser/asset-tiles.js'
+import { AssetFolderRows, AssetOptionsMenu, AssetPlaceMenu, AssetViewSwitch, assetPlaceLabel, assetSort, setAssetSort } from './asset-browser/control-bar.js'
 import { AssetEntrySelection } from './asset-browser/rail.js'
-import type { AssetSourceAdapter } from './asset-browser/types.js'
-import { useAppMessage } from './locale.js'
-import { ProductSelect } from './ProductSelect.js'
+import { AssetModels } from './asset-browser/asset-models.js'
+import { Icon } from './Icon.js'
 import { ProductButton } from './ProductControls.js'
+import { useAppMessage } from './locale.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
+import { pageLoadFailure } from './request-failure.js'
+import { activeProjectId } from './projects.js'
+import { useSignal } from './solid-adapter.js'
+import { ASSET_DRAG_TYPE, draggableMediaAsset, type AssetDrag } from './asset-browser/drag.js'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import Search from 'lucide-solid/icons/search'
 
 type AssetMessage = (key: string, params?: MessageParams) => string
-type SourceSectionKey = 'assets.source.section.models' | 'assets.source.section.media' | 'assets.source.section.inputOutput' | 'assets.source.section.other'
 
-interface MountPresentation {
-  readonly mount: MountDescriptor
-  readonly label: string
-  readonly labelKey?: string
-  readonly ordinal: number
-  readonly sectionKey: SourceSectionKey
+interface AssetKindChoice {
+  readonly id: string
+  readonly icon: LucideIcon
+  /** The kind sent with every page; absent for All, and for Models, which lists the model folders instead. */
+  readonly kind?: string
+  /** The view until the person changes it for this kind. */
+  readonly view: CollectionViewMode
 }
 
-const errorText = (reason: unknown): string => reason instanceof Error ? reason.message : String(reason)
-const MOUNT_SCAN_POLL_MS = 1000
+/** The row of kinds. Masks are images. Latent joins only once the engine holds one. */
+const KINDS: readonly AssetKindChoice[] = [
+  { id: 'all', icon: LayoutGrid, view: 'grid' },
+  { id: 'images', icon: ASSET_FAMILY_ICONS.image, kind: 'media/image', view: 'grid' },
+  { id: 'video', icon: ASSET_FAMILY_ICONS.video, kind: 'media/video', view: 'grid' },
+  { id: 'audio', icon: ASSET_FAMILY_ICONS.audio, kind: 'media/audio', view: 'list' },
+  { id: '3d', icon: ASSET_FAMILY_ICONS.model3d, kind: 'media/model3d', view: 'grid' },
+  { id: 'text', icon: ASSET_FAMILY_ICONS.text, kind: 'document/text', view: 'list' },
+  { id: 'models', icon: ASSET_FAMILY_ICONS.model, view: 'list' },
+  { id: 'latent', icon: ASSET_FAMILY_ICONS.latent, kind: 'data/latent', view: 'list' },
+]
 
-const formatScanBytes = (bytes: number): string => {
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'] as const
-  let value = bytes
-  let unit = 0
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024
-    unit += 1
+const VIEW_KEY = 'dinkster.assetsPanel.view.v1'
+
+function assetState(state: CollectionPanelState, message: AssetMessage, widen?: () => void, widerLabel?: string) {
+  if (state.kind === 'loading') return <ProductLoading label={message('assets.state.loading.title')} />
+  if (state.kind === 'error') return <ProductNotice tone="error">{message('assets.state.error.title')}{state.message ? `: ${state.message}` : ''}</ProductNotice>
+  if (state.kind === 'no-match') {
+    const action = widen && widerLabel ? <ProductFilledButton density="panel" icon={Search} onClick={widen}>{widerLabel}</ProductFilledButton> : undefined
+    return <ProductEmptyState title={message('assets.state.noMatch.title')} action={action} />
   }
-  return `${unit === 0 ? value : value.toFixed(value >= 10 ? 0 : 1)} ${units[unit]}`
+  return <ProductEmptyState title={message('assets.state.empty.title')} />
 }
 
-const mountDetail = (mount: MountDescriptor, message: AssetMessage): string => {
-  const progress = mount.scanProgress
-  if (progress === undefined) return message('assets.source.mountDetail', { id: mount.id })
-  return message('assets.source.scanProgress', {
-    filesDone: progress.filesDone,
-    filesTotal: progress.filesTotal,
-    bytesDone: formatScanBytes(progress.bytesDone),
-    bytesTotal: formatScanBytes(progress.bytesTotal),
-    elapsed: Math.floor(progress.elapsedSeconds),
-  })
-}
-
-const titleWord = (value: string): string => value.split(/[-_]/).filter(Boolean)
-  .map((part) => part.length <= 4 ? part.toUpperCase() : `${part[0]!.toUpperCase()}${part.slice(1)}`)
-  .join(' ')
-
-const kindPresentation = (kind: string): { readonly label: string; readonly key?: string } => {
-  const leaf = kind.split('/').at(-1) ?? kind
-  const labels: Readonly<Record<string, readonly [string, string]>> = {
-    checkpoint: ['Checkpoints', 'assets.source.kind.checkpoint'], lora: ['LoRAs', 'assets.source.kind.lora'], vae: ['VAEs', 'assets.source.kind.vae'], controlnet: ['ControlNets', 'assets.source.kind.controlnet'],
-    image: ['Images', 'assets.source.kind.image'], video: ['Videos', 'assets.source.kind.video'], audio: ['Audio', 'assets.source.kind.audio'], input: ['Input', 'assets.source.kind.input'], output: ['Output', 'assets.source.kind.output'],
-  }
-  const known = labels[leaf]
-  return known === undefined ? { label: `${titleWord(leaf)}s` } : { label: known[0], key: known[1] }
-}
-
-const presentationSectionKey = (key: string): SourceSectionKey => key.startsWith('model/')
-  ? 'assets.source.section.models'
-  : key.startsWith('media/')
-    ? 'assets.source.section.media'
-    : key.startsWith('io/')
-      ? 'assets.source.section.inputOutput'
-      : 'assets.source.section.other'
-
-const mountPresentations = (mounts: readonly MountDescriptor[]): readonly MountPresentation[] => {
-  const seen = new Map<string, number>()
-  return mounts.map((mount) => {
-    const key = mountPresentationKey(mount)
-    const count = (seen.get(key) ?? 0) + 1
-    seen.set(key, count)
-    const base = key.startsWith('io/') ? kindPresentation(key) : mount.kind !== undefined ? kindPresentation(mount.kind) : { label: titleWord(mount.id) }
-    return { mount, label: count === 1 ? base.label : `${base.label} ${count}`, ...(base.key !== undefined ? { labelKey: base.key } : {}), ordinal: count, sectionKey: presentationSectionKey(key) }
-  })
-}
-
-const presentationLabel = (row: MountPresentation, message: AssetMessage): string => row.labelKey === undefined
-  ? row.label
-  : `${message(row.labelKey)}${row.ordinal === 1 ? '' : ` ${row.ordinal}`}`
-
-const relabelAdapter = (adapter: AssetSourceAdapter, label: string): AssetSourceAdapter => ({
-  ...adapter,
-  label,
-  page: async (req) => {
-    const page = await adapter.page(req)
-    const relabel = (item: Awaited<ReturnType<AssetSourceAdapter['page']>>['items'][number]) => ({
-      ...item,
-      source: { ...item.source, label },
-    })
-    return {
-      ...page,
-      items: page.items.map(relabel),
-      ...(page.folders !== undefined ? { folders: page.folders.map(relabel) } : {}),
-    }
-  },
-})
-
-interface AssetSourceFailurePresentation {
-  readonly label: string
-  readonly message: string
-}
-
-function AssetSourceControl(props: {
-  readonly sources: readonly CollectionSource[]
-  readonly presentations: readonly MountPresentation[]
-  readonly failures: Readonly<Record<string, AssetSourceFailurePresentation>>
-  readonly selectedId: () => string
-  readonly select: (id: string) => void
-  readonly message: AssetMessage
+export function AssetsBody(props: {
+  readonly connection: DinksterConnection; readonly backendId: string; readonly baseUrl?: string; readonly backendLabel?: string
+  readonly onOpenStorage?: () => void; readonly mountFocus?: { readonly mountId: string } | undefined
+  /** Opens the kind Models at one model folder. */
+  readonly modelsFocus?: { readonly modelLocationId: string } | undefined
+  readonly onAddModelFolder?: () => void
+  readonly modelDownloads?: ReadonlySignal<readonly ModelDownloadJob[]>
+  readonly onModelDownload?: (job: ModelDownloadJob) => void
 }) {
-  const sourceById = () => new Map(props.sources.map((source) => [source.id, source]))
-  const ready = () => props.presentations.filter(({ mount }) => mount.state === 'ready' && mount.entryCount !== 0)
-  const sourceOptions = () => [
-    ...(props.sources[0] ? [{ id: props.sources[0].id, label: props.sources[0].id === 'all-assets' ? props.message('assets.source.all') : props.sources[0].label, value: props.sources[0].id }] : []),
-    ...props.sources.slice(1).filter((source) => !source.id.startsWith('mount:')).map((source) => ({
-      id: source.id, label: source.id === 'local-assets' ? props.message('assets.source.local') : source.label,
-      value: source.id,
-    })),
-    ...ready().flatMap((row) => {
-      const source = sourceById().get(`mount:${row.mount.id}`)
-      return source ? [{ id: source.id, label: `${props.message(row.sectionKey)} / ${presentationLabel(row, props.message)}`, value: source.id }] : []
-    }),
-  ]
-  const issues = () => {
-    const mountIds = new Set(props.presentations.map((row) => `mount:${row.mount.id}`))
-    return [
-      ...props.presentations.flatMap((row) => {
-        const id = `mount:${row.mount.id}`
-        const failure = props.failures[id]
-        if (failure !== undefined) return [{ id, label: presentationLabel(row, props.message), state: 'error', detail: failure.message }]
-        if (row.mount.state !== 'ready') return [{ id, label: presentationLabel(row, props.message), state: row.mount.state, detail: mountDetail(row.mount, props.message) }]
-        if (row.mount.entryCount === 0) return [{ id, label: presentationLabel(row, props.message), state: 'empty', detail: props.message('assets.source.mountDetail', { id: row.mount.id }) }]
-        return []
-      }),
-      ...Object.entries(props.failures).flatMap(([id, failure]) =>
-        mountIds.has(id) ? [] : [{ id, label: id === 'all-assets' ? props.message('assets.source.all') : failure.label, state: 'error', detail: failure.message }]),
-    ]
-  }
-  return <div class="asset-source-control" data-testid="asset-source-control">
-    <div class="asset-source-picker">
-      <span class="asset-source-label">{props.message('assets.source.label')}</span>
-      <ProductSelect
-        class="asset-source-select"
-        testId="asset-source-select"
-        ariaLabel={props.message('assets.source.ariaLabel')}
-        selectedId={props.selectedId()}
-        options={sourceOptions()}
-        disabled={sourceOptions().length <= 1}
-        onSelect={(option) => props.select(option.value)}
-      />
-    </div>
-    <details class="asset-source-health" data-testid="asset-source-health" data-state={issues().length > 0 ? 'issues' : 'healthy'}>
-      <summary>
-        <span>{props.message('assets.source.health.title')}</span>
-        <span role="status">{issues().length > 0 ? props.message('assets.source.health.issues', { count: issues().length }) : props.message('assets.source.health.available')}</span>
-      </summary>
-      <Show when={issues().length > 0} fallback={<p>{props.message('assets.source.health.allAvailable')}</p>}>
-        <ul>
-          <For each={issues()}>{(issue) => <li data-source={issue.id} data-state={issue.state}>
-            <strong>{issue.label}</strong>
-            <span>{issue.state}</span>
-            <small>{issue.detail}</small>
-          </li>}</For>
-        </ul>
-      </Show>
-    </details>
-  </div>
-}
-
-function assetState(state: CollectionPanelState, message: AssetMessage) {
-  const source = state.sourceLabel === 'All assets' ? message('assets.source.all') : state.sourceLabel
-  if (state.kind === 'loading') return <ProductEmptyState tone="loading" title={message('assets.state.loading.title')} hint={message('assets.state.loading.detail', { source })} />
-  if (state.kind === 'error') return <ProductEmptyState tone="error" title={message('assets.state.error.title')} hint={state.message ?? message('assets.state.error.detail', { source })} />
-  if (state.kind === 'no-compatible') return <ProductEmptyState title={message('assets.state.noCompatible.title')} hint={message('assets.state.noCompatible.detail')} />
-  if (state.kind === 'no-match') return <ProductEmptyState title={message('assets.state.noMatch.title')} hint={message('assets.state.noMatch.detail')} />
-  return <ProductEmptyState title={message('assets.state.empty.title')} hint={message('assets.state.empty.detail', { source })} />
-}
-
-export function AssetsBody(props: { readonly connection: DinksterConnection; readonly backendId: string; readonly baseUrl?: string; readonly backendLabel?: string; readonly onOpenStorage?: () => void }) {
   const message = useAppMessage()
-  const [adapters, setAdapters] = createSignal<readonly AssetSourceAdapter[]>()
-  const [mounts, setMounts] = createSignal<readonly MountDescriptor[]>([])
-  const [discoveryError, setDiscoveryError] = createSignal<string>()
+  const project = activeProjectId()
+  const discovery = createPageLoad<MountSettings>()
+  const mounts = createMemo(() => discovery.value()?.mounts.filter((mount) => !mount.kind?.startsWith('model/')
+    && (mount.state === 'ready' || mount.state === 'scanning')) ?? [])
+  const loading = () => discovery.value() === undefined && discovery.pending()
+  const discoveryError = () => discovery.error() as PageLoadError | undefined
   const [retryTick, setRetryTick] = createSignal(0)
-  const [outputUnconfigured, setOutputUnconfigured] = createSignal(false)
-  const [sourceFailures, setSourceFailures] = createSignal<Readonly<Record<string, AssetSourceFailurePresentation>>>({})
-  let live = true
-  let discoveryGeneration = 0
-  onCleanup(() => { live = false })
+  const [refreshTick, setRefreshTick] = createSignal(0)
+  const outputUnconfigured = () => discovery.value() !== undefined && discovery.value()?.outputMount === undefined
+  const [recursive, setRecursive] = createSignal(true)
+  const [kindId, setKindId] = createSignal('all')
+  const [widenSearch, setWidenSearch] = createSignal<(() => void)>()
+  const [widerLabel, setWiderLabel] = createSignal<string>()
+  let finishDiscovery!: () => void
+  let discoveryGate = new Promise<void>((resolve) => { finishDiscovery = resolve })
+  const resetDiscoveryGate = () => {
+    discoveryGate = new Promise<void>((resolve) => { finishDiscovery = resolve })
+  }
+
   createEffect(() => {
     retryTick()
     const connection = props.connection
-    const generation = ++discoveryGeneration
-    let timer: ReturnType<typeof setTimeout> | undefined
-    let outputTimer: ReturnType<typeof setTimeout> | undefined
+    const principal = useSignal(connection.principalGeneration)()
     let active = true
-    let scanPolling = false
-    const local = localAssetSource(connection)
-    setAdapters([local])
-    setMounts([])
-    setOutputUnconfigured(false)
-    setDiscoveryError(undefined)
-    setSourceFailures({})
-
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let generation = 0
+    let scanning = false
+    if (untrack(() => discovery.value()) === undefined) resetDiscoveryGate()
     const discover = async (): Promise<void> => {
+      const request = ++generation
+      if (timer !== undefined) clearTimeout(timer)
       try {
-        const settings = await connection.fetchMountSettings()
-        const descriptors = settings.mounts
-        const browsable = await mountAssetSources(connection, undefined, descriptors)
-        if (!live || !active || generation !== discoveryGeneration) return
-        setAdapters([local, ...browsable])
-        setMounts(descriptors)
-        setOutputUnconfigured(settings.outputMount === undefined)
-        setDiscoveryError(undefined)
-        scanPolling = descriptors.some((mount) => mount.state === 'pending' || mount.state === 'scanning')
-        if (scanPolling) {
-          timer = setTimeout(() => { void discover() }, MOUNT_SCAN_POLL_MS)
+        const hadMounts = untrack(() => discovery.value()) !== undefined
+        await discovery.load(retainedPageRead(connection, JSON.stringify(['asset-mounts', principal]), async () => {
+          try { return await connection.fetchMountSettings() }
+          catch (reason) {
+            throw pageLoadFailure(
+              reason,
+              message(hadMounts ? 'assets.folders.refreshFailed' : 'panel.assetsLoadFailed'),
+              message('request.access.assets'),
+            )
+          }
+        }))
+        if (!active || request !== generation) return
+        scanning = discovery.value()?.mounts.some((mount) => !mount.kind?.startsWith('model/')
+          && (mount.state === 'pending' || mount.state === 'scanning')) ?? scanning
+        if (scanning) {
+          timer = setTimeout(() => { void discover() }, 1000)
         }
-      } catch (reason: unknown) {
-        if (!live || !active || generation !== discoveryGeneration) return
-        setDiscoveryError(errorText(reason))
-        if (scanPolling) timer = setTimeout(() => { void discover() }, MOUNT_SCAN_POLL_MS)
+      } finally {
+        finishDiscovery()
       }
     }
     const unsubscribe = connection.onEvent((event) => {
-      if (event.kind !== 'nodeOutput' && event.kind !== 'completed') return
-      if (outputTimer !== undefined) clearTimeout(outputTimer)
-      outputTimer = setTimeout(() => { void discover() }, 0)
+      if (event.kind === 'nodeOutput' || event.kind === 'completed') setRefreshTick((tick) => tick + 1)
     })
-    const unsubscribeMounts = connection.onMountsChanged(() => {
-      if (timer !== undefined) clearTimeout(timer)
-      void discover()
+    const unsubscribeMounts = connection.onMountsChanged(() => { void discover() })
+    const unsubscribeLibrary = connection.onLibraryChanged((kinds) => {
+      if (classifyLibraryChange(kinds) !== 'authority') setRefreshTick((tick) => tick + 1)
     })
     void discover()
     onCleanup(() => {
       active = false
-      unsubscribe()
-      unsubscribeMounts()
+      unsubscribe(); unsubscribeMounts(); unsubscribeLibrary()
       if (timer !== undefined) clearTimeout(timer)
-      if (outputTimer !== undefined) clearTimeout(outputTimer)
     })
-  })
-  const unavailable = createMemo(() => mounts().filter((mount) => mount.state !== 'ready' && mount.state !== 'scanning'))
-  const failures = createMemo(() => ({
-    ...sourceFailures(),
-    ...(discoveryError() ? { 'mount-discovery': { label: message('projectFolders.title'), message: discoveryError()! } } : {}),
-  }))
-  const presentations = createMemo(() => mountPresentations(mounts()))
-  const presentedAdapters = createMemo(() => {
-    const labels = new Map(presentations().map((row) => [`mount:${row.mount.id}`, row.label]))
-    return (adapters() ?? []).map((adapter) => relabelAdapter(adapter, labels.get(adapter.id) ?? adapter.label))
-  })
-  const sources = createMemo((): readonly CollectionSource[] => {
-    const browsable = presentedAdapters()
-    const connection = props.connection
-    const assetUrl = (digest: string): string => connection.assetUrl(digest)
-    const healthGeneration = discoveryGeneration
-    const reportFailures = (failures: readonly AssetSourceFailure[]): void => {
-      if (!live || healthGeneration !== discoveryGeneration) return
-      setSourceFailures(Object.fromEntries(failures.map((failure) => [failure.sourceId, { label: failure.label, message: failure.message }])))
-    }
-    const local = allAssetsCollectionSource(browsable, unavailable(), assetUrl, {
-      onSourceFailures: reportFailures,
-    })
-    return [
-      local,
-      ...browsable.map((adapter) => assetCollectionSource(adapter, { assetUrl })),
-    ]
   })
 
-  return (
-    <div class="assets-panel" data-testid="assets-overlay">
-      <Show when={outputUnconfigured()}>
-        <ProductEmptyState testId="assets-output-unconfigured" title={message('outputMountSettings.none')} hint={message('outputMountSettings.configureHint')} action={
-          <ProductButton type="button" onClick={() => props.onOpenStorage?.()}>{message('storagePanel.title')}</ProductButton>
-        } />
-      </Show>
-      <ProductButton type="button" onClick={() => props.onOpenStorage?.()}>{message('storagePanel.title')}</ProductButton>
-            <CollectionPanel
-              sources={sources()}
-              sourceRail={({ selectedId, select }) => <>
-                <AssetSourceControl sources={sources()} presentations={presentations()} failures={failures()} selectedId={selectedId} select={select} message={message} />
-                <Show when={discoveryError()}>
-                  <ProductButton type="button" data-testid="assets-retry" onClick={() => setRetryTick((tick) => tick + 1)}>{message('templateGallery.retry')}</ProductButton>
+  const kinds = createMemo(() => KINDS.filter((choice) => choice.id !== 'latent'
+    || mounts().some((mount) => mount.kinds?.includes('data/latent') === true)))
+  const kind = () => kinds().find((choice) => choice.id === kindId()) ?? KINDS[0]!
+  createEffect(() => { if (!kinds().some((choice) => choice.id === kindId())) setKindId('all') })
+  createEffect(() => { if (props.modelsFocus !== undefined) setKindId('models') })
+  const placeLabel = (id: string) => assetPlaceLabel(id, message)
+  const assetUrl = (digest: string) => props.connection.assetUrl(digest)
+
+  const adapters = createMemo(() => [
+    ...(mounts().length === 1 ? [] : [mountAssetSource(props.connection, mounts().map((mount) => mount.id), { folders: true })]),
+    ...mounts().map((mount) => mountAssetSource(props.connection, mount.id, { folders: true })),
+  ])
+  const KindRow = () => <div class="asset-kinds" role="radiogroup" aria-label={message('assets.kind.label')}>
+    <For each={kinds()}>{(choice) => <ProductButton class="asset-kind" variant="ghost" size="compact" role="radio"
+      aria-checked={choice.id === kindId()} aria-label={message(`assets.kind.${choice.id}`)}
+      data-tooltip-label={choice.id === kindId() ? undefined : message(`assets.kind.${choice.id}`)}
+      data-testid="asset-kind" data-kind={choice.id} icon={choice.icon} onClick={() => setKindId(choice.id)}>
+      <Show when={choice.id === kindId()}><span>{message(`assets.kind.${choice.id}`)}</span></Show>
+    </ProductButton>}</For>
+  </div>
+
+  const sources = createMemo((): readonly CollectionSource[] => {
+    const owner = props.baseUrl ?? ''
+    return adapters().map((adapter) => {
+      const source = assetCollectionSource(adapter, { assetUrl })
+      return {
+        ...source,
+        page: async (request) => {
+          await discoveryGate
+          if (discoveryError() && mounts().length === 0) return { items: [], owner }
+          return { ...await source.page(request), owner }
+        },
+        label: adapter.id === 'all-mounts' ? message('assets.place.all') : placeLabel(adapter.label),
+        filters: [],
+      }
+    })
+  })
+
+  const DiscoveryStatus = () => <>
+    <Show when={discoveryError()} keyed>{(failure) =>
+      <ProductPanelMessage testId="assets-error" tone="error" message={failure.message} action={failure.retryable
+        ? <ProductFilledButton density="panel" icon={RotateCcw} data-testid="assets-retry" onClick={() => setRetryTick((tick) => tick + 1)}>{message('common.tryAgain')}</ProductFilledButton> : undefined} />
+    }</Show>
+    <For each={mounts().filter((mount) => mount.state === 'scanning')}>{(mount) => {
+      const label = `${placeLabel(mount.id)}: ${mount.scanProgress
+        ? message('projectFolders.scanning', { done: mount.scanProgress.filesDone, total: mount.scanProgress.filesTotal })
+        : message('assets.readingFolder')}`
+      return <div class="asset-scan-progress" data-testid="assets-reading-folder" role="status">
+        <span>{label}</span>
+        <ProductProgress label={label} value={mount.scanProgress && mount.scanProgress.filesTotal > 0
+          ? mount.scanProgress.filesDone / mount.scanProgress.filesTotal : undefined} />
+      </div>
+    }}</For>
+  </>
+
+  return <div class="assets-panel" data-testid="assets-overlay">
+    <Show when={kindId() !== 'models'} fallback={<AssetModels connection={props.connection} kinds={<KindRow />} onOpenStorage={props.onOpenStorage}
+      onAddModelFolder={props.onAddModelFolder} downloadJobs={props.modelDownloads} onDownload={props.onModelDownload} focus={props.modelsFocus} />}>
+      <CollectionPanel sources={sources()} pageSize={60} pagination="scroll" virtualize recursive={recursive()} sort={assetSort()}
+        hostFolders hideCount keepControlsOnError afterItems={DiscoveryStatus} hostFilters={kind().kind === undefined ? {} : { kind: kind().kind! }}
+        drag={{
+          enabled: (entry, owner) => owner === (props.baseUrl ?? '') && activeProjectId() === project && draggableMediaAsset(entry) !== undefined,
+          start: (entry, event, owner) => {
+            const asset = draggableMediaAsset(entry)
+            if (!asset || !event.dataTransfer || owner !== (props.baseUrl ?? '') || activeProjectId() !== project) { event.preventDefault(); return }
+            const data: AssetDrag = { project, baseUrl: owner, asset }
+            event.dataTransfer.setData(ASSET_DRAG_TYPE, JSON.stringify(data))
+            event.dataTransfer.effectAllowed = 'copy'
+          },
+        }}
+        refreshTick={refreshTick} modeKey={`${VIEW_KEY}:${kind().id}`} defaultMode={kind().view} searchPriority="primary"
+        searchLabel={message('assets.search')} searchPlaceholder={message('assets.search')}
+        errorMessage={message('panel.assetsLoadFailed')}
+        toolbarActions={(sourceId) => <AssetOptionsMenu sort={assetSort()} onSort={setAssetSort}
+          subfolders={sourceId === 'all-mounts' ? undefined : recursive()} onSubfolders={setRecursive} />}
+        navigation={({ selectedId, select, folder, folders, navigate, mode, setMode }) => {
+          let appliedFocus: { readonly mountId: string } | undefined
+          createEffect(() => {
+            const request = props.mountFocus
+            if (!request || request === appliedFocus || !sources().some((source) => source.id === `mount:${request.mountId}`)) return
+            appliedFocus = request
+            untrack(() => select(`mount:${request.mountId}`))
+          })
+          createEffect(() => {
+            setWidenSearch(() => selectedId() === 'all-mounts' || recursive() && mounts().length === 1 ? undefined : !recursive()
+              ? () => setRecursive(true) : () => { setRecursive(true); select('all-mounts') })
+            setWiderLabel(selectedId() === 'all-mounts' ? undefined : message(!recursive() ? 'assets.search.subfolders' : 'assets.search.allMounts'))
+          })
+          const openFolder = (entry: CollectionEntry) => {
+            const path = entry.folder?.path ?? ''
+            if (selectedId() !== 'all-mounts') { navigate(path); return }
+            const slash = path.indexOf('/')
+            select(`mount:${slash < 0 ? path : path.slice(0, slash)}`, slash < 0 ? '' : path.slice(slash + 1))
+          }
+          // A chosen kind hides the folders that hold none of it.
+          const shownFolders = () => kind().kind === undefined ? folders()
+            : folders().filter((entry) => entry.folder?.count !== 0)
+          return <>
+            <div class="asset-control-row">
+              <AssetPlaceMenu places={sources().map((source) => ({ id: source.id, label: source.label }))} allId="all-mounts"
+                selectedId={selectedId()} folder={folder()} onFolder={navigate} onStorage={props.onOpenStorage}
+                onSelect={(id) => { if (id === selectedId()) navigate(''); else { setRecursive(true); select(id) } }} />
+              <AssetViewSwitch mode={mode()} onMode={setMode} />
+            </div>
+            <KindRow />
+            <Show when={outputUnconfigured()}>
+              <div class="asset-notice" data-testid="assets-output-unconfigured" role="status">
+                <Icon icon={Info} />
+                <span class="asset-notice-text">{message('assets.notice.noOutput')}</span>
+                <Show when={props.onOpenStorage}>
+                  <ProductFilledButton icon={FolderOpen} onClick={() => props.onOpenStorage?.()}>{message('storagePanel.title')}</ProductFilledButton>
                 </Show>
-              </>}
-              modeKey={VIEW_PREFERENCE_KEY}
-              searchPriority="primary"
-              searchLabel={message('assets.search')}
-              searchPlaceholder={message('assets.search')}
-              renderState={(state) => assetState(state, message)}
-              entryFallback={(entry) => <AssetEntryFallback entry={entry} />}
-              detailRail={(entry) => <AssetEntrySelection entry={entry} adapters={presentedAdapters()} backendId={props.backendId}
-                connection={props.connection} visibilityConnection={props.connection} onVisibilityChanged={() => setRetryTick((tick) => tick + 1)} backendUrl={props.baseUrl ?? ''} backendLabel={props.backendLabel} />}
-            />
-    </div>
-  )
+              </div>
+            </Show>
+            <AssetFolderRows rows={shownFolders().map((entry) => ({ id: entry.id, label: entry.title,
+              count: entry.folder?.count === undefined ? undefined : formatNumber(entry.folder.count), tooltip: entry.folder?.path }))}
+              icon={Folder} label={message('assets.folders.label')} more={(count) => message('assets.folders.more', { count })}
+              scope={JSON.stringify([selectedId(), folder()])} onOpen={(id) => { const entry = shownFolders().find((candidate) => candidate.id === id); if (entry) openFolder(entry) }} />
+          </>
+        }}
+        renderState={(state) => (loading() && state.kind !== 'loading') || (discoveryError() && mounts().length === 0)
+          ? <></> : assetState(state, message, widenSearch(), widerLabel())}
+        entryContent={(entry, selected, scope) => <Show when={scope.mode() === 'grid'}
+          fallback={<AssetRow entry={entry()} assetUrl={assetUrl} />}>
+          <AssetCard entry={entry()} assetUrl={assetUrl} picked={selected() ? true : undefined} />
+        </Show>}
+        detailPlacement="inline" detailRail={(entry) => <Show when={entry}>{(selected) => <AssetEntrySelection entry={selected()} adapters={adapters()}
+          backendId={props.backendId} connection={props.connection} backendUrl={props.baseUrl ?? ''} backendLabel={props.backendLabel} />}</Show>}
+      />
+    </Show>
+  </div>
 }

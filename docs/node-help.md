@@ -37,9 +37,7 @@ caption = "Map over a list"
 `asset` is required. `poster` and `caption` are optional. Videos expose native
 controls and never autoplay. Invalid media blocks render as ordinary code.
 
-The shared parser also recognizes valid template-only `dinkster-example` blocks.
-They remain ordinary code in node help because only the Learn panel supplies a
-template-opening action. See [guide browsing](guide-browsing.md).
+`dinkster-example` blocks render as ordinary code, without template-opening actions.
 
 Parser tests cover raw HTML, unsafe links and assets, nested lists,
 unterminated fences, tables, media blocks, and escaped inline syntax. DOM tests

@@ -68,6 +68,7 @@ async function installCurrentSession(page: Page, initialStatus: 'live' | 'catchi
     })))
     const presence = {
       remotes,
+      selfIdentity: signal(undefined),
       setLocal: () => {},
       blur: () => {},
       dispose: () => {},
@@ -222,7 +223,7 @@ test('sharing keeps a local edit undoable with Ctrl+Z', async ({ page }) => {
   const baseline = await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     app.registerSchemas([{ type: 'ShareUndoProof', displayName: 'Share undo proof', category: 'test',
-      source: 'v3', isOutputNode: false, items: [] }])
+      source: 'v3', isOutputNode: false, body: [] }])
     const tab = app.activeTab()!
     const graphId = tab.store.doc.root
     const count = Object.keys(tab.store.doc.graphs[graphId]!.nodes).length
@@ -250,25 +251,26 @@ test('sharing keeps a local edit undoable with Ctrl+Z', async ({ page }) => {
 
 test('management list distinguishes loading, empty, unavailable, and failure', async ({ page }) => {
   let release!: () => void
+  const loaded = new Promise<void>((resolve) => { release = resolve })
   let fail = false
   await routeSessions(page, async (route) => {
     if (fail) {
       await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'fixture unavailable' }) })
       return
     }
-    await new Promise<void>((resolve) => { release = resolve })
+    await loaded
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ sessions: [] }) })
   })
   await appReady(page)
   await openCollaboration(page)
-  await expect(page.getByTestId('collab-loading')).toBeVisible()
+  await expect(page.getByTestId('collab-loading')).toHaveText(['Loading shared workflows', 'Loading Boards'])
   release()
   await expect(page.getByTestId('collab-empty')).toBeVisible()
   await page.screenshot({ path: `${evidenceDir}/after-wide-empty.png`, fullPage: true })
 
   fail = true
   await page.getByTestId('collab-refresh').click()
-  await expect(page.getByTestId('collab-list-error')).toContainText('fixture unavailable')
+  await expect(page.getByTestId('collab-list-error')).toContainText(['Could not load shared workflows', 'Could not load Boards'])
   await expect(page.getByTestId('collab-empty')).toHaveCount(0)
   await page.screenshot({ path: `${evidenceDir}/after-wide-list-error.png`, fullPage: true })
 
@@ -292,8 +294,9 @@ test('production watcher keeps remote close truthful when an in-flight end fails
   await expect(page.getByTestId('collab-session')).toHaveCount(1)
 
   await page.getByTestId('collab-end').click()
-  await page.getByTestId('collab-end-confirm-button').click()
-  await expect(page.getByTestId('collab-end-confirm-button')).toHaveAttribute('aria-busy', 'true')
+  await expect(page.getByTestId('collab-end-confirm').getByRole('button', { name: 'Cancel', exact: true })).toBeFocused()
+  await page.getByRole('button', { name: 'End session for everyone', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'End session for everyone', exact: true })).toHaveAttribute('aria-busy', 'true')
   await page.evaluate(() => {
     const fixture = (window as unknown as {
       __collabAuthorityFixture: { emitClosed(): void }
@@ -323,7 +326,7 @@ test('production watcher keeps remote close truthful when an in-flight end fails
     }).__collabAuthorityFixture
     fixture.rejectEnd(new Error('network lost after remote close'))
   })
-  await expect(page.getByTestId('collab-end-error')).toContainText('network lost after remote close')
+  await expect(page.getByTestId('collab-end-error')).toHaveText('End failed: The shared session could not be ended.')
   await expect(page.getByTestId('collab-unshared')).toBeFocused()
   await expect(page.getByTestId('collab-panel').getByRole('status').first()).toHaveText(
     'The end request failed after the collaboration session closed. The workflow is available locally.',
@@ -443,7 +446,7 @@ test('successful end invalidates in-flight discovery and preserves its announcem
   await openCollaboration(page)
 
   await page.getByTestId('collab-end').click()
-  await page.getByTestId('collab-end-confirm-button').click()
+  await page.getByRole('button', { name: 'End session for everyone', exact: true }).click()
   await expect(page.getByTestId('collab-unshared')).toBeFocused()
   await expect(page.getByTestId('collab-panel').getByRole('status').first()).toHaveText(
     'The collaboration session ended for everyone. The workflow is available locally.',

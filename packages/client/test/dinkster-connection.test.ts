@@ -1,6 +1,6 @@
 /**
- * DinksterConnection unit tests: native schema registry from the real
- * /api/nodes fixture, V1-prompt -> native graph conversion, submit
+ * DinksterConnection unit tests: native schema registry from an /api/nodes
+ * payload, V1-prompt -> native graph conversion, submit
  * accept/reject mapping, job hydration/replay, WS framing, and native
  * reconciliation.
  */
@@ -9,12 +9,16 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 import {
+  DINKSTER_SCHEMA_WIRE_VERSION,
   asConnectionId,
-  asDynamicMemberId,
   asNodeId,
   asPortId,
   asPromptId,
   compile,
+  canonicalTypeIdOf,
+  documentResolver,
+  solveGraphTypes,
+  solveOccurrenceTypes,
   importLitegraph,
   resolveImportedNodePacks,
   loadDocument,
@@ -25,25 +29,50 @@ import {
   type NormalizedEvent,
   type Prompt,
   type WorkflowDocument,
+  typeAtomDisplayLabel,
 } from '@dinkster/core'
-import { buildDinksterRegistry, DinksterConnection, ExecutionStore, IMAGE_DOCUMENT_MEDIA_TYPE, hydrateDinksterCompletedExecution, PackInstallError, promptToDinksterGraph, reconcileDinksterExecutions, targetsForArtifact, type FetchLike, type WebSocketLike } from '../src/index.js'
+import { buildDinksterRegistry, DinksterConnection, ExecutionStore, IMAGE_DOCUMENT_MEDIA_TYPE, hydrateDinksterTerminalExecution, PackInstallError, promptToDinksterGraph, reconcileDinksterExecutions, targetsForArtifact, type FetchLike, type WebSocketLike } from '../src/index.js'
 import { uuidv4 } from '../src/dinkster-connection.js'
+import { requestFailureReason, requestFetch, subscribeRequestFailures } from '../src/request-failure.js'
 
 const coreRoot = join(dirname(fileURLToPath(import.meta.url)), '../../core')
 const readJson = (rel: string): unknown => JSON.parse(readFileSync(join(coreRoot, rel), 'utf8'))
 
-const nodesPayload = readJson('fixtures/dinkster-nodes.json') as DinksterNodesPayload
+const concrete = (name: string) => ({ kind: 'concrete', types: [name] })
+const nodesPayload: DinksterNodesPayload = {
+  schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
+  nodes: {
+    'std.math.add_ints': {
+      nodeType: 'std.math.add_ints', schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, version: 1,
+      displayName: 'Add Ints', category: 'math', description: '', idempotent: true,
+      body: [
+        { kind: 'input', id: 'a', required: true, type: concrete('INT') },
+        { kind: 'input', id: 'b', required: true, default: 1, type: concrete('INT') },
+        { kind: 'output', id: 'sum', type: concrete('INT') },
+      ],
+    },
+    'test.types': {
+      nodeType: 'test.types', schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, version: 1,
+      displayName: 'Types', category: 'test', description: '', idempotent: false,
+      body: [
+        { kind: 'input', id: 'either', required: true, type: { kind: 'union', types: ['INT', 'FLOAT'] } },
+        { kind: 'input', id: 'anything', required: true, type: { kind: 'wildcard' } },
+        { kind: 'input', id: 't_in', required: true, type: { kind: 'variable', templateId: 'T' } },
+        { kind: 'input', id: 'c_in', required: true, type: { kind: 'variable', templateId: 'C', allowed: ['INT', 'FLOAT'] } },
+        { kind: 'input', id: 'ints', required: true, type: { kind: 'list', element: concrete('INT') } },
+        { kind: 'input', id: 'matrix', required: true, type: { kind: 'list', element: { kind: 'list', element: concrete('INT') } } },
+        { kind: 'input', id: 'items', required: true, type: { kind: 'list', element: { kind: 'variable', templateId: 'T' } } },
+        { kind: 'output', id: 't_out', type: { kind: 'variable', templateId: 'T' } },
+      ],
+    },
+  },
+}
 const docsPageFixture = JSON.parse(readFileSync(new URL('./fixtures/docs-page.json', import.meta.url), 'utf8')) as unknown
 const currentNodesPayload = (
   dinkster?: Record<string, unknown>,
 ): DinksterNodesPayload => ({
   ...nodesPayload,
-  schemaVersion: 1,
-  ...(dinkster === undefined ? {} : { dinkster: { ...dinkster, schemaWire: 1 } }),
-  nodes: Object.fromEntries(
-    Object.entries(nodesPayload.nodes as Record<string, Record<string, unknown>>)
-      .map(([type, schema]) => [type, { ...schema, schemaVersion: 1 }]),
-  ),
+  ...(dinkster === undefined ? {} : { schemaVersion: 1, dinkster: { ...dinkster, schemaWire: DINKSTER_SCHEMA_WIRE_VERSION } }),
 })
 const liveNodesPayload = currentNodesPayload()
 const C0 = asConnectionId('c0')
@@ -51,30 +80,198 @@ const registry = buildDinksterRegistry(C0, nodesPayload)
 const liveRegistry = buildDinksterRegistry(C0, liveNodesPayload)
 const ref = (jobId: string): ExecutionRef => ({ connection: C0, prompt: asPromptId(jobId) })
 
+it('keeps pack type names plain without borrowing storage identity', () => {
+  const payload = {
+    ...nodesPayload,
+    typeOwners: {
+      'seg-pack.SEGS': 'seg-pack', 'other-pack.SEGS': 'other-pack',
+      'absent-pack.SEGS': 'absent-pack', 'seg-pack.Mixed.Case': 'seg-pack',
+      'wrong-prefix.Name': 'seg-pack', 'unowned.Value': null,
+      'comfy.IMAGE': 'comfy', constructor: null,
+    },
+    packs: {
+      'seg-pack': { displayName: 'Segments', typeStorage: { 'unowned.Value': 'seg-pack' } },
+      'other-pack': { displayName: 'Other' },
+    },
+  }
+  const first = buildDinksterRegistry(C0, payload)
+  const label = (id: string) => typeAtomDisplayLabel(id, first.typeDisplayNames)
+  expect(label('seg-pack.SEGS')).toBe('SEGS')
+  expect(label('other-pack.SEGS')).toBe('SEGS')
+  expect(label('absent-pack.SEGS')).toBe('SEGS')
+  expect(label('seg-pack.Mixed.Case')).toBe('Mixed.Case')
+  expect(label('wrong-prefix.Name')).toBe('wrong-prefix.Name')
+  expect(label('unowned.Value')).toBe('unowned.Value')
+  expect(label('not-in-catalog.Name')).toBe('not-in-catalog.Name')
+  expect(label('comfy.IMAGE')).toBe('IMAGE')
+  expect(label('constructor')).toBe('constructor')
+  expect(first.hash).toBe(buildDinksterRegistry(C0, { ...payload, typeOwners: {} }).hash)
+  const second = buildDinksterRegistry(C0, { ...payload, packs: { 'seg-pack': payload.packs['seg-pack'] } })
+  expect(typeAtomDisplayLabel('seg-pack.SEGS', second.typeDisplayNames)).toBe('SEGS')
+  expect(label('seg-pack.SEGS')).toBe('SEGS')
+})
+
 const jsonResponse = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+it('retires account caches and the event stream on verified identity changes, never on stale status', async () => {
+  const signedOut = { available: true, canStartSignIn: true, signInUnavailableReason: null,
+    signedIn: false, profile: null, signIn: { state: 'idle' }, principalRevision: 'local' }
+  let status = signedOut
+  let delayed: Promise<Response> | undefined
+  let requestSignal: AbortSignal | null | undefined
+  const sockets: WebSocketLike[] = []
+  const connection = new DinksterConnection({ id: C0, baseUrl: 'http://native', clientId: 'browser',
+    fetchFn: async (url, init) => {
+      if (url.includes('/docs/pages/')) return new Response(status.principalRevision, { headers: { 'Content-Type': 'text/markdown' } })
+      if (url.endsWith('/needs')) requestSignal = init?.signal
+      return delayed ?? jsonResponse(200, url.endsWith('/needs') ? { packs: [], extra: [], unknown: [] } : status)
+    },
+    webSocketFactory: () => {
+      const socket: WebSocketLike = { binaryType: '', onopen: null, onmessage: null, onclose: null, onerror: null,
+        send() {}, close() {} }
+      sockets.push(socket)
+      return socket
+    },
+  })
+  connection.connect()
+  sockets.at(-1)!.onopen?.({})
+  await connection.accountStatus()
+  sockets.at(-1)!.onopen?.({})
+  const localGeneration = connection.principalGeneration.get()
+  await connection.accountStatus()
+  expect(connection.principalGeneration.get()).toBe(localGeneration)
+  expect(await connection.fetchDocsPage('test', 'digest')).toBe('local')
+  const events: NormalizedEvent[] = []
+  connection.onEvent((event) => events.push(event))
+  const oldMessage = sockets.at(-1)!.onmessage!
+  const oldValues = connection.values()
+  let finishNeeds!: (value: Response) => void
+  delayed = new Promise((resolve) => { finishNeeds = resolve })
+  const oldNeeds = connection.projectNeeds('default')
+  const needsRefused = expect(oldNeeds).rejects.toMatchObject({ name: 'AbortError', message: 'Account changed' })
+  expect(requestSignal?.aborted).toBe(false)
+  delayed = undefined
+  status = { ...signedOut, signedIn: true, principalRevision: 'verified-a' }
+  await connection.accountStatus()
+  expect(requestSignal?.aborted).toBe(true)
+  finishNeeds(jsonResponse(200, { packs: [], extra: [], unknown: [] }))
+  await needsRefused
+  expect(await connection.projectNeeds('default')).toEqual({ packs: [], extra: [], unknown: [] })
+  expect(connection.principalGeneration.get()).toBe(localGeneration + 1)
+  expect(await connection.fetchDocsPage('test', 'digest')).toBe('verified-a')
+  const query = { jobId: 'job-local', nodeId: 'n1', outputId: 'out' }
+  expect(await oldValues.peek(query)).toMatchObject({ available: false, reason: 'aborted' })
+  expect(await oldValues.rendition(query, 'default')).toMatchObject({ available: false, reason: 'aborted' })
+  sockets.at(-1)!.onopen?.({})
+  const message = { data: JSON.stringify({ type: 'queue_state', queued: 3, running: [], maxRunningJobs: 1, paused: false }) }
+  oldMessage(message)
+  expect(events).toEqual([])
+  sockets.at(-1)!.onmessage?.(message)
+  expect(events).toHaveLength(1)
+
+  let release!: (value: Response) => void
+  delayed = new Promise((resolve) => { release = resolve })
+  const old = connection.accountStatus()
+  const refused = expect(old).rejects.toThrow('Account changed')
+  delayed = undefined
+  status = signedOut
+  await connection.signOutAccount()
+  sockets.at(-1)!.onopen?.({})
+  release(jsonResponse(200, { ...signedOut, signedIn: true, principalRevision: 'verified-a' }))
+  await refused
+  expect(connection.principalGeneration.get()).toBe(localGeneration + 2)
+  status = { ...signedOut, signedIn: true, principalRevision: 'verified-b' }
+  await connection.accountStatus()
+  expect(connection.principalGeneration.get()).toBe(localGeneration + 3)
+  connection.disconnect()
+})
+
+it('reads a machine sign-in and its code only through the code route', async () => {
+  const base = { available: true, canStartSignIn: true, signInUnavailableReason: null, signedIn: false, profile: null }
+  let status: Record<string, unknown> = { ...base, signIn: { state: 'pending', machineSignIn: true, computerName: 'studio-pc' } }
+  const requests: string[] = []
+  const connection = new DinksterConnection({ id: C0, baseUrl: 'http://native', clientId: 'browser',
+    fetchFn: async (url, init) => {
+      requests.push(`${init?.method ?? 'GET'} ${new URL(url).pathname}`)
+      return url.endsWith('/api/account/sign-in/code') ? jsonResponse(200, { code: 'KQ7M-2XPD' }) : jsonResponse(200, status)
+    },
+  })
+  expect(await connection.accountStatus()).toMatchObject({ signIn: 'pending', machineSignIn: { computerName: 'studio-pc' } })
+  expect(requests).toEqual(['GET /api/account'])
+  expect(await connection.accountSignInCode()).toBe('KQ7M-2XPD')
+  expect(requests.at(-1)).toBe('POST /api/account/sign-in/code')
+  status = { ...base, signIn: { state: 'pending' } }
+  expect(await connection.accountStatus()).not.toHaveProperty('machineSignIn')
+  status = { ...base, signIn: { state: 'failed', error: 'account-sign-in-expired' } }
+  expect(await connection.accountStatus()).toMatchObject({ signIn: 'failed', signInError: 'account-sign-in-expired' })
+})
+
+it('rejects a progress upload retired by an account change and accepts a new upload', async () => {
+  let revision = 'local'
+  const requests: UploadRequest[] = []
+  class UploadRequest {
+    onload: (() => void) | null = null
+    onerror: (() => void) | null = null
+    onabort: (() => void) | null = null
+    upload = { onprogress: null }
+    status = 200
+    responseText = JSON.stringify({ kind: 'media/image', asset: { digest: `blake3:${'a'.repeat(64)}`, name: 'accepted.png',
+      size: 3, mediaType: 'image/png', virtualPath: 'mounts/input/accepted.png' } })
+    open() {}
+    setRequestHeader() {}
+    getResponseHeader() { return 'application/json' }
+    send() { requests.push(this) }
+    abort() { this.onabort?.() }
+  }
+  vi.stubGlobal('XMLHttpRequest', UploadRequest)
+  vi.stubGlobal('fetch', async () => jsonResponse(200, {
+    available: true, canStartSignIn: true, signInUnavailableReason: null, signedIn: revision !== 'local',
+    profile: null, signIn: { state: 'idle' }, principalRevision: revision,
+  }))
+  try {
+    const connection = new DinksterConnection({ id: C0, baseUrl: 'http://native', clientId: 'browser' })
+    await connection.accountStatus()
+    const file = new File(['png'], 'picked.png', { type: 'image/png' })
+    const options = { scope: 'local', kind: 'media/image' as const, name: file.name, onProgress: () => undefined }
+    const old = connection.uploadMediaAsset(file, options)
+    const refused = expect(old).rejects.toThrow('Account changed')
+    const late = requests[0]!.onload!
+    revision = 'verified-a'
+    await connection.accountStatus()
+    late()
+    await refused
+    const next = connection.uploadMediaAsset(file, options)
+    requests[1]!.onload!()
+    expect(await next).toMatchObject({ name: 'accepted.png', virtualPath: 'mounts/input/accepted.png', size: 3 })
+  } finally { vi.unstubAllGlobals() }
+})
 
 it('decodes and revalidates static registry import metadata without backend credentials or installed schemas', async () => {
   const row = { pack: 'dinkster-text', version: '0.0.1',
     rule: { from: 'StringLength', cases: [{ to: 'dinkster.text.string_length',
       inputs: { string: { kind: 'copy', input: 'string' } }, outputs: { length: 'length' } }] },
-    schema: { schemaVersion: 1, nodeType: 'dinkster.text.string_length', interface: [
-      { role: 'input', id: 'string', type: { kind: 'concrete', types: ['STRING'] } },
-      { role: 'output', id: 'length', type: { kind: 'concrete', types: ['INT'] } },
+    schema: { schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, nodeType: 'dinkster.text.string_length', body: [
+      { kind: 'input', id: 'string', type: { kind: 'concrete', types: ['STRING'] } },
+      { kind: 'output', id: 'length', type: { kind: 'concrete', types: ['INT'] } },
     ] } }
   const indexRow = (version = '0.0.1') => ({ from: 'StringLength', candidates: [{ ...row, version, target: row.schema.nodeType }] })
   let payload: unknown = { schemaVersion: 1, items: [indexRow()] }
   let status = 200
   let etag = '"first"'
   const calls: { url: string; etag: string | null }[] = []
+  const packCalls: string[] = []
   const connection = new DinksterConnection({ id: C0, baseUrl: '/selected', clientId: 'importer', token: 'backend-only',
     registryStaticUrl: () => 'https://mirror.example/static',
     fetchFn: async (url, init) => {
       expect(new Headers(init?.headers).has('Authorization')).toBe(false)
       expect(init?.credentials).toBe('omit')
-      if (url.endsWith('/schemas.json')) return jsonResponse(200, { packName: row.pack,
-        version: url.includes('/0.0.2/') ? '0.0.2' : '0.0.1', schemas: [{ nodeType: row.schema.nodeType,
-          schemaWireVersion: 1, schema: row.schema }] })
+      if (url.endsWith('/schemas.json')) {
+        packCalls.push(url)
+        return jsonResponse(200, { packName: row.pack,
+          version: url.includes('/0.0.2/') ? '0.0.2' : '0.0.1', schemas: [{ nodeType: row.schema.nodeType,
+            schemaWireVersion: DINKSTER_SCHEMA_WIRE_VERSION, schema: row.schema }] })
+      }
       calls.push({ url, etag: new Headers(init?.headers).get('If-None-Match') })
       return new Response(status === 304 ? null : JSON.stringify(payload), { status, headers: { ETag: etag } })
     }, webSocketFactory: () => ({}) as WebSocketLike })
@@ -86,7 +283,18 @@ it('decodes and revalidates static registry import metadata without backend cred
     expect.objectContaining({ status: 'installable', pack: 'dinkster-text', version: '0.0.1' }),
   ])
   status = 304
-  expect(await connection.fetchComfyTranslations()).toEqual(first)
+  const failures: string[] = []
+  const unsubscribe = subscribeRequestFailures((failure) => failures.push(failure.message))
+  try {
+    expect(await connection.fetchComfyTranslations()).toEqual(first)
+    expect(failures).toEqual([])
+    const missing = new DinksterConnection({ id: C0, baseUrl: '', clientId: 'importer',
+      fetchFn: async () => new Response(null, { status: 404 }), webSocketFactory: () => ({}) as WebSocketLike })
+    expect(await missing.fetchJob('evicted')).toBeUndefined()
+    expect(failures).toEqual([])
+    await requestFetch(async () => new Response(null, { status: 500 }))('/api/jobs/importer/broken')
+    expect(failures).toEqual(['GET /api/jobs/importer/broken failed: 500'])
+  } finally { unsubscribe() }
   status = 200
   etag = '"second"'
   payload = { schemaVersion: 1, items: [indexRow('0.0.2')] }
@@ -97,6 +305,8 @@ it('decodes and revalidates static registry import metadata without backend cred
   expect((await connection.fetchComfyTranslations())[0]!.version).toBe('0.0.2')
   expect(calls.map((call) => call.etag)).toEqual([null, '"first"', '"first"', '"second"', '"second"'])
   expect(calls.every((call) => call.url === 'https://mirror.example/static/replacements/index.json')).toBe(true)
+  expect(packCalls).toEqual(['https://mirror.example/static/packs/dinkster-text/0.0.1/schemas.json',
+    'https://mirror.example/static/packs/dinkster-text/0.0.2/schemas.json'])
   payload = { schemaVersion: 1, items: [{ from: 'DiscoveredAlias', candidates: [
     { ...row, target: row.schema.nodeType }, { ...row, target: row.schema.nodeType },
   ] }] }
@@ -110,6 +320,25 @@ it('decodes and revalidates static registry import metadata without backend cred
   const alias = importLitegraph({ nodes: [{ id: 1, type: 'DiscoveredAlias', widgets_values: ['alias value'] }], links: [] },
     () => undefined, undefined, await connection.fetchComfyTranslations())
   expect(alias.document!.graphs.g0!.nodes.n1).toMatchObject({ type: row.schema.nodeType, values: { string: 'alias value' } })
+
+  for (const apply of ['automatic', 'fix'] as const) {
+    const rule = { kind: 'join', from: 'OldDebug', apply, joins: [], sourceBody: [
+      { kind: 'input', id: 'tag', type: { kind: 'concrete', types: ['STRING'] }, required: true,
+        default: '', widget: { type: 'STRING', multiline: false } },
+    ] }
+    payload = { schemaVersion: 1, items: [{ from: 'SavedDebugAlias', candidates: [
+      { pack: row.pack, version: row.version, target: row.schema.nodeType, rule },
+    ] }] }
+    const imported = importLitegraph({ nodes: [{ id: 1, type: 'SavedDebugAlias', widgets_values: ['keep this tag'] }], links: [] },
+      () => undefined, undefined, await connection.fetchComfyTranslations())
+    if (apply === 'automatic') {
+      expect(imported.document!.graphs.g0!.nodes.n1).toBeUndefined()
+      expect(imported.diagnostics).toContainEqual(expect.objectContaining({ code: 'import.join.removed' }))
+    } else {
+      expect(imported.document!.graphs.g0!.nodes.n1).toMatchObject({ type: 'SavedDebugAlias', values: { tag: 'keep this tag' },
+        ext: { 'importer.joinRule': { ...rule, from: 'SavedDebugAlias' } } })
+    }
+  }
 })
 
 it('retains the newer import catalog when an older refresh completes last', async () => {
@@ -123,8 +352,8 @@ it('retains the newer import catalog when an older refresh completes last', asyn
     registryStaticUrl: () => 'https://mirror.example/static',
     fetchFn: async (url, init) => {
       if (url.endsWith('/schemas.json')) return jsonResponse(200, { packName: 'dinkster-text',
-        version: url.includes('/0.0.2/') ? '0.0.2' : '0.0.1', schemas: [{ nodeType: 'dinkster.text.string_length', schemaWireVersion: 1,
-          schema: { schemaVersion: 1, interface: [] } }] })
+        version: url.includes('/0.0.2/') ? '0.0.2' : '0.0.1', schemas: [{ nodeType: 'dinkster.text.string_length', schemaWireVersion: DINKSTER_SCHEMA_WIRE_VERSION,
+          schema: { schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, body: [] } }] })
       etags.push(new Headers(init?.headers).get('If-None-Match'))
       if (etags.length === 1) return new Promise<Response>((resolve) => { releaseOlder = resolve })
       if (etags.length === 2) return new Response(JSON.stringify(snapshot('0.0.2')), { headers: { ETag: '"newer"' } })
@@ -388,22 +617,29 @@ describe('model provider credentials', () => {
     await connection.cancelModelProviderSignIn('owned / flow')
     expect(calls.at(-1)?.method).toBe('DELETE')
     status = 409; payload = { error: 'private-canary' }
-    await expect(connection.saveModelProviderToken('private-canary')).rejects.toThrow('Hugging Face request failed: 409')
+    await expect(connection.saveModelProviderToken('private-canary')).rejects.toMatchObject({ status: 409, serverMessage: undefined })
+    await expect(connection.saveModelProviderToken('private-canary')).rejects.not.toThrow('private-canary')
     status = 200; payload = { method: 'pkce', flowId: 'bad', authorizationUrl: 'https://example.com/oauth/authorize' }
     await expect(connection.startModelProviderSignIn('pkce')).rejects.toThrow('Invalid provider URL')
   })
 
   it('returns credential and provider-grant refusals without treating either as download consent', async () => {
     let error = 'credential-required'
+    let provider = 'huggingface'
+    let source = 'https://huggingface.co/example/gated/resolve/main/gated.safetensors'
     const connection = new DinksterConnection({ id: C0, baseUrl: '/engine', clientId: 'test',
-      webSocketFactory: () => ({}) as WebSocketLike, fetchFn: async () => jsonResponse(409, { error, provider: 'huggingface', requirementId: 'opaque' }) })
-    expect(await connection.planModelDownload({ name: 'gated.safetensors', kind: 'model/checkpoint' })).toEqual({ status: 'credential-required' })
+      webSocketFactory: () => ({}) as WebSocketLike, fetchFn: async () => jsonResponse(409, { error, provider, source, requirementId: 'opaque', token: 'private-canary' }) })
+    expect(await connection.planModelDownload({ name: 'gated.safetensors', kind: 'model/checkpoint' })).toEqual({ status: 'credential-required', provider, source })
     error = 'provider-grant-required'
-    expect(await connection.planModelDownload({ name: 'gated.safetensors', kind: 'model/checkpoint' })).toEqual({ status: 'provider-grant-required' })
+    expect(await connection.planModelDownload({ name: 'gated.safetensors', kind: 'model/checkpoint' })).toEqual({ status: 'provider-grant-required', provider, source })
     error = 'civitai-access-required'
-    expect(await connection.planModelDownload({ name: 'gated.safetensors', kind: 'model/checkpoint' })).toEqual({ status: 'civitai-access-required' })
+    provider = 'civitai'
+    source = 'https://civitai.com/models/123'
+    expect(await connection.planModelDownload({ name: 'gated.safetensors', kind: 'model/checkpoint' })).toEqual({ status: 'civitai-access-required', provider, source })
+    provider = 'untrusted-host'
+    await expect(connection.planModelDownload({ name: 'gated.safetensors', kind: 'model/checkpoint' })).rejects.toThrow('Malformed model download provider')
     error = 'unrecognized-private-message'
-    await expect(connection.planModelDownload({ name: 'gated.safetensors', kind: 'model/checkpoint' })).rejects.toThrow('Model download POST failed: 409')
+    await expect(connection.planModelDownload({ name: 'gated.safetensors', kind: 'model/checkpoint' })).rejects.toMatchObject({ status: 409, serverMessage: undefined })
   })
 })
 
@@ -415,6 +651,56 @@ describe('model download planning and owned jobs', () => {
     size: 1031, license: 'apache-2.0', destination: '/models/vae/file.safetensors', mount: 'studio-vae',
   }
   const active = { ...selected, jobId: 'owned / job', status: 'downloading', received: 307 }
+
+  it('reads ordered model presence in bounded project-local batches without planning', async () => {
+    const requested = Array.from({ length: 257 }, (_, index) => ({ name: `model-${index}.safetensors`, kind: 'model/vae' }))
+    const statuses = [
+      { status: 'local' }, { status: 'model-hidden' },
+      { status: 'folder-disabled', disabledLocations: ['studio', 'archive'] },
+      { status: 'duplicate' }, { status: 'missing', plannable: true },
+      { status: 'missing', plannable: false },
+    ]
+    const responses = requested.map((requirement, index) => ({ ...requirement, ...statuses[index % statuses.length] }))
+    const batches: unknown[] = []
+    let offset = 0
+    const controller = new AbortController()
+    const connection = new DinksterConnection({ id: C0, baseUrl: '/engine', clientId: 'test', project: 'studio',
+      webSocketFactory: () => ({}) as WebSocketLike, fetchFn: async (url, init) => {
+        expect(url).toBe('/engine/api/models/presence')
+        expect(init?.method).toBe('POST')
+        expect(init?.signal).toBe(controller.signal)
+        expect(init?.cache).toBe('no-store')
+        const body = JSON.parse(String(init?.body)) as { models: unknown[] }
+        batches.push(body)
+        const rows = responses.slice(offset, offset + body.models.length)
+        offset += body.models.length
+        return jsonResponse(200, { models: rows })
+      } })
+    expect(await connection.checkModelPresence(requested, controller.signal)).toEqual(responses)
+    expect(batches).toEqual([
+      { project: 'studio', scope: 'local', models: requested.slice(0, 256) },
+      { project: 'studio', scope: 'local', models: requested.slice(256) },
+    ])
+    expect(await connection.checkModelPresence([])).toEqual([])
+    expect(batches).toHaveLength(2)
+  })
+
+  it('rejects incomplete, mismatched and malformed presence rather than inventing a missing model', async () => {
+    const requirement = { name: 'missing.safetensors', kind: 'model/checkpoint' }
+    let payload: unknown
+    let status = 200
+    const connection = new DinksterConnection({ id: C0, baseUrl: '', clientId: 'test',
+      webSocketFactory: () => ({}) as WebSocketLike, fetchFn: async () => jsonResponse(status, payload) })
+    for (payload of [null, { models: [] }, { models: [{ ...requirement, name: 'other', status: 'local' }] },
+      { models: [{ ...requirement, kind: 'model/vae', status: 'local' }] },
+      { models: [{ ...requirement, status: 'missing' }] },
+      { models: [{ ...requirement, status: 'folder-disabled', disabledLocations: [3] }] },
+      { models: [{ ...requirement, status: 'consent-required' }] }]) {
+      await expect(connection.checkModelPresence([requirement])).rejects.toThrow()
+    }
+    status = 403
+    await expect(connection.checkModelPresence([requirement])).rejects.toThrow('POST /api/models/presence failed: 403')
+  })
 
   it('keeps immutable planning separate from explicit consent and recovers existing jobs without starting them', async () => {
     const calls: { url: string; method: string; body: unknown }[] = []
@@ -433,6 +719,26 @@ describe('model download planning and owned jobs', () => {
     await connection.planModelDownload({ name: selected.name, kind: selected.kind }, undefined, selected.source)
     expect(calls.at(-1)?.body).toEqual({ name: selected.name, kind: selected.kind,
       project: selected.project, scope: 'local', source: selected.source })
+    await connection.planModelDownload({ name: selected.name, kind: selected.kind }, undefined, selected.source, 'archive')
+    expect(calls.at(-1)?.body).toEqual({ name: selected.name, kind: selected.kind,
+      project: selected.project, scope: 'local', source: selected.source, location: 'archive' })
+    for (const destinationSpace of [
+      { status: 'available', filesystem: 'shared-volume', freeBytes: 0 },
+      { status: 'available', filesystem: 'shared-volume', freeBytes: 310 },
+      { status: 'available', filesystem: 'other-volume', freeBytes: 1000 },
+      { status: 'unavailable' },
+    ]) {
+      payload = { ...selected, status: 'consent-required', planId: 'opaque-plan', destinationSpace }
+      expect(await connection.planModelDownload(selected)).toEqual(payload)
+    }
+    for (const destinationSpace of [null, { status: 'unknown' },
+      { status: 'available', filesystem: 'shared-volume', freeBytes: -1 },
+      { status: 'available', filesystem: 'shared-volume', freeBytes: 0.5 },
+      { status: 'available', freeBytes: 10 },
+    ]) {
+      payload = { ...selected, status: 'consent-required', planId: 'opaque-plan', destinationSpace }
+      await expect(connection.planModelDownload(selected)).rejects.toThrow()
+    }
     const civitai = { ...selected, provider: 'civitai', repo: '19', revision: '72',
       source: 'https://civitai.com/api/download/models/72?fileId=84', status: 'consent-required', planId: 'civitai-plan' }
     payload = civitai
@@ -462,11 +768,16 @@ describe('model download planning and owned jobs', () => {
   it('retains verified actual paths and reuse independently of collision renaming', async () => {
     const asset = { digest: `blake3:${'d'.repeat(64)}`, name: 'existing.safetensors', size: selected.size,
       mediaType: 'application/octet-stream', virtualPath: 'model-files/studio-vae/unconventional/existing.safetensors' }
-    const payload = { ...active, received: selected.size, status: 'completed', asset,
+    let payload = { ...active, received: selected.size, status: 'completed', asset,
       path: '/models/unconventional/existing.safetensors', reused: true, renamed: false, indexingPending: true }
     const connection = new DinksterConnection({ id: C0, baseUrl: '', clientId: 'test',
       webSocketFactory: () => ({}) as WebSocketLike, fetchFn: async () => jsonResponse(200, payload) })
     expect(await connection.fetchModelDownload('job')).toEqual(payload)
+    const exact = { ...payload, digest: asset.digest }
+    payload = exact
+    expect(await connection.fetchModelDownload('job')).toEqual(exact)
+    payload = { ...exact, asset: { ...asset, digest: `blake3:${'e'.repeat(64)}` } }
+    await expect(connection.fetchModelDownload('job')).rejects.toThrow('Malformed verified model result')
   })
 
   it.each([
@@ -505,11 +816,175 @@ describe('model download planning and owned jobs', () => {
   })
 })
 
+describe('named secrets', () => {
+  it('reads fresh account presence and exposes only authorized removal fallback', async () => {
+    const absent = { name: 'service_key', set: false, source: null, fallback: false, canManageDeployment: false }
+    const own = { name: 'service_key', set: true, source: 'account', fallback: true, canManageDeployment: false }
+    const deployment = { name: 'service_key', set: true, source: 'deployment', fallback: false, canManageDeployment: false }
+    let presence = absent as unknown
+    const mutations: { method: string; body: unknown }[] = []
+    const connection = new DinksterConnection({ id: C0, baseUrl: '/engine', clientId: 'secrets', token: 'account-session',
+      webSocketFactory: () => ({}) as WebSocketLike, fetchFn: async (url, init) => {
+        if (url === '/engine/api/secrets') {
+          expect(init?.cache).toBe('no-store')
+          return jsonResponse(200, { names: ['service_key', 'work-key'], canManageDeployment: false })
+        }
+        expect(url).toBe(`/engine/api/secrets/service_key${init?.method === 'DELETE' ? '?scope=account' : ''}`)
+        expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer account-session')
+        expect(init?.cache).toBe('no-store')
+        expect(init?.redirect).toBe('error')
+        if (init?.method === 'PUT') {
+          mutations.push({ method: 'PUT', body: JSON.parse(String(init.body)) as unknown })
+          presence = own
+        } else if (init?.method === 'DELETE') {
+          mutations.push({ method: 'DELETE', body: init.body })
+          presence = deployment
+        }
+        return jsonResponse(200, presence)
+      } })
+    expect(await connection.fetchSecretNames()).toEqual({ names: ['service_key', 'work-key'], canManageDeployment: false })
+    expect(await connection.fetchSecretPresence('service_key')).toEqual(absent)
+    expect(await connection.saveSecret('service_key', 'synthetic credential')).toEqual(own)
+    expect(mutations).toEqual([{ method: 'PUT', body: { value: 'synthetic credential', scope: 'account' } }])
+    expect(await connection.removeSecret('service_key')).toEqual(deployment)
+    presence = absent
+    expect(await connection.fetchSecretPresence('service_key')).toEqual(absent)
+    expect(mutations).toHaveLength(2)
+    presence = { ...absent, canManageDeployment: true }
+    expect((await connection.fetchSecretPresence('service_key')).canManageDeployment).toBe(true)
+    // A host that has not added the permission field must never expose deployment writes.
+    presence = { name: 'service_key', set: true, source: 'deployment', fallback: false }
+    expect((await connection.fetchSecretPresence('service_key')).canManageDeployment).toBe(false)
+    presence = { ...absent, canManageDeployment: 'true' }
+    await expect(connection.fetchSecretPresence('service_key')).rejects.toEqual(new Error('Cannot access secret. Try again'))
+  })
+
+  it('never exports reflected credential values through replies or failures or replays a save', async () => {
+    const secret = 'synthetic-only-private-value'
+    let status = 200
+    let body: unknown = { name: 'service_key', set: true, source: 'account', fallback: false, value: secret }
+    let networkFailure = false
+    let cancel: AbortController | undefined
+    let writes = 0
+    const connection = new DinksterConnection({ id: C0, baseUrl: '/engine', clientId: 'secrets',
+      webSocketFactory: () => ({}) as WebSocketLike, fetchFn: async (_url, init) => {
+        if (init?.method === 'PUT') writes++
+        if (networkFailure) throw new Error(secret)
+        cancel?.abort()
+        return jsonResponse(status, body)
+      } })
+    await expect(connection.fetchSecretPresence('service_key')).rejects.toEqual(new Error('Cannot access secret. Try again'))
+    status = 403
+    body = { error: secret }
+    await expect(connection.saveSecret('service_key', secret)).rejects.toEqual(new Error('Cannot access secret. Try again'))
+    expect(writes).toBe(1)
+    networkFailure = true
+    await expect(connection.saveSecret('service_key', secret)).rejects.toEqual(new Error('Cannot access secret. Try again'))
+    expect(writes).toBe(2)
+    networkFailure = false
+    status = 200
+    body = { name: 'another_name', set: true, source: 'account', fallback: false }
+    await expect(connection.fetchSecretPresence('service_key')).rejects.toEqual(new Error('Cannot access secret. Try again'))
+    body = { name: 'service_key', set: false, source: 'deployment', fallback: true }
+    await expect(connection.fetchSecretPresence('service_key')).rejects.toEqual(new Error('Cannot access secret. Try again'))
+    await expect(connection.fetchSecretPresence('../secrets')).rejects.toThrow('Choose a secret name')
+    await expect(connection.fetchSecretPresence('service_key\n')).rejects.toThrow('Choose a secret name')
+    body = { name: 'service_key', set: true, source: 'account', fallback: false }
+    cancel = new AbortController()
+    await expect(connection.fetchSecretPresence('service_key', cancel.signal)).rejects.toEqual(new Error('Cannot access secret. Try again'))
+  })
+})
+
 describe('shared model management', () => {
   const folder = { id: 'studio', path: '/models/checkpoints', mode: 'read' as const, visibility: 'opt-in' as const, kind: 'model/checkpoint' }
   const state = { settings: { version: 1 as const, locations: [folder], downloadLocation: null },
     locations: [{ ...folder, mounts: ['studio-checkpoint'], enabled: false, active: true }],
-    revision: 'revision-one', project: 'work / client', changesAllowed: true, restartRequired: false, pendingRemovals: [], hiddenModels: [] }
+    revision: 'revision-one', project: 'work / client', changesAllowed: true, changesNeedRestart: false, restartRequired: false, pendingRemovals: [], hiddenModels: [] }
+
+  it('keeps discovery incomplete and unavailable facts distinct and rejects mismatched or malformed observations', async () => {
+    const fixtures = JSON.parse(readFileSync(new URL('./fixtures/model-location-children.json', import.meta.url), 'utf8')) as Record<string, unknown>
+    let payload: unknown = fixtures['available']
+    let status = 200
+    let requested: { url: string; init: RequestInit | undefined } | undefined
+    const connection = new DinksterConnection({ id: C0, baseUrl: '/engine', clientId: 'test', project: state.project,
+      webSocketFactory: () => ({}) as WebSocketLike, fetchFn: async (url, init) => {
+        requested = { url, init }
+        return jsonResponse(status, payload)
+      } })
+    const read = () => connection.fetchModelLocationChildren('studio / models', 'shared:7')
+    const available = await read()
+    expect(requested?.url).toBe('/engine/api/models/locations/studio%20%2F%20models/children?project=work+%2F+client&revision=shared%3A7')
+    expect(requested?.init?.cache).toBe('no-store')
+    expect(available.children.status).toBe('available')
+    if (available.children.status === 'unavailable') throw new Error('Expected discovered entries')
+    expect(available.children.entries.find((row) => row.name === 'upscale_models')?.kinds).toEqual(['model/upscale', 'model/upscaler'])
+    expect(available.children.entries.find((row) => row.name === 'not_a_known_kind')).toEqual({ name: 'not_a_known_kind', kinds: [], state: 'available' })
+    expect(available.children.entries.find((row) => row.name === 'linked')?.state).toBe('symlink')
+    for (const key of ['truncated', 'unavailable']) {
+      payload = fixtures[key]
+      expect((await read()).children.status).toBe(key)
+    }
+    payload = { ...available, children: { status: 'unavailable', reason: 'unsupported' } }
+    expect((await read()).children).toEqual({ status: 'unavailable', reason: 'unsupported' })
+    for (const invalid of [
+      { ...available, location: 'another-root' },
+      { ...available, revision: 'shared:6' },
+      { ...available, children: { status: 'available' } },
+      { ...available, children: { status: 'available', entries: [...available.children.entries, available.children.entries[0]] } },
+      { ...available, children: { status: 'unavailable', reason: 'unknown' } },
+      { ...available, children: { status: 'available', entries: [{ name: 'linked', kinds: [], state: 'available-ish' }] } },
+      { ...available, children: { status: 'available', entries: [{ name: 'models', kinds: ['media/image'], state: 'available' }] } },
+    ]) {
+      payload = invalid
+      await expect(read()).rejects.toThrow('Malformed model folder children')
+    }
+    status = 409
+    payload = { error: 'model settings changed; refresh' }
+    await expect(read()).rejects.toMatchObject({ status: 409 })
+    const cancel = new AbortController()
+    cancel.abort(new Error('Panel closed'))
+    await expect(connection.fetchModelLocationChildren('studio / models', 'shared:7', cancel.signal)).rejects.toThrow('Panel closed')
+    let transportSignal: AbortSignal | undefined
+    const waiting = new DinksterConnection({ id: C0, baseUrl: '', clientId: 'test',
+      webSocketFactory: () => ({}) as WebSocketLike, fetchFn: async (_, init) => {
+        transportSignal = init?.signal ?? undefined
+        return new Promise((_, reject) => transportSignal?.addEventListener('abort', () => reject(transportSignal?.reason), { once: true }))
+      } })
+    const closing = new AbortController()
+    const pending = waiting.fetchModelLocationChildren('studio / models', 'shared:7', closing.signal)
+    const canceled = expect(pending).rejects.toThrow('Panel closed')
+    closing.abort(new Error('Panel closed'))
+    await canceled
+    expect(transportSignal?.aborted).toBe(true)
+  })
+
+  it('inspects a folder that is not added yet and reads whether folder changes wait for a restart', async () => {
+    const fixtures = JSON.parse(readFileSync(new URL('./fixtures/model-location-children.json', import.meta.url), 'utf8')) as Record<string, Record<string, unknown>>
+    const { location: _location, revision: _revision, ...listing } = fixtures['available']!
+    let payload: unknown = { ...listing, path: '/new models' }
+    let requested: { url: string; init: RequestInit | undefined } | undefined
+    const connection = new DinksterConnection({ id: C0, baseUrl: '/engine', clientId: 'test',
+      webSocketFactory: () => ({}) as WebSocketLike, fetchFn: async (url, init) => {
+        requested = { url, init }
+        return jsonResponse(200, payload)
+      } })
+    const inspected = await connection.inspectModelFolder('/new models')
+    expect(requested?.url).toBe('/engine/api/models/inspect')
+    expect(requested?.init?.method).toBe('POST')
+    expect(JSON.parse(String(requested?.init?.body))).toEqual({ path: '/new models' })
+    expect(inspected.path).toBe('/new models')
+    expect(inspected.children.status).toBe('available')
+    payload = { ...listing }
+    await expect(connection.inspectModelFolder('/new models')).rejects.toThrow('Malformed model folder children')
+
+    const { changesNeedRestart: _changesNeedRestart, ...olderEngine } = state
+    payload = olderEngine
+    expect((await connection.fetchModelSettings()).changesNeedRestart).toBe(false)
+    payload = { ...state, changesNeedRestart: true }
+    expect((await connection.fetchModelSettings()).changesNeedRestart).toBe(true)
+    payload = { ...state, changesNeedRestart: 'yes' }
+    await expect(connection.fetchModelSettings()).rejects.toThrow('Malformed model settings')
+  })
 
   it('preserves shared configuration separately from project state and sends revision-checked edits', async () => {
     const calls: { url: string; body: unknown }[] = []
@@ -524,18 +999,34 @@ describe('shared model management', () => {
     expect(calls.at(-1)?.url).toBe('/engine/api/models/settings?project=work+%2F+client')
     await expect(connection.updateModelSettings(state.settings, state.revision)).resolves.toEqual(state)
     expect(calls.at(-1)?.body).toEqual({ settings: state.settings, revision: 'revision-one' })
+    payload = { ...state, settings: { ...state.settings, readFoldersWhileRunning: true } }
+    const loaded = await connection.fetchModelSettings()
+    expect(loaded.settings.readFoldersWhileRunning).toBe(true)
+    payload = { ...state, locations: [{ ...state.locations[0], readError: 'Permission denied: /models/checkpoints' }] }
+    const unreadable = await connection.fetchModelSettings()
+    expect(unreadable.locations[0]?.readError).toBe('Permission denied: /models/checkpoints')
+    expect(unreadable.settings).toEqual(state.settings)
+    await connection.updateModelSettings({ ...loaded.settings, locations: [] }, loaded.revision)
+    expect(calls.at(-1)?.body).toEqual({
+      settings: { ...state.settings, locations: [], readFoldersWhileRunning: true }, revision: state.revision,
+    })
     payload = { ...state, locations: [{ ...state.locations[0], enabled: true }], restartRequired: true }
     await expect(connection.setModelLocationEnabled('studio / second', true)).resolves.toMatchObject({ restartRequired: true, locations: [{ enabled: true }] })
     expect(calls.at(-1)).toEqual({ url: '/engine/api/models/locations/studio%20%2F%20second/projects/work%20%2F%20client', body: { enabled: true } })
     status = 409
-    await expect(connection.updateModelSettings(state.settings, state.revision)).rejects.toThrow('Refresh before saving')
+    await expect(connection.updateModelSettings(state.settings, state.revision)).rejects.toMatchObject({ status: 409 })
+    status = 400
+    payload = { error: 'not a directory: /archive/models' }
+    await expect(connection.updateModelSettings(state.settings, state.revision)).rejects.toMatchObject({ status: 400, serverMessage: 'not a directory: /archive/models' })
     status = 403
     await expect(connection.fetchModelSettings()).rejects.toThrow('403')
   })
 
   it.each([
     { ...state, changesAllowed: 'true' },
+    { ...state, settings: { ...state.settings, readFoldersWhileRunning: 'true' } },
     { ...state, locations: [{ ...state.locations[0], enabled: 'false' }] },
+    { ...state, locations: [{ ...state.locations[0], readError: true }] },
     { ...state, locations: [{ ...state.locations[0], path: '/another/folder' }] },
     { ...state, locations: [] },
     { ...state, settings: { ...state.settings, downloadLocation: 'studio' } },
@@ -583,21 +1074,73 @@ describe('shared model management', () => {
     expect(urls[0]?.searchParams.get('recursive')).toBe('false')
     expect(urls[1]?.searchParams.get('path')).toBe('nested')
   })
+
+  it('pages the requested mount scope in server order with modification times', async () => {
+    const calls: { url: URL; signal: AbortSignal | null | undefined }[] = []
+    const entry = { virtualPath: 'mounts/output/nested/a.png', name: 'a.png', digest: 'blake3:a', size: 7, mediaType: 'image/png', modifiedAt: 1700000123.75 }
+    let status = 200
+    const connection = new DinksterConnection({ id: C0, baseUrl: 'https://engine.example', clientId: 'test', project: 'work / client',
+      webSocketFactory: () => ({}) as WebSocketLike, fetchFn: async (url, init) => {
+        calls.push({ url: new URL(url), signal: init?.signal })
+        return jsonResponse(status, { entries: [entry, { ...entry, modifiedAt: 'yesterday' }], cursor: 'next', total: 63 })
+      } })
+    const signal = new AbortController().signal
+    const page = await connection.listMountEntries(undefined, { q: 'a', recursive: true, sort: 'newest', limit: 60, signal })
+    expect(page).toEqual({ entries: [entry], cursor: 'next', total: 63 })
+    expect(calls[0]?.url.pathname).toBe('/api/mounts/entries')
+    expect(Object.fromEntries(calls[0]!.url.searchParams)).toEqual({ project: 'work / client', q: 'a', recursive: 'true', sort: 'newest', limit: '60' })
+    expect(calls[0]?.signal).toBe(signal)
+    await connection.listMountEntries('output / extra', { path: 'nested', recursive: false, sort: 'name', cursor: page.cursor! })
+    expect(calls[1]?.url.pathname).toBe('/api/mounts/output%20%2F%20extra/entries')
+    expect(Object.fromEntries(calls[1]!.url.searchParams)).toEqual({ project: 'work / client', path: 'nested', recursive: 'false', sort: 'name', cursor: 'next' })
+    await connection.listMountEntries(undefined, { mountIds: ['input / local', 'output'], sort: 'newest' })
+    expect(calls[2]?.url.searchParams.getAll('mount')).toEqual(['input / local', 'output'])
+    expect(await connection.listMountEntries(undefined, { mountIds: [] })).toEqual({ entries: [], total: 0 })
+    expect(calls).toHaveLength(3)
+    status = 400
+    await expect(connection.listMountEntries(undefined, { cursor: page.cursor! })).rejects.toMatchObject({ method: 'GET', path: '/api/mounts/entries', status: 400 })
+  })
 })
 
 describe('mount listing decode', () => {
+  it.each([
+    [{ error: 'not a directory: /archive/plates' }, 'not a directory: /archive/plates'],
+    [{ error: { message: 'not a supported refusal' } }, undefined],
+  ])('retains a mount grant refusal with a status fallback', async (body, expected) => {
+    const connection = new DinksterConnection({ id: C0, baseUrl: '', clientId: 'test', fetchFn: async () => jsonResponse(400, body) })
+    await expect(connection.addMount('plates', '/archive/plates', 'readwrite')).rejects.toMatchObject({ status: 400, serverMessage: expected })
+  })
+
   const connectionWith = (mounts: unknown, outputMount?: unknown, mountChangesAllowed: unknown = true): DinksterConnection =>
     new DinksterConnection({ id: C0, baseUrl: '', clientId: 'test', webSocketFactory: () => ({}) as WebSocketLike, fetchFn: async () => jsonResponse(200, { mounts, mountChangesAllowed, ...(outputMount === undefined ? {} : { outputMount }) }) })
 
+  it('changes save access with the displayed revision and project, retaining a stale refusal', async () => {
+    const requests: { url: string; body: unknown }[] = []
+    const mount = { id: 'plates', path: '/plates', mode: 'readwrite', state: 'ready', saveError: 'Cannot save here: Permission denied' }
+    const connection = new DinksterConnection({ id: C0, baseUrl: '/native', clientId: 'test', project: 'my project', fetchFn: async (url, init) => {
+      if (init?.method === 'PUT') {
+        requests.push({ url: String(url), body: JSON.parse(String(init.body)) })
+        return jsonResponse(409, { error: 'Mount settings changed. Refresh and try again.' })
+      }
+      return String(url).includes('/locations') ? jsonResponse(200, { mounts: [mount], activeMounts: [mount] })
+        : jsonResponse(200, { mounts: [mount], revision: 'displayed-revision', mountChangesAllowed: true })
+    } })
+    const settings = await connection.fetchMountSettings()
+    expect(settings.mounts[0]?.saveError).toBe('Cannot save here: Permission denied')
+    expect((await connection.fetchMountLocations()).activeMounts?.[0]?.saveError).toBe(mount.saveError)
+    await expect(connection.updateMountAccess('plates', 'read', settings.revision!)).rejects.toMatchObject({ status: 409, serverMessage: 'Mount settings changed. Refresh and try again.' })
+    expect(requests).toEqual([{ url: '/native/api/mounts/plates/access?project=my+project', body: { mode: 'read', revision: 'displayed-revision' } }])
+  })
+
   it.each([200, 503])('answers an older mount read with the newer snapshot after a late HTTP %s response', async (status) => {
     let finish!: (response: Response) => void
-    const current = { mounts: [{ id: 'current', mode: 'readwrite', state: 'ready' }], mountChangesAllowed: true, outputMount: 'current' }
+    const current = { mounts: [{ id: 'current', mode: 'readwrite', state: 'ready' }], mountChangesAllowed: true, outputMount: 'current', importMount: 'incoming' }
     const fetchFn = vi.fn<FetchLike>()
       .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
       .mockResolvedValue(jsonResponse(200, current))
     const connection = new DinksterConnection({ id: C0, baseUrl: '', clientId: 'test', webSocketFactory: () => ({}) as WebSocketLike, fetchFn })
     const older = connection.fetchMountSettings()
-    await expect(connection.fetchMountSettings()).resolves.toEqual(current)
+    await expect(connection.fetchMountSettings({ fresh: true })).resolves.toEqual(current)
     finish(jsonResponse(status, { mounts: [{ id: 'removed', mode: 'read', state: 'ready' }], outputMount: 'removed' }))
     await expect(older).resolves.toEqual(current)
     expect(connection.mountError.get()).toBeUndefined()
@@ -610,30 +1153,108 @@ describe('mount listing decode', () => {
       .mockResolvedValue(jsonResponse(503, {}))
     const connection = new DinksterConnection({ id: C0, baseUrl: '', clientId: 'test', webSocketFactory: () => ({}) as WebSocketLike, fetchFn })
     const older = connection.fetchMountSettings()
-    await expect(connection.fetchMountSettings()).rejects.toThrow('GET /api/mounts failed: 503')
+    await expect(connection.fetchMountSettings({ fresh: true })).rejects.toThrow('GET /api/mounts failed: 503')
     finish(jsonResponse(200, { mounts: [], outputMount: 'removed' }))
     await expect(older).rejects.toThrow('GET /api/mounts failed: 503')
-    expect(connection.mountError.get()).toBe('GET /api/mounts failed: 503')
+    expect(connection.mountError.get()).toBe('The engine reported an error.')
+  })
+
+  it('shares in-flight and recent mount listings across callers and invalidates on mounts_changed', async () => {
+    let finish!: (response: Response) => void
+    let socket!: WebSocketLike
+    const firstPayload = { mounts: [{ id: 'alpha', mode: 'read', state: 'ready' }], mountChangesAllowed: true }
+    const secondPayload = { mounts: [{ id: 'beta', mode: 'read', state: 'ready' }], mountChangesAllowed: true }
+    const fetchFn = vi.fn<FetchLike>()
+      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+      .mockResolvedValueOnce(jsonResponse(200, secondPayload))
+    const connection = new DinksterConnection({
+      id: C0, baseUrl: '', clientId: 'test',
+      webSocketFactory: () => {
+        socket = { binaryType: '', onopen: null, onmessage: null, onclose: null, onerror: null, send() {}, close() {} }
+        return socket
+      },
+      fetchFn,
+    })
+    connection.connect()
+    socket.onopen?.({})
+    const a = connection.fetchMountSettings()
+    const b = connection.fetchMountSettings()
+    expect(fetchFn).toHaveBeenCalledTimes(1)
+    finish(jsonResponse(200, firstPayload))
+    await expect(Promise.all([a, b])).resolves.toEqual([firstPayload, firstPayload])
+    // A subsequent read within the recent window reuses the cached snapshot.
+    await expect(connection.fetchMountSettings()).resolves.toEqual(firstPayload)
+    expect(fetchFn).toHaveBeenCalledTimes(1)
+    // A live mounts_changed frame invalidates the cache so the next read refreshes.
+    const ping = vi.fn()
+    connection.onMountsChanged(ping)
+    socket.onmessage?.({ data: JSON.stringify({ type: 'mounts_changed' }) })
+    expect(ping).toHaveBeenCalledTimes(1)
+    await expect(connection.fetchMountSettings()).resolves.toEqual(secondPayload)
+    expect(fetchFn).toHaveBeenCalledTimes(2)
+    connection.disconnect()
+  })
+
+  it('batches asset location lookups via POST /api/mounts/locations and routes model_downloads_changed', async () => {
+    const digestA = `blake3:${'a'.repeat(64)}`
+    const digestB = `blake3:${'b'.repeat(64)}`
+    let socket!: WebSocketLike
+    const calls: { method: string; url: string; body?: string }[] = []
+    const fetchFn = vi.fn<FetchLike>(async (input, init) => {
+      calls.push({ method: init?.method ?? 'GET', url: String(input), ...(typeof init?.body === 'string' ? { body: init.body } : {}) })
+      return jsonResponse(200, {
+        locationsByDigest: {
+          [digestA]: [{ storage: 'vault', path: '/vault/a' }],
+          [digestB]: [{ storage: 'mount', mount: 'imports', virtualPath: 'mounts/imports/b.png', path: '/imports/b.png' }],
+        },
+      })
+    })
+    const connection = new DinksterConnection({
+      id: C0, baseUrl: '/native', clientId: 'test', project: 'film',
+      webSocketFactory: () => {
+        socket = { binaryType: '', onopen: null, onmessage: null, onclose: null, onerror: null, send() {}, close() {} }
+        return socket
+      },
+      fetchFn,
+    })
+    connection.connect()
+    socket.onopen?.({})
+    const downloadPing = vi.fn()
+    connection.onModelDownloadsChanged(downloadPing)
+    socket.onmessage?.({ data: JSON.stringify({ type: 'model_downloads_changed' }) })
+    expect(downloadPing).toHaveBeenCalledTimes(1)
+    const batch = await connection.fetchAssetLocationsBatch([digestA, digestB, digestA])
+    expect(calls).toEqual([{
+      method: 'POST',
+      url: '/native/api/mounts/locations',
+      body: JSON.stringify({ digests: [digestA, digestB], scope: 'local', project: 'film' }),
+    }])
+    expect(batch.get(digestA)).toEqual([{ storage: 'vault', path: '/vault/a' }])
+    expect(batch.get(digestB)).toEqual([{ storage: 'mount', mount: 'imports', virtualPath: 'mounts/imports/b.png', path: '/imports/b.png' }])
+    connection.disconnect()
   })
 
   it('times out a stalled mount read, ignores its late completion, and clears health on retry', async () => {
     vi.useFakeTimers()
+    const details: string[] = []
+    const unsubscribe = subscribeRequestFailures((failure) => details.push(failure.message))
     try {
       let finish!: (response: Response) => void
       const fetchFn = vi.fn<FetchLike>()
         .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
         .mockResolvedValue(jsonResponse(200, { mounts: [], outputMount: 'renders' }))
       const connection = new DinksterConnection({ id: C0, baseUrl: '', clientId: 'test', webSocketFactory: () => ({}) as WebSocketLike, fetchFn })
-      const first = expect(connection.fetchMountSettings()).rejects.toThrow('timed out after 30 seconds')
+      const first = connection.fetchMountSettings().catch((error: unknown) => error)
       await vi.advanceTimersByTimeAsync(30_000)
-      await first
-      expect(connection.mountError.get()).toContain('timed out')
+      expect(requestFailureReason(await first)).toBe('The engine did not answer.')
+      expect(details).toEqual(['GET /api/mounts failed: no answer'])
+      expect(connection.mountError.get()).toBe('The engine did not answer.')
       finish(jsonResponse(200, { mounts: [], outputMount: 'stale' }))
       await Promise.resolve()
-      expect(connection.mountError.get()).toContain('timed out')
+      expect(connection.mountError.get()).toBe('The engine did not answer.')
       await expect(connection.fetchMountSettings()).resolves.toMatchObject({ outputMount: 'renders' })
       expect(connection.mountError.get()).toBeUndefined()
-    } finally { vi.useRealTimers() }
+    } finally { unsubscribe(); vi.useRealTimers() }
   })
 
   it('does not commit a schema catalog that arrives after its deadline', async () => {
@@ -710,6 +1331,8 @@ describe('mount listing decode', () => {
     }
     const mounts = await connectionWith([
       { id: 'scanning', mode: 'read', state: 'scanning', scanProgress: progress },
+      { id: 'waiting', mode: 'read', state: 'scanning', scanProgress: { ...progress, waitingForRun: true } },
+      { id: 'invalid-wait', mode: 'read', state: 'scanning', scanProgress: { ...progress, waitingForRun: 'true' } },
       {
         id: 'impossible-files',
         mode: 'read',
@@ -731,13 +1354,16 @@ describe('mount listing decode', () => {
     ]).listMounts()
     expect(mounts).toEqual([
       { id: 'scanning', mode: 'read', state: 'scanning', scanProgress: progress },
+      { id: 'waiting', mode: 'read', state: 'scanning', scanProgress: { ...progress, waitingForRun: true } },
     ])
   })
 
   it.each([undefined, 'default', 'film'])('persists the output for project %s without changing another project', async (project) => {
     const requests: { url: string; init?: RequestInit }[] = []
+    let refused = false
     const connection = new DinksterConnection({ id: C0, baseUrl: 'http://native', clientId: 'test', ...(project === undefined ? {} : { project }), webSocketFactory: () => ({}) as WebSocketLike, fetchFn: async (url, init) => {
       requests.push({ url: String(url), ...(init ? { init } : {}) })
+      if (refused && init?.method === 'PUT') return jsonResponse(409, { error: 'Cannot save here: Permission denied' })
       return jsonResponse(200, { mounts: [{ id: 'renders', mode: 'readwrite', state: 'ready' }], outputMount: null, activeOutputMount: null, restartRequired: true, pendingRemovals: ['old'] })
     } })
     await connection.selectOutputMount('renders')
@@ -752,10 +1378,12 @@ describe('mount listing decode', () => {
         init: { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mounts: ['renders'], outputMount: 'renders' }) },
       },
     ])
+    refused = true
+    await expect(connection.selectOutputMount('renders')).rejects.toMatchObject({ status: 409, serverMessage: 'Cannot save here: Permission denied' })
   })
 
   it('keeps operator configured and active locations distinct across pending changes', async () => {
-    const active = { id: 'plates', path: '/live/plates', mode: 'readwrite', state: 'ready' }
+    const active = { id: 'plates', path: '/live/plates', mode: 'readwrite', state: 'failed', error: 'Permission denied: /live/plates' }
     const payload = { mounts: [{ id: 'plates', path: '/configured/new-plates', mode: 'read', state: 'restart-required', source: 'config', kind: 'image', entryCount: 17 }], activeMounts: [active], importMount: 'plates' }
     const { conn } = submitHarness(() => jsonResponse(200, payload))
     expect(await conn.fetchMountLocations()).toEqual(payload)
@@ -776,12 +1404,14 @@ describe('mount listing decode', () => {
   it('queries exact asset locations with local scope and the connection project, rejecting failed or malformed responses', async () => {
     const digest = `blake3:${'a'.repeat(64)}`
     const urls: string[] = []
-    let response = jsonResponse(200, { locations: [{ storage: 'mount', path: '/imports/final-2.png' }, { storage: 'vault', path: '/vault/aa/file' }] })
+    const locations = [{ storage: 'mount', mount: 'imports', virtualPath: 'mounts/imports/final-2.png', path: '/imports/final-2.png' }, { storage: 'vault', path: '/vault/aa/file' }]
+    let response = jsonResponse(200, { locations })
     const conn = new DinksterConnection({ id: C0, project: 'p-film', baseUrl: 'http://native', clientId: 'test', webSocketFactory: () => ({}) as WebSocketLike, fetchFn: async (url) => {
       urls.push(String(url))
-      return response
+      return response.clone()
     } })
     expect(await conn.fetchAssetLocations(digest)).toEqual(['/imports/final-2.png', '/vault/aa/file'])
+    expect(await conn.fetchAssetLocationDetails(digest)).toEqual(locations)
     const query = new URL(urls[0]!).searchParams
     expect(Object.fromEntries(query)).toEqual({ digest, scope: 'local', project: 'p-film' })
     response = jsonResponse(403, {})
@@ -866,8 +1496,8 @@ describe('pack settings transport', () => {
   it('surfaces read status and backend mutation errors', async () => {
     const replies = [jsonResponse(503, {}), jsonResponse(400, { error: 'quality must be at most 5' })]
     const connection = new DinksterConnection({ id: C0, baseUrl: '', clientId: 'test', fetchFn: async () => replies.shift()! })
-    await expect(connection.fetchPackSettings('pack')).rejects.toThrow('pack settings request failed: 503')
-    await expect(connection.updatePackSettings('pack', { enabled: true, quality: 9 })).rejects.toThrow('quality must be at most 5')
+    await expect(connection.fetchPackSettings('pack')).rejects.toMatchObject({ status: 503 })
+    expect(await connection.updatePackSettings('pack', { enabled: true, quality: 9 }).catch(requestFailureReason)).toBe('quality must be at most 5')
   })
 })
 
@@ -907,7 +1537,7 @@ describe('local asset catalog and availability', () => {
     return { conn, requests, reply: (value: unknown, code = 200) => { payload = value; status = code } }
   }
 
-  it('rejects malformed and cross-project catalog responses instead of treating them as empty', async () => {
+  it('keeps unassigned file metadata and rejects malformed or foreign-project catalog responses', async () => {
     const { conn, reply } = harness()
     for (const payload of [null, {}, { assets: [null] }, { assets: [entry], cursor: 3 },
       { assets: [{ ...entry, aliases: [42] }] },
@@ -918,8 +1548,32 @@ describe('local asset catalog and availability', () => {
       reply(payload)
       await expect(conn.listLocalAssets({ scope: 'local' })).rejects.toThrow('malformed')
     }
+    const unassigned = { ...observation, id: 'retained-upload', project: '' }
+    const retained = { ...entry, observations: [observation, unassigned] }
+    reply({ assets: [retained] })
+    expect(await conn.listLocalAssets({ scope: 'local' })).toEqual({ assets: [retained] })
     reply({}, 403)
     await expect(conn.listLocalAssets({ scope: 'local' })).rejects.toThrow('403')
+  })
+
+  it('lists any project\'s outputs by its id, newest page first, ending on a null cursor', async () => {
+    const { conn, requests, reply } = harness()
+    const produced = { ...observation, id: 'run-1', origin: { kind: 'produced' }, project: 'music' }
+    const row = { asset, aliases: ['final.png'], observations: [produced] }
+    reply({ assets: [row], cursor: 'page/2' })
+    const first = await conn.listProjectOutputs('music', { limit: 6 })
+    expect(requests.at(-1)?.url).toBe('http://native/api/projects/music/outputs?limit=6')
+    expect(first).toEqual({ assets: [{ asset, aliases: ['final.png'], observations: [produced] }], cursor: 'page/2' })
+    reply({ assets: [], cursor: null })
+    expect(await conn.listProjectOutputs('music', { cursor: 'page/2' })).toEqual({ assets: [] })
+    expect(requests.at(-1)?.url).toBe('http://native/api/projects/music/outputs?cursor=page%2F2')
+    // A row observed in another project, or a missing cursor, is not this project's answer.
+    for (const payload of [{ assets: [row] }, ...['film', ''].map((project) => ({ assets: [{ ...row, observations: [{ ...produced, project }] }], cursor: null }))]) {
+      reply(payload)
+      await expect(conn.listProjectOutputs('music')).rejects.toThrow('malformed')
+    }
+    reply({ error: 'missing' }, 404)
+    await expect(conn.listProjectOutputs('absent')).rejects.toThrow('404')
   })
 
   it('checks each exact digest once without project, names, acquisition or writes', async () => {
@@ -1045,17 +1699,149 @@ function chainArtifact(): CompileArtifact {
 }
 
 describe('promptToDinksterGraph', () => {
+  it.each([
+    ['native.value', 'native.value', [], [], true],
+    ['incoming.value', 'native.value', [], [], true],
+    ['native.value', 'incoming.value', [], [], false],
+    ['other.value', 'native.value', [], [], false],
+    ['list<incoming.value>', 'list<native.value>', [], [], false],
+    ['asset<incoming.value>', 'asset<native.value>', [], [], false],
+    ['asset<native.value>', 'native.value', [], [], false],
+    ['asset<native.value>', 'native.value', ['native.value'], [], true],
+    ['asset<incoming.value>', 'native.value', ['incoming.value'], [], false],
+    ['list<asset<native.value>>', 'native.value', ['native.value'], [], false],
+    ['list<asset<native.value>>', 'native.value', ['native.value'], ['native.value'], true],
+    ['list<asset<native.value>>', 'list<native.value>', ['native.value'], [], true],
+  ] as const)('uses catalog acceptance for %s -> %s and refuses only affected runs', async (source, destination, assetDecoders, batchMerges, accepted) => {
+    const payload = {
+      schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
+      dinkster: { typeAcceptance: {
+        atoms: { 'native.value': ['native.value', 'incoming.value'], 'incoming.value': ['incoming.value'], 'other.value': ['other.value'] },
+        assetDecoders, batchMerges,
+      } },
+      nodes: {
+        Source: { schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, nodeType: 'Source', body: [
+          { kind: 'output', id: 'value', type: concrete(source) },
+        ] },
+        Sink: { schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, nodeType: 'Sink', body: [
+          { kind: 'input', id: 'value', required: true, type: concrete(destination) },
+        ] },
+      },
+    }
+    const connection = new DinksterConnection({ id: C0, baseUrl: '/selected', clientId: 'catalog-acceptance',
+      fetchFn: async (url) => {
+        if (url !== '/selected/api/nodes') throw new Error(`Unexpected request ${url}`)
+        return jsonResponse(200, payload)
+      },
+    })
+    const effective = await connection.fetchSchemas()
+    const loaded = loadDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'catalog-acceptance', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'root', nodes: {
+        source: { id: 'source', type: 'Source', values: {} },
+        sink: { id: 'sink', type: 'Sink', values: {} },
+        independent: { id: 'independent', type: 'Source', values: {} },
+      }, links: { wire: { id: 'wire', from: { node: 'source', port: 'value' }, to: { node: 'sink', port: 'value' } } },
+      nets: {}, reroutes: {}, nextOrdinal: 3 } }, view: { graphs: { g0: { nodes: {} } } },
+    })
+    expect(loaded.document).toBeDefined()
+    const document = loaded.document!
+    const resolve = documentResolver(document, effective.resolve)
+    const solved = solveGraphTypes(document.graphs[document.root]!, resolve)
+    expect([...solved.linkVerdicts.values()]).toEqual([accepted ? 'ok' : 'mismatch'])
+    const mismatchCode = source.startsWith('list<') && !destination.startsWith('list<') ? 'solve.listIntoScalar' : 'solve.linkMismatch'
+    expect(solved.diagnostics.map((problem) => problem.code)).toEqual(accepted ? [] : [mismatchCode])
+    expect(solved.diagnostics.map((problem) => problem.severity)).toEqual(accepted ? [] : ['error'])
+    for (const graphFeatures of [[], ['regions']]) {
+      const run = (target: string) => compile({
+        document, revision: 1, resolve, connection: C0, schemaHash: effective.hash,
+        scope: { kind: 'partial', targets: [{ instancePath: [], node: asNodeId(target) }] },
+        graphFeatures,
+      })
+      const affected = run('sink')
+      expect(affected.ok, JSON.stringify(affected)).toBe(accepted)
+      if (!affected.ok) expect(affected.diagnostics.some((problem) => problem.code === (mismatchCode === 'solve.linkMismatch' ? 'compile.inputTypeMismatch' : mismatchCode))).toBe(true)
+      expect(run('independent').ok).toBe(true)
+      expect(compile({ document, revision: 1, resolve, connection: C0, schemaHash: effective.hash,
+        scope: { kind: 'full' }, graphFeatures }).ok).toBe(accepted)
+    }
+  })
+
+  it.each([
+    ['incoming.value', 'native.value', [], [], true],
+    ['native.value', 'native.value', [], [], true],
+    ['native.value', 'incoming.value', [], [], false],
+    ['list<incoming.value>', 'list<native.value>', [], [], false],
+    ['asset<incoming.value>', 'asset<native.value>', [], [], false],
+    ['asset<native.value>', 'native.value', ['native.value'], [], true],
+    ['asset<native.value>', 'native.value', [], [], false],
+    ['list<asset<native.value>>', 'native.value', ['native.value'], ['native.value'], false],
+    ['list<asset<native.value>>', 'list<native.value>', ['native.value'], [], true],
+    ['list<asset<native.value>>', 'list<native.value>', [], [], false],
+    ['list<incoming.value>', 'list<incoming.value>', [], [], true],
+  ] as const)('keeps generic admission directional for %s -> %s and isolates nested refusals', async (sourceType, admittedType, assetDecoders, batchMerges, permitted) => {
+    const variable = { kind: 'variable', templateId: 'T' }
+    const constrained = admittedType.startsWith('list<')
+      ? { kind: 'list', element: { ...variable, allowed: [admittedType.slice(5, -1)] } }
+      : { ...variable, allowed: [admittedType] }
+    const schema = (nodeType: string, body: unknown[]) => ({ schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, nodeType, body })
+    const input = (type: unknown) => ({ kind: 'input', id: 'value', required: true, type })
+    const output = (type: unknown) => ({ kind: 'output', id: 'value', type })
+    const connection = new DinksterConnection({ id: C0, baseUrl: '/selected', clientId: 'generic-acceptance', fetchFn: async () => jsonResponse(200, {
+      schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
+      dinkster: { typeAcceptance: { atoms: { 'native.value': ['native.value', 'incoming.value'], 'incoming.value': ['incoming.value'], 'other.value': ['other.value'] }, assetDecoders, batchMerges } },
+      nodes: {
+        Source: schema('Source', [output(concrete(sourceType))]),
+        Other: schema('Other', [output(concrete('other.value'))]),
+        Relay: schema('Relay', [input(variable), output(variable)]),
+        Admit: schema('Admit', [input(constrained), output(constrained)]),
+      },
+    }) })
+    const effective = await connection.fetchSchemas()
+    const node = (id: string, type: string) => ({ id, type, values: {} })
+    const wire = (id: string, from: string, to: string) => ({ id, from: { node: from, port: 'value' }, to: { node: to, port: 'value' } })
+    const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'generic-acceptance', root: 'g0',
+      graphs: {
+        g0: { id: 'g0', name: 'root', nodes: { source: node('source', 'Source'), other: node('other', 'Other'), accepted: node('accepted', '#outer'), refused: node('refused', '#outer') },
+          links: { acceptWire: wire('acceptWire', 'source', 'accepted'), refuseWire: wire('refuseWire', 'other', 'refused') }, nets: {}, reroutes: {}, nextOrdinal: 4 },
+        outer: { id: 'outer', name: 'outer', nodes: { nested: node('nested', '#inner') }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1,
+          boundary: { body: [{ kind: 'input', id: 'value', binds: { kind: 'port', node: 'nested', port: 'value' } }] } },
+        inner: { id: 'inner', name: 'inner', nodes: { relay: node('relay', 'Relay'), admit: node('admit', 'Admit') },
+          links: { internal: wire('internal', 'relay', 'admit') }, nets: {}, reroutes: {}, nextOrdinal: 2,
+          boundary: { body: [{ kind: 'input', id: 'value', binds: { kind: 'port', node: 'relay', port: 'value' } }] } },
+      }, view: { graphs: { g0: { nodes: {} }, outer: { nodes: {} }, inner: { nodes: {} } } },
+    })
+    expect(loaded.document, JSON.stringify(loaded)).toBeDefined()
+    const document = loaded.document!
+    const resolve = documentResolver(document, effective.resolve)
+    for (const accepted of [true, false]) {
+      const admitted = accepted && permitted
+      const instancePath = [asNodeId(accepted ? 'accepted' : 'refused'), asNodeId('nested')]
+      const solved = solveOccurrenceTypes(document, resolve, 'inner', instancePath)!
+      expect(canonicalTypeIdOf(solved.portTypeOf(asNodeId('relay'), 'output', 'value')!)).toBe(accepted ? sourceType : 'other.value')
+      expect([...solved.linkVerdicts.values()]).toEqual([admitted ? 'ok' : 'mismatch'])
+      if (admitted) expect(canonicalTypeIdOf(solved.portTypeOf(asNodeId('admit'), 'output', 'value')!)).toBe(admittedType)
+      for (const graphFeatures of [[], ['regions']]) {
+        const result = compile({ document, revision: 1, resolve, connection: C0, schemaHash: effective.hash, graphFeatures,
+          scope: { kind: 'partial', targets: [{ instancePath, node: asNodeId('admit') }] } })
+        expect(result.ok, JSON.stringify(result)).toBe(admitted)
+        const mismatchCode = !accepted && admittedType.startsWith('list<') ? 'solve.scalarIntoList' : 'compile.inputTypeMismatch'
+        if (!result.ok) expect(result.diagnostics.filter((problem) => problem.code === mismatchCode).map((problem) => problem.anchor?.occurrence)).toEqual([{ instancePath, node: 'admit' }])
+      }
+    }
+  })
+
   it('lowers heterogeneous compiler outputs without reconstructing the static catalog order', () => {
     const output = (id: string, type: string) => ({
-      role: 'output', id, type: { kind: 'concrete', types: [type] },
+      kind: 'output', id, type: { kind: 'concrete', types: [type] },
     })
     const effective = buildDinksterRegistry(C0, {
-      schemaVersion: 1,
+      schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
       nodes: {
-        Source: { schemaVersion: 1, nodeType: 'Source', interface: [output('caption', 'core.str'), output('total', 'INT')] },
-        Sink: { schemaVersion: 1, nodeType: 'Sink', interface: [
-          { role: 'input', id: 'text', required: true, type: { kind: 'concrete', types: ['core.str'] } },
-          { role: 'input', id: 'count', required: true, type: { kind: 'concrete', types: ['INT'] } },
+        Source: { schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, nodeType: 'Source', body: [output('caption', 'core.str'), output('total', 'INT')] },
+        Sink: { schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, nodeType: 'Sink', body: [
+          { kind: 'input', id: 'text', required: true, type: { kind: 'concrete', types: ['core.str'] } },
+          { kind: 'input', id: 'count', required: true, type: { kind: 'concrete', types: ['INT'] } },
         ] },
       },
     })
@@ -1090,8 +1876,8 @@ describe('promptToDinksterGraph', () => {
       [output('total', 'INT'), output('caption', 'core.str')],
     ]) {
       const catalog = buildDinksterRegistry(C0, {
-        schemaVersion: 1,
-        nodes: { Source: { schemaVersion: 1, nodeType: 'Source', interface: declared } },
+        schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
+        nodes: { Source: { schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, nodeType: 'Source', body: declared } },
       })
       const native = promptToDinksterGraph(compiled.artifact.prompt, catalog.resolve)
       expect(native.ok).toBe(true)
@@ -1127,43 +1913,34 @@ describe('promptToDinksterGraph', () => {
     { count: undefined, members: [] },
     { count: undefined, members: ['left', 'right'] },
     { count: 2, members: ['0', '1'] },
-  ])('lowers output-family members $members with count $count by canonical ID', ({ count, members }) => {
+  ])('lowers output group members $members with count $count by canonical ID', ({ count, members }) => {
     const dynamicRegistry = buildDinksterRegistry(C0, {
-      schemaVersion: 1,
+      schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
       nodes: {
         Splitter: {
-          schemaVersion: 1,
+          schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
           nodeType: 'Splitter',
-          interface: [
+          body: [
             ...(count === undefined ? [] : [{
-              role: 'input', id: 'count', required: true, type: { kind: 'concrete', types: ['INT'] },
+              kind: 'input', id: 'count', required: true, type: { kind: 'concrete', types: ['INT'] },
             }]),
-            { role: 'output', id: 'before', type: { kind: 'concrete', types: ['INT'] } },
+            { kind: 'output', id: 'before', type: { kind: 'concrete', types: ['INT'] } },
             {
-              role: 'outputFamily', id: 'parts', minMembers: 1, maxMembers: 4,
-              type: { kind: 'concrete', types: ['INT'] },
-              ...(count === undefined ? {} : { count: { input: 'count', suffix: 'index' } }),
+              kind: 'group', id: 'parts', minMembers: 1,
+              value: { kind: 'output', id: 'part', type: { kind: 'concrete', types: ['INT'] } },
+              ...(count === undefined
+                ? { keys: { named: ['left', 'right'] }, grows: 'link' }
+                : { keys: { numbered: { prefix: '', start: 0, pad: 0 } }, grows: { count: 'count' }, maxMembers: 4 }),
             },
-            { role: 'output', id: 'after', type: { kind: 'concrete', types: ['INT'] } },
+            { kind: 'output', id: 'after', type: { kind: 'concrete', types: ['INT'] } },
           ],
         },
       },
     })
     expect(dynamicRegistry.diagnostics).toEqual([])
     const resolve = (type: string) => dynamicRegistry.resolve(type) ?? registry.resolve(type)
-    const result = promptToDinksterGraph({
-      source: { class_type: 'Splitter', inputs: {}, outputMembers: { parts: ['left', 'right'] } },
-      sink: { class_type: 'std.math.add_ints', inputs: { a: ['source', 2], b: 0 } },
-    }, resolve)
-    expect(result.ok).toBe(true)
-    if (!result.ok) throw new Error('unreachable')
-    expect(result.graph.nodes.source).toEqual({
-      nodeType: 'Splitter', inputs: {}, outputMembers: { parts: ['left', 'right'] },
-    })
-    expect(result.graph.nodes.sink).toMatchObject({ inputs: { a: { $link: { node: 'source', output: 'parts.right' } } } })
-
     const loaded = loadDocument({
-      format: 'dinkster-workflow', formatVersion: 1, lineage: 'manual-output-family', root: 'g0',
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'manual-output-group', root: 'g0',
       graphs: {
         g0: {
           id: 'g0', name: 'root',
@@ -1176,7 +1953,7 @@ describe('promptToDinksterGraph', () => {
           links: {
             l0: { id: 'l0', from: { node: 'source', port: 'after' }, to: { node: 'sink', port: 'a' } },
             ...(members.length === 0 ? {} : { l1: {
-              id: 'l1', from: { node: 'source', port: count === undefined ? 'parts.parts' : 'parts', members: [members[1]] },
+              id: 'l1', from: { node: 'source', port: `parts.${members[1]}` },
               to: { node: 'sink', port: 'b' },
             } }),
           },
@@ -1195,7 +1972,8 @@ describe('promptToDinksterGraph', () => {
     if (!compiled.ok) throw new Error('unreachable')
     expect(compiled.artifact.prompt.source).toEqual({
       class_type: 'Splitter', inputs: count === undefined ? {} : { count },
-      outputIds: ['before', ...members.map((member) => `parts.${member}`), 'after'], outputMembers: { parts: members },
+      outputIds: ['before', ...members.map((member) => `parts.${member}`), 'after'],
+      ...(count !== undefined || members.length > 0 ? { outputMembers: { parts: members } } : {}),
     })
     expect(compiled.artifact.prompt.sink?.inputs.a).toEqual(['source', members.length + 1])
     const native = promptToDinksterGraph(compiled.artifact.prompt, resolve)
@@ -1206,118 +1984,6 @@ describe('promptToDinksterGraph', () => {
         a: { $link: { node: 'source', output: 'after' } },
         b: members.length === 0 ? 0 : { $link: { node: 'source', output: `parts.${members[1]}` } },
       },
-    })
-  })
-
-  it('moves recursive DynamicCombo selectors out of native inputs without removing DynamicSlot sockets', () => {
-    const dynamicRegistry = buildDinksterRegistry(C0, {
-      schemaVersion: 1,
-      nodes: {
-        Dynamic: {
-          schemaVersion: 1,
-          nodeType: 'Dynamic',
-          interface: [
-            {
-              role: 'dynamicCombo', id: 'mode', required: true,
-              options: [{ key: 'batch', inputs: [{
-                role: 'dynamicCombo', id: 'quality', required: true,
-                options: [{ key: 'full', inputs: [{
-                  role: 'input', id: 'steps', required: false,
-                  type: { kind: 'concrete', types: ['INT'] },
-                }] }],
-              }] }, {
-                key: 'plain', inputs: [{
-                  role: 'input', id: 'quality', required: false,
-                  type: { kind: 'concrete', types: ['STRING'] },
-                }],
-              }],
-            },
-            {
-              role: 'inputFamily', id: 'items', memberPrefix: 'item',
-              template: [{
-                role: 'dynamicCombo', id: 'mode', required: true,
-                options: [{ key: 'a', inputs: [{
-                  role: 'input', id: 'x', required: false,
-                  type: { kind: 'concrete', types: ['INT'] },
-                }] }],
-              }],
-            },
-            {
-              role: 'dynamicSlot', id: 'source', required: false,
-              variants: [
-                {
-                  key: 'text', type: { kind: 'concrete', types: ['STRING'] },
-                  inputs: [{
-                    role: 'input', id: 'mode', required: false,
-                    type: { kind: 'concrete', types: ['STRING'] },
-                  }],
-                },
-                {
-                  key: 'advanced', type: { kind: 'concrete', types: ['STRING'] },
-                  inputs: [{
-                    role: 'dynamicCombo', id: 'mode', required: true,
-                    options: [{ key: 'one', inputs: [] }],
-                  }],
-                },
-              ],
-              inputs: [],
-            },
-          ],
-        },
-      },
-    } as unknown as DinksterNodesPayload)
-    const prompt: Prompt = {
-      n: {
-        class_type: 'Dynamic',
-        inputs: {
-          mode: 'batch',
-          'mode.quality': 'full',
-          'mode.quality.steps': 2,
-          'items.item0.mode': 'a',
-          'items.item0.mode.x': 1,
-          source: 'text',
-          'source.mode': 'ordinary',
-        },
-        slotVariants: {
-          mode: 'batch',
-          'mode.quality': 'full',
-          'items.item0.mode': 'a',
-          source: 'text',
-        },
-      },
-    }
-    const result = promptToDinksterGraph(prompt, dynamicRegistry.resolve)
-    expect(result.ok).toBe(true)
-    if (!result.ok) throw new Error('unreachable')
-    expect(result.graph.nodes.n).toEqual({
-      nodeType: 'Dynamic',
-      inputs: {
-        'mode.quality.steps': 2,
-        'items.item0.mode.x': 1,
-        source: 'text',
-        'source.mode': 'ordinary',
-      },
-      slotVariants: {
-        mode: 'batch',
-        'mode.quality': 'full',
-        'items.item0.mode': 'a',
-        source: 'text',
-      },
-    })
-
-    const reusedPath = promptToDinksterGraph({
-      n: {
-        class_type: 'Dynamic',
-        inputs: { mode: 'plain', 'mode.quality': 'ordinary' },
-        slotVariants: { mode: 'plain' },
-      },
-    }, dynamicRegistry.resolve)
-    expect(reusedPath.ok).toBe(true)
-    if (!reusedPath.ok) throw new Error('unreachable')
-    expect(reusedPath.graph.nodes.n).toEqual({
-      nodeType: 'Dynamic',
-      inputs: { 'mode.quality': 'ordinary' },
-      slotVariants: { mode: 'plain' },
     })
   })
 
@@ -1341,14 +2007,14 @@ describe('promptToDinksterGraph', () => {
       virtualPath: '',
     }
     const assetRegistry = buildDinksterRegistry(C0, {
-      schemaVersion: 1,
+      schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
       nodes: {
         'comfy.LoadImage': {
-          schemaVersion: 1,
+          schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
           nodeType: 'comfy.LoadImage',
           idempotent: false,
-          interface: [{
-            role: 'input',
+          body: [{
+            kind: 'input',
             id: 'image',
             required: true,
             type: { kind: 'concrete', types: ['ASSET'] },
@@ -1398,11 +2064,11 @@ describe('targetsForArtifact', () => {
 // Submit
 // ---------------------------------------------------------------------------
 
-function submitHarness(respond: (url: string, init?: RequestInit) => Response | undefined, project?: string) {
+function submitHarness(respond: (url: string, init?: RequestInit) => Response | Promise<Response> | undefined, project?: string, jobIdFactory = () => 'job-fixed') {
   const requests: { url: string; init?: RequestInit }[] = []
   const fetchFn: FetchLike = async (url, init) => {
     requests.push({ url, ...(init ? { init } : {}) })
-    const res = respond(url, init)
+    const res = await respond(url, init)
     if (!res) throw new Error(`unexpected fetch: ${url}`)
     return res
   }
@@ -1411,7 +2077,7 @@ function submitHarness(respond: (url: string, init?: RequestInit) => Response | 
     baseUrl: 'http://test',
     clientId: 'cid',
     fetchFn,
-    jobIdFactory: () => 'job-fixed',
+    jobIdFactory,
     ...(project !== undefined ? { project } : {}),
   })
   return { conn, requests }
@@ -1558,12 +2224,12 @@ describe('result asset offers', () => {
 })
 
 const regionNodesPayload = currentNodesPayload({
-  version: 'test', schemaWire: 1, graphFeatures: ['regions'],
+  version: 'test', graphFeatures: ['regions'],
 })
 const regionNodesRoute = (url: string): Response | undefined =>
   url.includes('/api/nodes') ? jsonResponse(200, regionNodesPayload) : undefined
 const placementNodesPayload = currentNodesPayload({
-  version: 'test', schemaWire: 1, graphFeatures: ['placement'],
+  version: 'test', graphFeatures: ['placement'],
 })
 const placementNodesRoute = (url: string): Response | undefined =>
   url.includes('/api/nodes') ? jsonResponse(200, placementNodesPayload) : undefined
@@ -1588,12 +2254,12 @@ describe('fetchSchemas wire contract', () => {
     const { conn } = submitHarness((url) => url.includes('/api/nodes')
       ? jsonResponse(200, {
           schemaVersion: 1,
-          dinkster: { version: 'incompatible', schemaWire: 2 },
+          dinkster: { version: 'incompatible', schemaWire: 3 },
           nodes: {},
         })
       : undefined)
     await expect(conn.fetchSchemas()).rejects.toThrow(
-      'schema wire version mismatch: this build decodes 1; the server encodes 2',
+      'schema wire version mismatch: this build decodes 2; the server encodes 3',
     )
     expect(conn.currentRegistry).toBeUndefined()
   })
@@ -1601,22 +2267,38 @@ describe('fetchSchemas wire contract', () => {
 })
 
 describe('fetchSchemas payload validation (CL5)', () => {
+  it('reuses an unchanged catalog after reconnect but replaces changed capabilities', async () => {
+    let payload = { ...regionNodesPayload, epoch: 7 }
+    const conn = new DinksterConnection({
+      id: C0, baseUrl: 'http://test', clientId: 'cid',
+      fetchFn: async () => jsonResponse(200, payload),
+    })
+    const first = await conn.fetchSchemas()
+    conn.invalidateExtensionSnapshotPair()
+    expect(await conn.fetchSchemas()).toBe(first)
+    payload = { ...placementNodesPayload, epoch: 7 }
+    const changed = await conn.fetchSchemas()
+    expect(changed).not.toBe(first)
+    expect(changed.graphFeatures).toEqual(['placement'])
+    expect(changed.epoch).toBe(7)
+  })
+
   it('installs the serializer fixture with streaming policies intact', async () => {
     const exports = readJson('fixtures/dinkster-wire41.json') as Record<string, unknown>[]
     const payload = {
       schemaVersion: 1,
-      dinkster: { version: 'fixture', schemaWire: 1 },
-      nodes: Object.fromEntries(exports.map((schema) => [schema['nodeType'], { ...schema, schemaVersion: 1 }])),
+      dinkster: { version: 'fixture', schemaWire: 2 },
+      nodes: Object.fromEntries(exports.map((schema) => [schema['nodeType'], { ...schema, schemaVersion: 2 }])),
     }
     const { conn } = submitHarness((url) =>
       url.includes('/api/nodes') ? jsonResponse(200, payload) : undefined,
     )
     const installed = await conn.fetchSchemas()
     expect(installed.schemas.size).toBe(4)
-    expect(installed.resolve('test.stream_source')?.items[0]).toMatchObject({
+    expect(installed.resolve('test.stream_source')?.body[0]).toMatchObject({
       kind: 'output', type: { kind: 'stream', element: { kind: 'concrete', name: 'IMAGE' } },
     })
-    expect(installed.resolve('test.stream_sink')?.items[0]).toMatchObject({ acceptsStream: true })
+    expect(installed.resolve('test.stream_sink')?.body[0]).toMatchObject({ acceptsStream: true })
     expect(installed.resolve('test.chunk_map')?.chunkSafe).toEqual({ inputs: ['image'], outputs: ['image'] })
     expect(installed.resolve('test.scoped')?.chunkSafe).toEqual({
       inputs: ['image'], outputs: ['image'], applies: { operation: ['map'] },
@@ -1625,7 +2307,7 @@ describe('fetchSchemas payload validation (CL5)', () => {
 
   it('rejects a malformed nodes table instead of installing an empty registry', async () => {
     const { conn } = submitHarness((url) =>
-      url.includes('/api/nodes') ? jsonResponse(200, { schemaVersion: 1, nodes: 'bad' }) : undefined,
+      url.includes('/api/nodes') ? jsonResponse(200, { schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, nodes: 'bad' }) : undefined,
     )
     await expect(conn.fetchSchemas()).rejects.toThrow('malformed or unsupported')
     expect(conn.currentRegistry).toBeUndefined()
@@ -1646,7 +2328,7 @@ describe('fetchSchemas payload validation (CL5)', () => {
     const fresh = conn.fetchSchemas()
     resolvers[1]!(jsonResponse(200, liveNodesPayload)) // newest request resolves first
     const freshRegistry = await fresh
-    resolvers[0]!(jsonResponse(200, { schemaVersion: 1, nodes: {} })) // superseded response lands late
+    resolvers[0]!(jsonResponse(200, { schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, nodes: {} })) // superseded response lands late
     // The superseded invocation must return the committed registry too: its
     // own decode is stale and would split compile state from submit state.
     expect(await stale).toBe(freshRegistry)
@@ -1947,6 +2629,37 @@ describe('fetchCompositionFailures', () => {
 
 describe('submit', () => {
 
+  it('submits repeating seed field readers without losing their shared binding', async () => {
+    const { conn, requests } = submitHarness((url, init) =>
+      regionNodesRoute(url) ?? (url.endsWith('/api/jobs') && init?.method === 'POST'
+        ? jsonResponse(202, { clientId: 'cid', jobId: 'job-fixed', state: 'queued' }) : undefined))
+    await conn.fetchSchemas()
+    const artifact: CompileArtifact = {
+      ...chainArtifact(),
+      schemaHash: buildDinksterRegistry(C0, regionNodesPayload).hash,
+      dinksterTargets: ['rounds'],
+      dinksterGraph: { nodes: { rounds: { region: {
+        kind: 'repeat', ports: { times: concrete('INT') }, countPort: 'times', inputs: { times: 3 },
+        body: {
+          nodes: {
+            seed: { nodeType: 'Seed', inputs: { seed: { $link: { node: '$seeds', output: 'shared-seed' } } } },
+            reader: { nodeType: 'std.math.add_ints', inputs: {
+              a: { $link: { node: '$seeds', output: 'shared-seed' } }, b: 7,
+            } },
+          },
+          seedFields: { 'shared-seed': { node: 'seed', nodeType: 'Seed', input: 'seed', value: 11 } },
+        },
+        outputs: { result: { source: { node: 'reader', output: 'sum' } } },
+      } } } },
+    }
+    const result = await conn.submit(artifact)
+    expect(result.ok).toBe(true)
+    const post = requests.find((request) => request.init?.method === 'POST')
+    expect(post).toBeDefined()
+    const body = JSON.parse(post!.init!.body as string)
+    expect(body.graph).toEqual(artifact.dinksterGraph)
+  })
+
   it('refuses placement locally when capability is absent or a hinted node is not top-level', async () => {
     const unsupported = submitHarness(nodesRoute)
     await unsupported.conn.fetchSchemas()
@@ -2010,6 +2723,91 @@ describe('submit', () => {
       { n1: 'render-box' },
       { n1: 'render-box' },
     ])
+  })
+
+  it.each([
+    { action: 'warn', runtime: false }, { action: 'refuse', runtime: false },
+    { action: 'warn', runtime: true }, { action: 'refuse', runtime: true },
+  ] as const)('retries reviewed licenses with a fresh identity only after runtime failure: $action, runtime=$runtime', async ({ action, runtime }) => {
+    let jobs = 0
+    let identities = 0
+    let acknowledged = false
+    const decision = { category: 'unknown', action, source: null, evidence: '', token: 'a'.repeat(64), acknowledged: false, permitted: false }
+    const failure = { type: 'job_state', jobId: 'job-fixed', runId: 'run-1', state: 'failed',
+      error: { kind: 'model-license', message: 'Review model license', models: [decision] } }
+    const { conn, requests } = submitHarness((url, init) => {
+      if (nodesRoute(url)) return nodesRoute(url)
+      if (url.includes('/api/models/licenses/acknowledge') && init?.method === 'POST') {
+        acknowledged = true
+        return jsonResponse(200, { acknowledged: true })
+      }
+      if (!url.endsWith('/api/jobs') || init?.method !== 'POST') return undefined
+      jobs++
+      if (jobs === 1 && !runtime) return jsonResponse(409, { error: 'model-license-required', models: [decision] })
+      if (jobs === 1 && runtime && action === 'warn') conn.ingest(failure)
+      return jsonResponse(202, { clientId: 'cid', jobId: JSON.parse(init.body as string).jobId, jobRef: `run-${jobs}`, state: 'queued' })
+    }, undefined, () => ++identities === 1 ? 'job-fixed' : 'job-retried')
+    await conn.fetchSchemas()
+    const completed: string[] = []
+    conn.onEvent((event) => { if (event.kind === 'completed') completed.push(event.execution.prompt) })
+    const reviews: Extract<Awaited<ReturnType<DinksterConnection['submit']>>, { licensesRequired: unknown }>[] = []
+    let result = await conn.submit(chainArtifact(), { onModelLicenseRequired: (review) => reviews.push(review) })
+    expect(result.ok).toBe(runtime)
+    expect(acknowledged).toBe(false)
+    if (runtime) {
+      conn.ingest({ ...failure, jobId: 'another-job' })
+      conn.ingest({ ...failure, runId: 'previous-run' })
+      await Promise.resolve()
+      expect(reviews).toHaveLength(action === 'warn' ? 1 : 0)
+      conn.ingest(failure)
+      conn.ingest(failure)
+      await Promise.resolve()
+      expect(reviews).toHaveLength(1)
+      result = reviews[0]!
+    }
+    if (result.ok || !('retryWithLicenses' in result)) throw new Error('expected model license review')
+    const retry = await result.retryWithLicenses()
+    expect(retry.ok).toBe(action === 'warn')
+    expect(acknowledged).toBe(action === 'warn')
+    const bodies = requests.filter((request) => request.url.endsWith('/api/jobs')).map((request) => JSON.parse(request.init!.body as string))
+    expect(bodies).toHaveLength(action === 'warn' ? 2 : 1)
+    if (action === 'warn') {
+      const expectedId = runtime ? 'job-retried' : 'job-fixed'
+      expect(bodies[1]).toEqual({ ...bodies[0], jobId: expectedId })
+      if (!retry.ok) throw new Error('expected accepted retry')
+      expect(retry.execution.prompt).toBe(expectedId)
+      conn.ingest({ type: 'job_state', jobId: expectedId, runId: 'run-2', state: 'completed' })
+      expect(completed).toEqual([expectedId])
+    }
+    if (runtime) {
+      conn.ingest({ type: 'job_state', jobId: 'job-fixed', runId: 'run-1', state: 'failed',
+        error: { kind: 'model-license', message: 'Old failure', models: [decision] } })
+      await Promise.resolve()
+      expect(reviews).toHaveLength(1)
+    }
+  })
+
+  it('does not submit a captured graph when ownership changes during license acknowledgement', async () => {
+    let owned = true
+    let finishAcknowledgement!: (response: Response) => void
+    const acknowledgement = new Promise<Response>((resolve) => { finishAcknowledgement = resolve })
+    const decision = { category: 'unknown', action: 'warn', source: null, evidence: '', token: 'a'.repeat(64), acknowledged: false, permitted: false }
+    const { conn, requests } = submitHarness((url, init) => {
+      if (nodesRoute(url)) return nodesRoute(url)
+      if (url.includes('/api/models/licenses/acknowledge')) return acknowledgement
+      if (url.endsWith('/api/jobs') && init?.method === 'POST')
+        return jsonResponse(409, { error: 'model-license-required', models: [decision] })
+      return undefined
+    })
+    await conn.fetchSchemas()
+    const result = await conn.submit(chainArtifact())
+    if (result.ok || !('retryWithLicenses' in result)) throw new Error('expected license warning')
+    const retry = result.retryWithLicenses(() => owned)
+    await vi.waitFor(() => expect(requests.some((request) => request.url.includes('/acknowledge'))).toBe(true))
+    owned = false
+    finishAcknowledgement(jsonResponse(200, { acknowledged: true }))
+    expect((await retry).ok).toBe(false)
+    expect(requests.filter((request) => request.url.endsWith('/api/jobs'))).toHaveLength(1)
   })
 
   it('POSTs the converted graph with explicit targets and client-owned job id', async () => {
@@ -2105,8 +2903,7 @@ describe('submit', () => {
             ...artifact.provenance.inputSources?.['n1'],
             'items.item0.image': {
               node: asNodeId('n1'),
-              port: asPortId('items.image'),
-              members: [asDynamicMemberId('m0')],
+              port: asPortId('items.item0.image'),
             },
           },
         },
@@ -2119,7 +2916,7 @@ describe('submit', () => {
     expect(d.code).toBe('validation.missing-input')
     expect(d.message).toBe("input 'a' is not connected")
     expect(d.anchor?.occurrence).toEqual({ instancePath: [], node: 'n1' })
-    expect(d.anchor?.port).toEqual({ node: 'n1', port: 'items.image', members: ['m0'] })
+    expect(d.anchor?.port).toEqual({ node: 'n1', port: 'items.item0.image' })
     expect(d.data).toEqual({ runtimeId: 'n1', inputId: 'items.item0.image' })
   })
 
@@ -2434,6 +3231,38 @@ describe('submit', () => {
       models: [{ name: 'wan_2.1_vae.safetensors', kind: 'model/vae' }] })
   })
 
+  it('anchors each secret refusal to its node and input with the machine it names', async () => {
+    const { conn } = submitHarness(
+      (url, init) => nodesRoute(url) ??
+        (url.endsWith('/api/jobs') && init?.method === 'POST'
+          ? jsonResponse(409, {
+              error: 'secrets-not-ready',
+              problems: [
+                { code: 'machine-not-trusted', message: 'RipperPC is not trusted to use the secret "image-host".',
+                  machine: 'RipperPC', action: 'Trust this machine', nodeId: 'n1', inputId: 'a' },
+                { code: 'machine-not-trusted', message: 'Studio is not trusted to use the secret "image-host".',
+                  machine: 'Studio', nodeId: 'n0', inputId: 'a' },
+              ],
+            })
+          : undefined),
+    )
+    await conn.fetchSchemas()
+    const result = await conn.submit(chainArtifact())
+    if (result.ok) throw new Error('unreachable')
+    expect(result.diagnostics).toEqual([
+      expect.objectContaining({
+        severity: 'error', code: 'validation.machine-not-trusted', message: 'RipperPC is not trusted to use the secret "image-host".',
+        anchor: { occurrence: { instancePath: [], node: 'n1' }, port: { node: 'n1', port: 'a' } },
+        data: { runtimeId: 'n1', inputId: 'a', machine: 'RipperPC', action: 'Trust this machine' },
+      }),
+      expect.objectContaining({
+        code: 'validation.machine-not-trusted',
+        anchor: { occurrence: { instancePath: [], node: 'n0' }, port: { node: 'n0', port: 'a' } },
+        data: { runtimeId: 'n0', inputId: 'a', machine: 'Studio' },
+      }),
+    ])
+  })
+
 })
 
 // ---------------------------------------------------------------------------
@@ -2608,9 +3437,11 @@ describe('reconcileDinksterExecutions', () => {
     },
   )
 
-  it('hydrates persisted image outputs after run_finished observed an unfinished job', async () => {
+  it.each(['completed', 'failed', 'cancelled'] as const)('hydrates saved files after a live terminal event: %s', async (state) => {
     const job: Record<string, unknown> = { state: 'running' }
     const { conn, store, seedRunning } = harness({ '/api/jobs/cid/j1': job })
+    let hydration: Promise<void> | undefined
+    conn.onLiveTerminal((execution) => { hydration = hydrateDinksterTerminalExecution(conn, store, execution) })
     seedRunning('j1')
     conn.ingest({ type: 'run_finished', jobId: 'j1' })
     expect(store.get(ref('j1'))!.status).toBe('running')
@@ -2619,12 +3450,26 @@ describe('reconcileDinksterExecutions', () => {
     const outputs = { save: { images: {
       typeId: 'IMAGE', fingerprint: 'saved-image', meta: { shape: [2, 48, 64, 3] },
     } } }
-    Object.assign(job, { state: 'completed', outputs, artifacts: [] })
-    conn.ingest({ type: 'job_state', jobId: 'j1', state: 'completed' })
-    expect(store.get(ref('j1'))!.status).toBe('completed')
-    await hydrateDinksterCompletedExecution(conn, store, ref('j1'))
-    expect(store.get(ref('j1'))!.outputs).toEqual(outputs)
+    const artifacts = [{ nodeId: 'save', digest: `blake3:${'7'.repeat(64)}`,
+      name: 'saved.mp4', size: 137, mediaType: 'video/mp4', virtualPath: 'mounts/renders/saved.mp4' }]
+    Object.assign(job, { state, ...(state === 'completed' ? { outputs } : {}), artifacts,
+      automaticValues: [{ nodeId: 'save', inputId: 'fps', value: 24, source: 'default' }] })
+    conn.ingest({ type: 'job_state', jobId: 'j1', state })
+    expect(hydration).toBeDefined()
+    await hydration
+    expect(store.get(ref('j1'))!.status).toBe(state === 'failed' ? 'error' : state)
+    expect(store.get(ref('j1'))!.outputs).toEqual(state === 'completed' ? outputs : {})
+    expect(store.get(ref('j1'))!.artifacts).toEqual(artifacts)
     expect(store.get(ref('j1'))!.artifactsHydrated).toBe(true)
+    expect(store.get(ref('j1'))!.automaticValues).toEqual([{ runtimeNodeId: 'save', inputId: 'fps', value: 24, workedOut: false }])
+
+    const cached = harness({ '/api/jobs/cid/j1': job })
+    cached.seedRunning('j1')
+    cached.conn.ingest({ type: 'job_state', jobId: 'j1', state })
+    await reconcileDinksterExecutions(cached.conn, cached.store)
+    expect(cached.store.get(ref('j1'))).toMatchObject({
+      status: state === 'failed' ? 'error' : state, artifacts, artifactsHydrated: true,
+    })
   })
 
   it('completes a run whose terminal event was missed, hydrating output descriptors', async () => {
@@ -2644,6 +3489,10 @@ describe('reconcileDinksterExecutions', () => {
         outputs,
         artifacts,
         submittedBy: { principalId: 'queue-agent', kind: 'agent' },
+        automaticValues: [
+          { nodeId: 'n1', inputId: 'b', value: 24, source: 'default', reason: 'lookup-timeout' },
+          { nodeId: 'n1', inputId: 'a', value: 3, source: 'worked-out' },
+        ],
       },
     })
     seedRunning('j1')
@@ -2654,6 +3503,10 @@ describe('reconcileDinksterExecutions', () => {
     expect(state.artifacts).toEqual(artifacts)
     expect(state.artifactsHydrated).toBe(true)
     expect(state.submittedBy).toEqual({ principalId: 'queue-agent', kind: 'agent' })
+    expect(state.automaticValues).toEqual([
+      { runtimeNodeId: 'n1', inputId: 'b', value: 24, workedOut: false },
+      { runtimeNodeId: 'n1', inputId: 'a', value: 3, workedOut: true },
+    ])
   })
 
   it('hydrates a completed run when reconnect lands after run_finished but before job_state', async () => {
@@ -2790,6 +3643,7 @@ describe('execution log backfill', () => {
     seq: number,
     level: 'info' | 'warning',
     message: string,
+    code?: string,
   ): Readonly<Record<string, unknown>> & { type: string } => ({
     type: 'node_event',
     event: 'log',
@@ -2798,7 +3652,7 @@ describe('execution log backfill', () => {
     nodeId: 'n1',
     seq,
     clientId: 'cid',
-    data: { level, message, ts: 1000 + seq },
+    data: { level, message, ts: 1000 + seq, ...(code === undefined ? {} : { code }) },
   })
   const journalRecord = (seq: number, name: string, payload: unknown): Record<string, unknown> =>
     ({ seq, name, payload, durable: true, timestamp: 50 + seq })
@@ -2827,7 +3681,7 @@ describe('execution log backfill', () => {
           journalRecord(1, 'run_started', { type: 'run_started', jobId: 'j1', runId: 'r1', seq: 1 }),
           journalRecord(2, 'log', logWire('j1', 'r1', 2, 'info', 'loading model')),
           journalRecord(3, 'progress', { type: 'node_event', event: 'progress', jobId: 'j1', nodeId: 'n1', seq: 3, data: { step: 1, total: 4 } }),
-          journalRecord(4, 'log', logWire('j1', 'r1', 4, 'warning', 'fallback vae')),
+          journalRecord(4, 'log', logWire('j1', 'r1', 4, 'warning', 'Expected 3 items; received 1', 'unpack_count_mismatch')),
         ],
         latestSeq: 4,
         coalescedBelow: 0,
@@ -2837,8 +3691,11 @@ describe('execution log backfill', () => {
     const logs = store.get(ref('j1'))!.logs
     expect(logs.map((l) => [l.seq, l.level, l.message])).toEqual([
       [2, 'info', 'loading model'],
-      [4, 'warning', 'fallback vae'],
+      [4, 'warning', 'Expected 3 items; received 1'],
     ])
+    expect(store.get(ref('j1'))!.warnings).toEqual([expect.objectContaining({
+      runtimeNodeId: 'n1', code: 'unpack_count_mismatch', message: 'Expected 3 items; received 1',
+    })])
     // Replayed lifecycle/progress records are NOT re-applied here: only the
     // journal's log records flow, job state reconciles through replayJob.
     expect(store.get(ref('j1'))!.status).toBe('queued')
@@ -3183,22 +4040,31 @@ describe('websocket', () => {
     expect(events[0]).toMatchObject({ kind: 'schemaChanged', connection: C0, epoch: 4 })
   })
 
-  it.each(['mounts_changed', 'library_changed'])('invalidates snapshots on %s without emitting asset or execution data', (type) => {
+  it.each([
+    { message: { type: 'mounts_changed' }, mountsExpected: 1, libraryExpected: 0, kindsExpected: undefined },
+    { message: { type: 'library_changed' }, mountsExpected: 1, libraryExpected: 1, kindsExpected: undefined },
+    { message: { type: 'library_changed', kinds: ['project'] }, mountsExpected: 0, libraryExpected: 1, kindsExpected: ['project'] },
+    { message: { type: 'library_changed', kinds: ['project', 'observation'] }, mountsExpected: 0, libraryExpected: 1, kindsExpected: ['project', 'observation'] },
+    { message: { type: 'library_changed', kinds: ['permissions', 'grant'] }, mountsExpected: 1, libraryExpected: 1, kindsExpected: ['permissions', 'grant'] },
+    { message: { type: 'library_changed', kinds: ['grant', 3] }, mountsExpected: 1, libraryExpected: 1, kindsExpected: undefined },
+  ])('routes snapshot notification %j without emitting asset or execution data', ({ message, mountsExpected, libraryExpected, kindsExpected }) => {
     const { conn, ws, events } = connected()
     let mounts = 0
     let library = 0
+    let kinds: readonly string[] | undefined
     const unsubscribeMounts = conn.onMountsChanged(() => { mounts++ })
-    const unsubscribeLibrary = conn.onLibraryChanged(() => { library++ })
+    const unsubscribeLibrary = conn.onLibraryChanged((changed) => { library++; kinds = changed })
     ws.onopen?.({})
-    ws.onmessage?.({ data: JSON.stringify({ type }) })
-    expect(mounts).toBe(1)
-    expect(library).toBe(type === 'library_changed' ? 1 : 0)
+    ws.onmessage?.({ data: JSON.stringify(message) })
+    expect(mounts).toBe(mountsExpected)
+    expect(library).toBe(libraryExpected)
+    expect(kinds).toEqual(kindsExpected)
     expect(events).toEqual([])
     unsubscribeMounts()
     unsubscribeLibrary()
-    ws.onmessage?.({ data: JSON.stringify({ type }) })
-    expect(mounts).toBe(1)
-    expect(library).toBe(type === 'library_changed' ? 1 : 0)
+    ws.onmessage?.({ data: JSON.stringify(message) })
+    expect(mounts).toBe(mountsExpected)
+    expect(library).toBe(libraryExpected)
     conn.disconnect()
   })
 
@@ -3240,6 +4106,104 @@ describe('websocket', () => {
 
 describe('workflow library wire', () => {
   const DIGEST = 'blake3:' + 'a'.repeat(64)
+  it.each(['disconnect', 'account change'])('discards held upload proof after %s and permits fresh proof', async (cancel) => {
+    vi.useFakeTimers()
+    const browser = { location: { origin: 'https://editor.example' } }
+    Object.assign(browser, { top: browser, self: browser })
+    vi.stubGlobal('window', browser)
+    vi.stubGlobal('fetch', async () => jsonResponse(200, { proof: 'private-proof' }))
+    let enter!: () => void
+    let release!: (response: Response) => void
+    const entered = new Promise<void>((resolve) => { enter = resolve })
+    const held = new Promise<Response>((resolve) => { release = resolve })
+    const limits = { generic: 16777216, 'media/image': 268435456, 'media/audio': 1073741824,
+      'media/video': 1073741824, 'media/model3d': 1073741824, 'data/latent': 1073741824 }
+    let revision = 'local'
+    let hold = true
+    const conn = new DinksterConnection({ id: C0, baseUrl: 'https://engine.example', clientId: 'proof',
+      webSocketFactory: () => ({ binaryType: '', onopen: null, onmessage: null, onclose: null, onerror: null,
+        send() {}, close() {} }),
+      fetchFn: async (url, init) => {
+        if (url.endsWith('/api/account')) return jsonResponse(200, {
+          available: true, canStartSignIn: true, signInUnavailableReason: null,
+          signedIn: false, profile: null, signIn: { state: 'idle' }, principalRevision: revision,
+        })
+        if (url.endsWith('/local-upload-challenge')) return jsonResponse(200, { challenge: 'challenge', port: 54321 })
+        if (url.endsWith('/local-upload-redeem')) {
+          if (hold) { enter(); return held }
+          return jsonResponse(200, { capability: 'fresh-capability', expiresIn: 300 })
+        }
+        const proved = new Headers(init?.headers).get('X-Dinkster-Local-Upload')
+        return jsonResponse(200, currentNodesPayload({ version: 'test', localUploadProof: true,
+          uploadLimits: proved ? {} : limits, uploadLimitsPartial: !!proved, uploadLimitsDefault: limits }))
+      },
+    })
+    try {
+      conn.connect()
+      await conn.accountStatus()
+      const pending = conn.fetchSchemas()
+      await entered
+      if (cancel === 'disconnect') conn.disconnect()
+      else { revision = 'verified-account'; await conn.accountStatus() }
+      release(jsonResponse(200, { capability: 'stale-capability', expiresIn: 300 }))
+      if (cancel === 'disconnect') expect((await pending).uploadLimits).toEqual(limits)
+      else await expect(pending).rejects.toThrow('schema fetch invalidated by server reconnect')
+      const generation = conn.uploadPolicyGeneration.get()
+      await vi.advanceTimersByTimeAsync(300000)
+      expect(conn.uploadPolicyGeneration.get()).toBe(generation)
+      hold = false
+      conn.connect()
+      expect((await conn.fetchSchemas()).uploadLimits).toEqual({})
+    } finally {
+      conn.disconnect()
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
+  })
+  it.each([true, false, 400, 403])('keeps File streaming and persistent policy safe with local proof=%s', async (local) => {
+    const browser = { location: { origin: 'https://editor.example' } }
+    Object.assign(browser, { top: browser, self: browser })
+    vi.stubGlobal('window', browser)
+    vi.stubGlobal('fetch', async () => {
+      if (!local) throw new TypeError('loopback listener unavailable')
+      return jsonResponse(200, { proof: 'private-proof' })
+    })
+    const limits = { generic: 16777216, 'media/image': 268435456, 'media/audio': 1073741824,
+      'media/video': 1073741824, 'media/model3d': 1073741824, 'data/latent': 1073741824 }
+    let kept: DinksterNodesPayload | undefined
+    const file = new File(['file'], 'example.bin')
+    Object.defineProperty(file, 'arrayBuffer', { value: () => { throw new Error('must stream') } })
+    let received: RequestInit | undefined
+    const conn = new DinksterConnection({ id: asConnectionId('proof'), baseUrl: 'https://engine.example', clientId: 'proof',
+      keepSchemas: (payload) => { kept = payload },
+      fetchFn: async (url, init) => {
+        if (url.endsWith('/local-upload-challenge')) return typeof local === 'number'
+          ? jsonResponse(local, {}) : jsonResponse(200, { challenge: 'challenge', port: 54321 })
+        if (url.endsWith('/local-upload-redeem')) return jsonResponse(200, { capability: 'upload-capability', expiresIn: 300 })
+        if (url.endsWith('/api/nodes')) {
+          const proved = new Headers(init?.headers).has('X-Dinkster-Local-Upload')
+          return jsonResponse(200, currentNodesPayload({ version: 'test', localUploadProof: true,
+            uploadLimits: proved ? {} : limits, uploadLimitsPartial: proved, uploadLimitsDefault: limits }))
+        }
+        received = init
+        return jsonResponse(201, { digest: DIGEST })
+      },
+    })
+    const failures: string[] = []
+    const unsubscribe = subscribeRequestFailures((failure) => failures.push(failure.message))
+    try {
+      expect((await conn.fetchSchemas()).uploadLimits).toEqual(local === true ? {} : limits)
+      expect((kept?.dinkster as { uploadLimits?: unknown }).uploadLimits).toEqual(limits)
+      await expect(conn.uploadAsset(file)).resolves.toBe(DIGEST)
+      expect(received?.body).toBe(file)
+      expect(new Headers(received?.headers).get('X-Dinkster-Local-Upload')).toBe(local === true ? 'upload-capability' : null)
+      expect(failures).toEqual([])
+    } finally {
+      unsubscribe()
+      conn.disconnect()
+      vi.unstubAllGlobals()
+    }
+  })
   const MEDIA_ASSET = {
     digest: DIGEST,
     name: 'server-name.png',
@@ -3429,6 +4393,33 @@ describe('workflow library wire', () => {
     expect(await missing.fetchAssetBytes(DIGEST)).toBeUndefined()
   })
 
+  it('reads metadata in the selected scope without cached authority or a scope fallback', async () => {
+    const answer = { digest: DIGEST, metadata: { facts: { width: 13, height: 7, frames: 1 } } }
+    let status = 200
+    const { conn, requests } = submitHarness(() => jsonResponse(status, status === 200 ? answer : {}))
+    const controller = new AbortController()
+    await expect(conn.fetchAssetMetadata(DIGEST, { scope: 'shared:board/A & B', signal: controller.signal })).resolves.toEqual(answer)
+    expect(requests[0]).toEqual({
+      url: `http://test/api/assets/${encodeURIComponent(DIGEST)}/metadata?scope=shared%3Aboard%2FA+%26+B`,
+      init: { cache: 'no-store', signal: controller.signal },
+    })
+    status = 404
+    await expect(conn.fetchAssetMetadata(DIGEST, { scope: 'shared:board/B' })).resolves.toBeUndefined()
+    status = 403
+    await expect(conn.fetchAssetMetadata(DIGEST, { scope: 'shared:board/B' })).rejects.toThrow('403')
+    expect(requests).toHaveLength(3)
+    expect(requests.slice(1).map(({ url }) => new URL(url).searchParams.get('scope'))).toEqual(['shared:board/B', 'shared:board/B'])
+    status = 400
+    await expect(conn.fetchAssetMetadata(DIGEST, { scope: '' })).rejects.toThrow('400')
+    expect(new URL(requests.at(-1)!.url).searchParams.get('scope')).toBe('')
+    status = 200
+    await expect(conn.fetchAssetMetadata(DIGEST)).resolves.toEqual(answer)
+    expect(requests.at(-1)).toEqual({ url: `http://test/api/assets/${encodeURIComponent(DIGEST)}/metadata`, init: undefined })
+    const { conn: cancelled } = submitHarness((_url, init) => { init?.signal?.throwIfAborted(); return jsonResponse(200, answer) })
+    controller.abort(new Error('file context retired'))
+    await expect(cancelled.fetchAssetMetadata(DIGEST, { scope: 'shared:board/A', signal: controller.signal })).rejects.toThrow('file context retired')
+  })
+
   it('cancels an asset byte read while the response body is pending', async () => {
     let started!: () => void
     const reading = new Promise<void>((resolve) => { started = resolve })
@@ -3484,6 +4475,19 @@ describe('workflow library wire', () => {
     await expect(conn.activeEnvironment()).rejects.toThrow('Malformed active environment')
   })
 
+  it.each([['p-film', { project: 'p-film' }], [undefined, {}]] as const)(
+    'creates a library record in the window project (%s), or leaves the project to the engine without one',
+    async (project, sent) => {
+      const record = { id: 'r1', scope: 'local', name: 'Grain', digest: `blake3:${'a'.repeat(64)}`, mediaType: 'application/x-dinkster-workflow+json',
+        labels: ['workflow'], folder: '', created: 1, modified: 1, revision: 1 }
+      const { conn, requests } = submitHarness(() => jsonResponse(201, record), project)
+      await conn.createLibraryRecord({ scope: 'local', name: 'Grain', digest: record.digest, mediaType: record.mediaType, labels: ['workflow'] })
+      expect(JSON.parse(String(requests[0]!.init?.body))).toEqual({
+        scope: 'local', name: 'Grain', digest: record.digest, mediaType: record.mediaType, labels: ['workflow'], ...sent,
+      })
+    },
+  )
+
   it.each([
     undefined,
     null,
@@ -3491,7 +4495,9 @@ describe('workflow library wire', () => {
     { id: 'fork-environment', lastSnapshot: null, lastRunAt: null },
   ])('reads paginated engine projects and preserves library authority during registration and rename (%j)', async (environment) => {
     const project = { id: 'p-film', uid: '48bb018e-5b17-4e68-bd81-c6412c4bcd72', name: 'Engine name', created: '2026-11-18T12:34:56Z', revision: 7, deleted: false,
-      ...(environment === undefined ? {} : { environment }) }
+      lastOpenedAt: environment === null ? null : '2026-11-20T15:00:00Z',
+      ...(environment === null ? {} : { filesFolder: '/home/u/Dinkster/projects/film' }),
+      folder: environment === null ? null : '/home/u/Dinkster/library/output', ...(environment === undefined ? {} : { environment }) }
     const { conn, requests } = submitHarness((url, init) => {
       if (init?.method === 'POST') return jsonResponse(200, { project })
       if (init?.method === 'PATCH') return jsonResponse(200, { project: { ...project, name: 'Renamed', revision: 8 } })
@@ -3508,6 +4514,20 @@ describe('workflow library wire', () => {
     expect(JSON.parse(requests[2]?.init?.body as string)).toEqual({ revision: 7, patch: { name: 'Renamed' } })
     const { conn: stale } = submitHarness(() => jsonResponse(409, { error: 'stale' }))
     await expect(stale.renameProject('p-film', 'Other', 6)).rejects.toThrow('changed elsewhere')
+  })
+
+  it.each([
+    { kind: 'empty' },
+    { kind: 'workflow', name: 'Film', content: '{ "nodes": [], "title": "Original bytes" }\n' },
+    { kind: 'project', project: 'p-source' },
+  ] as const)('registers a project with its Files destination and starting contents (%j)', async (startWith) => {
+    const project = { id: 'p-film', name: 'Film', created: '2026-11-18T12:34:56Z', revision: 1, deleted: false,
+      filesFolder: '/work/film', folder: '/work/film/output' }
+    const { conn, requests } = submitHarness(() => jsonResponse(200, { project }))
+    const controller = new AbortController()
+    expect(await conn.registerProject('p-film', 'Film', { filesFolder: '/work/film', startWith }, controller.signal)).toEqual(project)
+    expect(JSON.parse(String(requests[0]?.init?.body))).toEqual({ id: 'p-film', name: 'Film', filesFolder: '/work/film', startWith })
+    expect(requests[0]?.init?.signal).toBe(controller.signal)
   })
 
   it('reads sanitized account choices and links or unlinks only the revision-selected local project', async () => {
@@ -3531,7 +4551,7 @@ describe('workflow library wire', () => {
     expect(JSON.parse(requests[2]?.init?.body as string)).toEqual({ revision: 8, accountProject: null })
     for (const [status, error] of [[409, 'project-changed'], [403, 'operator-required'], [503, 'account-projects-unavailable']] as const) {
       const { conn: refused, requests: attempts } = submitHarness(() => jsonResponse(status, { error }))
-      await expect(refused.setProjectAccountLink('p-film', accountId, 7)).rejects.toThrow(error)
+      await expect(refused.setProjectAccountLink('p-film', accountId, 7)).rejects.toMatchObject({ status })
       expect(attempts).toHaveLength(1)
     }
     const { conn: wrongProject } = submitHarness(() => jsonResponse(200, { project: { ...project, id: 'other', accountProject: null } }))
@@ -3564,9 +4584,9 @@ describe('workflow library wire', () => {
     await expect(conn.getProject('p-film')).rejects.toThrow('Malformed library project account link')
   })
 
-  it('reads project needs without dropping unknown workflows and enables only the revision-reviewed project', async () => {
+  it.each([true, false])('reads project needs without dropping unknown workflows and enables only the revision-reviewed project (engine %s)', async (engine) => {
     const project = { id: 'p-film', name: 'Film', created: '2026-11-18T12:34:56Z', revision: 7, deleted: false }
-    const needs = { packs: [{ pack: 'tools-a', version: '1.2.3' }, { pack: 'tools-b', version: null }], installed: [{ pack: 'tools-a', version: '1.0.0' }, { pack: 'tools-c', version: null }], extra: ['extra-c'], unknown: [{ scope: 'local', id: 'unreadable' }] }
+    const needs = { packs: [{ pack: 'tools-a', version: '1.2.3' }, { pack: 'tools-b', version: null }], ...(engine ? { installed: [{ pack: 'tools-a', version: '1.0.0' }, { pack: 'tools-c', version: null }] } : {}), extra: ['extra-c'], unknown: [{ scope: 'local', id: 'unreadable' }] }
     const { conn, requests } = submitHarness((url, init) => {
       if (url.endsWith('/needs')) return jsonResponse(200, needs)
       return jsonResponse(200, { project: { ...project, revision: init?.method === 'PATCH' ? 8 : 7 } })
@@ -3590,7 +4610,7 @@ describe('workflow library wire', () => {
     { packs: [], installed: [], extra: [null], unknown: [] },
     { packs: [], installed: [], extra: [], unknown: [{ scope: 'local' }] },
     { packs: [], installed: [], extra: [] },
-    { packs: [], extra: [], unknown: [] },
+    { packs: [], installed: null, extra: [], unknown: [] },
     { packs: [], installed: [{ pack: 'tools-a', version: 2 }], extra: [], unknown: [] },
     { packs: [], installed: [{ pack: 'tools-a', version: null }, { pack: 'tools-a', version: '1.0' }], extra: [], unknown: [] },
   ])('rejects malformed needs rather than assuming the project needs nothing', async (needs) => {
@@ -3603,6 +4623,8 @@ describe('workflow library wire', () => {
     const { conn } = submitHarness(() => jsonResponse(200, { project }))
     await expect(conn.getProject('p-film')).rejects.toThrow('unavailable')
     await expect(conn.getProject('p-other')).rejects.toThrow('another project')
+    const { conn: missing } = submitHarness(() => jsonResponse(200, { project: null }))
+    await expect(missing.getProject('p-film')).rejects.toMatchObject({ status: 404, serverMessage: 'Project is unavailable' })
   })
 
   it.each([
@@ -3616,6 +4638,7 @@ describe('workflow library wire', () => {
       { id: 'another-environment', lastSnapshot: '', lastRunAt: '2026-11-19T15:00:00Z' },
     ].map((environment) => ({ items: [{ id: 'p-film', name: 'Film', created: '2026-11-18T12:34:56Z', revision: 1, deleted: false,
       environment }], cursor: null })),
+    { items: [{ id: 'p-film', name: 'Film', created: '2026-11-18T12:34:56Z', revision: 1, deleted: false, folder: '' }], cursor: null },
     { items: [], cursor: 2 },
   ])('rejects malformed project pages instead of silently dropping projects', async (page) => {
     const { conn } = submitHarness(() => jsonResponse(200, page))
@@ -3627,6 +4650,29 @@ describe('workflow library wire', () => {
       id: 'p-other', name: 'Other', created: '2026-11-18T12:34:56Z', revision: 1, deleted: false,
     } }))
     await expect(conn.registerProject('p-film', 'Film')).rejects.toThrow('another project')
+  })
+
+  it('listLibrary asks for the named project, not the connection\'s own', async () => {
+    const { conn, requests } = submitHarness(() => jsonResponse(200, { records: [] }), 'p-open')
+    await conn.listLibrary({ scope: 'local', label: 'workflow', project: 'p-film' })
+    await conn.listLibrary({ scope: 'local' })
+    const queries = requests.map((request) => new URL(request.url).searchParams)
+    expect(queries[0]!.get('project')).toBe('p-film')
+    expect(queries[1]!.has('project')).toBe(false)
+  })
+
+  it('deleteProject retains files by default and sends only explicitly reviewed folder revisions', async () => {
+    const { conn, requests } = submitHarness(() => jsonResponse(200, { deleted: true }))
+    expect((await conn.deleteProject('p-film', 3)).deleted).toBe(true)
+    expect(requests[0]!.init?.method).toBe('DELETE')
+    expect(requests[0]!.url).toBe('http://test/api/projects/p-film')
+    expect(JSON.parse(String(requests[0]!.init?.body))).toEqual({ revision: 3 })
+    await conn.deleteProject('p-film', 3, { folderRevision: 7, projectFoldersRevision: 2 })
+    expect(JSON.parse(String(requests[1]!.init?.body))).toEqual({ revision: 3, deleteFolders: true, folderRevision: 7, projectFoldersRevision: 2 })
+    const { conn: kept } = submitHarness(() => jsonResponse(200, { deleted: false }))
+    await expect(kept.deleteProject('p-film', 3)).rejects.toThrow('did not delete')
+    const { conn: stale } = submitHarness(() => jsonResponse(409, { error: 'stale' }))
+    await expect(stale.deleteProject('p-film', 2)).rejects.toThrow('changed elsewhere')
   })
 
   it('listLibrary throws on a rejected cursor (restart from page one)', async () => {
@@ -3648,9 +4694,43 @@ describe('workflow library wire', () => {
     await expect(conn.fetchTemplateBody('p', 't')).rejects.toThrow('malformed response')
   })
 
+  it('keeps request details in the Log while presenting a plain reason', async () => {
+    const details: string[] = []
+    const unsubscribe = subscribeRequestFailures((failure) => details.push(failure.message))
+    try {
+      for (const [status, body, expected] of [
+        [503, {}, 'The engine reported an error.'],
+        [500, { message: 'The library is being repaired.' }, 'The library is being repaired.'],
+        [401, {}, 'You do not have access.'],
+        [403, {}, 'You do not have access.'],
+        [404, {}, undefined],
+        [499, {}, undefined],
+        [599, {}, 'The engine reported an error.'],
+      ] as const) {
+        const { conn } = submitHarness(() => jsonResponse(status, body))
+        for (const read of [() => conn.listTemplates({}), () => conn.listDocs({}), () => conn.listHistory({ scope: 'local' })]) {
+          const error = await read().catch((failure: unknown) => failure)
+          expect(requestFailureReason(error)).toBe(expected)
+        }
+      }
+      for (const cause of [new TypeError('Failed to fetch'), new DOMException('Timed out', 'TimeoutError')]) {
+        const { conn } = submitHarness(() => { throw cause })
+        const error = await conn.listDocs({}).catch((failure: unknown) => failure)
+        expect(requestFailureReason(error)).toBe('The engine did not answer.')
+      }
+      expect(details).toContain('GET /api/templates failed: 503')
+      expect(details).toContain('GET /api/docs failed: 503')
+      expect(details).toContain('GET /api/history failed: 503')
+      expect(details).toContain('GET /api/docs failed: no answer')
+      expect(requestFailureReason(new Error('GET /private failed: 503'))).toBeUndefined()
+    } finally { unsubscribe() }
+  })
+
   it('listDocs decodes the frozen grouped-locale fixture and sends every paging filter', async () => {
+    const fixture = structuredClone(docsPageFixture) as { docs: { locales: Record<string, { assets: Record<string, object> }> }[] }
+    Object.assign(fixture.docs[1]!.locales.en!.assets['assets/addition.mp4']!, { width: 640, height: 360 })
     const { conn, requests } = submitHarness((url) => url.includes('/api/docs?')
-      ? jsonResponse(200, docsPageFixture)
+      ? jsonResponse(200, fixture)
       : undefined)
     const page = await conn.listDocs({
       q: 'loops', kind: 'guide', pack: 'dinkster-nodes-foundation', id: 'loops-and-subgraphs', limit: 2, cursor: 'next',
@@ -3663,7 +4743,7 @@ describe('workflow library wire', () => {
     })
     expect(page.docs[1]).toMatchObject({
       kind: 'node', id: 'std.math.add_ints', defaultLocale: 'en',
-      locales: { en: { schemaVersion: 1, assets: { 'assets/addition.mp4': { mediaType: 'video/mp4' } } } },
+      locales: { en: { schemaVersion: 1, assets: { 'assets/addition.mp4': { mediaType: 'video/mp4', width: 640, height: 360 } } } },
     })
     const url = new URL(requests[0]!.url)
     expect(Object.fromEntries(url.searchParams)).toEqual({
@@ -3802,6 +4882,17 @@ describe('persistent history wire', () => {
     expect(records[0]?.error?.['phase']).toBe('running')
   })
 
+  it('keeps a record\'s workflow name and rejects a record whose name is malformed', async () => {
+    const named = { ...run, runId: 'run-named', workflowName: 'Portrait pass' }
+    const { conn } = submitHarness(() => jsonResponse(200, { records: [
+      named, run,
+      { ...run, runId: 'run-empty-name', workflowName: '' },
+      { ...run, runId: 'run-number-name', workflowName: 42 },
+      { ...run, runId: 'run-null-name', workflowName: null },
+    ] }))
+    expect((await conn.listHistory({ scope: 'local' })).records).toEqual([named, run])
+  })
+
   it('keeps valid image/video thumbnails and omits malformed optional media without losing history', async () => {
     const image = { digest: DIGEST, name: '', size: 0, mediaType: 'image/png', virtualPath: '' }
     const video = { ...image, digest: 'blake3:' + 'c'.repeat(64), mediaType: 'video/webm' }
@@ -3924,26 +5015,4 @@ describe('memory telemetry transport', () => {
     expect(memory).toHaveBeenCalledOnce()
   })
 
-})
-
-it.each([
-  [undefined, {}],
-  ['default', { project: 'default' }],
-  ['p-film', { project: 'p-film' }],
-] as const)('reads workflow plans for project %s without a hardware guess or acquisition consent', async (project, scope) => {
-  const workflow = loadDocument(readJson('fixtures/workflows/minimal.json')).document
-  expect(workflow).toBeDefined()
-  const plan = {
-    packs: [{ pack: 'tools-a', version: '1.2.3' }],
-    assets: [{ digest: `blake3:${'a'.repeat(64)}`, name: 'first.bin', sources: ['https://models.example.test/first'], packagedFrom: ['starter'] }],
-    errors: [],
-  }
-  let payload: unknown = plan
-  const { conn, requests } = submitHarness(() => jsonResponse(200, payload), project)
-  await expect(conn.planWorkflowRequirements(workflow!)).resolves.toEqual(plan)
-  expect(JSON.parse(String(requests[0]?.init?.body))).toEqual({ workflows: [workflow], ...scope })
-  payload = { ...plan, packs: [{ pack: 'tools-a', version: 123 }] }
-  await expect(conn.planWorkflowRequirements(workflow!)).rejects.toThrow('invalid workflow requirement plan')
-  payload = { ...plan, assets: [{ ...plan.assets[0], sources: 'not-a-list' }] }
-  await expect(conn.planWorkflowRequirements(workflow!)).rejects.toThrow('invalid workflow requirement plan')
 })

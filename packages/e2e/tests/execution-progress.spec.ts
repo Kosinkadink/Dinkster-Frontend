@@ -20,7 +20,28 @@ test('whole-workflow and executing-node progress update from the same execution 
   const seed = await page.evaluate(async () => {
     const bridge = window.__dinksterTest!
     const diagnostics = (await bridge.app.openDocument(
-      bridge.syntheticWorkflow({ chains: 1, chainLength: 4, reroutes: false }),
+      {
+        format: 'dinkster-workflow', formatVersion: 1, lineage: 'execution-progress', root: 'g0',
+        graphs: { g0: {
+          id: 'g0', name: 'root',
+          nodes: {
+            source: { id: 'source', type: 'dinkster.image.empty_image', values: { width: 64, height: 64, batch_size: 1, color: 0 } },
+            resize1: { id: 'resize1', type: 'dinkster.image.resize', dynamic: { to: { selected: 'scale' } }, values: { 'to.scale': 1, 'details.method': 'nearest-exact' } },
+            resize2: { id: 'resize2', type: 'dinkster.image.resize', dynamic: { to: { selected: 'scale' } }, values: { 'to.scale': 1, 'details.method': 'nearest-exact' } },
+            preview: { id: 'preview', type: 'dinkster.image.preview_image', values: {} },
+          },
+          links: {
+            l0: { id: 'l0', from: { node: 'source', port: 'IMAGE' }, to: { node: 'resize1', port: 'input' } },
+            l1: { id: 'l1', from: { node: 'resize1', port: 'output' }, to: { node: 'resize2', port: 'input' } },
+            l2: { id: 'l2', from: { node: 'resize2', port: 'output' }, to: { node: 'preview', port: 'images' } },
+          },
+          nets: {}, reroutes: {}, nextOrdinal: 7,
+        } },
+        view: { graphs: { g0: { nodes: {
+          source: { position: { x: 80, y: 80 } }, resize1: { position: { x: 400, y: 80 } },
+          resize2: { position: { x: 720, y: 80 } }, preview: { position: { x: 1040, y: 80 } },
+        } } } },
+      },
       'Progress proof',
     ))
     if (diagnostics.length > 0) throw new Error(JSON.stringify(diagnostics))
@@ -50,9 +71,20 @@ test('whole-workflow and executing-node progress update from the same execution 
   await settlePaint(page)
 
   const workflowProgress = page.getByTestId('workflow-progress')
-  await expect(workflowProgress).toContainText('Workflow 63%')
-  await expect(workflowProgress).toContainText('2 of 4 nodes')
-  await expect(workflowProgress.locator('progress')).toHaveAttribute('value', '0.625')
+  await expect(workflowProgress).toHaveAttribute('aria-valuetext', '63%, 2 of 4 nodes')
+  await expect(workflowProgress).toHaveAttribute('aria-valuenow', '0.625')
+  // The progress bar sits 3 px under the Run bar, clear of its buttons' outlines, and the open list starts 3 px under the bar.
+  const runBar = (await page.locator('.workflow-queue-buttons').boundingBox())!
+  const progressBar = (await page.locator('.workflow-queue-line').boundingBox())!
+  expect(progressBar.y).toBe(runBar.y + runBar.height + 3)
+  expect(progressBar.height).toBe(4)
+  expect(progressBar.x).toBe(runBar.x + 4)
+  expect(progressBar.width).toBe(runBar.width - 8)
+  await page.getByTestId('workflow-queue-toggle').click()
+  const list = (await page.locator('.workflow-queue-popover').boundingBox())!
+  expect(list.y).toBe(progressBar.y + progressBar.height + 3)
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.workflow-queue-popover')).toHaveCount(0)
   const firstBitmap = await page.getByTestId('graph-canvas').evaluate((canvas) =>
     (canvas as HTMLCanvasElement).toDataURL())
 
@@ -63,7 +95,7 @@ test('whole-workflow and executing-node progress update from the same execution 
     } as never)
   }, seed)
   await settlePaint(page)
-  await expect(workflowProgress.locator('progress')).toHaveAttribute('value', '0.5625')
+  await expect(workflowProgress).toHaveAttribute('aria-valuenow', '0.5625')
   const changedBitmap = await page.getByTestId('graph-canvas').evaluate((canvas) =>
     (canvas as HTMLCanvasElement).toDataURL())
   expect(changedBitmap).not.toBe(firstBitmap)
@@ -75,7 +107,7 @@ test('whole-workflow and executing-node progress update from the same execution 
     } as never)
   }, seed)
   await settlePaint(page)
-  await expect(workflowProgress.locator('progress')).toHaveAttribute('value', '0.6575')
+  await expect(workflowProgress).toHaveAttribute('aria-valuenow', '0.6575')
   if (proofDir !== undefined) {
     await page.screenshot({
       path: join(proofDir, 'workflow-and-node-progress.png'),

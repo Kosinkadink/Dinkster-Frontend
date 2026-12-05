@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { AssetRef, CommandInvocation, NodeSchema, WorkflowDocument } from '@dinkster/core'
-import { classifyDroppedFile, insertDroppedImage, insertDroppedLatent, singleUseFileDropChoice, watchFileDropGraphOwner } from '../src/file-drop.js'
+import type { NodeSchema, WorkflowDocument } from '@dinkster/core'
+import { classifyDroppedFile, dropLoader, watchFileDropGraphOwner } from '../src/file-drop.js'
 import { readLatentMetadata } from '../src/latent-metadata.js'
 
 const file = (bytes: Uint8Array, name = 'drop.bin') => new File([new Uint8Array(bytes).buffer], name)
@@ -46,11 +46,46 @@ const hint = (entries: Record<string, unknown>): string => JSON.stringify(Object
 describe('safe file-drop classification', () => {
   it('recognizes workflow JSON by UTF-8 bytes, not its filename or MIME metadata', async () => {
     await expect(classifyDroppedFile(file(new TextEncoder().encode(' {"version":1}')))).resolves.toEqual({ kind: 'workflow', document: { version: 1 } })
+    await expect(classifyDroppedFile(file(new TextEncoder().encode(`${' '.repeat(64 * 1024)}{"version":2}`)))).resolves.toEqual({ kind: 'workflow', document: { version: 2 } })
   })
 
   it('recognizes JPEG and WebP signatures and rejects script-shaped bytes', async () => {
     await expect(classifyDroppedFile(file(Uint8Array.from([0xff, 0xd8, 0xff, 0x00])))).resolves.toMatchObject({ kind: 'image', mediaType: 'image/jpeg' })
-    await expect(classifyDroppedFile(file(new TextEncoder().encode('<script>alert(1)</script>')))).resolves.toMatchObject({ kind: 'rejected', code: 'fileDrop.unsupported' })
+    await expect(classifyDroppedFile(file(new TextEncoder().encode('<script>alert(1)</script>'), 'fake.mp4'))).resolves.toMatchObject({ kind: 'rejected', code: 'fileDrop.unsupported' })
+  })
+
+  it('classifies large media without materializing the file and still validates complete PNG framing', async () => {
+    for (const [bytes, expected] of [
+      [Uint8Array.from([0xff, 0xd8, 0xff, 0x00]), { kind: 'image', mediaType: 'image/jpeg' }],
+      [Uint8Array.from([0x1a, 0x45, 0xdf, 0xa3, 0x87, 0x42, 0x82, 0x84, 0x77, 0x65, 0x62, 0x6d]), { kind: 'video', mediaType: 'video/webm' }],
+      [Uint8Array.from([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]), { kind: 'video', mediaType: 'video/mp4' }],
+    ] as const) {
+      const source = file(bytes, 'untrusted.bin')
+      Object.defineProperty(source, 'size', { value: 500_000_000 })
+      source.arrayBuffer = async () => { throw new Error('Whole-file read forbidden') }
+      source.slice = (start = 0, end = source.size) => {
+        if (end - start > 64 * 1024) throw new Error('Unbounded classification read forbidden')
+        return Blob.prototype.slice.call(source, start, end)
+      }
+      await expect(classifyDroppedFile(source)).resolves.toEqual(expected)
+    }
+
+    const framed = file(png(chunk('tEXt', new TextEncoder().encode('workflow\0{"nodes":[]}'))))
+    framed.arrayBuffer = async () => { throw new Error('Whole-file read forbidden') }
+    await expect(classifyDroppedFile(framed)).resolves.toMatchObject({ kind: 'image', embeddedWorkflow: { nodes: [] } })
+  })
+
+  it('checks large and many PNG image-data chunks in bounded reads without imposing a metadata admission cap', async () => {
+    const source = file(png(
+      chunk('IDAT', new Uint8Array(16 * 1024 * 1024 + 1)),
+      ...Array.from({ length: 512 }, () => chunk('IDAT', new Uint8Array())),
+    ))
+    source.arrayBuffer = async () => { throw new Error('Whole-file read forbidden') }
+    source.slice = (start = 0, end = source.size) => {
+      if (end - start > 64 * 1024) throw new Error('Unbounded PNG read forbidden')
+      return Blob.prototype.slice.call(source, start, end)
+    }
+    await expect(classifyDroppedFile(source)).resolves.toEqual({ kind: 'image', mediaType: 'image/png' })
   })
 
   it('extracts bounded uncompressed Comfy workflow text from PNG', async () => {
@@ -58,6 +93,30 @@ describe('safe file-drop classification', () => {
     await expect(classifyDroppedFile(file(png(chunk('tEXt', text))))).resolves.toEqual({
       kind: 'image', mediaType: 'image/png', embeddedWorkflow: { nodes: [] },
     })
+  })
+
+  it('opens the Dinkster document a picture was saved from rather than its ComfyUI workflow', async () => {
+    const text = (key: string, value: string) => chunk('tEXt', new TextEncoder().encode(`${key}\0${value}`))
+    const dinkster = { graphs: { g0: { nodes: {} } } }
+    for (const chunks of [
+      [text('workflow', '{"nodes":[]}'), text('dinkster_workflow', JSON.stringify(dinkster))],
+      [text('dinkster_workflow', JSON.stringify(dinkster)), text('workflow', '{"nodes":[]}')],
+    ]) {
+      await expect(classifyDroppedFile(file(png(...chunks)))).resolves.toEqual({
+        kind: 'image', mediaType: 'image/png', embeddedWorkflow: dinkster,
+      })
+    }
+    // Save Image writes JPEG and WebP metadata as a JSON object of strings in EXIF UserComment.
+    const comment = new TextEncoder().encode('ASCII\0\0\0' + JSON.stringify({ workflow: '{"nodes":[]}', dinkster_workflow: JSON.stringify(dinkster) }))
+    const tiff = new Uint8Array(26 + comment.length)
+    const view = new DataView(tiff.buffer)
+    tiff.set([0x49, 0x49, 42, 0]); view.setUint32(4, 8, true); view.setUint16(8, 1, true)
+    view.setUint16(10, 0x9286, true); view.setUint16(12, 7, true); view.setUint32(14, comment.length, true); view.setUint32(18, 26, true)
+    tiff.set(comment, 26)
+    const app1 = new Uint8Array(4 + 6 + tiff.length)
+    app1.set([0xff, 0xe1]); new DataView(app1.buffer).setUint16(2, app1.length - 2); app1.set(new TextEncoder().encode('Exif\0\0'), 4); app1.set(tiff, 10)
+    const jpeg = new Uint8Array([0xff, 0xd8, ...app1, 0xff, 0xda, 0, 2, 0xff, 0xd9])
+    await expect(classifyDroppedFile(file(jpeg))).resolves.toMatchObject({ kind: 'image', mediaType: 'image/jpeg', embeddedWorkflow: dinkster })
   })
 
   it('retains the actual PNG prompt independently of workflow metadata', async () => {
@@ -108,6 +167,17 @@ describe('safe file-drop classification', () => {
     })
     expect(slice).toHaveBeenCalledTimes(2)
     expect(slice.mock.calls).toEqual([[0, 8], [8, 8 + Number(new DataView(bytes.buffer).getBigUint64(0, true))]])
+  })
+
+  it('validates large latent extents without a transport cap or reading tensor bodies', async () => {
+    const bodyBytes = 8 * 1024 * 1024 * 1024 + 4
+    const header = safetensors({ latent_tensor: tensor('F32', [bodyBytes / 4], 0, bodyBytes) }, {}, new Uint8Array())
+    const source = file(header, 'large.latent')
+    Object.defineProperty(source, 'size', { value: header.length + bodyBytes, configurable: true })
+    source.arrayBuffer = async () => { throw new Error('Tensor body read forbidden') }
+    await expect(classifyDroppedFile(source)).resolves.toEqual({ kind: 'latent', metadata: {} })
+    Object.defineProperty(source, 'size', { value: header.length + bodyBytes - 1 })
+    await expect(classifyDroppedFile(source)).resolves.toMatchObject({ kind: 'rejected', code: 'fileDrop.invalidLatent' })
   })
 
   it('rejects latent uint64, header extent, UTF-8, duplicate-key, tensor, and retained metadata violations', async () => {
@@ -261,241 +331,90 @@ describe('file-drop lifecycle gates', () => {
     }
   }
 
-  it.each(['deletion', 'navigation'] as const)('aborts immediately and idempotently on graph %s', (loss) => {
+  it.each(['deletion', 'navigation', 'instance deletion', 'sibling navigation'] as const)('aborts immediately and idempotently on graph %s', (loss) => {
     const documents = source<WorkflowDocument>()
     const stacks = source<readonly string[]>()
+    const paths = source<readonly string[]>()
+    const concrete = loss === 'instance deletion' || loss === 'sibling navigation'
     const abort = new AbortController()
     const retired = vi.fn()
     const stop = watchFileDropGraphOwner({
       graphId: 'g0', document: documents.signal, graphStack: stacks.signal,
+      instancePath: concrete ? ['left'] : undefined, instancePathSignal: paths.signal,
       cancel: () => abort.abort(), onRetired: retired,
     })
     expect(abort.signal.aborted).toBe(false)
     if (loss === 'deletion') documents.emit({ graphs: {} } as unknown as WorkflowDocument)
-    else stacks.emit(['g0', 'g1'])
+    else if (loss === 'navigation') stacks.emit(['g0', 'g1'])
+    else if (loss === 'instance deletion') documents.emit({ root: 'root', graphs: {
+      root: { id: 'root', nodes: { right: { id: 'right', type: '#g0', values: {} } } },
+      g0: { id: 'g0', nodes: {} },
+    } } as unknown as WorkflowDocument)
+    else paths.emit(['right'])
     expect(abort.signal.aborted).toBe(true)
-    expect(retired).toHaveBeenCalledTimes(loss === 'deletion' ? 1 : 0)
+    const retirement = loss === 'deletion' || loss === 'instance deletion' ? 1 : 0
+    expect(retired).toHaveBeenCalledTimes(retirement)
     documents.emit({ graphs: {} } as unknown as WorkflowDocument)
     stacks.emit(['g0', 'g2'])
-    expect(retired).toHaveBeenCalledTimes(loss === 'deletion' ? 1 : 0)
+    paths.emit(['left'])
+    expect(retired).toHaveBeenCalledTimes(retirement)
     stop(); stop()
   })
 
-  it('consumes an embedded choice synchronously across double-click and cross-choice races', async () => {
-    const clear = vi.fn()
-    const imported = vi.fn()
-    const uploaded = vi.fn()
-    let resolveImport!: () => void
-    const importPending = new Promise<void>((resolve) => { resolveImport = resolve })
-    const choice = singleUseFileDropChoice(clear)
-    expect(choice.run(() => { void importPending.then(imported) })).toBe(true)
-    expect(clear).toHaveBeenCalledOnce()
-    expect(choice.run(() => { void importPending.then(imported) })).toBe(false)
-    expect(choice.run(uploaded)).toBe(false)
-    expect(choice.run(vi.fn())).toBe(false)
-    resolveImport()
-    await importPending
-    await Promise.resolve()
-    expect(imported).toHaveBeenCalledOnce()
-    expect(uploaded).not.toHaveBeenCalled()
+  it('keeps a frame drop alive while its enclosing occurrence survives', () => {
+    const documents = source<WorkflowDocument>()
+    const stacks = source<readonly string[]>()
+    const paths = source<readonly string[]>()
+    const abort = new AbortController()
+    const stop = watchFileDropGraphOwner({
+      graphId: 'frame', navigationGraphId: 'outer',
+      instancePath: ['left'], instancePathSignal: paths.signal,
+      document: documents.signal, graphStack: stacks.signal,
+      cancel: () => abort.abort(), onRetired: () => {},
+    })
+    const document = { root: 'root', graphs: {
+      root: { id: 'root', nodes: { left: { id: 'left', type: '#outer', values: {} } } },
+      outer: { id: 'outer', nodes: {} }, frame: { id: 'frame', nodes: {} },
+    } } as unknown as WorkflowDocument
+    documents.emit(document)
+    stacks.emit(['root', 'outer'])
+    expect(abort.signal.aborted).toBe(false)
+    documents.emit({ ...document, graphs: { ...document.graphs,
+      root: { ...document.graphs.root!, nodes: {} },
+    } })
+    expect(abort.signal.aborted).toBe(true)
+    stop()
   })
-
 })
 
-describe('dropped image insertion', () => {
-  const digest = `blake3:${'a'.repeat(64)}`
-  const asset: AssetRef = { digest, name: 'server-name-2.png', size: 73, mediaType: 'image/png', virtualPath: 'imports/scene/server-name-2.png' }
+describe('dropped file loader', () => {
   const schema = {
     type: 'dinkster.load_image', displayName: 'Load Image', category: 'image', source: { kind: 'dinkster' }, isOutputNode: false,
-    items: [{ kind: 'input', id: 'image', type: { kind: 'asset', element: { kind: 'concrete', name: 'comfy.IMAGE' } }, required: true, widget: { widgetType: 'ASSET', options: { accept: ['image/*'] } } }],
+    body: [{ kind: 'input', id: 'image', type: { kind: 'asset', element: { kind: 'concrete', name: 'comfy.IMAGE' } }, required: true, widget: { widgetType: 'ASSET', options: { accept: ['image/*'] } } }],
   } as unknown as NodeSchema
-  const document = { graphs: { g0: { nodes: {} } } } as unknown as WorkflowDocument
-  const base = () => ({
-    file: new File([new Uint8Array([0, 255, 17, 33, 4])], 'private-local-name.png', { type: 'image/png' }),
-    mediaType: 'image/png' as const, graphId: 'g0', position: { x: 12, y: 34 },
-    tabStillOpen: () => true, graphStillOwned: () => true, currentGraphId: () => 'g0', frozen: () => false,
-    document: () => document, schemas: () => [schema],
-    predictedNodeId: () => 'n1', upload: vi.fn(async () => asset), dispatch: vi.fn((_invocation: CommandInvocation) => true), onInserted: vi.fn(),
-  })
 
-  it('uploads first, then preserves the authoritative reference in one atomic batch', async () => {
-    let resolveUpload!: (value: AssetRef) => void
-    const upload = new Promise<AssetRef>((resolve) => { resolveUpload = resolve })
-    const p = { ...base(), upload: vi.fn((_body: Blob) => upload) }
-    const pending = insertDroppedImage(p)
-    await Promise.resolve()
-    expect(p.upload).toHaveBeenCalledOnce()
-    const uploaded = p.upload.mock.calls[0]![0]
-    expect(uploaded).toBe(p.file)
-    expect(new Uint8Array(await uploaded.arrayBuffer())).toEqual(new Uint8Array([0, 255, 17, 33, 4]))
-    expect(p.dispatch).not.toHaveBeenCalled()
-
-    resolveUpload(asset)
-    await expect(pending).resolves.toBe('inserted')
-    expect(p.dispatch).toHaveBeenCalledOnce()
-    expect(p.dispatch.mock.calls[0]![0]).toMatchObject({ command: 'batch', params: { invocations: [{
-      command: 'node.add', params: { graphId: 'g0', type: 'dinkster.load_image', position: { x: 12, y: 34 }, values: { image: {
-        digest, name: 'server-name-2.png', size: 73, mediaType: 'image/png', virtualPath: 'imports/scene/server-name-2.png',
-      } } },
-    }] } })
-    expect(p.onInserted).toHaveBeenCalledWith('n1')
-  })
-
-  it.each([false, true])('waits for image admission result %s before selecting or completing', async (accepted) => {
-    let settle!: (accepted: boolean) => void
-    const result = new Promise<boolean>((resolve) => { settle = resolve })
-    let started!: () => void
-    const dispatched = new Promise<void>((resolve) => { started = resolve })
-    const p = { ...base(), dispatch: () => { started(); return result } }
-    let finished = false
-    const pending = insertDroppedImage(p).then((outcome) => { finished = true; return outcome })
-    await dispatched
-    expect(finished).toBe(false)
-    expect(p.onInserted).not.toHaveBeenCalled()
-    settle(accepted)
-    expect(await pending).toBe(accepted ? 'inserted' : 'rejected')
-    expect(p.onInserted.mock.calls).toEqual(accepted ? [['n1']] : [])
-  })
-
-  it.each([
-    { ...asset, digest: 'not-a-digest' },
-    { ...asset, name: '' },
-    { ...asset, size: -1 },
-    { ...asset, size: 1.5 },
-    { ...asset, mediaType: 'image/jpeg' },
-    { ...asset, virtualPath: undefined } as unknown as AssetRef,
-  ])('refuses an incomplete or wrong-media reference without mutation: %j', async (invalid) => {
-    const p = { ...base(), upload: vi.fn(async () => invalid) }
-    await expect(insertDroppedImage(p)).resolves.toBe('invalid-asset')
-    expect(p.dispatch).not.toHaveBeenCalled()
-  })
-
-  it('chooses a synthetic catalog loader whose ASSET input exactly accepts the dropped MIME type', async () => {
+  it.each(['image/jpeg', 'video/webm'])('chooses a catalog loader whose ASSET input exactly accepts %s', (mediaType) => {
     const pngOnly = {
       ...schema,
-      items: [{ ...schema.items[0]!, widget: { widgetType: 'ASSET', options: { accept: ['image/png'] } } }],
+      body: [{ ...schema.body[0]!, widget: { widgetType: 'ASSET', options: { accept: ['image/png'] } } }],
     } as NodeSchema
     const synthetic = {
       ...schema,
-      type: 'pack.synthetic_jpeg_loader',
-      items: [{ ...schema.items[0]!, id: 'source', widget: { widgetType: 'ASSET', options: { accept: ['image/jpeg'] } } }],
+      type: 'pack.synthetic_media_loader',
+      body: [{ ...schema.body[0]!, id: 'source', widget: { widgetType: 'ASSET', options: { accept: [mediaType] } } }],
     } as NodeSchema
-    const p = { ...base(), mediaType: 'image/jpeg' as const, upload: async () => ({ ...asset, mediaType: 'image/jpeg' }), schemas: () => [pngOnly, synthetic] }
-    await expect(insertDroppedImage(p)).resolves.toBe('inserted')
-    expect(p.dispatch.mock.calls[0]![0]).toMatchObject({ command: 'batch', params: { invocations: [{
-      command: 'node.add', params: { type: 'pack.synthetic_jpeg_loader', values: { source: { mediaType: 'image/jpeg' } } },
-    }] } })
+    expect(dropLoader([pngOnly, synthetic], mediaType, 'drop')).toMatchObject({ schema: { type: 'pack.synthetic_media_loader' }, input: { id: 'source' } })
   })
 
-  it('refuses stale owners and upload failures without graph mutation', async () => {
-    const stale = { ...base(), tabStillOpen: () => false }
-    await expect(insertDroppedImage(stale)).resolves.toBe('stale-tab')
-    expect(stale.dispatch).not.toHaveBeenCalled()
-    const failed = { ...base(), upload: vi.fn(async () => { throw new Error('no') }) }
-    await expect(insertDroppedImage(failed)).resolves.toBe('upload-failed')
-    expect(failed.dispatch).not.toHaveBeenCalled()
-  })
-
-  it('rechecks ownership after a deferred upload before dispatch', async () => {
-    let live = true
-    let resolveUpload!: (asset: AssetRef) => void
-    const upload = new Promise<AssetRef>((resolve) => { resolveUpload = resolve })
-    const p = { ...base(), tabStillOpen: () => live, upload: vi.fn(() => upload) }
-    const pending = insertDroppedImage(p)
-    live = false
-    resolveUpload(asset)
-    await expect(pending).resolves.toBe('stale-tab')
-    expect(p.dispatch).not.toHaveBeenCalled()
-  })
-
-  it('does not bypass the catalog when canonical Load Image is absent', async () => {
-    const p = { ...base(), schemas: () => [] }
-    await expect(insertDroppedImage(p)).resolves.toBe('schema-missing')
-    expect(p.dispatch).not.toHaveBeenCalled()
-  })
-
-  it('does not author through a hidden compatibility asset input', async () => {
-    const hidden = { ...schema, items: [{ ...schema.items[0]!, hidden: true }] } as NodeSchema
-    const p = { ...base(), schemas: () => [hidden] }
-    await expect(insertDroppedImage(p)).resolves.toBe('schema-missing')
-    expect(p.dispatch).not.toHaveBeenCalled()
-  })
-})
-
-describe('dropped latent insertion', () => {
-  const digest = `blake3:${'d'.repeat(64)}`
-  const asset: AssetRef = {
-    digest, name: 'canonical.latent', size: 123, mediaType: 'application/x-comfy-latent', virtualPath: '',
-  }
-  const schema = {
-    type: 'dinkster.latent.load_latent', displayName: 'Load Latent', category: 'latent', source: { kind: 'dinkster' }, isOutputNode: false,
-    items: [{ kind: 'input', id: 'latent', type: { kind: 'asset', element: { kind: 'concrete', name: 'comfy.LATENT' } }, required: true, widget: { widgetType: 'ASSET', options: { accept: ['.latent'] }, kind: 'data/latent' } }],
-  } as unknown as NodeSchema
-  const document = { graphs: { g0: { nodes: {} } } } as unknown as WorkflowDocument
-  const base = () => ({
-    file: file(latent(), 'private-name.safetensors'), graphId: 'g0', position: { x: 40, y: 60 },
-    tabStillOpen: () => true, graphStillOwned: () => true, currentGraphId: () => 'g0', frozen: () => false,
-    document: () => document, schemas: () => [schema],
-    predictedNodeId: () => 'n2', upload: vi.fn(async () => asset), dispatch: vi.fn((_invocation: CommandInvocation) => true), onInserted: vi.fn(),
-  })
-
-  it('adopts the exact canonical AssetRef and inserts one native Load Latent node without execution', async () => {
-    const p = base()
-    await expect(insertDroppedLatent(p)).resolves.toBe('inserted')
-    expect(p.upload).toHaveBeenCalledWith(p.file)
-    expect(p.dispatch).toHaveBeenCalledOnce()
-    expect(p.dispatch.mock.calls[0]![0]).toMatchObject({ command: 'batch', params: { invocations: [{
-      command: 'node.add', params: { graphId: 'g0', type: 'dinkster.latent.load_latent', position: { x: 40, y: 60 }, values: { latent: asset } },
-    }] } })
-  })
-
-  it.each([false, true])('waits for latent admission result %s before selecting or completing', async (accepted) => {
-    let settle!: (accepted: boolean) => void
-    const result = new Promise<boolean>((resolve) => { settle = resolve })
-    let started!: () => void
-    const dispatched = new Promise<void>((resolve) => { started = resolve })
-    const p = { ...base(), dispatch: () => { started(); return result } }
-    let finished = false
-    const pending = insertDroppedLatent(p).then((outcome) => { finished = true; return outcome })
-    await dispatched
-    expect(finished).toBe(false)
-    expect(p.onInserted).not.toHaveBeenCalled()
-    settle(accepted)
-    expect(await pending).toBe(accepted ? 'inserted' : 'rejected')
-    expect(p.onInserted.mock.calls).toEqual(accepted ? [['n2']] : [])
-  })
-
-  it('does not insert after cancellation, failed upload, or a malformed canonical response', async () => {
-    let live = true
-    let resolveUpload!: (value: AssetRef) => void
-    const pendingUpload = new Promise<AssetRef>((resolve) => { resolveUpload = resolve })
-    const cancelled = { ...base(), tabStillOpen: () => live, upload: vi.fn(() => pendingUpload) }
-    const pending = insertDroppedLatent(cancelled)
-    live = false; resolveUpload(asset)
-    await expect(pending).resolves.toBe('stale-tab')
-    expect(cancelled.dispatch).not.toHaveBeenCalled()
-    const failed = { ...base(), upload: vi.fn(async () => { throw new Error('cancelled') }) }
-    await expect(insertDroppedLatent(failed)).resolves.toBe('upload-failed')
-    expect(failed.dispatch).not.toHaveBeenCalled()
-    const malformed = { ...base(), upload: vi.fn(async () => ({ ...asset, mediaType: 'application/octet-stream' })) }
-    await expect(insertDroppedLatent(malformed)).resolves.toBe('invalid-asset')
-    expect(malformed.dispatch).not.toHaveBeenCalled()
-  })
-
-  it.each([undefined, 'data/checkpoint'])('refuses a Load Latent schema with widget kind %s', async (kind) => {
-    const item = schema.items[0]! as Extract<NodeSchema['items'][number], { kind: 'input' }>
-    const wrongSchema = { ...schema, items: [{
-      ...item, widget: { widgetType: 'ASSET', options: {}, ...(kind === undefined ? {} : { kind }) },
-    }] } as unknown as NodeSchema
-    const p = { ...base(), schemas: () => [wrongSchema] }
-    await expect(insertDroppedLatent(p)).resolves.toBe('schema-missing')
-    expect(p.dispatch).not.toHaveBeenCalled()
-  })
-
-  it('does not author through a hidden compatibility asset input', async () => {
-    const hidden = { ...schema, items: [{ ...schema.items[0]!, hidden: true }] } as NodeSchema
-    const p = { ...base(), schemas: () => [hidden] }
-    await expect(insertDroppedLatent(p)).resolves.toBe('schema-missing')
-    expect(p.dispatch).not.toHaveBeenCalled()
+  it('chooses Load Video for an MP4 even when Load Audio also accepts video', () => {
+    const audio = {
+      ...schema, type: 'dinkster.audio.load_audio', displayName: 'Load Audio',
+      body: [{ ...schema.body[0]!, id: 'audio', widget: { widgetType: 'ASSET', kind: 'media/audio', options: { accept: ['audio/*', 'video/*'] } } }],
+    } as NodeSchema
+    const video = {
+      ...schema, type: 'dinkster.video.load_video', displayName: 'Load Video',
+      body: [{ ...schema.body[0]!, id: 'file', widget: { widgetType: 'ASSET', kind: 'media/video', options: { accept: ['video/*'] } } }],
+    } as NodeSchema
+    expect(dropLoader([audio, video], 'video/mp4', 'clip.mp4')).toMatchObject({ schema: { type: 'dinkster.video.load_video' }, input: { id: 'file' } })
   })
 })

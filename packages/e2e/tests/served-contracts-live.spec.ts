@@ -8,7 +8,7 @@ for (const kind of ['map', 'fold', 'while'] as const) {
     await waitForWorkspaceReady(page)
     const occurrenceId = await page.evaluate(async (kind) => {
       const app = window.__dinksterTest!.app
-      const tab = app.createWorkflow()
+      const tab = await app.createWorkflow()
       const result = await app.createRegion(tab, tab.store.doc.root, { x: 240, y: 160 }, kind)
       if (!result.ok) throw new Error(JSON.stringify(result.diagnostics))
       const occurrence = Object.values(tab.store.doc.graphs[tab.store.doc.root]!.nodes)[0]!
@@ -48,7 +48,7 @@ test('dropping a latent uses the served extension-declared Load Latent input', a
   await page.goto('/')
   await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.backends.get()[0]?.registry.get()?.schemas.has('dinkster.latent.load_latent'))).toBe(true)
   await waitForWorkspaceReady(page)
-  await page.evaluate(() => { window.__dinksterTest!.app.createWorkflow() })
+  await page.evaluate(() => window.__dinksterTest!.app.createWorkflow())
   await waitForWorkspaceReady(page)
   const uploaded = page.waitForResponse((response) => response.request().method() === 'POST' &&
     new URL(response.url()).pathname === '/api/assets/latent')

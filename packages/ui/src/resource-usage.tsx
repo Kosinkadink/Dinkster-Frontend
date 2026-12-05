@@ -98,11 +98,14 @@ export function ProductResourceUsage(props: {
         </For>
       </dl>
       <Show when={props.total > 0}>
-        <Show when={props.limit !== undefined}>
-          <span class="dinkster-resource-limit-label">
-            {props.limitLabel} {props.format(props.limit!)}
-          </span>
-        </Show>
+        <div class="dinkster-resource-history-heading">
+          <span id={`${clipId}-title`}>{props.historyLabel}</span>
+          <Show when={props.limit !== undefined}>
+            <span class="dinkster-resource-limit-label">
+              {props.limitLabel} {props.format(props.limit!)}
+            </span>
+          </Show>
+        </div>
         <div class="dinkster-resource-graph">
           <svg
             viewBox={`0 0 ${width} ${height}`}
@@ -110,7 +113,6 @@ export function ProductResourceUsage(props: {
             role="img"
             aria-labelledby={`${clipId}-title ${clipId}-description`}
           >
-            <title id={`${clipId}-title`}>{props.historyLabel}</title>
             <desc id={`${clipId}-description`}>
               {samples()
                 .map(
@@ -139,7 +141,6 @@ export function ProductResourceUsage(props: {
             </Show>
           </svg>
         </div>
-        <span class="dinkster-metadata">{props.historyLabel}</span>
       </Show>
     </section>
   )

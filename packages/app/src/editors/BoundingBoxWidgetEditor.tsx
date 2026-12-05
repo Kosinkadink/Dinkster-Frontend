@@ -1,4 +1,6 @@
+import { ProductScrollbar } from '@dinkster/ui'
 import { canvasPaintTokens } from '@dinkster/canvas'
+import { Check, X } from 'lucide-solid'
 import { boundingBoxKind, type BoundingBox } from '@dinkster/widgets'
 import { defaultRenditionOf } from '@dinkster/client'
 import { asNodeId, companionSourcesOf, occurrencesForView } from '@dinkster/core'
@@ -8,7 +10,7 @@ import { liveExactnessFor } from '../companion-display.js'
 import { ProductButton, ProductTextInput } from '../ProductControls.js'
 import { ProductActionFooter, ProductField, ProductNotice, productFieldIds } from '../ProductForm.js'
 import { useAppMessage } from '../locale.js'
-import { WidgetEditorController, type WidgetEditorImplementationProps, type WidgetEditorProps } from '../WidgetEditorController.js'
+import { partRow, WidgetEditorController, type WidgetEditorImplementationProps, type WidgetEditorProps } from '../WidgetEditorController.js'
 import './bounding-box-widget-editor.css'
 
 const fields = ['x', 'y', 'width', 'height'] as const
@@ -38,7 +40,10 @@ const BoundingBoxImplementation: Component<WidgetEditorImplementationProps> = (p
       const graphId = target.familyOwner?.graphId ?? ed.graphId
       const nodeId = target.familyOwner?.nodeId ?? target.nodeId
       const graph = ed.tab.store.doc.graphs[graphId]
-      const source = graph && companionSourcesOf(graph, undefined, undefined, app.registryForTab?.(ed.tab)?.resolve).get(nodeId)?.get('image')
+      const imageRow = partRow(target, 'image')
+      const source = graph && imageRow !== undefined
+        ? companionSourcesOf(graph, undefined, undefined, app.registryForTab?.(ed.tab)?.resolve).get(nodeId)?.get(imageRow)
+        : undefined
       const execution = app.executionForTab?.(ed.tab)
       const compiled = app.compileTabCached?.(ed.tab)
       const backend = app.backendForTab?.(ed.tab)
@@ -109,7 +114,7 @@ const BoundingBoxImplementation: Component<WidgetEditorImplementationProps> = (p
   onCleanup(() => { props.editor.bindClickAway?.(undefined) })
 
   return <div ref={props.bindPopover} class="widget-editor floating-surface widget-editor-popover" data-testid="bounding-box-editor" data-editor-surface="popover" role="dialog" aria-label={message('boundingBoxWidget.title')}>
-    <props.header type="BOUNDING_BOX" />
+    <props.header />
     <canvas ref={canvas} class="bounding-box-preview" classList={{ 'is-ready': preview() !== undefined }} role="img" aria-label={message('boundingBoxWidget.preview')} />
     <Show when={!preview()}><ProductNotice tone="info">{loading() ? message('boundingBoxWidget.loading') : message('boundingBoxWidget.sourceUnavailable')}</ProductNotice></Show>
     <For each={fields}>{(field) => {
@@ -122,9 +127,10 @@ const BoundingBoxImplementation: Component<WidgetEditorImplementationProps> = (p
     }}</For>
     <Show when={!valid()}><ProductNotice tone="error">{message('boundingBoxWidget.invalid')}</ProductNotice></Show>
     <ProductActionFooter>
-      <ProductButton type="button" onClick={props.close}>{message('common.cancel')}</ProductButton>
-      <ProductButton type="button" variant="primary" disabled={!valid() || props.commitPending()} onClick={commit}>{message('boundingBoxWidget.apply')}</ProductButton>
+      <ProductButton icon={X} type="button" onClick={props.close}>{message('common.cancel')}</ProductButton>
+      <ProductButton icon={Check} type="button" variant="primary" disabled={!valid() || props.commitPending()} onClick={commit}>{message('boundingBoxWidget.apply')}</ProductButton>
     </ProductActionFooter>
+    <ProductScrollbar inside />
   </div>
 }
 

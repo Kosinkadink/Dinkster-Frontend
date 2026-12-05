@@ -17,9 +17,10 @@
  */
 
 import {
-  defaultValuesOf,
+  initialValuesOf,
   diag,
   documentResolver,
+  loadDocument,
   materializeBlueprint,
   type CommandInvocation,
   type Diagnostic,
@@ -27,7 +28,7 @@ import {
   type NodeSchema,
   type WorkflowDocument,
 } from '@dinkster/core'
-import type { DinksterConnection } from '@dinkster/client'
+import type { DinksterConnection, LibraryRecord } from '@dinkster/client'
 
 /** Decoded documents are small; 64 cached bodies is plenty for a session. */
 const BODY_CACHE_MAX = 64
@@ -53,12 +54,21 @@ export class BlueprintBodyCache {
     blueprintId: string,
     digest: string,
   ): Promise<WorkflowDocument | undefined> {
+    return this.loadWith(digest, () => connection.fetchBlueprintBody(packId, blueprintId))
+  }
+
+  /**
+   * The same cache for a body fetched another way, such as a saved
+   * blueprint read from the library by its blake3 digest. Pack digests are
+   * sha256-prefixed, so the two never share a key.
+   */
+  loadWith(digest: string, fetchBody: () => Promise<WorkflowDocument | undefined>): Promise<WorkflowDocument | undefined> {
     const existing = this.entries.get(digest)
     if (existing?.state === 'ready') return Promise.resolve(existing.document)
     if (existing?.state === 'failed') return Promise.resolve(undefined)
     if (existing?.state === 'pending') return existing.promise
 
-    const promise = connection.fetchBlueprintBody(packId, blueprintId)
+    const promise = fetchBody()
       .then((document) => {
         if (document === undefined) {
           this.entries.set(digest, { state: 'failed' })
@@ -124,6 +134,8 @@ export const insertBlueprintIntoTab = async (p: {
   readonly loadBody: () => Promise<WorkflowDocument | undefined>
   /** Graph the gesture happened in, captured BEFORE the fetch. */
   readonly graphId: string
+  /** Visible graph owning navigation when the destination is an inline body. */
+  readonly navigationGraphId?: string
   /** Insertion position in that graph's world coordinates (pre-rounded). */
   readonly position: { readonly x: number; readonly y: number }
   /** Whether the EXACT invoking Tab object is still open. */
@@ -152,8 +164,8 @@ export const insertBlueprintIntoTab = async (p: {
    * commits, it just carries no widget defaults.
    */
   readonly resolveType: () => ((type: string) => NodeSchema | undefined) | undefined
-  /** Link-drop connect invocations for the new node (empty when none). */
-  readonly connect: (nodeId: string, schema: NodeSchema | undefined) => readonly CommandInvocation[]
+  /** Link-drop connections; empty for plain insertion, undefined to refuse an incompatible pick. */
+  readonly connect: (nodeId: string, schema: NodeSchema | undefined) => readonly CommandInvocation[] | undefined
   /** Owner-routed dispatch (dispatchTo the invoking tab); true on ok. */
   readonly dispatch: (invocation: CommandInvocation) => boolean | Promise<boolean>
   /** Called with the new node id after an ok commit. */
@@ -162,7 +174,7 @@ export const insertBlueprintIntoTab = async (p: {
   const body = await p.loadBody()
   // Ownership BEFORE payload checks (the AP6 discipline).
   if (!p.tabStillOpen()) return 'stale-tab'
-  if (!p.graphStillOwned() || p.currentGraphId() !== p.graphId) return 'stale-graph'
+  if (!p.graphStillOwned() || p.currentGraphId() !== (p.navigationGraphId ?? p.graphId)) return 'stale-graph'
   if (!p.ownerStillCurrent()) return 'stale-owner'
   if (!body) return 'no-body'
   const doc = p.doc()
@@ -174,12 +186,13 @@ export const insertBlueprintIntoTab = async (p: {
   // the fetch); fresh definition ids allocate against this exact revision.
   const m = materializeBlueprint(doc, body)
   if (!m.ok) return 'materialize-failed'
-  // Defaults derive from the blueprint's own namespace: boundary item ids
-  // survive the re-key, so the derived defaults transfer as-is.
+  // Resolve in the blueprint's namespace before importing its fresh definitions.
   const resolveType = p.resolveType()
   const resolve = resolveType ? documentResolver(body, resolveType) : () => undefined
   const schema = resolve(`#${body.root}`)
-  const values = schema ? (defaultValuesOf(schema) as Record<string, Json>) : {}
+  const values = schema ? (initialValuesOf(schema) as Record<string, Json>) : {}
+  const connect = p.connect(expectedId, schema)
+  if (connect === undefined) return 'rejected'
   const ok = await p.dispatch({
     command: 'batch',
     params: {
@@ -197,7 +210,7 @@ export const insertBlueprintIntoTab = async (p: {
             values,
           },
         },
-        ...p.connect(expectedId, schema),
+        ...connect,
       ],
     } as unknown as Json,
   })
@@ -216,13 +229,65 @@ export const insertBlueprintIntoTab = async (p: {
 export const blueprintFailureDiagnostic = (
   outcome: BlueprintInsertOutcome,
   blueprintName: string,
-  packId: string,
+  /** The pack it ships in; undefined for a blueprint saved in this project. */
+  packId: string | undefined,
 ): Diagnostic | undefined => {
   if (outcome === 'no-body') {
-    return diag('error', 'import', 'blueprint.loadFailed', `blueprint '${blueprintName}' could not be loaded from pack '${packId}'`)
+    return diag('error', 'import', 'blueprint.loadFailed', packId === undefined
+      ? `saved blueprint '${blueprintName}' could not be loaded from the library`
+      : `blueprint '${blueprintName}' could not be loaded from pack '${packId}'`)
   }
   if (outcome === 'materialize-failed') {
     return diag('error', 'import', 'blueprint.insertFailed', `blueprint '${blueprintName}' could not be inserted into this document`)
   }
   return undefined
+}
+
+/** One saved blueprint of this project, with its body once it has loaded. */
+export interface SavedBlueprint {
+  readonly record: LibraryRecord
+  readonly document?: WorkflowDocument
+}
+
+/** A saved blueprint body: library bytes by digest, validated like a pack body. */
+export const fetchSavedBlueprintBody = async (
+  connection: Pick<DinksterConnection, 'fetchAssetText'>,
+  digest: string,
+): Promise<WorkflowDocument | undefined> => {
+  const text = await connection.fetchAssetText(digest)
+  if (text === undefined) return undefined
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    return undefined
+  }
+  const loaded = loadDocument(raw)
+  const root = loaded.document?.graphs[loaded.document.root]
+  return root?.boundary !== undefined ? loaded.document : undefined
+}
+
+/**
+ * The open project's saved blueprints, newest first, each with its body
+ * when it loads (a body that fails to load leaves the record listed
+ * without one, so it can still be renamed or removed).
+ */
+export async function listSavedBlueprints(
+  connection: Pick<DinksterConnection, 'listLibrary' | 'fetchAssetText'>,
+  bodies: BlueprintBodyCache,
+  scope: string,
+  label: string,
+  project: string,
+): Promise<readonly SavedBlueprint[]> {
+  const records: LibraryRecord[] = []
+  let cursor: string | undefined
+  do {
+    const page = await connection.listLibrary({ scope, label, project, limit: 200, ...(cursor === undefined ? {} : { cursor }) })
+    records.push(...page.records)
+    cursor = page.cursor
+  } while (cursor !== undefined)
+  return Promise.all(records.map(async (record) => {
+    const document = await bodies.loadWith(record.digest, () => fetchSavedBlueprintBody(connection, record.digest))
+    return document === undefined ? { record } : { record, document }
+  }))
 }

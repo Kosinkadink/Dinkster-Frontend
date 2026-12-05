@@ -1,5 +1,6 @@
 import { defaultRenditionOf, type ExecutionState, type RenditionResult, type ValueDescriptor } from '@dinkster/client'
 import { parseAssetTypeId } from '@dinkster/core'
+import type { NodePreview } from '@dinkster/canvas'
 import { imageBatchCount, type PeekValues } from './peek-preview.js'
 
 export interface ExecutedImageBatch {
@@ -22,6 +23,8 @@ export interface ExecutedImage {
   readonly name?: string
   readonly digest?: string
   readonly virtualPath?: string
+  /** A video or sound a node preview already plays; the viewer plays it as it is instead of reading `url`. */
+  readonly media?: NodePreview
 }
 
 interface MediaAssetRef {
@@ -81,6 +84,16 @@ export function executionThumbnail(execution: ExecutionState): { readonly digest
   return undefined
 }
 
+/** A finished run's saved files that are not pictures, once each. */
+export function executedFiles(execution: ExecutionState): ExecutionState['artifacts'] {
+  const seen = new Set<string>()
+  return execution.artifacts.filter((artifact) => {
+    if (artifact.mediaType.startsWith('image/') || seen.has(artifact.digest)) return false
+    seen.add(artifact.digest)
+    return true
+  })
+}
+
 export function executedImageInventory(
   execution: ExecutionState,
   options: {
@@ -95,30 +108,41 @@ export function executedImageInventory(
     if (allowed !== undefined && !allowed.has(runtimeId)) continue
     const outputs = execution.outputs[runtimeId]!
     for (const outputId of Object.keys(outputs).sort()) {
-      const descriptor = outputs[outputId] as ValueDescriptor | undefined
-      const count = descriptor?.typeId === 'IMAGE' ? imageBatchCount(descriptor) : undefined
-      const values = options.values
-      if (count !== undefined && values !== undefined) {
-        const query = { jobId: execution.ref.prompt, nodeId: runtimeId, outputId }
-        for (let batchIndex = 0; batchIndex < count; batchIndex++) images.push({
-          key: `${execution.key}:rendition:${runtimeId}:${outputId}:${batchIndex}`,
-          runtimeId, outputId, descriptorIndex: 0, batchIndex,
-          url: '', kind: 'rendition', mediaType: 'image/png',
-          load: async (signal) => {
-            const peek = await values.peek(query, { signal })
-            if (!peek.available) return peek
-            const rendition = defaultRenditionOf(peek.renditions.filter((item) =>
-              item.mime === 'image/png' && (count === 1 || item.parameters?.includes('batch') === true)))
-            if (rendition === undefined) return {
-              available: false, status: 406, reason: 'no-rendition', error: 'No PNG rendition supports this image batch.',
-            }
-            return values.rendition(query, rendition.kind, {
-              signal, descriptor: peek.descriptor,
-              ...(rendition.parameters?.includes('batch') === true ? { batch: batchIndex } : {}),
-              ...(rendition.version === undefined ? {} : { rendererVersion: rendition.version }),
-            })
-          },
-        })
+      const pending: { descriptor: ValueDescriptor; listPath: readonly number[] }[] = []
+      const root = outputs[outputId] as ValueDescriptor | undefined
+      if (root !== undefined) pending.push({ descriptor: root, listPath: [] })
+      while (pending.length > 0) {
+        const { descriptor, listPath } = pending.pop()!
+        for (let index = (descriptor.elements?.length ?? 0) - 1; index >= 0; index--) {
+          pending.push({ descriptor: descriptor.elements![index]!, listPath: [...listPath, index] })
+        }
+        const count = descriptor.typeId === 'IMAGE' ? imageBatchCount(descriptor) : undefined
+        const values = options.values
+        if (count !== undefined && values !== undefined) {
+          const query = { jobId: execution.ref.prompt, nodeId: runtimeId, outputId,
+            ...(listPath.length === 0 ? {} : { element: listPath }),
+          }
+          for (let batchIndex = 0; batchIndex < count; batchIndex++) images.push({
+            key: `${execution.key}:rendition:${runtimeId}:${outputId}:${listPath.join('.')}:${batchIndex}`,
+            runtimeId, outputId, descriptorIndex: 0, batchIndex,
+            ...(listPath.length === 0 ? {} : { listPath }),
+            url: '', kind: 'rendition', mediaType: 'image/png',
+            load: async (signal) => {
+              const peek = await values.peek(query, { signal })
+              if (!peek.available) return peek
+              const rendition = defaultRenditionOf(peek.renditions.filter((item) =>
+                item.mime === 'image/png' && (count === 1 || item.parameters?.includes('batch') === true)))
+              if (rendition === undefined) return {
+                available: false, status: 406, reason: 'no-rendition', error: 'No PNG rendition supports this image batch.',
+              }
+              return values.rendition(query, rendition.kind, {
+                signal, descriptor: peek.descriptor,
+                ...(rendition.parameters?.includes('batch') === true ? { batch: batchIndex } : {}),
+                ...(rendition.version === undefined ? {} : { rendererVersion: rendition.version }),
+              })
+            },
+          })
+        }
       }
       for (const [descriptorIndex, ref] of mediaAssetRefsInOrder(outputs[outputId]).filter((ref) => ref.mediaType.startsWith('image/')).entries()) {
         images.push({
@@ -151,8 +175,26 @@ export function executedImageInventory(
   return images
 }
 
+/** Whether the viewer plays this item as a video or a sound rather than showing a picture. */
+export const isPlayableMedia = (mediaType: string): boolean => /^(video|audio)\//.test(mediaType)
+
+/** A finished run's saved videos and sounds, as viewer items that follow its pictures. */
+export function executedMediaItems(
+  execution: ExecutionState,
+  assetUrlForExecution: (ref: ExecutionState['ref'], digest: string) => string,
+): readonly ExecutedImage[] {
+  return executedFiles(execution).filter((file) => isPlayableMedia(file.mediaType) && CAS_DIGEST.test(file.digest)).map((file, index) => ({
+    key: `${execution.key}:media:${file.nodeId}:${file.digest}`,
+    runtimeId: file.nodeId, outputId: 'saved file', descriptorIndex: index,
+    url: assetUrlForExecution(execution.ref, file.digest),
+    kind: 'artifact', mediaType: file.mediaType, digest: file.digest,
+    name: file.name, virtualPath: file.virtualPath,
+  }))
+}
+
 export function executedImageLabel(image: ExecutedImage, index: number, total: number): string {
   const identity = image.name ?? image.digest ?? image.outputId
-  if (image.kind === 'artifact') return `Image ${index + 1} of ${total}, node ${image.runtimeId}, saved file ${image.descriptorIndex + 1}, ${identity}`
-  return `Image ${index + 1} of ${total}, node ${image.runtimeId}, output ${image.outputId}, descriptor ${image.descriptorIndex + 1}, ${identity}`
+  const noun = image.mediaType.startsWith('video/') ? 'Video' : image.mediaType.startsWith('audio/') ? 'Sound' : 'Image'
+  if (image.kind === 'artifact') return `${noun} ${index + 1} of ${total}, node ${image.runtimeId}, saved file ${image.descriptorIndex + 1}, ${identity}`
+  return `${noun} ${index + 1} of ${total}, node ${image.runtimeId}, output ${image.outputId}, descriptor ${image.descriptorIndex + 1}, ${identity}`
 }

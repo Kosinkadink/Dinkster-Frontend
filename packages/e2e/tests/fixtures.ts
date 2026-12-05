@@ -15,13 +15,18 @@ const nativeCatalogBackend = process.env['DINKSTER_NATIVE_BACKEND'] ?? 'http://1
 let nativeCatalogAvailable: Promise<boolean> | undefined
 
 export async function mockProjectPacks(page: Page, packs: readonly string[] = []): Promise<void> {
+  const project = {
+    id: 'default', uid: '48bb018e-5b17-4e68-bd81-c6412c4bcd72', name: 'Default',
+    created: '2026-01-01T00:00:00Z', revision: 1, deleted: false,
+    packs: { extra: packs }, environment: null, accountProject: null,
+  }
+  await page.route('/api/projects?limit=100', (route) => {
+    if (route.request().method() !== 'GET') throw new Error(`Unexpected project write: ${route.request().method()}`)
+    return route.fulfill({ json: { items: [project], cursor: null } })
+  })
   await page.route('/api/projects/default', (route) => {
     if (route.request().method() !== 'GET') throw new Error(`Unexpected project write: ${route.request().method()}`)
-    return route.fulfill({ json: { project: {
-      id: 'default', uid: '48bb018e-5b17-4e68-bd81-c6412c4bcd72', name: 'Default',
-      created: '2026-01-01T00:00:00Z', revision: 1, deleted: false,
-      packs: { extra: packs }, environment: null, accountProject: null,
-    } } })
+    return route.fulfill({ json: { project } })
   })
   await page.route('/api/projects/default/needs', (route) => route.fulfill({ json: {
     packs: [], extra: packs, unknown: [], installed: packs.map((pack) => ({ pack, version: null })),
@@ -56,18 +61,100 @@ export async function productOption(page: Page, optionId: string): Promise<Locat
   return option
 }
 
+/** Arrive by keyboard navigation rather than arbitrary or restored focus. */
+export async function focusByTab(page: Page, target: Locator): Promise<void> {
+  await target.focus()
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Tab')
+  await expect(target).toBeFocused()
+}
+
+/** Shows this workflow's runs or every workflow's in the Runs panel. */
+export async function chooseRunScope(page: Page, scope: 'workflow' | 'all'): Promise<void> {
+  const control = page.getByTestId('runs-scope')
+  await control.locator('.dinkster-segment').filter({ has: page.locator(`input[value="${scope}"]`) }).click()
+  await expect(control).toHaveAttribute('data-selected-id', scope)
+}
+
 export async function selectProductOption(page: Page, control: Locator, optionId: string, selectedId = optionId): Promise<void> {
   await control.click()
   await (await productOption(page, optionId)).click()
   await expect(control).toHaveAttribute('data-selected-id', selectedId)
 }
 
-export async function executionDetails(row: Locator): Promise<Locator> {
-  const details = row.locator('details.runs-details')
-  if (!await details.evaluate((element) => (element as HTMLDetailsElement).open)) {
-    await details.locator('summary').click()
+/** Chooses a Library tab, through its dropdown when the tabs do not fit the panel. */
+export async function chooseLibrarySource(page: Page, id: string): Promise<void> {
+  const tabs = page.getByTestId('library-overlay').getByTestId('library-source-tabs')
+  const tab = tabs.locator(`label:has(input[value="${id}"])`)
+  // The tabs measure their width after they mount, then show as tabs or as a dropdown.
+  await expect.poll(async () => await tab.isVisible() || await tabs.getByRole('combobox').isVisible()).toBe(true)
+  if (await tab.isVisible()) await tab.click()
+  else {
+    await tabs.getByRole('combobox').click()
+    await page.getByRole('option', { name: (await tab.textContent())!, exact: true }).click()
   }
-  return details.getByTestId('run-details')
+  await expect(page.getByTestId('library-overlay')).toHaveAttribute('data-source', id)
+}
+
+/** Page point at the middle of a subgraph node's title-bar mark; a double-click there enters the subgraph. */
+export async function subgraphMarkPoint(page: Page, nodeId: string): Promise<{ x: number; y: number }> {
+  const point = await page.waitForFunction((nodeId) => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((candidate) => candidate.id === nodeId)
+    const mark = node === undefined ? undefined : renderer.getNodeBadgeLayout(node).find((entry) => entry.badge.id === 'core.subgraph')
+    if (mark === undefined) return undefined
+    const viewport = renderer.getViewport()
+    const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    return {
+      x: rect.left + (mark.x + mark.width / 2) * viewport.scale + viewport.x,
+      y: rect.top + (mark.y + mark.height / 2) * viewport.scale + viewport.y,
+    }
+  }, nodeId)
+  return await point.jsonValue() as { x: number; y: number }
+}
+
+/**
+ * Opens a closed editor through its row, or keeps an already open editor,
+ * and returns the controls laid over its space.
+ */
+export async function unfoldNodeEditor(page: Page, nodeId: string, inputId: string): Promise<Locator> {
+  const editor = page.locator(`.node-editor-space-overlay[data-node-id="${nodeId}"][data-value-key="${inputId}"]`)
+  if (await editor.isVisible()) return editor
+  const point = await page.waitForFunction(({ nodeId, inputId }) => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((entry) => entry.id === nodeId)
+    const row = node?.layout.rows.find((entry) => entry.kind === 'widget' && entry.inputId === inputId)
+    if (node === undefined || row === undefined) return undefined
+    const viewport = renderer.getViewport()
+    const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    return {
+      x: rect.left + (node.x + node.layout.width / 2) * viewport.scale + viewport.x,
+      y: rect.top + (node.y + row.y + row.height / 2) * viewport.scale + viewport.y,
+    }
+  }, { nodeId, inputId })
+  const { x, y } = await point.jsonValue() as { x: number; y: number }
+  await page.mouse.click(x, y)
+  await expect(editor).toBeVisible()
+  return editor
+}
+
+/** Opens a finished run's Details menu action or a pending run's Details fold. */
+export async function executionDetails(row: Locator): Promise<Locator> {
+  const chosen = row.getByTestId('chosen-run')
+  const fold = row.locator('details[data-surface="runs"]')
+  if (await chosen.count() === 0 && await fold.count() === 0) await row.locator('.run-row-name').click()
+  await expect(chosen.or(fold).first()).toBeAttached()
+  if (await chosen.count() > 0) {
+    const details = row.getByTestId('run-details')
+    if (await details.count() === 0) {
+      await row.getByRole('button', { name: /^More for / }).click()
+      await row.page().getByRole('menuitem', { name: 'Details', exact: true }).click()
+    }
+    await expect(details).toBeVisible()
+    return details
+  }
+  if (!await fold.evaluate((element) => (element as HTMLDetailsElement).open)) await fold.locator('summary').click()
+  return row.getByTestId('run-details')
 }
 
 const regionSwitches = {
@@ -141,7 +228,7 @@ export const nativeTest = base.extend<{ appView: boolean; seedWorkflows: boolean
       const basic = structuredClone(seedBasic)
       basic.graphs.g0.links.l2.from.port = 'IMAGE'
       const subgraph = structuredClone(seedSubgraph)
-      subgraph.graphs.g1.boundary.outputs[0]!.binds.port = 'IMAGE'
+      subgraph.graphs.g1.boundary.body[1]!.binds.port = 'IMAGE'
       await page.addInitScript(({ basic, subgraph }) => {
         if (localStorage.getItem('dinkster.openTabs') !== null) return
         localStorage.setItem('dinkster.openTabs', JSON.stringify({

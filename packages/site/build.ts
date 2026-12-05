@@ -118,18 +118,19 @@ for (const node of postcss.parse(embeddedCss).nodes) {
   if (node.selector === ':root')
     chromeCss.append(
       node.clone({
-        selector: ':is(.dinkster-desktop-bar, [data-desktop-chrome])',
+        selector:
+          ':is(.dinkster-desktop-bar, [data-desktop-chrome], .dinkster-window-fallback)',
       }),
     )
   else if (node.selector === '[data-theme="light"]')
     chromeCss.append(
       node.clone({
         selector:
-          ':is(.dinkster-desktop-bar, [data-desktop-chrome])[data-theme="light"]',
+          ':is(.dinkster-desktop-bar, [data-desktop-chrome], .dinkster-window-fallback)[data-theme="light"]',
       }),
     )
   else if (
-    /\.dinkster-(?:desktop-bar|window-(?:chrome|identity|fallback|toolbar|action))\b/.test(
+    /\.(?:app-tooltip|dinkster-(?:desktop-bar|window-(?:chrome|identity|fallback|toolbar|action)))\b/.test(
       node.selector,
     )
   )

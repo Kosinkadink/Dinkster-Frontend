@@ -3,9 +3,10 @@ import { companionSourcesOf } from '../src/companion.js'
 import { coreCommandRegistry } from '../src/commands/core-commands.js'
 import { DocumentStore } from '../src/commands/store.js'
 import { compile } from '../src/compile/compile.js'
-import type { GraphDef, Json, WorkflowDocument } from '../src/format/document.js'
+import { boundaryOf, type GraphDef, type Json, type WorkflowDocument } from '../src/format/document.js'
+import { isDinksterRegionEntry } from '../src/compile/dinkster-graph.js'
 import { validateDocumentShape } from '../src/format/validate.js'
-import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, asRerouteId, asValueSourceId } from '../src/ids.js'
+import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNetId, asNodeId, asPortId, asRerouteId } from '../src/ids.js'
 import { checkDocument } from '../src/invariants.js'
 import { buildRerouteIndex, traceEndpoint } from '../src/reroute.js'
 import { DINKSTER_SCHEMA_WIRE_VERSION, parseDinksterNodes } from '../src/schema/dinkster-wire.js'
@@ -97,35 +98,55 @@ describe('widget tap commands', () => {
 const { schemas, diagnostics } = parseDinksterNodes({
   schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
   nodes: {
-    ValueNode: { interface: [
-      { role: 'input', id: 'value', type: { kind: 'concrete', types: ['INT'] }, required: true, default: 17 },
-      { role: 'output', id: 'out0', type: { kind: 'concrete', types: ['INT'] } },
+    ValueNode: { body: [
+      { kind: 'input', id: 'value', type: { kind: 'concrete', types: ['INT'] }, required: true, default: 17 },
+      { kind: 'output', id: 'out0', type: { kind: 'concrete', types: ['INT'] } },
     ] },
-    NoDefaultNode: { interface: [
-      { role: 'input', id: 'value', type: { kind: 'concrete', types: ['INT'] }, required: true },
-      { role: 'output', id: 'out0', type: { kind: 'concrete', types: ['INT'] } },
+    ListSource: { body: [
+      { kind: 'input', id: 'value', type: { kind: 'list', element: { kind: 'concrete', types: ['INT'] } }, required: true },
+      { kind: 'output', id: 'out0', type: { kind: 'list', element: { kind: 'concrete', types: ['INT'] } } },
+    ] },
+    SeedSource: { body: [
+      { kind: 'input', id: 'value', type: { kind: 'concrete', types: ['INT'] }, required: true, seed: true, widget: { type: 'NUMBER', min: 0, max: 65535 } },
+      { kind: 'output', id: 'out0', type: { kind: 'concrete', types: ['INT'] } },
+    ] },
+    GroupSeedSource: { body: [
+      { kind: 'choice', id: 'mode', required: true, options: [
+        { key: 'small', rows: [{ kind: 'input', id: 'seed', type: { kind: 'concrete', types: ['INT'] }, required: true, seed: true, widget: { type: 'NUMBER', min: 0, max: 15 } }] },
+        { key: 'large', rows: [{ kind: 'group', id: 'seeds', keys: { named: ['first'] }, grows: 'button', minMembers: 1,
+          value: { kind: 'input', id: 'seed', type: { kind: 'concrete', types: ['INT'] }, required: true, seed: true, widget: { type: 'NUMBER', min: 0, max: 65535 } } }] },
+      ] },
+      { kind: 'output', id: 'out0', type: { kind: 'concrete', types: ['INT'] } },
+    ] },
+    NarrowSeed: { body: [
+      { kind: 'input', id: 'value', type: { kind: 'concrete', types: ['INT'] }, required: true, seed: true, widget: { type: 'NUMBER', min: 0, max: 15 } },
+      { kind: 'output', id: 'out0', type: { kind: 'concrete', types: ['INT'] } },
+    ] },
+    NoDefaultNode: { body: [
+      { kind: 'input', id: 'value', type: { kind: 'concrete', types: ['INT'] }, required: true },
+      { kind: 'output', id: 'out0', type: { kind: 'concrete', types: ['INT'] } },
     ] },
     // A remote COMBO without loaded options has no intrinsic value.
-    NoIntrinsicNode: { interface: [
-      { role: 'input', id: 'value', type: { kind: 'concrete', types: ['COMBO'] }, required: true,
+    NoIntrinsicNode: { body: [
+      { kind: 'input', id: 'value', type: { kind: 'concrete', types: ['COMBO'] }, required: true,
         widget: { type: 'COMBO', remote: { route: '/api/choices/empty' } } },
-      { role: 'output', id: 'out0', type: { kind: 'concrete', types: ['COMBO'] } },
+      { kind: 'output', id: 'out0', type: { kind: 'concrete', types: ['COMBO'] } },
     ] },
     // Absent optional values use the backend default, never an invented intrinsic.
-    OptionalNoDefaultNode: { interface: [
-      { role: 'input', id: 'value', type: { kind: 'concrete', types: ['INT'] }, required: false },
-      { role: 'output', id: 'out0', type: { kind: 'concrete', types: ['INT'] } },
+    OptionalNoDefaultNode: { body: [
+      { kind: 'input', id: 'value', type: { kind: 'concrete', types: ['INT'] }, required: false },
+      { kind: 'output', id: 'out0', type: { kind: 'concrete', types: ['INT'] } },
     ] },
-    OptionalWithDefaultNode: { interface: [
-      { role: 'input', id: 'value', type: { kind: 'concrete', types: ['INT'] }, required: false, default: 7 },
-      { role: 'output', id: 'out0', type: { kind: 'concrete', types: ['INT'] } },
+    OptionalWithDefaultNode: { body: [
+      { kind: 'input', id: 'value', type: { kind: 'concrete', types: ['INT'] }, required: false, default: 7 },
+      { kind: 'output', id: 'out0', type: { kind: 'concrete', types: ['INT'] } },
     ] },
     // A wildcard sink needs a typed literal to recover a baked value's runtime type.
-    WildcardSink: { interface: [
-      { role: 'input', id: 'source', type: { kind: 'wildcard' }, required: true },
+    WildcardSink: { body: [
+      { kind: 'input', id: 'source', type: { kind: 'wildcard' }, required: true },
     ] },
-    MultiValueNode: { interface: [
-      { role: 'input', id: 'value', type: { kind: 'list', element: { kind: 'concrete', types: ['COMBO'] } },
+    MultiValueNode: { body: [
+      { kind: 'input', id: 'value', type: { kind: 'list', element: { kind: 'concrete', types: ['COMBO'] } },
         required: true, default: ['beta', 'alpha', 'beta'],
         widget: { type: 'MULTI_COMBO', options: ['beta', 'alpha'] } },
     ] },
@@ -141,20 +162,156 @@ const compileGraph = (parts: {
   nodes?: GraphDef['nodes']
   links?: GraphDef['links']
   reroutes?: GraphDef['reroutes']
-  valueSources?: GraphDef['valueSources']
 }): GraphDef => ({
   id: asGraphDefId('g0'), name: 'g',
   nodes: parts.nodes ?? {}, links: parts.links ?? {}, nets: {}, reroutes: parts.reroutes ?? {}, nextOrdinal: 20,
-  ...(parts.valueSources ? { valueSources: parts.valueSources } : {}),
 })
 const typedNode = (id: string, type = 'ValueNode', values: Record<string, Json> = {}, mode?: 'muted') => ({
   id: asNodeId(id), type, values, ...(mode ? { mode } : {}),
 })
 const link = (id: string, from: object, to: object) =>
   ({ id: asLinkId(id), from, to }) as GraphDef['links'][string]
-/** One INT-widget value source 'vs' (the PrimitiveNode replacement). */
-const intValueSources = (value = 7): GraphDef['valueSources'] => ({
-  vs: { id: asValueSourceId('vs'), value, spec: { widgetType: 'INT' } },
+
+it.each(['running', 'muted', 'muted-legacy', 'muted-export', 'bypassed', 'wired', 'wired-muted', 'wired-muted-legacy', 'wired-muted-export', 'wired-bypassed', 'boundary', 'boundary-wire', 'boundary-wire-bypassed', 'boundary-net', 'boundary-fanout-stored-bypassed', 'boundary-fanout-wire-bypassed', 'boundary-fanout-stored-also-bypassed', 'boundary-fanout-wire-also-bypassed', 'index', 'unsupported', 'outside', 'grouped', 'nested', 'nested-bypassed', 'nested-bypassed-inner-value', 'nested-wrapper-bypassed', 'nested-boundary-wire', 'nested-internal-wire', 'nested-internal-wire-bypassed', 'nested-internal-net'] as const)('binds repeating seed taps at their origin: %s', (state) => {
+  const seedInput = state === 'grouped' ? 'mode.seeds.first' : 'value'
+  const nested = state.startsWith('nested')
+  const origin = nested ? 'source.inner' : 'source'
+  const muted = state.includes('muted')
+  const legacy = state.endsWith('legacy')
+  const mutedExport = state.endsWith('muted-export')
+  const wired = state.startsWith('wired')
+  const internalFeed = state.startsWith('nested-internal')
+  const boundary = state.includes('boundary')
+  const fanout = state.includes('fanout')
+  const boundaryWired = boundary && state !== 'boundary' && !state.includes('stored')
+  const child: GraphDef = {
+    ...compileGraph({
+      nodes: {
+        source: state === 'grouped'
+          ? { ...typedNode('source', 'GroupSeedSource', { [seedInput]: 7 }), mode: 'bypassed', dynamic: { mode: { selected: 'large' }, 'mode.seeds': { members: ['first'] } } }
+          : { ...typedNode('source', nested ? '#seed-body' : 'SeedSource', state === 'nested-bypassed-inner-value' ? {} : { value: 7 }), ...(muted ? { mode: 'muted' as const } : fanout || ['bypassed', 'wired-bypassed', 'boundary-wire-bypassed', 'nested-wrapper-bypassed'].includes(state) ? { mode: 'bypassed' as const } : {}) },
+        receiver: typedNode('receiver', 'NarrowSeed', { value: 3 }),
+        plain: typedNode('plain', 'ValueNode', { value: 99 }),
+        upstream: typedNode('upstream', 'ValueNode'),
+      },
+      links: {
+        first: link('first', tap('source', seedInput), port('receiver', 'value')),
+        chain: link('chain', tap('receiver', 'value'), port('plain', 'value')),
+        ...(wired ? { incoming: link('incoming', port('upstream', 'out0'), port('source', 'value')) } : {}),
+        ...(state === 'index' ? { incoming: link('incoming', port('$region', 'index'), port('source', 'value')) } : {}),
+      },
+    }),
+    id: asGraphDefId('body'),
+    boundary: boundaryOf(
+      [{ id: asPortId('item'), binds: { kind: 'port', ...port(boundary && !state.includes('also') ? 'source' : 'upstream', 'value') },
+        ...(fanout ? { alsoBinds: [{ kind: 'port' as const, ...port(state.includes('also') ? 'source' : 'upstream', 'value') }] } : {}),
+      }],
+      [
+        { id: asPortId('seed'), binds: { kind: 'port', ...port('receiver', 'out0') } },
+        { id: asPortId('plain'), binds: { kind: 'port', ...port('plain', 'out0') } },
+        ...(state === 'running' ? [{ id: asPortId('source'), binds: { kind: 'port' as const, ...port('source', 'out0') } }] : []),
+        ...(state !== 'grouped' && (!muted || mutedExport) ? [{ id: asPortId('field'), binds: { kind: 'widgetTap' as const, ...tap('source', seedInput) } }] : []),
+      ],
+    ),
+  }
+  const root = {
+    ...compileGraph({ nodes: {
+      frame: { ...typedNode('frame', '#body', { item: state === 'outside' ? 0 : [0, 1, 2] }), ...(state !== 'outside' ? { region: { kind: 'map' as const, elementPorts: ['item'] } } : {}) },
+      ...(boundaryWired ? { outer: typedNode('outer', 'ListSource', { value: [73, 89] }) } : {}),
+    }, links: boundaryWired && state !== 'boundary-net'
+      ? { incoming: link('incoming', port('outer', 'out0'), port('frame', 'item')) } : {},
+    }),
+    ...(state === 'boundary-net' ? { nets: { incoming: { id: asNetId('incoming'), name: 'incoming', source: port('outer', 'out0'), sinks: [port('frame', 'item')] } } } : {}),
+  }
+  const seedBody: GraphDef = {
+    ...compileGraph({
+      nodes: {
+        inner: { ...typedNode('inner', 'SeedSource', { value: 41 }), ...(state.startsWith('nested-bypassed') || state === 'nested-internal-wire-bypassed' ? { mode: 'bypassed' as const } : {}) },
+        upstream: typedNode('upstream', 'ValueNode', { value: 73 }),
+      },
+      links: internalFeed && state !== 'nested-internal-net' ? { incoming: link('incoming', port('upstream', 'out0'), port('inner', 'value')) } : {},
+    }),
+    ...(state === 'nested-internal-net' ? { nets: { incoming: { id: asNetId('incoming'), name: 'incoming', source: port('upstream', 'out0'), sinks: [port('inner', 'value')] } } } : {}),
+    id: asGraphDefId('seed-body'),
+    boundary: boundaryOf(
+      [{ id: asPortId('value'), promoted: true, binds: { kind: 'port', ...port('inner', 'value') } }],
+      [{ id: asPortId('out0'), binds: { kind: 'port', ...port('inner', 'out0') } }],
+    ),
+  }
+  const result = compile({
+    document: { ...doc(root), graphs: { g0: root, body: child, ...(nested ? { 'seed-body': seedBody } : {}) } },
+    revision: 1, resolve: (type) => schemas.get(type), scope: { kind: 'full' },
+    connection: asConnectionId('c0'), schemaHash: 'seed-tap-test',
+    graphFeatures: ['regions', ...(legacy ? [] : ['absentInput']), ...(state === 'unsupported' ? [] : ['seedFields'])],
+  })
+  if (state === 'unsupported') {
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.diagnostics.map((d) => d.code)).toContain('compile.seedFields.unsupported')
+    return
+  }
+  if (mutedExport) {
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.diagnostics).toContainEqual(expect.objectContaining({
+      code: 'compile.region.outputUnresolved', message: "region output 'field' is driven by a muted occurrence",
+    }))
+    return
+  }
+  expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+  if (!result.ok) return
+  if (state === 'outside') {
+    expect(result.artifact.prompt['frame.receiver']!.inputs.value).toBe(7)
+    expect(result.artifact.prompt['frame.plain']!.inputs.value).toBe(7)
+    expect(result.artifact.dinksterGraph?.seedFields).toBeUndefined()
+    return
+  }
+  const frame = result.artifact.dinksterGraph!.nodes.frame!
+  expect(isDinksterRegionEntry(frame)).toBe(true)
+  if (!isDinksterRegionEntry(frame)) return
+  const body = frame.region.body
+  if (muted) {
+    expect(body.seedFields).toBeUndefined()
+    if (legacy) {
+      expect(result.artifact.diagnostics.map((diagnostic) => diagnostic.code)).toContain('compile.link.dropped')
+    }
+    for (const id of ['receiver', 'plain']) {
+      const receiver = body.nodes[id]!
+      expect(receiver).toBeDefined()
+      if (!isDinksterRegionEntry(receiver)) {
+        if (legacy) expect(receiver.inputs.value).toBe(id === 'receiver' ? 3 : 99)
+        else expect(receiver.inputs.value).toHaveProperty('$absent')
+      }
+    }
+    return
+  }
+  const expected = wired
+    ? { $link: { node: 'upstream', output: 'out0' } }
+    : internalFeed
+      ? { $link: { node: 'source.upstream', output: 'out0' } }
+    : boundary || state === 'index'
+      ? { $link: { node: '$region', output: boundary ? 'item' : 'index' } }
+    : { $link: { node: '$seeds', output: JSON.stringify([`frame.${origin}`, seedInput]) } }
+  for (const id of ['receiver', 'plain']) {
+    const receiver = body.nodes[id]!
+    expect(receiver).toBeDefined()
+    if (!isDinksterRegionEntry(receiver)) expect(receiver.inputs.value).toEqual(expected)
+  }
+  if (state !== 'grouped') expect(frame.region.outputs.field!.source).toEqual(expected.$link)
+  if (state === 'running') {
+    const source = body.nodes.source!
+    expect(source).toBeDefined()
+    if (!isDinksterRegionEntry(source)) expect(source.inputs.value).toEqual(expected)
+  }
+  if (state === 'nested-internal-wire') {
+    const source = body.nodes['source.inner']!
+    expect(source).toBeDefined()
+    if (!isDinksterRegionEntry(source)) expect(source.inputs.value).toEqual(expected)
+  }
+  expect(body.seedFields).toEqual(wired || internalFeed || boundary || state === 'index' ? undefined : {
+    [JSON.stringify([`frame.${origin}`, seedInput])]: state === 'grouped'
+      ? { node: 'source', nodeType: 'GroupSeedSource', input: seedInput, value: 7,
+          context: { source: { nodeType: 'GroupSeedSource', inputs: { [seedInput]: null }, outputMembers: { 'mode.seeds': ['first'] }, slotVariants: { mode: 'large' } } } }
+      : { node: origin, nodeType: 'SeedSource', input: 'value', value: state === 'nested-bypassed-inner-value' ? 41 : 7 },
+  })
 })
 
 describe('widget intrinsic defaults at compile (required inputs, not taps)', () => {
@@ -381,59 +538,6 @@ describe('$typed lowering (graphFeatures typedLiteral)', () => {
     if (result.ok) expect(result.artifact.prompt['w']!.inputs['source']).toEqual({ $typed: { type: 'INT', value: 42 } })
   })
 
-  it('a DIRECT value-source link into a wildcard input refuses even with the capability', () => {
-    // The direct value-source branch must apply the same non-concrete guard
-    // as the bypass path. The diagnostic reuses
-    // compile.tap.nonConcreteTarget deliberately - it is
-    // the established "literal into non-concrete input" refusal, anchored to
-    // the destination, regardless of which literal path reached it.
-    const result = compileDoc(compileGraph({
-      nodes: { w: typedNode('w', 'WildcardSink') },
-      valueSources: intValueSources(),
-      links: { l1: link('l1', { valueSource: 'vs' }, port('w', 'source')) },
-    }), TYPED)
-    expect(result.ok).toBe(false)
-    if (!result.ok) {
-      const d = result.diagnostics.find((x) => x.code === 'compile.tap.nonConcreteTarget')
-      expect(d).toBeDefined()
-      expect(d?.anchor?.port?.node).toBe('w')
-      expect(d?.anchor?.port?.port).toBe('source')
-    }
-  })
-
-  it('a tap DRIVEN BY a value source into a wildcard input refuses: the trace lands on the value source', () => {
-    // tap(a.value) traces through its driver to the value source, so the
-    // value-source branch handles it - same guard, no silent plain literal.
-    const result = compileDoc(compileGraph({
-      nodes: { a: typedNode('a'), w: typedNode('w', 'WildcardSink') },
-      valueSources: intValueSources(),
-      links: {
-        l1: link('l1', { valueSource: 'vs' }, port('a', 'value')),
-        l2: link('l2', tap('a', 'value'), port('w', 'source')),
-      },
-    }), TYPED)
-    expect(result.ok).toBe(false)
-    if (!result.ok) expect(result.diagnostics.map((d) => d.code)).toContain('compile.tap.nonConcreteTarget')
-  })
-
-  it('a value-source bake into a wildcard input still refuses: no runtime type to stamp, no guessing', () => {
-    // DeclaredSpec carries a widget kind, not a runtime type - a value
-    // source baked through a bypass into a non-concrete input has nothing
-    // to stamp, so it keeps the loud compile error even with the capability.
-    const result = compileDoc(compileGraph({
-      nodes: {
-        b: { ...typedNode('b'), mode: 'bypassed' } as GraphDef['nodes'][string],
-        w: typedNode('w', 'WildcardSink'),
-      },
-      valueSources: intValueSources(),
-      links: {
-        l1: link('l1', { valueSource: 'vs' }, port('b', 'value')),
-        l2: link('l2', port('b', 'out0'), port('w', 'source')),
-      },
-    }), TYPED)
-    expect(result.ok).toBe(false)
-    if (!result.ok) expect(result.diagnostics.map((d) => d.code)).toContain('compile.tap.nonConcreteTarget')
-  })
 })
 
 describe('widget tap companion values', () => {

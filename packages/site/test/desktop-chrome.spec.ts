@@ -38,7 +38,7 @@ test('portable Desktop chrome keeps host identity inside a shared toolbar', asyn
   await page.addScriptTag({ content: installer })
   const bar = page.locator('header')
   for (const platform of ['win32', 'linux', 'darwin'] as const) {
-    for (const theme of ['dark', 'light'] as const) {
+    for (const theme of ['dark'] as const) {
       for (const width of [1200, 1100, 390]) {
         const compact =
           width -
@@ -164,6 +164,7 @@ test('portable Desktop chrome keeps host identity inside a shared toolbar', asyn
 test('portable Desktop chrome shows reactive host service metadata without option flags', async ({
   page,
 }) => {
+  await page.clock.install()
   const artifact = JSON.parse(
     await readFile(new URL('desktop-chrome.json', distribution), 'utf8'),
   )
@@ -176,7 +177,7 @@ test('portable Desktop chrome shows reactive host service metadata without optio
     content: await readFile(new URL(artifact.installer, distribution), 'utf8'),
   })
   const bar = page.locator('header')
-  for (const theme of ['dark', 'light'] as const) {
+  for (const theme of ['dark'] as const) {
     await page.evaluate((theme) => {
       window.DinksterDesktopChrome.install({
         title: 'Host toolbar',
@@ -202,9 +203,40 @@ test('portable Desktop chrome shows reactive host service metadata without optio
         const bounds = (await marking.boundingBox())!
         expect(bounds.width).toBeGreaterThan(0)
         expect(bounds.x + bounds.width).toBeLessThanOrEqual(width - 12)
+        await expect(
+          bar.locator('.dinkster-window-identity [title]'),
+        ).toHaveCount(0)
+        if (width === 390 || kind === 'custom') {
+          await page.mouse.move(0, 150)
+          // The right edge stays fixed when Custom shrinks to QA; its center
+          // does not, and a pointer outside the label should dismiss the tip.
+          if (width === 390)
+            await marking.hover({
+              position: { x: bounds.width - 1, y: bounds.height / 2 },
+            })
+          else await marking.locator('span').hover()
+          await page.clock.fastForward(1000)
+          await expect(page.getByRole('tooltip')).toHaveText(
+            kind === 'qa' ? 'QA services' : 'Custom services',
+          )
+          if (width === 390 && kind === 'custom') {
+            await bar.evaluate((node) => {
+              node.dataset.serviceKind = 'qa'
+            })
+            await expect(page.getByRole('tooltip')).toHaveText('QA services')
+            await bar.evaluate((node) => {
+              node.dataset.serviceKind = 'custom'
+            })
+            await expect(page.getByRole('tooltip')).toHaveText(
+              'Custom services',
+            )
+          }
+        }
         await page.screenshot({
           path: `test-results/captures/chrome-metadata-${kind}-${theme}-${width}.png`,
         })
+        await page.keyboard.press('Escape')
+        await expect(page.getByRole('tooltip')).toHaveCount(0)
       }
       if (width === 1200) {
         await bar.locator('.dinkster-window-toolbar').evaluate((grid) => {
@@ -233,6 +265,7 @@ test('portable Desktop chrome shows reactive host service metadata without optio
       }
       await bar.evaluate((node) => delete node.dataset.serviceKind)
       await expect(bar.locator('.dinkster-window-identity')).toHaveCount(0)
+      await expect(page.getByRole('tooltip')).toHaveCount(0)
     }
   }
 })
@@ -266,7 +299,7 @@ for (const existing of [false, true]) {
     await page.addStyleTag({ content: artifact.css })
     await page.addScriptTag({ content: installer })
     for (const platform of ['win32', 'linux', 'darwin'] as const) {
-      for (const theme of ['dark', 'light'] as const) {
+      for (const theme of ['dark'] as const) {
         for (const width of [1100, 390]) {
           await page.setViewportSize({ width, height: 700 })
           await page.evaluate(

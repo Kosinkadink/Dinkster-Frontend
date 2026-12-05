@@ -9,24 +9,23 @@
  */
 
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, type JSX } from 'solid-js'
-import type { CollectionEntry } from '@dinkster/core'
+import EyeOff from 'lucide-solid/icons/eye-off'
+import Undo2 from 'lucide-solid/icons/undo-2'
+import { formatByteSize, type CollectionEntry } from '@dinkster/core'
 import type { DinksterConnection } from '@dinkster/client'
+import { ProductDisclosure, ProductErrorBanner, ProductToast, type ProductToastNotification } from '@dinkster/ui'
 import { AssetFileLocation } from '../AssetFileLocation.js'
 import { CollectionImage } from '../CollectionImage.js'
+import { FileName } from '../FileName.js'
 import { activeProjectId } from '../projects.js'
-import { ProductNotice } from '../ProductForm.js'
 import { ProductButton } from '../ProductControls.js'
 import { ProductEmptyState } from '../ProductSurfaces.js'
 import { useAppMessage } from '../locale.js'
 import type { AssetBrowserItem, AssetSourceAdapter } from './types.js'
-import { committableAssetRef, formatSize, isBrowserPreviewable } from './helpers.js'
+import { committableAssetRef, isBrowserPreviewable } from './helpers.js'
 import { inspectAssetMetadata, METADATA_INSPECTION_UNSUPPORTED } from './metadata.js'
 import { assetEntryKindOf, assetItemOf, assetKindOf } from './collection-adapter.js'
-import { DigestValue } from './presentation.js'
-import {
-  logicalModelVariantName,
-  type LogicalModelPickDetail,
-} from './logical-model-collection-source.js'
+import { AssetModifiedTime, DigestValue } from './presentation.js'
 
 const likelyModel = (item: AssetBrowserItem | undefined): boolean =>
   !!item?.digest && !!item?.kind?.startsWith('model/') && (item.mediaType?.includes('safetensors') || item.name.toLowerCase().endsWith('.safetensors'))
@@ -72,22 +71,29 @@ function AssetFacts(props: {
   readonly additionalFacts?: NonNullable<CollectionEntry['details']> | undefined
 }): JSX.Element {
   const message = useAppMessage()
+  const mountedFile = () => props.item.source.id.startsWith('mount:') && !props.item.kind?.startsWith('model/')
   return (
     <>
       <dl>
-        <dt>{message('assets.fact.name')}</dt><dd>{props.item.name}</dd>
+        <Show when={!mountedFile()} fallback={<>
+          <dt>{message('assets.fact.fileType')}</dt><dd>{message('assets.fileType', {
+            format: props.item.name.includes('.') ? props.item.name.split('.').at(-1)!.toUpperCase() : '',
+            kind: message(`assets.fileType.${/^(image|video|audio|text)\//.exec(props.item.mediaType ?? '')?.[1] ?? 'file'}`),
+          })}</dd>
+        </>}>
         <dt>{message('assets.fact.kind')}</dt><dd>{assetKindOf(props.item) ?? message('assets.value.unknown')}</dd>
         <dt>{message('assets.fact.mediaType')}</dt><dd>{props.item.mediaType ?? message('assets.value.unknown')}</dd>
-        <Show when={props.dimensions}>{(dimensions) => <><dt>{message('assets.fact.resolution')}</dt><dd>{dimensions().width} x {dimensions().height}</dd></>}</Show>
-        <dt>{message('assets.fact.size')}</dt><dd>{formatSize(props.item.size)}</dd>
+        <Show when={props.dimensions}>{(dimensions) => <><dt>{message('assets.fact.resolution')}</dt><dd>{message('assets.selection.dimensions', { width: dimensions().width, height: dimensions().height })}</dd></>}</Show>
+        <dt>{message('assets.fact.size')}</dt><dd>{props.item.size === undefined ? message('assets.value.unknown') : formatByteSize(props.item.size)}</dd>
         <dt>{message('assets.fact.source')}</dt><dd>{props.item.source.id === 'all-assets' ? message('assets.source.all') : props.item.source.label}</dd>
         <Show when={props.item.source.id.startsWith('mount:')}><dt>{message('assets.fact.mount')}</dt><dd>{props.item.source.id.slice('mount:'.length)}</dd></Show>
-        <dt>{message('assets.fact.virtualPath')}</dt><dd>{props.item.virtualPath ?? ''}</dd>
+        </Show>
+        <Show when={props.item.virtualPath}>{(path) => <><dt>{message('assets.fact.virtualPath')}</dt><dd>{path()}</dd></>}</Show>
         <Show when={props.item.digest}>{(digest) => <><dt>{message('assets.fact.digest')}</dt><dd class="asset-digest"><DigestValue digest={digest()} /></dd></>}</Show>
         <For each={props.additionalFacts}>{(fact) => <><dt>{fact.label}</dt><dd>{fact.text}</dd></>}</For>
       </dl>
       <Show when={likelyModel(props.item) && props.inspect !== undefined}>
-        <button type="button" onClick={props.inspect}>{message('assets.metadata.inspect')}</button>
+        <ProductButton size="compact" type="button" onClick={props.inspect}>{message('assets.metadata.inspect')}</ProductButton>
         <Show when={props.metadataState !== 'idle'}>
           <pre>{props.metadataState === 'ready'
             ? JSON.stringify(props.metadata, null, 2)
@@ -108,32 +114,35 @@ function AssetEntrySelectionContent(props: {
   readonly adapters: readonly AssetSourceAdapter[]
   readonly backendId: string
   readonly additionalFacts: NonNullable<CollectionEntry['details']>
+  readonly actions: JSX.Element
 }) {
   const message = useAppMessage()
   const [dimensions, setDimensions] = createSignal<AssetDimensions>()
   const [previewFailed, setPreviewFailed] = createSignal(false)
   return (
     <>
-      <header class="asset-section-heading">
-        <div>
-          <span class="asset-section-eyebrow">{message('assets.selection.title')}</span>
-          <h3>{props.item.name}</h3>
-        </div>
-        <Show when={props.item.size !== undefined}><span>{formatSize(props.item.size)}</span></Show>
-      </header>
       <Show when={props.preview}>
-        {(entry) => <CollectionImage entry={entry()} class="asset-preview"
+        {(entry) => <CollectionImage entry={entry()} class="asset-preview" loading="eager"
           alt={message('assets.preview.alt', { name: props.item.name })}
           fallback={<Show when={previewFailed()}><div class="asset-preview asset-preview-fallback" data-testid="asset-image-fallback" role="status">{message('assets.preview.unavailable')}</div></Show>}
-          onError={() => setPreviewFailed(true)}
+          onError={() => { setPreviewFailed(true); setDimensions(undefined) }}
           onLoad={(event) => {
             const { naturalWidth, naturalHeight } = event.currentTarget
             if (naturalWidth > 0 && naturalHeight > 0) setDimensions({ width: naturalWidth, height: naturalHeight })
           }} />}
       </Show>
-      <Show when={!previewFailed() ? dimensions() : undefined}>
-        {(value) => <div class="asset-preview-caption" data-testid="asset-preview-caption">{value().width} x {value().height}</div>}
-      </Show>
+      <header class="asset-section-heading"><h3><FileName value={props.item.name} /></h3></header>
+      <dl class="asset-selection-facts">
+        <Show when={dimensions()}>{(value) => <><dt>{message('assets.selection.picture')}</dt><dd data-testid="asset-preview-caption">{message('assets.selection.dimensions', { width: value().width, height: value().height })}</dd></>}</Show>
+        <dt>{message('assets.fact.size')}</dt><dd>{props.item.size === undefined ? message('assets.value.unknown') : formatByteSize(props.item.size)}</dd>
+        <Show when={props.item.modifiedAt !== undefined}><dt>{message('assets.selection.made')}</dt><dd><AssetModifiedTime value={props.item.modifiedAt!} /></dd></Show>
+        <dt>{message('assets.selection.folder')}</dt><dd class="asset-selection-folder">{props.item.virtualPath?.replace(/^mounts\//, '').split('/').slice(0, -1).join('/')}</dd>
+      </dl>
+      <div class="asset-selection-quiet-facts">
+        <Show when={dimensions()}>{(value) => <span>{message('assets.selection.dimensions', { width: value().width, height: value().height })}, </span>}</Show>
+        {props.item.size === undefined ? message('assets.value.unknown') : formatByteSize(props.item.size)}<Show when={props.item.modifiedAt !== undefined}>, <AssetModifiedTime value={props.item.modifiedAt!} /></Show>
+      </div>
+      {props.actions}
       <AssetSelectionDetails item={props.item} dimensions={dimensions()} adapters={props.adapters} backendId={props.backendId} additionalFacts={props.additionalFacts} />
     </>
   )
@@ -144,9 +153,9 @@ function ModelVisibilityAction(props: {
   readonly connection: Pick<DinksterConnection, 'hideModel'>
   readonly isCurrent: () => boolean
   readonly onChanged?: (() => void) | undefined
+  readonly onHidden: (identity: string, onShown: () => void) => void
 }) {
   const message = useAppMessage()
-  const [confirming, setConfirming] = createSignal(false)
   const [busy, setBusy] = createSignal(false)
   const [hidden, setHidden] = createSignal(false)
   const [error, setError] = createSignal(false)
@@ -155,7 +164,7 @@ function ModelVisibilityAction(props: {
     props.connection
     props.item
     generation++
-    setConfirming(false); setBusy(false); setHidden(false); setError(false)
+    setBusy(false); setHidden(false); setError(false)
   })
   onCleanup(() => { generation++ })
   const hide = async () => {
@@ -165,25 +174,21 @@ function ModelVisibilityAction(props: {
     if (typeof asset !== 'object' || asset === null || !props.item.kind) return
     setBusy(true); setError(false)
     try {
-      await props.connection.hideModel(asset as Record<string, unknown>, props.item.kind)
+      const state = await props.connection.hideModel(asset as Record<string, unknown>, props.item.kind)
       if (owner !== generation || !props.isCurrent()) return
-      setHidden(true); setConfirming(false)
+      // Hiding appends the selected preference; its identity also covers unhashed local files.
+      const identity = state.hiddenModels?.at(-1)?.identities[0] ?? props.item.digest
+      if (identity === undefined) throw new Error('Missing hidden model identity')
+      setHidden(true)
+      props.onHidden(identity, () => { if (owner === generation) setHidden(false) })
       props.onChanged?.()
     } catch {
       if (owner === generation && props.isCurrent()) setError(true)
     } finally { if (owner === generation) setBusy(false) }
   }
   return <section class="model-visibility-action" data-testid="model-visibility-action">
-    <Show when={error()}><ProductNotice tone="error">{message('modelVisibility.error')}</ProductNotice></Show>
-    <Show when={hidden()} fallback={
-      <Show when={confirming()} fallback={<ProductButton class="model-hide-outline" onClick={() => setConfirming(true)}>{message('modelVisibility.hide')}</ProductButton>}>
-        <ProductNotice tone="warning">{message('modelVisibility.confirm', { name: props.item.name })}</ProductNotice>
-        <div class="project-folder-actions">
-          <ProductButton disabled={busy()} onClick={() => setConfirming(false)}>{message('projectFolders.cancel')}</ProductButton>
-          <ProductButton variant="danger" disabled={busy()} onClick={() => void hide()}>{message('modelVisibility.hide')}</ProductButton>
-        </div>
-      </Show>
-    }><ProductNotice tone="info">{message('modelVisibility.hidden')}</ProductNotice></Show>
+    <Show when={!hidden()}><ProductButton icon={EyeOff} loading={busy()} onClick={() => void hide()}>{message('modelVisibility.hide')}</ProductButton></Show>
+    <Show when={error()}><ProductErrorBanner onDismiss={() => setError(false)}>{message('modelVisibility.error')}</ProductErrorBanner></Show>
   </section>
 }
 
@@ -192,16 +197,21 @@ export function AssetEntrySelection(props: {
   readonly entry: CollectionEntry | undefined
   readonly adapters: readonly AssetSourceAdapter[]
   readonly backendId: string
-  readonly connection: Pick<DinksterConnection, 'fetchAssetLocations'>
-  readonly visibilityConnection?: Pick<DinksterConnection, 'hideModel'>
+  readonly connection: Pick<DinksterConnection, 'fetchAssetLocationDetails' | 'principalGeneration' | 'onMountsChanged'>
+  readonly visibilityConnection?: Pick<DinksterConnection, 'hideModel' | 'unhideModel'>
   readonly onVisibilityChanged?: () => void
   readonly backendUrl: string
   readonly backendLabel?: string | undefined
 }) {
   const message = useAppMessage()
   const item = createMemo((): AssetBrowserItem | undefined => selectionItemOf(props.entry))
+  const [notification, setNotification] = createSignal<ProductToastNotification>()
+  const [showError, setShowError] = createSignal(false)
+  let showing = false
+  createEffect(() => { props.connection; props.backendUrl; activeProjectId(); setNotification(undefined); setShowError(false) })
   return (
     <section class="asset-selection-summary asset-browser-selection" data-testid="asset-selection-summary" aria-label={message('assets.selection.title')}>
+      <Show when={showError()}><ProductErrorBanner onDismiss={() => setShowError(false)}>{message('modelVisibility.error')}</ProductErrorBanner></Show>
       <Show when={item()} keyed fallback={
         <>
           <header class="asset-section-heading">
@@ -220,15 +230,34 @@ export function AssetEntrySelection(props: {
           return <>
             <Show when={props.visibilityConnection && selected.kind?.startsWith('model/') && selected.virtualPath && selected.rawRef && (selected.digest || (typeof selected.rawRef === 'object' && 'localBinding' in selected.rawRef)) ? props.visibilityConnection : undefined}>{(visibility) => <ModelVisibilityAction
               item={selected} connection={visibility()} onChanged={props.onVisibilityChanged}
+              onHidden={(identity, onShown) => {
+                const visibilityConnection = visibility()
+                const current = () => props.connection === connection && props.backendUrl === backendUrl && activeProjectId() === project
+                const show = async () => {
+                  if (!current() || showing) return
+                  showing = true
+                  setShowError(false)
+                  try {
+                    await visibilityConnection.unhideModel(identity)
+                    if (current()) { onShown(); props.onVisibilityChanged?.() }
+                  } catch {
+                    if (current()) setShowError(true)
+                  } finally { showing = false }
+                }
+                setNotification({ message: message('modelVisibility.hidden', { name: selected.name }),
+                  action: { label: message('modelVisibility.undo'), icon: Undo2, onSelect: () => { void show() } },
+                })
+              }}
               isCurrent={() => props.connection === connection && props.backendUrl === backendUrl && activeProjectId() === project} />}</Show>
-            <AssetEntrySelectionContent item={selected} preview={isBrowserPreviewable(selected) ? props.entry : undefined} adapters={props.adapters} backendId={props.backendId} additionalFacts={selectionDetailsOf(props.entry)} />
-            <Show when={committableAssetRef(selected)}>{(ref) => <AssetFileLocation
+            <AssetEntrySelectionContent item={selected} preview={isBrowserPreviewable(selected) ? props.entry : undefined} adapters={props.adapters} backendId={props.backendId} additionalFacts={selectionDetailsOf(props.entry)}
+              actions={<Show when={committableAssetRef(selected)}>{(ref) => <AssetFileLocation compact
               connection={connection} backendUrl={backendUrl} backendLabel={props.backendLabel}
-              digest={ref().digest} project={project}
-              isCurrent={() => props.connection === connection && props.backendUrl === backendUrl && activeProjectId() === project} />}</Show>
+              digest={ref().digest} name={selected.name} project={project}
+              isCurrent={() => props.connection === connection && props.backendUrl === backendUrl && activeProjectId() === project} />}</Show>} />
           </>
         }}
       </Show>
+      <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
     </section>
   )
 }
@@ -269,56 +298,10 @@ export function AssetSelectionDetails(props: {
   }
   const canInspect = (): boolean => props.adapters.some((adapter) => adapter.id === props.item.source.id)
   return (
-    <details class="asset-rail-details" data-testid="asset-rail-details">
-      <summary aria-label={message('assets.details.forAsset', { name: props.item.name })}>{message('assets.details.title')}</summary>
+    <div class="asset-rail-details" data-testid="asset-rail-details">
+      <ProductDisclosure title={message('assets.details.title')}>
       <AssetFacts item={props.item} dimensions={props.dimensions} metadata={metadata()} metadataState={metadataState()} inspect={canInspect() ? inspect : undefined} additionalFacts={props.additionalFacts} />
-    </details>
-  )
-}
-
-/** The picker selection panel's facts for one staged model variant. */
-export function LogicalModelVariantFacts(props: {
-  readonly detail: LogicalModelPickDetail
-}) {
-  const message = useAppMessage()
-  const variant = () => props.detail.variant
-  return (
-    <details class="logical-model-variant-details" data-testid="logical-model-variant-details">
-      <summary aria-label={message('assets.details.forVariant', { model: props.detail.modelName, variant: logicalModelVariantName(props.detail.variant) })}>{message('assets.details.title')}</summary>
-      <dl class="logical-model-variant-facts">
-        <div><dt>{message('assets.logicalModel.model')}</dt><dd>{props.detail.modelName}</dd></div>
-        <div><dt>{message('assets.logicalModel.variant')}</dt><dd>{logicalModelVariantName(variant())}</dd></div>
-        <div><dt>{message('assets.logicalModel.availability')}</dt><dd>{variant().availability}</dd></div>
-        <Show when={props.detail.aliases.length > 0}>
-          <div class="logical-model-alias-fact"><dt>{message('assets.logicalModel.aliases')}</dt><dd>{props.detail.aliases.join(', ')}</dd></div>
-        </Show>
-        <Show when={variant().dtype}>{(value) => <div><dt>{message('assets.logicalModel.dtype')}</dt><dd>{value()}</dd></div>}</Show>
-        <Show when={variant().precision}>{(value) => <div><dt>{message('assets.logicalModel.precision')}</dt><dd>{value()}</dd></div>}</Show>
-        <Show when={variant().quantization}>{(value) => <div><dt>{message('assets.logicalModel.quantization')}</dt><dd>{value()}</dd></div>}</Show>
-        <Show when={variant().format}>{(value) => <div><dt>{message('assets.logicalModel.format')}</dt><dd>{value()}</dd></div>}</Show>
-        <Show when={variant().digest}>{(value) => <div class="logical-model-digest"><dt>{message('assets.fact.digest')}</dt><dd><DigestValue digest={value()} /></dd></div>}</Show>
-      </dl>
-      <Show when={variant().providers.length > 0}>
-        <div class="logical-model-providers" aria-label={message('assets.logicalModel.providers')}>
-          <For each={variant().providers}>{(provider) => <span>{provider.label}</span>}</For>
-        </div>
-      </Show>
-      <Show when={variant().compatibility.status === 'incompatible'}>
-        <ProductNotice tone="warning" class="logical-model-compatibility">
-          <strong>{message('assets.logicalModel.incompatible')}</strong>
-          <Show when={variant().compatibility.reason}>{(reason) => `: ${reason()}`}</Show>
-        </ProductNotice>
-      </Show>
-      <Show when={variant().conflicts.length > 0}>
-        <ProductNotice tone="warning" class="logical-model-conflict" testId="logical-model-conflict">
-          {message('assets.logicalModel.nameConflict')}
-        </ProductNotice>
-      </Show>
-      <Show when={variant().localRef === undefined}>
-        <ProductNotice tone="info" testId="logical-model-not-on-disk">
-          {message('assets.logicalModel.notOnDisk')}
-        </ProductNotice>
-      </Show>
-    </details>
+      </ProductDisclosure>
+    </div>
   )
 }

@@ -27,8 +27,8 @@
 
 import { defaultRenditionOf } from '@dinkster/client'
 import type { RenditionInfo, RenditionResult, ValuePeekResult, ValueQuery, ValueDescriptor, ValuePeekOptions, RenditionOptions } from '@dinkster/client'
-import { parseAssetTypeId } from '@dinkster/core'
-import type { CompanionSourceMap, NodeProgress, NodeSchema, TypeExpr } from '@dinkster/core'
+import { parseAssetTypeId, elaborateInterface, elabOutputsOf } from '@dinkster/core'
+import type { CompanionSourceMap, ElaboratedInterface, NodeProgress, NodeSchema, TypeExpr } from '@dinkster/core'
 import { isModel3dMime } from './model3d-mime.js'
 import { isFile3dType } from './file3d-preview.js'
 
@@ -58,14 +58,17 @@ const mediaKindOfType = (type: TypeExpr): 'image' | 'video' | 'audio' | 'model3d
 export function declaredPreviewCandidates(
   schema: NodeSchema | undefined,
   runtimeIds: readonly string[],
+  elaborated?: ElaboratedInterface,
 ): readonly PeekCandidate[] {
   if (schema === undefined) return []
-  const outputs = schema.items.filter((item): item is Extract<NodeSchema['items'][number], { kind: 'output' }> =>
-    item.kind === 'output' && item.preview === true)
+  const activeOutputs = elabOutputsOf(elaborated ?? elaborateInterface(schema, { values: {} }))
+    .filter((item) => item.kept === undefined && item.wireable !== false)
+    .map((item) => item.spec)
+  const outputs = activeOutputs.filter((item) => item.preview === true)
   return runtimeIds.flatMap((node) => outputs.map((output) => {
     const mediaKind = mediaKindOfType(output.type)
-    const metadataOutput = (name: string): string | undefined => schema.items.find((item) =>
-      item.kind === 'output' && item.type.kind === 'concrete' && item.type.name === name)?.id
+    const metadataOutput = (name: string): string | undefined => activeOutputs.find((item) =>
+      item.type.kind === 'concrete' && item.type.name === name)?.id
     const cameraOutput = mediaKind === 'model3d' ? metadataOutput('LOAD3D_CAMERA') : undefined
     const modelsOutput = mediaKind === 'model3d' ? metadataOutput('LOAD3D_MODEL_INFO') : undefined
     return { node, output: output.id, declaredIntent: true as const, ...(mediaKind === undefined ? {} : { mediaKind }),
@@ -117,6 +120,7 @@ export interface PeekImageBatch {
   readonly query: ValueQuery
   readonly rendition: RenditionInfo
   readonly count: number
+  readonly items?: readonly PeekImageBatch[]
 }
 
 export class ImageBatchUnsupportedError extends Error {
@@ -124,8 +128,12 @@ export class ImageBatchUnsupportedError extends Error {
   constructor() { super('IMAGE batch preview unavailable: backend does not advertise the PNG batch parameter.') }
 }
 
-/** Only a declared IMAGE batch axis is pageable; list length is a separate axis. */
+/** Image batches and Points frames are pageable; list length is a separate axis. */
 export function imageBatchCount(descriptor: ValueDescriptor): number | undefined {
+  if (descriptor.typeId === 'POINTS') {
+    const count = descriptor.meta?.['frameCount']
+    return typeof count === 'number' && Number.isSafeInteger(count) && count > 0 ? count : undefined
+  }
   if (!/(?:^|\.)image$/i.test(parseAssetTypeId(descriptor.typeId) ?? descriptor.typeId)) return undefined
   const shape = descriptor.meta?.['shape']
   if (!Array.isArray(shape) || shape.length !== 4 || ![1, 2, 3, 4].includes(shape[3] as number)) return undefined
@@ -162,6 +170,7 @@ export async function fetchPeekRendition(
   readonly audio?: { readonly descriptor: ValueDescriptor; readonly query: ValueQuery; readonly renditions: readonly RenditionInfo[] }
 }> {
   let negativeCache = candidates.length > 0
+  let missingValues = 0
   let videoNotice: string | undefined
   // One absolute deadline for ALL candidate validations, started when the
   // first validation begins (fetch time does not consume the budget).
@@ -192,9 +201,12 @@ export async function fetchPeekRendition(
     let query: ValueQuery = { jobId, nodeId: c.node, outputId: c.output }
     let peeked = await published(() => values.peek(query, options))
     if (!peeked.available) {
+      if (peeked.reason === 'not-retained' || peeked.reason === 'evicted') missingValues++
       if (!definitiveStatus(peeked.status)) negativeCache = false
       continue
     }
+    const rootQuery = query
+    const rootPeek = peeked
     const count = peeked.descriptor.length
     let depth = 0
     while (peeked.available && peeked.descriptor.length !== undefined && depth < 32) {
@@ -211,6 +223,42 @@ export async function fetchPeekRendition(
       continue
     }
     if (peeked.descriptor.length !== undefined) continue
+    let imageItems: PeekImageBatch[] | undefined
+    let selectedBatchIndex = options?.batchIndex ?? 0
+    if (count !== undefined && imageBatchCount(peeked.descriptor) !== undefined) {
+      imageItems = []
+      const pending: { query: ValueQuery; peek?: ValuePeekResult; depth: number }[] = [{ query: rootQuery, peek: rootPeek, depth: 0 }]
+      while (pending.length > 0) {
+        options?.signal?.throwIfAborted()
+        const entry = pending.pop()!
+        const peek = entry.peek ?? await published(() => values.peek(entry.query, options))
+        if (!peek.available) throw Object.assign(new Error('Image list preview unavailable'), { negativeCache: definitiveStatus(peek.status) })
+        const descriptor = peek.descriptor
+        if (descriptor.length !== undefined) {
+          if (entry.depth >= 32) throw Object.assign(new Error('Image list nesting exceeds preview limit'), { negativeCache: true })
+          for (let index = descriptor.length - 1; index >= 0; index--) {
+            const childQuery = { ...entry.query, element: [...(entry.query.element ?? []), index] }
+            pending.push({ query: childQuery, depth: entry.depth + 1 })
+          }
+          continue
+        }
+        const imageCount = imageBatchCount(descriptor)
+        const rendition = defaultRenditionOf(peek.renditions.filter((info) =>
+          info.kind === 'png' && info.mime === 'image/png' && (imageCount === 1 || info.parameters?.includes('batch'))))
+        if (imageCount === undefined || rendition === undefined) throw new ImageBatchUnsupportedError()
+        imageItems.push({ query: entry.query, descriptor, rendition, count: imageCount })
+      }
+      const total = imageItems.reduce((sum, item) => sum + item.count, 0)
+      selectedBatchIndex = Math.max(0, Math.min(selectedBatchIndex, total - 1))
+      for (const item of imageItems) {
+        if (selectedBatchIndex < item.count) {
+          query = item.query
+          peeked = { available: true, descriptor: item.descriptor, renditions: [item.rendition] }
+          break
+        }
+        selectedBatchIndex -= item.count
+      }
+    }
     if (isFile3dType(peeked.descriptor.typeId)) {
       const info = peeked.renditions.find((entry) => entry.kind === 'manifest' && entry.mime === 'application/json')
       if (!info) continue
@@ -260,7 +308,7 @@ export async function fetchPeekRendition(
     const batchQuery = query
     const renditionOptions = {
       ...(options?.signal === undefined ? {} : { signal: options.signal }),
-      ...(batchCount === undefined ? {} : { batch: Math.max(0, Math.min(options?.batchIndex ?? 0, batchCount - 1)) }),
+      ...(batchCount === undefined ? {} : { batch: Math.max(0, Math.min(selectedBatchIndex, batchCount - 1)) }),
     }
     const audio = c.mediaKind === 'audio' || (parseAssetTypeId(peeked.descriptor.typeId) ?? peeked.descriptor.typeId) === 'AUDIO'
     if (audio) return {
@@ -281,7 +329,10 @@ export async function fetchPeekRendition(
     for (const info of renditions) {
       const { kind } = info
       if (batchCount !== undefined) {
-        const shape = peeked.descriptor.meta!['shape'] as number[]
+        const meta = peeked.descriptor.meta!
+        const shape = peeked.descriptor.typeId === 'POINTS'
+          ? [batchCount, meta['height'] as number, meta['width'] as number]
+          : meta['shape'] as number[]
         const maxEdge = info.limits?.['maxEdge']
         const scale = maxEdge !== undefined && maxEdge > 0 ? Math.min(1, maxEdge / Math.max(shape[1]!, shape[2]!)) : 1
         if (Math.ceil(shape[1]! * scale) * Math.ceil(shape[2]! * scale) > 16 * 1024 * 1024) {
@@ -297,11 +348,11 @@ export async function fetchPeekRendition(
       options?.signal?.throwIfAborted()
       if (!rendition.available) {
         if (!definitiveStatus(rendition.status)) negativeCache = false
-        notice = `${kind}: ${rendition.error} (${rendition.status}, ${rendition.reason})`
+        notice = `${kind} unavailable. ${rendition.error}`
         if (video) videoNotice = notice
         continue
       }
-      if (batchCount !== undefined && rendition.bytes.byteLength > 64 * 1024 * 1024) throw Object.assign(new Error('Image exceeds the 64 MiB preview budget'), { negativeCache: true })
+      if (batchCount !== undefined && rendition.bytes.byteLength > 64 * 1024 * 1024) throw Object.assign(new Error('Image exceeds the 64 MB preview budget'), { negativeCache: true })
       if (!renderableMime(rendition.mime) || !validMediaBytes(rendition.mime, rendition.bytes)) {
         negativeCache = false
         continue
@@ -318,14 +369,21 @@ export async function fetchPeekRendition(
         mime: rendition.mime,
         node: c.node,
         output: c.output,
-        ...(batchCount !== undefined ? { count: batchCount, imageBatch: { descriptor: peeked.descriptor, query: batchQuery, rendition: info, count: batchCount } } : count !== undefined ? { count } : {}),
+        ...(imageItems !== undefined ? {
+          count: imageItems.reduce((sum, item) => sum + item.count, 0),
+          imageBatch: { descriptor: peeked.descriptor, query: batchQuery, rendition: info,
+            count: imageItems.reduce((sum, item) => sum + item.count, 0), items: imageItems },
+        } : batchCount !== undefined ? { count: batchCount, imageBatch: { descriptor: peeked.descriptor, query: batchQuery, rendition: info, count: batchCount } } : count !== undefined ? { count } : {}),
         ...(rendition.colorTransform !== undefined ? { colorTransform: rendition.colorTransform } : {}),
         ...(video ? { previewOnly: true as const } : {}),
         ...(video ? { video: { query, descriptor: peeked.descriptor, renditions: peeked.renditions, ...(notice === undefined ? {} : { notice }) } } : {}),
       }
     }
   }
-  throw Object.assign(new Error(videoNotice ?? 'no renderable output'), { transient: !negativeCache, negativeCache, videoNotice })
+  throw Object.assign(new Error(videoNotice ?? 'no renderable output'), {
+    transient: !negativeCache, negativeCache, videoNotice,
+    notKept: candidates.length > 0 && missingValues === candidates.length,
+  })
 }
 
 /** An inline scalar summary/descriptor renders as a companion, not imagery. */

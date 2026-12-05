@@ -16,6 +16,11 @@
 
 import type { JSX } from 'solid-js'
 import { createSignal, type EditorBinding, type Signal } from '@dinkster/core'
+import type { Tab } from './app-state.js'
+
+export function isReadOnlyTab(tab: Tab | undefined): boolean {
+  return tab !== undefined && (tab.execution !== undefined || tab.readOnlyDocument !== undefined)
+}
 
 /** The built-in node-graph editor kind. */
 export const GRAPH_EDITOR_KIND = 'graph'
@@ -26,9 +31,6 @@ export const GRAPH_EDITOR_KIND = 'graph'
  * as the graph editor.
  */
 export const APP_EDITOR_KIND = 'app'
-
-/** Built-in editor for one CURVE input. */
-export const CURVE_EDITOR_KIND = 'curve'
 
 /** Built-in editor for one first-party GLSL Shader source input. */
 export const GLSL_EDITOR_KIND = 'glsl'

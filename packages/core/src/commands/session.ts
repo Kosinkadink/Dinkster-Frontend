@@ -23,6 +23,8 @@
  */
 
 import type { WorkflowDocument } from '../format/document.js'
+import type { NumericCorrection } from './collab-protocol.js'
+import type { IntegerWidgetValue } from '../schema/numeric-step.js'
 import type { SchemaResolver } from '../schema/derive-boundary.js'
 import type { ReadonlySignal } from '../reactive/signal.js'
 import type {
@@ -33,7 +35,8 @@ import type {
 } from './contract.js'
 import { predictAllocatedId } from './alloc.js'
 import type { PatchOp } from './patch.js'
-import { DocumentStore, type BoundaryPositionResolver, type DocumentCommitPolicy, type HistorySnapshot, type PreparedDocumentDispatch } from './store.js'
+import { DocumentStore, type BoundaryPositionResolver, type NodeHeightResolver, type DocumentCommandEvaluator, type DocumentCommitPolicy, type HistorySnapshot, type PreparedDocumentDispatch } from './store.js'
+import type { GroupGeometryResolver } from '../group-membership.js'
 
 /**
  * One committed change, shaped to the collab envelope. Locally minted
@@ -60,6 +63,11 @@ export interface SessionOp {
    * 'session.redo' for history replays). Never on the wire.
    */
   readonly origin: string
+  /** Values are reconstructed locally from confirmed documents, never sent on the wire. */
+  readonly numericCorrections?: readonly (NumericCorrection & {
+    readonly before: IntegerWidgetValue
+    readonly after: IntegerWidgetValue
+  })[]
 }
 
 /**
@@ -103,8 +111,17 @@ export interface DocumentSession extends DocumentStoreContract {
    * successor's document is identical to this session's).
    */
   historySnapshot(): HistorySnapshot
+  /**
+   * Replay recorded patches, such as an earlier history record's inverse, as
+   * one new undo step. Refused, changing nothing, when the document no longer
+   * holds the values they were recorded against, when they no longer fit it,
+   * or when the result breaks an invariant.
+   */
+  replayRecorded(ops: readonly PatchOp[]): boolean
   /** Stage an exact candidate without publishing or submitting shared operations. */
   prepareDispatch?(invocation: CommandInvocation): PreparedDocumentDispatch
+  /** Trusted background evaluation retains this session's publication and history authority. */
+  prepareDispatchAsync?(invocation: CommandInvocation, evaluate: DocumentCommandEvaluator): Promise<PreparedDocumentDispatch>
 }
 
 /**
@@ -143,6 +160,8 @@ export interface LocalSessionOptions {
   readonly onListenerError?: (error: unknown, context: string) => void
   readonly schemaResolverFor?: (doc: WorkflowDocument) => SchemaResolver
   readonly boundaryPositionsFor?: BoundaryPositionResolver
+  readonly nodeHeightFor?: NodeHeightResolver
+  readonly groupGeometryFor?: GroupGeometryResolver
   readonly validateCommit?: DocumentCommitPolicy
 }
 
@@ -172,6 +191,8 @@ class LocalDocumentSession implements DocumentSession {
       () => ({ kind: 'initial', ...(options?.schemaResolverFor ? { schemaResolverFor: options.schemaResolverFor } : {}) }),
       options?.validateCommit,
       options?.boundaryPositionsFor,
+      options?.nodeHeightFor,
+      options?.groupGeometryFor,
     )
     this.store.onTransaction((event) => {
       this.opCounter += 1
@@ -244,6 +265,10 @@ class LocalDocumentSession implements DocumentSession {
     return this.store.prepareDispatch(invocation)
   }
 
+  prepareDispatchAsync(invocation: CommandInvocation, evaluate: DocumentCommandEvaluator): Promise<PreparedDocumentDispatch> {
+    return this.store.prepareDispatchAsync(invocation, evaluate)
+  }
+
   undo(): boolean {
     return this.store.undo()
   }
@@ -258,6 +283,10 @@ class LocalDocumentSession implements DocumentSession {
 
   historySnapshot(): HistorySnapshot {
     return this.store.historySnapshot()
+  }
+
+  replayRecorded(ops: readonly PatchOp[]): boolean {
+    return this.store.replayRecorded(ops)
   }
 
   onOp(listener: (op: SessionOp) => void): () => void {

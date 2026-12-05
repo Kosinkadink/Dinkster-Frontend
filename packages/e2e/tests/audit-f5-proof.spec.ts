@@ -1,10 +1,10 @@
-import { expect, mockProjectPacks, openRailPanel, nativeTest as test, type Page } from './fixtures.js'
+import { expect, mockProjectPacks, nativeTest as test, type Page } from './fixtures.js'
 import { evidencePath } from './evidence-output.js'
 
 const catalog = {
   schemaVersion: 1,
   epoch: 1,
-  dinkster: { version: 'audit-f5-proof', schemaWire: 1 },
+  dinkster: { version: 'audit-f5-proof', schemaWire: 2 },
   packs: {},
   nodes: {},
 }
@@ -13,6 +13,10 @@ async function prepare(page: Page): Promise<void> {
   await page.route(/\/api\/.*/, (route) => { throw new Error(`unexpected unmocked API request: ${route.request().url()}`) })
   await page.route('/api/account', (route) => route.fulfill({ json: { available: false, canStartSignIn: false, signInUnavailableReason: 'account-unavailable', signedIn: false, profile: null, signIn: { state: 'idle' } } }))
   await mockProjectPacks(page)
+  await page.route('/api/library?scope=local&label=blueprint&project=default&limit=200', (route) => {
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({ json: { records: [], cursor: null } })
+  })
   await page.route('/api/models/settings?project=default', (route) => {
     expect(route.request().method()).toBe('GET')
     return route.fulfill({ json: {
@@ -25,10 +29,10 @@ async function prepare(page: Page): Promise<void> {
     expect(route.request().method()).toBe('GET')
     return route.fulfill({ json: { instance: 'audit-f5-proof', jobs: [] } })
   })
-  await page.route('/api/workflows/plan', (route) => route.fulfill({ json: { packs: [], assets: [], errors: [] } }))
   await page.route('/api/settings', (route) => route.fulfill({ json: { categories: { granted: [], available: [] }, settings: {} } }))
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: catalog }))
+  await page.route('/api/nodes/provisional?project=default', (route) => route.fulfill({ status: 404 }))
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'proof' }, devices: [] } }))
   await page.route('/api/diagnostics', (route) => route.fulfill({ json: {} }))
   await page.route('/api/composition', (route) => route.fulfill({ json: { packs: {} } }))
@@ -50,17 +54,18 @@ test('checkboxes and radios preserve keyboard, disabled, focus, and mutation bou
   const revision = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)
 
   await page.getByTestId('settings-button').click()
-  await page.locator('.settings-categories').getByRole('button', { name: 'Canvas grid' }).click()
-  const setting = page.locator('[data-setting-id]', { hasText: 'Show dot grid' }).getByRole('checkbox')
+  await page.getByRole('region', { name: 'Settings', exact: true }).getByRole('link', { name: 'Canvas', exact: true }).click()
+  const setting = page.locator('[data-setting-id]', { hasText: 'Show dot grid' }).getByRole('switch')
+  await expect(setting).toBeChecked()
   await page.keyboard.press('Tab')
   await setting.focus()
   await expect(setting).toBeFocused()
   await expect(setting).toHaveCSS('outline-style', 'solid')
   await setting.press('Enter')
-  await expect(setting).toHaveAttribute('aria-checked', 'true')
-  await setting.press('Space')
   await expect(setting).toHaveAttribute('aria-checked', 'false')
-  await page.keyboard.press('Escape')
+  await setting.press('Space')
+  await expect(setting).toHaveAttribute('aria-checked', 'true')
+  await page.getByRole('button', { name: 'Close Settings', exact: true }).click()
 
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app
@@ -181,59 +186,4 @@ test('checkboxes and radios preserve keyboard, disabled, focus, and mutation bou
   await expect(dialog).toContainText('Resolve imported assets')
 
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revision)
-
-  await page.keyboard.press('Escape')
-  await page.evaluate(async () => {
-    const app = window.__dinksterTest!.app
-    const socket = (id: string) => ({ kind: 'input', id, type: { kind: 'concrete', name: 'IMAGE' }, optional: true })
-    app.registerSchemas([{
-      type: 'ToggleProof', displayName: 'Toggle proof', category: 'proof', source: 'v3', isOutputNode: false,
-      items: [{
-        kind: 'input', id: 'items', type: { kind: 'wildcard' }, optional: false,
-        dynamic: {
-          kind: 'autogrow',
-          template: [socket('tag'), {
-            kind: 'input', id: 'sub', type: { kind: 'wildcard' }, optional: false,
-            dynamic: { kind: 'autogrow', template: [socket('x'), socket('y')], naming: { kind: 'prefix', prefix: 'sub', min: 0, max: 4 } },
-          }],
-          naming: { kind: 'prefix', prefix: 'item', min: 0, max: 4 },
-        },
-      }],
-    }])
-    await app.openDocument({
-      format: 'dinkster-workflow', formatVersion: 1, lineage: 'toggle-proof', root: 'g0',
-      graphs: {
-        g0: { id: 'g0', name: 'root', nodes: { occurrence: { id: 'occurrence', type: '#subgraph', values: {} } }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 },
-        subgraph: {
-          id: 'subgraph', name: 'subgraph', nodes: { node: { id: 'node', type: 'ToggleProof', values: {} } }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2,
-          boundary: { inputs: [{ id: 'items', binds: { kind: 'family', node: 'node', port: 'items' } }], outputs: [] },
-        },
-      },
-      view: { graphs: { g0: { nodes: { occurrence: { position: { x: 120, y: 120 } } } }, subgraph: { nodes: { node: { position: { x: 120, y: 120 } } } } } },
-    }, 'Toggle proof')
-    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
-  })
-  await page.waitForFunction(() => {
-    const tab = window.__dinksterTest!.app.activeTab()
-    return tab !== undefined && 'status' in tab.store
-  })
-  const header = await page.evaluate(() => {
-    const renderer = window.__dinksterTest!.renderer!
-    const node = renderer.getScene().nodes.find((item) => item.id === 'occurrence')!
-    const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
-    return { x: rect.left + node.x + node.layout.width / 2, y: rect.top + node.y + node.layout.headerHeight / 2 }
-  })
-  await page.mouse.dblclick(header.x, header.y)
-  await openRailPanel(page, 'Boundary')
-  await expect(page.getByTestId('boundary-panel')).toBeVisible()
-  await page.getByTestId('boundary-pin').click()
-  await page.locator('[data-testid="slot-toggle"][data-slot-path="sub.x"]').click()
-  const parent = page.locator('[data-testid="slot-toggle"][data-slot-path="sub"]')
-  await expect(parent).toHaveAttribute('data-state', 'narrowed')
-  await expect(parent).toHaveAttribute('aria-checked', 'mixed')
-  const beforeEnter = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)
-  await parent.focus()
-  await parent.press('Enter')
-  await expect(parent).toHaveAttribute('aria-checked', 'true')
-  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(beforeEnter + 1)
 })

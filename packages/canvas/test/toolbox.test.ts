@@ -217,12 +217,11 @@ describe('hitTestToolbox', () => {
 
 describe('partialExecutionButtons', () => {
 
-  it('keeps unavailable modes visible and carries their disabled reason', () => {
+  it('keeps unavailable modes visible and carries their refusal reason', () => {
     expect(partialExecutionButtons({ between: 'requires a contiguous multi-node selection' })).toMatchObject([
       { id: 'core.queueUpToHere' },
       {
         id: 'core.queueBetween',
-        disabled: true,
         reason: 'requires a contiguous multi-node selection',
       },
       { id: 'core.queueFromHere' },

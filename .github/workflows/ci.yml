@@ -22,12 +22,12 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  DINKSTER_REF: 97523e2efba67d8fedf1de9f253130e7b80b2f0f
+  DINKSTER_REF: 6d87cfab4b0e45a410a2d27619830e151f0ccb09
 
 jobs:
   fast:
     name: format, lint, types and unit subset
-    needs: [visual, native-startup]
+    needs: [visual, native-startup, unit-tests]
     if: always()
     runs-on: ${{ fromJSON(vars.CI_RUNNERS)[((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) || inputs.simulate-fork) && 'forkLinux' || 'linux'] }}
     timeout-minutes: 10
@@ -37,6 +37,9 @@ jobs:
       - name: Require native startup on ready pull requests
         if: github.event_name == 'pull_request' && !github.event.pull_request.draft
         run: test '${{ needs.native-startup.result }}' = success
+      - name: Require every kept unit test on ready pull requests
+        if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+        run: test '${{ needs.unit-tests.result }}' = success
       - uses: actions/checkout@v4
         with:
           clean: true
@@ -65,11 +68,32 @@ jobs:
       - run: pnpm ci:fast
         env:
           DINKSTER_SOURCE_ROOT: .ci/Dinkster
-      - name: Run every kept unit test on ready pull requests
-        if: github.event_name == 'pull_request' && !github.event.pull_request.draft
-        run: pnpm test
-        env:
-          NODE_OPTIONS: --max-semi-space-size=64
+
+  unit-tests:
+    name: every kept unit test
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    runs-on: ${{ fromJSON(vars.CI_RUNNERS)[github.event.pull_request.head.repo.full_name != github.repository && 'forkLinux' || 'linux'] }}
+    timeout-minutes: 10
+    env:
+      NODE_OPTIONS: --max-semi-space-size=64
+      CUDA_VISIBLE_DEVICES: ""
+      DINKSTER_ACCELERATOR: cpu
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          clean: true
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.28.8
+          dest: ${{ runner.tool_cache }}/setup-pnpm
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
 
   native-startup:
     name: native startup
@@ -144,19 +168,22 @@ jobs:
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-      - name: Cache Playwright browsers
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
       - name: Install Chromium
         timeout-minutes: 3
         run: pnpm --filter @dinkster/e2e exec playwright install chromium
-      - name: Run product screenshots
-        timeout-minutes: 15
-        run: pnpm test:visual
+      - name: Build and validate site screenshots
+        run: pnpm --filter @dinkster/site test:browser --reporter=list
+      - name: Validate production screenshots
+        run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.visual.config.ts --reporter=list
         env:
           DINKSTER_E2E_PORT: "15376"
+          DINKSTER_UI_BUILT: "1"
+      - name: Validate UI screenshots and interactions
+        run: pnpm --filter @dinkster/ui test:browser --reporter=list
+        env:
+          DINKSTER_UI_BUILT: "1"
+      - name: Validate production startup over plain HTTP
+        run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.http.config.ts
       - name: Retain browser failure evidence
         if: failure()
         uses: actions/upload-artifact@v4

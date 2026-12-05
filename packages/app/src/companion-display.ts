@@ -5,14 +5,15 @@
  * BOUND execution's inline output summaries.
  *
  * Provenance rules (architecture: resolved-value display):
- * - literal sources are document-static and ALWAYS exact;
+ * - literal sources from a current evaluation are exact; values retained
+ *   while a newer source evaluation is pending are stale;
  * - producer values on a FROZEN tab are exact - the frozen document IS the
  *   execution's snapshot, so the run's values are the document's values;
  * - producer values on a LIVE tab are exact only when upstream-recipe
  *   provenance PROVES them current (liveExactnessFor: the producer's
  *   transitive input closure compares identical between a fresh compile of
- *   the live document and the run's artifact, under equal schema hashes and
- *   outside both artifacts' random-selector cones); every occurrence
+ *   the live document and the run's artifact, under equal schema hashes);
+ *   every occurrence
  *   contributing the value must pass. Anything unprovable stays
  *   conservatively stale - a previous execution's value must never silently
  *   present itself as current;
@@ -32,13 +33,16 @@
  */
 
 import type { CompanionDisplay, CompanionMap } from '@dinkster/canvas'
+import type { DisplayCompanionSnapshot } from './display-companion-sources.js'
 import {
   companionSourcesOf,
   upstreamRecipesEqual,
   type CompanionTapValueResolver,
+  type CompanionOccurrence,
   type CompanionSourceMap,
   type CompileArtifact,
   type GraphDef,
+  type Json,
   type MirrorEstimateMap,
   type NodeSchema,
   type NodeProgress,
@@ -55,9 +59,7 @@ import {
  * - both artifacts present: a foreign/reconciled run has no recorded prompt
  *   to compare against, and an uncompilable document proves nothing;
  * - equal schemaHash: identical recipes under different registries can
- *   compute different values (node behavior lives in the schema);
- * - random-selector route provenance whenever either artifact rolled a
- *   selector: older artifacts without that proof fail closed.
+ *   compute different values (node behavior lives in the schema).
  *
  * Past the gates, exactness is upstreamRecipesEqual in prompt space: the
  * engine's cache keys are content-derived over the lowered recipe, so an
@@ -68,32 +70,26 @@ export function liveExactnessFor(
   live: CompileArtifact | undefined,
   ran: CompileArtifact | undefined,
 ): ((runtimeId: string) => boolean) | undefined {
+  const standing = recipeStandingFor(live, ran)
+  return standing && ((runtimeId) => standing(runtimeId) === 'same')
+}
+
+/** Whether a runtime node's upstream recipe in a past run equals the current one. */
+export type RecipeStanding = 'same' | 'changed' | 'unknown'
+
+/**
+ * The comparison behind liveExactnessFor, telling a recipe that differs from
+ * one that is the same. Undefined under the same whole-artifact gates.
+ * `ignored` leaves literal inputs out of the comparison (upstreamRecipesEqual).
+ */
+export function recipeStandingFor(
+  live: CompileArtifact | undefined,
+  ran: CompileArtifact | undefined,
+  ignored?: (runtimeId: string, input: string) => boolean,
+): ((runtimeId: string) => RecipeStanding) | undefined {
   if (!live || !ran) return undefined
   if (live.schemaHash !== ran.schemaHash) return undefined
-  const rolled = (a: CompileArtifact) => (a.choices ?? []).some((c) => c.policy === 'random')
-  if ((rolled(live) && live.provenance?.randomSelectorInputs === undefined) ||
-    (rolled(ran) && ran.provenance?.randomSelectorInputs === undefined)) return undefined
-  const randomConeContains = (artifact: CompileArtifact, runtimeId: string): boolean => {
-    const pending = [runtimeId]
-    const seen = new Set<string>()
-    while (pending.length > 0) {
-      const id = pending.pop()!
-      if (seen.has(id)) continue
-      seen.add(id)
-      if ((artifact.provenance?.randomSelectorInputs?.[id]?.length ?? 0) > 0) return true
-      const node = artifact.prompt[id]
-      if (node === undefined) continue
-      for (const input of Object.values(node.inputs)) {
-        if (Array.isArray(input) && input.length === 2 &&
-          typeof input[0] === 'string' && typeof input[1] === 'number') pending.push(input[0])
-      }
-    }
-    return false
-  }
-  return (runtimeId) =>
-    !randomConeContains(live, runtimeId) &&
-    !randomConeContains(ran, runtimeId) &&
-    upstreamRecipesEqual(live.prompt, ran.prompt, runtimeId)
+  return (runtimeId) => upstreamRecipesEqual(live.prompt, ran.prompt, runtimeId, ignored) ? 'same' : 'changed'
 }
 
 export interface CompanionDerivation {
@@ -113,7 +109,7 @@ export interface RecordedProducerDisplayArgs {
    * mapping). Undefined = the view's instance path is unknown: producer
    * lookups abstain entirely.
    */
-  readonly runtimeIdsOf?: ((nodeId: string) => readonly string[]) | undefined
+  readonly runtimeIdsOf?: ((nodeId: string, instancePath?: readonly string[]) => readonly string[]) | undefined
   /**
    * Live-tab exactness oracle (liveExactnessFor): a producer value shows
    * exact (not stale) only when EVERY occurrence that recorded it passes.
@@ -136,20 +132,21 @@ export function recordedProducerDisplay(
   nodeId: string,
   outputId: string,
   requireComplete = false,
+  instancePath?: readonly string[],
 ): CompanionDisplay | undefined {
   if (args.runtimeIdsOf === undefined) return undefined
-  const runtimeIds = args.runtimeIdsOf(nodeId)
-  const recorded = new Set<string | number | boolean>()
+  const runtimeIds = args.runtimeIdsOf(nodeId, instancePath)
+  const recorded = new Map<string, Json>()
   const contributors: string[] = []
   for (const runtimeId of runtimeIds) {
     const aliasedOutput = args.outputAliases?.[runtimeId]?.[outputId] ?? outputId
     const inline = args.execNodes?.[runtimeId]?.outputs?.[aliasedOutput]?.value
     if (inline === undefined) continue
-    recorded.add(inline)
+    recorded.set(JSON.stringify(inline), inline)
     contributors.push(runtimeId)
   }
   if (recorded.size !== 1 || (requireComplete && contributors.length !== runtimeIds.length)) return undefined
-  const value = [...recorded][0]!
+  const value = [...recorded.values()][0]!
   const retained = contributors.some((runtimeId) => args.retainedRuntimeIds?.has(runtimeId) === true)
   const current = contributors.every((runtimeId) =>
     args.frozen ||
@@ -163,6 +160,8 @@ export function recordedProducerDisplay(
 
 export function deriveCompanions(args: RecordedProducerDisplayArgs & {
   readonly def: GraphDef | undefined
+  readonly sourceSnapshot?: DisplayCompanionSnapshot | undefined
+  readonly occurrence?: CompanionOccurrence | undefined
   /** Effective schema default for an unstored widget-tap source. */
   readonly tapValueOf?: CompanionTapValueResolver | undefined
   /** Node schemas carrying exact primitive output-to-input identity declarations. */
@@ -176,9 +175,9 @@ export function deriveCompanions(args: RecordedProducerDisplayArgs & {
    */
   readonly estimates?: MirrorEstimateMap | undefined
 }): CompanionDerivation {
-  const sources = args.def
-    ? companionSourcesOf(args.def, undefined, args.tapValueOf, args.resolveSchema)
-    : new Map()
+  const sources = args.sourceSnapshot?.sources ?? (args.def
+    ? companionSourcesOf(args.def, undefined, args.tapValueOf, args.resolveSchema, args.occurrence)
+    : new Map())
   const companions: Record<string, Record<string, CompanionDisplay>> = {}
   for (const [nodeId, ports] of sources) {
     for (const [portId, source] of ports) {
@@ -186,10 +185,10 @@ export function deriveCompanions(args: RecordedProducerDisplayArgs & {
       if (source.kind === 'literal') {
         display = { value: source.value }
       } else {
-        const estimate = args.frozen
+        const estimate = args.frozen || (source.instancePath !== undefined && JSON.stringify(source.instancePath) !== JSON.stringify(args.occurrence?.instancePath))
           ? undefined
           : args.estimates?.get(source.node)?.outputs[source.output]
-        display = recordedProducerDisplay(args, source.node, source.output)
+        display = recordedProducerDisplay(args, source.node, source.output, false, source.instancePath)
         if (display?.stale === true && estimate !== undefined) {
           display = { value: estimate, state: 'estimate' }
         }
@@ -199,7 +198,9 @@ export function deriveCompanions(args: RecordedProducerDisplayArgs & {
           display = { value: estimate, state: 'estimate' }
         }
       }
-      if (display) (companions[nodeId] ??= {})[portId] = display
+      if (display) (companions[nodeId] ??= {})[portId] = args.sourceSnapshot?.pending
+        ? { value: display.value, stale: true }
+        : display
     }
   }
   return { sources, companions }

@@ -1,4 +1,5 @@
 import type { AssetBrowserItem } from './types.js'
+import { formatByteSize } from '@dinkster/core'
 
 /**
  * The asset picker's persisted grid/list mode key, shared across all its
@@ -6,6 +7,8 @@ import type { AssetBrowserItem } from './types.js'
  * The legacy 'tile' value is decoded as 'grid' by readCollectionViewMode.
  */
 export const VIEW_PREFERENCE_KEY = 'dinkster.assetBrowser.view.v1'
+
+export const missingAssetText = (name: string, backend: string): string => `${name} is missing on ${backend}.`
 
 export function isBrowserPreviewable(item: Pick<AssetBrowserItem, 'kind' | 'mediaType' | 'digest' | 'availability'>): boolean {
   if ((item.availability !== undefined && item.availability !== 'available') || !item.digest || !item.mediaType || !item.mediaType.startsWith('image/')) return false
@@ -27,6 +30,11 @@ export function mediaKindForAccept(accept: readonly string[]): string | undefine
   return accept.every((value) => value.startsWith(`${family}/`)) ? `media/${family}` : undefined
 }
 
+export function assetKindMatches(actual: string, requested: string): boolean {
+  const canonical = (kind: string) => kind === 'model/upscale' ? 'model/upscaler' : kind
+  return requested.endsWith('/*') ? actual.startsWith(requested.slice(0, -1)) : canonical(actual) === canonical(requested)
+}
+
 export function isCompatible(item: AssetBrowserItem, accept: readonly string[], kind?: string): boolean {
   if (item.folder || !item.digest || !item.mediaType) return false
   if (accept.length > 0 && !mediaAcceptsFile(accept, item.mediaType, item.name)) return false
@@ -39,7 +47,7 @@ export function isCompatible(item: AssetBrowserItem, accept: readonly string[], 
     const effectiveKind = item.kind ?? (
       ['image', 'audio', 'video'].includes(mediaFamily) ? `media/${mediaFamily}` : undefined
     )
-    if (!effectiveKind || (kind.endsWith('/*') ? !effectiveKind.startsWith(kind.slice(0, -1)) : effectiveKind !== kind)) return false
+    if (!effectiveKind || !assetKindMatches(effectiveKind, kind)) return false
   }
   return true
 }
@@ -78,9 +86,27 @@ export function assetSourcesStatus(sources: readonly unknown[] | undefined, erro
   return sources.length === 0 ? 'empty' : 'ready'
 }
 
-export function formatSize(size?: number): string {
-  if (size === undefined) return 'unknown'
-  if (size < 1024) return `${size} B`
-  if (size < 1048576) return `${(size / 1024).toFixed(size < 10240 ? 1 : 0)} KiB`
-  return `${(size / 1048576).toFixed(size < 10485760 ? 1 : 0)} MiB`
+/** Both the chooser entry point and import validation use the opened engine's policy. */
+export function assetUploadPolicy(kind: string | undefined, limits: Readonly<Record<string, number>> | null | undefined): {
+  readonly maxBytes: number | undefined
+  readonly label: string | undefined
+} {
+  const media = kind === 'media/image' || kind === 'media/audio' || kind === 'media/video' || kind === 'media/model3d'
+  const gibibyte = 1024 * 1024 * 1024
+  const legacyMaxBytes = kind === 'media/image' ? 256 * 1024 * 1024
+    : media || kind === 'data/latent' ? gibibyte : 16 * 1024 * 1024
+  const maxBytes = limits === null ? undefined : limits === undefined ? legacyMaxBytes
+    : limits[media || kind === 'data/latent' ? kind! : 'generic']
+  const label = maxBytes === undefined || (limits === undefined && kind?.startsWith('model/') === true)
+    ? undefined : formatByteSize(maxBytes)
+  return { maxBytes, label }
+}
+
+/** This policy applies to byte uploads, not authorized native copies or mounted files. */
+export function assetUploadSizeProblem(file: Pick<File, 'name' | 'size'>, kind: string | undefined, policy: ReturnType<typeof assetUploadPolicy>): string | undefined {
+  if (policy.maxBytes === undefined || file.size <= policy.maxBytes) return undefined
+  const files = kind === 'media/image' ? 'images' : kind === 'media/video' ? 'videos'
+    : kind === 'media/audio' ? 'audio files' : kind === 'media/model3d' ? '3D models'
+      : kind === 'data/latent' ? 'latents' : 'files'
+  return `${file.name} is ${formatByteSize(file.size)}. This engine takes ${files} up to ${policy.label ?? formatByteSize(policy.maxBytes)}. Its owner can turn on No upload size limit.`
 }

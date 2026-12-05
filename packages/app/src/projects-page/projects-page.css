@@ -1,0 +1,48 @@
+/* The page sits where the editor's workspace sits, inside the editor's frame. */
+.projects-page-body { position: relative; display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; background: transparent; }
+.projects-page-body > .dinkster-message { margin: var(--dinkster-space-12) var(--dinkster-space-24) 0; }
+.projects-library-error-banner {
+  position: absolute;
+  top: var(--dinkster-space-12);
+  left: min(368px, 35%);
+  right: 0;
+  z-index: 6;
+  display: flex;
+  justify-content: center;
+  padding-inline: var(--dinkster-space-24);
+  pointer-events: none;
+}
+.projects-page-body:not(:has(.dinkster-projects:not([data-list='none']))) > .projects-library-error-banner {
+  left: 0;
+}
+@media (max-width: 900px) {
+  .projects-library-error-banner { left: 0; }
+}
+.projects-library-error-banner > .dinkster-message {
+  background: var(--dinkster-surface-raised);
+  border: var(--dinkster-border-width) solid var(--dinkster-border-subtle);
+  box-shadow: var(--dinkster-elevation-high);
+  pointer-events: auto;
+}
+.projects-page-count { margin-left: auto; }
+/* The editor's connection item is a compact ghost button; this keeps its box so the dot and name sit where the editor's do. */
+.projects-page-status { display: inline-flex; align-items: center; gap: var(--dinkster-space-4); padding: 0 var(--dinkster-space-4); border: 1px solid transparent; }
+[data-testid='topbar-search'][aria-disabled='true'] { opacity: var(--dinkster-interaction-disabled-opacity); cursor: default; }
+/* First run: the setup command, as wide as the round one setup form. */
+.projects-page-setup { width: min(100%, 560px); }
+.projects-page-first-run { flex: 1; min-height: 0; padding: var(--dinkster-space-24); overflow: auto; }
+.projects-page-content { flex: 1; min-height: 0; }
+.projects-page-detail { display: flex; flex-direction: column; gap: var(--dinkster-space-24); }
+.installations-page-detail:has(> .dinkster-panel-message) { gap: var(--dinkster-space-16); }
+/* Like Projects, the facts sit 16px under the header; here they are inside their loading region. */
+.installations-page-detail > .dinkster-project-header + .dinkster-page-load { margin-top: calc(-1 * var(--dinkster-space-8)); }
+.dinkster-projects-detail .setup-host { height: auto; grid-template-columns: minmax(0, 1fr); grid-template-rows: max-content; }
+.dinkster-projects-detail .setup-host > :first-child { grid-row: 1; }
+.dinkster-project-header + .setup-host { margin-top: calc(-1 * var(--dinkster-space-8)); }
+@container project-detail (max-width: 640px) {
+  .setup-facts { grid-template-columns: minmax(0, 1fr); gap: var(--dinkster-space-12); }
+  .setup-facts-rows { grid-template-columns: minmax(0, 1fr); gap: var(--dinkster-space-4); }
+  .setup-facts-rows dt:not(:first-child) { margin-top: var(--dinkster-space-12); }
+  .setup-facts-rows dd { grid-template-columns: minmax(0, 1fr) auto; gap: var(--dinkster-space-4) var(--dinkster-space-12); }
+  .setup-facts-rows dd > span { grid-column: 1 / -1; }
+}

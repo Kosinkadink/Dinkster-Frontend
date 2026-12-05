@@ -1,0 +1,69 @@
+import {
+  asNodeId, companionSourcesOf, documentNodeResolver, documentResolver, schemaForEditorRole, storedNumberFixes, storedRuleFixes,
+  storedSaveTargetFixes, subgraphDefIdOf,
+  type ActionViewHost, type CompanionSourceMap, type NodeSchema, type SchemaResolver, type StepPlace, type StoredProblemFix,
+  type StoredSaveTargetFix, type WorkflowDocument,
+} from '@dinkster/core'
+
+export interface WorkflowProblemInput {
+  readonly document: WorkflowDocument
+  readonly schemas: ReadonlyMap<string, NodeSchema>
+  readonly typeDisplayNames: SchemaResolver['typeDisplayNames']
+  readonly typeAcceptance: ReturnType<NonNullable<SchemaResolver['typeAcceptance']>>
+  readonly numbersOnly?: boolean
+}
+
+export interface WorkflowProblems {
+  readonly fixes: readonly StoredProblemFix[]
+  readonly saveTargets: readonly StoredSaveTargetFix[]
+  readonly companions: ReadonlyMap<string, CompanionSourceMap>
+}
+
+export function scanWorkflowProblems(input: WorkflowProblemInput, reads: Pick<ActionViewHost, 'lookupAnswers' | 'fileFacts'>): WorkflowProblems {
+  const { document, schemas, numbersOnly = false } = input
+  const base = Object.assign((type: string) => schemas.get(type), {
+    forEditorRole: (role: string) => schemaForEditorRole(schemas.values(), role),
+    typeDisplayNames: input.typeDisplayNames,
+    typeAcceptance: () => input.typeAcceptance,
+  })
+  const resolve = documentResolver(document, base)
+  const resolveNode = documentNodeResolver(document, base)
+  const host: ActionViewHost = {
+    ...reads,
+    schemaResolverFor: () => resolve,
+    schemaOf: (_, graph, node, path) => resolveNode(graph, node, path?.map(asNodeId)),
+  }
+  function *visit(graphId: string, instancePath: readonly string[], ancestors: ReadonlySet<string>): Generator<StepPlace> {
+    if (ancestors.has(graphId)) return
+    for (const node of Object.values(document.graphs[graphId]?.nodes ?? {})) {
+      yield { graphId, nodeId: node.id, instancePath }
+      const child = subgraphDefIdOf(node.type)
+      if (child !== undefined) yield *visit(child, [...instancePath, node.id], new Set([...ancestors, graphId]))
+    }
+  }
+  function *places(): Generator<StepPlace> {
+    yield *visit(document.root, [], new Set())
+    for (const graph of Object.keys(document.graphs)) if (graph !== document.root) yield *visit(graph, [], new Set())
+  }
+  const fixes = new Map<string, StoredProblemFix>()
+  const saveTargets = new Map<string, StoredSaveTargetFix>()
+  const companions = new Map<string, CompanionSourceMap>()
+  const occurrenceCauses = new Set<string>()
+  for (const place of places()) {
+    const occurrence = JSON.stringify([place.graphId, place.instancePath ?? []])
+    if (!numbersOnly && !companions.has(occurrence)) companions.set(occurrence, companionSourcesOf(document.graphs[place.graphId]!,
+      undefined, undefined, resolve, { document, instancePath: place.instancePath ?? [] }))
+    for (const fix of [...storedNumberFixes(document, place, host), ...(numbersOnly ? [] : storedRuleFixes(document, place, host))]) {
+      const cause = JSON.stringify([place.graphId, place.nodeId, fix.kind, fix.kind === 'rule' ? fix.rule : fix.valueKey, fix.stamp])
+      if (place.instancePath?.length) occurrenceCauses.add(cause)
+      else if (place.graphId !== document.root && occurrenceCauses.has(cause)) continue
+      const key = JSON.stringify([place.graphId, place.instancePath ?? [], place.nodeId, fix.kind, fix.kind === 'rule' ? fix.rule : fix.valueKey])
+      if (!fixes.has(key)) fixes.set(key, fix)
+    }
+    for (const fix of numbersOnly ? [] : storedSaveTargetFixes(document, place, host, new Set())) {
+      const key = JSON.stringify([place.graphId, place.instancePath, place.nodeId, fix.valueKey])
+      if (!saveTargets.has(key)) saveTargets.set(key, fix)
+    }
+  }
+  return { fixes: [...fixes.values()], saveTargets: [...saveTargets.values()], companions }
+}

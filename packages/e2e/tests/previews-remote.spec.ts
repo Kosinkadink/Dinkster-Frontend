@@ -9,7 +9,7 @@
  * specs assert the real scoped-client behavior (dedupe, cache, refresh,
  * failure) without depending on any particular backend endpoint.
  */
-import { expect, test, type Page } from './fixtures.js'
+import { expect, test, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 
 const xy = (p: { x: number; y: number }): [number, number] => [p.x, p.y]
@@ -172,7 +172,7 @@ async function openRemoteWorkflow(page: Page): Promise<void> {
         category: 'test',
         source: 'v3',
         isOutputNode: false,
-        items: [remoteCombo('model'), { kind: 'output', id: 'out0', type: { kind: 'concrete', name: 'IMAGE' } }],
+        body: [remoteCombo('model'), { kind: 'output', id: 'out0', type: { kind: 'concrete', name: 'IMAGE' } }],
       },
       {
         type: 'StaticComboTest',
@@ -180,7 +180,7 @@ async function openRemoteWorkflow(page: Page): Promise<void> {
         category: 'test',
         source: 'v3',
         isOutputNode: false,
-        items: [
+        body: [
           {
             kind: 'input',
             id: 'mode',
@@ -227,6 +227,10 @@ async function openRemoteWorkflow(page: Page): Promise<void> {
       'Remote',
     )
   }, REMOTE_ROUTE)
+  await waitForWorkspaceReady(page)
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.map((node) => node.id).sort(),
+  )).toEqual(['r0', 'r1', 's0'])
   await identityViewport(page)
 }
 
@@ -244,14 +248,13 @@ test('remote combo loads options through the scoped client and commits the pick'
   await openRemoteWorkflow(page)
 
   await page.mouse.click(...xy(await widgetPoint(page, 'r0', 'model')))
-  const dropdown = page.getByTestId('combo-dropdown')
-  await expect(dropdown).toHaveAttribute('data-remote', 'ready')
+  const dropdown = page.locator('[data-editor-surface="in-row-list"]')
+  await expect(dropdown).toHaveAttribute('data-lookup', 'ready')
   await dropdown.getByRole('option', { name: 'b.safetensors' }).click()
 
-  const value = await page.evaluate(
+  await expect.poll(() => page.evaluate(
     () => window.__dinksterTest!.app.activeTab()!.store.doc.graphs['g0']!.nodes['r0']!.values['model'],
-  )
-  expect(value).toBe('b.safetensors')
+  )).toBe('b.safetensors')
   expect(remote.count()).toBe(1)
 })
 
@@ -260,17 +263,17 @@ test('nodes sharing one route cause one request; refresh bypasses the cache', as
   await openRemoteWorkflow(page)
 
   await page.mouse.click(...xy(await widgetPoint(page, 'r0', 'model')))
-  await expect(page.getByTestId('combo-dropdown')).toHaveAttribute('data-remote', 'ready')
+  await expect(page.locator('[data-editor-surface="in-row-list"]')).toHaveAttribute('data-lookup', 'ready')
   await page.keyboard.press('Escape')
-  await expect(page.getByTestId('combo-dropdown')).not.toBeVisible()
+  await expect(page.locator('[data-editor-surface="in-row-list"]')).not.toBeVisible()
 
   // Second node, same route: served from the scoped-client cache.
   await page.mouse.click(...xy(await widgetPoint(page, 'r1', 'model')))
-  await expect(page.getByTestId('combo-dropdown')).toHaveAttribute('data-remote', 'ready')
+  await expect(page.locator('[data-editor-surface="in-row-list"]')).toHaveAttribute('data-lookup', 'ready')
   expect(remote.count()).toBe(1)
 
   // Explicit refresh re-fetches.
-  await page.getByTestId('remote-refresh').click()
+  await page.locator('[data-editor-surface="in-row-list"]').getByRole('button', { name: 'Refresh', exact: true }).click()
   await expect.poll(() => remote.count()).toBe(2)
 })
 
@@ -279,9 +282,9 @@ test('remote failure is visible and never corrupts the stored value', async ({ p
   await openRemoteWorkflow(page)
 
   await page.mouse.click(...xy(await widgetPoint(page, 'r0', 'model')))
-  const dropdown = page.getByTestId('combo-dropdown')
-  await expect(dropdown).toHaveAttribute('data-remote', 'unavailable')
-  await expect(dropdown.getByText('remote options unavailable', { exact: true })).toBeVisible()
+  const dropdown = page.locator('[data-editor-surface="in-row-list"]')
+  await expect(dropdown).toHaveAttribute('data-lookup', 'unavailable')
+  await expect(dropdown.getByText('Could not load options', { exact: true })).toBeVisible()
 
   await page.keyboard.press('Escape')
   const value = await page.evaluate(
@@ -295,44 +298,42 @@ test('remote combo: type-to-filter plus Enter commits the highlighted option', a
   await openRemoteWorkflow(page)
 
   await page.mouse.click(...xy(await widgetPoint(page, 'r0', 'model')))
-  await expect(page.getByTestId('combo-dropdown')).toHaveAttribute('data-remote', 'ready')
-  const search = page.getByTestId('combo-search')
+  await expect(page.locator('[data-editor-surface="in-row-list"]')).toHaveAttribute('data-lookup', 'ready')
+  const search = page.locator('[data-editor-surface="in-row-list"] input')
   // Typing resets the highlight to the first filtered option; Enter takes it.
   await search.fill('be')
   await search.press('Enter')
-  let value = await page.evaluate(
+  await expect.poll(() => page.evaluate(
     () => window.__dinksterTest!.app.activeTab()!.store.doc.graphs['g0']!.nodes['r0']!.values['model'],
-  )
-  expect(value).toBe('beta.safetensors')
+  )).toBe('beta.safetensors')
 
   // Arrow keys move the highlight through the (cached) remote options.
   await page.mouse.click(...xy(await widgetPoint(page, 'r0', 'model')))
-  await expect(page.getByTestId('combo-dropdown')).toHaveAttribute('data-remote', 'ready')
+  await expect(page.locator('[data-editor-surface="in-row-list"]')).toHaveAttribute('data-lookup', 'ready')
   await search.press('ArrowDown')
   await search.press('ArrowDown')
   await search.press('Enter')
-  value = await page.evaluate(
+  await expect.poll(() => page.evaluate(
     () => window.__dinksterTest!.app.activeTab()!.store.doc.graphs['g0']!.nodes['r0']!.values['model'],
-  )
-  expect(value).toBe('gamma.safetensors')
+  )).toBe('gamma.safetensors')
 })
 
-test('remote combo: blur does not commit or close the anchored popover', async ({ page }) => {
+test('remote combo: blur does not commit or close the in-row list', async ({ page }) => {
   interceptRemote(page, ['alpha.safetensors', 'beta.safetensors'])
   await openRemoteWorkflow(page)
 
   await page.mouse.click(...xy(await widgetPoint(page, 'r0', 'model')))
-  await expect(page.getByTestId('combo-dropdown')).toHaveAttribute('data-remote', 'ready')
-  const search = page.getByTestId('combo-search')
+  await expect(page.locator('[data-editor-surface="in-row-list"]')).toHaveAttribute('data-lookup', 'ready')
+  const search = page.locator('[data-editor-surface="in-row-list"] input')
   await search.fill('beta')
   await search.blur()
-  await expect(page.getByTestId('combo-dropdown')).toBeVisible()
+  await expect(search).toBeVisible()
   const value = await page.evaluate(
     () => window.__dinksterTest!.app.activeTab()!.store.doc.graphs['g0']!.nodes['r0']!.values['model'],
   )
   expect(value).toBe('old.safetensors')
   await page.keyboard.press('Escape')
-  await expect(page.getByTestId('combo-dropdown')).not.toBeVisible()
+  await expect(search).not.toBeVisible()
 })
 
 test('a slow response for a closed remote editor never hijacks the next combo (stale-response race)', async ({ page }) => {
@@ -345,20 +346,33 @@ test('a slow response for a closed remote editor never hijacks the next combo (s
   })
   await openRemoteWorkflow(page)
 
-  // Open the remote combo: stuck loading. Close it and open the STATIC one.
+  // A second consumer keeps the shared request alive after the editor closes.
+  const requested = page.waitForRequest((request) => request.url().includes(REMOTE_ROUTE))
+  const sharedAnswer = page.evaluate((route) => {
+    const app = window.__dinksterTest!.app
+    return app.backendForTab(app.activeTab()!).scopedClient.remoteChoices(route)
+  }, REMOTE_ROUTE)
+  const request = await requested
   await page.mouse.click(...xy(await widgetPoint(page, 'r0', 'model')))
-  const dropdown = page.getByTestId('combo-dropdown')
-  await expect(dropdown).toHaveAttribute('data-remote', 'loading')
+  const dropdown = page.locator('[data-editor-surface="in-row-list"][data-lookup="loading"]')
+  await expect(dropdown.getByRole('combobox')).toBeVisible()
   await page.keyboard.press('Escape')
   await page.mouse.click(...xy(await widgetPoint(page, 's0', 'mode')))
-  await expect(dropdown).toHaveAttribute('data-remote', 'static')
+  const staticList = page.locator('[data-editor-surface="in-row-list"]')
+  await expect(staticList).toHaveAttribute('data-lookup', 'static')
+  await expect(staticList.getByRole('combobox', { name: 'mode', exact: true })).toBeFocused()
+  await expect(staticList.getByRole('option')).toHaveText(['alpha', 'beta'])
 
-  // The late response lands now. The request token was invalidated when the
-  // static editor opened, so the result must be dropped, not published.
+  // The shared consumer receives the late answer, but the closed editor must
+  // not publish it into the static editor.
   release()
-  await page.waitForTimeout(150)
-  await expect(dropdown).toHaveAttribute('data-remote', 'static')
-  await expect(dropdown.getByRole('option')).toHaveText(['alpha', 'beta'])
+  const response = await request.response()
+  expect(response).not.toBeNull()
+  expect(await response!.finished()).toBeNull()
+  expect(await sharedAnswer).toEqual(['late.safetensors'])
+  await expect(dropdown).not.toBeVisible()
+  await expect(staticList.getByRole('combobox', { name: 'mode', exact: true })).toBeFocused()
+  await expect(staticList.getByRole('option')).toHaveText(['alpha', 'beta'])
 })
 
 test('an empty remote payload is READY with zero options, not an error', async ({ page }) => {
@@ -366,9 +380,11 @@ test('an empty remote payload is READY with zero options, not an error', async (
   await openRemoteWorkflow(page)
 
   await page.mouse.click(...xy(await widgetPoint(page, 'r0', 'model')))
-  const dropdown = page.getByTestId('combo-dropdown')
-  await expect(dropdown).toHaveAttribute('data-remote', 'ready')
-  await expect(dropdown.getByRole('option', { name: 'old.safetensors' })).toBeVisible()
+  const dropdown = page.locator('[data-editor-surface="in-row-list"]')
+  await expect(dropdown).toHaveAttribute('data-lookup', 'ready')
+  await expect(dropdown.getByRole('option')).toHaveCount(0)
+  await expect(dropdown.getByText('No options available', { exact: true })).toBeVisible()
+  await expect(dropdown.locator('.dinkster-canvas-side-problem')).toContainText('Not in the current list')
   await page.keyboard.press('Escape')
   const value = await page.evaluate(
     () => window.__dinksterTest!.app.activeTab()!.store.doc.graphs['g0']!.nodes['r0']!.values['model'],
@@ -382,9 +398,9 @@ test('a malformed (non-array) remote payload is a visible failure that preserves
   await openRemoteWorkflow(page)
 
   await page.mouse.click(...xy(await widgetPoint(page, 'r0', 'model')))
-  const dropdown = page.getByTestId('combo-dropdown')
-  await expect(dropdown).toHaveAttribute('data-remote', 'unavailable')
-  await expect(dropdown.getByText('remote options unavailable', { exact: true })).toBeVisible()
+  const dropdown = page.locator('[data-editor-surface="in-row-list"]')
+  await expect(dropdown).toHaveAttribute('data-lookup', 'unavailable')
+  await expect(dropdown.getByText('Could not load options', { exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
   const value = await page.evaluate(
     () => window.__dinksterTest!.app.activeTab()!.store.doc.graphs['g0']!.nodes['r0']!.values['model'],

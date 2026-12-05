@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
+import { asConnectionId } from '@dinkster/core'
+import { DinksterConnection, type WebSocketLike } from '@dinkster/client'
 import { RemoteNodeCatalog } from '../src/node-catalog.js'
 
 const prefix = 'https://registry.example/static'
@@ -7,13 +9,13 @@ const pack = 'image-tools'
 const path = 'packs/image-tools/1.10.0/schemas.json'
 const schemaBody = (changes: Record<string, unknown> = {}) => JSON.stringify({
   packName: pack, version: '1.10.0', schemas: [{
-    nodeType: 'image.resize', schemaVersion: 3, schemaWireVersion: 1, schemaSignature: 'resize-signature', role: 'compute',
+    nodeType: 'image.resize', schemaVersion: 3, schemaWireVersion: 2, schemaSignature: 'resize-signature', role: 'compute',
     schema: {
-      schemaVersion: 1, version: 3, displayName: 'Resize Image', category: 'image/transform', searchTerms: ['resample'],
-      interface: [
-        { role: 'input', id: 'image', type: { kind: 'concrete', types: ['IMAGE'] }, required: true },
-        { role: 'input', id: 'width', type: { kind: 'concrete', types: ['INT'] }, required: true, default: 768, widget: { type: 'INT', min: 1, max: 4096 } },
-        { role: 'output', id: 'result', type: { kind: 'concrete', types: ['IMAGE'] } },
+      schemaVersion: 2, version: 3, displayName: 'Resize Image', category: 'image/transform', searchTerms: ['resample'],
+      body: [
+        { kind: 'input', id: 'image', type: { kind: 'concrete', types: ['IMAGE'] }, required: true },
+        { kind: 'input', id: 'width', type: { kind: 'concrete', types: ['INT'] }, required: true, default: 768, widget: { type: 'INT', min: 1, max: 4096 } },
+        { kind: 'output', id: 'result', type: { kind: 'concrete', types: ['IMAGE'] } },
       ],
     },
   }], ...changes,
@@ -44,14 +46,14 @@ describe('static first-party node catalog', () => {
     expect(copied).toEqual(live)
     expect(live).toHaveLength(1)
     expect(live[0]!.schema).toMatchObject({ type: 'image.resize', pack, displayName: 'Resize Image', searchTerms: ['resample'] })
-    expect(live[0]!.schema.items).toMatchObject([
+    expect(live[0]!.schema.body).toMatchObject([
       { kind: 'input', id: 'image' }, { kind: 'input', id: 'width', widget: { widgetType: 'INT', default: 768 } }, { kind: 'output', id: 'result' },
     ])
     expect(live[0]!.pack.platforms).toEqual(['linux', 'darwin'])
     expect(mirrorFetch.mock.calls.map(([url]) => url)).toEqual([`${mirror}/schemas/index.json`, `${mirror}/${path}`])
   })
 
-  it('revalidates cached bodies with ETags, reads them immediately offline, and isolates mirror caches', async () => {
+  it('revalidates the index but reuses immutable schemas across refreshes and catalog instances', async () => {
     const cache = storage()
     const fetchFn = serve(prefix)
     const catalog = new RemoteNodeCatalog(`${prefix}/`, cache, fetchFn)
@@ -60,8 +62,11 @@ describe('static first-party node catalog', () => {
     fetchFn.mockImplementation(async () => new Response(null, { status: 304 }))
     expect(await catalog.refresh()).toEqual(first)
     expect(fetchFn.mock.calls.slice(2).map(([, init]) => init?.headers)).toEqual([
-      { 'If-None-Match': '"index-1"' }, { 'If-None-Match': '"schema-1"' },
+      { 'If-None-Match': '"index-1"' },
     ])
+    const reopened = await new RemoteNodeCatalog(prefix, cache, fetchFn).refresh()
+    expect(reopened[0]!.schema).toBe(first[0]!.schema)
+    expect(fetchFn.mock.calls.filter(([url]) => url === `${prefix}/${path}`)).toHaveLength(1)
     fetchFn.mockRejectedValue(new TypeError('offline'))
     expect(await new RemoteNodeCatalog(prefix, cache, fetchFn).refresh()).toEqual(first)
     expect(await new RemoteNodeCatalog('https://different.example/static', cache, fetchFn).refresh()).toEqual([])
@@ -69,10 +74,15 @@ describe('static first-party node catalog', () => {
   })
 
   it('rejects mismatched or malformed schema bodies even when a matching digest is advertised', async () => {
-    for (const body of [schemaBody({ packName: 'other-pack' }), schemaBody({ version: '2.0.0' }), schemaBody({ schemas: [{ nodeType: 'bad', schemaWireVersion: 99 }] }), schemaBody({ schemas: [{ nodeType: 'bad', schemaVersion: 1, schemaWireVersion: 1, schemaSignature: 'x', schema: { interface: 'invalid' } }] })]) {
-      const catalog = new RemoteNodeCatalog(prefix, storage(), serve(prefix, indexBody(body), body))
+    for (const body of [schemaBody({ packName: 'other-pack' }), schemaBody({ version: '2.0.0' }), schemaBody({ schemas: [{ nodeType: 'bad', schemaWireVersion: 99 }] }), schemaBody({ schemas: [{ nodeType: 'bad', schemaVersion: 1, schemaWireVersion: 2, schemaSignature: 'x', schema: { body: 'invalid' } }] })]) {
+      const fetchFn = serve(prefix, indexBody(body), body)
+      const cache = storage()
+      const catalog = new RemoteNodeCatalog(prefix, cache, fetchFn)
       expect(await catalog.refresh()).toEqual([])
       expect(catalog.cached()).toEqual([])
+      expect(await catalog.refresh()).toEqual([])
+      expect(await new RemoteNodeCatalog(prefix, cache, fetchFn).refresh()).toEqual([])
+      expect(fetchFn.mock.calls.filter(([url]) => url === `${prefix}/${path}`)).toHaveLength(1)
     }
     expect(await new RemoteNodeCatalog(prefix, storage(), serve(prefix, indexBody(), schemaBody({ version: '2.0.0' }))).refresh()).toEqual([])
   })
@@ -104,15 +114,27 @@ describe('static first-party node catalog', () => {
     expect(catalog.cached()).toEqual([])
   })
 
-  it('coalesces concurrent refreshes and ignores storage failures', async () => {
-    const fetchFn = serve(prefix)
+  it('shares immutable files with import metadata during concurrent refreshes and ignores storage failures', async () => {
+    const catalogFetch = serve(prefix)
+    const fetchFn = vi.fn<typeof fetch>(async (url, init) => String(url).endsWith('/replacements/index.json')
+      ? new Response(JSON.stringify({ schemaVersion: 1, items: [{ from: 'ResizeImage', candidates: [{
+        pack, version: '1.10.0', target: 'image.resize',
+        rule: { from: 'ResizeImage', cases: [{ to: 'image.resize', inputs: {}, outputs: {} }] },
+      }] }] })) : catalogFetch(url, init))
+    const connection = new DinksterConnection({ id: asConnectionId('importer'), baseUrl: '/engine', clientId: 'importer',
+      registryStaticUrl: () => prefix, fetchFn, webSocketFactory: () => ({}) as WebSocketLike })
     const cache = { getItem: () => { throw new Error('blocked') }, setItem: () => { throw new Error('full') } }
     const catalog = new RemoteNodeCatalog(prefix, cache, fetchFn)
     const a = catalog.refresh()
     const b = catalog.refresh()
     expect(a).toBe(b)
-    expect(await a).toHaveLength(1)
-    expect(fetchFn).toHaveBeenCalledTimes(2)
+    const [first, second, translations] = await Promise.all([a, new RemoteNodeCatalog(prefix, cache, fetchFn).refresh(), connection.fetchComfyTranslations()])
+    expect(first).toHaveLength(1)
+    expect(second).toEqual(first)
+    expect(second[0]!.schema).toBe(first[0]!.schema)
+    expect(translations[0]!.schema.type).toBe('image.resize')
+    expect(await connection.fetchComfyTranslations()).toEqual(translations)
+    expect(fetchFn.mock.calls.filter(([url]) => url === `${prefix}/${path}`)).toHaveLength(1)
     expect(await new RemoteNodeCatalog('', cache, fetchFn).refresh()).toEqual([])
   })
   it('accepts canonical epoch versions and stops oversized streamed responses without replacing valid cache', async () => {

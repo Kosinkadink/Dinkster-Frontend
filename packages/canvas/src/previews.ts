@@ -3,6 +3,8 @@
  * show; layout owns the in-body region that drawing and hit-testing share.
  */
 
+import { canvasPaintTokens } from './tokens.js'
+
 /** Ring-addressed live animation cycled by the render loop. */
 export interface NodePreviewAnimation {
   /** Ring slot -> decoded frame; undefined slots have not arrived yet. */
@@ -79,10 +81,17 @@ export interface NodePreview {
   readonly height?: number
   readonly status?: 'loading' | 'unavailable' | 'failed'
   readonly statusMessage?: string
+  readonly statusCaption?: string
+  /** Keep the initial file's picture space fixed while its selection and decode finish. */
+  readonly reservePanel?: true
   /** Total image count for a list or pageable execution output. */
   readonly count?: number
   /** Zero-based page for a pageable execution output. */
   readonly index?: number
+  /** Space below the picture for the host's saved-file caption strip. */
+  readonly savedCaptionHeight?: number
+  /** The host draws this picture's stepping, Download and Open in its caption row. */
+  readonly captionControls?: true
   /** Recipe-proven imagery retained from an older run, or a locally
    * computed mirror estimate standing in until real output arrives. */
   readonly state?: 'cached' | 'estimate'
@@ -94,16 +103,46 @@ export type PreviewMap = Readonly<Record<string, NodePreview>>
 /** One unambiguous text or scalar result projected into a node body. */
 export interface NodeOutputText {
   readonly text: string
+  /** Generated facts about a value, rather than the value's own text. */
+  readonly summary?: true
+  /** Reserve the result box without claiming that an unknown value is empty. */
+  readonly unknown?: true
   /** Existing execution value is no longer proven current for this document. */
   readonly stale?: true
-  /** Value computed locally from a schema-declared mirror, not executed. */
-  readonly estimate?: true
   /** A schema-declared mirror could not render the current value. */
   readonly error?: true
 }
 
 /** node id -> automatic Standard-view text or scalar result surface. */
 export type OutputTextMap = Readonly<Record<string, NodeOutputText>>
+
+/**
+ * What a minimized node shows in its folded caption row: real content only. A
+ * decoded picture the canvas paints (an image or a 3D model's poster) comes
+ * before a recorded text result. A pending or unavailable preview, or a ready
+ * audio or video player (hidden while minimized), is not content to show.
+ */
+export function minimizedStripContent(
+  preview: NodePreview | undefined,
+  text: NodeOutputText | undefined,
+): 'picture' | 'text' | undefined {
+  if (preview?.image !== undefined && preview.status === undefined &&
+      !(preview.src !== undefined && (preview.kind === 'video' || preview.kind === 'audio'))) return 'picture'
+  return text === undefined ? undefined : 'text'
+}
+
+/**
+ * True when a preview has something to open under its caption row: a
+ * decoded picture, or a ready video, audio or 3D player the host mounts. A
+ * pending or failed preview is only its caption row, which says so, except
+ * for an executed output (it has a page index) or a list, whose host
+ * controls (the pager, the output viewer, the original's download) need the
+ * panel to stay.
+ */
+export function previewHasPanel(preview: NodePreview): boolean {
+  return (preview.status === undefined && (preview.image !== undefined || preview.src !== undefined)) ||
+    preview.reservePanel === true || preview.index !== undefined || (preview.count ?? 0) > 1 || preview.download !== undefined
+}
 
 export interface PreviewRect {
   readonly x: number
@@ -112,16 +151,16 @@ export interface PreviewRect {
   readonly height: number
 }
 
-/** Reserve a bottom caption while retaining a distinct media region. */
+/** Split a preview into its top caption and media, reserving any bottom strip. */
 export function splitPreviewRect(
   rect: PreviewRect,
   captionHeight: number,
+  footerHeight = 0,
 ): { readonly media: PreviewRect; readonly caption: PreviewRect } {
   const height = Math.max(0, Math.min(rect.height, captionHeight))
-  const mediaHeight = rect.height - height
   return {
-    media: { ...rect, height: mediaHeight },
-    caption: { x: rect.x, y: rect.y + mediaHeight, width: rect.width, height },
+    media: { x: rect.x, y: rect.y + height, width: rect.width, height: Math.max(0, rect.height - height - footerHeight) },
+    caption: { x: rect.x, y: rect.y, width: rect.width, height },
   }
 }
 
@@ -161,4 +200,42 @@ export function containRect(rect: PreviewRect, preview: NodePreview): PreviewRec
   const w = width * scale
   const h = height * scale
   return { x: rect.x + (rect.width - w) / 2, y: rect.y + (rect.height - h) / 2, width: w, height: h }
+}
+
+/** Fit the drawing without changing the search preview's surrounding text. */
+export function searchNodePreviewViewport(node: { readonly width: number; readonly height: number }, width: number, height = Infinity) {
+  const { inset, maxScale } = canvasPaintTokens.preview.search
+  const scale = Math.min(maxScale, Math.max(1, width - inset * 2) / node.width, Math.max(1, height - inset * 2) / node.height)
+  return {
+    width,
+    height: Math.ceil(node.height * scale + inset * 2),
+    x: (width - node.width * scale) / 2,
+    y: inset,
+    scale,
+  }
+}
+
+/**
+ * Geometry of a picture's caption row when the host draws its controls:
+ * where they may start (after the arrow and "Preview" label), and how wide
+ * the chevrons, count and icon buttons are together. Widths of text come
+ * from `labelWidth` and `countWidth`, measured in the caption's fonts.
+ */
+export function pictureCaptionControls(
+  captionHeight: number,
+  labelWidth: number,
+  parts: { readonly countWidth?: number | undefined; readonly download: boolean; readonly open: boolean },
+): { readonly start: number; readonly width: number } {
+  const caption = canvasPaintTokens.preview.caption
+  const controls = caption.controls
+  const button = captionHeight - controls.buttonInset * 2
+  const items = [
+    ...(parts.countWidth === undefined ? [] : [button, parts.countWidth + controls.countPadding * 2, button]),
+    ...(parts.download ? [button] : []),
+    ...(parts.open ? [button] : []),
+  ]
+  return {
+    start: caption.padLeft + canvasPaintTokens.node.section.arrowHalfWidth * 2 + caption.gap + labelWidth + caption.gap,
+    width: items.reduce((sum, item) => sum + item, 0) + Math.max(0, items.length - 1) * controls.gap + controls.buttonInset,
+  }
 }

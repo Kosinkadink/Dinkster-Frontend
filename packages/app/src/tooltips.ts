@@ -1,191 +1,103 @@
-import { defaultTokens, presentedType, typeIdDisplayLabel } from '@dinkster/canvas'
-import { effectiveAbsentPolicy, effectiveWidgetDefault, formatWidgetValue, t as translate } from '@dinkster/core'
-import type { InputSpec, RegionContract, TypeExpr } from '@dinkster/core'
-
-export interface TooltipContent {
-  readonly title?: string
-  readonly lines: readonly string[]
-  readonly detail?: readonly string[]
-}
-
-export interface TooltipResolveOptions { readonly detailed: boolean }
-export interface TooltipProvider {
-  readonly id: string
-  resolve(target: unknown, opts: TooltipResolveOptions): TooltipContent | undefined
-}
-export interface TooltipAnchor { readonly x: number; readonly y: number; readonly element?: HTMLElement }
-export interface VisibleTooltip extends TooltipContent, TooltipAnchor { readonly detailed: boolean }
-
-/** One tooltip policy boundary shared by DOM chrome and the painted canvas. */
-export class TooltipController {
-  private readonly providers: TooltipProvider[] = []
-  private listeners = new Set<() => void>()
-  private pending: ReturnType<typeof setTimeout> | undefined
-  private candidate: { target: unknown; anchor: TooltipAnchor; owner: unknown } | undefined
-  private current: VisibleTooltip | undefined
-  private currentTarget: unknown
-  private currentOwner: unknown
-  private detailed = false
-
-  constructor(private readonly delayMs: () => number = () => 500) {}
-
-  register(provider: TooltipProvider): () => void {
-    if (this.providers.some((p) => p.id === provider.id)) throw new Error(`tooltip provider '${provider.id}' already registered`)
-    this.providers.push(provider)
-    return () => {
-      const index = this.providers.indexOf(provider)
-      if (index >= 0) this.providers.splice(index, 1)
-    }
-  }
-
-  subscribe(listener: () => void): () => void { this.listeners.add(listener); return () => this.listeners.delete(listener) }
-  get visible(): VisibleTooltip | undefined { return this.current }
-
-  show(target: unknown, anchor: TooltipAnchor, detailed = this.detailed, immediate = false, owner?: unknown): void {
-    this.clearTimer()
-    this.candidate = { target, anchor, owner }
-    this.detailed = detailed
-    if (detailed || immediate) this.resolveNow()
-    else this.pending = setTimeout(() => this.resolveNow(), Math.max(0, this.delayMs()))
-  }
-
-  /** Update an owned visible session without reopening it after dismissal. */
-  refreshTarget(previousTarget: unknown, target: unknown, owner: unknown): void {
-    const candidate = this.candidate
-    if (this.current === undefined || this.currentTarget !== previousTarget || this.currentOwner !== owner ||
-        candidate === undefined || candidate.target !== previousTarget || candidate.owner !== owner) return
-    this.candidate = { ...candidate, target }
-    this.resolveNow()
-  }
-
-  /** Replace a target inside one hover session without restarting its initial delay. */
-  showInSession(target: unknown, anchor: TooltipAnchor, detailed = this.detailed): void {
-    if (this.current) {
-      this.show(target, anchor, detailed, true)
-      return
-    }
-    if (this.pending !== undefined) {
-      this.candidate = { target, anchor, owner: undefined }
-      this.detailed = detailed
-      if (detailed) { this.clearTimer(); this.resolveNow() }
-      return
-    }
-    this.show(target, anchor, detailed)
-  }
-
-  hide(): void {
-    this.clearTimer()
-    this.candidate = undefined
-    this.currentTarget = undefined
-    this.currentOwner = undefined
-    if (this.current) { this.current = undefined; this.emit() }
-  }
-
-  /**
-   * Hide only when the pending or visible tooltip's TARGET matches. Lets the
-   * canvas invalidate its own scene-anchored tooltips (scene rebuilds, camera
-   * moves) without cancelling DOM chrome tooltips that share this controller.
-   * An owner limits invalidation to one producer on the shared surface.
-   */
-  hideMatching(predicate: (target: unknown) => boolean, owner?: unknown): void {
-    const candidateMatches = this.candidate !== undefined &&
-      (owner === undefined || this.candidate.owner === owner) && predicate(this.candidate.target)
-    const currentMatches = this.current !== undefined &&
-      (owner === undefined || this.currentOwner === owner) && predicate(this.currentTarget)
-    if (candidateMatches) { this.clearTimer(); this.candidate = undefined }
-    if (currentMatches) { this.current = undefined; this.currentTarget = undefined; this.currentOwner = undefined; this.emit() }
-  }
-
-  setDetailed(detailed: boolean): void {
-    if (this.detailed === detailed) return
-    this.detailed = detailed
-    if (this.candidate) {
-      this.clearTimer()
-      // Alt is instant. Releasing Alt keeps the tooltip open but re-resolves basic content.
-      this.resolveNow()
-    }
-  }
-
-  private resolveNow(): void {
-    const candidate = this.candidate
-    if (!candidate) return
-    const content = this.providers.map((p) => p.resolve(candidate.target, { detailed: this.detailed })).find(Boolean)
-    this.current = content ? { ...content, ...candidate.anchor, detailed: this.detailed } : undefined
-    this.currentTarget = content ? candidate.target : undefined
-    this.currentOwner = content ? candidate.owner : undefined
-    this.emit()
-  }
-  private clearTimer(): void { if (this.pending !== undefined) clearTimeout(this.pending); this.pending = undefined }
-  private emit(): void { for (const listener of this.listeners) listener() }
-}
-
-export interface DomTooltipTarget { readonly kind: 'dom'; readonly label: string; readonly detail?: readonly string[] }
-
-/** Time a visible tooltip may bridge empty space inside one hover session. */
-export const DOM_TOOLTIP_SESSION_GRACE_MS = 300
-
-const isDomTooltipTarget = (target: unknown): target is DomTooltipTarget =>
-  typeof target === 'object' && target !== null && (target as { kind?: unknown }).kind === 'dom'
+import { defaultTokens, presentedType, type PinLayout } from '@dinkster/canvas'
+import { canonicalTypeIdOf, effectiveAbsentPolicy, effectiveWidgetDefault, elaborateInterface, formatReadOnlyWidgetValue, isIntegerWidgetValue, isNumberWidget, recordTypeLabel, typeExprFromTypeId, typeIdOwner, typeListOwners, t as translate } from '@dinkster/core'
+import { storedNumberNote } from './widget-commit.js'
+import { wireDescription } from './wire-description.js'
+import type { Diagnostic, InputSpec, Json, NodeData, NodeSchema, OutputSpec, RegionContract, RegionOutputMetadata, TypeExpr, TypeDisplayNames, WidgetSpec } from '@dinkster/core'
+import type { TooltipContent, TooltipResolveOptions } from '@dinkster/ui'
+export { attachDomTooltips, DOM_TOOLTIP_SESSION_GRACE_MS, TooltipController, type DomTooltipTarget, type TooltipContent, type TooltipResolveOptions, type TooltipProvider, type TooltipAnchor, type VisibleTooltip } from '@dinkster/ui'
 
 export interface CanvasTooltipContext {
+  readonly typeDisplayNames?: TypeDisplayNames | undefined
   readonly resolveSchema?: (type: string) => any
   readonly resolvePack?: (id: string) => any
+  /** The row view's whole-value readout lines, when the view writes one. */
+  readonly widgetReadout?: (row: { readonly viewId: string; readonly spec: WidgetSpec }, value: Json) => readonly string[] | undefined
+  /** Text lines the tooltip holds while staying wholly on screen. */
+  readonly tooltipLines?: number
+  readonly measureLine?: (text: string) => number
 }
 
-const joinedPorts = (ports: readonly string[] | undefined): string => ports?.join(', ') || 'its inputs'
-const iterationLimit = (region: RegionContract): string =>
-  region.maxIterations === undefined ? '' : `, up to ${region.maxIterations} iterations`
+/** Items a widget readout lists before it says how many more there are. */
+export const WIDGET_READOUT_ITEMS = 20
 
-const outputSummary = (region: RegionContract): string => {
-  const roles = Object.entries(region.outputRoles ?? {})
-  if (roles.length === 0) return ''
-  return `. Outputs: ${roles.map(([id, role]) => role.kind === 'flatten'
-    ? `${id} flattened`
-    : role.kind === 'compact'
-      ? `${id} compacted`
-    : role.kind === 'state'
-      ? `${id} carries ${role.statePort} state`
-      : `${id} gathered`).join('; ')}`
+/**
+ * A row value's readout: its summary line, then up to WIDGET_READOUT_ITEMS
+ * more lines and a count of the rest, using at most `room` lines in all so
+ * a long list never runs off screen. Empty when the row has no value of its
+ * own to read.
+ */
+function widgetValueLines(readout: readonly string[], context: CanvasTooltipContext, room: number, prefix: string): readonly string[] {
+  const measure = context.measureLine ?? (() => 1)
+  const [head, ...items] = readout
+  if (head === undefined) return []
+  const heading = `${prefix}${head}`
+  let used = measure(heading)
+  if (used > room) return []
+  let shown = 0
+  while (shown < Math.min(items.length, WIDGET_READOUT_ITEMS)) {
+    const next = measure(items[shown]!)
+    const remainder = shown + 1 < items.length ? measure(translate('widgetSummary.more', { count: items.length - shown - 1 })) : 0
+    if (used + next + remainder > room) break
+    used += next
+    shown++
+  }
+  const more = translate('widgetSummary.more', { count: items.length - shown })
+  return [heading, ...items.slice(0, shown), ...(shown < items.length && used + measure(more) <= room ? [more] : [])]
 }
 
-const absentPolicyLine = (input: InputSpec): string => {
+const joinedPorts = (ports: readonly string[] | undefined): string => ports?.join(', ') || translate('canvas.hover.region.inputs')
+
+function repeatMarkTooltip(pin: PinLayout): TooltipContent | undefined {
+  const choice = pin.repeatChoice
+  if (choice === undefined) return undefined
+  return {
+    title: `${pin.label ?? pin.portId}: ${choice.choices.find((item) => item.value === choice.value)?.label ?? choice.value}`,
+    lines: [
+      translate(`canvas.repeat.markHelp.${choice.value}`),
+      ...(pin.direction === 'out' && (choice.value === 'gather' || choice.value === 'compact' || choice.value === 'flatten') &&
+        canonicalTypeIdOf(pin.wallType ?? pin.type) === undefined
+        ? [translate('canvas.repeat.markHelp.typeUnknown')] : []),
+    ],
+  }
+}
+
+/** The row a flattened port id names on this node, as its elaborated interface shows it. */
+const portSpecOf = (schema: NodeSchema | undefined, node: NodeData, side: 'input' | 'output', port: string): InputSpec | OutputSpec | undefined => {
+  if (schema === undefined) return undefined
+  const item = elaborateInterface(schema, node).items.find((candidate) =>
+    candidate.kind === side && candidate.address.port === port)
+  return item?.kind === 'input' || item?.kind === 'output' ? item.spec : undefined
+}
+
+const absentPolicyLine = (input: InputSpec): readonly string[] => {
   const policy = effectiveAbsentPolicy(input)
-  const source = input.onAbsent === undefined
-    ? translate(input.optional ? 'canvas.absence.source.optionalDefault' : 'canvas.absence.source.requiredDefault')
-    : translate('canvas.absence.source.declared')
-  const behavior = policy === 'skip'
+  if (input.onAbsent === undefined || policy === (input.optional ? 'omit' : 'skip')) return []
+  return [policy === 'skip'
     ? translate('canvas.absence.behavior.skip')
     : policy === 'omit'
       ? translate('canvas.absence.behavior.omit')
       : policy === 'accept'
         ? translate('canvas.absence.behavior.accept')
-        : translate('canvas.absence.behavior.fail')
-  const policyName = policy === 'skip'
-    ? translate('canvas.absence.policy.skip')
-    : policy === 'omit'
-      ? translate('canvas.absence.policy.omit')
-      : policy === 'accept'
-        ? translate('canvas.absence.policy.accept')
-        : translate('canvas.absence.policy.fail')
-  return translate('canvas.absence.summary', { policy: policyName, source, behavior })
+        : translate('canvas.absence.behavior.fail')]
 }
 
-export function regionContractTooltip(region: RegionContract): TooltipContent {
-  if (region.kind === 'map') {
-    return {
-      title: 'Map region',
-      lines: [`Takes a list from ${joinedPorts(region.elementPorts)}, runs the body once per item, and gathers the results into lists using ${region.binding ?? 'zip'} binding${iterationLimit(region)}${outputSummary(region)}.`],
-    }
-  }
-  if (region.kind === 'fold') {
-    return {
-      title: 'Fold region',
-      lines: [`Runs once per item from ${joinedPorts(region.elementPorts)} and carries loop state (${joinedPorts(region.statePorts)}) from each iteration into the next${region.binding === undefined ? '' : ` using ${region.binding} binding`}${iterationLimit(region)}.`],
-    }
-  }
+export function regionContractTooltip(region: RegionContract, continuationLabel?: string): TooltipContent {
+  if (region.kind === 'repeat') return { title: translate('canvas.hover.region.repeatTitle'), lines: [] }
+  const detail = Object.entries(region.outputRoles ?? {}).flatMap(([id, role]) => role.kind === 'flatten'
+    ? [translate('canvas.hover.region.flatten', { id })]
+    : role.kind === 'compact'
+      ? [translate('canvas.hover.region.compact', { id })]
+      : role.kind === 'state'
+        ? [translate('canvas.hover.region.state', { id, port: role.statePort })]
+        : [])
   return {
-    title: 'While region',
-    lines: [`Carries loop state (${joinedPorts(region.statePorts)}) through repeated runs until ${region.continueOutput ?? 'the continuation output'} is false${region.maxIterations === undefined ? '.' : ` or ${region.maxIterations} iterations are reached.`}`],
+    title: translate(region.kind === 'map' ? 'canvas.hover.region.mapTitle' : region.kind === 'fold' ? 'canvas.hover.region.foldTitle' : 'canvas.hover.region.whileTitle'),
+    lines: [
+      translate(`canvas.hover.region.${region.kind}`, { ports: joinedPorts(region.elementPorts), state: joinedPorts(region.statePorts), output: continuationLabel ?? translate('canvas.hover.region.continuation') }),
+      ...((region.elementPorts?.length ?? 0) > 1 ? [translate(region.binding === 'cross' ? 'canvas.hover.region.cross' : 'canvas.hover.region.zip')] : []),
+      ...(region.maxIterations === undefined ? [] : [translate('canvas.hover.region.limit', { count: String(region.maxIterations) })]),
+    ],
+    ...(detail.length > 0 ? { detail } : {}),
   }
 }
 
@@ -217,118 +129,210 @@ export function nodeHeaderTooltipImmediate(
 /** Resolve painted-canvas targets. Kept pure so provider content is unit-testable. */
 export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOptions, context: CanvasTooltipContext = {}): TooltipContent | undefined {
   const t = target as any
-  if (t.kind === 'badge' && t.tooltip) return { lines: [t.tooltip.summary], ...(opts.detailed && t.tooltip.detail?.length ? { detail: t.tooltip.detail } : {}) }
+  if (t.kind === 'preview-caption' && t.message !== undefined) return { lines: [t.message] }
+  if (t.kind === 'badge' && t.tooltip) return {
+    ...(t.tooltip.title === undefined ? {} : { title: t.tooltip.title }),
+    lines: [t.tooltip.summary],
+    ...(opts.detailed && t.tooltip.detail?.length ? { detail: t.tooltip.detail } : {}),
+  }
   if (t.kind === 'toolbox') {
     const button = t.button.button
     return { lines: [button.label, ...(button.reason ? [button.reason] : [])] }
   }
+  if (t.kind === 'subgraphMark') return { lines: [translate('canvas.hover.subgraphMark', { label: t.mark.label })] }
   if (t.kind === 'controller') {
     const mode = t.hit.row.controllerMode as 'fixed' | 'increment' | 'decrement' | 'randomize'
     const afterRefresh = t.hit.row.spec.controller === 'after_refresh'
     const descriptions = afterRefresh ? {
-      fixed: 'Keep this value after options refresh.',
-      increment: 'Choose the next option after options refresh.',
-      decrement: 'Choose the previous option after options refresh.',
-      randomize: 'Choose a random option after options refresh.',
+      fixed: translate('canvas.hover.controller.refresh.fixed'),
+      increment: translate('canvas.hover.controller.refresh.increment'),
+      decrement: translate('canvas.hover.controller.refresh.decrement'),
+      randomize: translate('canvas.hover.controller.refresh.randomize'),
     } : {
-      fixed: 'Keep this value after a run completes.',
-      increment: 'Add the widget step after a run completes.',
-      decrement: 'Subtract the widget step after a run completes.',
-      randomize: 'Choose a new seed after a run completes.',
+      fixed: translate('canvas.hover.controller.run.fixed'),
+      increment: translate('canvas.hover.controller.run.increment'),
+      decrement: translate('canvas.hover.controller.run.decrement'),
+      randomize: translate('canvas.hover.controller.run.randomize'),
     }
-    const titles = { fixed: 'Fixed', increment: 'Increment', decrement: 'Decrement', randomize: 'Randomize' }
+    const titles = { fixed: translate('canvas.hover.controller.fixed'), increment: translate('canvas.hover.controller.increment'), decrement: translate('canvas.hover.controller.decrement'), randomize: translate('canvas.hover.controller.randomize') }
     return {
       title: titles[mode],
       lines: [descriptions[mode]],
-      ...(opts.detailed ? { detail: [afterRefresh
-        ? `Only fresh remote responses advance stored values. Cache hits, errors, and linked values are not changed. ${t.connected ? 'Connected controls are inert.' : 'Click to choose a mode.'}`
-        : `Only successful runs advance literal, submitted values. Linked values are not changed. ${t.connected ? 'Connected controls are inert.' : 'Click to choose a mode.'}`] } : {}),
     }
   }
+  if (t.kind === 'button') return { lines: [t.hit.row.label, ...(t.hit.row.tooltip ? [t.hit.row.tooltip] : [])] }
+  if (t.kind === 'note') return t.row.text === '' ? undefined : { lines: [t.row.text] }
+  if (t.kind === 'memberRemove') return { lines: [translate('canvas.hover.removeMember')] }
   if (t.kind === 'reroute') {
     const rerouteTypeName: string | undefined = t.hit.reroute.typeName
-    return { title: 'Reroute', lines: [rerouteTypeName !== undefined ? typeIdDisplayLabel(rerouteTypeName) : 'Any'] }
+    const type = rerouteTypeName === undefined ? undefined
+      : presentedType({ ...defaultTokens, typeDisplayNames: context.typeDisplayNames }, typeExprFromTypeId(rerouteTypeName))
+    return { title: translate('canvas.hover.reroute'), lines: [type?.tooltip ?? translate('canvas.hover.any')] }
   }
   if (t.kind === 'link' && t.hit.link.mismatch === true && t.hit.link.diagnostics?.length > 0) {
+    const diagnostics = t.hit.link.diagnostics as readonly Diagnostic[]
     return {
-      title: 'Type mismatch',
-      lines: t.hit.link.diagnostics.map((diagnostic: { severity: string; message: string }) =>
-        diagnostic.message),
+      title: translate('canvas.hover.typeMismatch'),
+      lines: [...diagnostics.map((diagnostic) => diagnostic.message), wireDescription(t.hit.link, context.typeDisplayNames)],
     }
   }
-  if (t.kind === 'pin') {
-    const schema = context.resolveSchema?.(t.hit.node.node.type)
-    const port = schema?.items.find((item: any) => item.kind === (t.hit.direction === 'in' ? 'input' : 'output') && item.id === t.hit.portId)
-    const type = presentedType(defaultTokens, t.hit.type)
-    const matchVariable: string | undefined = t.hit.pin.matchVariable
-    const matchConstraint = t.hit.pin.matchConstraint as TypeExpr | undefined
+  if (t.kind === 'link' && t.regionMetadata !== undefined) {
+    const meta = t.regionMetadata as RegionOutputMetadata
+    return {
+      title: translate('canvas.hover.regions.title'),
+      lines: [
+        translate(meta.region_frames === 1 ? 'canvas.hover.regions.singleFrameCount' : 'canvas.hover.regions.count', { count: meta.region_count, frames: meta.region_frames }),
+        ...(meta.region_count > 0 && meta.region_fields.length > 0
+          ? [translate('canvas.hover.regions.fields', { fields: meta.region_fields.join(', ') })]
+          : []),
+      ],
+    }
+  }
+  if (t.kind === 'link' && t.hit.link.fromType?.kind === 'record') {
+    const record = t.hit.link.fromType as Extract<TypeExpr, { kind: 'record' }>
+    const fields = record.fields.map((field) => presentedType({ ...defaultTokens, typeDisplayNames: context.typeDisplayNames }, field.type))
+    const owners = typeListOwners(fields.flatMap((field) => field.canonicalName === undefined ? [] : [field.canonicalName]), context.typeDisplayNames)
+    const lineEnds = Object.fromEntries(fields.flatMap((field, index) => {
+      const owner = field.canonicalName === undefined ? undefined : owners.get(field.canonicalName)
+      return owner === undefined ? [] : [[index, owner]]
+    }))
+    return {
+      title: recordTypeLabel(record),
+      lines: record.fields.map((field, index) => `${field.name}: ${fields[index]!.tooltip}`),
+      ...(Object.keys(lineEnds).length === 0 ? {} : { lineEnds }),
+    }
+  }
+  if (t.kind === 'link') return { lines: [wireDescription(t.hit.link, context.typeDisplayNames)] }
+  if (t.kind === 'pin' || t.kind === 'boundary-pin') {
+    const boundary = t.kind === 'boundary-pin'
+    const input = boundary ? t.hit.bnode.side === 'inputs' : t.hit.direction === 'in'
+    const schema = boundary ? undefined : context.resolveSchema?.(t.hit.node.node.type)
+    const port = boundary ? undefined : portSpecOf(schema, t.hit.node.node, input ? 'input' : 'output', t.hit.portId)
+    const row = boundary ? t.hit.bnode.layout.rows.find((row: any) =>
+      row.kind === 'ports' && (row.input ?? row.output)?.portId === t.hit.item) : undefined
+    const boundaryPin = boundary ? t.hit.bnode.layout.pins?.find((pin: any) => pin.portId === t.hit.item) : undefined
+    const pin = boundary ? { ...boundaryPin, label: boundaryPin?.label ?? (row?.input ?? row?.output)?.label ?? t.hit.item } : t.hit.pin
+    if (pin.repeatChoice !== undefined) return repeatMarkTooltip(pin)
+    const type = presentedType({ ...defaultTokens, typeDisplayNames: context.typeDisplayNames }, t.hit.type)
+    const matchVariable: string | undefined = pin.matchVariable
+    const matchConstraint = pin.matchConstraint as TypeExpr | undefined
     const acceptedTypes = matchConstraint === undefined
       ? undefined
-      : presentedType(defaultTokens, matchConstraint).label
+      : presentedType({ ...defaultTokens, typeDisplayNames: context.typeDisplayNames }, matchConstraint)
+    let ownerType = t.hit.type as TypeExpr
+    while (ownerType.kind === 'list' || ownerType.kind === 'asset' || ownerType.kind === 'stream') ownerType = ownerType.element
+    if (ownerType.kind === 'variable' && ownerType.allowedTypes?.length === 1) ownerType = ownerType.allowedTypes[0]!
+    const owner = typeIdOwner(canonicalTypeIdOf(ownerType) ?? '', context.typeDisplayNames)
     const matchDescription = matchVariable === undefined ? [] : [
-      `Match type ${matchVariable}: every ${matchVariable} port on this node must resolve to the same type.`,
+      translate('canvas.hover.pin.match'),
     ]
+    const lines = [
+      ...(pin.inferred === true
+        ? [acceptedTypes === undefined ? translate('canvas.hover.pin.resolved', { type: type.tooltip }) : translate('canvas.hover.pin.constrained', { type: type.tooltip, constraint: acceptedTypes.tooltip })]
+        : matchVariable === undefined
+          ? type.tooltip.split('\n')
+          : acceptedTypes === undefined
+            ? [translate('canvas.hover.type.any')]
+            : [translate('canvas.hover.pin.accepts', { type: acceptedTypes.tooltip })]),
+      ...matchDescription,
+      ...(input && port?.kind === 'input' ? absentPolicyLine(port) : []),
+      ...(!input && pin.maybeAbsent === true ? [translate('canvas.hover.pin.maybeAbsent')] : []),
+    ]
+    const diagnostics = (t.diagnostics ?? []) as readonly Diagnostic[]
     return {
-      title: `${t.hit.direction === 'in' ? 'Input' : 'Output'}: ${t.hit.pin.label ?? t.hit.portId}`,
-      lines: [
-        ...(t.hit.pin.inferred === true
-          ? [`Resolved to ${type.tooltip}${acceptedTypes === undefined ? '.' : `; original constraint: ${acceptedTypes}.`}`]
-          : matchVariable === undefined
-            ? [type.tooltip]
-            : acceptedTypes === undefined
-              ? []
-              : [`Accepts ${acceptedTypes}.`]),
-        ...matchDescription,
-        ...(t.hit.direction === 'in' && port?.kind === 'input' ? [absentPolicyLine(port)] : []),
-        ...(t.hit.direction === 'out' && t.hit.pin.maybeAbsent === true ? ['May produce no value.'] : []),
-        ...((t.diagnostics ?? []) as readonly { severity: string; message: string }[])
-          .map((diagnostic) => diagnostic.message),
-      ],
+      title: translate(input ? 'canvas.hover.pin.input' : 'canvas.hover.pin.output', { name: pin.label ?? t.hit.portId }),
+      lines: [...lines, ...diagnostics.map((diagnostic) => diagnostic.message)],
+      ...(owner === undefined ? {} : { lineDetails: { 0: translate('canvas.hover.from', { owner }) } }),
       ...(opts.detailed && port?.tooltip ? { detail: [port.tooltip] } : {}),
     }
   }
   if (t.kind === 'widgetTap') {
-    const type = presentedType(defaultTokens, t.hit.type)
+    const type = presentedType({ ...defaultTokens, typeDisplayNames: context.typeDisplayNames }, t.hit.type)
     const row = t.hit.node.layout.rows.find((candidate: any) =>
       candidate.kind === 'widget' && candidate.inputId === t.hit.input)
     return {
-      title: `Output: ${row?.label ?? t.hit.input}`,
-      lines: [type.tooltip],
+      title: translate('canvas.hover.pin.output', { name: row?.name ?? row?.label ?? t.hit.pin.label ?? t.hit.input }),
+      lines: type.tooltip.split('\n'),
+      ...(type.canonicalName === undefined || typeIdOwner(type.canonicalName, context.typeDisplayNames) === undefined
+        ? {} : { lineDetails: { 0: translate('canvas.hover.from', { owner: typeIdOwner(type.canonicalName, context.typeDisplayNames)! }) } }),
     }
   }
+  if (t.kind === 'widget' && t.hit.row.inert) return undefined
+  if (t.kind === 'widget' && t.hit.row.kept !== undefined) return { title: t.hit.row.name ?? t.hit.row.label, lines: [t.hit.row.kept] }
   if (t.kind === 'widget') {
     const row = t.hit.row
+    if (row.repeatPin !== undefined) {
+      const pin = (t.hit.node.layout.pins as readonly PinLayout[]).find((pin) => pin.portId === row.repeatPin!.port && pin.direction === row.repeatPin!.side)
+      return pin === undefined ? undefined : repeatMarkTooltip(pin)
+    }
     const options = row.spec.options ?? {}
     const values = t.hit.node.node.values ?? {}
     const value = Object.prototype.hasOwnProperty.call(values, row.valueKey)
       ? values[row.valueKey]
       : effectiveWidgetDefault(row.spec)
     const schema = context.resolveSchema?.(t.hit.node.node.type)
-    const input = schema?.items.find((item: any) => item.kind === 'input' && item.id === row.inputId)
+    const input = portSpecOf(schema, t.hit.node.node, 'input', row.inputId)
+    const saveTarget = row.viewId === 'core.saveTarget'
     const detail = [
-      ...['min', 'max', 'step'].filter((key) => options[key] !== undefined).map((key) => `${key}: ${options[key]}`),
-      ...(input?.tooltip ? [input.tooltip] : []),
+      ...['min', 'max', 'step'].filter((key) => options[key] !== undefined).map((key) => translate(`canvas.hover.widget.${key}`, { value: String(options[key]) })),
+      ...(!saveTarget && input?.tooltip ? [input.tooltip] : []),
     ]
-    const text = formatWidgetValue(t.companion?.value ?? value, row.spec)
+    const note = t.keptNumberNote === undefined ? undefined
+      : isIntegerWidgetValue(value) ? storedNumberNote(row.spec, value) ?? t.keptNumberNote : t.keptNumberNote
+    const measure = context.measureLine ?? (() => 1)
+    const room = (context.tooltipLines ?? Infinity) - measure(row.name ?? row.label) -
+      (note === undefined ? 0 : measure(note)) -
+      (opts.detailed ? detail.reduce((sum, line) => sum + measure(line), 0) : 0)
     const state = t.companion?.state ?? (t.companion?.stale ? 'stale' : t.companion ? 'expected' : undefined)
-    const line = state === 'expected'
-      ? `Current expected value: ${text}`
+    const absence = state === 'nothing' ? translate('canvas.hover.widget.nothing')
+      : state === 'unknown' ? translate('canvas.hover.widget.unknown') : undefined
+    const prefix = absence !== undefined || saveTarget && !t.connected ? '' : state === 'expected'
+      ? translate('canvas.hover.widget.arriving')
       : state === 'cached'
-        ? `Retained last-resolved value: ${text}`
+        ? translate('canvas.hover.widget.cached')
         : state === 'stale'
-          ? `Stale/unproven value: ${text}`
+          ? translate('canvas.hover.widget.stale')
           : state === 'estimate'
-            ? `Mirrored estimate (computed locally, not executed): ${text}`
+            ? translate('canvas.hover.widget.estimate')
             : t.connected
-              ? `Dormant stored value under connection: ${text}`
-              : `Value: ${text}`
+              ? translate('canvas.hover.widget.stored')
+              : translate('canvas.hover.widget.value')
+    const storedPrefix = translate('canvas.hover.widget.stored')
+    const incomingValue = t.companion?.value ?? value
+    const readout = (value: Json): readonly string[] =>
+      isNumberWidget(row.spec)
+        ? [formatReadOnlyWidgetValue(value, row.spec)]
+        : context.widgetReadout?.(row, value) ?? [formatReadOnlyWidgetValue(value, row.spec)]
+    const incomingReadout = absence === undefined
+      ? saveTarget && !t.connected && t.destination !== undefined ? [t.destination] : readout(incomingValue) : [absence]
+    const storedReadout = t.companion && t.connected
+      ? readout(value)
+        .map((text, index) => index === 0 ? translate('canvas.hover.widget.reused', { value: text }) : text) : []
+    const storedMinimum = storedReadout.length === 0 ? 0 : measure(`${storedPrefix}${storedReadout[0]}`) +
+      (storedReadout.length > 1 ? measure(translate('widgetSummary.more', { count: storedReadout.length - 1 })) : 0)
+    const incomingMinimum = incomingReadout.length === 0 ? 0 : measure(`${prefix}${incomingReadout[0]}`)
+    // Reserve the stored summary and remainder before spending room on incoming items.
+    const storedRoom = Math.min(storedMinimum, Math.max(0, room - incomingMinimum))
+    const incoming = widgetValueLines(incomingReadout, context, room - storedRoom, prefix)
     const stored = t.companion && t.connected
-      ? [`Dormant stored value under connection: ${formatWidgetValue(value, row.spec)}`]
-      : []
-    return { title: row.label, lines: [line, ...stored], ...(opts.detailed && detail.length ? { detail } : {}) }
+      ? widgetValueLines(storedReadout, context, room - incoming.reduce((sum, line) => sum + measure(line), 0), storedPrefix) : []
+    return {
+      title: row.name ?? row.label,
+      ...(note === undefined ? {} : { note }),
+      lines: [...incoming, ...stored, ...(!t.connected && saveTarget ? [
+        ...(input?.tooltip ? [input.tooltip] : []),
+        typeof options['suffix'] === 'string' && options['suffix'].trim() !== ''
+          ? translate('saveTargetWidget.namingWithSuffix', { suffix: options['suffix'].trim() })
+          : translate('saveTargetWidget.naming'),
+      ] : [])],
+      ...(opts.detailed && detail.length ? { detail } : {}),
+      ...(context.measureLine === undefined && (incomingReadout.length > 1 || storedReadout.length > 1) ? { fit: (lines: number, measureLine: (text: string) => number) =>
+        resolveCanvasTooltip(target, opts, { ...context, tooltipLines: lines, measureLine })! } : {}),
+    }
   }
   if (t.kind === 'header') {
-    if (t.hit.node.node.region !== undefined) return regionContractTooltip(t.hit.node.node.region)
+    if (t.hit.node.node.region !== undefined) return regionContractTooltip(t.hit.node.node.region,
+      t.hit.node.layout.pins.find((pin: any) => pin.direction === 'out' && pin.portId === t.hit.node.node.region.continueOutput)?.label)
     const unrecognized = t.hit.node.unrecognized === true || t.hit.node.missingSchema === true
     const schema = context.resolveSchema?.(t.hit.node.node.type)
     const pack = schema?.pack ? context.resolvePack?.(schema.pack) : undefined
@@ -336,149 +340,18 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
     const renamed = renamedNodeHeaderOriginalTitle(target, context) !== undefined
     const detail = [
       ...(schema?.description ? [schema.description] : []),
-      ...(schema?.pack ? [`Source pack: ${pack?.displayName ?? schema.pack}`] : []),
+      ...(schema?.pack ? [translate('canvas.hover.node.pack', { name: pack?.displayName ?? schema.pack })] : []),
     ]
-    if (unrecognized) detail.push('Schema unavailable')
+    // The title is already on the node, so it repeats here only when painted cut.
+    const lines = unrecognized ? [translate('canvas.hover.node.unknown')]
+      : renamed ? [translate('canvas.hover.node.original', { title: originalTitle })] : []
+    const shown = opts.detailed && detail.length > 0
+    if (t.titleCut !== true && lines.length === 0 && !shown) return undefined
     return {
-      title: t.hit.node.layout.title,
-      lines: unrecognized
-        ? [`Unknown node type: ${t.hit.node.node.type}`]
-        : [...(renamed ? [`Original: ${originalTitle}`] : [t.hit.node.node.type]), ...(schema?.hasDocs === true ? [translate('nodeHelp.tooltip.full')] : [])],
-      ...(opts.detailed && detail.length ? { detail } : {}),
+      ...(t.titleCut === true ? { title: t.hit.node.layout.title } : {}),
+      lines,
+      ...(shown ? { detail } : {}),
     }
   }
   return undefined
-}
-
-/** Event-delegated opt-in for chrome: data-tooltip-label plus optional data-tooltip-detail. */
-export function attachDomTooltips(root: HTMLElement, controller: TooltipController): () => void {
-  let sessionGrace: ReturnType<typeof setTimeout> | undefined
-  let hovered: HTMLElement | undefined
-  let shown: HTMLElement | undefined
-  // Stateful controls rewrite data-tooltip-label from click handlers that run
-  // after the focus-driven show has already captured the old text. Watching
-  // the shown element's tooltip attributes keeps the visible tooltip current.
-  // Removal never fires an attribute mutation, so the tree is watched too:
-  // a tooltip must not outlive its control. Unrelated tree churn is cheap
-  // here (the observer only runs while a tooltip is pending or visible) and
-  // must not re-resolve the tooltip, so only attribute mutations refresh.
-  const labelObserver = new MutationObserver((mutations) => {
-    if (shown === undefined) return
-    if (!shown.isConnected) { hideNow(); return }
-    if (mutations.some((mutation) => mutation.type === 'attributes')) refreshShown()
-  })
-  const observeShown = (element: HTMLElement): void => {
-    if (shown === element) return
-    shown = element
-    labelObserver.disconnect()
-    labelObserver.observe(element, { attributes: true, attributeFilter: ['data-tooltip-label', 'data-tooltip-detail'] })
-    labelObserver.observe(root, { childList: true, subtree: true })
-  }
-  const releaseShown = (): void => {
-    shown = undefined
-    labelObserver.disconnect()
-  }
-  const clearSessionGrace = (): void => {
-    if (sessionGrace !== undefined) clearTimeout(sessionGrace)
-    sessionGrace = undefined
-  }
-  const hideNow = (): void => {
-    clearSessionGrace()
-    releaseShown()
-    controller.hide()
-  }
-  const hideAfterSessionGrace = (): void => {
-    clearSessionGrace()
-    if (controller.visible) {
-      sessionGrace = setTimeout(() => {
-        sessionGrace = undefined
-        releaseShown()
-        controller.hideMatching(isDomTooltipTarget)
-      }, DOM_TOOLTIP_SESSION_GRACE_MS)
-    } else {
-      releaseShown()
-      controller.hideMatching(isDomTooltipTarget)
-    }
-  }
-  const tooltipTargetOf = (target: EventTarget | null) =>
-    (target instanceof Element ? target : undefined)?.closest<HTMLElement>('[data-tooltip-label]')
-  const elementAt = (event: Event) => tooltipTargetOf(event.target)
-  const focusedElement = () => document.activeElement instanceof HTMLElement && document.activeElement.matches('[data-tooltip-label]')
-    ? document.activeElement
-    : undefined
-  const sessionOf = (element: Element | null | undefined) => element?.closest<HTMLElement>('[data-tooltip-session]')
-  const domTargetOf = (element: HTMLElement) => {
-    const rect = element.getBoundingClientRect()
-    const detail = element.dataset['tooltipDetail']?.split('|').filter(Boolean)
-    return {
-      target: { kind: 'dom', label: element.dataset['tooltipLabel']!, ...(detail ? { detail } : {}) },
-      anchor: { x: rect.left + rect.width / 2, y: rect.bottom + 8, element },
-    }
-  }
-  const showForElement = (element: HTMLElement, detailed?: boolean, immediate = false): void => {
-    const { target, anchor } = domTargetOf(element)
-    observeShown(element)
-    controller.show(target, anchor, detailed, immediate)
-  }
-  const refreshShown = (): void => {
-    const element = shown
-    if (element === undefined) return
-    if (!element.isConnected || element.dataset['tooltipLabel'] === undefined) { hideNow(); return }
-    if (hovered !== element && document.activeElement !== element) return
-    const { target, anchor } = domTargetOf(element)
-    controller.showInSession(target, anchor)
-  }
-  const enter = (event: PointerEvent) => {
-    const element = elementAt(event)
-    if (!element || (event.relatedTarget instanceof Node && element.contains(event.relatedTarget))) return
-    hovered = element
-    clearSessionGrace()
-    const related = event.relatedTarget instanceof Element ? event.relatedTarget : undefined
-    const session = sessionOf(element)
-    const sharedSession = session !== undefined && session === sessionOf(related)
-    const immediate = element.dataset['tooltipImmediate'] === 'true'
-    if (sharedSession && !immediate) {
-      const { target, anchor } = domTargetOf(element)
-      observeShown(element)
-      controller.showInSession(target, anchor, event.altKey)
-    } else showForElement(element, event.altKey, immediate)
-  }
-  const leave = (event: PointerEvent) => {
-    const element = elementAt(event)
-    const related = event.relatedTarget instanceof Element ? event.relatedTarget : undefined
-    if (!element) {
-      const session = sessionOf(event.target instanceof Element ? event.target : undefined)
-      if (session !== undefined && session !== sessionOf(related)) hideNow()
-      return
-    }
-    if (event.relatedTarget instanceof Node && element.contains(event.relatedTarget)) return
-    if (hovered === element) hovered = undefined
-    if (document.activeElement === element) return
-    const focused = focusedElement()
-    if (focused !== undefined) { showForElement(focused, undefined, true); return }
-    const session = sessionOf(element)
-    if (session === undefined || session !== sessionOf(related)) hideNow()
-    else if (!tooltipTargetOf(event.relatedTarget)) hideAfterSessionGrace()
-  }
-  const focusIn = (event: FocusEvent) => {
-    const element = elementAt(event)
-    if (element && event.target === element) { clearSessionGrace(); showForElement(element, undefined, true) }
-  }
-  const focusOut = (event: FocusEvent) => {
-    const element = elementAt(event)
-    if (!element || event.target !== element) return
-    if (hovered !== undefined) showForElement(hovered, undefined, true)
-    else hideNow()
-  }
-  const down = () => hideNow()
-  const keydown = (event: KeyboardEvent) => { if (event.key === 'Alt') controller.setDetailed(true); if (event.key === 'Escape') hideNow() }
-  const keyup = (event: KeyboardEvent) => { if (event.key === 'Alt') controller.setDetailed(false) }
-  root.addEventListener('pointerover', enter)
-  root.addEventListener('pointerout', leave)
-  root.addEventListener('focusin', focusIn)
-  root.addEventListener('focusout', focusOut)
-  root.addEventListener('pointerdown', down)
-  window.addEventListener('keydown', keydown)
-  window.addEventListener('keyup', keyup)
-  return () => { clearSessionGrace(); releaseShown(); controller.hideMatching(isDomTooltipTarget); root.removeEventListener('pointerover', enter); root.removeEventListener('pointerout', leave); root.removeEventListener('focusin', focusIn); root.removeEventListener('focusout', focusOut); root.removeEventListener('pointerdown', down); window.removeEventListener('keydown', keydown); window.removeEventListener('keyup', keyup) }
 }

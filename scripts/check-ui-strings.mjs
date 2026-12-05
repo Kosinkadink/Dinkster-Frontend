@@ -19,7 +19,11 @@ async function sourceFiles(directory) {
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     const path = resolve(directory, entry.name)
     if (entry.isDirectory()) files.push(...(await sourceFiles(path)))
-    else if (entry.isFile() && entry.name.endsWith('.tsx')) files.push(path)
+    else if (
+      entry.isFile() &&
+      (entry.name.endsWith('.tsx') || entry.name === 'tooltips.ts')
+    )
+      files.push(path)
   }
   return files
 }
@@ -28,7 +32,7 @@ function normalized(value) {
   return value.replace(/\s+/gu, ' ').trim()
 }
 
-function literals(sourceText) {
+function literals(sourceText, canvasHover = false) {
   const found = []
   const source = ts.createSourceFile(
     'screen.tsx',
@@ -47,6 +51,54 @@ function literals(sourceText) {
     'data-tooltip-detail',
   ])
   const visit = (node) => {
+    if (
+      canvasHover &&
+      (ts.isStringLiteralLike(node) ||
+        ts.isTemplateHead(node) ||
+        ts.isTemplateMiddle(node) ||
+        ts.isTemplateTail(node))
+    ) {
+      const parent = node.parent
+      const technical =
+        ts.isImportDeclaration(parent) ||
+        ts.isExportDeclaration(parent) ||
+        ts.isLiteralTypeNode(parent) ||
+        /^(?:canvas\.|widgetSummary\.|saveTargetWidget\.|nodeHelp\.)[\w.]*$/u.test(
+          node.text,
+        ) ||
+        (ts.isBinaryExpression(parent) &&
+          [
+            ts.SyntaxKind.EqualsEqualsEqualsToken,
+            ts.SyntaxKind.ExclamationEqualsEqualsToken,
+          ].includes(parent.operatorToken.kind))
+      // Single-token discriminants and field ids are protocol data, not prose.
+      const identifiers = new Set([
+        'min',
+        'max',
+        'step',
+        'fixed',
+        'increment',
+        'decrement',
+        'randomize',
+        'zip',
+        'input',
+        'output',
+        'skip',
+        'omit',
+        'accept',
+        'fail',
+        'stale',
+        'expected',
+        'core.saveTarget',
+        'suffix',
+      ])
+      if (
+        !technical &&
+        /[A-Za-z]/u.test(node.text) &&
+        !identifiers.has(node.text)
+      )
+        found.push(`hover:${node.text}`)
+    }
     if (ts.isJsxText(node)) {
       const value = normalized(node.text)
       if (/[A-Za-z]/u.test(value)) found.push(`text:${value}`)
@@ -68,7 +120,10 @@ function literals(sourceText) {
 
 const snapshot = {}
 for (const file of (await sourceFiles(sourceRoot)).sort()) {
-  const found = literals(await readFile(file, 'utf8'))
+  const found = literals(
+    await readFile(file, 'utf8'),
+    file.endsWith('/tooltips.ts'),
+  )
   if (found.length > 0)
     snapshot[relative(sourceRoot, file).replaceAll('\\', '/')] = found
 }

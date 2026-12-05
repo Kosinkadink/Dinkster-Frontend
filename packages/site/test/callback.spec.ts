@@ -165,4 +165,15 @@ test('callback slots keep escaped content literal and destination separate', asy
   expect(violations).toEqual(['script-src-elem', 'style-src-attr'])
   await expect(page.locator('body')).not.toHaveAttribute('data-injected')
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+  await page.route('**/callback-without-destination', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: template
+        .replace(/<a\b[^>]*href="__CALLBACK_RETURN_URL__"[^>]*>.*?<\/a>/s, '')
+        .replace(/__CALLBACK_[A-Z_]+__/g, (slot) => escape(values[slot]!)),
+    }),
+  )
+  await page.goto('/callback-without-destination')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(text)
+  await expect(page.getByRole('link')).toHaveCount(0)
 })

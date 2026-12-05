@@ -32,7 +32,73 @@ function replay(name: string): { store: ExecutionStore; fixture: StreamFixture }
 const promptIdOf = (f: StreamFixture, i = 0): string =>
   f.submits[i]!.body['prompt_id'] as string
 
+describe('reported progress lines', () => {
+  it('retains actual reports and their first arrival across later output and node exit', () => {
+    const store = new ExecutionStore()
+    const connection = asConnectionId('local')
+    const execution = { connection, prompt: asPromptId('reports') }
+    let now = 1000
+    const normalizer = new DinksterNormalizer(connection, () => now)
+    const receive = (wire: Parameters<typeof normalizer.normalize>[0]): void => {
+      for (const event of normalizer.normalize(wire)) store.apply(event)
+    }
+    receive({ type: 'run_started', jobId: 'reports' })
+    receive({ type: 'node_event', jobId: 'reports', nodeId: 'sampler', event: 'log', seq: 7, data: { level: 'info', message: 'Before progress' } })
+    receive({ type: 'node_event', jobId: 'reports', nodeId: 'sampler', event: 'progress', data: { step: 2, total: 17, text: 'Sampling' } })
+    now = 2600
+    receive({ type: 'node_event', jobId: 'reports', nodeId: 'decoder', event: 'progress', data: { step: 3, text: 'Decoding' } })
+    now = 4000
+    receive({ type: 'node_event', jobId: 'reports', nodeId: 'sampler', event: 'progress', data: { step: 8, total: 17, text: 'Refining' } })
+    store.apply({ kind: 'nodeStates', execution, timestamp: 5000, snapshot: true, nodes: { sampler: { state: 'running', value: 0.1 } } })
+    expect(store.get(execution)?.progressReports).toEqual({
+      sampler: { step: 8, total: 17, text: 'Refining', startedAt: 1000, updatedAt: 4000, initialStep: 2, afterLogSeq: 7 },
+      decoder: { step: 3, text: 'Decoding', startedAt: 2600, updatedAt: 2600, initialStep: 3, afterLogSeq: 7 },
+    })
+    now = 7000
+    receive({ type: 'node_finished', jobId: 'reports', nodeId: 'sampler' })
+    expect(store.get(execution)?.progressReports?.['sampler']).toEqual({
+      step: 8, total: 17, text: 'Refining', startedAt: 1000, updatedAt: 4000, initialStep: 2, afterLogSeq: 7, endedAt: 7000,
+    })
+    expect(store.get(execution)?.logs.map((log) => log.message)).toEqual(['Before progress'])
+    now = 8000
+    receive({ type: 'node_started', jobId: 'reports', nodeId: 'sampler' })
+    receive({ type: 'node_event', jobId: 'reports', nodeId: 'sampler', event: 'progress', data: { step: 1, total: 3 } })
+    expect(store.get(execution)?.progressReports?.['sampler']).toEqual({
+      step: 1, total: 3, startedAt: 8000, updatedAt: 8000, initialStep: 1, afterLogSeq: 7,
+    })
+  })
+})
+
 describe('connection queue status', () => {
+  it('settles cancelled iteration children without changing completed outputs or sibling rounds', () => {
+    const store = new ExecutionStore()
+    const connection = asConnectionId('local')
+    const execution = { connection, prompt: asPromptId('failed-repeat') }
+    const normalizer = new DinksterNormalizer(connection, () => 17)
+    const receive = (wire: Parameters<typeof normalizer.normalize>[0]): void => {
+      for (const event of normalizer.normalize(wire)) store.apply(event)
+    }
+    receive({ type: 'region_expanded', jobId: 'failed-repeat', nodeId: 'r', detail: { kind: 'repeat', binding: 'zip', iterations: 4 } })
+    for (const id of ['r[0]/active', 'r[0]/finished', 'r[0]/nested[2]/active', 'r[1]/failed', 'r[10]/active']) {
+      receive({ type: 'node_started', jobId: 'failed-repeat', nodeId: id })
+    }
+    receive({ type: 'node_finished', jobId: 'failed-repeat', nodeId: 'r[0]/finished', detail: { outputs: { value: { typeId: 'INT', value: 19 } } } })
+    receive({ type: 'node_failed', jobId: 'failed-repeat', nodeId: 'r[1]/failed' })
+    receive({ type: 'region_iteration_finished', jobId: 'failed-repeat', nodeId: 'r', detail: { iteration: 1, status: 'failed' } })
+    receive({ type: 'region_iteration_finished', jobId: 'failed-repeat', nodeId: 'r', detail: { iteration: 0, status: 'cancelled' } })
+    receive({ type: 'region_iteration_finished', jobId: 'failed-repeat', nodeId: 'r', detail: { iteration: 2, status: 'completed' } })
+    const state = store.get(execution)!
+    expect(state.regions['r']!.iterationStates).toEqual({ 0: 'cancelled', 1: 'failed', 2: 'completed' })
+    expect(state.roundFinishedAt).toEqual({ 'r[2]': 17 })
+    expect(state.nodes).toMatchObject({
+      'r[0]/active': { state: 'skipped' },
+      'r[0]/finished': { state: 'done', outputs: { value: { typeId: 'INT', value: 19 } } },
+      'r[0]/nested[2]/active': { state: 'skipped' },
+      'r[1]/failed': { state: 'error' },
+      'r[10]/active': { state: 'running' },
+    })
+  })
+
   it('keeps cancellation distinct from failure and stops late node progress', () => {
     const store = new ExecutionStore()
     const connection = asConnectionId('local')
@@ -65,6 +131,44 @@ describe('connection queue status', () => {
     expect(store.queueRemaining.get()).toEqual(new Map([[first, 0], [second, 2]]))
     expect(store.executions.get().size).toBe(0)
   })
+})
+
+it('names refused secrets and repairs only existing refusals on that connection without erasing history', () => {
+  const store = new ExecutionStore()
+  const local = asConnectionId('local')
+  const remote = asConnectionId('remote')
+  const artifact = { prompt: { caption: { class_type: 'Caption', inputs: { credential: 'caption-service' } } } } as never
+  const refuse = (connection: typeof local, prompt: string) => {
+    const ref = { connection, prompt: asPromptId(prompt) }
+    store.apply({ kind: 'error', execution: ref, runtimeNodeId: 'caption', timestamp: 1,
+      detail: { exceptionType: 'execution', exceptionMessage: 'The service refused this secret.', traceback: [],
+        hints: [{ code: 'secret-rejected', inputId: 'credential', message: 'The service refused this secret.' }] } })
+    // Socket errors can arrive before the submission returns its compiled artifact.
+    store.register(ref, artifact)
+    return ref
+  }
+  const first = refuse(local, 'first')
+  const other = refuse(remote, 'other')
+  expect(store.get(first)!.errors[0]!.message).toBe('The service refused the secret "caption-service".')
+  expect(store.get(first)!.errors[0]!.runtime!.hints![0]!.message).toBe('The service refused the secret "caption-service".')
+  store.resolveSecretErrors(local, 'different-service')
+  expect(store.get(first)!.resolvedSecretErrors).toBeUndefined()
+  const sameConnection = refuse(local, 'same-connection')
+  store.resolveSecretErrors(local, 'caption-service', { execution: first, runtimeId: 'another', inputId: 'credential' })
+  store.resolveSecretErrors(local, 'caption-service', { execution: first, runtimeId: 'caption', inputId: 'other' })
+  expect(store.get(first)!.resolvedSecretErrors).toBeUndefined()
+  store.resolveSecretErrors(local, 'caption-service', { execution: first, runtimeId: 'caption', inputId: 'credential' })
+  expect(store.get(first)!.resolvedSecretErrors).toEqual([store.get(first)!.errors[0]])
+  expect(store.get(first)!.errors).toHaveLength(1)
+  expect(store.get(sameConnection)!.resolvedSecretErrors).toBeUndefined()
+  expect(store.get(other)!.resolvedSecretErrors).toBeUndefined()
+  store.resolveSecretErrors(local, 'caption-service')
+  expect(store.get(first)!.resolvedSecretErrors).toEqual(store.get(first)!.errors)
+  expect(store.get(first)!.status).toBe('error')
+  expect(store.get(first)!.errors).toHaveLength(1)
+  expect(store.get(other)!.resolvedSecretErrors).toBeUndefined()
+  const next = refuse(local, 'next')
+  expect(store.get(next)!.resolvedSecretErrors).toBeUndefined()
 })
 
 describe('attributed previews', () => {
@@ -675,9 +779,41 @@ describe('recorded stream replay', () => {
     expect(state.endedAt).toBeDefined()
   })
 
-  it('validation_error: rejected before execution - store sees no execution', () => {
+  it('retains admission refusal codes and consumer inputs without claiming node execution', () => {
     const { store } = replay('validation_error')
     expect(store.executions.get().size).toBe(0)
+    const connection = asConnectionId('validation')
+    const ref = { connection, prompt: asPromptId('refused') }
+    const normalizer = new DinksterNormalizer(connection)
+    const artifact = {
+      prompt: {},
+      provenance: {
+        toSource: { consumer: 'nested.target' },
+        inputSources: { consumer: { first: { node: 'target', port: 'left' }, second: { node: 'target', port: 'right' } } },
+      },
+    } as never
+    for (const earlyRegistration of [false, true]) {
+      const queued = new ExecutionStore()
+      if (earlyRegistration) queued.register(ref, artifact)
+      for (const event of normalizer.normalize({ type: 'job_state', jobId: 'refused', state: 'failed', error: {
+        kind: 'validation', diagnostics: [
+          { code: 'list-into-scalar', severity: 'error', nodeId: 'consumer', inputId: 'first', message: 'Engine list refusal' },
+          { code: 'scalar-into-list', severity: 'error', nodeId: 'consumer', inputId: 'second', message: 'Engine single refusal' },
+        ],
+      } })) queued.apply(event)
+      if (!earlyRegistration) queued.register(ref, artifact)
+      expect(queued.get(ref)).toMatchObject({
+        status: 'error', nodes: { consumer: { state: 'error' } },
+        errors: [
+          { code: 'validation.list-into-scalar', origin: 'validation', message: 'Engine list refusal',
+            anchor: { execution: ref, occurrence: { instancePath: ['nested'], node: 'target' }, port: { node: 'target', port: 'left' } } },
+          { code: 'validation.scalar-into-list', origin: 'validation', message: 'Engine single refusal',
+            anchor: { execution: ref, occurrence: { instancePath: ['nested'], node: 'target' }, port: { node: 'target', port: 'right' } } },
+        ],
+      })
+      expect(queued.get(ref)?.startedAt).toBeUndefined()
+      normalizer.reset()
+    }
   })
 
   it('register after events (fast/cached run) merges, never clobbers state', () => {
@@ -695,7 +831,7 @@ describe('recorded stream replay', () => {
     expect(after.artifact).toBeDefined()
   })
 
-  it.each(['absent', 'unregistered'] as const)('restores a revalidated completed result without volatile stream state: %s', (mode) => {
+  it.each(['absent', 'unregistered'] as const)('restores a revalidated completed result while retaining received warning logs: %s', (mode) => {
     const store = new ExecutionStore()
     const ref = { connection: asConnectionId('c0'), prompt: asPromptId('restored') }
     const artifact = { prompt: { producer: { class_type: 'Float', inputs: {} } } } as never
@@ -708,6 +844,9 @@ describe('recorded stream replay', () => {
       virtualPath: 'output/value.json',
     }]
     if (mode === 'unregistered') {
+      store.apply({ kind: 'log', execution: ref, timestamp: 15, seq: 1,
+        runtimeNodeId: 'producer', level: 'warning', code: 'unpack_count_mismatch',
+        message: 'Expected 3 items; received 1' })
       store.apply({ kind: 'completed', execution: ref, timestamp: 20 })
     }
     store.restoreCompleted({
@@ -737,7 +876,12 @@ describe('recorded stream replay', () => {
     expect(restored.artifactsHydrated).toBe(true)
     expect(restored.previews).toEqual({})
     expect(restored.activities).toEqual([])
-    expect(restored.logs).toEqual([])
+    expect(restored.logs.map((entry) => entry.message)).toEqual(
+      mode === 'unregistered' ? ['Expected 3 items; received 1'] : [],
+    )
+    expect(restored.warnings?.map((warning) => warning.message) ?? []).toEqual(
+      mode === 'unregistered' ? ['Expected 3 items; received 1'] : [],
+    )
   })
 
   it('hydrateOutputs merges history outputs without overwriting live ones', () => {
@@ -823,6 +967,7 @@ describe('recorded stream replay', () => {
       iteration: 1,
       state: 'running',
     })
+    expect(store.get(execution)!.roundFinishedAt).toEqual({ 'r[0]': 3 })
     store.apply({
       kind: 'regionFinished',
       execution,
