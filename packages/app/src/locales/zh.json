@@ -3673,5 +3673,6 @@
   "canvas.wire.sources.asset": "文件信息",
   "canvas.wire.sources.run": "上次运行",
   "canvas.wire.sources.both": "文件信息和上次运行",
-  "canvas.conversion.unavailable": "未转换：{fields}。所需的值要在运行后才能确定。"
+  "canvas.conversion.unavailable.one": "{fields}保留了原值：所需的值要在运行后才能确定。",
+  "canvas.conversion.unavailable.many": "{fields}保留了原值：所需的值要在运行后才能确定。"
 }

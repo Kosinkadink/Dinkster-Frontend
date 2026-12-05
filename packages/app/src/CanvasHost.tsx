@@ -11570,7 +11570,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
       <For each={conversionNotices().filter((notice) => shownOnThisGraph({ ...notice, button: '', menu: true }))}>
         {(notice) => <Show when={buttonScreenRect({ ...notice, button: '', menu: true })}>
-          {(rect) => <ButtonBoxView box={{ tone: 'info', message: message('canvas.conversion.unavailable', { fields: notice.labels.join(', ') }) }}
+          {(rect) => <ButtonBoxView box={{ tone: 'info', message: message(notice.labels.length === 1
+            ? 'canvas.conversion.unavailable.one' : 'canvas.conversion.unavailable.many', {
+              fields: new Intl.ListFormat(locale().tag, { style: 'long', type: 'conjunction' }).format(notice.labels),
+            }) }}
             under={rect()} testId="edit-conversion-note" />}
         </Show>}
       </For>
