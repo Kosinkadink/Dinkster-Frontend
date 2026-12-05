@@ -36,44 +36,42 @@ const document = (): WorkflowDocument => ({
 })
 
 describe('subgraph lifecycle app plans', () => {
-  it('undoes Boundary Remove through frame navigation without changing the open state', async () => {
-    for (const background of [false, true]) for (const level of [1, 2] as const) {
-      const app = createWorkflowApp(['Boundary sample', 'ImageSource', 'MaskSource', 'FloatSource', 'IntSource', 'StringSource', 'NumberSink']
-        .map((type) => resolveBoundarySample(type)!).filter(Boolean))
-      try {
-        const sample = boundarySample(level)
-        const initial: WorkflowDocument = { ...sample, graphs: { ...sample.graphs, root: {
-          ...sample.graphs.root!, links: { ...sample.graphs.root!.links, wire: {
-            id: 'wire' as never, from: { node: 'imageA' as never, port: 'image' as never },
-            to: { node: 'first' as never, port: 'image' as never },
-          } },
-        } } }
-        expect(await app.openDocument(initial, 'Boundary history')).toEqual([])
-        const tab = app.activeTab()!
-        const dispatch = async (command: string, params: Json) => {
-          const invocation = { command, params }
-          expect((await (background ? app.dispatchEditInBackground(tab, invocation) : app.dispatchTo(tab, invocation))).ok).toBe(true)
-        }
-        const definition = level === 1 ? 'detail' : 'portrait'
-        await dispatch('boundary.unbind', { graphId: definition, side: 'inputs', itemId: 'image', removeItem: true })
-        const removed = tab.store.doc.graphs
-        for (const open of [true, false, true])
-          await dispatch('view.setSubgraphFrame', { graphId: 'root', nodeId: 'first', open })
-        expect(tab.store.doc.graphs.root!.links.wire).toBeUndefined()
-        expect(tab.store.undo()).toBe(true)
-        expect(tab.store.doc.graphs.root!.links.wire).toEqual(initial.graphs.root!.links.wire)
-        expect(boundaryItems(tab.store.doc.graphs[definition]!.boundary, 'inputs').some((item) => item.id === 'image')).toBe(true)
-        expect(tab.store.doc.view.graphs.root!.nodes.first!.frame?.open).toBe(true)
-        await dispatch('view.setSubgraphFrame', { graphId: 'root', nodeId: 'first', open: false })
-        expect(tab.store.redo()).toBe(true)
-        expect(tab.store.doc.graphs).toEqual(removed)
-        expect(tab.store.doc.view.graphs.root!.nodes.first!.frame?.open).toBe(false)
-        expect(tab.store.undo()).toBe(true)
-        expect(tab.store.doc.graphs.root!.links.wire).toEqual(initial.graphs.root!.links.wire)
-        expect(tab.store.doc.view.graphs.root!.nodes.first!.frame?.open).toBe(false)
-        expect(loadDocument(tab.store.doc).diagnostics).toEqual([])
-      } finally { app.dispose() }
-    }
+  it.each([false, true].flatMap((background) => ([1, 2] as const).map((level) => ({ background, level }))))('undoes Boundary Remove through frame navigation without changing the open state ($background, depth: $level)', async ({ background, level }) => {
+    const app = createWorkflowApp(['Boundary sample', 'ImageSource', 'MaskSource', 'FloatSource', 'IntSource', 'StringSource', 'NumberSink']
+      .map((type) => resolveBoundarySample(type)!).filter(Boolean))
+    try {
+      const sample = boundarySample(level)
+      const initial: WorkflowDocument = { ...sample, graphs: { ...sample.graphs, root: {
+        ...sample.graphs.root!, links: { ...sample.graphs.root!.links, wire: {
+          id: 'wire' as never, from: { node: 'imageA' as never, port: 'image' as never },
+          to: { node: 'first' as never, port: 'image' as never },
+        } },
+      } } }
+      expect(await app.openDocument(initial, 'Boundary history')).toEqual([])
+      const tab = app.activeTab()!
+      const dispatch = async (command: string, params: Json) => {
+        const invocation = { command, params }
+        expect((await (background ? app.dispatchEditInBackground(tab, invocation) : app.dispatchTo(tab, invocation))).ok).toBe(true)
+      }
+      const definition = level === 1 ? 'detail' : 'portrait'
+      await dispatch('boundary.unbind', { graphId: definition, side: 'inputs', itemId: 'image', removeItem: true })
+      const removed = tab.store.doc.graphs
+      for (const open of [true, false, true])
+        await dispatch('view.setSubgraphFrame', { graphId: 'root', nodeId: 'first', open })
+      expect(tab.store.doc.graphs.root!.links.wire).toBeUndefined()
+      expect(tab.store.undo()).toBe(true)
+      expect(tab.store.doc.graphs.root!.links.wire).toEqual(initial.graphs.root!.links.wire)
+      expect(boundaryItems(tab.store.doc.graphs[definition]!.boundary, 'inputs').some((item) => item.id === 'image')).toBe(true)
+      expect(tab.store.doc.view.graphs.root!.nodes.first!.frame?.open).toBe(true)
+      await dispatch('view.setSubgraphFrame', { graphId: 'root', nodeId: 'first', open: false })
+      expect(tab.store.redo()).toBe(true)
+      expect(tab.store.doc.graphs).toEqual(removed)
+      expect(tab.store.doc.view.graphs.root!.nodes.first!.frame?.open).toBe(false)
+      expect(tab.store.undo()).toBe(true)
+      expect(tab.store.doc.graphs.root!.links.wire).toEqual(initial.graphs.root!.links.wire)
+      expect(tab.store.doc.view.graphs.root!.nodes.first!.frame?.open).toBe(false)
+      expect(loadDocument(tab.store.doc).diagnostics).toEqual([])
+    } finally { app.dispose() }
   })
 
   it.each([false, true].flatMap((background) => [false, true, 'near'].map((obstacle) => ({ background, obstacle }))))('nested openings clear ancestor neighbours and retain their original placements ($background, obstacle: $obstacle)', async ({ background, obstacle }) => {
