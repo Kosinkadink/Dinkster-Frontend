@@ -989,6 +989,8 @@ export interface VariantSpec {
   readonly key: string
   readonly type: TypeExpr
   readonly rows: readonly BodyRow[]
+  /** This variant consumes recorded media edits without materializing them first. */
+  readonly acceptsEdits?: true
   readonly tooltip?: string
 }
 

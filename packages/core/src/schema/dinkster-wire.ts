@@ -2175,7 +2175,7 @@ function decodeOptionRow(nodeType: string, raw: unknown, where: string, diags: D
       const variants = entry['variants'] === undefined ? undefined : wireList(entry['variants'], `${where}.variants`).map((raw, index) => {
         const variantWhere = `${where}.variants[${index}]`
         const variant = wireObject(raw, variantWhere)
-        rejectUnknownFields(variant, ['key', 'type', 'rows', 'tooltip'], variantWhere)
+        rejectUnknownFields(variant, ['key', 'type', 'rows', 'tooltip', 'acceptsEdits'], variantWhere)
         const key = variant['key']
         if (!isVariantKey(key)) throw new Error(`${variantWhere}.key must match [A-Za-z0-9_-]+`)
         if (keys.has(key)) throw new Error(`${where}: type choice ${id} declares variant '${key}' twice`)
@@ -2185,6 +2185,7 @@ function decodeOptionRow(nodeType: string, raw: unknown, where: string, diags: D
           key,
           type: wireType(variant['type'], `${variantWhere}.type`),
           rows: decodeRows(nodeType, variant['rows'] ?? [], `${variantWhere}.rows`, diags),
+          ...(wireBoolean(variant['acceptsEdits'], `${variantWhere}.acceptsEdits`, false) ? { acceptsEdits: true as const } : {}),
           ...(tooltip !== undefined ? { tooltip } : {}),
         }
       })
