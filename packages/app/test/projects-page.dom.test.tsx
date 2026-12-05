@@ -1804,6 +1804,13 @@ it('keeps selection working when the process cannot list workflows or outputs', 
   expect(document.querySelector('[role="alert"]')).toBeNull()
   expect(document.body.textContent).toContain('No workflows yet')
   expect(document.body.textContent).toContain('No outputs yet')
+  unavailable = true
+  window.dispatchEvent(new Event('focus'))
+  await settle()
+  expect(document.body.textContent).toContain('Could not load workflows')
+  expect(document.body.textContent).toContain('Could not load outputs')
+  expect(document.body.textContent).toContain('No workflows yet')
+  expect(document.body.textContent).toContain('No outputs yet')
 })
 
 it('shows the Files parent with an output fallback and offers local folder reveal only when available', async () => {

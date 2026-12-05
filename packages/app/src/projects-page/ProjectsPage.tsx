@@ -969,7 +969,7 @@ export function ProjectsView(props: {
               when={(workflows()?.length ?? 0) > 0}
               fallback={
                 <ProductPanelMessage
-                  message={workflowPage.error() ? '' : message(workflows() === undefined ? 'projects.workflows.loading'
+                  message={workflowPage.error() && workflows() === undefined ? '' : message(workflows() === undefined ? 'projects.workflows.loading'
                     : unsavedPage.value() === undefined || (unsavedPage.value()?.get(project().id) ?? 0) > 0 ? 'projects.workflows.noSaved' : 'projects.workflows.empty')}
                 />
               }
@@ -1035,7 +1035,7 @@ export function ProjectsView(props: {
             when={(outputs()?.length ?? 0) > 0}
             fallback={
               <ProductPanelMessage
-                message={outputPage.error() ? '' : message(outputs() === undefined ? 'projects.outputs.loading' : 'projects.outputs.empty')}
+                message={outputPage.error() && outputs() === undefined ? '' : message(outputs() === undefined ? 'projects.outputs.loading' : 'projects.outputs.empty')}
               />
             }
           >
