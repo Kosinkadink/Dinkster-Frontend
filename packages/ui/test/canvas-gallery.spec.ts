@@ -31,6 +31,52 @@ async function choosePage(page: Page, id: string) {
 const openPage = (page: Page, id: string, _theme: 'dark' = 'dark') =>
   page.goto(`/?page=${id}#canvas`)
 
+test('late in-row choices keep the known field fixed and remember their answered place', async ({ page }) => {
+  test.setTimeout(180_000)
+  const bundle = await build({ configFile: false, logLevel: 'error', plugins: [solid()],
+    build: { write: false, lib: { entry: fileURLToPath(new URL('./fixtures/in-row-choices.tsx', import.meta.url)), name: 'inRowChoicesFixture', formats: ['iife'] } } })
+  const output = Array.isArray(bundle) ? bundle[0] : bundle
+  if (!output || !('output' in output)) throw new Error('Missing in-row choices bundle')
+  const script = output.output.find((item) => item.type === 'chunk')
+  if (!script) throw new Error('Missing in-row choices script')
+  type FixtureWindow = typeof window & {
+    inRowChoicesFixture: typeof import('./fixtures/in-row-choices.js')
+    choiceState: ReturnType<typeof import('./fixtures/in-row-choices.js').mount>
+  }
+  for (const mode of ['remote', 'declared'] as const) for (const width of [1440, 390]) for (const outcome of ['populated', 'empty', 'failure'] as const) {
+    await page.setViewportSize({ width, height: 900 })
+    await openPage(page, 'row-states')
+    await page.addScriptTag({ content: script.code })
+    await page.evaluate((mode) => { const host = window as FixtureWindow; host.choiceState = host.inRowChoicesFixture.mount(mode) }, mode)
+    const input = page.getByRole('combobox', { name: 'Choice' })
+    const defaultValue = page.getByRole('button', { name: 'default-value', exact: true })
+    const source = page.locator('.dinkster-canvas-list-source')
+    await expect(input).toBeVisible()
+    await page.evaluate(() => document.fonts.ready)
+    await expect(page.getByText('Loading options...', { exact: true })).toBeVisible()
+    await expect(page.getByText('No options available', { exact: true })).toHaveCount(0)
+    await expect(page.getByRole('option')).toHaveCount(0)
+    const fieldAtOpen = await input.boundingBox()
+    const defaultAtOpen = await defaultValue.boundingBox()
+    const pending = await source.boundingBox()
+    expect(pending!.height).toBe(138)
+    await page.evaluate((outcome) => (window as FixtureWindow).choiceState.answer(outcome), outcome)
+    if (outcome === 'failure') await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible()
+    else await expect(page.getByText('Loading options...', { exact: true })).toHaveCount(0)
+    await expect(page.getByRole('option')).toHaveCount(outcome === 'populated' ? 3 : 0)
+    expect(await input.boundingBox()).toEqual(fieldAtOpen)
+    expect(await defaultValue.boundingBox()).toEqual(defaultAtOpen)
+    const answered = await source.boundingBox()
+    expect(answered!.height).toBeLessThan(pending!.height)
+    expect(await page.evaluate(() => (window as FixtureWindow).choiceState.writes())).toBe(0)
+    await page.evaluate(() => (window as FixtureWindow).choiceState.reopen())
+    await expect(page.getByText('Loading options...', { exact: true })).toBeVisible()
+    await expect.poll(async () => (await source.boundingBox())!.height).toBe(answered!.height)
+    await expect(page.getByText('No options available', { exact: true })).toHaveCount(0)
+    await page.evaluate(() => (window as FixtureWindow).choiceState.dispose())
+  }
+})
+
 test('Field names use the unused room before their drawn values', async ({ page }) => {
   const bundle = await build({
     configFile: false,
