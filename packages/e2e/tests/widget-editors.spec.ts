@@ -845,11 +845,15 @@ catalogTest('native integer RGB color edits retain numeric values without catalo
   const chooseDisplay = async (current: string, next: string): Promise<void> => {
     await page.getByRole('button', { name: `Display ${current}`, exact: true }).press('Enter')
     await page.getByRole('option', { name: next, exact: true }).click()
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.g0!.nodes.n1!.views?.color)).toBe(next.toLowerCase())
+    await expect(field).toHaveCount(0)
   }
   await expect(page.getByRole('button', { name: 'Display Color', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Display Color', exact: true }).click()
   await page.screenshot({ path: testInfo.outputPath('integer-color-display-list.png') })
   await page.getByRole('option', { name: 'Number', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.g0!.nodes.n1!.views?.color)).toBe('number')
+  await expect(field).toHaveCount(0)
   await page.mouse.click(point.x, point.y)
   await expect(field).toHaveValue('66051')
   await page.screenshot({ path: testInfo.outputPath('integer-color-number.png') })

@@ -69,7 +69,9 @@ test.beforeEach(async ({ page }) => {
           widget: { widgetType: 'FLOAT', options: {}, default: 48 } },
         { kind: 'input', id: 'fps', type: { kind: 'concrete', name: 'FLOAT' }, default: 24,
           automatic: { formula: 'rate / 4' }, widget: { widgetType: 'FLOAT', options: {}, default: 24 } },
-        { kind: 'output', id: 'out', type: IMAGE },
+        { kind: 'input', id: 'duration', type: { kind: 'concrete', name: 'FLOAT' }, default: 0,
+          widget: { widgetType: 'FLOAT', options: {}, default: 0 } },
+        { kind: 'output', id: 'out', type: IMAGE, mediaFacts: { duration: { formula: 'duration' } } },
       ]),
       schemaOf('RebuildSnkTest', [{ kind: 'input', id: 'in', type: IMAGE, optional: false }]),
     ] as never)
@@ -151,6 +153,8 @@ test('a link drag survives equal rebuilt contexts but cancels for changed contex
     Object.values(window.__dinksterTest!.app.activeTab()!.store.doc.graphs['g0']!.links))
 
   for (const invocation of [
+    ...[12, 0, 24, 25].map((value) => ({ command: 'node.setValue',
+      params: { graphId: 'g0', nodeId: 'src', inputId: 'duration', value } })),
     { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'src', inputId: 'rate', value: 72 } },
     { command: 'node.move', params: { graphId: 'g0', positions: { snk: { x: 600, y: 150 } } } },
   ]) {
