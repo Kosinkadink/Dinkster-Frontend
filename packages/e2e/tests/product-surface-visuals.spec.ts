@@ -1716,7 +1716,7 @@ test('Region iteration states keep unavailable, loading and retained refusal exp
     ['no-outputs', 'This body node has no inspectable outputs.'],
     ['unavailable', 'The execution backend is unavailable.'],
     ['loading', 'Loading retained value...'],
-    ['refused', 'This intermediate is no longer retained.'],
+    ['refused', 'This value is no longer kept.'],
   ] as const) {
     await page.evaluate(async (state) => {
       const target = window as unknown as { disposeRegionVisual?: () => void }
