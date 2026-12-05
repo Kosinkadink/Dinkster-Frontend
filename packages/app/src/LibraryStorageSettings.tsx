@@ -92,7 +92,7 @@ export function LibraryStorageSettings(props: {
   })
   const saveReading = async (enabled: boolean): Promise<void> => {
     const state = modelSettings()
-    if (!state?.changesAllowed) return
+    if (!state?.changesAllowed || load().readingPage.pending() || load().readingPage.error()) return
     const generation = readingGeneration
     const request = ++readingRequest
     const active = () => generation === readingGeneration
@@ -226,6 +226,7 @@ export function LibraryStorageSettings(props: {
         <Show when={modelSettings()?.changesAllowed} fallback={<output id="library-storage-reading" class="dinkster-setting-locked">{message(modelSettings()?.settings.readFoldersWhileRunning ? 'runtimeSettings.page.on' : 'runtimeSettings.page.off')}</output>}>
         <ProductSwitch id="library-storage-reading" label={message('storageSettings.readFoldersWhileRunning')}
           aria-describedby={`library-storage-reading-description${readingError() ? ' library-storage-reading-error' : ''}`}
+          disabled={load().readingPage.pending() || !!load().readingPage.error()}
           checked={modelSettings()?.settings.readFoldersWhileRunning === true}
           onChange={(enabled) => { void saveReading(enabled) }} />
         </Show>

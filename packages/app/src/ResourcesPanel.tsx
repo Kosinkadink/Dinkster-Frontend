@@ -186,7 +186,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
   const hasLimits = () => settings() !== undefined && ['memory-budgets', 'memory-headroom', 'aimdo-policy'].some((category) => settings()!.settings[category] !== undefined)
   const reserveCards = () => props.multiple || hasLimits()
   const ResourceCards = (cardProps: { readonly sizing?: boolean }) => <div class="dinkster-stack">
-        <For each={cardProps.sizing ? Array.from({ length: 5 }, (_, index) => `sizing-${index}`) : cards()}>{(device, index) => {
+        <For each={cardProps.sizing ? ['sizing'] : cards()}>{(device, index) => {
           const row = (): MemoryGovernorDevice => cardProps.sizing ? {
             budgetBytes: null, reservedBytes: 0, consumerFootprintBytes: 0, availableBytes: null, consumers: {},
             measured: { freeBytes: 1, totalBytes: 1 },
@@ -200,7 +200,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
             <Show when={row().measured}>{(measured) => <ProductResourceUsage label={message('resources.cardMemory', { name: name() })} total={measured().totalBytes} used={cardUsed(row())!} unknownLabel={!cardProps.sizing && detailPage.error() ? '' : undefined} segments={cardProps.sizing ? [
               { label: message('resources.models'), value: undefined, tone: 'models' },
               { label: message('resources.otherMemory'), value: undefined, tone: 'other' },
-            ] : segments(device)} samples={history()[device] ?? []} now={clock()} {...(limit(device) === undefined ? {} : { limit: limit(device)! })} format={formatByteSize} historyLabel={message('resources.history')} limitLabel={message('resources.limit')} compact={cardProps.sizing || cards().length > 1} />}</Show>
+            ] : segments(device)} samples={history()[device] ?? []} now={clock()} {...(limit(device) === undefined ? {} : { limit: limit(device)! })} format={formatByteSize} historyLabel={message('resources.history')} limitLabel={message('resources.limit')} compact={!cardProps.sizing && cards().length > 1} />}</Show>
             <dl class="dinkster-resource-live">
               <Show when={row().measured?.gpuUtilizationPercent !== undefined}><div><dt>{message('resources.busyLabel')}</dt><dd>{row().measured!.gpuUtilizationPercent!}%</dd></div></Show>
               <Show when={row().measured?.gpuTemperatureCelsius !== undefined}><div><dt>{message('resources.temperatureLabel')}</dt><dd>{message('resources.temperature', { value: row().measured!.gpuTemperatureCelsius! })}</dd></div></Show>
