@@ -8,6 +8,8 @@
 import { BlueprintIcon, invalidatePageReads } from '@dinkster/ui'
 import { classifyLibraryChange } from '@dinkster/client'
 import { desktopSaveBridge } from './desktop-bridge.js'
+import { answerListCountValueEdits } from './list-count-offers.js'
+import { lastRunListCountChoices, lastRunListCounts } from './scene-overlays.js'
 import { regionsSwitchEdit } from './regions-edit.js'
 import { DUPLICATE_BOARD_NAME, DUPLICATE_WORKFLOW_NAME, lowestFreeName, savedDocumentNames } from './document-names.js'
 import { createLibraryErrorTracker, isLibraryPauseError, isLibraryPauseErrorText, type HomeRecovery } from './home-recovery.js'
@@ -55,6 +57,8 @@ import {
   createSearchRegistry,
   createSignal,
   effectiveOccurrenceTopology,
+  planClearUnusedSlots,
+  type OccurrenceSolveOptions,
   resolveOccurrenceLinkEndpoint,
   effectiveTopologyDrivesPort,
   effectiveWidgetDefault,
@@ -110,6 +114,7 @@ import {
   numericStepConstraints,
   outputsOf,
   occurrenceDynamicView,
+  occurrenceKey,
   EMPTY_SUBGRAPH_DEFINITION,
   EMPTY_SUBGRAPH_VIEW,
   planFreshSubgraphCreate,
@@ -322,6 +327,7 @@ import {
   persistedCompileProof,
   removeExecutionResult,
   saveExecutionResult,
+  validListCountChoices,
   type ExecutionResultBackendIdentity,
   type PersistedExecutionResult,
 } from './execution-result-persistence.js'
@@ -501,7 +507,8 @@ const decodeWorkspaceRegistration = (
     !Array.isArray(rawArtifact['diagnostics'])) return undefined
   const scope = decodeWorkspaceScope(rawArtifact['scope'])
   const choices = decodeWorkspaceChoices(rawArtifact['choices'])
-  if (scope === undefined || choices === undefined || validateDocumentShape(rawArtifact['snapshot']).length > 0) return undefined
+  if (scope === undefined || choices === undefined || !validListCountChoices(rawArtifact['listCountChoices']) ||
+      validateDocumentShape(rawArtifact['snapshot']).length > 0) return undefined
   const snapshot = rawArtifact['snapshot'] as WorkflowDocument
   if (rawArtifact['semanticHash'] !== semanticHashOf(snapshot, isVirtualType)) return undefined
   const artifact = projectWorkspaceCompileArtifact(rawArtifact as unknown as CompileArtifact)
@@ -7559,6 +7566,37 @@ export class AppState {
     ].includes(invocation.command)
   }
 
+  private withListCountAnswers(tab: Tab, invocation: CommandInvocation): CommandInvocation {
+    const registry = this.registryForTab(tab)
+    if (registry === undefined || tab.execution) return invocation
+    return answerListCountValueEdits(tab.store.doc, documentResolver(tab.store.doc, registry.resolve),
+      () => this.listCountSolveOptions(tab), invocation)
+  }
+
+  private listCountSolveOptions(tab: Tab): OccurrenceSolveOptions {
+    const execution = this.executionForTab(tab)
+    const hasListCounts = execution?.artifact !== undefined && (execution.artifact.listCountChoices !== undefined || Object.values(execution.nodes).some(node =>
+      Object.values(node.outputs ?? {}).some(output => output.typeId.startsWith('list<') && output.length !== undefined)))
+    const live = hasListCounts ? this.previewComparisonCompile(tab) : undefined
+    const counts = lastRunListCounts(live?.ok ? live.artifact : undefined, execution)
+    const fallbackCounts = lastRunListCountChoices(live?.ok ? live.artifact : undefined, execution)
+    return { fileFacts: this.backendForTab(tab).fileFacts.read,
+      ...(fallbackCounts === undefined ? {} : { fallbackCounts }),
+      ...(counts === undefined ? {} : { estimateOf: (instancePath, node, port) => counts[occurrenceKey({ instancePath, node })]?.[port] }),
+    }
+  }
+
+  /** The menu and problem box recheck held count facts at the time of the edit. */
+  clearUnusedSlots(tab: Tab, graphId: string, nodeIds: readonly string[], instancePath: readonly string[] | undefined): void {
+    if (tab.execution) { this.refuseFrozenEdit(tab); return }
+    const registry = this.registryForTab(tab)
+    if (registry === undefined) return
+    const planned = planClearUnusedSlots(tab.store.doc, documentResolver(tab.store.doc, registry.resolve),
+      graphId, nodeIds, instancePath, this.listCountSolveOptions(tab))
+    if (!planned.ok) this.reportProblems(tab.id, planned.diagnostics)
+    else if (planned.invocation !== undefined) void this.dispatchTo(tab, planned.invocation)
+  }
+
   private readonly problemWireChecks = new WeakSet<DocumentSession>()
 
   private refreshProblemWires(tab: Tab): void {
@@ -7643,8 +7681,9 @@ export class AppState {
   }
 
   /** Dispatch to the tab's session; ordinary command failures append to Problems. */
-  dispatchTo(tab: Tab, invocation: CommandInvocation, reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics)): CommandOutcome | Promise<CommandOutcome> {
+  dispatchTo(tab: Tab, invocation: CommandInvocation, reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics), origin: 'edit' | 'automatic' = 'edit'): CommandOutcome | Promise<CommandOutcome> {
     if (isReadOnlyTab(tab) && !this.frozenPresentationCommand(invocation)) return this.refuseFrozenEdit(tab)
+    if (origin === 'edit') invocation = this.withListCountAnswers(tab, invocation)
     const editsFrame = (edit: CommandInvocation): boolean => edit.command.startsWith('boundary.') || edit.command === 'view.setSubgraphFrame' ||
       edit.command === 'batch' && Array.isArray((edit.params as JsonObject)?.invocations) &&
         ((edit.params as JsonObject).invocations as unknown as CommandInvocation[]).some(editsFrame)
@@ -7836,6 +7875,7 @@ export class AppState {
     readonly analysis?: { readonly parts: WorkflowEditAnalysis['parts']; readonly numberFixes: readonly StoredNumberFix[] }
   }> {
     if (isReadOnlyTab(tab)) return this.refuseFrozenEdit(tab)
+    invocation = this.withListCountAnswers(tab, invocation)
     const owned = ownJson(invocation, { undefinedProps: 'reject' })
     if (!owned.ok) return { ok: false, diagnostics: [diag('error', 'command', 'command.params.notJson',
       `${invocation.command}: invocation is not JSON: ${owned.reason}`)] }
@@ -7849,6 +7889,7 @@ export class AppState {
     const locale = activeLocale.get().tag
     const seedControllerEnabled = this.settings.get<boolean>('features.seedController.enabled')
     const numberPolicy = this.settings.get<string>('automaticFixes.numberOutsideLimits')
+    const itemPolicy = this.settings.get<string>('automaticFixes.itemOutsideList')
     const backend = this.backendForTab(tab)
     const lookupGeneration = backend.lookupGeneration.get()
     const fileGeneration = backend.fileFacts.generation.get()
@@ -7861,6 +7902,7 @@ export class AppState {
       (this.registryForTab(tab) ?? this.keptRegistryForTab(tab)) === registry && this.extensionRevision.get() === extensionRevision &&
       activeLocale.get().tag === locale && this.settings.get<boolean>('features.seedController.enabled') === seedControllerEnabled &&
       this.settings.get<string>('automaticFixes.numberOutsideLimits') === numberPolicy &&
+      this.settings.get<string>('automaticFixes.itemOutsideList') === itemPolicy &&
       backend.lookupGeneration.get() === lookupGeneration && backend.fileFacts.generation.get() === fileGeneration &&
       (this.keptNumberFixes.get(store)?.size ?? 0) === kept.size && [...kept].every(([key, cause]) => this.keptNumberFixes.get(store)?.get(key) === cause) &&
       this.backendForTab(tab) === backend && tab.graphStack.get() === stack && tab.instancePath.get() === path
@@ -7886,7 +7928,8 @@ export class AppState {
         typeDisplayNames: resolve.typeDisplayNames, typeAcceptance: resolve.typeAcceptance?.(),
         locale, seedControllerEnabled, graphId: stack.at(-1) ?? document.root, path,
         analyzeEdit: completeEdit, completeEdit, keptNumberCauses: kept, actionSchemasAvailable: activeRegistry !== undefined,
-        checkNumbers: activeRegistry !== undefined && numberPolicy === 'apply' }
+        checkNumbers: activeRegistry !== undefined && numberPolicy === 'apply',
+        checkItems: activeRegistry !== undefined && itemPolicy === 'apply' }
     }, (query) => {
       if (!current()) return undefined
       switch (query.method) {
@@ -7978,6 +8021,7 @@ export class AppState {
 
   private dispatchEditorEditTo(tab: Tab, invocation: CommandInvocation, reportFailure: (diagnostics: readonly Diagnostic[]) => void): CommandOutcome | Promise<CommandOutcome> {
     if (isReadOnlyTab(tab)) return this.dispatchTo(tab, invocation, reportFailure)
+    invocation = this.withListCountAnswers(tab, invocation)
     const alone = this.editCompanions.size > 0 ? tab.store.prepareDispatch?.(invocation) : undefined
     const after = alone === undefined ? tab.store.doc : alone.ok ? alone.document : undefined
     const companions = after === undefined ? [] : [...this.editCompanions].flatMap((companion) => companion(tab, invocation, after) ?? [])
@@ -8035,16 +8079,19 @@ export class AppState {
       reportFailure(prepared.diagnostics)
       return prepared
     }
-    if (prepared.forward.length === 0 || this.settings.get<string>('automaticFixes.numberOutsideLimits') !== 'apply') {
+    const numbers = this.settings.get<string>('automaticFixes.numberOutsideLimits') === 'apply'
+    const items = this.settings.get<string>('automaticFixes.itemOutsideList') === 'apply'
+    if (prepared.forward.length === 0 || !numbers && !items) {
       const outcome = prepared.commit()
       if (!outcome.ok) reportFailure(outcome.diagnostics)
       return this.acceptPendingRedoBranch(tab, invocation, outcome)
     }
-    const existing = this.scanTabNumberFixes(tab)
-    const fixes = this.scanTabNumberFixes(tab, prepared.document).filter((fix) => !existing.some((before) =>
-      before.stamp === fix.stamp && before.before === fix.before && before.after === fix.after &&
-      before.part.graphId === fix.part.graphId && before.part.nodeId === fix.part.nodeId &&
-      JSON.stringify(before.part.instancePath) === JSON.stringify(fix.part.instancePath) && before.valueKey === fix.valueKey))
+    const existing = this.scanTabProblemFixes(tab)
+    const fixes = this.scanTabProblemFixes(tab, prepared.document).filter((fix) =>
+      (fix.kind === 'number' ? numbers : items && fix.automaticFix === 'itemOutsideList') &&
+      !existing.some((before) => problemFixKey(before) === problemFixKey(fix) &&
+        (fix.kind === 'rule' ? before.kind === 'rule' && before.cause === fix.cause
+          : before.kind === 'number' && before.stamp === fix.stamp && before.before === fix.before && before.after === fix.after)))
     if (fixes.length === 0) {
       const outcome = prepared.commit()
       if (!outcome.ok) reportFailure(outcome.diagnostics)
@@ -10712,6 +10759,7 @@ export class AppState {
       scope: result.proof.scope,
       connection: backend.id,
       schemaHash: registry.hash,
+      listCountChoices: result.proof.listCountChoices ?? {},
       candidateOverride: ({ graph, selector, candidates }) => {
         const choice = choices.get(JSON.stringify([graph, selector]))
         return choice !== undefined && candidates.includes(choice) ? choice : undefined
@@ -11103,7 +11151,7 @@ export class AppState {
     const backend = this.backendForTab(tab)
     const registry = backend.registry.get()
     if (!registry) return undefined
-    return {
+    const input: CompileInput = {
       document: tab.store.doc,
       revision: tab.store.revision,
       resolve: this.resolverWithVirtualNodes(registry.resolve),
@@ -11117,6 +11165,21 @@ export class AppState {
       // answer its row shows; a frozen view of a run calls no lookups.
       ...(tab.execution === undefined ? { lookupAnswers: lookupAnswersOf(backend.lookups), fileFacts: backend.fileFacts.read,
         inputFacts: (graphId: string, nodeId: string, path: string) => this.inputFactsForTab(tab, graphId, nodeId, path) } : {}),
+    }
+    if (tab.execution !== undefined) return { ...input,
+      listCountChoices: this.executionForTab(tab)?.artifact?.listCountChoices ?? {} }
+    const execution = this.executionForTab(tab)
+    const hasListCounts = execution?.artifact !== undefined && (execution.artifact.listCountChoices !== undefined || Object.values(execution.nodes).some(node =>
+      Object.values(node.outputs ?? {}).some(output => output.typeId.startsWith('list<') && output.length !== undefined)))
+    if (!hasListCounts) return input
+    // Verify the producer recipe without last-run estimates; asking the comparison
+    // cache here would recursively compile this same tab.
+    const comparison = compile({ ...input, pickCandidate: () => 0 })
+    const counts = lastRunListCounts(comparison.ok ? comparison.artifact : undefined, execution)
+    const fallback = lastRunListCountChoices(comparison.ok ? comparison.artifact : undefined, execution)
+    return { ...input,
+      ...(fallback === undefined ? {} : { listCountFallback: fallback }),
+      ...(counts === undefined ? {} : { listCountEstimateOf: (instancePath, node, port) => counts[occurrenceKey({ instancePath, node })]?.[port] }),
     }
   }
 
@@ -11165,7 +11228,7 @@ export class AppState {
    */
   private comparisonCompiles = new WeakMap<
     Tab,
-    { store: DocumentSession; revision: number; document: WorkflowDocument; connection: ConnectionId; registry: SchemaRegistry; extensions: number; result: CompileResult }
+    { store: DocumentSession; revision: number; document: WorkflowDocument; connection: ConnectionId; registry: SchemaRegistry; extensions: number; facts: number; execution: ExecutionState | undefined; result: CompileResult }
   >()
 
   readonly comparisonCompilesChanged = createSignal(0)
@@ -11180,6 +11243,8 @@ export class AppState {
     readonly connection: ConnectionId
     readonly registry: SchemaRegistry
     readonly extensions: number
+    readonly facts: number
+    readonly execution: ExecutionState | undefined
     frame?: number | undefined
     timer?: ReturnType<typeof setTimeout> | undefined
   }>()
@@ -11189,6 +11254,8 @@ export class AppState {
     readonly registry: SchemaRegistry
     readonly connection: ConnectionId
     readonly extensions: number
+    readonly facts: number
+    readonly execution: ExecutionState | undefined
     readonly diagnostics: readonly Diagnostic[]
   }>()
 
@@ -11198,9 +11265,12 @@ export class AppState {
     if (!registry || this.disposed) return undefined
     const connection = this.backendForTab(tab).id
     const extensions = this.extensionRevision.get()
+    const facts = this.backendForTab(tab).lookupGeneration.get()
+    const execution = this.executionForTab(tab)
     const document = tab.store.doc
     const cached = this.availabilityPreviews.get(tab)
     if (cached && cached.registry === registry && cached.connection === connection && cached.extensions === extensions &&
+        cached.facts === facts && cached.execution === execution &&
         (sameExecutionDocument(cached.document, document) || workflowNodeTitlesOnlyChanged(cached.document, document))) {
       if (cached.document !== document) this.availabilityPreviews.set(tab, { ...cached, document })
       return cached.diagnostics
@@ -11209,7 +11279,7 @@ export class AppState {
     if (result === undefined) return undefined
     const diagnostics = result.ok ? [] : result.diagnostics.filter((diagnostic) =>
       diagnostic.code === 'dinksterGraph.residentProcessBoundary' || diagnostic.code === 'dinksterGraph.nodeUnavailable')
-    this.availabilityPreviews.set(tab, { document, registry, connection, extensions, diagnostics })
+    this.availabilityPreviews.set(tab, { document, registry, connection, extensions, facts, execution, diagnostics })
     return diagnostics
   }
 
@@ -11220,9 +11290,11 @@ export class AppState {
     const extensions = this.extensionRevision.get()
     const backend = this.backendForTab(tab)
     const connection = backend.id
+    const facts = backend.lookupGeneration.get()
+    const execution = this.executionForTab(tab)
     const cached = this.comparisonCompiles.get(tab)
     if (cached && sameExecutionDocument(cached.document, tab.store.doc) && cached.connection === connection &&
-      cached.registry === registry && cached.extensions === extensions) return cached.result
+      cached.registry === registry && cached.extensions === extensions && cached.facts === facts && cached.execution === execution) return cached.result
     if (typeof Worker !== 'undefined') {
       const input = this.selectionScopesInput(tab, [], tab.store.doc)
       if (!input) return undefined
@@ -11248,16 +11320,18 @@ export class AppState {
         connection,
         registry,
         extensions,
+        facts,
+        execution,
         result,
       })
       return result
     }
     const pending = this.pendingComparisonCompiles.get(tab)
     if (pending && sameExecutionDocument(pending.document, tab.store.doc) && pending.connection === connection &&
-      pending.registry === registry && pending.extensions === extensions) return undefined
+      pending.registry === registry && pending.extensions === extensions && pending.facts === facts && pending.execution === execution) return undefined
     if (pending?.frame !== undefined) cancelAnimationFrame(pending.frame)
     if (pending?.timer !== undefined) clearTimeout(pending.timer)
-    const request: NonNullable<typeof pending> = { document: tab.store.doc, connection, registry, extensions }
+    const request: NonNullable<typeof pending> = { document: tab.store.doc, connection, registry, extensions, facts, execution }
     this.pendingComparisonCompiles.set(tab, request)
     request.frame = requestAnimationFrame(() => {
       request.frame = undefined
@@ -11280,8 +11354,10 @@ export class AppState {
     const extensions = this.extensionRevision.get()
     const cached = this.comparisonCompiles.get(tab)
     const connection = this.backendForTab(tab).id
+    const facts = this.backendForTab(tab).lookupGeneration.get()
+    const execution = this.executionForTab(tab)
     if (cached && cached.store === tab.store && cached.revision === tab.store.revision &&
-      cached.connection === connection && cached.registry === registry && cached.extensions === extensions) {
+      cached.connection === connection && cached.registry === registry && cached.extensions === extensions && cached.facts === facts && cached.execution === execution) {
       return cached.result
     }
     const result = this.compileTab(tab)
@@ -11293,6 +11369,8 @@ export class AppState {
         connection,
         registry,
         extensions,
+        facts,
+        execution,
         result,
       })
     }
@@ -11309,6 +11387,8 @@ export class AppState {
       connection: ConnectionId
       graphFeatures: string
       resolve: CompileInput['resolve']
+      facts: number
+      execution: ExecutionState | undefined
       closure?: ScopeClosure
     }
   >()
@@ -11317,12 +11397,15 @@ export class AppState {
     const input = this.compileInputForTab(tab, { kind: 'full' })
     if (!input) return undefined
     const graphFeatures = JSON.stringify(input.graphFeatures ?? [])
+    const facts = this.backendForTab(tab).lookupGeneration.get()
+    const execution = this.executionForTab(tab)
     const cached = this.scopeClosures.get(tab)
     if (cached &&
       sameExecutionDocument(cached.document, input.document) &&
       cached.schemaHash === input.schemaHash &&
       cached.connection === input.connection &&
       cached.graphFeatures === graphFeatures &&
+      cached.facts === facts && cached.execution === execution &&
       cached.resolve === input.resolve) {
       return cached.closure && cached.revision !== tab.store.revision
         ? { ...cached.closure, revision: tab.store.revision } : cached.closure
@@ -11341,6 +11424,8 @@ export class AppState {
       connection: input.connection,
       graphFeatures,
       resolve: input.resolve,
+      facts,
+      execution,
       ...(closure ? { closure } : {}),
     })
     return closure
@@ -11379,6 +11464,8 @@ export class AppState {
       typeDisplayNames: registry.resolve.typeDisplayNames, typeAcceptance: registry.resolve.typeAcceptance?.(),
       revision: input.revision, connection: input.connection, schemaHash: input.schemaHash,
       graphFeatures: input.graphFeatures, nodeIds, locale: activeLocale.get().tag,
+      ...(input.listCountChoices === undefined ? {} : { listCountChoices: input.listCountChoices }),
+      ...(input.listCountFallback === undefined ? {} : { listCountFallback: input.listCountFallback }),
       heldFacts: tab.execution === undefined, graphStack: tab.graphStack.get(), path: viewInstancePath(tab),
       ...(execution?.status === 'completed' && execution.artifact ? { execution: {
         artifact: execution.artifact, connection: execution.ref.connection,
@@ -11390,9 +11477,11 @@ export class AppState {
     const backend = this.backendForTab(tab)
     const lookup = tab.execution === undefined ? lookupAnswersOf({ entry: backend.lookups.snapshot() }) : undefined
     const file = tab.execution === undefined ? backend.fileFacts.snapshot() : undefined
+    const count = this.compileInputForTab(tab, { kind: 'full' })?.listCountEstimateOf
     return ({ method, args }) => method === 'lookup'
       ? lookup?.(...args as Parameters<NonNullable<CompileInput['lookupAnswers']>>)
-      : method === 'file' ? file?.(...args as Parameters<NonNullable<CompileInput['fileFacts']>>) : undefined
+      : method === 'file' ? file?.(...args as Parameters<NonNullable<CompileInput['fileFacts']>>)
+      : method === 'listCount' ? count?.(...args as Parameters<NonNullable<CompileInput['listCountEstimateOf']>>) : undefined
   }
 
   /** Availability is advisory; queue actions still validate the current document. */
@@ -11606,7 +11695,7 @@ export class AppState {
     if (!tab) return
     if (this.backendForTab(tab) !== plan.backend || this.registryForTab(tab) !== plan.registry) return
     const invocation = comboRefreshAdvancement(tab.store.doc, plan, options, plan.registry.resolve, random)
-    if (invocation) return this.dispatchTo(tab, invocation)
+    if (invocation) return this.dispatchTo(tab, invocation, undefined, 'automatic')
   }
 
   /**
@@ -11721,6 +11810,7 @@ export class AppState {
         scope: registration.scope,
         connection,
         schemaHash: registry.hash,
+        listCountChoices: registration.artifact.listCountChoices ?? {},
         candidateOverride: ({ graph, selector, candidates }) => {
           const selected = choices.get(JSON.stringify([graph, selector]))
           return selected !== undefined && candidates.includes(selected) ? selected : undefined
@@ -11830,7 +11920,7 @@ export class AppState {
       return state.mode === step.mode && Object.is(state.current, step.current)
     })
     const invocation = advancementInvocation(applicable)
-    if (invocation) this.dispatchTo(tab, invocation)
+    if (invocation) this.dispatchTo(tab, invocation, undefined, 'automatic')
   }
 
   private queueRefusalDiagnostics(tab: Tab, diagnostics: readonly Diagnostic[]): readonly Diagnostic[] {
@@ -12117,6 +12207,7 @@ export class AppState {
     const choices = new Map(registration.choices.map((choice) => [JSON.stringify([choice.graph, choice.selector]), choice.candidate]))
     const compiled = compile({ document: registration.snapshot, revision: registration.revision,
       resolve: this.resolverWithVirtualNodes(registry.resolve), scope: registration.scope, connection: backend.id, schemaHash: registry.hash,
+      listCountChoices: registration.artifact.listCountChoices ?? {},
       candidateOverride: ({ graph, selector, candidates }) => {
         const selected = choices.get(JSON.stringify([graph, selector]))
         return selected !== undefined && candidates.includes(selected) ? selected : undefined

@@ -79,6 +79,7 @@ import {
   type MaterializeFrame,
   type EffectiveLinkIdentity,
   type LinkEndpoint,
+  type ListCountFact,
   type LookupCallSpec,
   type OccurrenceLinkEndpoint,
   type TypeExpr,
@@ -1052,6 +1053,7 @@ export interface LinkDropContext {
   readonly seeking: 'in' | 'out'
   readonly anchorType: TypeExpr
   readonly anchorTypeName?: string
+  readonly listCountFact?: ListCountFact
   /** The body receiving a search result; coordinates remain on the visible canvas. */
   readonly destination?: {
     readonly graphId: string
@@ -1131,6 +1133,8 @@ export interface LinkDoubleClickContext {
   readonly position: { readonly x: number; readonly y: number }
   readonly fromType: TypeExpr
   readonly toType: TypeExpr
+  readonly typeName?: string
+  readonly listCountFact?: ListCountFact
   readonly fixedFrom: JsonObject
   readonly fixedInto: JsonObject
 }
@@ -1151,6 +1155,8 @@ function linkMenuContext(link: SceneLink, position: { x: number; y: number }): L
     position: { x: snap(position.x), y: snap(position.y) },
     fromType: link.fromType ?? { kind: 'wildcard' },
     toType: link.toType ?? { kind: 'wildcard' },
+    ...(link.typeName === undefined ? {} : { typeName: link.typeName }),
+    ...(link.listCountFact === undefined ? {} : { listCountFact: link.listCountFact }),
     fixedFrom: endpoint(link.from),
     fixedInto: endpoint(link.to),
   }
@@ -1265,6 +1271,16 @@ export interface InteractionHost {
    * batch after the pick.
    */
   onLinkDropOnEmpty?(context: LinkDropContext, worldX: number, worldY: number): void
+  /** A fresh explicit pin refusal; no document edit has been dispatched. */
+  onLinkTypeRefused?(context: {
+    readonly fromType: TypeExpr
+    readonly toType: TypeExpr
+    readonly from: JsonObject
+    readonly to: JsonObject
+    readonly acceptsList: boolean
+    readonly materialize: readonly MaterializeStep[]
+    readonly input: { readonly x: number; readonly y: number; readonly nodeTop: number; readonly nodeBottom: number }
+  }): void
   /** A fresh wire released on a pin whose type does not fit; no edit is made. */
   onLinkDropTypeMismatch?(from: TypeExpr, to: TypeExpr, target?: SceneNode, port?: string): void
   onLinkDropRefused?(code: string, pin: WireDropPin, types?: { readonly from: TypeExpr; readonly to: TypeExpr }): void
@@ -1292,6 +1308,8 @@ export interface InteractionHost {
   onToolboxHover?(button: ToolboxButtonRect | undefined): void
   /** Semantic target under the idle pointer, with client-space anchor. */
   onHoverTarget?(target: CanvasHoverTarget | undefined): void
+  /** A motionless wire-body click after selection. */
+  onLinkClick?(link: SceneLink, clientX: number, clientY: number): void
   /**
    * Live drag offsets while a move gesture is in progress, undefined when it
    * ends (commit or cancel). Fires only on change; presence egress rides it.
@@ -2816,7 +2834,7 @@ export class InteractionController {
         this.notifySelection()
         this.gesture = {
           kind: 'link-press',
-          ...(hit.link.boundary !== true ? { linkId: hit.link.id } : {}),
+          linkId: hit.link.id,
           midpoint: hit.midpoint,
           modified: e.ctrlKey || e.metaKey || e.shiftKey || e.altKey,
           moved: false,
@@ -4691,10 +4709,12 @@ export class InteractionController {
         if (!g.moved && g.keepSelection !== true) this.setSelection([])
         return
       case 'link-press':
-        if (!g.moved && !g.modified && g.midpoint && g.linkId !== undefined) {
+        if (!g.moved && g.linkId !== undefined) {
           const link = scene.links.find((candidate) => candidate.id === g.linkId)
-          if (link !== undefined && link.boundary !== true && link.hidden !== true && link.netId === undefined)
+          if (link === undefined) return
+          if (!g.modified && g.midpoint && link.boundary !== true && link.hidden !== true && link.netId === undefined)
             this.host.onLinkDoubleClick?.(linkMenuContext(link, w), clientX, clientY)
+          else this.host.onLinkClick?.(link, clientX, clientY)
         }
         return
       case 'marquee': {
@@ -5331,6 +5351,25 @@ export class InteractionController {
       return
     }
     if (requireLegalTarget && dropEnd === undefined && !boundaryLegal) return false
+    if (g.moved && g.rewireLinkId === undefined && g.netRewire === undefined &&
+        g.boundarySource === undefined && g.boundaryRewire === undefined && g.moveSource === undefined &&
+        hit.kind === 'pin' && hit.direction === g.seeking && !pinLegal) {
+      const inputNode = g.seeking === 'in' ? hit.node : scene.nodes.find((node) => node.id === g.intoPort?.node)
+      const input = g.seeking === 'in' ? hit.pin : inputNode?.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === g.intoPort?.port)
+      const fromType = g.seeking === 'in' ? g.anchorType : hit.type
+      const toType = g.seeking === 'in' ? hit.type : g.anchorType
+      const from = g.seeking === 'in' ? g.fromPort ?? g.fromTap : pinEndpoint(hit.node.id, hit.pin)
+      const to = g.seeking === 'in' ? pinEndpoint(hit.node.id, hit.pin) : g.intoPort
+      if (input !== undefined && inputNode !== undefined && from !== undefined && to !== undefined &&
+          !linkTypesCompatible(scene, fromType, toType, input.acceptsList)) {
+        this.host.onLinkTypeRefused?.({
+          fromType, toType, from: { ...from }, to: { ...to }, acceptsList: input.acceptsList === true,
+          materialize: [g.fixedMaterialize, pinMaterialize(hit.node.id, hit.pin)].filter((step): step is MaterializeStep => step !== undefined),
+          input: { x: inputNode.x, y: inputNode.y + input.y, nodeTop: inputNode.y, nodeBottom: inputNode.y + inputNode.layout.height },
+        })
+        return
+      }
+    }
     const graphId = scene.graphId
     const crossesFrame = (pinLegal || rerouteLegal) &&
       scene.reroutes.find((dot) => dot.id === g.fromReroute)?.source?.frameId !==

@@ -1,6 +1,7 @@
 import { defaultTokens, presentedType, type PinLayout } from '@dinkster/canvas'
 import { canonicalTypeIdOf, effectiveAbsentPolicy, effectiveWidgetDefault, elaborateInterface, formatReadOnlyWidgetValue, isIntegerWidgetValue, isNumberWidget, recordTypeLabel, typeExprFromTypeId, typeIdOwner, typeListOwners, t as translate } from '@dinkster/core'
 import { storedNumberNote } from './widget-commit.js'
+import { wireDescription } from './wire-description.js'
 import type { Diagnostic, InputSpec, Json, NodeData, NodeSchema, OutputSpec, RegionContract, RegionOutputMetadata, TypeExpr, TypeDisplayNames, WidgetSpec } from '@dinkster/core'
 import type { TooltipContent, TooltipResolveOptions } from '@dinkster/ui'
 export { attachDomTooltips, DOM_TOOLTIP_SESSION_GRACE_MS, TooltipController, type DomTooltipTarget, type TooltipContent, type TooltipResolveOptions, type TooltipProvider, type TooltipAnchor, type VisibleTooltip } from '@dinkster/ui'
@@ -157,7 +158,7 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
     const diagnostics = t.hit.link.diagnostics as readonly Diagnostic[]
     return {
       title: translate('canvas.hover.typeMismatch'),
-      lines: diagnostics.map((diagnostic) => diagnostic.message),
+      lines: [...diagnostics.map((diagnostic) => diagnostic.message), wireDescription(t.hit.link, context.typeDisplayNames)],
     }
   }
   if (t.kind === 'link' && t.regionMetadata !== undefined) {
@@ -186,6 +187,7 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
       ...(Object.keys(lineEnds).length === 0 ? {} : { lineEnds }),
     }
   }
+  if (t.kind === 'link') return { lines: [wireDescription(t.hit.link, context.typeDisplayNames)] }
   if (t.kind === 'pin' || t.kind === 'boundary-pin') {
     const boundary = t.kind === 'boundary-pin'
     const input = boundary ? t.hit.bnode.side === 'inputs' : t.hit.direction === 'in'

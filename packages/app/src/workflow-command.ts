@@ -4,7 +4,7 @@ import {
   applyStoredProblemFixes, asNodeId, coreCommandRegistry, diag, DocumentStore, documentNodeResolver, documentResolver,
   occurrenceDynamicView, onEditParts, runSteps, schemaForEditorRole, setLocale, t,
   type ActionHost, type ActionSession, type CommandInvocation, type CommandOutcome, type DocumentCommandEvaluator,
-  type Json, type JsonObject, type NodeSchema, type PressOutcome, type SchemaResolver, type StoredNumberFix, type WorkflowDocument,
+  type Json, type JsonObject, type NodeSchema, type PressOutcome, type SchemaResolver, type StoredNumberFix, type StoredRuleFix, type WorkflowDocument,
 } from '@dinkster/core'
 import { frameEditGeometry, commandGeometry } from './command-geometry.js'
 import { scanWorkflowProblems } from './workflow-problem-scan.js'
@@ -26,11 +26,14 @@ export interface WorkflowCommandInput {
   readonly keptNumberCauses?: ReadonlyMap<string, Pick<StoredNumberFix, 'before' | 'stamp' | 'owner'>>
   readonly actionSchemasAvailable?: boolean
   readonly checkNumbers?: boolean
+  readonly checkItems?: boolean
 }
 export interface WorkflowEditAnalysis {
   readonly parts: ReturnType<typeof onEditParts>
   readonly beforeNumberFixes: readonly StoredNumberFix[]
   readonly afterNumberFixes: readonly StoredNumberFix[]
+  readonly beforeRuleFixes?: readonly StoredRuleFix[]
+  readonly afterRuleFixes?: readonly StoredRuleFix[]
   readonly edit?: {
     readonly invocation: CommandInvocation
     readonly numberFixes: readonly StoredNumberFix[]
@@ -112,8 +115,11 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
     }
     const numbers = (document: WorkflowDocument): readonly StoredNumberFix[] => input.checkNumbers
       ? scanWorkflowProblems({ ...input, schemas, document }, reads, true).fixes.filter((fix): fix is StoredNumberFix => fix.kind === 'number') : []
+    const rules = (document: WorkflowDocument): readonly StoredRuleFix[] => input.checkItems
+      ? scanWorkflowProblems({ ...input, schemas, document }, reads).fixes.filter((fix): fix is StoredRuleFix => fix.kind === 'rule' && fix.automaticFix === 'itemOutsideList') : []
     analysis = { parts: onEditParts(input.document, result.doc, invocation, host, input.path),
-      beforeNumberFixes: numbers(input.document), afterNumberFixes: numbers(result.doc) }
+      beforeNumberFixes: numbers(input.document), afterNumberFixes: numbers(result.doc),
+      beforeRuleFixes: rules(input.document), afterRuleFixes: rules(result.doc) }
     if (input.completeEdit) {
       // The action runner plans on the pre-edit document, just as the live
       // session does; the leading command is staged only in its scratch copy.
@@ -140,16 +146,21 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
           return fix.before === cause?.before && fix.stamp === cause.stamp
         }
         const existing = analysis!.beforeNumberFixes.filter((fix) => !kept(fix))
-        const fixes = (command === invocation ? analysis!.afterNumberFixes : numbers(candidate.doc)).filter((fix) => !kept(fix) && !existing.some((before) =>
+        const numericFixes = (command === invocation ? analysis!.afterNumberFixes : numbers(candidate.doc)).filter((fix) => !kept(fix) && !existing.some((before) =>
           before.stamp === fix.stamp && before.before === fix.before && before.after === fix.after &&
           before.part.graphId === fix.part.graphId && before.part.nodeId === fix.part.nodeId &&
           JSON.stringify(before.part.instancePath) === JSON.stringify(fix.part.instancePath) && before.valueKey === fix.valueKey))
+        const ruleFixes = (command === invocation ? analysis!.afterRuleFixes ?? [] : rules(candidate.doc)).filter((fix) =>
+          !analysis!.beforeRuleFixes?.some((before) => before.rule === fix.rule && before.cause === fix.cause &&
+            before.part.graphId === fix.part.graphId && before.part.nodeId === fix.part.nodeId &&
+            JSON.stringify(before.part.instancePath) === JSON.stringify(fix.part.instancePath)))
+        const fixes = [...numericFixes, ...ruleFixes]
         if (fixes.length === 0) { document = candidate.doc; return candidate }
         let stored: CommandOutcome | undefined
         const outcome = await applyStoredProblemFixes(session, fixes, host, { noWait: true, lead: leadOf(command),
           dispatch: (batch) => {
             const result = stage(batch)
-            if (result.ok) { stored = result; numberFixes = fixes; document = result.doc }
+            if (result.ok) { stored = result; numberFixes = numericFixes; document = result.doc }
             return result
           },
         })
@@ -168,7 +179,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
       }
       completed ??= await correct(invocation)
       if (!completed.ok) return completed
-      if (numberFixes.length > 0 || stepsOutcome !== undefined || invocation !== requested) analysis = { ...analysis, edit: { invocation: planned, numberFixes,
+      if (planned !== invocation || numberFixes.length > 0 || stepsOutcome !== undefined || invocation !== requested) analysis = { ...analysis, edit: { invocation: planned, numberFixes,
         ...(stepsOutcome === undefined ? {} : { stepsOutcome }) } }
     }
   }
