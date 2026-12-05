@@ -168,6 +168,7 @@ export function AssetsBody(props: {
         ...source,
         page: async (request) => {
           await discoveryGate
+          if (discoveryError() && mounts().length === 0) return { items: [], owner }
           return { ...await source.page(request), owner }
         },
         label: adapter.id === 'all-mounts' ? message('assets.place.all') : placeLabel(adapter.label),
@@ -177,7 +178,7 @@ export function AssetsBody(props: {
   })
 
   const DiscoveryStatus = () => <>
-    <Show when={discoveryError() && mounts().length > 0 ? discoveryError() : undefined} keyed>{(failure) =>
+    <Show when={discoveryError()} keyed>{(failure) =>
       <ProductPanelMessage testId="assets-error" tone="error" message={failure.message} action={failure.retryable
         ? <ProductFilledButton density="panel" icon={RotateCcw} data-testid="assets-retry" onClick={() => setRetryTick((tick) => tick + 1)}>{message('common.tryAgain')}</ProductFilledButton> : undefined} />
     }</Show>
@@ -196,12 +197,6 @@ export function AssetsBody(props: {
   return <div class="assets-panel" data-testid="assets-overlay">
     <Show when={kindId() !== 'models'} fallback={<AssetModels connection={props.connection} kinds={<KindRow />} onOpenStorage={props.onOpenStorage}
       onAddModelFolder={props.onAddModelFolder} downloadJobs={props.modelDownloads} onDownload={props.onModelDownload} focus={props.modelsFocus} />}>
-    <Show when={!discoveryError() || mounts().length > 0} fallback={
-      <Show when={discoveryError()} keyed>{(failure) =>
-        <ProductPanelMessage testId="assets-error" tone="error" message={failure.message} action={failure.retryable
-          ? <ProductFilledButton density="panel" icon={RotateCcw} data-testid="assets-retry" onClick={() => setRetryTick((tick) => tick + 1)}>{message('common.tryAgain')}</ProductFilledButton> : undefined} />
-      }</Show>
-    }>
       <CollectionPanel sources={sources()} pageSize={60} pagination="scroll" virtualize recursive={recursive()} sort={assetSort()}
         hostFolders hideCount keepControlsOnError afterItems={DiscoveryStatus} hostFilters={kind().kind === undefined ? {} : { kind: kind().kind! }}
         drag={{
@@ -264,7 +259,8 @@ export function AssetsBody(props: {
               scope={JSON.stringify([selectedId(), folder()])} onOpen={(id) => { const entry = shownFolders().find((candidate) => candidate.id === id); if (entry) openFolder(entry) }} />
           </>
         }}
-        renderState={(state) => loading() && state.kind !== 'loading' ? <></> : assetState(state, message, widenSearch(), widerLabel())}
+        renderState={(state) => (loading() && state.kind !== 'loading') || (discoveryError() && mounts().length === 0)
+          ? <></> : assetState(state, message, widenSearch(), widerLabel())}
         entryContent={(entry, selected, scope) => <Show when={scope.mode() === 'grid'}
           fallback={<AssetRow entry={entry()} assetUrl={assetUrl} />}>
           <AssetCard entry={entry()} assetUrl={assetUrl} picked={selected() ? true : undefined} />
@@ -272,7 +268,6 @@ export function AssetsBody(props: {
         detailPlacement="inline" detailRail={(entry) => <Show when={entry}>{(selected) => <AssetEntrySelection entry={selected()} adapters={adapters()}
           backendId={props.backendId} connection={props.connection} backendUrl={props.baseUrl ?? ''} backendLabel={props.backendLabel} />}</Show>}
       />
-    </Show>
     </Show>
   </div>
 }

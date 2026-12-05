@@ -526,6 +526,10 @@ describe('Assets dock body', () => {
     const dispose = render(() => <AssetsBody connection={current()} backendId="native" />, root)
     try {
       await vi.waitFor(() => expect(root.querySelector('[data-testid="assets-error"]')?.textContent).toContain('Could not load assets'))
+      expect(root.querySelector('[data-testid="collection-panel"]')).not.toBeNull()
+      expect(root.querySelector('[data-testid="collection-search"]')).not.toBeNull()
+      expect(root.querySelector('[data-testid="asset-kind"]')).not.toBeNull()
+      expect(root.querySelector('.asset-view-switch')).not.toBeNull()
       expect(root.textContent).not.toContain('mount catalog offline')
       expect(root.textContent).not.toContain('No assets yet')
       root.querySelector<HTMLButtonElement>('[data-testid="assets-retry"]')!.click()
