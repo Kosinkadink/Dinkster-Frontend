@@ -938,7 +938,9 @@ function compileImpl(
       const id = `__effective_${index}` as LinkId
       return [id, { id, from: connection.from, to: connection.to }]
     }))
-    return { ...def, links, nets: {} }
+    const owner = path.length === 0 ? undefined : { instancePath: path.slice(0, -1), node: path[path.length - 1]! }
+    const local = owner === undefined ? undefined : doc.occurrenceTopologies?.[occurrenceKey(owner)]?.reroutes
+    return { ...def, reroutes: local === undefined ? def.reroutes : { ...def.reroutes, ...local }, links, nets: {} }
   }
 
   // -- Elaborated interfaces (occurrence-aware, memoized) --------------------
@@ -1388,6 +1390,11 @@ function compileImpl(
           ...(problem.source === undefined ? {} : { data: { boundarySource: problem.source } }),
         }))
         return undefined
+      }
+      if (item.binds.kind === 'unbound' && item.binds.fromInput !== undefined) {
+        const route = [...boundaryRoute, { graph: child.id, boundaryId: item.id, binding: item.binds }]
+        if (routeIsSuppressed([...path, node.id], delivery, route)) return undefined
+        return { structuralSource: { path, defId, endpoint: { node: node.id, tap: asPortId(item.binds.fromInput) } } }
       }
       if (item.binds.viaReroute !== undefined) {
         const route = [...boundaryRoute, { graph: child.id, boundaryId: item.id, binding: item.binds }]

@@ -1424,6 +1424,10 @@ export class CanvasRenderer {
 
   private updateNodePaint(before: Readonly<Record<string, unknown>>, after: Readonly<Record<string, unknown>>, apply: () => void): void {
     const ids = new Set([...Object.keys(before), ...Object.keys(after)].filter((id) => !structuralEqual(before[id], after[id])))
+    if (ids.size === 0) {
+      apply()
+      return
+    }
     this.invalidateNodeTiles(ids)
     apply()
     this.invalidateNodeTiles(ids)
@@ -1900,6 +1904,7 @@ export class CanvasRenderer {
 
   /** Selection toolbox rows (host-derived, like badges). */
   setToolbox(rows: readonly ToolboxRow[]): void {
+    if (this.toolbox.length === 0 && rows.length === 0) return
     this.toolbox = rows
     this.requestRender()
   }
@@ -2269,7 +2274,10 @@ export class CanvasRenderer {
         mutableIds.add(id)
       }
     }
-    if (mutableIds.size > 0) this.invalidateNodeTiles(mutableIds)
+    if (mutableIds.size > 0) {
+      this.invalidateNodeTiles(mutableIds)
+      this.requestRender()
+    }
     // Body regions follow which nodes have a preview and what each minimized
     // node has to show; caption contents do not change the node's width.
     const regionSignature = (map: PreviewMap): string => [

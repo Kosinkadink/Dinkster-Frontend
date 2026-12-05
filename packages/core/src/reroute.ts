@@ -93,7 +93,8 @@ export function rerouteInputTargets(def: GraphDef, reroute: string): readonly Po
   const visit = (id: string, path: ReadonlySet<string>): PortRef[] | undefined => {
     if (!def.reroutes[id] || path.has(id)) return undefined
     const successors = index.successorsOf.get(id)
-    if (!successors?.length) return undefined
+    if (!successors?.length) return boundaryItems(def.boundary, 'outputs').some((item) => item.binds.viaReroute === id)
+      ? [] : undefined
     const next = new Set([...path, id])
     const targets: PortRef[] = []
     for (const link of successors) {
