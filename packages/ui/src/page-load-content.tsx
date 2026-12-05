@@ -59,8 +59,8 @@ export function ProductPageLoad<T>(props: {
   read: () => Promise<T>
   loadingLabel: string
   arrival?: 'fade' | 'rise' | 'none'
-  /** Keep later siblings fixed while a list or action answers; excess content scrolls. */
-  reserve?: 'list' | 'action'
+  /** Keep later siblings fixed while an answer arrives; excess content scrolls. */
+  reserve?: 'summary' | 'list' | 'action' | 'section'
   /** Retained content stays visually unchanged but cannot be activated. */
   inert?: boolean
   /** Known headings and facts stay mounted outside the arriving answer. */
@@ -82,9 +82,9 @@ export function ProductPageLoad<T>(props: {
                 void props.page.load(props.read)
               }
             : undefined
-        return props.reserve && props.page.value() !== undefined ? (
+        return props.reserve && (props.page.value() !== undefined || props.reserve === 'summary') ? (
           <ProductInlineProblem
-            compact
+            compact={props.reserve !== 'summary'}
             message={error.message}
             onRetry={retry}
             retryDisabled={props.page.pending()}

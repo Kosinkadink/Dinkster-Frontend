@@ -163,6 +163,30 @@ export function ReservedAnswerGallery() {
       >
         <ProductButton>Open entries</ProductButton>
       </ProductPageLoad>
+      <ProductPageLoad
+        page={page}
+        read={read}
+        reserve="summary"
+        arrival="none"
+        loadingLabel="Reading summary"
+      >
+        {(entries) => <p class="dinkster-metadata">{entries.length} entries</p>}
+      </ProductPageLoad>
+      <ProductPageLoad
+        page={page}
+        read={read}
+        reserve="section"
+        arrival="none"
+        loadingLabel="Reading section"
+      >
+        {(entries) => (
+          <ProductList label="Section entries" variant="plain">
+            <For each={entries}>
+              {(entry) => <ProductListRow title={entry} />}
+            </For>
+          </ProductList>
+        )}
+      </ProductPageLoad>
       <p class="dinkster-metadata">This known text stays in place.</p>
       <div class="dinkster-actions">
         <ProductButton onClick={() => setControlVisible(!controlVisible())}>Show or hide action</ProductButton>
