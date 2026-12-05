@@ -68,7 +68,7 @@ import {
 } from '../ids.js'
 import { companionSourcesOf } from '../companion.js'
 import { subgraphDefIdOf } from '../invariants.js'
-import { buildRerouteIndex, rerouteDriverOf, rerouteInputTargets, type RerouteIndex, type TraceVia } from '../reroute.js'
+import { buildRerouteIndex, rerouteDriverOf, rerouteInputTargets, traceEndpointAll, type RerouteIndex, type TraceVia } from '../reroute.js'
 import { effectivePrimitiveSpec, explicitPrimitiveDefault, explicitPrimitiveLimits, primitiveOf, withPrimitiveValue, type EffectivePrimitiveSpec, type FedField } from '../primitive.js'
 import { buildBypassCandidates, matchBypassInput } from './bypass.js'
 import { deriveBoundarySchema, type SchemaResolver } from '../schema/derive-boundary.js'
@@ -308,6 +308,40 @@ export function documentNodeResolver(
 } {
   const definitionResolve = documentResolver(doc, base)
   const cache = new Map<string, { readonly schema: NodeSchema | undefined; readonly displaySchema: NodeSchema | undefined; readonly diagnostics: readonly Diagnostic[] }>()
+  const checkingAbsence = new Set<string>()
+  const regionInputMayBeAbsent = (graphId: string, node: NodeData, instancePath: readonly NodeId[] | undefined): boolean => {
+    const graph = doc.graphs[graphId]
+    const key = JSON.stringify([graphId, node.id, instancePath])
+    if (graph === undefined || checkingAbsence.has(key)) return false
+    checkingAbsence.add(key)
+    try {
+      const owner = instancePath?.at(-1)
+      const topology = owner === undefined ? undefined : effectiveOccurrenceTopology(doc, definitionResolve, {
+        instancePath: instancePath!.slice(0, -1), node: owner,
+      })
+      const sources = topology === undefined ? [
+        ...Object.values(graph.links).filter((link) => isPortEndpoint(link.to) && link.to.node === node.id).map((link) => link.from),
+        ...Object.values(graph.nets).filter((net) => net.sinks.some((sink) => sink.node === node.id)).map((net) => net.source),
+      ].map((endpoint) => ({ graphId, instancePath, endpoint })) : [...topology.links, ...topology.projectedParentLinks]
+        .filter((link) => link.to.graphId === graphId && isPortEndpoint(link.to.endpoint) && link.to.endpoint.node === node.id)
+        .map((link) => link.from)
+      return sources.some((source) => {
+        const sourceGraph = doc.graphs[source.graphId]
+        if (sourceGraph === undefined) return false
+        return traceEndpointAll(sourceGraph, source.endpoint, buildRerouteIndex(sourceGraph)).some((trace) => {
+          if (trace.kind !== 'output') return false
+          const producer = sourceGraph.nodes[trace.ref.node]
+          if (producer === undefined || producer.mode === 'muted') return false
+          const schema = resolveNode(source.graphId, producer, source.instancePath)
+          if (schema === undefined) return false
+          const elaborated = elaborateInterface(schema, producer, buildGraphConnectivity(sourceGraph)(producer.id))
+          return elabOutputsOf(elaborated).some((output) => output.address.port === trace.ref.port && output.spec.optional === true)
+        })
+      })
+    } finally {
+      checkingAbsence.delete(key)
+    }
+  }
   const derive = (graphId: string, node: NodeData, instancePath: readonly NodeId[] | undefined, defId: string) => {
     const key = JSON.stringify([graphId, node.id, instancePath])
     const cached = cache.get(key)
@@ -325,6 +359,7 @@ export function documentNodeResolver(
       node.region,
       (inner) => resolveNode(def.id, inner, childPath),
       node.region?.kind === 'repeat' && regionUntilSource(doc, { instancePath: instancePath ?? [], node: node.id }) !== undefined,
+      node.region !== undefined && regionInputMayBeAbsent(graphId, node, instancePath),
     )
     const shape = resolvePrimitive && derived.schema && primitiveOf(derived.schema)
     const effective = shape && resolvePrimitive(graphId, node, instancePath)

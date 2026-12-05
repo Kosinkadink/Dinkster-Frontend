@@ -309,6 +309,47 @@ it('names a Repeat frame that nothing leaves and gives it the reason as an error
   }))
 })
 
+it('draws collected lists as present unless an incoming region value may be absent', () => {
+  const integer = { kind: 'concrete', name: 'INT' } as const
+  const source: NodeSchema = { type: 'Source', displayName: 'Source', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'output', id: 'out', type: integer }] }
+  const gate: NodeSchema = { ...source, type: 'Gate', body: [
+    { kind: 'input', id: 'in', type: integer, optional: false },
+    { kind: 'output', id: 'out', type: integer, optional: true },
+  ] }
+  const resolve = (type: string) => type === 'Source' ? source : type === 'Gate' ? gate : undefined
+  for (const kind of ['repeat', 'map'] as const) for (const role of ['gather', 'compact', 'last'] as const) {
+    const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'collection-presence', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 5, nets: {}, reroutes: {}, nodes: {
+        source: { id: 'source', type: 'Source', values: {} },
+        gate: { id: 'gate', type: 'Gate', values: {} },
+        present: { id: 'present', type: '#body', values: {}, region: { kind, ...(kind === 'repeat' ? { countPort: '$times' } : { elementPorts: ['input'] }), outputRoles: { result: { kind: role } } } },
+        missing: { id: 'missing', type: '#body', values: {}, region: { kind, ...(kind === 'repeat' ? { countPort: '$times' } : { elementPorts: ['input'] }), outputRoles: { result: { kind: role } } } },
+        sink: { id: 'sink', type: 'Gate', values: {} },
+      }, links: {
+        incoming: { id: 'incoming', from: { node: 'source', port: 'out' }, to: { node: 'present', port: 'input' } },
+        maybe: { id: 'maybe', from: { node: 'gate', port: 'out' }, to: { node: 'missing', port: 'input' } },
+        result: { id: 'result', from: { node: 'present', port: 'result' }, to: { node: 'sink', port: 'in' } },
+      } },
+      body: { id: 'body', name: 'Body', nextOrdinal: 1, nets: {}, reroutes: {}, links: {},
+        nodes: { gate: { id: 'gate', type: 'Gate', values: {} } }, boundary: { body: [
+          { kind: 'input', id: 'input', binds: { kind: 'port', node: 'gate', port: 'in' } },
+          { kind: 'output', id: 'result', binds: { kind: 'port', node: 'gate', port: 'out' } },
+        ] } },
+    }, view: { graphs: { root: { nodes: {} }, body: { nodes: {} } } } })
+    expect(loaded.diagnostics).toEqual([])
+    const doc = loaded.document!
+    const scene = buildScene({ document: doc, graphId: 'root', resolve: documentResolver(doc, resolve),
+      tokens: defaultTokens, measure, widgetMeasure })
+    const expected = role === 'last' || (kind === 'map' && role === 'gather')
+    expect(scene.links.find((link) => link.id === 'result')?.maybeAbsent === true, `${kind}/${role}`).toBe(expected)
+    for (const id of ['present', 'missing']) {
+      const output = scene.nodes.find((node) => node.id === id)!.layout.pins.find((pin) => pin.direction === 'out' && pin.portId === 'result')!
+      expect(output.maybeAbsent === true, `${id}/${kind}/${role}`).toBe(id === 'missing' || expected)
+    }
+  }
+})
+
 it.each([false, true])('joins both boundary wire legs without changing the definition when Repeat is %s', (repeat) => {
   const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
     body: [
