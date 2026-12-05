@@ -310,12 +310,21 @@ test('a link-driven input does not report its dormant stored literal', async ({ 
 
 test('diagnostics replace per scene rebuild: unrelated edits never duplicate an entry', async ({ page }) => {
   await openFixture(page, { count: 999 })
+  await openRailPanel(page, 'Problems')
   await expect(problemEntries(page, 'count Stored value 999 is outside the allowed values.')).toHaveCount(1)
   // Editing a DIFFERENT widget rebuilds the scene; the standing diagnostic
   // must stay a single entry, not accumulate one copy per rebuild.
   await openEditor(page, 'widgets', 'choice')
   const search = page.locator('[data-editor-surface="in-row-list"] input')
   await search.fill('gamma'); await search.press('ArrowDown'); await search.press('Enter')
+  await expect.poll(() => page.evaluate(() => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'widgets')!
+    return {
+      stored: window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.widgets!.values.choice,
+      rendered: (node as unknown as { node: { values: Record<string, unknown> } }).node.values.choice,
+    }
+  })).toEqual({ stored: 'gamma', rendered: 'gamma' })
+  await expect(page.locator('[data-editor-surface="in-row-list"]')).toHaveCount(0)
   await expect(problemEntries(page, 'count Stored value 999 is outside the allowed values.')).toHaveCount(1)
 })
 
