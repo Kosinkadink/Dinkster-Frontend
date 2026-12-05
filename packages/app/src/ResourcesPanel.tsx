@@ -30,6 +30,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
   const message = useAppMessage()
   const connection = () => props.backend.connection
   const connectionState = useSignal(connection().status)
+  const principalGeneration = useSignal(connection().principalGeneration)
   const [open, setOpen] = createSignal(props.initiallyOpen)
   const [detailsOpen, setDetailsOpen] = createSignal(false)
   const [limitsOpen, setLimitsOpen] = createSignal(false)
@@ -203,7 +204,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
               <Show when={row().measured?.gpuTemperatureCelsius !== undefined}><div><dt>{message('resources.temperatureLabel')}</dt><dd>{message('resources.temperature', { value: row().measured!.gpuTemperatureCelsius! })}</dd></div></Show>
               <Show when={row().measured?.gpuPowerMilliwatts !== undefined}><div><dt>{message('resources.powerLabel')}</dt><dd>{message('resources.power', { value: (row().measured!.gpuPowerMilliwatts! / 1000).toFixed(0) })}</dd></div></Show>
             </dl>
-            <ProductPageLoad page={detailPage} read={readDetails} reserve="list" presentation="inline" feedback={index() === 0} arrival="none" loadingLabel={message('resources.loading')}>
+            <ProductPageLoad page={detailPage} read={readDetails} reserve="list" reserveKey={{ owner: connection(), key: JSON.stringify(['loaded-models', principalGeneration(), device]) }} presentation="inline" feedback={index() === 0} arrival="none" loadingLabel={message('resources.loading')}>
             <Show when={details() !== undefined && models(device).length > 0}>
               <div class="dinkster-resource-models">
               <div class="dinkster-resource-models-heading">{message('resources.loadedOnCard')}</div>

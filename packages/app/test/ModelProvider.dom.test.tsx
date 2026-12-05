@@ -72,11 +72,24 @@ it('masks and clears private input, confirms forgetting, and never starts a mode
 it('can forget expired credentials without replacing them', async () => {
   const { connection, root, button } = fixture()
   let expired = true
-  connection.fetchModelProvider = async () => ({ provider: 'huggingface', configured: false, expired })
+  let readFailed = false
+  connection.fetchModelProvider = async () => {
+    if (readFailed) throw new Error('Sign-in cannot be checked')
+    return { provider: 'huggingface', configured: false, expired }
+  }
   connection.forgetModelProvider = async () => { expired = false; return { provider: 'huggingface', configured: false } }
   const dispose = render(() => <ModelProvider connection={connection} />, root)
   try {
     await vi.waitFor(() => expect(root.querySelector('[role="status"]')?.textContent).toContain('Sign-in expired.'))
+    readFailed = true
+    button('Check sign-in status').click()
+    const visibleProblem = () => [...root.querySelectorAll('[role="alert"]')].find((row) => !row.closest('[aria-hidden="true"]'))
+    await vi.waitFor(() => expect(visibleProblem()?.textContent).toBe('Could not check sign-in'))
+    expect(button('Try again')).toBeUndefined()
+    expect(root.querySelector('[role="status"]')?.textContent).toContain('Sign-in expired.')
+    readFailed = false
+    button('Check sign-in status').click()
+    await vi.waitFor(() => expect(visibleProblem()).toBeUndefined())
     button('Forget sign-in').click()
     ;[...root.querySelectorAll<HTMLButtonElement>('button')].reverse().find((row) => row.textContent === 'Forget sign-in')!.click()
     await vi.waitFor(() => expect(root.textContent).toContain('Not signed in on this engine.'))

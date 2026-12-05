@@ -136,17 +136,17 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
     <Show when={props.reserve || status()?.configured || status()?.expired}><ProductButton icon={LogOut} disabled={busy()} onClick={() => { setForgetting(true); setFallback(false); setToken('') }}>{message('modelProvider.forget')}</ProductButton></Show>
   </div>
   const StatusProblem = () => <Show when={page.error()}>{(cause) => <ProductInlineProblem message={cause().message} retryPresentation="text"
-    onRetry={!(cause() instanceof PageLoadError) || (cause() as PageLoadError).retryable ? refresh : undefined} retryDisabled={busy()} />}</Show>
+    onRetry={status() === undefined && (!(cause() instanceof PageLoadError) || (cause() as PageLoadError).retryable) ? refresh : undefined} retryDisabled={busy()} />}</Show>
   return <section class="dinkster-stack dinkster-model-provider" data-testid="model-provider">
     <h4 class="dinkster-heading">{message('modelProvider.title')}</h4>
     <Show when={error()}><ProductNotice tone="error" dismissLabel={message('modelProvider.dismiss')} onDismiss={() => setError(false)}>{message('modelProvider.error')}</ProductNotice></Show>
-    <div>
+    <div class="dinkster-stack">
     <ProductReservedControl layout="block" visible={false} fallback={<ProductPageAnswer page={page} arrival="none" fallback={
       <p class="dinkster-description"><Show when={page.error()} fallback={<Show when={page.loading()}><span class="dinkster-metadata" role="status">{strings.loading}</span></Show>}><span><StatusProblem /></span></Show></p>
     }>
-    <p class="dinkster-description" role="status">{message(status()?.expired ? 'modelProvider.expired' : status()?.configured ? 'modelProvider.connected' : 'modelProvider.disconnected')}<Show when={page.error()}>{' '}<span><StatusProblem /></span></Show></p>
+    <div class="dinkster-stack"><p class="dinkster-description" role="status">{message(status()?.expired ? 'modelProvider.expired' : status()?.configured ? 'modelProvider.connected' : 'modelProvider.disconnected')}</p><StatusProblem /></div>
     </ProductPageAnswer>}>
-      <p class="dinkster-description">{message('modelProvider.expired')}{' '}<span><ProductInlineProblem message={message('modelProvider.checkFailed')} retryPresentation="text" onRetry={refresh} /></span></p>
+      <div class="dinkster-stack"><p class="dinkster-description">{message('modelProvider.expired')}</p><ProductInlineProblem message={message('modelProvider.checkFailed')} /></div>
     </ProductReservedControl>
     <ProductReservedControl layout="block" visible={false} fallback={<Show when={page.value() !== undefined && !flow()}><Actions /></Show>}><Actions reserve /></ProductReservedControl>
     </div>
