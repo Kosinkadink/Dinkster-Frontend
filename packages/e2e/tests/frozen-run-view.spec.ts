@@ -1,4 +1,3 @@
-import type { CanvasRenderer } from '../../canvas/src/renderer.js'
 import { executionDetails, expect, nativeTest as test, type Page, chooseRunScope } from './fixtures.js'
 
 const pointOn = async (page: Page, nodeId: string, part: 'header' | 'section' | 'widget' | 'input' | 'output') => {
@@ -41,7 +40,13 @@ test('dimmed node bodies hide wires passing behind them', async ({ page }) => {
   await openRun(page)
   await expect.poll(() => page.evaluate(() => [...window.__dinksterTest!.renderer!.getInactiveNodes() ?? []])).toEqual(['n2'])
   const changedPixels = await page.evaluate(() => {
-    const renderer = window.__dinksterTest!.renderer! as unknown as CanvasRenderer
+    const handle = window.__dinksterTest!.renderer!
+    const renderer = handle as typeof handle & {
+      setScene(scene: ReturnType<typeof handle.getScene>): void
+      setInactiveNodes(nodes: ReadonlySet<string> | undefined): void
+      setScopeHighlight(scope: { nodes: ReadonlySet<string>; reroutes: ReadonlySet<string> } | undefined): void
+      renderNow(): void
+    }
     const original = renderer.getScene()
     const nodes = original.nodes.map((node) => node.id === 'n2' ? { ...node, x: 310, y: 175 } : node)
     const scene = { ...original, nodes }
