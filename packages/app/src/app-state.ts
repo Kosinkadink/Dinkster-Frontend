@@ -7801,7 +7801,7 @@ export class AppState {
   /** Prepare each input after its predecessor commits; pending input never enters session history or publication. */
   dispatchEditInBackground(tab: Tab, invocation: CommandInvocation,
     reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics)): Promise<CommandOutcome> {
-    if (isReadOnlyTab(tab)) return Promise.resolve(this.refuseFrozenEdit(tab))
+    if (isReadOnlyTab(tab)) return Promise.resolve(this.dispatchTo(tab, invocation, reportFailure))
     const order = this.restoringPendingEdits.delete(invocation)
       ? this.pendingEditAuthority.get(invocation)!.order : ++this.pendingEditOrder
     const owned = ownJson(invocation, { undefinedProps: 'reject' })
@@ -7812,6 +7812,9 @@ export class AppState {
     }
     invocation = owned.value as unknown as CommandInvocation
     const store = tab.store
+    const document = store.doc
+    const revision = store.revision
+    const backend = this.backendForTab(tab)
     const stack = tab.graphStack.get()
     const path = tab.instancePath.get()
     const current = (): boolean => !this.disposed && this.tabs.get().includes(tab) && tab.store === store &&
@@ -7821,6 +7824,8 @@ export class AppState {
     const run = async (): Promise<CommandOutcome> => {
       let outcome: CommandOutcome
       try {
+        const promotion = this.workspacePromotions.get(tab.id)
+        if (promotion?.tab.store === store) await promotion.promise
         while (true) {
           // An acknowledgment replaces a shared session's evaluation store.
           // The confirmed baseline includes any active catch-up, not only submissions.
@@ -7850,6 +7855,16 @@ export class AppState {
         if (authority.cancelled) return { ok: false, diagnostics: [] }
         outcome = { ok: false, diagnostics: [diag('error', 'command', 'command.threw',
           `${invocation.command}: ${error instanceof Error ? error.message : String(error)}`)] }
+      }
+      if (!outcome.ok && !current() && !this.disposed && !authority.cancelled &&
+          outcome.diagnostics.length > 0 && outcome.diagnostics.every((diagnostic) =>
+            diagnostic.code === 'command.candidate.stale' || diagnostic.code === 'command.threw')) {
+        const promoted = this.liveTabContinuing(store)
+        if (promoted !== undefined && promoted.store !== store && store.doc === document && store.revision === revision &&
+            this.backendForTab(promoted) === backend && promoted.graphStack.get() === stack && promoted.instancePath.get() === path &&
+            canonicalJson(promoted.store.doc) === canonicalJson(document)) {
+          return this.dispatchEditInBackground(promoted, invocation, reportFailure)
+        }
       }
       if (!outcome.ok) reportFailure(outcome.diagnostics)
       return outcome
