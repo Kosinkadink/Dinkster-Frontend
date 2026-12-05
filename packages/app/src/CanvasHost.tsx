@@ -6620,8 +6620,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const [displayedSceneTick, setDisplayedSceneTick] = createSolidSignal(0)
     const displayedSceneWorker = new WorkflowViewWorker(
       () => new Worker(new URL('./workflow-scenes-worker-entry.ts', import.meta.url), { type: 'module' }),
-      buildWorkflowScenes, () => setDisplayedSceneTick((tick) => tick + 1))
+      buildWorkflowScenes, () => setDisplayedSceneTick((tick) => tick + 1), { immediate: true })
     let displayedRequest: { readonly sources: readonly unknown[]; readonly input: WorkflowScenesInput; readonly signature: string } | undefined
+    let displayedScenePending = false
     onCleanup(() => { workflowSceneWorker.dispose(); displayedSceneWorker.dispose() })
 
     // Scene: rebuilt when the tab, graph stack, document, or schemas change.
@@ -6780,13 +6781,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             occurrence: { owner: occurrenceOwner, plannerAvailable },
           } : {}),
         }
+        const widgetMeasureKey = `${extensionsGeneration}:${currentExtensionRevision}:${currentLocale}:${props.app.backendForTab(tab).protocol !== 'dinkster'}`
         const sources = [tab.store, doc, key, pathKey, currentLocale, shown, extensionsGeneration, currentExtensionRevision,
           seedControllerEnabled, plannerAvailable, recordedAutomatic, countEstimates, countFallback, inputFactsExecution, lookups, lookupGeneration,
-          keptRows, noticeHeights, fieldStatus, editorControls, reg === undefined]
+          keptRows, noticeHeights, fieldStatus, editorControls, reg === undefined, widgetMeasureKey]
         if (displayedRequest === undefined || sources.some((source, index) => source !== displayedRequest!.sources[index])) {
           displayedRequest = { sources, signature: String(++workflowSceneGeneration), input: {
             document: doc, schemas, typeDisplayNames: shown?.typeDisplayNames, typeAcceptance: shown?.resolve.typeAcceptance?.(),
             locale: currentLocale, seedControllerEnabled, schemasPending: reg === undefined, live: lookupBackend !== undefined,
+            widgetMeasureKey,
             ...(tab.execution === undefined ? {} : { listCountChoices: props.app.executionForTab(tab)?.artifact?.listCountChoices ?? {} }),
             ...(countFallback === undefined ? {} : { listCountFallback: countFallback }),
             onlyCurrent: true, current: { graphId, path, presentation: {
@@ -6806,6 +6809,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       })()
       if (built === undefined) {
         if (previousBuild?.key === key && previousBuild.pathKey === pathKey) {
+          displayedScenePending = true
           const baseDoc = presentedDocument ?? previousBuild.sourceDocument
           const interimEdits: CommandInvocation[] = Object.entries(doc.view.graphs).flatMap(([viewGraphId, view]) => {
             const baseView = baseDoc.view.graphs[viewGraphId]
@@ -6923,6 +6927,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             setSceneVersion((version) => version + 1)
           }
         } else if (!continuesFrozenView && (scene.nodes.length > 0 || scene.boundaryNodes.length > 0)) {
+          displayedScenePending = false
           scene = { graphId, nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
           renderer.setScene(scene)
           controller.setSelectionOwner(key)
@@ -6936,6 +6941,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         presentedDocument = doc
         return
       }
+      displayedScenePending = false
       presentedDocument = doc
       if (sceneBuildInput !== undefined) {
         const captured = sceneBuildInput
@@ -7292,6 +7298,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
     let previousSceneDiagnosticsKey = '[]'
     function refreshSceneDiagnostics(tab: Tab): boolean {
+      if (displayedScenePending && sceneBuildContext?.key === `${tab.id}:${currentGraphId(tab)}`) return false
       const reg = props.app.registryForTab(tab)
       const hasResidentMetadata = workflowScenes.some(({ scene }) => scene.nodes.some(({ node }) => {
         const schema = reg?.resolve(node.type)
@@ -7428,6 +7435,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       () => untrack(() => refreshSceneOverlays(activeTab())), { executionOnly: true })
     onCleanup(() => displayCompanionWorker.dispose())
     function refreshSceneOverlays(tab: Tab | undefined): void {
+      if (tab !== undefined && displayedScenePending && sceneBuildContext?.key === `${tab.id}:${currentGraphId(tab)}`) return
       if (!tab) {
         displayCompanionWorker.dispose()
         setBadgePopover(undefined)

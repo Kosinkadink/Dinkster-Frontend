@@ -4,6 +4,7 @@ import { asConnectionId, asGraphDefId, asLinkId, asNodeId, asPortId, compile, di
 import type { ExecutionState } from '@dinkster/client'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics, lastRunListCounts, representedPreviewAssetForNode, withRecordedAutomaticValues, retainProvenExecution, selectedPreviewAssetForNode } from '../src/scene-overlays.js'
+import { WorkflowViewWorker } from '../src/workflow-view-worker.js'
 import { WorkflowWorkerReceiver, WorkflowWorkerSender, type WorkflowWorkerSnapshot } from '../src/workflow-worker-snapshot.js'
 import { deriveProblemProjection, executionProblemDiagnostics } from '../src/problem-display.js'
 import type { PreviewLoader, PreviewSource } from '../src/node-previews.js'
@@ -2500,5 +2501,42 @@ describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
     expect(messages[2]!.input).toEqual({})
     expect(messages[2]!.removedInputKeys).toEqual(['extra'])
     expect(receiver.receive(messages[2]!)).toEqual({ document: docA2, schemas, typeAcceptance: acceptance })
+  })
+
+  it('dispatches immediate WorkflowViewWorker snapshots before the next animation frame while keeping background views deferred', () => {
+    const previousWorker = globalThis.Worker
+    const previousRaf = globalThis.requestAnimationFrame
+    const previousCancelRaf = globalThis.cancelAnimationFrame
+    const posted: unknown[] = []
+    const frames: FrameRequestCallback[] = []
+    class FakeWorker {
+      onmessage: ((event: MessageEvent) => void) | null = null
+      onerror: ((event: Event) => void) | null = null
+      postMessage(message: unknown): void { posted.push(message) }
+      terminate(): void {}
+    }
+    ;(globalThis as { Worker?: unknown }).Worker = FakeWorker
+    ;(globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame = (cb: FrameRequestCallback) => frames.push(cb)
+    ;(globalThis as { cancelAnimationFrame?: unknown }).cancelAnimationFrame = () => {}
+    try {
+      const input = { document: boundarySample(1), schemas: new Map<string, NodeSchema>() }
+      const deferred = new WorkflowViewWorker(() => new FakeWorker() as unknown as Worker, () => 'bg', () => {})
+      const immediate = new WorkflowViewWorker(() => new FakeWorker() as unknown as Worker, () => 'fg', () => {}, { immediate: true })
+
+      deferred.snapshot('bg', input, '1')
+      expect(posted).toHaveLength(0)
+      expect(frames).toHaveLength(1)
+
+      immediate.snapshot('fg', input, '1')
+      expect(posted).toHaveLength(1)
+      expect(frames).toHaveLength(1)
+
+      deferred.dispose()
+      immediate.dispose()
+    } finally {
+      ;(globalThis as { Worker?: unknown }).Worker = previousWorker
+      ;(globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame = previousRaf
+      ;(globalThis as { cancelAnimationFrame?: unknown }).cancelAnimationFrame = previousCancelRaf
+    }
   })
 })
