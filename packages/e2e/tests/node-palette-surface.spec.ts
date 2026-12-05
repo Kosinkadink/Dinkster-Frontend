@@ -193,6 +193,7 @@ test('paste, palette placement and double click use the innermost frame body', a
     }, 'Pointer placement')
     if (result.length > 0) throw new Error(JSON.stringify(result))
   })
+  await waitForWorkspaceReady(page)
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
     .filter((node) => node.source?.nodeId === 'inner').length)).toBe(2)
   await page.evaluate(() => {
