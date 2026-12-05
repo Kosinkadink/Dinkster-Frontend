@@ -244,6 +244,9 @@ test('region occurrences author independent promoted widget state', async ({ pag
   await editor.fill('5.5')
   await editor.press('Enter')
 
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.app.activeTab()!.store.doc.graphs['g0']!.nodes['i0']!.values['amount'],
+  )).toBe(5.5)
   document = await activeDoc(page)
   expect(document.graphs['g0']!.nodes['i0']!.values['amount']).toBe(5.5)
   expect(document.graphs['g0']!.nodes['i1']!.values['amount']).toBe(9)
