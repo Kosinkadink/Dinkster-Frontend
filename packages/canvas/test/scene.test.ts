@@ -16,6 +16,7 @@ import {
   asNodeId,
   asPortId,
   asRerouteId,
+  canonicalTypeIdOf,
   documentResolver,
   elabInputsOf,
   createLocalSession,
@@ -46,7 +47,7 @@ import {
 } from '@dinkster/core'
 import { historicalSchemas as schemas } from './historical-schemas.js'
 import { buildScene, boundaryFieldNode, boundaryPositions, boundaryNodesInGroup, nodesInGroup, nodeStatesForGraph, scenesEqual, updateSceneNodePositions, updateSceneNodeValues, replacementInputType, withReplacementInputTypes, NET_STUB_GAP, NET_STUB_HEIGHT, NET_STUB_PAD_X, type Scene } from '../src/scene.js'
-import { canvasPaintTokens, defaultTokens } from '../src/tokens.js'
+import { canvasPaintTokens, defaultTokens, presentedType } from '../src/tokens.js'
 import { TITLE_START, type TextMeasurer, type WidgetMeasure } from '../src/layout.js'
 import { layoutNodeBadges, subgraphBadge } from '../src/badges.js'
 import { hitTestPin } from '../src/hit.js'
@@ -309,7 +310,7 @@ it('names a Repeat frame that nothing leaves and gives it the reason as an error
   }))
 })
 
-it('offers Join on closed and open Repeat outputs only when their occurrence produces a list', () => {
+it('uses occurrence output types for Repeat choices, pins and outgoing wires, retaining unknown types', () => {
   const integer = { kind: 'concrete', name: 'INT' } as const
   const variable = { kind: 'variable', templateId: 'T' } as const
   const source: NodeSchema = { type: 'Source', displayName: 'Source', category: 'test', source: 'v3', isOutputNode: false,
@@ -318,17 +319,22 @@ it('offers Join on closed and open Repeat outputs only when their occurrence pro
     { kind: 'input', id: 'in', type: variable, optional: false },
     { kind: 'output', id: 'out', type: variable, optional: true },
   ] }
-  for (const list of [true, false]) for (const open of [false, true]) {
+  for (const [list, known] of [[true, true], [false, true], [false, false]]) for (const open of [false, true]) {
     const producer: NodeSchema = { ...pass, type: 'Producer', body: [
       { kind: 'input', id: 'in', type: variable, optional: false },
       { kind: 'output', id: 'out', type: list ? { kind: 'list', element: variable } : variable },
     ] }
-    const resolve = (type: string) => [source, pass, producer].find((schema) => schema.type === type)
+    const delivered: NodeSchema = { ...source, body: [{ kind: 'output', id: 'out', type: known ? integer : variable }] }
+    const resolve = (type: string) => [delivered, pass, producer].find((schema) => schema.type === type)
     const doc = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'repeat-list-choice', root: 'root', graphs: {
       root: { id: 'root', name: 'Root', nextOrdinal: 4, nets: {}, reroutes: {}, nodes: {
         source: { id: 'source', type: 'Source', values: {} },
         repeat: { id: 'repeat', type: '#body', values: { $times: 2 }, region: { kind: 'repeat', countPort: '$times' } },
-      }, links: { incoming: { id: 'incoming', from: { node: 'source', port: 'out' }, to: { node: 'repeat', port: 'input' } } } },
+        sink: { id: 'sink', type: 'Pass', values: {} },
+      }, links: {
+        incoming: { id: 'incoming', from: { node: 'source', port: 'out' }, to: { node: 'repeat', port: 'input' } },
+        leaving: { id: 'leaving', from: { node: 'repeat', port: 'result' }, to: { node: 'sink', port: 'in' } },
+      } },
       body: { id: 'body', name: 'Body', nextOrdinal: 4, nets: {}, reroutes: {}, nodes: {
         producer: { id: 'producer', type: 'Producer', values: {} }, gate: { id: 'gate', type: 'Pass', values: {} },
       }, links: { wire: { id: 'wire', from: { node: 'producer', port: 'out' }, to: { node: 'gate', port: 'in' } } },
@@ -345,6 +351,14 @@ it('offers Join on closed and open Repeat outputs only when their occurrence pro
       const scene = buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, resolve),
         tokens: defaultTokens, measure, widgetMeasure })
       const pin = scene.nodes.find((node) => node.id === 'repeat')!.layout.pins.find((pin) => pin.direction === 'out' && pin.portId === 'result')!
+      const typeName = !known ? undefined : role === 'gather' || role === 'compact'
+        ? list ? 'list<list<INT>>' : 'list<INT>' : list ? 'list<INT>' : 'INT'
+      const wire = scene.links.find((link) => link.id === 'leaving')!
+      expect(canonicalTypeIdOf(pin.type)).toBe(typeName)
+      expect(wire.typeName).toBe(typeName)
+      expect(wire.fromType).toEqual(pin.type)
+      expect(presentedType(defaultTokens, pin.type).color).toBe(known
+        ? presentedType(defaultTokens, integer).color : defaultTokens.colors.linkDefault)
       expect(pin.repeatChoice).toEqual({ value: role, choices: [
         { value: 'gather', label: 'collect into a list' },
         { value: 'compact', label: 'collect, skipping empty rounds' },

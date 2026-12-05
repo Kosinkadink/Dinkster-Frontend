@@ -1970,11 +1970,30 @@ export function buildScene(input: BuildSceneInput): Scene {
               construct: row.recordSelection.inputId, valueKey: row.recordSelection.inputId } }),
           pins: rawLayout.pins.map((pin) => {
             const fileRow = elaborated && elabInputsOf(elaborated).find((item) => item.spec.fileReader !== undefined && item.address.port === pin.address.port)
-            const type = pin.widgetTap === true || (pin.direction === 'in' && fileRow !== undefined) ? pin.type : solvedTypes.portTypeOf(
+            let type = pin.widgetTap === true || (pin.direction === 'in' && fileRow !== undefined) ? pin.type : solvedTypes.portTypeOf(
               asNodeId(node.id),
               pin.direction === 'in' ? 'input' : 'output',
               pin.portId,
             ) ?? pin.type
+            if (node.region?.kind === 'repeat' && pin.direction === 'out' && pin.widgetTap !== true && sourcePath !== undefined) {
+              const body = definitionId === undefined ? undefined : input.document.graphs[definitionId]
+              const item = boundaryItems(body?.boundary, 'outputs').find((item) => item.id === pin.portId)
+              const owner = { instancePath: sourcePath, node: asNodeId(node.id) }
+              const source = item === undefined || body === undefined ? undefined : resolveOccurrenceLinkEndpoint(input.document, input.resolve, owner, {
+                kind: 'boundary', occurrence: owner, address: { port: asPortId(item.id) },
+                route: [{ graph: body.id, boundaryId: item.id, binding: item.binds }],
+              }, 'from').endpoint
+              const solved = source === undefined ? undefined : typeSolver!.solve(source.graphId, source.instancePath)
+              const trace = source === undefined || solved === undefined ? undefined : traceEndpoint(solved.graph, source.endpoint, buildRerouteIndex(solved.graph))
+              const bodyType = trace?.kind === 'output' ? solved?.result.portTypeOf(trace.ref.node, 'output', trace.ref.port)
+                : trace?.kind === 'tapValue' ? solved?.result.portTypeOf(trace.node, 'input', trace.input) : undefined
+              const role = node.region.outputRoles?.[pin.portId]?.kind ?? 'gather'
+              // Definition inference cannot retain U = list<V>; occurrence inputs can resolve the body's output.
+              if (bodyType !== undefined && (canonicalTypeIdOf(bodyType) !== undefined || canonicalTypeIdOf(type) === undefined)) {
+                if (role === 'gather' || role === 'compact') type = { kind: 'list', element: bodyType }
+                else if (role === 'flatten' || role === 'last') type = bodyType
+              }
+            }
             const listCountFact = solvedTypes.listCountFactOf(asNodeId(node.id),
               pin.direction === 'in' || pin.widgetTap === true ? 'input' : 'output', pin.portId)
             const matchVariable = pin.type.kind === 'variable'
@@ -3294,8 +3313,6 @@ export function frameBoundsForMoves(
 
 /** Project body geometry, never copy its nodes into the parent definition. */
 function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
-  const path = input.occurrence === undefined ? [] : [...input.occurrence.owner.instancePath, input.occurrence.owner.node]
-  const typeSolver = occurrenceTypeSolver(input.document, input.resolve)
   scene = { ...scene, nodes: scene.nodes.map((node) => {
     const region = node.node.region
     if (region?.kind !== 'repeat') return node
@@ -3307,21 +3324,8 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
       const role = region.outputRoles?.[pin.portId]?.kind ?? 'gather'
       const entering = scene.links.find((link) => link.drivesValue !== false && link.to.kind === 'port' &&
         link.to.node === node.id && link.to.port === pin.portId)?.fromType
-      const graphId = subgraphDefIdOf(node.node.type)
-      const body = graphId === undefined ? undefined : input.document.graphs[graphId]
-      const item = pin.direction === 'out' ? boundaryItems(body?.boundary, 'outputs').find((item) => item.id === pin.portId) : undefined
-      const owner = { instancePath: path, node: asNodeId(node.id) }
-      const source = item === undefined || body === undefined ? undefined : resolveOccurrenceLinkEndpoint(input.document, input.resolve, owner, {
-        kind: 'boundary', occurrence: owner, address: { port: asPortId(item.id) },
-        route: [{ graph: body.id, boundaryId: item.id, binding: item.binds }],
-      }, 'from').endpoint
-      const solved = source === undefined ? undefined : typeSolver.solve(source.graphId, source.instancePath)
-      const trace = source === undefined || solved === undefined ? undefined : traceEndpoint(solved.graph, source.endpoint, buildRerouteIndex(solved.graph))
-      const bodyType = trace?.kind === 'output' ? solved?.result.portTypeOf(trace.ref.node, 'output', trace.ref.port)
-        : trace?.kind === 'tapValue' ? solved?.result.portTypeOf(trace.node, 'input', trace.input) : undefined
-      // A generic definition can lose U = list<V>; occurrence inputs still resolve the body's list shape.
       const type = pin.direction === 'in' ? entering ?? pin.type
-        : bodyType ?? ((role === 'gather' || role === 'compact') && pin.type.kind === 'list' ? pin.type.element : pin.type)
+        : (role === 'gather' || role === 'compact') && pin.type.kind === 'list' ? pin.type.element : pin.type
       return { ...pin, repeatChoice: repeatPinChoices(region, pin.direction, pin.portId, type) }
     }) } }
   }) }
@@ -3329,6 +3333,7 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
     input.document.view.graphs[input.graphId]?.nodes[node.id]?.frame?.open === true &&
     input.document.view.graphs[input.graphId]?.nodes[node.id]?.collapsed !== true)
   if (open.length === 0) return scene
+  const path = input.occurrence === undefined ? [] : [...input.occurrence.owner.instancePath, input.occurrence.owner.node]
   const nodes: SceneNode[] = []
   const links: SceneLink[] = [...scene.links]
   const reroutes = [...scene.reroutes]
