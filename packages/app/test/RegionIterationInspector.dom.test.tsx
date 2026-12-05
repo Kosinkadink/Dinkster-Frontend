@@ -63,23 +63,28 @@ const mount = (peek: DinksterValuesClient['peek'] | undefined, currentExecution 
     execution={currentExecution}
     regionOccurrence={{ instancePath: [], node: asNodeId('outer') }}
     document={workflow}
-    resolveSchema={(type) => type === 'Sink' ? { displayName: 'Output sink' } : undefined}
+    resolveSchema={(type) => type === 'Sink' ? { displayName: 'Output sink' } : {
+      displayName: 'Source',
+      body: [{ kind: 'output', id: 'value', displayName: 'Result', type: { kind: 'concrete', name: 'INT' } }],
+    }}
     values={peek === undefined ? undefined : { peek } as DinksterValuesClient}
   />, root)
 }
 
 describe('RegionIterationInspector', () => {
-  it('queries exact iteration output identity and exposes cached and absent-output states', async () => {
+  it('shows plain round values without exposing internal identity or reuse details', async () => {
     const peek = vi.fn(async (query: ValueQuery): Promise<ValuePeekResult> => ({
       available: true,
-      descriptor: { typeId: 'INT', fingerprint: `${query.nodeId}:value`, value: 4 },
+      descriptor: { typeId: 'INT', fingerprint: `${query.nodeId}:value`, value: query.nodeId.includes('[1]') ? 19 : 4 },
       renditions: [],
     }))
     mount(peek)
-    await vi.waitFor(() => expect(root.querySelector('.region-iteration-value')?.textContent).toBe('TypeINTValue4'))
+    await vi.waitFor(() => expect(root.querySelector('.region-iteration-value')?.textContent).toBe('Typewhole numberValue4'))
     expect(root.textContent).not.toMatch(/outer\[|Fingerprint|source:value/)
     expect(root.textContent).toContain('2 observed of 2 iterations')
     expect(root.textContent).toContain('Renamed source')
+    expect(root.querySelector('.region-iteration-summary')?.textContent).toBe('Body')
+    expect(root.querySelector('[role="combobox"][aria-label="Output"]')?.textContent).toBe('Result')
     expect(root.textContent).toContain('Running')
     expect(root.textContent).toContain('Progress: 38%')
     expect(root.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('0.375')
@@ -87,7 +92,8 @@ describe('RegionIterationInspector', () => {
     const iterationSelect = root.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Iteration"]')!
     iterationSelect.click()
     ;[...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')].find((entry) => entry.textContent === 'Iteration 2')!.click()
-    await vi.waitFor(() => expect(root.textContent).toContain('Cached or coalesced'))
+    await vi.waitFor(() => expect(root.querySelector('.region-iteration-value')?.textContent).toBe('Typewhole numberValue19'))
+    expect(root.textContent).not.toMatch(/Cached|coalesced|Executed/)
     expect(peek).toHaveBeenLastCalledWith(
       { jobId: 'job-7', nodeId: 'outer[1]/source', outputId: 'value' },
       { signal: expect.any(AbortSignal) },
@@ -96,7 +102,7 @@ describe('RegionIterationInspector', () => {
     iterationSelect.click()
     ;[...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')].find((entry) => entry.textContent === 'Iteration 1')!.click()
     await vi.waitFor(() => expect(root.textContent).toContain('Renamed source'))
-    root.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Body node"]')!.click()
+    root.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Node"]')!.click()
     ;[...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')].find((entry) => entry.textContent === 'Output sink')!.click()
     expect(root.textContent).toContain('This body node has no inspectable outputs.')
   })
@@ -112,7 +118,7 @@ describe('RegionIterationInspector', () => {
     root.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Iteration"]')!.click()
     ;[...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')].find((entry) => entry.textContent === 'Iteration 2')!.click()
     expect(firstSignal?.aborted).toBe(true)
-    await vi.waitFor(() => expect(root.textContent).toContain('Value is no longer retained'))
+    await vi.waitFor(() => expect(root.textContent).toContain('This value is no longer kept.'))
     resolveOld({ available: true, descriptor: { typeId: 'INT', fingerprint: 'stale', value: 99 }, renditions: [] })
     await Promise.resolve()
     expect(root.textContent).not.toContain('stale')

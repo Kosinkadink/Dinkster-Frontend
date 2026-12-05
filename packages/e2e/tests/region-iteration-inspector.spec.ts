@@ -135,7 +135,7 @@ test('inspects simple and nested region iterations by exact retained runtime ide
   await expect(inspector).toContainText('Renamed selector')
   await expect(inspector).toContainText('Running')
   await expect(inspector).toContainText('Progress: 38%')
-  await expect(inspector.locator('.region-iteration-value')).toHaveText('TypeINTValue3')
+  await expect(inspector.locator('.region-iteration-value')).toHaveText('Typewhole numberValue3')
   if (proofDir !== undefined) {
     await page.screenshot({ path: join(proofDir, 'region-iteration-simple-map.png'), animations: 'disabled', fullPage: true })
   }
@@ -163,8 +163,8 @@ test('inspects simple and nested region iterations by exact retained runtime ide
   await expect(inspector).toContainText('This body node has no inspectable outputs.')
 
   await chooseOption(selects.nth(0), 'Iteration 2')
-  await expect(inspector).toContainText('Cached or coalesced')
-  await expect(inspector.locator('.region-iteration-value')).toHaveText('TypeINTValue8')
+  await expect(inspector).not.toContainText('Cached or coalesced')
+  await expect(inspector.locator('.region-iteration-value')).toHaveText('Typewhole numberValue8')
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app
     const execution = [...app.store.executions.get().values()].find((entry) => entry.ref.prompt === 'region-inspector-run')!
@@ -174,15 +174,15 @@ test('inspects simple and nested region iterations by exact retained runtime ide
     } as never)
   })
   await expect(selects.nth(0)).toHaveText('Iteration 2')
-  await expect(inspector).toContainText('Cached or coalesced')
-  await expect(inspector.locator('.region-iteration-value')).toHaveText('TypeINTValue8')
+  await expect(inspector).not.toContainText('Cached or coalesced')
+  await expect(inspector.locator('.region-iteration-value')).toHaveText('Typewhole numberValue8')
   if (proofDir !== undefined) {
     await page.screenshot({ path: join(proofDir, 'region-iteration-cached.png'), animations: 'disabled', fullPage: true })
   }
 
   await chooseOption(selects.nth(0), 'Iteration 2 / Nested iteration 3')
   await expect(inspector).toContainText('Nested result')
-  await expect(inspector).toContainText('This nested intermediate is no longer retained.')
+  await expect(inspector).toContainText('This value is no longer kept.')
 
   if (proofDir !== undefined) {
     await page.screenshot({ path: join(proofDir, 'region-iteration-nested-region.png'), animations: 'disabled', fullPage: true })

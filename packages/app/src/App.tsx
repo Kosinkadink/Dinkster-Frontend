@@ -1743,6 +1743,7 @@ export function App(props: {
     return <Show when={inspection()}>{(current) => <RegionIterationInspector
       execution={current().execution} regionOccurrence={current().occurrence}
       document={current().view.doc} resolveSchema={current().registry.resolve}
+      typeDisplayNames={current().registry.typeDisplayNames}
       values={(() => { backendsTick(); return app.valuesForExecution(current().execution.ref) })()}
     />}</Show>
   }

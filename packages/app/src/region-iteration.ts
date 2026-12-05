@@ -33,19 +33,17 @@ export interface RegionValuePresentation {
   readonly typeId: string
   readonly value?: string
   readonly reason: string
-  readonly error: string
 }
 
 export function regionValuePresentation(result: ValuePeekResult): RegionValuePresentation {
   if (!result.available) {
-    return { available: false, typeId: '', reason: result.reason, error: result.error }
+    return { available: false, typeId: '', reason: result.reason }
   }
   return {
     available: true,
     typeId: result.descriptor.typeId,
     ...(result.descriptor.value === undefined ? {} : { value: String(result.descriptor.value) }),
     reason: '',
-    error: '',
   }
 }
 
