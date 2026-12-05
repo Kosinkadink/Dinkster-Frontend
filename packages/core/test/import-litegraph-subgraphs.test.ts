@@ -87,6 +87,15 @@ describe('LiteGraph subgraphs', () => {
         expect(imported.document!.graphs.g0!.nodes.n1).toMatchObject({ type: 'Relay', values: {},
           ext: { 'importer.rawWidgetValues': [640, 384], 'importer.unmarkedWidgets': true } })
         expect(imported.diagnostics.map((item) => item.code)).toContain('import.translation.unmarkedWidgets')
+        const ordered = importLitegraph({ nodes: [{ id: 1, type: 'Relay', widgets_values: widgets }], links: [] },
+          (type) => type === multiple.type ? multiple : undefined, undefined, [{ schema: multiple, rule: {
+            from: 'Relay', migration: { historicalInputs: ['value', 'other'] }, cases: [{ to: multiple.type, inputs: {
+              newOther: { kind: 'copy', input: 'other' }, newValue: { kind: 'copy', input: 'value' },
+            }, outputs: { newResult: 'result' } }],
+          } }])
+        expect(ordered.document!.graphs.g0!.nodes.n1).toMatchObject({ type: multiple.type,
+          values: { newValue: 640, newOther: 384 } })
+        expect(ordered.diagnostics).toEqual([])
       } else {
         expect(imported.document!.graphs.g0!.nodes.n1).toMatchObject({ type: multiple.type,
           values: { newValue: 640, newOther: 384 } })
