@@ -90,11 +90,11 @@
 /* Leave room for centered loading at desktop width and below-facts loading on narrow screens. */
 .dinkster-project-detail-load-example { height: calc(var(--dinkster-space-32) * 23); }
 .storage-folders { display: grid; gap: var(--dinkster-space-8); min-width: 0; padding: var(--dinkster-space-12); }
-.storage-places-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--dinkster-space-4) var(--dinkster-space-8); min-width: 0; margin-bottom: var(--dinkster-space-8); }
-.storage-places-heading > .dinkster-metadata { min-width: 0; }
+.storage-places-heading { display: flex; justify-content: space-between; align-items: center; gap: var(--dinkster-space-8); min-width: 0; margin-bottom: var(--dinkster-space-8); }
+.storage-places-heading > .dinkster-metadata { flex: 1 1 0; min-width: 0; }
 /* The panel keeps Add's word at every width, unlike toolbar menus. */
 .storage-places-heading .dinkster-menu-trigger > .dinkster-menu-label { display: inline; }
-.storage-places-actions { display: flex; align-items: center; gap: var(--dinkster-space-8); flex: none; margin-inline-start: auto; }
+.storage-places-actions { display: flex; align-items: center; gap: var(--dinkster-space-8); flex: none; }
 /* The Order view reads as a page inside Storage, like the canvas path. Its rows leave paths
    the same width as the Storage list's rows, so a path is shortened the same way in both. */
 .panel-page { display: grid; gap: var(--dinkster-space-12); min-width: 0; }

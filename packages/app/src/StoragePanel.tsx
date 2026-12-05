@@ -530,8 +530,10 @@ export function StorageFolders(props: {
     const knownPath = () => place.location?.path ?? (place.mount ? path(place.mount) : undefined)
     return <span class="storage-place-facts">
       <Show when={knownPath()} fallback={
-        <Show when={place.mount && locationsPage.pending() && locations() === undefined}>
-          <span class="storage-folder-path dinkster-description">{message('storagePanel.readingPath')}</span>
+        <Show when={place.mount && locations() === undefined && (locationsPage.pending() || locationsPage.error() !== undefined)}>
+          <span class="storage-folder-path dinkster-description">
+            {locationsPage.pending() ? message('storagePanel.readingPath') : '\u00a0'}
+          </span>
         </Show>
       }>{(value) => <FolderPath value={value()} />}</Show>
       <Show when={placeFiles(place) !== undefined}><span class="storage-place-files">{message('storagePanel.files', { count: placeFiles(place)! })}</span></Show>
