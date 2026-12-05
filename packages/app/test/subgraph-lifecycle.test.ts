@@ -36,7 +36,7 @@ const document = (): WorkflowDocument => ({
 })
 
 describe('subgraph lifecycle app plans', () => {
-  it.each([false, true].flatMap((background) => [false, true].map((obstacle) => ({ background, obstacle }))))('nested openings clear ancestor neighbours and retain their original placements ($background, obstacle: $obstacle)', async ({ background, obstacle }) => {
+  it.each([false, true].flatMap((background) => [false, true, 'wire'].map((obstacle) => ({ background, obstacle }))))('nested openings clear ancestor neighbours and retain their original placements ($background, obstacle: $obstacle)', async ({ background, obstacle }) => {
     const preview: NodeSchema = { ...schema, type: 'Preview', body: [
       { kind: 'input', id: 'source', type: { kind: 'concrete', name: 'STRING' }, optional: false },
       { kind: 'output', id: 'text', type: { kind: 'concrete', name: 'STRING' }, preview: true },
@@ -70,7 +70,7 @@ describe('subgraph lifecycle app plans', () => {
           root: { nodes: { outer: { position: { x: 200, y: 200 }, frame: { open: true } },
             above: { position: { x: 500, y: 140 } },
             unlinked: { position: { x: 700, y: 140 } },
-            outside: { position: { x: 900, y: 400 } }, untouched: { position: obstacle ? { x: 1100, y: 140 } : { x: 1600, y: 400 } } } },
+            outside: { position: { x: 900, y: 400 } }, untouched: { position: obstacle === 'wire' ? { x: 990, y: 260 } : obstacle ? { x: 1100, y: 140 } : { x: 1600, y: 400 } } } },
           body: { nodes: { first: { position: { x: 0, y: 0 }, frame: { open: false, width: 700, height: 400 } },
             second: { position: { x: 70, y: 500 }, frame: { open: false, width: 700, height: 400 } } } },
           leaf: { nodes: { child: { position: { x: 0, y: 0 } } } },
@@ -89,7 +89,8 @@ describe('subgraph lifecycle app plans', () => {
         resolve: documentResolver(tab.store.doc, resolve), tokens: defaultTokens,
         measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) }), undefined, defaultTokens)
       const assertClear = (initialOpening = false) => {
-        const nodes = rootScene().nodes
+        const scene = rootScene()
+        const nodes = scene.nodes
         const outer = nodes.find((node) => node.id === 'outer')!
         const outside = nodes.find((node) => node.id === 'outside')!
         const above = nodes.find((node) => node.id === 'above')!
@@ -100,13 +101,23 @@ describe('subgraph lifecycle app plans', () => {
             node.y >= other.y + other.layout.height || node.y + node.layout.height <= other.y).toBe(true)
         // The connected consumer must clear the output wall, not pull its wire across the body.
         expect(above.x).toBe(outer.x + outer.layout.width + 20)
-        if (initialOpening) {
-          if (obstacle) expect(above.y + above.layout.height).toBe(fixed.y - 20)
+        if (initialOpening && obstacle !== 'wire') {
+          if (obstacle) expect(above.y).toBe(fixed.y + fixed.layout.height + 20)
           else expect(above.y).toBe(140)
-          expect(outside.x - above.x).toBe(obstacle ? 0 : 400)
+          expect(outside.x - above.x).toBe(400)
         }
         expect(outside.x).toBeGreaterThanOrEqual(outer.x + outer.layout.width + 20)
-        expect(outside.y).toBe(400)
+        if (obstacle !== 'wire') expect(outside.y).toBe(obstacle ? above.y + 260 : 400)
+        // Independently evaluate the painted cubic throughout the moved wire.
+        if (obstacle === 'wire') for (const wire of scene.links.filter((link) => link.id === 'wire' || link.id === 'secondWire')) {
+          const dx = Math.max(40, Math.abs(wire.x2 - wire.x1) * 0.5)
+          for (let step = 0; step <= 1000; step++) {
+            const t = step / 1000, u = 1 - t
+            const x = u ** 3 * wire.x1 + 3 * u * u * t * (wire.x1 + dx) + 3 * u * t * t * (wire.x2 - dx) + t ** 3 * wire.x2
+            const y = (u ** 3 + 3 * u * u * t) * wire.y1 + (3 * u * t * t + t ** 3) * wire.y2
+            expect(x <= fixed.x || x >= fixed.x + fixed.layout.width || y <= fixed.y || y >= fixed.y + fixed.layout.height).toBe(true)
+          }
+        }
         const unlinked = nodes.find((node) => node.id === 'unlinked')!
         // Its caption is painted below the raw row stack, and must clear the header too.
         expect(unlinked.y + unlinked.layout.height).toBeLessThanOrEqual(outer.y - 20)

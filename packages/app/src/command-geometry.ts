@@ -1,4 +1,4 @@
-import { boundaryPositions, buildScene, CanvasRenderer, frameBoundaryGrowthCommands, groupItemGeometry, type BuildSceneInput } from '@dinkster/canvas'
+import { boundaryPositions, buildScene, CanvasRenderer, frameBoundaryGrowthCommands, groupItemGeometry, linkIntersectsBox, type BuildSceneInput, type SceneLinkEnd } from '@dinkster/canvas'
 import { coreCommandRegistry, createTransactionBuilder, executeCommand, jsonSameValue, subgraphDefIdOf, type BoundaryPositionResolver, type CommandInvocation, type GroupGeometryResolver, type Json, type JsonObject, type NodeHeightResolver, type WorkflowDocument } from '@dinkster/core'
 
 /** Opening and boundary edits carry their geometry in the person's undo step. */
@@ -61,6 +61,7 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
       if (frame?.frame === undefined) continue
       const gap = input(working, graphId).tokens.padX * 2
       const distances = { left: 0, right: 0, top: 0, bottom: 0 }
+      const verticalShifts = { left: 0, right: 0, top: 0, bottom: 0 }
       const candidates = [
         ...scene.nodes.filter((node) => node.id !== id && node.source === undefined).map((node) => ({
           ...node, boundary: undefined, headerOffset: (node.frame?.stripHeight ?? 0) + (node.frame?.headerExtra ?? 0),
@@ -71,11 +72,13 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
         node.x + node.layout.width <= frame.x || node.y >= frame.y + frame.layout.height ||
         node.y + node.layout.height <= frame.y)
       const displaced: { node: typeof candidates[number]; side: keyof typeof distances; extraX: number }[] = []
-      const placed = ({ node, side, extraX }: typeof displaced[number], distance = distances[side]) => ({
+      const placed = ({ node, side, extraX }: typeof displaced[number], distance = distances[side], shiftY = verticalShifts[side]) => ({
         x: node.x + extraX + (side === 'left' ? -distance : side === 'right' ? distance : 0),
-        y: node.y + (side === 'top' ? -distance : side === 'bottom' ? distance : 0),
+        y: node.y + shiftY + (side === 'top' ? -distance : side === 'bottom' ? distance : 0),
         layout: node.layout,
       })
+      const endId = (end: SceneLinkEnd) => end.kind === 'port' || end.kind === 'widgetTap' ? end.node :
+        end.kind === 'boundary' ? end.side : undefined
       for (const node of candidates) {
         if (uncovered.includes(node)) continue
         const wallSide = node.boundary ?? (scene.links.some((link) => link.from.kind === 'port' && link.from.node === id &&
@@ -87,7 +90,16 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
           { side: 'right' as const, distance: frame.x + frame.layout.width - node.x + gap },
           { side: 'top' as const, distance: node.y + node.layout.height - frame.y + gap },
           { side: 'bottom' as const, distance: frame.y + frame.layout.height - node.y + gap },
-        ].filter((choice) => wallSide === undefined || choice.side !== (wallSide === 'outputs' ? 'left' : 'right')).map((choice) => {
+        ].filter((choice) => wallSide === undefined || choice.side !== (wallSide === 'outputs' ? 'left' : 'right')).flatMap((choice) => {
+          const group = [...displaced.filter((entry) => entry.side === choice.side).map((entry) => entry.node), node]
+          // A fixed box can block a wire without blocking its endpoint. Offer shared
+          // vertical clearances on the matching wall, preserving the side's arrangement.
+          const shifts = node.boundary === undefined && wallSide !== undefined && (choice.side === 'left' || choice.side === 'right')
+            ? [verticalShifts[choice.side], ...group.flatMap((member) => uncovered.flatMap((other) => [
+              other.y - member.y - member.layout.height - gap, other.y + other.layout.height - member.y + gap,
+            ]))] : [verticalShifts[choice.side]]
+          return [...new Set(shifts)].map((shiftY) => ({ ...choice, shiftY }))
+        }).map((choice) => {
           // Connected neighbours keep their wires outside the wall's contents and header.
           const extraX = wallSide !== undefined && (choice.side === 'top' || choice.side === 'bottom') ? wallSide === 'outputs'
             ? Math.max(0, frame.x + frame.layout.width + gap - node.x)
@@ -96,9 +108,9 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
           const obstacles = [...uncovered, ...displaced.filter((entry) => entry.side !== choice.side).map((entry) => placed(entry))]
           const minimum = Math.max(choice.distance, distances[choice.side])
           let distance = minimum
-          const next = placed(group[group.length - 1]!, distance)
+          const next = placed(group[group.length - 1]!, distance, choice.shiftY)
           if (group.slice(0, -1).some((entry) => {
-            const other = placed(entry, distance)
+            const other = placed(entry, distance, choice.shiftY)
             return next.x < other.x + other.layout.width && next.x + node.layout.width > other.x &&
               next.y < other.y + other.layout.height && next.y + node.layout.height > other.y
           })) return { ...choice, distance, extraX, cost: Infinity }
@@ -107,7 +119,7 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
           while (!clear) {
             clear = true
             for (const entry of group) for (const other of obstacles) {
-              const position = placed(entry, distance)
+              const position = placed(entry, distance, choice.shiftY)
               if (position.x >= other.x + other.layout.width || position.x + entry.node.layout.width <= other.x ||
                 position.y >= other.y + other.layout.height || position.y + entry.node.layout.height <= other.y) continue
               distance = choice.side === 'left' ? entry.node.x + entry.extraX + entry.node.layout.width - other.x + gap :
@@ -117,11 +129,30 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
               clear = false
             }
           }
+          const placements = [...displaced.filter((entry) => entry.side !== choice.side), ...group].map((entry) => ({
+            node: entry.node, position: placed(entry, entry.side === choice.side ? distance : undefined,
+              entry.side === choice.side ? choice.shiftY : undefined),
+          }))
+          const delta = (end: SceneLinkEnd) => {
+            const entry = placements.find(({ node }) => node.id === endId(end))
+            return entry === undefined ? { x: 0, y: 0 } : { x: entry.position.x - entry.node.x, y: entry.position.y - entry.node.y }
+          }
+          const boxes = [...uncovered.map((node) => ({ node, position: node })), ...placements]
+          const blocked = scene.links.some((link) => {
+            if (link.hidden === true) return false
+            const from = delta(link.from), to = delta(link.to)
+            if (from.x === 0 && from.y === 0 && to.x === 0 && to.y === 0) return false
+            return boxes.some(({ node, position }) => node.id !== endId(link.from) && node.id !== endId(link.to) &&
+              linkIntersectsBox(link.x1 + from.x, link.y1 + from.y, link.x2 + to.x, link.y2 + to.y, {
+                x: position.x, y: position.y, width: node.layout.width, height: node.layout.height,
+              }))
+          })
           // Joining a side retains its arrangement; compare the new node's own clearance cost.
-          return { ...choice, distance, extraX, cost: Math.hypot(choice.distance + distance - minimum, extraX) }
+          return { ...choice, distance, extraX, cost: blocked ? Infinity : Math.hypot(choice.distance + distance - minimum, extraX, choice.shiftY) }
         }).sort((a, b) => a.cost - b.cost)
-        const { side, distance, extraX } = choices[0]!
+        const { side, distance, extraX, shiftY } = choices[0]!
         distances[side] = distance
+        verticalShifts[side] = shiftY
         displaced.push({ node, side, extraX })
       }
       // As with Repeat, each side keeps its arrangement rather than packing individual nodes.

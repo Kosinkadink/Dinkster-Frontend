@@ -720,6 +720,29 @@ export function linkBounds(
   }
 }
 
+/** Test the painted cubic against a box, conservatively within 0.25 world units. */
+export function linkIntersectsBox(x1: number, y1: number, x2: number, y2: number,
+  box: { x: number; y: number; width: number; height: number }): boolean {
+  const dx = linkControlOffset(x1, x2)
+  const spans: [number, number, number, number, number, number, number, number][] = [[x1, y1, x1 + dx, y1, x2 - dx, y2, x2, y2]]
+  while (spans.length > 0) {
+    const [ax, ay, bx, by, cx, cy, ex, ey] = spans.pop()!
+    const left = Math.min(ax, bx, cx, ex), right = Math.max(ax, bx, cx, ex)
+    const top = Math.min(ay, by, cy, ey), bottom = Math.max(ay, by, cy, ey)
+    if (right <= box.x || left >= box.x + box.width || bottom <= box.y || top >= box.y + box.height) continue
+    if (left > box.x && right < box.x + box.width && top > box.y && bottom < box.y + box.height) return true
+    if (right - left < 0.25 && bottom - top < 0.25) return true
+    const abx = mid(ax, bx), aby = mid(ay, by)
+    const bcx = mid(bx, cx), bcy = mid(by, cy)
+    const cex = mid(cx, ex), cey = mid(cy, ey)
+    const abcX = (abx + bcx) / 2, abcY = (aby + bcy) / 2
+    const bceX = (bcx + cex) / 2, bceY = (bcy + cey) / 2
+    const mx = (abcX + bceX) / 2, my = (abcY + bceY) / 2
+    spans.push([ax, ay, abx, aby, abcX, abcY, mx, my], [mx, my, bceX, bceY, cex, cey, ex, ey])
+  }
+  return false
+}
+
 /** Distance from point (px, py) to segment (ax, ay)-(bx, by). Overflow-safe
  * for all finite inputs: the projection is computed on the segment scaled by
  * its largest component, so squaring never overflows to Infinity (which
