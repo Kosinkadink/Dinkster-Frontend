@@ -249,6 +249,7 @@ test('an additive nested combo field keeps the node editable without a catalog w
 
 test('out-of-range stored INT reports anchored in Problems and clears when fixed in the editor', async ({ page }) => {
   await openFixture(page, { count: 999 })
+  await openRailPanel(page, 'Problems')
   // The panel names the visible node and field.
   await expect(problems(page)).toContainText('count Stored value 999 is outside the allowed values.')
   // Fixing the value through the real editor rebuilds the scene and the
@@ -256,7 +257,7 @@ test('out-of-range stored INT reports anchored in Problems and clears when fixed
   await openEditor(page, 'widgets', 'count')
   const input = page.getByTestId('widget-editor').locator('input')
   await input.fill('42'); await input.press('Enter')
-  await expect(problemEntries(page, 'count:')).toHaveCount(0)
+  await expect(problemEntries(page, 'count Stored value 999 is outside the allowed values.')).toHaveCount(0)
 })
 
 test('a stored value of the wrong JSON shape reports badValue instead of crashing the validator', async ({ page }) => {
