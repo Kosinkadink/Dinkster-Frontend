@@ -368,16 +368,36 @@ test('software history keeps snapshot identity, compatibility notices and empty/
     name: 'Environment software history',
     exact: true,
   })
-  await expect(history).toHaveCount(0)
+  const workflowsRegion = page.getByRole('region', {
+    name: 'Saved workflows',
+    exact: true,
+  })
+  const filesRegion = page.getByRole('region', {
+    name: 'Files',
+    exact: true,
+  })
+  await expect(history).toBeVisible()
+  await expect(workflowsRegion).toBeVisible()
+  await expect(filesRegion).toBeVisible()
   await expect(
-    page.getByRole('region', { name: 'Saved workflows', exact: true }),
+    filesRegion.getByRole('status').filter({ hasText: /^No files yet$/ }),
+  ).toBeVisible()
+  await expect(
+    history.getByRole('status').filter({ hasText: 'Loading software history' }),
   ).toHaveCount(0)
   await expect(
-    page.getByRole('status').filter({ hasText: 'Loading project' }),
+    workflowsRegion
+      .getByRole('status')
+      .filter({ hasText: 'Loading saved workflows' }),
   ).toHaveCount(0)
   await page.clock.runFor(200)
   await expect(
-    page.getByRole('status').filter({ hasText: 'Loading project' }),
+    history.getByRole('status').filter({ hasText: 'Loading software history' }),
+  ).toBeVisible()
+  await expect(
+    workflowsRegion
+      .getByRole('status')
+      .filter({ hasText: 'Loading saved workflows' }),
   ).toBeVisible()
   await page.evaluate(() => {
     const frames: string[] = []
@@ -396,12 +416,21 @@ test('software history keeps snapshot identity, compatibility notices and empty/
     ;(window as unknown as { releaseHistory(): void }).releaseHistory()
   })
   await page.clock.runFor(300)
-  await expect(history).toHaveCount(0)
+  await expect(history).toContainText('Resolved studio: active snapshot 3.')
+  await expect(
+    workflowsRegion
+      .getByRole('status')
+      .filter({ hasText: 'Loading saved workflows' }),
+  ).toBeVisible()
   await page.evaluate(() =>
     (window as unknown as { releaseWorkflows(): void }).releaseWorkflows(),
   )
   await page.clock.runFor(32)
-  await expect(history).toContainText('Resolved studio: active snapshot 3.')
+  await expect(
+    workflowsRegion
+      .getByRole('status')
+      .filter({ hasText: /^No workflows yet$/ }),
+  ).toBeVisible()
   await expect(history).toContainText(
     'Snapshot 12 cannot open the migrated library without library-helper/1.',
   )
@@ -847,7 +876,7 @@ test('leaving software history ignores its late rejection', async ({
   await page.getByRole('button', { name: 'View projects', exact: true }).click()
   await page.getByRole('button', { name: 'View assets', exact: true }).click()
   await expect(
-    page.getByRole('status').filter({ hasText: 'Loading project' }),
+    page.getByRole('status').filter({ hasText: 'Loading software history' }),
   ).toBeVisible()
   await page.screenshot({
     path: 'test-results/captures/software-history-loading.png',
