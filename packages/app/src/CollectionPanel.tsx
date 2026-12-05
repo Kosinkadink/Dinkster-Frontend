@@ -400,9 +400,12 @@ export function CollectionPanel(props: {
   }
 
   const firstLoadFailed = (): boolean => error() !== undefined && visibleItems().length === 0
+  const inlineReadStatus = (): boolean => props.keepControlsOnError === true || source()?.loadingLabel !== undefined
   const showCount = (): boolean => props.hideCount !== true && !firstLoadFailed() && total() !== undefined && items().filter((entry) => entry.folder === undefined).length < total()!
 
   const searchDescription = (): string => {
+    if (loading() && total() === undefined) return message('collection.description.loading', { source: source()?.label ?? '' })
+    if (error() && total() === undefined) return message('collection.description.error', { source: source()?.label ?? '' })
     const state = panelState()
     if (state?.kind === 'loading') return message('collection.description.loading', { source: state.sourceLabel })
     if (state?.kind === 'error') return message('collection.description.error', { source: state.sourceLabel })
@@ -454,6 +457,7 @@ export function CollectionPanel(props: {
     const scope = JSON.stringify(['collection', identity.key, src.id, req.query, Object.entries(req.filters).sort(), req.folder, req.recursive, req.sort, req.limit])
     const changed = scope !== loadedScope || identity.owner !== loadedOwner
     const previous = append ? untrack(items) : []
+    let retainedItems: readonly CollectionEntry[] = []
     if (!append && changed) {
       if (itemsEl) itemsEl.scrollTop = 0
       if (rootEl) rootEl.scrollTop = 0
@@ -464,7 +468,15 @@ export function CollectionPanel(props: {
     setError(undefined)
     if (!append) setPageOwner(undefined)
     const reading = pageLoad.load(() => requestWithDeadline(async (signal) => {
-      const request = { ...req, signal: AbortSignal.any([req.signal, signal]) }
+      const request = { ...req, signal: AbortSignal.any([req.signal, signal]),
+        onPage: (page: CollectionPage) => queueMicrotask(() => {
+          if (gen !== generation || request.signal?.aborted || loadedScope !== scope || loadedOwner !== identity.owner) return
+          batch(() => {
+            setItems([...new Map([...retainedItems, ...page.items].map((entry) => [entry.id, entry])).values()])
+            setTotal(undefined)
+          })
+        }),
+      } satisfies CollectionPageRequest
       const refreshCount = append ? 0 : untrack(pageLoad.value)?.items.length ?? 0
       if (delay > 0) await new Promise<void>((resolve) => setTimeout(resolve, delay))
       request.signal.throwIfAborted()
@@ -490,6 +502,7 @@ export function CollectionPanel(props: {
       loadedScope = scope
       loadedOwner = identity.owner
     }
+    retainedItems = untrack(items)
     void reading.then(() => {
         if (gen !== generation) return // a newer query/source superseded us
         if (pageLoad.error()) throw pageLoad.error()
@@ -503,7 +516,7 @@ export function CollectionPanel(props: {
           && rootEl?.contains(active) === true && active.dataset['entry'] !== undefined
           ? active.dataset['entry']
           : undefined
-        setItems(page.items)
+        setItems(page.error === undefined ? page.items : [...new Map([...retainedItems, ...page.items].map((entry) => [entry.id, entry])).values()])
         setCursor(page.cursor)
         setTotal(page.total)
         setDisabledActions(page.disabledActions ?? [])
@@ -1073,13 +1086,13 @@ export function CollectionPanel(props: {
         </nav>
       </Show>
 
-      <Show when={error() !== undefined && visibleItems().length > 0}>
+      <Show when={!inlineReadStatus() && error() !== undefined && visibleItems().length > 0}>
         <div class="collection-continuation-error">
           <StatePresentation state={{ kind: 'error', query: query().trim(), sourceLabel: source()?.label ?? '', message: error()?.message }} />
         </div>
       </Show>
 
-      <div class="collection-content" classList={{ 'dinkster-page-load-answer': pageLoad.value() !== undefined }} data-arrival={pageLoad.kept() ? 'none' : 'fade'}>
+      <div class="collection-content" classList={{ 'dinkster-page-load-answer': pageLoad.value() !== undefined }} data-arrival={pageLoad.kept() || inlineReadStatus() ? 'none' : 'fade'}>
         <Show
           when={visibleItems().length > 0}
           fallback={
@@ -1158,6 +1171,13 @@ export function CollectionPanel(props: {
             </For>
             </Show>
             </div>}}</For>
+            <Show when={inlineReadStatus()}><Show when={error() !== undefined} fallback={<Show when={loading() && source()?.loadingLabel}>
+              <div class="collection-continuation-error"><ProductEmptyState tone="loading" title={source()!.loadingLabel!} /></div>
+            </Show>}>
+              <div class="collection-continuation-error">
+                <StatePresentation state={{ kind: 'error', query: query().trim(), sourceLabel: source()?.label ?? '', message: error()?.message }} />
+              </div>
+            </Show></Show>
             <Show when={props.afterItems}>{(after) => <div class="collection-after-items" role="presentation">{after()()}</div>}</Show>
           </div>
           <ProductScrollbar />

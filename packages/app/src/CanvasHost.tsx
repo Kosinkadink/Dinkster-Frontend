@@ -3975,11 +3975,19 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const target = endpointPin(to, 'in')
       const slot = target?.pin.dynamicSlot
       if (!producer || !slot) return invocation
-      const type = frameCrossing(renderer.getScene(),
+      let type = frameCrossing(renderer.getScene(),
         { node: producer.nodeId, port: producer.pin.address.port },
         { node: target.nodeId, port: target.pin.address.port },
         oldLink?.fromType ?? producer.pin.type).type
-      const variant = autoSpecialization(type, slot.variants, slot.selected)
+      const region = renderer.getScene().nodes.find((node) => node.id === target.nodeId)?.node.region
+      const repeatInput = region?.kind === 'repeat' && region.countPort !== target.pin.portId &&
+        target.pin.repeatControl === undefined && !region.statePorts?.includes(target.pin.portId)
+      if (repeatInput && type.kind === 'list') type = type.element
+      const variants = repeatInput && region.elementPorts?.includes(target.pin.portId)
+        ? slot.variants.map((variant) => ({ ...variant,
+          type: variant.type.kind === 'list' ? variant.type.element : variant.type,
+        })) : slot.variants
+      const variant = autoSpecialization(type, variants, slot.selected)
       if (variant === undefined || variant === slot.selected) return invocation
       const specialization = {
         command: 'dynamic.specializeSlot',
@@ -7514,7 +7522,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
     createEffect(on(comparisonCompilesChanged, () => {
       const tab = activeTab()
-      if (tab) untrack(() => refreshSceneDiagnostics(tab))
+      if (tab) untrack(() => { if (!refreshSceneDiagnostics(tab)) refreshSceneOverlays(tab) })
     }, { defer: true }))
     createEffect(on(secretFacts, () => {
       const tab = activeTab()

@@ -34,6 +34,58 @@ const readJson = (rel: string): unknown => JSON.parse(readFileSync(join(root, re
 
 const resolve = (type: string) => schemas.get(type)
 
+it('preserves official SaveVideo widgets and wires through declared import and reopen', () => {
+  const catalog = readJson('fixtures/recorded-edits-catalog.json') as DinksterNodesPayload
+  const available = new Map(parseDinksterNodes(catalog).schemas)
+  const parsed = parseDinksterSchema('dinkster.video.save_video',
+    readJson('fixtures/save-video-declaration.json') as DinksterWireSchema)
+  expect(parsed.diagnostics).toEqual([])
+  const target = parsed.schema!
+  available.set(target.type, target)
+  const translations = [...available.values()].flatMap((schema) =>
+    (schema.replacements ?? []).map((rule) => ({ schema, rule })))
+  const workflow = readJson('fixtures/workflows/official-subgraphs/video_wan_vace_flf2v.json') as JsonObject
+  const original = JSON.stringify(workflow)
+  const localResolve = (type: string) => available.get(type)
+  const baseline = importLitegraph(workflow, localResolve, undefined,
+    translations.filter(({ rule }) => rule.from !== 'SaveVideo'), available.values()).document!
+  for (const [format, codec, expected] of [['auto', 'h264', 'h264'], ['mp4', 'av1', 'av1']]) {
+    const input = JSON.parse(original) as JsonObject
+    if (format !== 'auto') {
+      const node = (input.nodes as Record<string, Json>[]).find((node) => node.id === 69)!
+      node.widgets_values = ['video/asymmetric-prefix', format!, codec!]
+    }
+    // Wire mapping serialization is alphabetical, not historical widget order.
+    const reordered = translations.map(({ schema, rule }) => ({ schema, rule: {
+      ...rule, cases: rule.cases.map((branch) => ({ ...branch,
+        inputs: Object.fromEntries(Object.entries(branch.inputs ?? {}).reverse()),
+      })),
+    } }))
+    const imported = importLitegraph(input, localResolve, undefined, reordered, available.values())
+    const document = imported.document!
+    const node = document.graphs.g0!.nodes.n69!
+    expect(node).toMatchObject({ type: target.type,
+      values: { filename_prefix: format === 'auto' ? 'video/wan2.1_vace' : 'video/asymmetric-prefix' },
+      dynamic: { video: { selected: 'video' }, format: { selected: expected } },
+    })
+    expect(node.ext?.['importer.unmarkedWidgets']).toBeUndefined()
+    expect(imported.diagnostics.filter((diagnostic) => diagnostic.severity !== 'info' &&
+      diagnostic.refs?.some((ref) => ref.nodeId === 'n69'))).toEqual([])
+    expect(Object.values(document.graphs.g0!.links)).toContainEqual({ id: 'l340',
+      from: { node: 'n220', port: '085fccaf-8412-45c4-9608-27c5ce7e51b5' },
+      to: { node: 'n69', port: 'video' },
+    })
+    expect(document.graphs.g0!.links).toEqual(baseline.graphs.g0!.links)
+    for (const [graphId, graph] of Object.entries(document.graphs)) for (const [id, other] of Object.entries(graph.nodes)) {
+      if (graphId !== 'g0' || id !== 'n69') expect(other).toEqual(baseline.graphs[graphId]!.nodes[id])
+    }
+    const reopened = loadDocument(JSON.parse(JSON.stringify(document)))
+    expect(reopened.diagnostics.filter((diagnostic) => diagnostic.severity === 'error')).toEqual([])
+    expect(reopened.document!.graphs).toEqual(document.graphs)
+  }
+  expect(JSON.stringify(workflow)).toBe(original)
+})
+
 it('removes only automatic pass-through imports, preserving their exact value and refusing a used unjoined output', async () => {
   const float = { kind: 'concrete', types: ['FLOAT'] }
   const body = [

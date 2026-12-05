@@ -153,6 +153,34 @@ describe('native open-time replacement', () => {
     expect(app.adjustmentNotices.get().has(tab.id)).toBe(false)
   })
 
+  it('replans an open-time replacement after an edit arrives during evaluation', async () => {
+    await app.openDocument(document(), 'Historical document')
+    const tab = app.activeTab()!
+    let release!: () => void
+    let began!: () => void
+    const blocked = new Promise<void>((resolve) => { release = resolve })
+    const started = new Promise<void>((resolve) => { began = resolve })
+    const prepare = tab.store.prepareDispatchAsync!.bind(tab.store)
+    let hold = true
+    vi.spyOn(tab.store as { prepareDispatchAsync: typeof prepare }, 'prepareDispatchAsync').mockImplementation((invocation, evaluate) =>
+      prepare(invocation, async (...args) => {
+        if (hold && invocation.command !== 'dynamic.storeStartState') { hold = false; began(); await blocked }
+        return evaluate(...args)
+      }))
+    loadSchemas(app)
+    await started
+    expect(tab.store.dispatch({ command: 'node.setValue', params: {
+      graphId: 'g0', nodeId: 'first', inputId: 'oldAmount', value: 47,
+    } }).ok).toBe(true)
+    release()
+    await vi.waitFor(() => expect(tab.store.doc.graphs.g0!.nodes.first!.values).toEqual({ amount: 47 }))
+    expect(tab.store.doc.graphs.g0!.nodes.second!.values).toEqual({ amount: 29 })
+    await vi.waitFor(() => expect(app.adjustmentNotices.get().has(tab.id)).toBe(true))
+    expect(app.undoAdjustments(tab.id)).toBe(true)
+    expect(tab.store.doc.graphs.g0!.nodes.first!.values).toEqual({ oldAmount: 47 })
+    expect(tab.store.doc.graphs.g0!.links.lost).toEqual(document().graphs.g0.links.lost)
+  })
+
   it('corrects stored numbers on open once schemas arrive and preserves recorded Undo and Redo', async () => {
     const backend = app.backends.get()[0]!
     const numbers = { ...payload, nodes: { Current: { body: [
@@ -303,6 +331,15 @@ describe('native open-time replacement', () => {
     app.editCompanions.add((owner, _invocation, after) => owner === tab ? { command: 'node.setValue', params: {
       graphId: 'g0', nodeId: 'first', inputId: 'remembered', value: after.graphs.g0!.nodes.first!.values.amount!,
     } } : undefined)
+    const automatic = await app.prepareEditInBackground(tab, { command: 'node.setValue', params: {
+      graphId: 'g0', nodeId: 'first', inputId: 'unit', value: 'percent',
+    } }, 'automatic')
+    expect(automatic.ok).toBe(true)
+    if (!automatic.ok) return
+    expect(automatic.commit().ok).toBe(true)
+    expect(values()).toEqual({ ...original, unit: 'percent' })
+    expect(tab.store.undo()).toBe(true)
+    expect(values()).toEqual(original)
     const directParams = { graphId: 'g0', nodeId: 'first', inputId: 'unit', value: 'percent' }
     const direct = app.prepareEditInBackground(tab, { command: 'node.setValue', params: directParams })
     directParams.value = 'pixels'
@@ -1157,23 +1194,31 @@ describe('native open-time replacement', () => {
     await app.openDocument(document(), 'Historical document')
     const tab = app.activeTab()!
     const dispatch = app.dispatchTo.bind(app)
-    let finish!: () => Promise<void>
-    let delivered!: Promise<CommandOutcome>
-    vi.spyOn(app, 'dispatchTo').mockImplementation((owner, invocation) => {
+    const prepare = app.prepareEditInBackground.bind(app)
+    let finish!: () => void
+    let began!: () => void
+    const started = new Promise<void>((resolve) => { began = resolve })
+    let delivered!: ReturnType<typeof prepare>
+    vi.spyOn(app, 'prepareEditInBackground').mockImplementation(async (owner, invocation, origin) => {
+      const prepared = await prepare(owner, invocation, origin)
       // Only the upgrade batch is held; storing start choices on load passes through.
-      if (invocation.command !== 'batch') return dispatch(owner, invocation)
-      delivered = new Promise<CommandOutcome>((resolve) => {
-        finish = async () => {
-          const outcome = completion === 'refused' ? { ok: false as const, diagnostics: [] } : await dispatch(owner, invocation)
-          if (completion === 'later edit') {
-            expect((await dispatch(owner, { command: 'node.move', params: { graphId: 'g0', positions: { first: { x: 900, y: 300 } } } })).ok).toBe(true)
-          }
-          resolve(outcome)
+      if (invocation.command !== 'batch') return prepared
+      delivered = new Promise((resolve) => {
+        finish = () => {
+          if (completion === 'refused') resolve({ ok: false, diagnostics: [] })
+          else if (!prepared.ok || completion !== 'later edit') resolve(prepared)
+          else resolve({ ...prepared, commit: () => {
+            const outcome = prepared.commit()
+            expect((dispatch(owner, { command: 'node.move', params: { graphId: 'g0', positions: { first: { x: 900, y: 300 } } } }) as CommandOutcome).ok).toBe(true)
+            return outcome
+          } })
         }
       })
-      return delivered as unknown as CommandOutcome
+      began()
+      return delivered
     })
     loadSchemas(app)
+    await started
     expect(app.adjustmentNotices.get().has(tab.id)).toBe(false)
     expect(tab.store.doc.graphs.g0!.nodes.first!.type).toBe('Previous')
     if (completion === 'closed') app.closeTab(tab.id)
