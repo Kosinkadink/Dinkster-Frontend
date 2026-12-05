@@ -6825,11 +6825,22 @@ export class AppState {
     if (registry === undefined || invocation === undefined) return
     const store = tab.store
     const document = store.doc
-    const dispatch = () => this.tabs.get().includes(tab) && tab.store === store && store.doc === document
-      ? this.dispatchTo(tab, invocation) : undefined
+    const dispatch = async (): Promise<CommandOutcome | undefined> => {
+      if (this.disposed || !this.tabs.get().includes(tab) || tab.store !== store) return
+      if (store.doc !== document || this.registryForTab(tab) !== registry) return { ok: false,
+        diagnostics: [diag('error', 'command', 'command.candidate.stale', 'Command context changed')] }
+      const prepared = await this.prepareEditInBackground(tab, invocation, 'automatic')
+      const outcome = prepared.ok ? prepared.commit() : prepared
+      return this.acceptPendingRedoBranch(tab, invocation, outcome)
+    }
     const dispatched = yieldControl === undefined ? dispatch() : yieldControl().then(dispatch)
     return Promise.resolve(dispatched).then(async (outcome) => {
       if (yieldControl !== undefined) await yieldControl()
+      if (outcome !== undefined && !outcome.ok && outcome.diagnostics.length > 0 &&
+          outcome.diagnostics.every((diagnostic) => diagnostic.code === 'command.candidate.stale') &&
+          !this.disposed && this.tabs.get().includes(tab) && tab.store === store)
+        return this.upgradeOnOpen(tab, yieldControl)
+      if (outcome !== undefined && !outcome.ok) this.reportProblems(tab.id, outcome.diagnostics)
       if (!outcome?.ok || !this.tabs.get().includes(tab) || tab.store !== store) return
       // A shared definition has one line; it goes to its first reachable
       // occurrence, not an arbitrary sibling's instance path.
@@ -7995,7 +8006,10 @@ export class AppState {
         default: return undefined
       }
     }).then((result) => { if (result.analysis !== undefined) analysis = result.analysis; return result })
-    let prepared = await store.prepareDispatchAsync?.(invocation, (document, command) => evaluate(document, command, origin === 'edit'))
+    let prepared = await store.prepareDispatchAsync?.(invocation, (document, command) => evaluate(document, command, origin === 'edit')).catch((error) => {
+      if (!current()) return stale()
+      throw error
+    })
     if (!current()) return stale()
     if (prepared === undefined) return store.prepareDispatch?.(invocation) ?? stale()
     if (!prepared.ok) return prepared
