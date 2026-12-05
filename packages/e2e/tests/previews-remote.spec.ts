@@ -303,10 +303,9 @@ test('remote combo: type-to-filter plus Enter commits the highlighted option', a
   // Typing resets the highlight to the first filtered option; Enter takes it.
   await search.fill('be')
   await search.press('Enter')
-  let value = await page.evaluate(
+  await expect.poll(() => page.evaluate(
     () => window.__dinksterTest!.app.activeTab()!.store.doc.graphs['g0']!.nodes['r0']!.values['model'],
-  )
-  expect(value).toBe('beta.safetensors')
+  )).toBe('beta.safetensors')
 
   // Arrow keys move the highlight through the (cached) remote options.
   await page.mouse.click(...xy(await widgetPoint(page, 'r0', 'model')))
@@ -314,10 +313,9 @@ test('remote combo: type-to-filter plus Enter commits the highlighted option', a
   await search.press('ArrowDown')
   await search.press('ArrowDown')
   await search.press('Enter')
-  value = await page.evaluate(
+  await expect.poll(() => page.evaluate(
     () => window.__dinksterTest!.app.activeTab()!.store.doc.graphs['g0']!.nodes['r0']!.values['model'],
-  )
-  expect(value).toBe('gamma.safetensors')
+  )).toBe('gamma.safetensors')
 })
 
 test('remote combo: blur does not commit or close the in-row list', async ({ page }) => {
