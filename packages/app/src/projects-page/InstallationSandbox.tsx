@@ -4,7 +4,7 @@ import RotateCw from 'lucide-solid/icons/rotate-cw'
 import Check from 'lucide-solid/icons/check'
 import {
   createPageLoad, retainedPageRead, invalidatePageReads, ProductButton, ProductDialog, ProductDisclosure, ProductErrorBanner,
-  ProductField, ProductList, ProductListRow, ProductNotice, ProductPageLoad, ProductPanel,
+  ProductField, ProductList, ProductListRow, ProductNotice, ProductPageLoad, ProductPageRefreshProblem, ProductPanel,
   ProductProjectSection, ProductSwitch, ProductTable, ProductTextInput, ProductToast,
 } from '@dinkster/ui'
 import { requestFailure, requestFetch } from '@dinkster/client'
@@ -35,6 +35,9 @@ interface Readiness {
   readonly mechanism?: 'windows-process-container' | 'bubblewrap' | 'seatbelt' | 'unknown'
   readonly status?: 'ok' | 'unknown' | 'failed'
 }
+
+const windowsSandbox = (status: Readiness | undefined): boolean => status?.status === 'ok'
+  && status.platform === 'windows' && status.mechanism === 'windows-process-container'
 
 /** Mount separately for each selected root so an old read cannot update another installation. */
 export function InstallationSandbox(props: {
@@ -123,14 +126,17 @@ export function InstallationSandbox(props: {
     </Show> },
   ]} />
 
-  return <ProductProjectSection title={message('installations.sandbox.title')}>
+  return <ProductProjectSection title={message('installations.sandbox.title')} asideAfterTitle
+    aside={<Show when={readiness.value()?.sandboxPacks && !(windowsSandbox(readiness.value()) && !readiness.value()?.available)}>
+      <ProductPageRefreshProblem page={packs} read={readPacks} message={message('request.refreshFailed')} />
+    </Show>}>
     <div class="dinkster-stack">
       <Show when={error()}>{(failure) => <ProductErrorBanner onDismiss={() => setError(undefined)}>{failure()}</ProductErrorBanner>}</Show>
       <ProductPanel fill="quiet">
         <ProductPageLoad page={readiness} read={readReadiness} presentation="inline" loadingLabel={message('installations.sandbox.loading')}>
           {(status) => {
             const detail = status.detail.trim()
-            const windows = status.status === 'ok' && status.platform === 'windows' && status.mechanism === 'windows-process-container'
+            const windows = windowsSandbox(status)
             const switchAvailable = !(windows && !status.available) && (status.available || status.sandboxPacks)
             const optionalUnavailable = !windows && !status.available && !status.sandboxPacks
             const restartRequired = () => running.value()?.engines.some((engine) => engine.name === props.engine
@@ -182,7 +188,7 @@ export function InstallationSandbox(props: {
               <Show when={!changing() && !readiness.pending()}><ProductButton icon={RotateCw} onClick={() => { void refresh() }}>{message('setup.retry')}</ProductButton></Show>
             </Show>
             <Show when={status.sandboxPacks && !(windows && !status.available)}>
-              <ProductPageLoad page={packs} read={readPacks} reserve="list" presentation="inline" loadingLabel={message('installations.sandbox.packsLoading')}
+              <ProductPageLoad page={packs} read={readPacks} reserve="list" presentation="inline" feedback={packs.value() === undefined} loadingLabel={message('installations.sandbox.packsLoading')}
                 initialReservation={<PackTable sizing rows={Array.from({ length: 5 }, () => ({ pack: message('installations.sandbox.pack'), graphicsCard: { requested: true, granted: true }, internetAddresses: [] }))} />}>
                 {() => <Show when={packs.value()?.length} fallback={<p class="dinkster-description">{message('installations.sandbox.noPacks')}</p>}>
                   <PackTable rows={packs.value() ?? []} />

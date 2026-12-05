@@ -181,6 +181,7 @@
 .dinkster-resource-backend-toggle > button { justify-content: space-between; width: 100%; border: 0; padding-inline: var(--dinkster-space-12); }
 .dinkster-resource-card { display: grid; gap: var(--dinkster-space-8); min-width: 0; padding: var(--dinkster-space-12); border-radius: var(--dinkster-radius-card); background: var(--dinkster-surface-raised); }
 .dinkster-resource-card-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--dinkster-space-8); font-variant-numeric: tabular-nums; }
+.dinkster-resource-card-heading > .dinkster-read-heading { flex: 1; min-width: 0; }
 .dinkster-resource-live { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0; }
 .dinkster-resource-live > div + div { padding-left: var(--dinkster-space-8); border-left: var(--dinkster-border-width) solid var(--dinkster-border-subtle); }
 .dinkster-resource-live dt { font-size: var(--dinkster-type-metadata-size); color: var(--dinkster-text-muted); }

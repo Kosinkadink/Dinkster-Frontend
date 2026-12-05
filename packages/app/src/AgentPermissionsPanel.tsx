@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show } from 'solid-js'
 import type { Delegation, DinksterConnection, PrincipalSummary } from '@dinkster/client'
 import { ProductCheckbox } from './ProductControls.js'
-import { copyText, createPageLoad, retainedPageRead, invalidatePageReads, ProductPageLoad, ProductSelect } from '@dinkster/ui'
+import { copyText, createPageLoad, retainedPageRead, invalidatePageReads, ProductPageLoad, ProductPageRefreshProblem, ProductSelect } from '@dinkster/ui'
 import { ProductField, ProductNotice } from './ProductForm.js'
 import { useAppMessage } from './locale.js'
 import { failureMessage, pageLoadFailure } from './request-failure.js'
@@ -188,7 +188,9 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
     <ProductPageLoad page={load().page} read={load().read} presentation="inline" arrival="none" loadingLabel={message('agentPermissions.loading')}>
     <Show when={(principals()?.length ?? 0) > 0}>
       <section class="agent-permissions" data-testid="agent-permissions" aria-label={message('agentPermissions.aria.panel', { backend: props.backendLabel })}>
-        <h3>{message('agentPermissions.title')}</h3>
+        <div class="dinkster-read-heading"><h3>{message('agentPermissions.title')}</h3>
+          <ProductPageRefreshProblem page={load().delegationsPage} read={load().readDelegations} message={message('request.refreshFailed')} />
+        </div>
         <p>{message('agentPermissions.description')}</p>
         <Show when={self()}>
           <div class="agent-permissions-row dinkster-list-row" data-testid="connect-agent">
@@ -217,7 +219,7 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
                 })
               }}>{message('agentPermissions.copy')}</button>
             </Show>
-            <ProductPageLoad page={load().delegationsPage} read={load().readDelegations} reserve="list" presentation="inline" arrival="none" loadingLabel={message('agentPermissions.loading')}
+            <ProductPageLoad page={load().delegationsPage} read={load().readDelegations} reserve="list" presentation="inline" feedback={load().delegationsPage.value() === undefined} arrival="none" loadingLabel={message('agentPermissions.loading')}
               initialReservation={<For each={Array.from({ length: 5 }, () => ({}))}>{() => <DelegationRow sizing delegation={{ id: '', displayName: message('agentPermissions.defaultName'), scope: scope(), sessionId: null, kind: 'agent' }} />}</For>}>
             <For each={delegations()}>{(delegation) => <DelegationRow delegation={delegation} />}</For>
             </ProductPageLoad>

@@ -113,7 +113,7 @@ describe('AgentPermissionsPanel', () => {
       button('Create delegation').click()
       await flush()
       fail(new Error('unreachable'))
-      await vi.waitFor(() => expect(root.textContent).toContain('Could not load agent permissions'))
+      await vi.waitFor(() => expect(root.textContent).toContain('Could not refresh'))
       expect(root.textContent).toContain('Known delegation')
       expect(root.querySelector('#delegate-name')).toBe(name)
       expect(name.value).toBe('Keep my draft')

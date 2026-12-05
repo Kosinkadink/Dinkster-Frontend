@@ -595,6 +595,7 @@
   "request.storageLoadFailed": "无法加载存储设置。",
   "request.storageSaveFailed": "无法保存存储设置。",
   "request.resourcesLoadFailed": "无法加载资源使用情况",
+  "request.refreshFailed": "无法刷新",
   "request.resourcesSaveFailed": "无法更新资源设置。",
   "request.folderSelectFailed": "无法选择文件夹。",
   "request.folderGrantFailed": "无法授予文件夹访问权限。",

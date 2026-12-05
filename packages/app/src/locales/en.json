@@ -575,6 +575,7 @@
   "request.storageLoadFailed": "Could not load storage settings",
   "request.storageSaveFailed": "Storage settings could not be saved.",
   "request.resourcesLoadFailed": "Could not load resources",
+  "request.refreshFailed": "Could not refresh",
   "request.resourcesSaveFailed": "Resource settings could not be updated.",
   "request.folderSelectFailed": "The folder could not be selected.",
   "request.folderGrantFailed": "Folder access could not be granted.",
