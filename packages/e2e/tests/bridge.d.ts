@@ -171,7 +171,6 @@ interface DinksterBridgeTab {
               type: string
               title?: string
               virtual?: true
-              region?: { outputRoles?: Record<string, { kind: string }> }
               values: Record<string, unknown>
               region?: import('@dinkster/core').RegionContract
               controllers?: Record<string, string>
