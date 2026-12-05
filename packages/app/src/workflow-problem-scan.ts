@@ -10,6 +10,7 @@ export interface WorkflowProblemInput {
   readonly schemas: ReadonlyMap<string, NodeSchema>
   readonly typeDisplayNames: SchemaResolver['typeDisplayNames']
   readonly typeAcceptance: ReturnType<NonNullable<SchemaResolver['typeAcceptance']>>
+  readonly numbersOnly?: boolean
 }
 
 export interface WorkflowProblems {
@@ -18,9 +19,8 @@ export interface WorkflowProblems {
   readonly companions: ReadonlyMap<string, CompanionSourceMap>
 }
 
-export function scanWorkflowProblems(input: WorkflowProblemInput, reads: Pick<ActionViewHost, 'lookupAnswers' | 'fileFacts'>,
-  numbersOnly = false): WorkflowProblems {
-  const { document, schemas } = input
+export function scanWorkflowProblems(input: WorkflowProblemInput, reads: Pick<ActionViewHost, 'lookupAnswers' | 'fileFacts'>): WorkflowProblems {
+  const { document, schemas, numbersOnly = false } = input
   const base = Object.assign((type: string) => schemas.get(type), {
     forEditorRole: (role: string) => schemaForEditorRole(schemas.values(), role),
     typeDisplayNames: input.typeDisplayNames,
