@@ -862,6 +862,8 @@
   "search.unavailable": "{kind} could not be searched.",
   "widgetEditor.writeWired": "{row} has a link, so this editor does not change it.",
   "widgetEditor.commitRefused": "The edit was not accepted. Retry or cancel to keep the stored value.",
+  "workflow.editRefused": "Could not apply that change. Nothing changed. Try again.",
+  "widgetEditor.changeRefused": "Could not set {field} to {value}. Nothing changed. Try again.",
   "canvasImport.description": "Choose where to import {name}.",
   "canvasImport.cancel": "Cancel",
   "fileDrop.notAdded": "{name} could not be added",
