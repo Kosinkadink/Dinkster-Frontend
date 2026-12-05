@@ -1,4 +1,5 @@
 import { For, Show, createUniqueId } from 'solid-js'
+import { useProductStrings } from './strings.js'
 
 export interface ProductResourceSample {
   readonly timestamp: number
@@ -7,15 +8,17 @@ export interface ProductResourceSample {
 
 export interface ProductResourceSegment {
   readonly label: string
-  readonly value: number
+  readonly value: number | undefined
   readonly tone: 'models' | 'held' | 'other'
 }
 
-/** Values use the caller's unit; timestamps are milliseconds. Unknown facts
- * stay absent rather than occupying a zero-valued legend entry. */
+/** Values use the caller's unit; timestamps are milliseconds. A pending
+ * breakdown shows measured usage without attributing it to unknown parts. */
 export function ProductResourceUsage(props: {
   readonly label: string
   readonly total: number
+  readonly used?: number
+  readonly unknownLabel?: string | undefined
   readonly segments: readonly ProductResourceSegment[]
   readonly samples: readonly ProductResourceSample[]
   readonly now: number
@@ -25,7 +28,10 @@ export function ProductResourceUsage(props: {
   readonly limitLabel: string
   readonly compact?: boolean
 }) {
+  const strings = useProductStrings()
   const clipId = createUniqueId()
+  const pending = () => props.segments.some((segment) => segment.value === undefined)
+  const segmentValue = (segment: ProductResourceSegment) => segment.value === undefined ? props.unknownLabel ?? strings.loading : props.format(segment.value)
   const windowMs = 120_000
   const width = 300
   const height = 72
@@ -67,22 +73,24 @@ export function ProductResourceUsage(props: {
         preserveAspectRatio="none"
         role="img"
         aria-label={props.segments
-          .map((segment) => `${segment.label}: ${props.format(segment.value)}`)
+          .map((segment) => `${segment.label}: ${segmentValue(segment)}`)
           .join(', ')}
       >
+        <Show when={!pending()} fallback={<Show when={props.used !== undefined}><rect data-tone="other" x="0" y="0" width={percent(props.used!)} height="1" /></Show>}>
         <For each={props.segments}>
           {(segment, index) => (
             <rect
               data-tone={segment.tone}
               x={props.segments
                 .slice(0, index())
-                .reduce((sum, item) => sum + percent(item.value), 0)}
+                .reduce((sum, item) => sum + percent(item.value!), 0)}
               y="0"
-              width={percent(segment.value)}
+              width={percent(segment.value!)}
               height="1"
             />
           )}
         </For>
+        </Show>
       </svg>
       <dl class="dinkster-resource-legend">
         <For each={props.segments}>
@@ -92,7 +100,7 @@ export function ProductResourceUsage(props: {
                 <i data-tone={segment.tone} />
                 {segment.label}
               </dt>
-              <dd>{props.format(segment.value)}</dd>
+              <dd>{segmentValue(segment)}</dd>
             </div>
           )}
         </For>
