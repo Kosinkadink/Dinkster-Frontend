@@ -89,6 +89,8 @@ export function UniversalSearch(props: { app: AppState }) {
   let live = true
   let searchRevision = 0
   let groupOrder: readonly string[] = []
+  let initialPending: ReadonlySet<string> = new Set()
+  let firstPublication = true
   const unsubscribeOpen = props.app.searchOpen.subscribe(() => { searchRevision++ })
   const unsubscribeTab = props.app.activeTabId.subscribe(() => { searchRevision++ })
   let dialog!: HTMLDialogElement
@@ -107,14 +109,17 @@ export function UniversalSearch(props: { app: AppState }) {
       const index = searchRecents(props.app.settings).indexOf(`${provider.id}:${item.id}`)
       return index < 0 ? 0 : Math.max(0.005, 0.05 - index * 0.005)
     },
-    onReset: () => { groupOrder = []; setExpanded(new Set<string>()) },
+    onReset: () => { groupOrder = []; initialPending = new Set(); firstPublication = true; setExpanded(new Set<string>()) },
     onGroups: (next) => {
-      // Initial answers keep priority; unfinished providers cannot insert above drawn results.
-      if (groupOrder.length === 0) groupOrder = [
-        ...next.filter((group) => group.status === 'ready' || group.status === 'error'),
-        ...next.filter((group) => group.status === 'pending' || group.status === 'loading'),
-      ].map((group) => group.id)
-      setGroups([...next].sort((a, b) => groupOrder.indexOf(a.id) - groupOrder.indexOf(b.id)))
+      // Complete initial answers keep priority; later groups only append.
+      if (firstPublication) {
+        initialPending = new Set(next.filter((group) => group.status === 'pending' || group.status === 'loading').map((group) => group.id))
+        groupOrder = next.filter((group) => !initialPending.has(group.id)).map((group) => group.id)
+        firstPublication = false
+      }
+      groupOrder = [...groupOrder, ...next.filter((group) => !groupOrder.includes(group.id) && group.results.length > 0).map((group) => group.id)]
+      const position = (id: string) => { const at = groupOrder.indexOf(id); return at < 0 ? groupOrder.length : at }
+      setGroups([...next].sort((a, b) => position(a.id) - position(b.id)))
     },
   })
   createEffect(() => { backend(); principal()(); searchRevision++; session.query(query()) })
@@ -133,8 +138,8 @@ export function UniversalSearch(props: { app: AppState }) {
       ] }
     }
     return { groups: groups().filter((group) => chosen === 'all' || group.id === chosen).flatMap<{ readonly group: SearchGroup; readonly id: string; readonly label: string; readonly rows: readonly (RowRef & { readonly key: string })[]; readonly note?: JSX.Element }>((group) => {
-      if (group.status === 'pending') return [{ group, id: group.id, label: group.label, rows: [], note: '' }]
-      if (group.status === 'loading') return [{ group, id: group.id, label: group.label, rows: [], note: <ProductLoading label={message('search.searching', { kind: group.label.toLocaleLowerCase() })} /> }]
+      if (group.status === 'pending' || group.status === 'loading') return []
+      if (initialPending.has(group.id) && group.results.length === 0) return []
       if (group.results.length === 0 && group.status !== 'error') return []
       const short = chosen === 'all' && !expanded().has(group.id) && group.results.length > SHOWN
       return [{
@@ -194,16 +199,22 @@ export function UniversalSearch(props: { app: AppState }) {
       ...(action?.action === 'node.previewInstall' ? { detailIcon: Download } : {}),
     }
   }
-  const productGroups = createMemo((): readonly ProductSearchGroup[] => layout().groups.map((group) => ({
-    key: group.id,
-    ...(group.label === '' ? {} : { label: group.label }),
-    ...(group.group !== undefined && typed() && group.group.status === 'ready' ? { count: group.group.results.length } : {}),
-    rows: group.rows.map(row),
-    ...(group.note === undefined ? {} : { note: group.note }),
-  })))
+  const productGroups = createMemo((): readonly ProductSearchGroup[] => {
+    const result: ProductSearchGroup[] = layout().groups.map((group) => ({
+      key: group.id,
+      ...(group.label === '' ? {} : { label: group.label }),
+      ...(group.group !== undefined && typed() && group.group.status === 'ready' ? { count: group.group.results.length } : {}),
+      rows: group.rows.map(row),
+      ...(group.note === undefined ? {} : { note: group.note }),
+    }))
+    const loading = groups().filter((group) => group.status === 'loading' && (kind() === 'all' || group.id === kind()))
+    if (loading.length > 0) result.push({ key: 'searching', rows: [], note: <ProductLoading label={message('search.searching', { kind: loading.map((group) => group.label.toLocaleLowerCase()).join(', ') })} /> })
+    return result
+  })
   const kinds = () => [
     { id: 'all', label: message('search.kind.all') },
     ...[...props.app.searchRegistry.list()]
+      .filter((provider) => groupOrder.includes(provider.id))
       .sort((a, b) => groupOrder.indexOf(a.id) - groupOrder.indexOf(b.id))
       .filter((provider) => !typed() || kind() === provider.id || groups().some((group) => group.id === provider.id && (group.status !== 'ready' || group.results.length > 0)))
       .map((provider) => {
@@ -294,9 +305,11 @@ export function UniversalSearch(props: { app: AppState }) {
   const status = (): string => {
     const ref = currentRef()
     const count = ready().reduce((sum, group) => sum + group.results.length, 0)
+    const failed = groups().find((group) => group.status === 'error' && (kind() === 'all' || group.id === kind()))
     if (ref === undefined) return searching()
       ? message('search.searching', { kind: searching()!.label.toLocaleLowerCase() })
-      : typed() ? message('search.empty.detail', { query: query() }) : message('search.empty.nothing')
+      : failed ? message('search.unavailable', { kind: failed.label })
+        : typed() ? message('search.empty.detail', { query: query() }) : message('search.empty.nothing')
     const title = ref.kind === 'more' ? message('search.more', { count: ref.group.results.length - SHOWN, kind: ref.group.label.toLocaleLowerCase() }) : ref.item.title
     return `${count} results. ${title}.`
   }
@@ -334,7 +347,7 @@ export function UniversalSearch(props: { app: AppState }) {
           {...(currentKey() === undefined ? {} : { current: currentKey()! })}
           onCurrent={setCurrent}
           onActivate={(key) => { void activate(key) }}
-          {...(searching() ? {} : { empty: typed()
+          {...(searching() || groups().some((group) => group.status === 'error' && (kind() === 'all' || group.id === kind())) ? {} : { empty: typed()
             ? { title: message('search.empty.title'), detail: kind() === 'all'
               ? message('search.empty.detail', { query: query() })
               : message('search.empty.kind', { kind: kinds().find((entry) => entry.id === kind())?.label.toLocaleLowerCase() ?? '', query: query() }) }
