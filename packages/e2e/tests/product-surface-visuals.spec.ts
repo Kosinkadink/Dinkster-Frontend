@@ -1420,7 +1420,7 @@ test('Collaboration discovery distinguishes unavailable loading empty and failed
     app.addBackend('/collab-visual', 'Collaboration visual', false, 'dinkster')
   })
   await openModal(page, 'collab')
-  await expect(page.getByTestId('collab-loading')).toContainText('Loading shared sessions')
+  await expect(page.getByTestId('collab-loading')).toHaveText(['Loading shared workflows', 'Loading Boards'])
   await capture('loading')
   mode = 'empty'
   release()
@@ -1428,7 +1428,7 @@ test('Collaboration discovery distinguishes unavailable loading empty and failed
   await capture('empty')
   mode = 'error'
   await page.getByTestId('collab-refresh').click()
-  await expect(page.getByTestId('collab-list-error')).toHaveText('Shared sessions could not be loaded')
+  await expect(page.getByTestId('collab-list-error')).toHaveText(['Could not load shared workflows', 'Could not load Boards'])
   await expect(page.getByTestId('collab-refresh')).toHaveAttribute('aria-busy', 'false')
   await capture('error')
   mode = 'empty'

@@ -6,7 +6,7 @@ import type { AppState, CollabTabState, Tab } from './app-state.js'
 import type { BoardEntry } from './board-workspace.js'
 import { actorColor, actorLabel } from './collab-presence.js'
 import { ProductNotice } from './ProductForm.js'
-import { createPageLoad, retainedPageRead, invalidatePageReads, ProductLoading, ProductConfirmation, ProductScrollbar } from '@dinkster/ui'
+import { createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductInlineProblem, ProductConfirmation, ProductScrollbar } from '@dinkster/ui'
 import { ProductButton } from './ProductControls.js'
 import { ProductEmptyState, ProductListRow, ProductPanelHeader } from './ProductSurfaces.js'
 import { useSignal } from './solid-adapter.js'
@@ -594,11 +594,15 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
         <div class="collab-source" data-source={source} data-reserved={boardsEnabled() || undefined}>
         <div class="collab-source-status">
         <Show when={listStates()[source] === 'loading' && pages[source].loading()}>
-          <div data-testid="collab-loading" aria-live="polite"><ProductLoading label={message('collab.loading')} /></div>
+          <div class="collab-source-feedback" data-testid="collab-loading" aria-live="polite"><span class="dinkster-description" role="status">{message(source === 'board' ? 'collab.loadingBoards' : 'collab.loading')}</span></div>
         </Show>
-        <Show when={listStates()[source] === 'error'}>
-          <ProductEmptyState tone="error" testId="collab-list-error" title={pages[source].error()?.message ?? 'Shared sessions could not be loaded.'} />
-        </Show>
+        <Show when={listStates()[source] === 'error' && pages[source].error()} keyed>{(error) => (
+          <div class="collab-source-feedback" data-testid="collab-list-error"><ProductInlineProblem
+            message={message(source === 'board' ? 'collab.loadBoardsFailed' : 'collab.loadWorkflowsFailed')}
+            onRetry={error instanceof PageLoadError && !error.retryable ? undefined : () => void refresh()}
+            retryDisabled={isPending('refresh') || backend() === undefined}
+          /></div>
+        )}</Show>
         <Show when={source === 'workflow' && sources().every((source) => listStates()[source] === 'ready') && sessions().length === 0}>
           <ProductEmptyState testId="collab-empty" title="No shared sessions" hint="Refresh when someone else starts a session." />
         </Show>

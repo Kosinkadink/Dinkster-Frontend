@@ -383,8 +383,8 @@ describe('CollabPanel', () => {
 
     const failed = mount({ list: async () => { throw new RequestFailure('GET', '/api/sessions', 503, 'backend unavailable') } })
     await flush()
-    expect(failed.root.querySelector('[data-testid="collab-list-error"]')?.textContent).toContain('Shared sessions could not be loaded')
-    expect(failed.root.querySelector('[data-testid="collab-list-error"]')?.getAttribute('role')).toBe('alert')
+    expect(failed.root.querySelector('[data-testid="collab-list-error"]')?.textContent).toContain('Could not load shared workflows')
+    expect(failed.root.querySelector('[data-testid="collab-list-error"] [role="alert"]')).not.toBeNull()
     expect(failed.root.querySelector('[data-testid="collab-empty"]')).toBeNull()
   })
 
@@ -410,7 +410,7 @@ describe('CollabPanel', () => {
       expect(mounted.root.textContent).not.toContain('private source error')
       expect(mounted.root.querySelector('[data-testid="collab-empty"]')).toBeNull()
       answer = deferred()
-      mounted.root.querySelector<HTMLButtonElement>('[data-testid="collab-refresh"]')!.click()
+      mounted.root.querySelector<HTMLButtonElement>('[aria-label="Try again"]')!.click()
       await nextTask()
       expect(mounted.root.querySelector(`[data-session-id="${readyId}"]`)).toBe(ready)
       answer.resolve([late === 'workflow' ? workflow : board])
