@@ -1001,6 +1001,7 @@ export class CanvasRenderer {
   /** Node alpha before any row dimming, for the problem outline on a field row. */
   private problemMarkAlpha?: number
   private nothingLinks: ReadonlySet<string> = new Set()
+  private wallLabelGaps: readonly { x: number; y: number; width: number; height: number }[] = []
   /** Input pins whose wire comes from a muted node: drawn faded with that wire. */
   private mutedInputPins: ReadonlySet<string> = new Set()
   private connectedOutputPins: ReadonlySet<string> = new Set()
@@ -3020,8 +3021,9 @@ export class CanvasRenderer {
     }
     const animateCarry = this.hasAnimatedCarryLines()
     const scaleChanging = this.isScaleChanging()
-    const dynamicFrameActive = this.overlay.resizePreview !== undefined &&
-      this.scene.nodes.some((n) => n.id === this.overlay.resizePreview?.nodeId && n.frame !== undefined)
+    // Moving labels also change gaps in otherwise stationary crossing wires.
+    const dynamicFrameActive = this.scene.nodes.some((n) => n.frame !== undefined &&
+      (n.id === this.overlay.resizePreview?.nodeId || this.overlay.dragOffsets?.has(n.id)))
     if (
       !scaleChanging && !dynamicFrameActive &&
       typeof OffscreenCanvas !== 'undefined' &&
@@ -3418,6 +3420,32 @@ export class CanvasRenderer {
       (link.source?.frameId !== undefined && isDynamic(link.source.frameId))
     const dynamicPass = layer === 'dynamic'
 
+    this.wallLabelGaps = []
+    if (contentDetail) {
+      ctx.save()
+      ctx.font = `${t.fontSize}px ${t.fontFamily}`
+      ctx.textBaseline = 'middle'
+      const gaps = []
+      // Use the full scene: a wire tile need not contain the label's frame.
+      for (const sceneNode of this.scene.nodes) {
+        if (sceneNode.frame === undefined) continue
+        const node = this.nodeForPaint(sceneNode)
+        const o = off(node.id)
+        for (const pin of node.layout.pins) {
+          const label = this.frameWallLabel(ctx, node, pin, o.dx, o.dy)
+          if (label === undefined) continue
+          const metrics = ctx.measureText(label.text)
+          const pad = canvasPaintTokens.region.wallLabelWirePadding
+          const ascent = metrics.actualBoundingBoxAscent ?? t.fontSize / 2
+          const descent = metrics.actualBoundingBoxDescent ?? t.fontSize / 2
+          gaps.push({ x: label.x - (label.left ? 0 : metrics.width) - pad,
+            y: label.y - ascent - pad, width: metrics.width + pad * 2, height: ascent + descent + pad * 2 })
+        }
+      }
+      this.wallLabelGaps = gaps
+      ctx.restore()
+    }
+
     // Open bodies sit below their wires and children, like their parent canvas.
     for (const sceneNode of scene.nodes) {
       if (sceneNode.frame === undefined) continue
@@ -3580,6 +3608,10 @@ export class CanvasRenderer {
       // Net delivery noodles carry NO dot: splicing between a Set and a
       // Get has no defined semantics, and their midpoint is the name label.
       if (contentDetail && link.netId === undefined && wireProgress === 1) {
+        if (this.wallLabelGaps.length > 0) {
+          ctx.save()
+          this.clipWallLabelGaps(ctx, x1, y1, x2, y2)
+        }
         // Bezier t=0.5 with symmetric horizontal control offsets: the
         // offsets cancel, so the handle sits at the plain segment midpoint.
         const mx = (x1 + x2) / 2
@@ -3598,6 +3630,7 @@ export class CanvasRenderer {
         ctx.strokeStyle = midpointHovered ? t.colors.dropTarget : t.colors.canvasBackground
         ctx.lineWidth = midpointHovered ? canvasPaintTokens.link.hoveredMidpointStroke : canvasPaintTokens.link.midpointStroke
         ctx.stroke()
+        if (this.wallLabelGaps.length > 0) ctx.restore()
       }
       // Net noodles carry their name at the midpoint (legible from ~50% zoom).
       if (link.netName !== undefined && contentDetail && wireProgress === 1) {
@@ -3742,6 +3775,8 @@ export class CanvasRenderer {
         ? stub.mismatchKind === 'warning' ? PROBLEM_WARNING_BADGE.color : t.colors.error
         : stub.typeName ? typeColor(t, stub.typeName) : t.colors.linkDefault
       // Lead line pin -> tag edge.
+      ctx.save()
+      this.clipWallLabelGaps(ctx, px, py, stub.role === 'source' ? sx : sx + stub.width, sy + stub.height / 2)
       ctx.strokeStyle = color
       ctx.lineWidth = stub.mismatch === true
         ? screenAwareStroke(paint.mismatchLeadStroke, scale, paint.mismatchMinScreenStroke)
@@ -3750,6 +3785,7 @@ export class CanvasRenderer {
       ctx.moveTo(px, py)
       ctx.lineTo(stub.role === 'source' ? sx : sx + stub.width, sy + stub.height / 2)
       ctx.stroke()
+      ctx.restore()
       // Tag body.
       ctx.fillStyle = t.colors.widgetBackground
       ctx.strokeStyle = color
@@ -3814,6 +3850,8 @@ export class CanvasRenderer {
         if (dynamicPass && !guideMoving) continue
         const to = anchorOf(stub)
         const cdx = linkControlOffset(source.point.x, to.x)
+        ctx.save()
+        this.clipWallLabelGaps(ctx, source.point.x, source.point.y, to.x, to.y)
         const trace = (): void => {
           ctx.beginPath()
           ctx.moveTo(source.point.x, source.point.y)
@@ -3826,6 +3864,7 @@ export class CanvasRenderer {
         ctx.strokeStyle = source.color
         ctx.lineWidth = screenAwareStroke(canvasPaintTokens.link.guideStroke, scale, canvasPaintTokens.link.guideMinScreenStroke)
         trace()
+        ctx.restore()
       }
       ctx.restore()
     }
@@ -3852,12 +3891,15 @@ export class CanvasRenderer {
         if (pin.ghost) ctx.globalAlpha *= GHOST_ALPHA
         // The wire through the wall runs under both of its pins.
         if (!pin.ghost && pin.innerX !== undefined && (pin.repeatChoice === undefined || pin.repeatChoice.choices.length < 2)) {
+          ctx.save()
+          this.clipWallLabelGaps(ctx, x, y, node.x + o.dx + pin.innerX, y)
           ctx.beginPath()
           ctx.strokeStyle = pinColorOf(t, pin.wallType ?? pin.innerType ?? pin.type)
           ctx.lineWidth = canvasPaintTokens.link.stroke
           ctx.moveTo(x, y)
           ctx.lineTo(node.x + o.dx + pin.innerX, y)
           ctx.stroke()
+          ctx.restore()
         }
         if (pin.ghost) {
           const shape = pinShapeOf(pin.type, pin.direction, pin.acceptsList === true)
@@ -3882,24 +3924,15 @@ export class CanvasRenderer {
             node.x + o.dx + (pin.repeatControl === 'round' ? canvasPaintTokens.region.wallWidth / 2
               : node.layout.width - canvasPaintTokens.region.wallWidth / 2), y)
         }
-        if (!contentDetail || pin.label === undefined || count) {
+        const label = contentDetail ? this.frameWallLabel(ctx, node, pin, o.dx, o.dy) : undefined
+        if (label === undefined) {
           ctx.restore()
           continue
         }
         ctx.fillStyle = this.rowProblemColor(node.id, pin.direction === 'out' ? outputRowKey(pin.portId) : pin.portId)
           ?? t.colors.label
-        const left = pin.repeatControl === 'round' || pin.repeatControl === undefined && pin.direction === 'in'
-        ctx.textAlign = left ? 'left' : 'right'
-        const label = fitText(ctx, pin.label, t.nodeMinWidth)
-        const labelX = node.x + o.dx + (pin.innerX ?? pin.x ?? (pin.direction === 'in' ? 0 : node.layout.width)) + (left ? t.padX : -t.padX)
-        // Keep crossing wires from reading as strokes through wall names.
-        ctx.save()
-        ctx.strokeStyle = tintHex(t.colors.canvasBackground, t.colors.nodeBody, Math.min(1, (node.frame!.depth + 1) / 3))
-        ctx.lineWidth = canvasPaintTokens.region.wallLabelCasingStroke
-        ctx.lineJoin = 'round'
-        ctx.strokeText(label, labelX, y - t.fontSize)
-        ctx.restore()
-        ctx.fillText(label, labelX, y - t.fontSize)
+        ctx.textAlign = label.left ? 'left' : 'right'
+        ctx.fillText(label.text, label.x, label.y)
         ctx.restore()
       }
       if (contentDetail) {
@@ -4441,6 +4474,29 @@ export class CanvasRenderer {
     ctx.restore()
   }
 
+  private frameWallLabel(ctx: CanvasRenderingContext2D, node: SceneNode, pin: PinLayout, dx: number, dy: number) {
+    if (pin.label === undefined || pin.direction === 'in' && pin.portId === node.node.region?.countPort) return undefined
+    const t = this.tokens
+    const left = pin.repeatControl === 'round' || pin.repeatControl === undefined && pin.direction === 'in'
+    return { text: fitText(ctx, pin.label, t.nodeMinWidth), left,
+      x: node.x + dx + (pin.innerX ?? pin.x ?? (pin.direction === 'in' ? 0 : node.layout.width)) + (left ? t.padX : -t.padX),
+      y: node.y + dy + pin.y - t.fontSize }
+  }
+
+  private clipWallLabelGaps(ctx: CanvasRenderingContext2D, x1: number, y1: number, x2: number, y2: number): void {
+    const b = linkBounds(x1, y1, x2, y2)
+    const pad = linkCullPad(this.viewport.scale)
+    for (const gap of this.wallLabelGaps) {
+      if (gap.x > b.maxX + pad || gap.x + gap.width < b.minX - pad ||
+          gap.y > b.maxY + pad || gap.y + gap.height < b.minY - pad) continue
+      // Separate clips subtract the union even when label boxes overlap.
+      ctx.beginPath()
+      ctx.rect(b.minX - pad, b.minY - pad, b.maxX - b.minX + pad * 2, b.maxY - b.minY + pad * 2)
+      ctx.rect(gap.x, gap.y, gap.width, gap.height)
+      ctx.clip('evenodd')
+    }
+  }
+
   private drawLink(
     ctx: CanvasRenderingContext2D,
     x1: number,
@@ -4452,11 +4508,16 @@ export class CanvasRenderer {
     progress?: number,
   ): void {
     const t = this.tokens
+    if (this.wallLabelGaps.length > 0) {
+      ctx.save()
+      this.clipWallLabelGaps(ctx, x1, y1, x2, y2)
+    }
     ctx.strokeStyle = style?.color ?? (typeName ? presentedType(t, { kind: 'concrete', name: typeName }).color : t.colors.linkDefault)
     ctx.lineWidth = screenAwareStroke(style?.width ?? canvasPaintTokens.link.stroke, this.viewport.scale, style?.minScreenWidth ?? canvasPaintTokens.link.minScreenStroke)
     ctx.beginPath()
     this.appendLinkPath(ctx, x1, y1, x2, y2, progress)
     ctx.stroke()
+    if (this.wallLabelGaps.length > 0) ctx.restore()
   }
 
   private appendLinkPath(

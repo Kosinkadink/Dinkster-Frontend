@@ -319,7 +319,7 @@ export const canvasPaintTokens = {
     markInset: 4,
     markLineGap: 4.5,
     stroke: 1,
-    wallLabelCasingStroke: 4,
+    wallLabelWirePadding: 2,
     glyphInset: 6,
     glyphRadius: 5,
     glyphStartAngle: 0.25,
