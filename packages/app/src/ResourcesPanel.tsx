@@ -62,7 +62,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
   const readDetails = () => {
     const result = new Promise<true>((resolve, reject) => {
       finishDetails = (cause) => {
-        if (cause !== undefined) reject(pageLoadFailure(cause, message('request.resourcesLoadFailed')))
+        if (cause !== undefined) reject(pageLoadFailure(cause, message('resources.modelDetailsLoadFailed')))
         else resolve(true)
       }
     })
@@ -118,7 +118,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
     controller = new MemoryStatusController(connection(), accept, (cause, isDetails) => {
       if (isDetails) {
         finishDetails(cause)
-        if (!detailPage.pending()) void detailPage.load(() => Promise.reject(pageLoadFailure(cause, message('request.resourcesLoadFailed'))))
+        if (!detailPage.pending()) void detailPage.load(() => Promise.reject(pageLoadFailure(cause, message('resources.modelDetailsLoadFailed'))))
       } else {
         finishStatus(cause)
         if (!page.pending()) void page.load(() => Promise.reject(pageLoadFailure(cause, message('request.resourcesLoadFailed'))))
@@ -241,7 +241,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
         <Show when={status() && stale()}><ProductPanelMessage tone="warning" message={message('resources.stale')} /></Show>
       </div>
       </ProductPageLoad>
-      <ProductPageLoad page={detailPage} read={readDetails} reserve="heading" presentation="inline" feedback={cards().length === 0} loadingLabel={message('resources.loading')} arrival="none">
+      <ProductPageLoad page={detailPage} read={readDetails} reserve="heading" presentation="inline" feedback={page.value() !== undefined && !page.error() && cards().length === 0} loadingLabel={message('resources.modelDetailsLoading')} arrival="none">
         <Show when={details() !== undefined}><div class="dinkster-resource-footer">
           <span class="dinkster-metadata">{loadedModels().every((item) => item.inUse !== undefined) ? message('resources.loadedAndInUse', { loaded: loadedModels().length, inUse: loadedModels().filter((item) => item.inUse === true).length }) : message('resources.loadedCount', { loaded: loadedModels().length })}</span>
           <ProductReservedControl visible={unload().length > 0}><ProductButton density="panel" icon={MemoryStick} disabled={stale() || pending() || detailPage.pending() || !!detailPage.error()} onClick={() => {

@@ -1860,6 +1860,8 @@
   "resources.temperatureLabel": "Temperature",
   "resources.powerLabel": "Power",
   "resources.loading": "Loading resources...",
+  "resources.modelDetailsLoading": "Loading loaded models...",
+  "resources.modelDetailsLoadFailed": "Could not load model details",
   "resources.stale": "Telemetry is stale. Controls are unavailable until it updates.",
   "resources.cardPosition": "Card {number} of {count}",
   "resources.cardNumber": "card {number}",

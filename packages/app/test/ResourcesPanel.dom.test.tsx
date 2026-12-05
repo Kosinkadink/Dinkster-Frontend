@@ -65,7 +65,7 @@ it('publishes usage before details and limits, keeps it after their failure and 
     expect(memoryPart('other')).toBe('')
     expect(card!.querySelectorAll('[role="alert"]')).toHaveLength(1)
     expect(root.querySelector('.dinkster-resource-footer')).toBeNull()
-    expect(root.querySelector('[role="alert"]')?.textContent).toContain('Could not load resources')
+    expect(card!.querySelector('[role="alert"]')?.textContent).toContain('Could not load model details')
     for (const retry of root.querySelectorAll<HTMLButtonElement>('[role="alert"] button')) retry.click()
     await flush()
     answerDetails(payload); await flush()
