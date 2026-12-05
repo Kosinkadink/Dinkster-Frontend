@@ -5649,8 +5649,10 @@ export class CanvasRenderer {
           ctx.textBaseline = 'middle'
           const alpha = ctx.globalAlpha
           ctx.globalAlpha = alpha * canvasPaintTokens.preview.placeholderOpacity
-          ctx.fillText(fitText(ctx, statusLabel, Math.max(0, mediaRect.width - canvasPaintTokens.preview.labelPadding)),
-            mediaRect.x + mediaRect.width / 2, mediaRect.y + mediaRect.height / 2)
+          const width = Math.max(0, mediaRect.width - canvasPaintTokens.preview.labelPadding)
+          const lines = preview.statusCaption === undefined ? [fitText(ctx, statusLabel, width)] : wrapText(ctx, statusLabel, width)
+          lines.forEach((line, index) => ctx.fillText(line,
+            mediaRect.x + mediaRect.width / 2, mediaRect.y + mediaRect.height / 2 + (index - (lines.length - 1) / 2) * t.rowHeight))
           ctx.globalAlpha = alpha
         }
         // A ready video or audio player is DOM the host mounts over the media area.
@@ -5676,7 +5678,8 @@ export class CanvasRenderer {
         this.paintPreviewCaption(ctx, panel?.caption ?? (captionBox ? { ...rect, width: rect.width - lens.previewSize - lens.previewInset } : rect), {
           arrow: panel !== undefined ? 'open' : folded ? 'folded' : undefined,
           label: 'Preview',
-          detail: panel !== undefined && this.previewHeadingControls[node.id] === true
+          detail: preview.statusCaption !== undefined ? preview.statusCaption
+            : panel !== undefined && this.previewHeadingControls[node.id] === true
             ? ''
             : panel !== undefined || folded
             ? [stateLabel, countLabel, dimensionsLabel, colorLabel].filter((label) => label !== undefined).join(' | ')

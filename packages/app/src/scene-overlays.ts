@@ -1332,7 +1332,9 @@ export function deriveSceneOverlays(args: {
         !runtimeIds.some((id) => exec?.nodes[id]?.state === 'done' || exec?.nodes[id]?.state === 'cached')) {
       const state = iteration.region.iterationStates?.[iteration.index]
       if (state === 'cancelled' || runtimeIds.length === 0 && state !== 'completed' && iteration.index >= (iteration.region.finishedIterations ?? 0)) {
-        previews[n.id] = { status: 'unavailable', statusMessage: state === 'cancelled'
+        previews[n.id] = { status: 'unavailable', reservePanel: true,
+          statusCaption: t(state === 'cancelled' ? 'repeatHistory.cancelledCaption' : 'repeatHistory.notRunCaption'),
+          statusMessage: state === 'cancelled'
           ? cancelledIterationMessage(iteration.region) : t('repeatHistory.notRun') }
         continue
       }
@@ -1379,7 +1381,8 @@ export function deriveSceneOverlays(args: {
     if (surface.preview !== undefined) {
       previews[n.id] = surface.refusal === undefined || surface.preview.statusMessage !== undefined
         ? surface.preview
-        : { ...surface.preview, statusMessage: surface.refusal }
+        : { ...surface.preview, statusMessage: surface.refusal,
+          ...(surface.refusal === t('repeatHistory.notKept') ? { reservePanel: true, statusCaption: t('repeatHistory.notKeptCaption') } : {}) }
     }
     if (surface.source !== undefined) previewSources[n.id] = surface.source
     if (surface.executedOutput !== undefined) executedImages[n.id] = surface.executedOutput
