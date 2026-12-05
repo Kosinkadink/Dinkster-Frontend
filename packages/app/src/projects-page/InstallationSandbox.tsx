@@ -4,7 +4,7 @@ import RotateCw from 'lucide-solid/icons/rotate-cw'
 import Check from 'lucide-solid/icons/check'
 import {
   createPageLoad, retainedPageRead, invalidatePageReads, ProductButton, ProductDialog, ProductDisclosure, ProductErrorBanner,
-  ProductField, ProductList, ProductListRow, ProductMiddleText, ProductNotice, ProductPageLoad, ProductPanel,
+  ProductField, ProductList, ProductListRow, ProductNotice, ProductPageLoad, ProductPanel,
   ProductProjectSection, ProductSwitch, ProductTable, ProductTextInput, ProductToast,
 } from '@dinkster/ui'
 import { requestFailure, requestFetch } from '@dinkster/client'
@@ -170,7 +170,7 @@ export function InstallationSandbox(props: {
               <Show when={!changing() && !readiness.pending()}><ProductButton icon={RotateCw} onClick={() => { void refresh() }}>{message('setup.retry')}</ProductButton></Show>
             </Show>
             <Show when={status.sandboxPacks && !(windows && !status.available)}>
-              <ProductPageLoad page={packs} read={readPacks} loadingLabel={message('installations.sandbox.packsLoading')}>
+              <ProductPageLoad page={packs} read={readPacks} reserve="list" loadingLabel={message('installations.sandbox.packsLoading')}>
                 {() => <Show when={packs.value()?.length} fallback={<p class="dinkster-description">{message('installations.sandbox.noPacks')}</p>}>
                   <ProductTable variant="quiet" label={message('installations.sandbox.packs')} rows={packs.value() ?? []} columns={[
                     { label: message('installations.sandbox.pack'), cell: (pack) => pack.pack },
@@ -186,8 +186,8 @@ export function InstallationSandbox(props: {
                 </Show>}
               </ProductPageLoad>
             </Show>
-            <Show when={props.onRestart && !(windows && !status.available) && (running.pending() || running.error() || restartRequired())}>
-              <ProductPageLoad page={running} read={readRunning} loadingLabel={message('installations.sandbox.loading')}>
+            <Show when={props.onRestart && !(windows && !status.available)}>
+              <ProductPageLoad page={running} read={readRunning} reserve="action" loadingLabel={message('installations.sandbox.loading')}>
                 {() => <Show when={restartRequired()}>
                   <div class="dinkster-installation-restart">
                     <p class="dinkster-description">{message('installations.sandbox.nextStart')}</p>
@@ -233,7 +233,7 @@ function InternetAddresses(props: {
   void page.load(read)
 
   async function change(method: 'POST' | 'DELETE', value: string) {
-    if (changing()) return
+    if (changing() || page.pending() || page.error()) return
     setChanging(true)
     setError(undefined)
     setFieldError(undefined)
@@ -258,14 +258,14 @@ function InternetAddresses(props: {
     }
   }
 
-  return <ProductDialog title={message('installations.sandbox.addressTitle', { pack: props.pack })} pending={changing()} onDismiss={props.onDismiss}>
+  return <ProductDialog title={message('installations.sandbox.addressTitle', { pack: props.pack })} growth="down" pending={changing()} onDismiss={props.onDismiss}>
     <Show when={error()}>{(failure) => <ProductErrorBanner onDismiss={() => setError(undefined)}>{failure()}</ProductErrorBanner>}</Show>
-    <ProductPageLoad page={page} read={read} loadingLabel={message('installations.sandbox.addressLoading')}>
+    <ProductPageLoad page={page} read={read} reserve="list" loadingLabel={message('installations.sandbox.addressLoading')}>
       {() => <ProductList variant="plain" label={message('installations.sandbox.internet')}>
         <For each={page.value()}>{(row) => <ProductListRow title={<span class="dinkster-mono">{row.address}</span>}
           description={message(row.source === 'pack' ? 'installations.sandbox.asked' : 'installations.sandbox.added')}
-          action={<Show when={!changing() && !page.pending() && !page.error()}><ProductButton density="panel" icon={Trash2} intent="remove"
-            onClick={() => { void change('DELETE', row.address) }}>{message('installations.sandbox.remove')}</ProductButton></Show>} />}</For>
+          action={<ProductButton density="panel" icon={Trash2} intent="remove" disabled={changing() || page.pending() || !!page.error()}
+            onClick={() => { void change('DELETE', row.address) }}>{message('installations.sandbox.remove')}</ProductButton>} />}</For>
       </ProductList>}
     </ProductPageLoad>
     <form class="dinkster-stack" onSubmit={(event) => {
@@ -276,12 +276,10 @@ function InternetAddresses(props: {
     }}>
       <ProductField label={message('installations.sandbox.newAddress')} {...(fieldError() ? { error: fieldError()! } : {})}>
         {(attributes) => <div class="dinkster-actions" data-layout="input">
-          <Show when={!changing()} fallback={<ProductMiddleText text={address()} />}>
-            <ProductTextInput {...attributes} ref={addressInput} value={address()}
-              placeholder={message('installations.sandbox.addressHint')}
-              onInput={(event) => { setAddress(event.currentTarget.value); setFieldError(undefined) }} />
-          </Show>
-          <Show when={!changing() && !page.pending() && !page.error()}><ProductButton icon={Check} type="submit">{message('installations.sandbox.allow')}</ProductButton></Show>
+          <ProductTextInput {...attributes} ref={addressInput} value={address()} disabled={changing()}
+            placeholder={message('installations.sandbox.addressHint')}
+            onInput={(event) => { setAddress(event.currentTarget.value); setFieldError(undefined) }} />
+          <ProductButton icon={Check} type="submit" disabled={changing() || page.pending() || !!page.error()}>{message('installations.sandbox.allow')}</ProductButton>
         </div>}
       </ProductField>
     </form>

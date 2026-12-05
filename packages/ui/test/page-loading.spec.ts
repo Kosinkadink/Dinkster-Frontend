@@ -279,7 +279,8 @@ test('project headings and actions stay mounted while rows and facts arrive and 
   await expect(list).toHaveCount(0)
   await read.click()
   await page.clock.runFor(200)
-  await expect(section.getByRole('status')).toHaveText('Loading projects')
+  await expect(section.getByRole('status').filter({ hasText: 'Loading projects' })).toBeVisible()
+  await expect(section.getByRole('status').filter({ hasText: 'Reading' })).toHaveCount(2)
   await create.click()
   await expect(
     section.getByText('New project opened', { exact: true }),
