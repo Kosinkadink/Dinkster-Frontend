@@ -41,7 +41,6 @@ function BackendTasks(props: { readonly app: AppState; readonly backend: Backend
     if (connection() !== 'connected') { setScans([]); return }
     let live = true
     let scanRequest = 0
-    let timer: ReturnType<typeof setTimeout> | undefined
     const refreshScans = async () => {
       const request = ++scanRequest
       try {
@@ -57,15 +56,11 @@ function BackendTasks(props: { readonly app: AppState; readonly backend: Backend
       }
     }
     onCleanup(props.backend.connection.onMountsChanged(() => { void refreshScans() }))
-    const poll = async () => {
-      await Promise.all([
-        props.app.modelDownloadsFor(props.backend).refresh(),
-        refreshScans(),
-      ])
-      if (live) timer = setTimeout(() => { void poll() }, 5000)
-    }
-    void poll()
-    onCleanup(() => { live = false; clearTimeout(timer) })
+    void Promise.all([
+      props.app.modelDownloadsFor(props.backend).refresh(),
+      refreshScans(),
+    ])
+    onCleanup(() => { live = false })
   })
   createEffect(() => {
     const progress = connection() === 'connected' ? supervisor()?.progress ?? composition() : undefined

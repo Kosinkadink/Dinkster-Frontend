@@ -5,6 +5,7 @@ import { createLocalSession } from '../src/commands/session.js'
 import { DocumentStore } from '../src/commands/store.js'
 import { compile, documentNodeResolver, scopeClosure } from '../src/compile/compile.js'
 import { semanticHashOf } from '../src/compile/hash.js'
+import { occurrenceTypeSolver } from '../src/compile/occurrence-solve.js'
 import { validateDinksterGraph, type DinksterGraphValidationContext, type DinksterGraphWire } from '../src/compile/dinkster-graph.js'
 import type { GraphDef, Json, RegionContract, WorkflowDocument } from '../src/format/document.js'
 import { loadDocument } from '../src/format/migrate.js'
@@ -1518,6 +1519,77 @@ describe('region compile lowering', () => {
 })
 
 describe('region commands and atomic composition', () => {
+  it('repeats concrete whole-group members with per-round bindings and atomic history', () => {
+    const collector: NodeSchema = {
+      type: 'Collector', displayName: 'Collector', category: 'test', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'group', id: 'values', value: { kind: 'input', id: 'value', type: TYPE, optional: false },
+          keys: { kind: 'numbered', prefix: 'input', start: 0, pad: 0 }, grows: 'link', minMembers: 0 },
+        { kind: 'output', id: 'result', type: TYPE },
+      ],
+    }
+    const lists: NodeSchema = { ...producerSchema, type: 'Lists', body: [
+      { kind: 'output', id: 'value', type: { kind: 'list', element: TYPE } },
+    ] }
+    const schema = (type: string) => type === 'Collector' ? collector : type === 'Lists' ? lists : resolve(type)
+    for (const count of [1, 2, 3]) {
+      const members = Array.from({ length: count }, (_, index) => `input${index}`)
+      const ports = members.map((key) => `inputs.${key}`)
+      const doc = structuredClone(documentWith({ kind: 'repeat' }))
+      const initial = {
+        ...doc,
+        graphs: { ...doc.graphs,
+          root: { ...doc.graphs.root!, nextOrdinal: count + 1, nodes: { n0: { id: 'n0' as never, type: '#body', values: {},
+            dynamic: { inputs: { members, seq: count } },
+          }, ...Object.fromEntries(members.map((_, index) => [`source${index}`, {
+            id: `source${index}` as never, type: 'Lists', values: {},
+          }])) }, links: Object.fromEntries(ports.map((port, index) => [`wire${index}`, {
+            id: `wire${index}` as never, from: { node: `source${index}` as never, port: 'value' as never },
+            to: { node: 'n0' as never, port: port as never },
+          }])) },
+          body: { ...body(), nodes: { n0: { id: 'n0' as never, type: 'Collector', values: {} } },
+            boundary: boundaryOf([
+              { id: 'inputs' as never, binds: { kind: 'construct', node: 'n0' as never, port: 'values' as never } },
+            ], [{ id: 'result' as never, binds: { kind: 'port', node: 'n0' as never, port: 'result' as never } }]),
+          },
+        },
+      } satisfies WorkflowDocument
+      const session = createLocalSession(initial, coreCommandRegistry(), { schemaResolverFor: () => schema })
+      const outcome = session.dispatch({ command: 'region.setRepeat', params: {
+        graphId: 'root', nodeId: 'n0', enabled: true, elementPorts: ports,
+      } })
+      expect(outcome.ok, JSON.stringify(outcome)).toBe(true)
+      expect(session.doc.graphs.root!.nodes.n0!.region).toEqual({ kind: 'repeat', elementPorts: ports })
+      const inner = occurrenceTypeSolver(session.doc, schema).solve('body', ['n0' as never])!
+      for (const key of members) expect(inner.result.incomingCardinalityOf('n0' as never, `values.${key}`)).toBe('scalar')
+      const compiled = compile({ document: session.doc, revision: 1, resolve: schema, scope: { kind: 'full' },
+        connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions'] })
+      expect(compiled.ok, JSON.stringify(!compiled.ok && compiled.diagnostics)).toBe(true)
+      if (!compiled.ok) throw new Error(JSON.stringify(compiled.diagnostics))
+      const entry = compiled.artifact.dinksterGraph!.nodes.n0!
+      expect('region' in entry).toBe(true)
+      if (!('region' in entry)) throw new Error('Expected native Repeat')
+      expect(entry.region.elementPorts).toEqual(ports)
+      for (const [index, port] of ports.entries()) {
+        expect(entry.region.ports[port]).toEqual({ kind: 'concrete', types: ['FLOAT'] })
+        expect(entry.region.inputs[port]).toEqual({ $link: { node: `source${index}`, output: 'value' } })
+      }
+      expect(entry.region.body.nodes.n0).toMatchObject({ nodeType: 'Collector', inputs: Object.fromEntries(
+        members.map((key, index) => [`values.${key}`, { $link: { node: '$region', output: ports[index] } }]),
+      ) })
+      expect(session.undo()).toBe(true)
+      expect(session.doc).toEqual(initial)
+      expect(session.redo()).toBe(true)
+      expect(session.doc.graphs.root!.nodes.n0!.region?.elementPorts).toEqual(ports)
+      expect(session.dispatch({ command: 'region.setRepeat', params: {
+        graphId: 'root', nodeId: 'n0', enabled: false,
+      } }).ok).toBe(true)
+      expect(session.dispatch({ command: 'region.setRepeat', params: {
+        graphId: 'root', nodeId: 'n0', enabled: true, elementPorts: ['inputs.missing'],
+      } }).ok).toBe(false)
+    }
+  })
+
   it('composes subgraph.import plus node.add(region) as one undoable batch', () => {
     const initial = documentWith({ kind: 'map', elementPorts: ['item'] })
     const rootOnly: WorkflowDocument = {

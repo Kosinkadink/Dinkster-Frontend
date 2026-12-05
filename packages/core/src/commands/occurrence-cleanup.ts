@@ -4,11 +4,6 @@ import { isPortEndpoint, isRerouteRef, sameEndpoint, samePortRef, type LinkEndpo
 import { buildRerouteIndex, rerouteInputTargets } from '../reroute.js'
 import type { TransactionBuilder } from './contract.js'
 
-export function removeDefinitionLink(graphId: string, linkId: string, tx: TransactionBuilder): void {
-  removeProjectedLinkSuppressions(graphId, linkId, tx)
-  tx.remove(['graphs', graphId, 'links', linkId])
-}
-
 /** Run after the whole edit, so a batch can reconnect a wire before its bends are pruned. */
 export function pruneDetachedBoundaryReroutes(before: WorkflowDocument, tx: TransactionBuilder): void {
   for (const [graphId, old] of Object.entries(before.graphs)) {
@@ -245,4 +240,16 @@ export function removeProjectedLinkSuppressions(graphId: string, linkId: string,
     if (kept.length === 0) tx.remove(['occurrenceTopologies', key, 'suppressedDeliveries'])
     else tx.set(['occurrenceTopologies', key, 'suppressedDeliveries'], kept as unknown as Json)
   }
+}
+
+export function removeDefinitionLink(graphId: string, linkId: string, tx: TransactionBuilder): void {
+  removeProjectedLinkSuppressions(graphId, linkId, tx)
+  tx.remove(['graphs', graphId, 'links', linkId])
+}
+
+export function removeNet(graphId: string, netId: string, tx: TransactionBuilder): void {
+  removeNetDeliverySuppressions(graphId, netId, undefined, tx)
+  tx.remove(['graphs', graphId, 'nets', netId])
+  removeAuthoredNetViews(tx, (position) => position.graphId === graphId && position.netId === netId)
+  pruneNetDisplayState(graphId, netId, tx)
 }

@@ -32,7 +32,7 @@ import {
   type PortRef,
 } from '../ids.js'
 import { checkGraphTopology, subgraphDefIdOf } from '../invariants.js'
-import type { SchemaResolver } from '../schema/derive-boundary.js'
+import { resolveBoundaryRoute, type SchemaResolver } from '../schema/derive-boundary.js'
 import { buildGraphConnectivity, elaborateInterface, elabInputsOf, elabOutputsOf, type Connectivity } from '../schema/elaborate.js'
 import { documentNodeResolver } from './compile.js'
 import { occurrenceDynamicView } from './occurrence-view.js'
@@ -229,6 +229,7 @@ function resolveOccurrenceEndpoint(
   endpoint: OccurrenceLinkEndpoint,
   side: 'from' | 'to',
   diagnostics: Diagnostic[],
+  projected = false,
 ): ResolvedOccurrenceEndpoint | undefined {
   const bodyPath = [...owner.instancePath, owner.node]
   const source = { kind: 'occurrence' as const, owner, endpoint }
@@ -306,7 +307,16 @@ function resolveOccurrenceEndpoint(
       const port = innerConstructAddress(at.bodyGraph, match.binding, item.id, address,
         (node) => resolveNode(at.bodyGraph.id, node, at.bodyPath))
       if (port === undefined) {
-        diagnostics.push(diag('error', 'compile', 'occurrence.topology.routeMissing', `route leg '${leg.boundaryId}' does not resolve address '${address}'`))
+        const targetNode = at.bodyGraph.nodes[match.binding.node]
+        const danglingConstruct = projected && (targetNode === undefined || (() => {
+          const schema = resolveNode(at.bodyGraph.id, targetNode, at.bodyPath)
+          if (schema === undefined) return false
+          const route = resolveBoundaryRoute(schema, match.binding, side === 'from' ? 'output' : 'input', targetNode.values, targetNode.dynamic)
+          return route.ok && route.route.terminal.kind === 'port' && route.route.terminal.slot.unavailable?.code === 'boundary.danglingNode'
+        })())
+        if (!danglingConstruct) {
+          diagnostics.push(diag('error', 'compile', 'occurrence.topology.routeMissing', `route leg '${leg.boundaryId}' does not resolve address '${address}'`))
+        }
         return undefined
       }
       ref = { node: match.binding.node, port: asPortId(port) }
@@ -364,7 +374,7 @@ function projectedEndpoints(
       address: { port: endpoint.port },
       route,
     }
-    const target = resolveOccurrenceEndpoint(document, resolver, owner, at.bodyGraph, occurrenceEndpoint, side, diagnostics)
+    const target = resolveOccurrenceEndpoint(document, resolver, owner, at.bodyGraph, occurrenceEndpoint, side, diagnostics, true)
     if (target) out.push({ endpoint: target, route })
   }
   return out

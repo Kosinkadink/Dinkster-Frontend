@@ -301,7 +301,7 @@ export class ProblemFixes {
       const data = { problemFixKey: fix.key, nodeMessage: text,
         ...(offered.kind === 'rule' ? { rule: offered.rule, hasFix: true, fields: offered.fields }
           : { nodeMessageParts: [messageName('input', offered.label), ` ${fix.message ?? t('problemFix.numberOutsideLimits', { value: String(offered.before) })}`] }) }
-      const diagnostic = diag('warning', offered.kind === 'rule' ? 'compile' : 'environment',
+      const diagnostic = diag(offered.kind === 'rule' ? offered.severity : 'warning', offered.kind === 'rule' ? 'compile' : 'environment',
         offered.kind === 'rule' ? 'node.rule.failed' : 'automatic.numberOutsideLimits', `${title}: ${text}`, {
           ...(offered.kind === 'number' ? { refs: [{ graphId: offered.part.graphId, nodeId: offered.part.nodeId,
             valueKey: offered.valueKey, portId: offered.valueKey, direction: 'input' as const }] } : {}),
