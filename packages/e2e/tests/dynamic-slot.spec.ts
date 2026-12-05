@@ -241,12 +241,14 @@ test('fresh wall bindings select the image variant like ordinary wires and undo 
     await expect(page.locator('[data-item-id="core.slot.specialize.video"]')).toBeHidden()
     await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
       .find((node) => (node.source?.nodeId ?? node.id) === 'slot')?.layout.pins
-      .find((pin) => pin.direction === 'in' && pin.portId === 'slot')?.dynamicSlot?.selected)).toBe('video')
+      .find((pin) => pin.direction === 'in' && pin.portId === 'slot') as { dynamicSlot?: { selected?: string } } | undefined)
+      .then((pin) => pin?.dynamicSlot?.selected)).toBe('video')
     await page.keyboard.press('Control+z')
     await expect.poll(async () => (await activeDoc(page)).graphs[graphId]!.nodes.slot!.dynamic?.slot?.selected).toBe('image')
     await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
       .find((node) => (node.source?.nodeId ?? node.id) === 'slot')?.layout.pins
-      .find((pin) => pin.direction === 'in' && pin.portId === 'slot')?.dynamicSlot?.selected)).toBe('image')
+      .find((pin) => pin.direction === 'in' && pin.portId === 'slot') as { dynamicSlot?: { selected?: string } } | undefined)
+      .then((pin) => pin?.dynamicSlot?.selected)).toBe('image')
     await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().diagnostics)).toEqual([])
   }
 })
