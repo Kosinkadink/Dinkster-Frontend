@@ -1,4 +1,4 @@
-import { boundaryPositions, buildScene, CanvasRenderer, frameBoundaryGrowthCommands, groupItemGeometry, linkIntersectsBox, type BuildSceneInput, type SceneLinkEnd } from '@dinkster/canvas'
+import { boundaryPositions, buildScene, CanvasRenderer, frameBoundaryGrowthCommands, groupItemGeometry, type BuildSceneInput } from '@dinkster/canvas'
 import { coreCommandRegistry, createTransactionBuilder, executeCommand, jsonSameValue, subgraphDefIdOf, type BoundaryPositionResolver, type CommandInvocation, type GroupGeometryResolver, type Json, type JsonObject, type NodeHeightResolver, type WorkflowDocument } from '@dinkster/core'
 
 /** Opening and boundary edits carry their geometry in the person's undo step. */
@@ -34,6 +34,12 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
     return CanvasRenderer.sceneWithBodyRegions(buildScene(sceneInput), undefined, sceneInput.tokens)
   }
   let working = after
+  const append = (command: CommandInvocation): void => {
+    room.push(command)
+    const tx = createTransactionBuilder(working)
+    executeCommand(commands.get(command.command)!, working, command.params, tx, { kind: 'initial' })
+    working = tx.current
+  }
   for (const graphId of graphOrder) {
     const previousScene = sceneOf(before, graphId)
     const frames = sceneOf(working, graphId).nodes.filter((node) => node.frame !== undefined && node.source === undefined)
@@ -61,7 +67,6 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
       if (frame?.frame === undefined) continue
       const gap = input(working, graphId).tokens.padX * 2
       const distances = { left: 0, right: 0, top: 0, bottom: 0 }
-      const verticalShifts = { left: 0, right: 0, top: 0, bottom: 0 }
       const candidates = [
         ...scene.nodes.filter((node) => node.id !== id && node.source === undefined).map((node) => ({
           ...node, boundary: undefined, headerOffset: (node.frame?.stripHeight ?? 0) + (node.frame?.headerExtra ?? 0),
@@ -71,89 +76,45 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
       const uncovered = candidates.filter((node) => node.x >= frame.x + frame.layout.width ||
         node.x + node.layout.width <= frame.x || node.y >= frame.y + frame.layout.height ||
         node.y + node.layout.height <= frame.y)
-      const displaced: { node: typeof candidates[number]; side: keyof typeof distances; extraX: number }[] = []
-      const placed = ({ node, side, extraX }: typeof displaced[number], distance = distances[side], shiftY = verticalShifts[side]) => ({
-        x: node.x + extraX + (side === 'left' ? -distance : side === 'right' ? distance : 0),
-        y: node.y + shiftY + (side === 'top' ? -distance : side === 'bottom' ? distance : 0),
+      const displaced: { node: typeof candidates[number]; side: keyof typeof distances }[] = []
+      const placed = ({ node, side }: typeof displaced[number], distance = distances[side]) => ({
+        x: node.x + (side === 'left' ? -distance : side === 'right' ? distance : 0),
+        y: node.y + (side === 'top' ? -distance : side === 'bottom' ? distance : 0),
         layout: node.layout,
       })
-      const endId = (end: SceneLinkEnd) => end.kind === 'port' || end.kind === 'widgetTap' ? end.node :
-        end.kind === 'boundary' ? end.side : undefined
       for (const node of candidates) {
         if (uncovered.includes(node)) continue
-        const wallSide = node.boundary ?? (scene.links.some((link) => link.from.kind === 'port' && link.from.node === id &&
-          link.to.kind === 'port' && link.to.node === node.id) ? 'outputs' :
-          scene.links.some((link) => link.to.kind === 'port' && link.to.node === id &&
-            (link.from.kind === 'port' || link.from.kind === 'widgetTap') && link.from.node === node.id) ? 'inputs' : undefined)
         const choices = [
           { side: 'left' as const, distance: node.x + node.layout.width - frame.x + gap },
           { side: 'right' as const, distance: frame.x + frame.layout.width - node.x + gap },
           { side: 'top' as const, distance: node.y + node.layout.height - frame.y + gap },
           { side: 'bottom' as const, distance: frame.y + frame.layout.height - node.y + gap },
-        ].filter((choice) => wallSide === undefined || choice.side !== (wallSide === 'outputs' ? 'left' : 'right')).flatMap((choice) => {
-          const group = [...displaced.filter((entry) => entry.side === choice.side).map((entry) => entry.node), node]
-          // A fixed box can block a wire without blocking its endpoint. Offer shared
-          // vertical clearances on the matching wall, preserving the side's arrangement.
-          const shifts = node.boundary === undefined && wallSide !== undefined && (choice.side === 'left' || choice.side === 'right')
-            ? [verticalShifts[choice.side], ...group.flatMap((member) => uncovered.flatMap((other) => [
-              other.y - member.y - member.layout.height - gap, other.y + other.layout.height - member.y + gap,
-            ]))] : [verticalShifts[choice.side]]
-          return [...new Set(shifts)].map((shiftY) => ({ ...choice, shiftY }))
-        }).map((choice) => {
-          // Connected neighbours keep their wires outside the wall's contents and header.
-          const extraX = wallSide !== undefined && (choice.side === 'top' || choice.side === 'bottom') ? wallSide === 'outputs'
-            ? Math.max(0, frame.x + frame.layout.width + gap - node.x)
-            : Math.min(0, frame.x - node.layout.width - gap - node.x) : 0
-          const group = [...displaced.filter((entry) => entry.side === choice.side), { node, side: choice.side, extraX }]
+        ].map((choice) => {
+          const group = [...displaced.filter((entry) => entry.side === choice.side), { node, side: choice.side }]
           const obstacles = [...uncovered, ...displaced.filter((entry) => entry.side !== choice.side).map((entry) => placed(entry))]
           const minimum = Math.max(choice.distance, distances[choice.side])
           let distance = minimum
-          const next = placed(group[group.length - 1]!, distance, choice.shiftY)
-          if (group.slice(0, -1).some((entry) => {
-            const other = placed(entry, distance, choice.shiftY)
-            return next.x < other.x + other.layout.width && next.x + node.layout.width > other.x &&
-              next.y < other.y + other.layout.height && next.y + node.layout.height > other.y
-          })) return { ...choice, distance, extraX, cost: Infinity }
           let clear = false
           // A larger shared shift can meet another obstacle; recheck the whole side.
           while (!clear) {
             clear = true
             for (const entry of group) for (const other of obstacles) {
-              const position = placed(entry, distance, choice.shiftY)
+              const position = placed(entry, distance)
               if (position.x >= other.x + other.layout.width || position.x + entry.node.layout.width <= other.x ||
                 position.y >= other.y + other.layout.height || position.y + entry.node.layout.height <= other.y) continue
-              distance = choice.side === 'left' ? entry.node.x + entry.extraX + entry.node.layout.width - other.x + gap :
-                choice.side === 'right' ? other.x + other.layout.width - entry.node.x - entry.extraX + gap :
+              distance = choice.side === 'left' ? entry.node.x + entry.node.layout.width - other.x + gap :
+                choice.side === 'right' ? other.x + other.layout.width - entry.node.x + gap :
                 choice.side === 'top' ? entry.node.y + entry.node.layout.height - other.y + gap :
                 other.y + other.layout.height - entry.node.y + gap
               clear = false
             }
           }
-          const placements = [...displaced.filter((entry) => entry.side !== choice.side), ...group].map((entry) => ({
-            node: entry.node, position: placed(entry, entry.side === choice.side ? distance : undefined,
-              entry.side === choice.side ? choice.shiftY : undefined),
-          }))
-          const delta = (end: SceneLinkEnd) => {
-            const entry = placements.find(({ node }) => node.id === endId(end))
-            return entry === undefined ? { x: 0, y: 0 } : { x: entry.position.x - entry.node.x, y: entry.position.y - entry.node.y }
-          }
-          const boxes = [...uncovered.map((node) => ({ node, position: node })), ...placements]
-          const blocked = scene.links.some((link) => {
-            if (link.hidden === true) return false
-            const from = delta(link.from), to = delta(link.to)
-            if (from.x === 0 && from.y === 0 && to.x === 0 && to.y === 0) return false
-            return boxes.some(({ node, position }) => node.id !== endId(link.from) && node.id !== endId(link.to) &&
-              linkIntersectsBox(link.x1 + from.x, link.y1 + from.y, link.x2 + to.x, link.y2 + to.y, {
-                x: position.x, y: position.y, width: node.layout.width, height: node.layout.height,
-              }))
-          })
           // Joining a side retains its arrangement; compare the new node's own clearance cost.
-          return { ...choice, distance, extraX, cost: blocked ? Infinity : Math.hypot(choice.distance + distance - minimum, extraX, choice.shiftY) }
+          return { ...choice, distance, cost: distance }
         }).sort((a, b) => a.cost - b.cost)
-        const { side, distance, extraX, shiftY } = choices[0]!
+        const { side, distance } = choices[0]!
         distances[side] = distance
-        verticalShifts[side] = shiftY
-        displaced.push({ node, side, extraX })
+        displaced.push({ node, side })
       }
       // As with Repeat, each side keeps its arrangement rather than packing individual nodes.
       const position = (entry: typeof displaced[number]) => {
@@ -173,10 +134,34 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
       if (Object.keys(neighbours).length === 0 && Object.keys(boundaryNeighbours).length === 0) continue
       const command: CommandInvocation = { command: 'view.setSubgraphFrame', params: { graphId, nodeId: id, open: true, neighbours,
         ...(Object.keys(boundaryNeighbours).length === 0 ? {} : { boundaryNeighbours }) } }
-      room.push(command)
-      const tx = createTransactionBuilder(working)
-      executeCommand(commands.get(command.command)!, working, command.params, tx, { kind: 'initial' })
-      working = tx.current
+      append(command)
+    }
+    // A vacated original spot may have acquired a peer while the frame was open.
+    // Keep that displacement just like a deliberate move, in the same undo step.
+    for (const view of Object.values(before.view.graphs[graphId]?.nodes ?? {})) {
+      for (const boundary of [false, true]) {
+        const records = boundary ? view.frame?.boundaryNeighbours : view.frame?.neighbours
+        for (const [id, displacement] of Object.entries(records ?? {})) {
+          const previous = boundary ? before.view.graphs[graphId]?.boundary?.[id as 'inputs' | 'outputs']?.position
+            : before.view.graphs[graphId]?.nodes[id]?.position
+          if (previous?.x !== displacement.after.x || previous.y !== displacement.after.y) continue
+          const restored = createTransactionBuilder(working)
+          const path = ['view', 'graphs', graphId, boundary ? 'boundary' : 'nodes', id]
+          if (displacement.before !== undefined) restored.set([...path, 'position'], displacement.before)
+          else restored.remove(boundary ? path : [...path, 'position'])
+          const items = (document: WorkflowDocument) => groupItemGeometry(sceneOf(document, graphId))
+            .filter((item) => item.kind === 'boundary' || item.kind === 'nodes' && document.graphs[graphId]?.nodes[item.id] !== undefined)
+          const kind = boundary ? 'boundary' : 'nodes'
+          const original = items(restored.current).find((item) => item.kind === kind && item.id === id)
+          const currentItems = items(working)
+          const current = currentItems.find((item) => item.kind === kind && item.id === id)
+          if (!original || !current || current.x !== original.x || current.y !== original.y ||
+            !currentItems.some((other) => other !== current && current.x < other.x + other.width &&
+              current.x + current.width > other.x && current.y < other.y + other.height && current.y + current.height > other.y)) continue
+          append(boundary ? { command: 'view.moveBoundaryNode', params: { graphId, side: id, position: { ...previous } } }
+            : { command: 'node.move', params: { graphId, positions: { [id]: { ...previous } } } })
+        }
+      }
     }
   }
   const editsBoundary = (edit: CommandInvocation): boolean => edit.command.startsWith('boundary.') ||
