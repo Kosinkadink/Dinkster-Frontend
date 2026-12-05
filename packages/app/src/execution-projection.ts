@@ -39,11 +39,16 @@ export function projectExecutionNodeStates(args: {
     toSource,
   })
   const sceneNodes = new Map(args.scene.nodes.map((node) => [node.id, node]))
-  return nodeStatesForGraph(args.states, args.scene, (id, isSubgraph) =>
-    sceneNodes.get(id)?.regionKind !== undefined
-      ? (occurrences.own.get(id) ?? [])
-      : isSubgraph ? (occurrences.inner.get(id) ?? []) : (occurrences.own.get(id) ?? []),
-  )
+  return nodeStatesForGraph(args.states, args.scene, (id, isSubgraph) => {
+    const node = sceneNodes.get(id)
+    const source = node?.source
+    const viewed = source === undefined ? occurrences : occurrencesForView({
+      instancePath: source.instancePath, runtimeIds: Object.keys(args.states), toSource,
+    })
+    const ownId = source?.nodeId ?? id
+    return node?.regionKind !== undefined || !isSubgraph
+      ? (viewed.own.get(ownId) ?? []) : (viewed.inner.get(ownId) ?? [])
+  })
 }
 
 function iterationForRegion(runtimeId: string, regionRuntimeId: string): number | undefined {

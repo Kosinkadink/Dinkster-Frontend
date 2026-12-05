@@ -110,6 +110,10 @@ describe('region iteration counter projection', () => {
     expect(projected({ left: 2 })).toEqual({})
     expect(projectExecutionNodeStates({ states: executionAtIterations(terminal, { left: 0 }).nodes,
       scene: scene({ id: 'value', isSubgraph: false }), instancePath: ['right'], toSource })).toEqual({ value: { state: 'error' } })
+    const opened = { ...scene(), nodes: [{ ...scene({ id: 'opened-value', isSubgraph: false }).nodes[0]!,
+      source: { graphId: 'body', nodeId: 'value', instancePath: ['right'], frameId: 'right', offsetX: 0, offsetY: 0 } }] }
+    expect(projectExecutionNodeStates({ states: executionAtIterations(terminal, {}).nodes,
+      scene: opened, instancePath: [], toSource })).toEqual({ 'opened-value': { state: 'error' } })
   })
 
   const regionScene = (kind: 'map' | 'fold' | 'while'): Scene =>

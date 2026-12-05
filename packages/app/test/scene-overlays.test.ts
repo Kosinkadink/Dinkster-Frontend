@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { buildScene, defaultTokens, DEPRECATED_BADGE, executionErrorBadge, LAST_RUN_BADGE, LOG_INFO_BADGE, logWarningBadge, PROBLEM_ERROR_BADGE, PROBLEM_WARNING_BADGE, problemBadge, SUBGRAPH_BADGE, UNAVAILABLE_BADGE, type Scene } from '@dinkster/canvas'
 import { asConnectionId, asGraphDefId, asLinkId, asNodeId, asPortId, compile, diag, coreCommandRegistry, documentNodeResolver, documentPrimitiveResolver, documentResolver, DocumentStore, inputsOf, loadDocument, occurrenceKey, parseDinksterNodes, solveOccurrenceTypes, type CompileArtifact, type GraphDef, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import type { ExecutionState } from '@dinkster/client'
+import { ExecutionStore } from '@dinkster/client'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics, lastRunListCounts, representedPreviewAssetForNode, withRecordedAutomaticValues, retainProvenExecution, selectedPreviewAssetForNode } from '../src/scene-overlays.js'
 import { WorkflowViewWorker } from '../src/workflow-view-worker.js'
@@ -1729,6 +1730,19 @@ describe('deriveSceneOverlays', () => {
     expect(insideSub1.badges['leaf']).toEqual([executionErrorBadge(1)])
     // sub2's error belongs to a sibling branch and never leaks here.
     expect(insideSub1.runErrorsByNode.size).toBe(2)
+
+    const store = new ExecutionStore()
+    const execution = { connection: asConnectionId('local'), prompt: 'failed-round' as never }
+    store.register(execution, { prompt: {}, provenance: { toSource: { 'sub1/leaf': 'sub1.leaf' } } } as never)
+    store.apply({ kind: 'error', execution, timestamp: 1, runtimeNodeId: 'sub1[2]/leaf',
+      detail: { exceptionType: 'ValueError', exceptionMessage: 'Picture could not be made', traceback: [] } })
+    const opened = { ...scene([]), nodes: scene([{ id: 'sub1', isSubgraph: true }, { id: 'opened-leaf' }]).nodes.map((node) => node.id !== 'opened-leaf' ? node
+      : { ...node, source: { graphId: 'body', nodeId: 'leaf', instancePath: ['sub1'], frameId: 'sub1', offsetX: 0, offsetY: 0 } }) }
+    const result = deriveSceneOverlays({ ...base, scene: opened, exec: store.get(execution) })
+    expect(result.badges['sub1']).toContainEqual(executionErrorBadge(1))
+    expect(result.badges['opened-leaf']).toEqual([executionErrorBadge(1)])
+    expect(result.states['opened-leaf']?.state).toBe('error')
+    expect(result.runErrorsByNode.get('opened-leaf')?.[0]?.message).toBe('Picture could not be made')
   })
 
   it('a dismissed error badge disappears while log badges stay', () => {

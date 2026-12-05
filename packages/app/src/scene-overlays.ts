@@ -995,12 +995,15 @@ export function deriveSceneOverlays(args: {
       const anchor = d.anchor?.occurrence
       if (anchor === undefined) continue
       const path = anchor.instancePath
-      if (path.length < instancePath.length) continue
-      if (!instancePath.every((segment, i) => path[i] === segment)) continue
-      const visible = path.length > instancePath.length ? path[instancePath.length]! : anchor.node
-      const list = runErrorsByNode.get(visible)
-      if (list === undefined) runErrorsByNode.set(visible, [d])
-      else list.push(d)
+      for (const node of scene.nodes) {
+        const viewedPath = node.source?.instancePath ?? instancePath
+        if (path.length < viewedPath.length || !viewedPath.every((segment, i) => path[i] === segment)) continue
+        const visible = path.length > viewedPath.length ? path[viewedPath.length]! : anchor.node
+        if ((node.source?.nodeId ?? node.id) !== visible) continue
+        const list = runErrorsByNode.get(node.id)
+        if (list === undefined) runErrorsByNode.set(node.id, [d])
+        else list.push(d)
+      }
     }
   }
 
@@ -1031,7 +1034,7 @@ export function deriveSceneOverlays(args: {
   const runtimeRows: Record<string, Record<string, ProblemKind>> = {}
   for (const node of scene.nodes) {
     if (lastRunNodes.has(node.id) || args.dismissedErrorNodes?.has(node.id)) continue
-    const errors = (runErrorsByNode.get(node.id) ?? []).filter((diagnostic) => diagnostic.anchor?.occurrence?.node === node.id)
+    const errors = (runErrorsByNode.get(node.id) ?? []).filter((diagnostic) => diagnostic.anchor?.occurrence?.node === (node.source?.nodeId ?? node.id))
     if (errors.length === 0) continue
     for (const line of runtimeProblemBoxLines(errors, [], 'error', problemBoxRows(node))) {
       if (line.row !== undefined) (runtimeRows[node.id] ??= {})[line.row] = 'error'
