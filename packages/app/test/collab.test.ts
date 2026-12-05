@@ -978,9 +978,25 @@ describe('background edit authority', () => {
 
     const queued = [app.dispatchEditInBackground(tab, invocation), app.dispatchEditInBackground(tab, invocation)]
     tab.instancePath.set([...tab.instancePath.get()])
-    expect((await Promise.all(queued)).map((outcome) => outcome.ok)).toEqual([false, false])
+    expect((await Promise.all(queued)).map((outcome) => outcome.ok)).toEqual([true, true])
+    expect(tab.store.doc.view.graphs[graphId]!.nodes[nodeId]!.position).toEqual({ x: 43, y: -27 })
+    expect(tab.store.undo()).toBe(true)
+    expect(tab.store.undo()).toBe(true)
     expect(tab.store.doc).toEqual(before)
     expect(app.pendingEdits.get().has(tab.store)).toBe(false)
+
+    const refused = await app.dispatchEditInBackground(tab, { command: 'unknown', params: {} })
+    expect(refused.ok).toBe(false)
+    expect(tab.store.doc).toEqual(before)
+    expect(app.editFailure.get()).toEqual({ tabId: tab.id,
+      message: 'This edit could not be applied. Nothing changed. Check the workflow and try again.' })
+    expect(app.problems.get().filter((problem) => problem.code.startsWith('command.'))).toEqual([])
+    app.reportProblems(tab.id, [{ severity: 'error', origin: 'command', code: 'command.candidate.stale', message: 'Prepared command is stale or already consumed' }])
+    expect((await app.dispatchEditInBackground(tab, invocation)).ok).toBe(true)
+    expect(app.editFailure.get()).toBeUndefined()
+    expect(app.problems.get().filter((problem) => problem.code.startsWith('command.'))).toEqual([])
+    expect(tab.store.undo()).toBe(true)
+    expect(tab.store.doc).toEqual(before)
 
     const oldCompanion = await app.prepareEditInBackground(tab, invocation)
     expect(oldCompanion.ok).toBe(true)
@@ -1005,8 +1021,8 @@ describe('background edit authority', () => {
 
     const prepare = app.prepareEditInBackground.bind(app)
     let resets = 0
-    const spy = vi.spyOn(app, 'prepareEditInBackground').mockImplementation(async (owner, command) => {
-      const pending = prepare(owner, command)
+    const spy = vi.spyOn(app, 'prepareEditInBackground').mockImplementation(async (owner, command, origin, view) => {
+      const pending = prepare(owner, command, origin, view)
       if (resets === 0) {
         resets += 1
         backend.fileFacts.reset()

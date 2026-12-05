@@ -20,6 +20,7 @@ import {
   type AutomaticState,
   type CommandInvocation,
   type CommandOutcome,
+  type Diagnostic,
   type EditorSizing,
   type HostUiProviderV1,
   type Json,
@@ -218,7 +219,7 @@ export interface WidgetEditorState {
 export interface WidgetEditorProps {
   app: AppState
   /** An exposed host may store an editor's writes as private card overrides. */
-  dispatchEdit?: (invocation: CommandInvocation) => CommandOutcome | Promise<CommandOutcome>
+  dispatchEdit?: (invocation: CommandInvocation, reportFailure?: (diagnostics: readonly Diagnostic[]) => void) => CommandOutcome | Promise<CommandOutcome>
   /** Visible host region that floating child surfaces must not leave. */
   boundary?: HTMLElement
   /** Plain value: the host's keyed Show remounts this component per open. */
@@ -357,16 +358,21 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
     setCommitPending(true)
     setCommitError(undefined)
     try {
-      const outcome = await (props.dispatchEdit?.(invocation) ?? props.app.dispatchEditTo(ed.tab, invocation))
-      if (!live || ed.tab.store !== store) return false
+      const outcome = await (props.dispatchEdit?.(invocation, () => undefined) ?? props.app.dispatchEditTo(ed.tab, invocation, () => undefined))
       if (!outcome.ok) {
-        setCommitError(outcome.diagnostics[0]?.message ?? message('widgetEditor.commitRefused'))
+        if (outcome.diagnostics.length === 0) return false
+        const refusal = outcome.diagnostics[0]?.message ?? message('widgetEditor.commitRefused')
+        if (live && ed.tab.store === store) setCommitError(refusal)
+        else props.app.editFailure.set({ tabId: ed.tab.id, message: refusal })
         return false
       }
+      if (!live || ed.tab.store !== store) return false
       if (closeOnAccept) close()
       return true
     } catch (reason) {
-      if (live && ed.tab.store === store) setCommitError(reason instanceof RequestFailure ? failureMessage(reason) : reason instanceof Error ? reason.message : String(reason))
+      const refusal = reason instanceof RequestFailure ? failureMessage(reason) : message('workflow.editRefused')
+      if (live && ed.tab.store === store) setCommitError(refusal)
+      else props.app.editFailure.set({ tabId: ed.tab.id, message: refusal })
       return false
     } finally {
       if (live) {

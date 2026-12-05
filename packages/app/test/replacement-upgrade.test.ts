@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildDinksterRegistry, type MountSettings } from '@dinkster/client'
 import { storedSaveTargetFixes, serializeSelection, type CommandOutcome, type DinksterNodesPayload, type JsonObject } from '@dinkster/core'
 import { pasteClipboardIntoTab } from '../src/clipboard-paste.js'
-import { AppState } from '../src/app-state.js'
+import { AppState, restoreNavigation } from '../src/app-state.js'
 import { createActionHost } from '../src/button-presses.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 
@@ -459,8 +459,9 @@ describe('native open-time replacement', () => {
     tab.instancePath.set([...tab.instancePath.get()])
     expect(redo.enabled!()).toBe(true)
     redo.run()
-    expect(values()).toEqual({ unit: 'pixels', amount: 120, offset: 187, remembered: 60 })
     expect((await abandoned).ok).toBe(false)
+    await vi.waitFor(() => expect(app.pendingEdits.get().has(tab.store)).toBe(false))
+    expect(values()).toEqual({ unit: 'pixels', amount: 120, offset: 187, remembered: 60 })
 
     const cancelled = app.dispatchEditInBackground(tab, { command: 'node.setValue', params: { ...params, value: 'percent' } })
     undo.run()
@@ -590,9 +591,30 @@ describe('native open-time replacement', () => {
         const tab = app.activeTab()!
         const before = tab.store.doc
         const edit = { command: 'dynamic.selectOption', params: { graphId: 'g0', nodeId: 'first', construct: 'choice', option: 'edges' } }
-        const outcome = background ? await app.prepareEditInBackground(tab, edit) : await app.dispatchEditTo(tab, edit)
+        let outcome: CommandOutcome
+        if (background) {
+          restoreNavigation(tab, ['g0', 'outer', 'inner'], ['first', 'use'])
+          const prepare = tab.store.prepareDispatchAsync!.bind(tab.store)
+          let release!: () => void
+          let began!: () => void
+          const blocked = new Promise<void>((resolve) => { release = resolve })
+          const started = new Promise<void>((resolve) => { began = resolve })
+          let hold = true
+          const gate = vi.spyOn(tab.store as { prepareDispatchAsync: typeof prepare }, 'prepareDispatchAsync').mockImplementation((invocation, evaluate) =>
+            prepare(invocation, async (...args) => {
+              if (hold) { hold = false; began(); await blocked }
+              return evaluate(...args)
+            }))
+          const pending = app.dispatchEditInBackground(tab, edit)
+          await started
+          restoreNavigation(tab, ['g0', 'outer', 'inner'], ['second', 'use'])
+          expect(tab.store.doc).toEqual(before)
+          release()
+          outcome = await pending
+          gate.mockRestore()
+          restoreNavigation(tab, ['g0'], [])
+        } else outcome = await app.dispatchEditTo(tab, edit)
         expect(outcome.ok).toBe(true)
-        if (background && outcome.ok && 'commit' in outcome) expect(outcome.commit().ok).toBe(true)
         expect(app.problems.get().filter((problem) => problem.code === 'onEdit.result')).toEqual([])
         const after = tab.store.doc
         expect(after.graphs.g0!.nodes.first!.dynamic?.choice?.selected).toBe('edges')
