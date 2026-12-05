@@ -89,6 +89,10 @@ function Environments() {
   const bridge = window.dinksterProjects
   const page = createPageLoad<readonly DesktopEnvironment[]>()
   const environments = () => page.value() ?? []
+  const [revealed, setRevealed] = createSignal(false)
+  createEffect(() => {
+    if (page.value() !== undefined || page.error()) setRevealed(true)
+  })
   const [values, setValues] = createSignal({ ...defaults })
   const [assignedGpus, setAssignedGpus] = createSignal<readonly string[]>([])
   const [remote, setRemote] = createSignal({
@@ -98,7 +102,7 @@ function Environments() {
   })
   const [activeOperation, setActiveOperation] = createSignal<string>()
   const busy = () => activeOperation() !== undefined || page.pending()
-  const held = () => ({ 'data-desktop-held': '', tabIndex: busy() ? -1 : undefined })
+  const held = () => ({ 'data-desktop-held': '', tabIndex: busy() ? -1 : undefined, disabled: page.value() === undefined })
   const [refusal, setRefusal] = createSignal<{ x: number; y: number }>()
   createEffect(() => {
     if (!busy()) setRefusal(undefined)
@@ -647,8 +651,6 @@ function Environments() {
         title="Environments"
         description="Projects live in the library. Manage the environment they run on here, or connect to a remote engine."
       >
-        <ProductPageLoad page={{ ...page, error: () => page.value() === undefined ? page.error() : undefined }} read={() => readEnvironments()}
-          loadingLabel="Loading environments" arrival="fade">
         <div class="dinkster-stack">
         <Show when={error()}>
           {(message) => (
@@ -658,6 +660,8 @@ function Environments() {
           )}
         </Show>
         <ProductSection title="Saved environments">
+          <ProductPageLoad page={{ ...page, error: () => page.value() === undefined ? page.error() : undefined }} read={() => readEnvironments()}
+            loadingLabel="Loading environments..." arrival="fade">
           <ProductList label="Saved environments">
             <For
               each={environments()}
@@ -718,7 +722,9 @@ function Environments() {
               )}
             </For>
           </ProductList>
+          </ProductPageLoad>
         </ProductSection>
+        <Show when={revealed()}>
         <ProductSection
           title="Local environment"
           description="Review the plan before any install, update, restore, move or collection. A review makes no changes."
@@ -729,6 +735,7 @@ function Environments() {
                 {...attrs}
                 value={values().selected}
                 {...held()}
+                placeholder="Unavailable"
                 onChange={(value) =>
                   select(
                     environments().find(
@@ -736,7 +743,7 @@ function Environments() {
                     ),
                   )
                 }
-                options={[{ value: '', label: 'New local environment' }, ...environments().filter((entry) => entry.root).map((entry) => ({ value: entry.id, label: entry.name }))]}
+                options={page.value() === undefined ? [] : [{ value: '', label: 'New local environment' }, ...environments().filter((entry) => entry.root).map((entry) => ({ value: entry.id, label: entry.name }))]}
               />
             )}
           </ProductField>
@@ -1270,8 +1277,8 @@ function Environments() {
             Save remote binding
           </ProductButton>
         </ProductDisclosure>
+        </Show>
         </div>
-        </ProductPageLoad>
         <ProductToast
           notification={notification()}
           onDismiss={() => setNotification(undefined)}
