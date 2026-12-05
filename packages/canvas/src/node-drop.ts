@@ -81,7 +81,7 @@ export function planNodeDrop(
     if (link.boundaryBinding?.kind !== 'construct') return [link]
     const side = link.from.kind === 'boundary' || link.from.kind === 'port' && link.from.node === link.source?.frameId ? 'from' : 'to'
     const outer = link[side], inner = link[side === 'from' ? 'to' : 'from']
-    if (inner.kind !== 'port') return [link]
+    if (inner.kind !== 'port' || inner.port !== link.boundaryBinding.port) return [link]
     const prefix = outer.kind === 'port' ? outer.port : outer.kind === 'boundary' ? outer.item : undefined
     if (prefix === undefined) return [link]
     const suffixes = new Set(scene.links.flatMap((candidate) => [candidate.from, candidate.to].flatMap((end) => {
