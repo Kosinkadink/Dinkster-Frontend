@@ -826,6 +826,10 @@ it('edits and moves shared inner nodes through their frame without moving the bo
   expect(store.undo()).toBe(true)
   expect(store.doc.view.graphs.body!.nodes.inner!.position).toEqual({ x: 45, y: 30 })
   expect(store.undo()).toBe(true)
+  expect(store.doc.view.graphs.root!.nodes.second!.frame?.open).toBe(true)
+  expect(store.undo()).toBe(true)
+  expect(store.doc.view.graphs.root!.nodes.second?.frame?.open).not.toBe(true)
+  expect(store.undo()).toBe(true)
   expect(store.doc.graphs.body!.nodes.inner!.values.amount).toBe(7)
   expect(store.dispatch(commandForScene(scene(), { command: 'graph.deleteItems', params: {
     graphId: 'root', nodeIds: [child.id], linkIds: [], rerouteIds: [], netSinks: [],
@@ -975,6 +979,67 @@ it('moves and resizes persisted groups inside nested frames without adopting cov
   expect(store.undo()).toBe(true)
   expect(scene()).toEqual(before)
   harness.controller.dispose()
+})
+
+it('connects an outside source to a member of an already exposed construct without creating a sibling pin', () => {
+  const source: NodeSchema = { type: 'Source', displayName: 'Source', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'output', id: 'image', type: { kind: 'concrete', name: 'IMAGE' } }] }
+  const list: NodeSchema = { type: 'List', displayName: 'List', category: 'test', source: 'v3', isOutputNode: false, body: [
+    { kind: 'group', id: 'images', keys: { kind: 'numbered', prefix: 'image', start: 0, pad: 0 }, grows: 'filled', minMembers: 1,
+      member: [{ kind: 'input', id: 'value', type: { kind: 'concrete', name: 'IMAGE' }, optional: false }] },
+  ] }
+  for (const depth of [1, 2]) {
+    const graph = (id: string, nodes: unknown, body?: unknown) => ({ id, name: id, nodes, links: {}, nets: {}, reroutes: {}, nextOrdinal: 10,
+      ...(body === undefined ? {} : { boundary: { body } }) })
+    const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'exposed-member-crossing', root: 'root', graphs: {
+      root: graph('root', {
+        ...Object.fromEntries([0, 1, 2].map((index) => [`outside${index}`, { id: `outside${index}`, type: 'Source', values: {} }])),
+        frame: { id: 'frame', type: depth === 1 ? '#body' : '#wrapper', values: {} },
+      }),
+      body: graph('body', { list: { id: 'list', type: 'List', values: {} } },
+        [{ kind: 'input', id: 'exposed', binds: { kind: 'construct', node: 'list', port: 'images' } }]),
+      ...(depth === 1 ? {} : { wrapper: graph('wrapper', { nested: { id: 'nested', type: '#body', values: {} } },
+        [{ kind: 'input', id: 'exposed', binds: { kind: 'construct', node: 'nested', port: 'exposed' } }]) }),
+    }, view: { graphs: {
+      root: { nodes: { ...Object.fromEntries([0, 1, 2].map((index) => [`outside${index}`, { position: { x: 0, y: index * 200 } }])),
+        frame: { position: { x: 400, y: 0 }, frame: { open: true } } } },
+      wrapper: { nodes: { nested: { position: { x: 40, y: 40 }, frame: { open: true } } } },
+      body: { nodes: { list: { position: { x: 80, y: 80 } } } },
+    } } })
+    expect(loaded.document, JSON.stringify(loaded)).toBeDefined()
+    const document = loaded.document!
+    const resolve = (type: string) => type === 'List' ? list : type === 'Source' ? source : undefined
+    const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
+      () => ({ kind: 'initial', schemaResolverFor: (doc) => documentResolver(doc, resolve) }))
+    for (const index of [0, 1, 2]) {
+      const scene = buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, resolve), tokens: defaultTokens,
+        measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      const inner = scene.nodes.find((node) => node.source?.nodeId === 'list')!
+      const input = inner.layout.pins.find((pin) => pin.portId === `images.image${index}.value`)!
+      expect(input, `${depth}/${index}: ${JSON.stringify(inner.layout.pins)}`).toBeDefined()
+      const from = { node: `outside${index}`, port: 'image' }
+      const connect: CommandInvocation = { command: 'link.connect', params: { graphId: 'root', from,
+        to: { node: inner.id, port: input.portId } } }
+      const invocation: CommandInvocation = input.materialize === undefined ? connect : { command: 'batch', params: { invocations: [
+        { command: 'dynamic.materialize', params: { graphId: 'root', nodeId: inner.id, frames: input.materialize as unknown as Json } },
+        connect as unknown as Json,
+      ] } }
+      expect(store.dispatch(commandForScene(scene, commandForScene(scene, invocation), store.doc)).ok).toBe(true)
+    }
+    expect(Object.values(store.doc.graphs.root!.links).map(({ from, to }) => ({ from, to }))).toEqual([0, 1, 2].map((index) =>
+      ({ from: { node: `outside${index}`, port: 'image' }, to: { node: 'frame', port: `exposed.image${index}.value` } })))
+    expect(store.doc.graphs.body!.boundary).toEqual(document.graphs.body!.boundary)
+    expect(store.doc.graphs.body!.links).toEqual({})
+    expect(store.doc.graphs.body!.nodes.list).toEqual(document.graphs.body!.nodes.list)
+    expect(store.doc.graphs.root!.nodes.frame!.dynamic?.exposed?.members).toEqual(['image0', 'image1', 'image2'])
+    if (depth === 2) expect(store.doc.graphs.wrapper).toEqual(document.graphs.wrapper)
+    expect(store.undo()).toBe(true)
+    expect(Object.keys(store.doc.graphs.root!.links)).toHaveLength(2)
+    expect(store.redo()).toBe(true)
+    const reopened = loadDocument(JSON.parse(JSON.stringify(store.doc))).document!
+    expect(Object.values(reopened.graphs.root!.links).map((link) => link.to)).toEqual([0, 1, 2].map((index) =>
+      ({ node: 'frame', port: `exposed.image${index}.value` })))
+  }
 })
 
 it('connects through nested frame edges atomically and reuses their boundary pins', () => {
@@ -4851,12 +4916,22 @@ describe('gesture ownership and cancellation', () => {
     // drag carries only ids + press geometry and commits against the
     // commit-time scene, so a same-graph rebuild must not eat it - even one
     // that moved the dragged node underneath the gesture.
-    const harness = interactionHarness(interactionScene())
+    const dragEvents: unknown[] = []
+    const harness = interactionHarness(interactionScene(), {
+      onDragOffsets: (offsets) => dragEvents.push(offsets),
+    })
     beginNodeDrag(harness)
+    expect(dragEvents).toHaveLength(1)
+    expect((harness.renderer.getOverlay() as { dragOffsets?: ReadonlyMap<string, unknown> }).dragOffsets?.has('n1')).toBe(true)
     const rebuilt = interactionScene() as any
     rebuilt.nodes[0].x = 50 // a background mutation moved n1
     harness.replaceScene(rebuilt)
+    harness.controller.pruneSelection()
+    expect((harness.renderer.getOverlay() as { dragOffsets?: ReadonlyMap<string, unknown> }).dragOffsets?.has('n1')).toBe(true)
+    expect(dragEvents).toHaveLength(1)
     harness.fire('pointerup', 40, 25)
+    expect(dragEvents).toHaveLength(2)
+    expect(dragEvents[1]).toBeUndefined()
     expect(harness.dispatched).toEqual([
       { command: 'node.move', params: { graphId: 'g0', positions: { n1: { x: 60, y: 20 } } } },
     ])
@@ -5091,6 +5166,40 @@ describe('presence egress callbacks (onDragOffsets / onNodeHover / onLinkDragPre
     // Idle pointer traffic after the drag must not re-emit the clear.
     harness.fire('pointermove', 900, 400)
     expect(calls).toHaveLength(3)
+  })
+
+  it('coalesces high-rate pointermove bursts to at most one onDragOffsets update per animation frame', () => {
+    const prevRaf = globalThis.requestAnimationFrame
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { void cb; return 1 })
+    try {
+      const calls: (ReadonlyMap<string, { dx: number; dy: number }> | undefined)[] = []
+      const beforePaint = new Set<() => void>()
+      const harness = interactionHarness(interactionScene(), {
+        onDragOffsets: (offsets) => calls.push(offsets as ReadonlyMap<string, { dx: number; dy: number }> | undefined),
+      })
+      ;(harness.renderer as unknown as { scheduleBeforePaint: (cb: () => void) => void }).scheduleBeforePaint = (cb) => {
+        beforePaint.add(cb)
+      }
+      ;(harness.renderer as unknown as { cancelBeforePaint: (cb: () => void) => void }).cancelBeforePaint = (cb) => {
+        beforePaint.delete(cb)
+      }
+      harness.fire('pointerdown', 30, 15)
+      harness.fire('pointermove', 40, 25)
+      harness.fire('pointermove', 55, 35)
+      harness.fire('pointermove', 70, 50)
+      expect(calls).toHaveLength(0)
+      for (const cb of [...beforePaint]) {
+        beforePaint.delete(cb)
+        cb()
+      }
+      expect(calls).toHaveLength(1)
+      expect(calls[0]!.get('n1')).toEqual({ dx: 40, dy: 35 })
+      harness.fire('pointerup', 70, 50)
+      expect(calls).toHaveLength(2)
+      expect(calls[1]).toBeUndefined()
+    } finally {
+      vi.stubGlobal('requestAnimationFrame', prevRaf)
+    }
   })
 
   it('cancelling a drag (Escape) also clears the offsets exactly once', () => {

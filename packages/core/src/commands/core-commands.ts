@@ -22,7 +22,7 @@ import { canonicalJson } from '../compile/hash.js'
 import { type Diagnostic, type DiagnosticRef } from '../diagnostics.js'
 import { PREVIEW_MODES, regionContractShapeProblems, type ControllerMode, type GraphDef, type LinkData, type NodeMode, type PreviewMode, type RegionContract, type WorkflowDocument } from '../format/document.js'
 import { NET_VIEWS_EXT_KEY, removeNetViewPositions, updateNetViewPositions, type NetViewGeometry, type NetViewPosition } from '../format/net-views.js'
-import { inputsOf, isImageAssetInput, type NodeSchema } from '../schema/model.js'
+import { allRowsOf, inputsOf, isImageAssetInput, type NodeSchema } from '../schema/model.js'
 import type { SchemaResolver } from '../schema/derive-boundary.js'
 import { buildGraphConnectivity, elabInputsOf, elaborateInterface, inGoneMember, valueKeyOf } from '../schema/elaborate.js'
 import type { Json, JsonObject } from '../format/document.js'
@@ -823,6 +823,16 @@ const graphDeleteItems: CommandDefinition = {
 // node.move {graphId, positions: {nodeId: {x,y}}}  (multi-node: one undo step per drag)
 // ---------------------------------------------------------------------------
 
+/** A deliberate move takes precedence over restoration when an open frame closes. */
+function keepMovedNeighbour(tx: TransactionBuilder, graphId: string, nodeId: string, position: { x: number; y: number }): void {
+  const current = tx.current.view.graphs[graphId]?.nodes[nodeId]?.position
+  if (current?.x === position.x && current.y === position.y) return
+  for (const [frameId, view] of Object.entries(tx.current.view.graphs[graphId]?.nodes ?? {})) {
+    if (view.frame?.neighbours?.[nodeId] !== undefined)
+      tx.remove(['view', 'graphs', graphId, 'nodes', frameId, 'frame', 'neighbours', nodeId])
+  }
+}
+
 const nodeMove: CommandDefinition = {
   id: 'node.move',
   run(doc, params, tx) {
@@ -835,6 +845,7 @@ const nodeMove: CommandDefinition = {
     for (const [nodeId, pos] of Object.entries(params.positions)) {
       if (!def.nodes[nodeId]) return [err('node.missing', `node.move: unknown node '${nodeId}'`)]
       if (!isVec2(pos)) return [err('params.invalid', `node.move: position for '${nodeId}' must be {x,y}`)]
+      keepMovedNeighbour(tx, graphId, nodeId, pos)
       const existing = tx.current.view.graphs[graphId]?.nodes[nodeId]
       if (existing) {
         tx.set(['view', 'graphs', graphId, 'nodes', nodeId, 'position'], { x: pos.x, y: pos.y })
@@ -935,6 +946,7 @@ const selectionMove: CommandDefinition = {
       if (!positions) continue
       for (const [id, pos] of Object.entries(positions)) {
         const path = paths[kind]
+        if (kind === 'nodes') keepMovedNeighbour(tx, graphId, id, pos)
         const existing = tx.current.view.graphs[graphId]?.[path]?.[id]
         if (existing) tx.set(['view', 'graphs', graphId, path, id, 'position'], { x: pos.x, y: pos.y })
         else tx.set(['view', 'graphs', graphId, path, id], { position: { x: pos.x, y: pos.y } })
@@ -966,13 +978,16 @@ const selectionMove: CommandDefinition = {
 // node.setValue {graphId, nodeId, inputId, value}
 // ---------------------------------------------------------------------------
 
-/** Whether a body holds a group whose member count is a formula, at any depth. */
-const growsByCount = (value: unknown): boolean => {
-  if (Array.isArray(value)) return value.some(growsByCount)
-  if (typeof value !== 'object' || value === null) return false
-  const row = value as { kind?: unknown; grows?: unknown }
-  if (row.kind === 'group' && typeof row.grows === 'object' && row.grows !== null && 'count' in row.grows) return true
-  return Object.values(value).some(growsByCount)
+const countGroupSchemas = new WeakMap<NodeSchema, boolean>()
+
+/** Immutable schemas need one structural scan, not a walk through widget metadata on every edit. */
+const growsByCount = (schema: NodeSchema): boolean => {
+  const cached = countGroupSchemas.get(schema)
+  if (cached !== undefined) return cached
+  const found = allRowsOf(schema.body).some((row) =>
+    row.kind === 'group' && typeof row.grows === 'object' && 'count' in row.grows)
+  countGroupSchemas.set(schema, found)
+  return found
 }
 
 /** A wire, named net or subgraph output forward that reads an address of a node. */
@@ -1021,7 +1036,7 @@ function removeWiresOfGoneMembers(
   const wires = wiresFromNode(def, nodeId)
   if (wires.length === 0) return
   const schema = commandSchemaOf(doc, node.type, context, resolve)
-  if (schema === undefined || !growsByCount(schema.body)) return
+  if (schema === undefined || !growsByCount(schema)) return
   const elaborated = elaborateInterface(schema, node, buildGraphConnectivity(def)(asNodeId(nodeId)))
   const gone = wires.filter((wire) => inGoneMember(elaborated, wire.address))
   for (const wire of gone) {
@@ -1999,7 +2014,6 @@ const viewSetAllNetsDisplay: CommandDefinition = {
 
 const viewSetSubgraphFrame: CommandDefinition = {
   id: 'view.setSubgraphFrame',
-  history: 'omit',
   run(doc, params, tx) {
     if (!isObj(params) || typeof params.graphId !== 'string' || typeof params.nodeId !== 'string' || typeof params.open !== 'boolean')
       return [err('params.invalid', 'view.setSubgraphFrame: expected graphId, nodeId and open')]
@@ -2007,10 +2021,33 @@ const viewSetSubgraphFrame: CommandDefinition = {
     const body = node && subgraphDefIdOf(node.type)
     if (!body || !doc.graphs[body]) return [err('subgraph.missing', 'view.setSubgraphFrame: expected a subgraph node')]
     const view = doc.view.graphs[params.graphId]?.nodes[params.nodeId]
-    if ((view?.frame?.open === true) === params.open) return []
+    if (params.neighbours !== undefined && (!params.open || !isObj(params.neighbours) ||
+      Object.entries(params.neighbours).some(([id, position]) => id === params.nodeId ||
+        !doc.graphs[params.graphId as string]?.nodes[id] || !isVec2(position))))
+      return [err('params.invalid', 'view.setSubgraphFrame: neighbours must be node positions while opening')]
+    if ((view?.frame?.open === true) === params.open && params.neighbours === undefined) return []
     ensureViewGraph(tx, params.graphId)
-    if (view === undefined) tx.set(['view', 'graphs', params.graphId, 'nodes', params.nodeId], { frame: { open: params.open } })
-    else tx.set(['view', 'graphs', params.graphId, 'nodes', params.nodeId, 'frame'], { ...view.frame, open: params.open })
+    const { neighbours: previous, ...frame } = view?.frame ?? {}
+    const neighbours: Record<string, Json> = {}
+    if (params.open) {
+      for (const [id, position] of Object.entries(params.neighbours ?? {})) {
+        const current = tx.current.view.graphs[params.graphId]?.nodes[id]
+        neighbours[id] = { ...(current?.position === undefined ? {} : { before: { ...current.position } }), after: position }
+        if (current === undefined) tx.set(['view', 'graphs', params.graphId, 'nodes', id], { position })
+        else tx.set(['view', 'graphs', params.graphId, 'nodes', id, 'position'], position)
+      }
+    } else {
+      for (const [id, displaced] of Object.entries(previous ?? {})) {
+        const current = tx.current.view.graphs[params.graphId]?.nodes[id]
+        if (!doc.graphs[params.graphId]?.nodes[id] || current?.position?.x !== displaced.after.x ||
+          current.position.y !== displaced.after.y) continue
+        if (displaced.before === undefined) tx.remove(['view', 'graphs', params.graphId, 'nodes', id, 'position'])
+        else tx.set(['view', 'graphs', params.graphId, 'nodes', id, 'position'], displaced.before)
+      }
+    }
+    const next = { ...frame, open: params.open, ...(Object.keys(neighbours).length === 0 ? {} : { neighbours }) }
+    if (view === undefined) tx.set(['view', 'graphs', params.graphId, 'nodes', params.nodeId], { frame: next })
+    else tx.set(['view', 'graphs', params.graphId, 'nodes', params.nodeId, 'frame'], next)
     return []
   },
 }
@@ -2117,8 +2154,10 @@ const viewSetNodeSize: CommandDefinition = {
         height: params.size.height,
       })
     }
-    if (params.position !== undefined)
+    if (params.position !== undefined) {
+      keepMovedNeighbour(tx, graphId, params.nodeId, params.position)
       tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId, 'position'], params.position)
+    }
     return []
   },
 }
@@ -2675,6 +2714,7 @@ const viewMoveGroup: CommandDefinition = {
     for (const [nodeId, pos] of Object.entries(params.positions)) {
       if (!def.nodes[nodeId]) return [err('node.missing', `view.moveGroup: unknown node '${nodeId}'`)]
       if (!isVec2(pos)) return [err('params.invalid', `view.moveGroup: position for '${nodeId}' must be {x,y}`)]
+      keepMovedNeighbour(tx, graphId, nodeId, pos)
       const existing = tx.current.view.graphs[graphId]?.nodes[nodeId]
       if (existing) {
         tx.set(['view', 'graphs', graphId, 'nodes', nodeId, 'position'], { x: pos.x, y: pos.y })

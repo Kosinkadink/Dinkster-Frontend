@@ -4,6 +4,7 @@ import { asConnectionId, asGraphDefId, asLinkId, asNodeId, asPortId, compile, di
 import type { ExecutionState } from '@dinkster/client'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics, lastRunListCounts, representedPreviewAssetForNode, withRecordedAutomaticValues, retainProvenExecution, selectedPreviewAssetForNode } from '../src/scene-overlays.js'
+import { WorkflowWorkerReceiver, WorkflowWorkerSender, type WorkflowWorkerSnapshot } from '../src/workflow-worker-snapshot.js'
 import { deriveProblemProjection, executionProblemDiagnostics } from '../src/problem-display.js'
 import type { PreviewLoader, PreviewSource } from '../src/node-previews.js'
 import { boundarySample, resolveBoundarySample } from '../../core/test/fixtures/boundary-sample.js'
@@ -2460,5 +2461,44 @@ describe('last run automatic warnings', () => {
     expect(frozen.diagnostics.map((d) => [d.code, d.message])).toEqual([
       ['automatic.default', 'Could not work out frame rate. Using the default, 24.'],
     ])
+  })
+})
+
+describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
+  it('retains per-lineage documents and unchanged input references across interleaved tab updates', () => {
+    const sender = new WorkflowWorkerSender()
+    const receiver = new WorkflowWorkerReceiver()
+    const messages: WorkflowWorkerSnapshot<{
+      readonly document: WorkflowDocument
+      readonly schemas: ReadonlyMap<string, NodeSchema>
+      readonly typeAcceptance: Readonly<Record<string, readonly string[]>>
+      readonly extra?: string
+    }>[] = []
+    const port = { postMessage: (msg: unknown) => messages.push(msg as typeof messages[number]) }
+
+    const baseDoc = boundarySample(1)
+    const docA1 = { ...baseDoc, lineage: 'tab-a' } as WorkflowDocument
+    const docB1 = { ...baseDoc, lineage: 'tab-b' } as WorkflowDocument
+    const docA2 = {
+      ...docA1,
+      view: { ...docA1.view, graphs: { ...docA1.view.graphs, [docA1.root]: { ...docA1.view.graphs[docA1.root]!, groups: {} } } },
+    } as WorkflowDocument
+    const schemas = new Map<string, NodeSchema>()
+    const acceptance = { IMAGE: ['IMAGE'] }
+
+    sender.send(port, 1, { document: docA1, schemas, typeAcceptance: acceptance, extra: 'v1' })
+    expect(receiver.receive(messages[0]!)).toEqual({ document: docA1, schemas, typeAcceptance: acceptance, extra: 'v1' })
+
+    // Switching to tab-b sends tab-b once while omitting unchanged typeAcceptance/extra.
+    sender.send(port, 2, { document: docB1, schemas, typeAcceptance: acceptance, extra: 'v1' })
+    expect(messages[1]!.input).toEqual({})
+    expect(receiver.receive(messages[1]!)).toEqual({ document: docB1, schemas, typeAcceptance: acceptance, extra: 'v1' })
+
+    // Returning to tab-a sends a compact patch against tab-a (not a full value replacement) and clears removed optional keys.
+    sender.send(port, 3, { document: docA2, schemas, typeAcceptance: acceptance })
+    expect('patch' in messages[2]!.document).toBe(true)
+    expect(messages[2]!.input).toEqual({})
+    expect(messages[2]!.removedInputKeys).toEqual(['extra'])
+    expect(receiver.receive(messages[2]!)).toEqual({ document: docA2, schemas, typeAcceptance: acceptance })
   })
 })
