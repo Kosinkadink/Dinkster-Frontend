@@ -5297,7 +5297,8 @@ export class InteractionController {
       : receiverNode?.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === g.intoPort?.port)
     const sourceBoundary = g.seeking === 'out' && hit.kind === 'boundary-pin' ? hit.bnode
       : g.boundaryRewire !== undefined ? scene.boundaryNodes.find((node) => node.side === 'inputs')
-      : g.boundarySource?.side === 'inputs' ? scene.boundaryNodes.find((node) => node.side === 'inputs') : undefined
+      : g.boundarySource?.side === 'inputs' || previousSource?.kind === 'boundary' && previousSource.side === 'inputs'
+        ? scene.boundaryNodes.find((node) => node.side === 'inputs') : undefined
     const receiverBoundary = g.seeking === 'in' && hit.kind === 'boundary-pin' ? hit.bnode
       : g.boundarySource?.side === 'outputs' ? scene.boundaryNodes.find((node) => node.side === 'outputs') : undefined
     const boundaryReceiverPin = receiverBoundary?.layout.pins.find((candidate) => candidate.portId ===

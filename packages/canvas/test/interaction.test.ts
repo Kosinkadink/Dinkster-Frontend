@@ -3396,6 +3396,42 @@ describe('small flow node wire gestures', () => {
     }
   })
 
+  it('names the boundary source when a projected moved delivery is refused', () => {
+    const schemas = new Map(['Source', 'Sink', 'Other'].map((type) => [type, parseDinksterSchema(type, {
+      schemaVersion: 2, nodeType: type, version: 1, displayName: type, interface: [],
+      body: [{ kind: type === 'Source' ? 'output' : 'input', id: 'value',
+        type: { kind: 'concrete', types: [type === 'Other' ? 'FLOAT' : 'IMAGE'] } }],
+    } as DinksterWireSchema).schema!]))
+    const document = loadDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'entered-refusal-name', root: 'root', graphs: {
+        root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: {
+          source: { id: 'source', type: 'Source', values: {} }, box: { id: 'box', type: '#sub', values: {} },
+        }, links: { feed: { id: 'feed', from: { node: 'source', port: 'value' }, to: { node: 'box', port: 'image' } } }, nets: {}, reroutes: {} },
+        sub: { id: 'sub', name: 'Tools', nextOrdinal: 1, nodes: {
+          sink: { id: 'sink', type: 'Sink', values: {} }, other: { id: 'other', type: 'Other', values: {} },
+        }, links: {}, nets: {}, reroutes: {}, boundary: { body: [
+          { kind: 'input', id: 'image', binds: { kind: 'port', node: 'sink', port: 'value' } },
+        ] } },
+      }, view: { graphs: { sub: { nodes: {
+        sink: { position: { x: 400, y: 100 } }, other: { position: { x: 800, y: 100 } },
+      } } } },
+    }).document!
+    const resolve = documentResolver(document, (type) => schemas.get(type))
+    const scene = buildScene({ document, graphId: 'sub', resolve, tokens: defaultTokens,
+      measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }),
+      occurrence: { owner: { instancePath: [], node: asNodeId('box') }, plannerAvailable: true } })
+    const sink = scene.nodes.find((node) => node.id === 'sink')!
+    const other = scene.nodes.find((node) => node.id === 'other')!
+    let pin: Parameters<NonNullable<InteractionHost['onLinkDropRefused']>>[1] | undefined
+    const harness = interactionHarness(scene, { onLinkDropRefused: (_code, refusedPin) => { pin = refusedPin } })
+    const y = (node: SceneNode) => node.y + node.layout.pins.find((pin) => pin.direction === 'in')!.y
+    harness.fire('pointerdown', sink.x, y(sink))
+    harness.fire('pointermove', other.x, y(other))
+    harness.fire('pointerup', other.x, y(other))
+    expect(pin).toMatchObject({ sourceName: 'Inputs', receiverName: 'Other', inputName: 'value' })
+    harness.controller.dispose()
+  })
+
   it.each([
     ['dinkster.utilities.or_else', 'values.2', 'PrimitiveInt', false],
     ['dinkster.utilities.or_else', 'values.2', 'EmptyImage', true],
