@@ -36,6 +36,44 @@ const document = (): WorkflowDocument => ({
 })
 
 describe('subgraph lifecycle app plans', () => {
+  it.each([false, true].flatMap((background) => ([1, 2] as const).map((level) => ({ background, level }))))('undoes Boundary Remove through frame navigation without changing the open state ($background, depth: $level)', async ({ background, level }) => {
+    const app = createWorkflowApp(['Boundary sample', 'ImageSource', 'MaskSource', 'FloatSource', 'IntSource', 'StringSource', 'NumberSink']
+      .map((type) => resolveBoundarySample(type)!).filter(Boolean))
+    try {
+      const sample = boundarySample(level)
+      const initial: WorkflowDocument = { ...sample, graphs: { ...sample.graphs, root: {
+        ...sample.graphs.root!, links: { ...sample.graphs.root!.links, wire: {
+          id: 'wire' as never, from: { node: 'imageA' as never, port: 'image' as never },
+          to: { node: 'first' as never, port: 'image' as never },
+        } },
+      } } }
+      expect(await app.openDocument(initial, 'Boundary history')).toEqual([])
+      const tab = app.activeTab()!
+      const dispatch = async (command: string, params: Json) => {
+        const invocation = { command, params }
+        expect((await (background ? app.dispatchEditInBackground(tab, invocation) : app.dispatchTo(tab, invocation))).ok).toBe(true)
+      }
+      const definition = level === 1 ? 'detail' : 'portrait'
+      await dispatch('boundary.unbind', { graphId: definition, side: 'inputs', itemId: 'image', removeItem: true })
+      const removed = tab.store.doc.graphs
+      for (const open of [true, false, true])
+        await dispatch('view.setSubgraphFrame', { graphId: 'root', nodeId: 'first', open })
+      expect(tab.store.doc.graphs.root!.links.wire).toBeUndefined()
+      expect(tab.store.undo()).toBe(true)
+      expect(tab.store.doc.graphs.root!.links.wire).toEqual(initial.graphs.root!.links.wire)
+      expect(boundaryItems(tab.store.doc.graphs[definition]!.boundary, 'inputs').some((item) => item.id === 'image')).toBe(true)
+      expect(tab.store.doc.view.graphs.root!.nodes.first!.frame?.open).toBe(true)
+      await dispatch('view.setSubgraphFrame', { graphId: 'root', nodeId: 'first', open: false })
+      expect(tab.store.redo()).toBe(true)
+      expect(tab.store.doc.graphs).toEqual(removed)
+      expect(tab.store.doc.view.graphs.root!.nodes.first!.frame?.open).toBe(false)
+      expect(tab.store.undo()).toBe(true)
+      expect(tab.store.doc.graphs.root!.links.wire).toEqual(initial.graphs.root!.links.wire)
+      expect(tab.store.doc.view.graphs.root!.nodes.first!.frame?.open).toBe(false)
+      expect(loadDocument(tab.store.doc).diagnostics).toEqual([])
+    } finally { app.dispose() }
+  })
+
   it.each([false, true].flatMap((background) => [false, true, 'near'].map((obstacle) => ({ background, obstacle }))))('nested openings clear ancestor neighbours and retain their original placements ($background, obstacle: $obstacle)', async ({ background, obstacle }) => {
     const preview: NodeSchema = { ...schema, type: 'Preview', body: [
       { kind: 'input', id: 'source', type: { kind: 'concrete', name: 'STRING' }, optional: false },
@@ -109,9 +147,8 @@ describe('subgraph lifecycle app plans', () => {
       expect(tab.store.doc.view.graphs.root!.nodes.unlinked!.position).toEqual({ x: 700, y: 93 })
       expect(tab.store.doc.view.graphs.root!.nodes.above!.position).toEqual({ x: 500, y: 93 })
       const first = tab.store.doc
-      expect(tab.store.undo()).toBe(true)
-      expect(tab.store.doc.view.graphs.root!.nodes).toEqual(initial)
-      expect(tab.store.redo()).toBe(true)
+      expect(tab.store.undo()).toBe(false)
+      expect(tab.store.redo()).toBe(false)
       expect(tab.store.doc).toEqual(first)
       if (obstacle) {
         await toggle('first', false)
@@ -181,9 +218,8 @@ describe('subgraph lifecycle app plans', () => {
       // Inputs has a 140px minimum width and clears the left edge by the normal 20px gap.
       expect(opened.inputs!.position).toEqual({ x: 40, y: 400 })
       expect(tab.store.doc.view.graphs.outer!.nodes.frame!.position).toEqual({ x: 200, y: 200 })
-      expect(tab.store.undo()).toBe(true)
-      expect(boundary()).toEqual(initial)
-      expect(tab.store.redo()).toBe(true)
+      expect(tab.store.undo()).toBe(false)
+      expect(tab.store.redo()).toBe(false)
       expect(boundary()).toEqual(opened)
       expect(loadDocument(JSON.parse(JSON.stringify(tab.store.doc))).diagnostics).toEqual([])
       await dispatch('view.setSubgraphFrame', { graphId: 'outer', nodeId: 'frame', open: false })
@@ -243,7 +279,7 @@ describe('subgraph lifecycle app plans', () => {
     } finally { app.dispose() }
   })
 
-  it.each([false, true])('opening makes room in one undo and closing restores only untouched neighbours (background: %s)', async (background) => {
+  it.each([false, true])('opening makes room outside history and closing restores only untouched neighbours (background: %s)', async (background) => {
     const app = createWorkflowApp([schema])
     try {
       const loaded = loadDocument({
@@ -280,9 +316,8 @@ describe('subgraph lifecycle app plans', () => {
       expect(opened.bottom!.position!.y).toBeGreaterThan(650)
       expect(opened.bottom!.position!.x).toBe(400)
       expect(opened.untouched).toEqual(initial.untouched)
-      expect(tab.store.undo()).toBe(true)
-      expect(tab.store.doc.view.graphs.root!.nodes).toEqual(initial)
-      expect(tab.store.redo()).toBe(true)
+      expect(tab.store.undo()).toBe(false)
+      expect(tab.store.redo()).toBe(false)
       expect(tab.store.doc.view.graphs.root!.nodes).toEqual(opened)
       const envelope = serializeSelection(tab.store.doc, 'root', { nodes: ['frame'], reroutes: [] })!
       const pasted = planClipboardPaste(tab.store.doc, 'root', envelope, { x: 1600, y: 800 }, tab.store.allocationActor)!
@@ -290,7 +325,6 @@ describe('subgraph lifecycle app plans', () => {
       await dispatch('view.setSubgraphFrame', { graphId: 'root', nodeId: pasted.nodeIds[0]!, open: false })
       expect(tab.store.doc.view.graphs.root!.nodes.right!.position).toEqual(opened.right!.position)
       expect(tab.store.doc.view.graphs.root!.nodes.bottom!.position).toEqual(opened.bottom!.position)
-      expect(tab.store.undo()).toBe(true)
       expect(tab.store.undo()).toBe(true)
       await dispatch('selection.move', { graphId: 'root', nodes: { bottom: { ...opened.bottom!.position! } } })
       // Returning a deliberately moved node to its displaced position still keeps the user's placement.
@@ -303,8 +337,11 @@ describe('subgraph lifecycle app plans', () => {
       expect(closed.frame!.position).toEqual(initial.frame!.position)
       expect(closed.frame!.frame?.open).toBe(false)
       expect(tab.store.undo()).toBe(true)
-      expect(tab.store.doc.view.graphs.root!.nodes.bottom!.position).toEqual(opened.bottom!.position)
-      expect(tab.store.doc.view.graphs.root!.nodes.frame!.frame?.open).toBe(true)
+      expect(tab.store.doc.view.graphs.root!.nodes.right!.position).toEqual({ x: 1100, y: 300 })
+      expect(tab.store.doc.view.graphs.root!.nodes.frame!.frame?.open).toBe(false)
+      expect(tab.store.undo()).toBe(true)
+      expect(tab.store.doc.view.graphs.root!.nodes.right!.position).toEqual(opened.right!.position)
+      expect(tab.store.doc.view.graphs.root!.nodes.frame!.frame?.open).toBe(false)
     } finally { app.dispose() }
   })
 

@@ -80,7 +80,8 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
       if (growth.length > 0) {
         const leading = command.command === 'batch'
           ? (command.params as JsonObject)['invocations'] as readonly Json[] : [command as unknown as Json]
-        command = { ...command, command: 'batch', params: { invocations: [...leading, ...growth] as unknown as Json[] } }
+        command = { ...command, command: command.command === 'view.setSubgraphFrame' ? 'view.navigate' : 'batch',
+          params: { invocations: [...leading, ...growth] as unknown as Json[] } }
         result = createStore().dispatch(command)
       }
     }
@@ -93,7 +94,8 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
   let analysis: WorkflowEditAnalysis | undefined
   if (input.analyzeEdit && result.forward.length > 0) {
     if (sameExecutionDocument(input.document, result.doc)) {
-      analysis = { parts: [], beforeNumberFixes: [], afterNumberFixes: [] }
+      analysis = { parts: [], beforeNumberFixes: [], afterNumberFixes: [],
+        ...(invocation === requested ? {} : { edit: { invocation, numberFixes: [] } }) }
       return { ok: true, forward: result.forward, inverse: result.inverse, diagnostics: result.diagnostics, analysis }
     }
     const schemas = input.actionSchemasAvailable === false ? new Map<string, NodeSchema>() : input.schemas
