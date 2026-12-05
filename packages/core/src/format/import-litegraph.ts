@@ -1106,9 +1106,11 @@ function historicalSourcesOf(
       const stored = node['widgets_values_named'] ?? node['widgets_values']
       const holdsValues = Array.isArray(stored) ? stored.length > 0 : object(stored) && Object.keys(stored).length > 0
       // An unknown historical input may be a widget, shifting every later
-      // position. Named values do not have that ambiguity.
-      const unknownPositions = Array.isArray(stored) && rule.migration?.historicalInputs.some((id) =>
-        !copiedInputs.get(rule.from)?.has(id) && !marked.has(id)) === true
+      // position. Mapping order does not declare historical widget order.
+      // Named values do not have either ambiguity.
+      const unknownPositions = Array.isArray(stored) && (rule.migration === undefined
+        ? [...(copiedInputs.get(rule.from)?.values() ?? [])].filter((input) => input.widget !== undefined).length > 1
+        : rule.migration.historicalInputs.some((id) => !copiedInputs.get(rule.from)?.has(id) && !marked.has(id)))
       if (holdsValues && (unknownPositions ||
         marks === 0 && ![...(copiedInputs.get(rule.from)?.values() ?? [])].some((input) => input.widget !== undefined)))
         unmarked.set(`${graphId}:n${String(node['id'])}`, stored!)

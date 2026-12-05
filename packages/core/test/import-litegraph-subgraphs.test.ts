@@ -71,6 +71,28 @@ describe('LiteGraph subgraphs', () => {
     expect(boundaryItems(body.boundary, 'outputs')[0]!.binds).toEqual({ kind: 'port', node: 'n1', port: 'newResult' })
     expect(prompt(result.document!, targetResolve)['n10.n1']!.inputs).toEqual({ newValue: 19 })
     expect(raw).toEqual(original)
+
+    const multiple: NodeSchema = { ...target, body: [
+      { kind: 'input', id: 'newOther', type: { kind: 'concrete', name: 'INT' }, optional: false,
+        widget: { widgetType: 'INT', options: {} } }, ...target.body,
+    ] }
+    for (const widgets of [[640, 384], { value: 640, other: 384 }]) {
+      const imported = importLitegraph({ nodes: [{ id: 1, type: 'Relay', widgets_values: widgets }], links: [] },
+        (type) => type === multiple.type ? multiple : undefined, undefined, [{ schema: multiple, rule: {
+          from: 'Relay', cases: [{ to: multiple.type, inputs: {
+            newOther: { kind: 'copy', input: 'other' }, newValue: { kind: 'copy', input: 'value' },
+          }, outputs: { newResult: 'result' } }],
+        } }])
+      if (Array.isArray(widgets)) {
+        expect(imported.document!.graphs.g0!.nodes.n1).toMatchObject({ type: 'Relay', values: {},
+          ext: { 'importer.rawWidgetValues': [640, 384], 'importer.unmarkedWidgets': true } })
+        expect(imported.diagnostics.map((item) => item.code)).toContain('import.translation.unmarkedWidgets')
+      } else {
+        expect(imported.document!.graphs.g0!.nodes.n1).toMatchObject({ type: multiple.type,
+          values: { newValue: 640, newOther: 384 } })
+        expect(imported.diagnostics).toEqual([])
+      }
+    }
   })
 
   it('keeps an obsolete exposed input unbound without breaking valid boundary inputs', () => {
