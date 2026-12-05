@@ -385,9 +385,17 @@ describe('dynamic.specializeSlot', () => {
     expect(dynOf(store, 'n1')).toEqual({ model: { selected: 'lora' } })
   })
 
-  it('refuses clearing the current input kind', () => {
+  it('explains refused input kind changes without exposing internal addresses', () => {
     const store = makeStore(doc({ g0: graph({ id: 'g0', nodes: { n1: node('n1', { dynamic: { model: { selected: 'lora' } } }) } }) }))
     expect(store.dispatch({ command: 'dynamic.specializeSlot', params: { graphId: 'g0', nodeId: 'n1', construct: 'model', variant: null } }).ok).toBe(false)
+    for (const [graphId, nodeId, message] of [
+      ['missing-workflow-id', 'n1', 'Could not change the input kind because this workflow is no longer available.'],
+      ['g0', '[frame]/missing-node-id', 'Could not change the input kind because this node is no longer available.'],
+    ] as const) {
+      const outcome = store.dispatch({ command: 'dynamic.specializeSlot', params: { graphId, nodeId, construct: 'model', variant: 'other' } })
+      expect(outcome.ok).toBe(false)
+      expect(outcome.diagnostics.map((diagnostic) => diagnostic.message)).toEqual([message])
+    }
     expect(dynOf(store, 'n1')).toEqual({ model: { selected: 'lora' } })
   })
 
