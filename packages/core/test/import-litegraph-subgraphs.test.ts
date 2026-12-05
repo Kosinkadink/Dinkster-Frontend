@@ -51,6 +51,28 @@ const prompt = (document: WorkflowDocument, resolver = resolve) => {
 }
 
 describe('LiteGraph subgraphs', () => {
+  it('resolves renamed boundary ports before replacing nodes without retained source schemas', () => {
+    const target: NodeSchema = { ...schema, type: 'NativeRelay', body: [
+      { kind: 'input', id: 'newValue', type: { kind: 'concrete', name: 'INT' }, optional: false,
+        widget: { widgetType: 'INT', options: {}, default: 5 } },
+      { kind: 'output', id: 'newResult', type: { kind: 'concrete', name: 'INT' } },
+    ] }
+    const targetResolve = (type: string) => type === target.type ? target : undefined
+    const raw = { nodes: [instance(10)], links: [], definitions: { subgraphs: [definition()] } }
+    const original = structuredClone(raw)
+    const result = importLitegraph(raw as JsonObject, targetResolve, undefined, [{ schema: target, rule: {
+      from: 'Relay', cases: [{ to: target.type,
+        inputs: { newValue: { kind: 'copy', input: 'value' } }, outputs: { newResult: 'result' } }],
+    } }])
+    expect(result.diagnostics).toEqual([])
+    const body = result.document!.graphs.inner!
+    expect(body.nodes.n1).toMatchObject({ type: 'NativeRelay', values: { newValue: 7 } })
+    expect(boundaryItems(body.boundary, 'inputs')[0]!.binds).toEqual({ kind: 'port', node: 'n1', port: 'newValue' })
+    expect(boundaryItems(body.boundary, 'outputs')[0]!.binds).toEqual({ kind: 'port', node: 'n1', port: 'newResult' })
+    expect(prompt(result.document!, targetResolve)['n10.n1']!.inputs).toEqual({ newValue: 19 })
+    expect(raw).toEqual(original)
+  })
+
   it('keeps an obsolete exposed input unbound without breaking valid boundary inputs', () => {
     const raw = { nodes: [instance(10)], links: [], definitions: { subgraphs: [{
       ...definition(),

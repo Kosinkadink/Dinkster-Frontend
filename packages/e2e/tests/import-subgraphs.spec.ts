@@ -20,6 +20,7 @@ const subgraphChildren = (doc: any): Record<string, string[]> => Object.fromEntr
 ]))
 
 async function enterInstance(page: Page, id: string): Promise<void> {
+  await page.waitForFunction((id) => window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === id), id)
   await page.evaluate((id) => {
     const renderer = window.__dinksterTest!.renderer!
     const node = renderer.getScene().nodes.find((candidate) => candidate.id === id)!

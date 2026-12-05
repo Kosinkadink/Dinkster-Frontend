@@ -1072,8 +1072,11 @@ function historicalSourcesOf(
           value: { ...group.value, id: name }, keys: { ...group.keys, prefix: name } })
       }
     }
-    if (rule.migration === undefined && groups.size === 0 &&
-      !rule.cases.some((branch) => Object.values(branch.inputFamilies ?? {}).some((mapping) => mapping.kind === 'members'))) continue
+    if (rule.migration === undefined && groups.size === 0 && !rule.cases.some((branch) =>
+      Object.values(branch.inputFamilies ?? {}).some((mapping) => mapping.kind === 'members') ||
+      Object.entries(branch.inputs ?? {}).some(([id, mapping]) =>
+        (mapping.kind === 'copy' || mapping.kind === 'value') && mapping.input !== id) ||
+      Object.entries(branch.outputs ?? {}).some(([id, source]) => source !== id))) continue
     rules.set(source, rule)
     copiedInputs.set(source, fields)
     copiedGroups.set(source, [...groups.values()])
