@@ -4906,8 +4906,10 @@ export class CanvasRenderer {
     // Out-of-scope nodes dim during a partial-execution preview.
     const mode = node.node.mode ?? 'active'
     let alpha = mode === 'muted' || mode === 'bypassed' ? canvasPaintTokens.node.modeOpacity : 1
-    alpha *= this.nodePresentationForPaint(node.id).opacity
-    if ((this.scopeHighlight && !this.scopeHighlight.nodes.has(node.id)) || this.inactiveNodes?.has(node.id)) alpha *= SCOPE_DIM
+    const presentationOpacity = this.nodePresentationForPaint(node.id).opacity
+    alpha *= presentationOpacity
+    const scopeDimmed = (this.scopeHighlight !== undefined && !this.scopeHighlight.nodes.has(node.id)) || this.inactiveNodes?.has(node.id) === true
+    if (scopeDimmed) alpha *= SCOPE_DIM
     ctx.globalAlpha = alpha
 
     // Body/header colors are pre-mixed into one opaque color so mode alpha is
@@ -4916,6 +4918,13 @@ export class CanvasRenderer {
     const repeatFrame = node.frame !== undefined && node.regionKind === 'repeat'
     ctx.beginPath()
     ctx.roundRect(node.x, node.y, l.width, l.height, t.cornerRadius)
+    if (scopeDimmed) {
+      // Dim against a solid canvas ground, not the wires behind the node.
+      ctx.globalAlpha = presentationOpacity
+      ctx.fillStyle = t.colors.canvasBackground
+      ctx.fill()
+      ctx.globalAlpha = alpha
+    }
     ctx.fillStyle = unrecognized || node.frame === undefined
       ? this.nodeBodyFill(sceneNode)
       : repeatFrame
