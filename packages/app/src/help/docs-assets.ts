@@ -6,7 +6,7 @@ const mediaDimensions = (url: string, mediaType: string, signal: AbortSignal): P
     const media = mediaType.startsWith('image/') ? new Image() : document.createElement('video')
     const cleanup = () => {
       media.removeEventListener('load', loaded)
-      media.removeEventListener('loadedmetadata', loaded)
+      media.removeEventListener('loadeddata', loaded)
       media.removeEventListener('error', failed)
       signal.removeEventListener('abort', aborted)
       media.removeAttribute('src')
@@ -22,10 +22,10 @@ const mediaDimensions = (url: string, mediaType: string, signal: AbortSignal): P
       resolve({ width, height })
     }
     media.addEventListener('load', loaded)
-    media.addEventListener('loadedmetadata', loaded)
+    media.addEventListener('loadeddata', loaded)
     media.addEventListener('error', failed)
     signal.addEventListener('abort', aborted, { once: true })
-    if (media instanceof HTMLVideoElement) media.preload = 'metadata'
+    if (media instanceof HTMLVideoElement) media.preload = 'auto'
     media.src = url
   })
 
