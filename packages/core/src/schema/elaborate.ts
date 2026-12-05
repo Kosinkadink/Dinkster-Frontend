@@ -3114,6 +3114,7 @@ function elaboratePass(
       id: row.id,
       type: slotTypeOf(row),
       optional: true,
+      ...(row.acceptsEdits ? { acceptsEdits: true as const } : {}),
       displayName: label,
       ...(tooltip !== undefined ? { tooltip } : {}),
     }

@@ -640,6 +640,8 @@ export interface InputSpec extends PortSpecBase {
   /** The execution accepts storage-backed values directly (wire 39); true or omitted. */
   readonly acceptsStorage?: true
   readonly acceptsStream?: true
+  /** The execution consumes recorded media edits without materializing them first. */
+  readonly acceptsEdits?: true
   /** Consume a whole list of the declared type without element mapping or wrapping. */
   readonly acceptsList?: true
   /** The engine derives one value from this seed for each enclosing round. */
@@ -1003,6 +1005,8 @@ export interface TypeChoiceSpec {
   /** Rows every variant has. */
   readonly rows: readonly BodyRow[]
   readonly required: boolean
+  /** The selected input consumes recorded media edits without materializing them first. */
+  readonly acceptsEdits?: true
   /** Node-level type variable bound by the chosen variant. */
   readonly typeVariable?: string
   /** The variant used while the node stores none. */
