@@ -54,11 +54,12 @@ export function initializeBoundaryViews(
   for (const graphId of graphIds) {
     if (!document.graphs[graphId]?.boundary) continue
     const boundary = document.view.graphs[graphId]?.boundary
-    if (boundary?.inputs && boundary.outputs) continue
+    if (boundary?.inputs?.width !== undefined && boundary.outputs) continue
     const positions = positionsFor(document, graphId)
     if (!tx.current.view.graphs[graphId]) tx.set(['view', 'graphs', graphId], { nodes: {} })
     tx.set(['view', 'graphs', graphId, 'boundary'], {
-      inputs: boundary?.inputs ?? positions.inputs,
+      inputs: boundary?.inputs === undefined ? positions.inputs : { ...positions.inputs, ...boundary.inputs,
+        ...(boundary.inputs.width === undefined && positions.inputs.width !== undefined ? { width: positions.inputs.width } : {}) },
       outputs: boundary?.outputs ?? positions.outputs,
     } as unknown as Json)
   }
@@ -578,8 +579,12 @@ export class DocumentStore implements DocumentStoreContract {
         const changedGraphs = new Set(Object.keys(tx.current.graphs).filter((id) =>
           tx.current.graphs[id] !== this.doc.graphs[id] ||
           tx.current.view.graphs[id] !== this.doc.view.graphs[id]))
-        // A changed definition can resize its instances in enclosing graphs.
+        // Definitions resize their enclosing instances; edited instances resize entered panels.
         for (const changed of changedGraphs) {
+          for (const node of Object.values(tx.current.graphs[changed]?.nodes ?? {})) {
+            const child = subgraphDefIdOf(node.type)
+            if (child !== undefined && node !== this.doc.graphs[changed]?.nodes[node.id]) changedGraphs.add(child)
+          }
           for (const graph of Object.values(tx.current.graphs)) {
             if (Object.values(graph.nodes).some((node) => subgraphDefIdOf(node.type) === changed)) changedGraphs.add(graph.id)
           }
@@ -588,6 +593,18 @@ export class DocumentStore implements DocumentStoreContract {
           this.boundaryPositionsFor!(this.doc.graphs[graphId]?.boundary ? this.doc : candidate, graphId), [...changedGraphs])
         for (const op of initialized.forward) {
           if (op.op !== 'remove') tx.set(op.path, op.value as Json)
+        }
+        for (const graphId of changedGraphs) {
+          const panel = tx.current.view.graphs[graphId]?.boundary?.inputs
+          if (panel?.width === undefined) continue
+          const measured = this.boundaryPositionsFor(tx.current, graphId).inputs
+          if (measured.width === undefined) continue
+          const previous = this.doc.graphs[graphId]?.boundary === undefined ? undefined
+            : this.doc.view.graphs[graphId]?.boundary?.inputs?.position ?? this.boundaryPositionsFor(this.doc, graphId).inputs.position
+          const moved = previous !== undefined && (previous.x !== panel.position.x || previous.y !== panel.position.y)
+          const next = { ...panel, position: moved ? panel.position : measured.position, width: measured.width }
+          if (!jsonSameValue(panel as unknown as Json, next as unknown as Json))
+            tx.set(['view', 'graphs', graphId, 'boundary', 'inputs'], next as unknown as Json)
         }
       }
     } catch (e) {

@@ -868,6 +868,8 @@ export type BoundarySide = 'inputs' | 'outputs'
  */
 export interface BoundaryNodeViewState {
   readonly position: Vec2
+  /** Measured width at this position; Inputs keeps its pin-side edge as rows grow. */
+  readonly width?: number
   readonly ext?: ExtData
 }
 

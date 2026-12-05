@@ -1422,7 +1422,7 @@ export function boundaryPositions(input: BuildSceneInput): ReturnType<BoundaryPo
   const scene = buildScene(input)
   const position = (side: 'inputs' | 'outputs') => {
     const panel = scene.boundaryNodes.find((node) => node.side === side)!
-    return { position: { x: panel.x, y: panel.y } }
+    return { position: { x: panel.x, y: panel.y }, width: panel.layout.width }
   }
   return { inputs: position('inputs'), outputs: position('outputs') }
 }
@@ -2907,6 +2907,7 @@ export function buildScene(input: BuildSceneInput): Scene {
     const viewBoundary = graphView?.boundary
     const inputsPos = { ...(viewBoundary?.inputs?.position ?? { x: minX - BOUNDARY_GAP - inputsLayout.width, y: minY }) }
     const outputsPos = { ...(viewBoundary?.outputs?.position ?? { x: maxX + BOUNDARY_GAP, y: minY }) }
+    if (viewBoundary?.inputs?.width !== undefined) inputsPos.x += viewBoundary.inputs.width - inputsLayout.width
     for (const [position, layout, side] of [[inputsPos, inputsLayout, 'inputs'], [outputsPos, outputsLayout, 'outputs']] as const) {
       const nearby = reroutes.filter((point) => point.y >= position.y - REROUTE_RADIUS &&
         point.y <= position.y + layout.height + REROUTE_RADIUS)
