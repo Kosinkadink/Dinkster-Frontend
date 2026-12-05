@@ -1,4 +1,4 @@
-import { createSignal, createUniqueId } from 'solid-js'
+import { createSignal, createUniqueId, Show } from 'solid-js'
 import {
   createPageLoad,
   ProductButton,
@@ -11,6 +11,9 @@ import {
   ProductProjectSection,
   ProductProjectsView,
   ProductSection,
+  ProductPanelMessage,
+  ProductTile,
+  ProductTileGrid,
 } from '../src/index.js'
 
 export function PageLoadingGallery(props: { activity: string }) {
@@ -90,6 +93,20 @@ export function PageLoadingGallery(props: { activity: string }) {
             </p>
           )}
         </ProductPageAnswer>
+      </ProductSection>
+      <ProductSection title="Independent project sections">
+        <ProductProjectSection title="Workflows" viewport>
+          <Show when={page.value()} fallback={<ProductPanelMessage message={page.error() ? 'Could not read workflows' : 'Reading workflows'} />}>
+            <ProductTileGrid size="wide">
+              <ProductTile label="Evening study" caption="Evening study" empty={<>Workflow</>} onClick={() => {}} />
+              <ProductTile label="Lighting study" caption="Lighting study" empty={<>Workflow</>} onClick={() => {}} />
+              <ProductTile label="Material study" caption="Material study" empty={<>Workflow</>} onClick={() => {}} />
+            </ProductTileGrid>
+          </Show>
+        </ProductProjectSection>
+        <ProductProjectSection title="Latest outputs">
+          <ProductPanelMessage message="No outputs yet" />
+        </ProductProjectSection>
       </ProductSection>
     </>
   )

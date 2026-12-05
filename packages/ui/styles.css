@@ -1278,6 +1278,8 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-description:has(> .dinkster-inline-problem) { display: flex; min-width: 0; }
 .dinkster-description > .dinkster-inline-problem { min-width: 0; margin-inline-start: var(--dinkster-space-8); }
 .dinkster-project-section { display: grid; gap: var(--dinkster-space-12); min-width: 0; }
+.dinkster-project-section[data-viewport] { grid-template-rows: auto 240px; }
+.dinkster-project-section-viewport { min-width: 0; min-height: 0; overflow: auto; }
 .dinkster-project-section-header { display: flex; align-items: center; justify-content: space-between; gap: var(--dinkster-space-12); min-height: var(--dinkster-control-compact-height); }
 .dinkster-installation-restart { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--dinkster-space-12); padding-top: var(--dinkster-space-12); border-top: var(--dinkster-border-width) solid var(--dinkster-border-subtle); }
 .dinkster-project-section-title { margin: 0; color: var(--dinkster-text-secondary); font-size: var(--dinkster-type-section-size); line-height: var(--dinkster-type-section-line); font-weight: var(--dinkster-weight-regular); }

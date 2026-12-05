@@ -2,6 +2,7 @@ import {
   For,
   Index,
   Show,
+  children,
   createContext,
   createEffect,
   createMemo,
@@ -631,18 +632,24 @@ export function ProductProjectSection(props: {
   title: string
   aside?: JSX.Element
   asideAfterTitle?: boolean
+  /** Independent late rows scroll in their place instead of moving the next section. */
+  viewport?: boolean
   children?: JSX.Element
 }) {
   const id = createUniqueId()
+  const content = children(() => props.children)
   return (
-    <section class="dinkster-project-section" aria-labelledby={id}>
+    <section class="dinkster-project-section" aria-labelledby={id} data-viewport={props.viewport ? '' : undefined}>
       <header class="dinkster-project-section-header" data-aside={props.asideAfterTitle ? 'after-title' : undefined}>
         <h3 id={id} class="dinkster-project-section-title">
           {props.title}
         </h3>
         {props.aside}
       </header>
-      {props.children}
+      <Show when={props.viewport} fallback={content()}>
+        <div class="dinkster-project-section-viewport" tabindex="0">{content()}</div>
+        <ProductScrollbar />
+      </Show>
     </section>
   )
 }
