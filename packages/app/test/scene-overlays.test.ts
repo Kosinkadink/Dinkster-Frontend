@@ -2537,12 +2537,12 @@ describe('formula-mirrored non-inline completed output summary', () => {
 
     const completed = exec({
       nodes: { latList: { state: 'done', outputs: { list: { typeId: 'list<LATENT>', length: 1 } } } },
-      outputs: { latList: { list: { typeId: 'list<LATENT>', length: 1, elements: [{ typeId: 'LATENT', meta: { shape: [1, 4, 8, 8] } }] } } },
+      outputs: { latList: { list: { typeId: 'list<LATENT>', length: 1, elements: [{ typeId: 'LATENT', meta: { shape: [1, 4, 8, 12] } }] } } },
     })
     const afterRun = deriveSceneOverlays({
       ...base, scene: viewed, exec: completed, doc, graphId: 'root', def: doc.graphs.root,
       resolveSchema: resolve, mirrorPreviews: true, frozen: false, exactProducer: () => true,
     })
-    expect(afterRun.outputTexts['latList']).toEqual({ text: '1 latent (1 x 4 x 8 x 8)' })
+    expect(afterRun.outputTexts['latList']).toEqual({ text: '1 latent (12 x 8 latent cells)', summary: true })
   })
 })

@@ -3015,6 +3015,11 @@ describe('node chrome paint on the live renderer', () => {
     expect(caption('one\r\ntwo\n')).toEqual(['2 lines'])
     expect(caption(long)).toEqual(['1 line'])
     expect(caption('')).toEqual(['empty'])
+    const summary = paintWith(scene, (renderer) => renderer.setNodeOutputTexts({
+      [node.id]: { text: '1 latent', summary: true },
+    })).filter((call) => call.method === 'fillText').map((call) => call.args[0])
+    expect(summary).toContain('1 latent')
+    expect(summary).not.toContain('1 line')
     const { ctx, calls } = recordingCtx()
     const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
     renderer.setScene({ ...scene, nodes: scene.nodes.map((item) => item.id === node.id

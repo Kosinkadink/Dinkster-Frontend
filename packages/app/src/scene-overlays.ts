@@ -81,6 +81,7 @@ import {
   inputsOf,
 } from '@dinkster/core'
 import { imageAssetRefsOf, type DinksterValuesClient, type ExecutionLogEntry, type ExecutionState } from '@dinkster/client'
+import { pictureDescriptorFacts } from './video-frames.js'
 import { deriveCompanions, liveExactnessFor, recordedProducerDisplay } from './companion-display.js'
 import { displayCompanionSources, type DisplayCompanionSnapshot } from './display-companion-sources.js'
 import { projectExecutionNodeStates, projectRegionIterationLabels } from './execution-projection.js'
@@ -714,7 +715,11 @@ const kindNoun = (typeId: string): string => {
   return leaf.replaceAll('_', ' ').toLowerCase()
 }
 
-const shapeFromMeta = (meta: unknown): string | undefined => {
+const shapeFromMeta = (typeId: string, meta: unknown): string | undefined => {
+  if (typeId === 'LATENT') {
+    const facts = pictureDescriptorFacts({ typeId, meta })
+    return facts === undefined ? undefined : `${facts.width} x ${facts.height} latent cells`
+  }
   if (typeof meta !== 'object' || meta === null) return undefined
   const shape = (meta as { readonly shape?: unknown }).shape
   if (!Array.isArray(shape) || shape.length === 0 || !shape.every((dim) => typeof dim === 'number')) return undefined
@@ -735,12 +740,12 @@ const formatRecordedNonInlineSummary = (
     const shapes = elements === undefined || elements.length === 0
       ? undefined
       : new Set(elements.map((item) =>
-        typeof item === 'object' && item !== null ? shapeFromMeta((item as { readonly meta?: unknown }).meta) : undefined))
+        typeof item === 'object' && item !== null ? shapeFromMeta(inner, (item as { readonly meta?: unknown }).meta) : undefined))
     const sharedShape = shapes !== undefined && shapes.size === 1 ? [...shapes][0] : undefined
     return sharedShape === undefined ? `${count} ${noun}` : `${count} ${noun} (${sharedShape})`
   }
   const noun = kindNoun(summary.typeId)
-  const shape = shapeFromMeta(summary.meta) ?? shapeFromMeta(detailObj?.meta)
+  const shape = shapeFromMeta(summary.typeId, summary.meta) ?? shapeFromMeta(summary.typeId, detailObj?.meta)
   return shape === undefined ? noun : `${noun} (${shape})`
 }
 
@@ -1366,6 +1371,7 @@ export function deriveSceneOverlays(args: {
         .filter((output) => output.spec.mirror !== undefined && output.kept === undefined && output.wireable !== false)
       const ownIds = previewRuntimeIdsOf(n.id)
       let staleSummary = false
+      let hasSummary = false
       const lines = outputs.flatMap((output) => {
         const recorded = previewProducerValue(output.address.port)
         const value = recorded !== undefined ? recorded : estimate?.outputs[output.address.port]
@@ -1376,13 +1382,18 @@ export function deriveSceneOverlays(args: {
         if (!draftAffected.has(n.id)) {
           const summary = recordedNonInlineSummary(exec, ownIds, output.address.port, args.frozen, exactPreviewProducer)
           if (summary !== undefined) {
+            hasSummary = true
             if (summary.stale === true) staleSummary = true
             return [outputs.length === 1 ? summary.text : `${output.spec.displayName ?? output.spec.id}: ${summary.text}`]
           }
         }
         return []
       })
-      if (lines.length > 0) outputTexts[n.id] = staleSummary ? { text: lines.join('\n'), stale: true } : { text: lines.join('\n') }
+      if (lines.length > 0) outputTexts[n.id] = {
+        text: lines.join('\n'),
+        ...(hasSummary ? { summary: true as const } : {}),
+        ...(staleSummary ? { stale: true as const } : {}),
+      }
       else if (mirrorsOn) outputTexts[n.id] = { text: '', unknown: true }
       continue
     }
