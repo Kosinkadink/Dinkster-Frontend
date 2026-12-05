@@ -701,6 +701,10 @@ button.dinkster-row-main { cursor: pointer; }
 /* Reserve all three possible fields and the footer without drawing unknown secret facts. */
 .dinkster-dialog[data-modal='secret'] { min-height: calc(2 * var(--dinkster-space-16) + 2 * var(--dinkster-border-width) + 2 * var(--dinkster-menu-row-height) + 4 * var(--dinkster-space-12) + 3 * (var(--dinkster-type-body-line) + var(--dinkster-space-4) + var(--dinkster-input-primary-height))); }
 .dinkster-dialog[data-modal='secret'] .dinkster-page-load { min-height: calc(3 * (var(--dinkster-type-body-line) + var(--dinkster-space-4) + var(--dinkster-input-primary-height)) + 2 * var(--dinkster-space-12)); }
+@media (width < 520px) {
+  /* A personal secret can also have Remove above the primary footer actions. */
+  .dinkster-dialog[data-modal='secret'] { min-height: calc(2 * var(--dinkster-space-16) + 2 * var(--dinkster-border-width) + 3 * var(--dinkster-menu-row-height) + var(--dinkster-space-8) + 4 * var(--dinkster-space-12) + 3 * (var(--dinkster-type-body-line) + var(--dinkster-space-4) + var(--dinkster-input-primary-height))); }
+}
 .dinkster-dialog[data-growth='down'] { margin-block: calc(var(--dinkster-space-32) * 3) auto; max-height: calc(100dvh - var(--dinkster-space-32) * 3 - var(--dinkster-space-16)); }
 .dinkster-dialog[data-growth='down'] .dinkster-panel-message { width: 100%; }
 .dinkster-dialog[data-size='confirmation'] .dinkster-message { width: 100%; }
