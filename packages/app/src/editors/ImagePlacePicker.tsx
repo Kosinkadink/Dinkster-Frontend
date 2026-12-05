@@ -174,7 +174,7 @@ export function ImagePlacePicker(props: {
           variant="select" defaultMode="grid" searchPriority="primary"
           searchLabel={message('assets.place.search')} searchPlaceholder={message('assets.place.search')}
           renderState={(state) => state.kind === 'loading'
-            ? <ProductLoading label={message('assets.state.loading.title')} />
+            ? <ProductLoading label={message('assets.place.loadingImages')} />
             : undefined}
           navigation={(controls) => {
             createEffect(() => {

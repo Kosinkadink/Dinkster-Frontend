@@ -1056,6 +1056,9 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                 <Show when={mountDiscoveryLoading() && assetSources() === undefined}>
                   <span class="asset-chooser-places-note" role="status">{message('assets.place.loadingPlaces')}</span>
                 </Show>
+                <Show when={!mountDiscoveryLoading() && mountDiscoveryError() !== undefined && assetSources() === undefined}>
+                  <span class="asset-chooser-places-note" role="status">{message('assets.place.findFailed')}</span>
+                </Show>
                 <Show when={discovery.probing()}>
                   <span class="asset-chooser-places-note" role="status">{message('assets.place.checkingMore')}</span>
                 </Show>
