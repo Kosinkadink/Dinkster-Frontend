@@ -6898,8 +6898,8 @@ export class AppState {
   private readonly legacyBooleanPending = new Set<string>()
 
   /** Normalize pending tabs whose target backend has schemas (see above). */
-  private drainLegacyBooleans(): void {
-    if (this.legacyBooleanPending.size === 0) return
+  private async drainLegacyBooleans(): Promise<void> {
+    const completions: Promise<unknown>[] = []
     for (const tab of this.tabs.get()) {
       if (!this.legacyBooleanPending.has(tab.id)) continue
       if (isReadOnlyTab(tab)) {
@@ -6909,7 +6909,7 @@ export class AppState {
       if (!this.registryForTab(tab)) continue // still waiting for schemas
       this.legacyBooleanPending.delete(tab.id)
       const store = tab.store
-      void this.normalizeLegacyBooleans(tab).then(async () => {
+      completions.push(this.normalizeLegacyBooleans(tab).then(async () => {
         // A required choice saved with nothing stored gets its start key.
         const invocation = { command: 'dynamic.storeStartState', params: {} }
         while (!this.disposed && this.tabs.get().includes(tab) && tab.store === store) {
@@ -6921,8 +6921,9 @@ export class AppState {
           return this.acceptPendingRedoBranch(tab, invocation, outcome)
         }
         return undefined
-      }).catch(() => undefined) // A tab whose schemas vanish keeps its document as saved.
+      }).catch(() => undefined)) // A tab whose schemas vanish keeps its document as saved.
     }
+    await Promise.all(completions)
   }
 
   /** Report once when both the document and its target schemas are available. */
@@ -9119,7 +9120,7 @@ export class AppState {
       if (this.disposed || this.liveTabContinuing(tab.store) === undefined) return tab
       this.schemaDiagnosticsPending.add(tab.id)
       this.legacyBooleanPending.add(tab.id)
-      this.drainLegacyBooleans() // immediate when schemas are already loaded
+      await this.drainLegacyBooleans()
       const diagnostics = this.drainSchemaDiagnostics(legacy ? () => new Promise((resolve) => setTimeout(resolve, 0)) : undefined)
       if (legacy) await diagnostics
       if (this.disposed || this.liveTabContinuing(tab.store) === undefined) return tab
