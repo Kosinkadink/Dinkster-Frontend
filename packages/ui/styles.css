@@ -1388,6 +1388,8 @@ button.dinkster-row-main { cursor: pointer; }
   .dinkster-page { padding: var(--dinkster-space-16); }
   .dinkster-shell[data-navigation='true'] :is(.dinkster-toast, .dinkster-toast-stack[data-placement='page']) { left: var(--dinkster-space-12); max-width: calc(100vw - var(--dinkster-space-24)); }
   .dinkster-row { align-items: start; flex-wrap: wrap; }
+  .dinkster-row[data-environment] > .dinkster-row-heading { flex-direction: column; align-items: stretch; }
+  .dinkster-row[data-environment] .dinkster-row-action { min-width: 0; }
   .dinkster-project-load-example .dinkster-project-facts { grid-template-columns: minmax(0, 1fr); }
 }
 .dinkster-canvas-field { position: absolute; z-index: 1; color: var(--dinkster-text-primary); font-family: var(--dinkster-font-family); font-size: var(--dinkster-type-canvas-size); line-height: var(--dinkster-type-canvas-line); font-weight: var(--dinkster-type-canvas-weight); }
