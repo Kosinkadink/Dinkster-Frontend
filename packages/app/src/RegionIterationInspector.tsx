@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
 import type { DinksterValuesClient, ExecutionState, ValuePeekResult } from '@dinkster/client'
-import type { Occurrence, WorkflowDocument } from '@dinkster/core'
+import { scopeRowsOf, typeExprFromTypeId, typeProblemWords, type NodeSchema, type Occurrence, type WorkflowDocument } from '@dinkster/core'
 import { useAppMessage } from './locale.js'
 import { resolveNodeOccurrence } from './problem-display.js'
 import { regionIterationInventory, regionValuePresentation, type RegionIteration, type RegionIterationNode } from './region-iteration.js'
@@ -11,7 +11,7 @@ export function RegionIterationInspector(props: {
   readonly execution: ExecutionState
   readonly regionOccurrence: Occurrence
   readonly document: WorkflowDocument
-  readonly resolveSchema: (type: string) => { readonly displayName: string } | undefined
+  readonly resolveSchema: (type: string) => (Pick<NodeSchema, 'displayName'> & Partial<Pick<NodeSchema, 'body'>>) | undefined
   readonly values: DinksterValuesClient | undefined
 }) {
   const message = useAppMessage()
@@ -80,12 +80,28 @@ export function RegionIterationInspector(props: {
   const nodeLabel = (entry: RegionIterationNode): string => {
     const resolved = resolveNodeOccurrence(props.document, entry.occurrence)
     const stored = resolved === undefined ? undefined : props.document.graphs[resolved.graphId]?.nodes[resolved.nodeId]
-    return stored?.title ?? (stored === undefined ? undefined : props.resolveSchema(stored.type)?.displayName) ?? entry.runtimeId
+    return stored?.title ?? (stored === undefined ? undefined : props.resolveSchema(stored.type)?.displayName) ?? message('regionInspector.nodeLabel')
+  }
+  const graphName = (): string | undefined => {
+    const current = node()
+    const resolved = current === undefined ? undefined : resolveNodeOccurrence(props.document, current.occurrence)
+    return resolved === undefined ? undefined : props.document.graphs[resolved.graphId]?.name
+  }
+  const outputLabel = (id: string): string => {
+    const current = node()
+    const resolved = current === undefined ? undefined : resolveNodeOccurrence(props.document, current.occurrence)
+    const stored = resolved === undefined ? undefined : props.document.graphs[resolved.graphId]?.nodes[resolved.nodeId]
+    const schema = stored === undefined ? undefined : props.resolveSchema(stored.type)
+    const output = scopeRowsOf(schema?.body ?? []).find((row) => row.kind === 'output' && row.id === id)
+    return output?.kind === 'output' ? output.displayName ?? id : id
   }
   const iterationLabel = (entry: RegionIteration): string => entry.path
-    .map((segment, index) => index === 0
-      ? message('regionInspector.iteration', { index: segment.iteration + 1 })
-      : message('regionInspector.nestedIteration', { region: segment.nodeId, index: segment.iteration + 1 }))
+    .map((segment, index) => {
+      const total = index === 0 ? inventory()?.finishedIterations ?? inventory()?.expectedIterations : undefined
+      return total === undefined || total === null
+        ? message('regionInspector.iteration', { index: segment.iteration + 1 })
+        : message('regionInspector.roundOf', { index: segment.iteration + 1, total })
+    })
     .join(' / ')
   const observedCount = (): number => new Set(inventory()?.iterations.flatMap((entry) => {
     const root = entry.path[0]
@@ -109,6 +125,7 @@ export function RegionIterationInspector(props: {
         {(current) => (
           <>
             <p class="region-iteration-summary">{iterationSummary(current)}</p>
+            <Show when={graphName()}>{(name) => <p>{name()}</p>}</Show>
             <Show when={current.iterations.length > 0} fallback={<ProductEmptyState title={message('regionInspector.empty')} />}>
               <label>
                 <span>{message('regionInspector.iterationLabel')}</span>
@@ -124,7 +141,7 @@ export function RegionIterationInspector(props: {
                 <label>
                   <span>{message('regionInspector.outputLabel')}</span>
                   <ProductSelect aria-label={message('regionInspector.outputLabel')} value={selectedOutput()} onChange={setOutputId}
-                    options={(node()?.outputIds ?? []).map((value) => ({ value, label: value }))} />
+                    options={(node()?.outputIds ?? []).map((value) => ({ value, label: outputLabel(value) }))} />
                 </label>
                 <div class="region-iteration-identity">
                   <span class="region-iteration-provenance" data-provenance={node()?.state}>{status()}</span>
@@ -134,7 +151,6 @@ export function RegionIterationInspector(props: {
                       <ProductProgress label={message('regionInspector.progress', { percent: Math.round(node()!.progress! * 100) })} value={node()!.progress} />
                     </div>
                   </Show>
-                  <code>{node()?.runtimeId}</code>
                 </div>
                 <Show when={props.values !== undefined} fallback={<ProductEmptyState title={message('regionInspector.ownerUnavailable')} />}>
                   <Show when={!loading()} fallback={<ProductEmptyState tone="loading" title={message('regionInspector.loading')} />}>
@@ -145,8 +161,7 @@ export function RegionIterationInspector(props: {
                         </div>
                       }>
                         <dl class="region-iteration-value" data-state="available">
-                          <dt>{message('regionInspector.type')}</dt><dd>{value.typeId}</dd>
-                          <dt>{message('regionInspector.fingerprint')}</dt><dd><code>{value.fingerprint}</code></dd>
+                          <dt>{message('regionInspector.type')}</dt><dd>{typeProblemWords(typeExprFromTypeId(value.typeId), 'name')}</dd>
                           <Show when={value.value !== undefined}>
                             <dt>{message('regionInspector.value')}</dt><dd>{value.value}</dd>
                           </Show>

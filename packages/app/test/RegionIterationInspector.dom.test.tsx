@@ -69,33 +69,60 @@ const mount = (peek: DinksterValuesClient['peek'] | undefined, currentExecution 
 }
 
 describe('RegionIterationInspector', () => {
-  it('queries exact iteration output identity and exposes cached and absent-output states', async () => {
+  it('shows round values without runtime identities or fingerprints and preserves absent-output states', async () => {
+    const runtimeOuter = 'n1-window-2f0edea2-854d-45ad-b422-64c9c21cfc6d'
+    const runtimeSource = 'n0-window-2f0edea2-854d-45ad-b422-64c9c21cfc6d'
+    const fingerprint = 'deadbeef0123456789012345678901234567890123'
     const peek = vi.fn(async (query: ValueQuery): Promise<ValuePeekResult> => ({
       available: true,
-      descriptor: { typeId: 'INT', fingerprint: `${query.nodeId}:value`, value: 4 },
+      descriptor: { typeId: 'INT', fingerprint, value: query.nodeId.includes('[0]') ? '0' : '4738922659102268481' },
       renditions: [],
     }))
-    mount(peek)
-    await vi.waitFor(() => expect(root.textContent).toContain('outer[0]/source:value'))
+    mount(peek, {
+      ...execution,
+      artifact: {
+        ...execution.artifact!,
+        prompt: { [`${runtimeOuter}.${runtimeSource}`]: execution.artifact!.prompt['outer.source'] },
+        provenance: {
+          fromSource: { outer: [runtimeOuter] },
+          toSource: { [`${runtimeOuter}.${runtimeSource}`]: 'outer.source', [`${runtimeOuter}.sink`]: 'outer.sink' },
+        },
+      } as unknown as CompileArtifact,
+      regions: { [runtimeOuter]: { kind: 'repeat', binding: 'zip', iterations: 2, finishedIterations: 2 } },
+      nodes: {
+        [`${runtimeOuter}[0]/${runtimeSource}`]: execution.nodes['outer[0]/source']!,
+        [`${runtimeOuter}[0]/sink`]: execution.nodes['outer[0]/sink']!,
+        [`${runtimeOuter}[1]/${runtimeSource}`]: execution.nodes['outer[1]/source']!,
+      },
+    })
+    await vi.waitFor(() => expect(root.querySelector('[data-state="available"]')?.textContent).toContain('Value0'))
+    expect(root.textContent).toContain('whole number')
+    expect(root.textContent).toContain('Body')
+    expect(root.textContent).not.toMatch(/window-|[0-9a-f]{8}-[0-9a-f-]{27}|fingerprint/i)
+    expect(root.textContent).not.toContain(fingerprint)
     expect(root.textContent).toContain('2 observed of 2 iterations')
     expect(root.textContent).toContain('Renamed source')
     expect(root.textContent).toContain('Running')
     expect(root.textContent).toContain('Progress: 38%')
     expect(root.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('0.375')
 
-    const iterationSelect = root.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Iteration"]')!
+    const iterationSelect = root.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Round"]')!
     iterationSelect.click()
-    ;[...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')].find((entry) => entry.textContent === 'Iteration 2')!.click()
-    await vi.waitFor(() => expect(root.textContent).toContain('Cached or coalesced'))
+    ;[...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')].find((entry) => entry.textContent === 'Round 2 of 2')!.click()
+    await vi.waitFor(() => expect(root.textContent).toContain('4738922659102268481'))
+    expect(root.textContent).toContain('Completed')
+    expect(root.textContent).not.toMatch(/window-|fingerprint|cached|coalesced/i)
+    expect(root.textContent).not.toContain(fingerprint)
+    expect(iterationSelect.getAttribute('aria-expanded')).toBe('false')
     expect(peek).toHaveBeenLastCalledWith(
-      { jobId: 'job-7', nodeId: 'outer[1]/source', outputId: 'value' },
+      { jobId: 'job-7', nodeId: `${runtimeOuter}[1]/${runtimeSource}`, outputId: 'value' },
       { signal: expect.any(AbortSignal) },
     )
 
     iterationSelect.click()
-    ;[...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')].find((entry) => entry.textContent === 'Iteration 1')!.click()
+    ;[...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')].find((entry) => entry.textContent === 'Round 1 of 2')!.click()
     await vi.waitFor(() => expect(root.textContent).toContain('Renamed source'))
-    root.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Body node"]')!.click()
+    root.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Node"]')!.click()
     ;[...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')].find((entry) => entry.textContent === 'Output sink')!.click()
     expect(root.textContent).toContain('This body node has no inspectable outputs.')
   })
@@ -108,8 +135,8 @@ describe('RegionIterationInspector', () => {
     mount(peek)
     await vi.waitFor(() => expect(peek).toHaveBeenCalledTimes(1))
     const firstSignal = peek.mock.calls[0]![1]?.signal
-    root.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Iteration"]')!.click()
-    ;[...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')].find((entry) => entry.textContent === 'Iteration 2')!.click()
+    root.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Round"]')!.click()
+    ;[...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')].find((entry) => entry.textContent === 'Round 2 of 2')!.click()
     expect(firstSignal?.aborted).toBe(true)
     await vi.waitFor(() => expect(root.textContent).toContain('Value is no longer retained'))
     resolveOld({ available: true, descriptor: { typeId: 'INT', fingerprint: 'stale', value: 99 }, renditions: [] })
