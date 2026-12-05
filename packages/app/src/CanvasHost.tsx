@@ -88,6 +88,7 @@ import {
   problemBoxPlacement,
 } from '@dinkster/canvas'
 import { resultBadge } from './data-lens.js'
+import { executionAtIterations } from './region-iteration.js'
 import { buttonKey, createButtonPresses, type ButtonBox, type ButtonPlace, type ButtonState } from './button-presses.js'
 import { ButtonAskForm, ButtonBoxView, ButtonLinkConfirm, type ScreenRect } from './ButtonOverlays.js'
 import { canvasMeasures } from './canvas-measures.js'
@@ -1858,6 +1859,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const activeTabId = (): string => props.host?.tabId() ?? globalActiveTabId()
   const hostFocused = (): boolean => props.host?.focused() ?? true
   const executions = useSignal(props.app.store.executions)
+  const iterationSelections = useSignal(props.app.iterationSelections)
   const overlayPins = useSignal(props.app.overlayPins)
   const lenses = useSignal(props.app.lenses)
   const backendsTick = useSignal(props.app.backendsTick)
@@ -4988,9 +4990,19 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           choice: isComboWidgetInput({ widget: hit.row.spec }),
         })
       },
-      onBadgeClick: (node, badge, rect) => {
+      onBadgeClick: (node, badge, rect, worldX) => {
         const tab = activeTab()
         if (!tab || badge.id === 'core.result') return
+        if (badge.id === 'core.region.iteration') {
+          const iteration = badge.iteration
+          const execution = props.app.executionForTab(tab)
+          if (iteration === undefined || execution === undefined || worldX === undefined) return
+          const edge = canvasPaintTokens.badge.tab.padding + canvasPaintTokens.badge.tab.iconSize + canvasPaintTokens.badge.tab.iconGap
+          const delta = worldX < rect.x + edge ? -1 : worldX > rect.x + rect.width - edge ? 1 : 0
+          const index = iteration.index + delta
+          if (delta !== 0 && index >= 0 && index < iteration.count) props.app.selectRegionIteration(execution, iteration.runtimeId, index)
+          return
+        }
         if (badge.id === 'core.repeat') {
           if (!isReadOnlyTab(tab)) void dispatchGesture(tab, repeatInvocation(node))
           return
@@ -7629,7 +7641,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const retained = !frozen && boundExec && props.app.overlayModeForTab(tab) === 'latest'
         ? retainProvenExecution(boundExec, props.app.executionList(), liveArtifact, viewedPath, reg?.resolve)
         : undefined
-      const exec = retained?.execution ?? boundExec
+      const selectedIterations = boundExec === undefined ? {} : iterationSelections()[boundExec.key] ?? {}
+      const unfilteredExecution = retained?.execution ?? boundExec
+      const exec = unfilteredExecution === undefined ? undefined : executionAtIterations(unfilteredExecution, selectedIterations)
       if (!frozen && exec?.artifact && liveArtifact?.connection === exec.ref.connection &&
           exec.artifact.connection === exec.ref.connection) exactProducer = liveExactnessFor(liveArtifact, exec.artifact)
       let runChanged: ((sceneNodeId: string, runtimeIds: readonly string[]) => boolean) | undefined
@@ -7718,6 +7732,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         },
         exec,
         graphId: gid,
+        iterationSelections: selectedIterations,
+        ...(() => {
+          if (exec === undefined || viewedPath === undefined || viewedPath.length === 0) return {}
+          const regions = occurrencesForView({ instancePath: viewedPath.slice(0, -1), runtimeIds: Object.keys(exec.regions),
+            toSource: exec.artifact?.provenance.toSource })
+          const id = regions.own.get(viewedPath.at(-1)!)?.[0]
+          return id === undefined ? {} : { enteredRegionRuntimeId: id }
+        })(),
         doc: tab.store.doc,
         // Inside an entered subgraph node a field fed by a primitive shows
         // the value that node's occurrence gives the primitive.
@@ -8068,6 +8090,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     // directly, untracked, right after renderer.setScene.
     createEffect(() => {
       executions() // track execution state changes
+      iterationSelections()
       overlayPins() // pin switches which execution overlays this tab
       lenses() // switching the canvas lens re-derives node body overlays
       previewTick() // a finished async decode re-assembles the preview map

@@ -1520,7 +1520,7 @@ export interface InteractionHost {
    * claim the pointerdown BEFORE any other gesture, so a badge click never
    * selects or drags. `rect` is the badge's world-space rect (popover anchor).
    */
-  onBadgeClick?(node: SceneNode, badge: NodeBadge, rect: BadgeRect): void
+  onBadgeClick?(node: SceneNode, badge: NodeBadge, rect: BadgeRect, worldX?: number): void
   /**
    * Click on a selection-toolbox button. The toolbox claims the pointerdown
    * BEFORE any other gesture (like badges), so a button click never starts
@@ -2902,7 +2902,7 @@ export class InteractionController {
       // (focus change) can't blur a popover the host just opened and focused.
       e.preventDefault()
       this.gesture = { kind: 'idle' }
-      this.host.onBadgeClick?.(badgeHit.node, badgeHit.badge, badgeHit.rect)
+      this.host.onBadgeClick?.(badgeHit.node, badgeHit.badge, badgeHit.rect, w.x)
       return
     }
 

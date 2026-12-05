@@ -83,7 +83,8 @@ import { imageAssetRefsOf, type DinksterValuesClient, type ExecutionLogEntry, ty
 import { pictureDescriptorFacts } from './video-frames.js'
 import { deriveCompanions, liveExactnessFor, recordedProducerDisplay } from './companion-display.js'
 import { displayCompanionSources, type DisplayCompanionSnapshot } from './display-companion-sources.js'
-import { projectExecutionNodeStates, projectRegionIterationLabels } from './execution-projection.js'
+import { projectExecutionNodeStates, projectRegionIterationLabels, regionRuntimeIdForNode } from './execution-projection.js'
+import { selectedRegionIteration } from './region-iteration.js'
 import {
   mirrorImageEstimateIdentity,
   type MirrorImageEstimate,
@@ -872,6 +873,8 @@ export function deriveSceneOverlays(args: {
   readonly outputPreviewIndex?: (key: string) => number
   /** Native peek client for terminal runs; undefined = no peeking. */
   readonly values: DinksterValuesClient | undefined
+  readonly iterationSelections?: Readonly<Record<string, number>>
+  readonly enteredRegionRuntimeId?: string
 }): SceneOverlayModel {
   const { scene, exec, graphId: gid, instancePath } = args
   const executionToSource = { ...exec?.artifact?.provenance.toSource }
@@ -929,6 +932,8 @@ export function deriveSceneOverlays(args: {
         scene,
         instancePath,
         toSource: exec.artifact?.provenance.toSource,
+        terminal: exec.status !== 'queued' && exec.status !== 'running',
+        selections: args.iterationSelections ?? {},
       })
     : {}
 
@@ -1247,7 +1252,18 @@ export function deriveSceneOverlays(args: {
     }
     else if (args.reviewReplacements === true && (args.replacementNodes?.has(n.id) || s !== undefined && isDeprecated(s))) list.push(DEPRECATED_BADGE)
     const iterationLabel = regionIterationLabels[n.id]
-    if (iterationLabel !== undefined) list.push(regionIterationBadge(iterationLabel))
+    if (iterationLabel !== undefined && exec !== undefined) {
+      const runtimeId = regionRuntimeIdForNode(n, {
+        regions: exec.regions, instancePath, toSource: exec.artifact?.provenance.toSource,
+      })
+      const region = runtimeId === undefined ? undefined : exec.regions[runtimeId]
+      const index = region === undefined ? undefined : selectedRegionIteration(region, args.iterationSelections?.[runtimeId!])
+      const terminal = exec.status !== 'queued' && exec.status !== 'running'
+      const exact = args.frozen || runtimeId !== undefined && args.exactProducer?.(runtimeId.replace(/\[\d+\]/g, '').replaceAll('/', '.')) === true
+      const iteration = !terminal || !exact || runtimeId === undefined || index === undefined || region === undefined
+        ? undefined : { runtimeId, index, count: region.iterations ?? Math.max(index + 1, region.finishedIterations ?? 0) }
+      list.push(regionIterationBadge(iterationLabel, iteration, region?.iterationStates?.[index!] === 'failed'))
+    }
     if (list.length > 0) badges[n.id] = list
   }
 
@@ -1271,6 +1287,7 @@ export function deriveSceneOverlays(args: {
       previewOccurrences.set(key, view)
     }
     const ids = own ? view.own.get(id) ?? [] : runtimeIdsFor(view, id)
+    if (args.iterationSelections !== undefined && exec.status !== 'queued' && exec.status !== 'running') return ids
     const rounds = ids.map((runtimeId) => {
       const path = parseDinksterRuntimePath(runtimeId)
       const roundIndex = path?.reduce((last, segment, index) => segment.iteration === undefined ? last : index, -1) ?? -1
@@ -1497,6 +1514,15 @@ export function deriveSceneOverlays(args: {
         }
       }
     }
+  }
+
+  const enteredId = args.enteredRegionRuntimeId
+  const enteredRegion = enteredId === undefined ? undefined : exec?.regions[enteredId]
+  const enteredIndex = enteredRegion === undefined ? undefined : selectedRegionIteration(enteredRegion, args.iterationSelections?.[enteredId!])
+  if (enteredId !== undefined && enteredRegion !== undefined && enteredIndex !== undefined) {
+    const count = enteredRegion.iterations ?? enteredRegion.finishedIterations ?? enteredIndex + 1
+    badges['@boundary:inputs'] = [regionIterationBadge(`iteration ${enteredIndex + 1} of ${count}`,
+      { runtimeId: enteredId, index: enteredIndex, count }, enteredRegion.iterationStates?.[enteredIndex] === 'failed')]
   }
 
   return {

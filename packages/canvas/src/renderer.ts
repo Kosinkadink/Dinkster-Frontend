@@ -9,6 +9,7 @@
 import { atomNamesOf, canonicalTypeIdOf, cardinalityOf, effectiveWidgetDefault, formatReadOnlyValue, formatReadOnlyWidgetValue, formatWidgetValue, isComboWidgetInput, t as translate, type CanvasLayerContribution, type CanvasLayerNode, type CommandInvocation, type Json, type NodeDecoration, type NodeProgress, type NodeRunState, type TypeExpr } from '@dinkster/core'
 import {
   BYPASSED_BADGE,
+  boundaryBadgeNode,
   LAST_RUN_BADGE,
   layoutNodeBadges,
   MUTED_BADGE,
@@ -3959,6 +3960,11 @@ export class CanvasRenderer {
         continue
       }
       this.drawBoundaryNode(ctx, bnode, detailLevel, o.dx, o.dy)
+      const face = boundaryBadgeNode(bnode)
+      ctx.save()
+      ctx.translate(o.dx, o.dy)
+      this.drawBadgeTabs(ctx, face, this.getNodeBadgeLayout(face))
+      ctx.restore()
     }
 
     if (layer === 'all') {
@@ -4701,13 +4707,17 @@ export class CanvasRenderer {
         let textX = x + paint.padding
         if (badge.iterationArrows === true && !entry.compact) {
           ctx.save()
+          if (badge.iteration?.index === 0) ctx.globalAlpha = canvasPaintTokens.node.modeOpacity
           ctx.translate(textX + paint.iconSize, y + (height - paint.iconSize) / 2)
           ctx.scale(-1, 1)
           paintToolboxIcon(ctx, 'chevron-right', 0, 0, paint.iconSize, words)
           ctx.restore()
           textX += paint.iconSize + paint.iconGap
+          ctx.save()
+          if (badge.iteration !== undefined && badge.iteration.index >= badge.iteration.count - 1) ctx.globalAlpha = canvasPaintTokens.node.modeOpacity
           paintToolboxIcon(ctx, 'chevron-right', x + width - paint.padding - paint.iconSize,
             y + (height - paint.iconSize) / 2, paint.iconSize, words)
+          ctx.restore()
         }
         if (badge.icon !== undefined) {
           paintToolboxIcon(ctx, badge.icon, textX, y + (height - paint.iconSize) / 2, paint.iconSize, words)
