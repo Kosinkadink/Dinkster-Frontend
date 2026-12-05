@@ -201,15 +201,15 @@ export function AssetModels(props: {
             menu={menu} {...(props.onDownload ? { onDownload: download } : {})} />
         </Show>
       </Show>
+      <Show when={models.reading()}>{(progress) => <div class="asset-scan-progress" role="status">
+        <span>{message('library.models.reading')}{progress().waitingForRun
+          ? `: ${message('library.models.waitingForRun')}`
+          : progress().filesTotal > 0 ? `: ${message('library.models.readCount', { done: progress().filesDone, total: progress().filesTotal })}` : ''}</span>
+        <ProductProgress label={message('library.models.reading')} value={progress().bytesTotal > 0 ? progress().bytesDone / progress().bytesTotal : undefined} />
+      </div>}</Show>
+      <Show when={rows().length > 0 ? failure() : undefined} keyed>{(err) => <ProductPanelMessage tone="error" message={err.message}
+        action={err.retryable ? <ProductButton density="panel" icon={RotateCcw} onClick={() => { void models.load() }}>{message('common.tryAgain')}</ProductButton> : undefined} />}</Show>
     </div>
-    <Show when={models.reading()}>{(progress) => <div class="asset-scan-progress" role="status">
-      <span>{message('library.models.reading')}{progress().waitingForRun
-        ? `: ${message('library.models.waitingForRun')}`
-        : progress().filesTotal > 0 ? `: ${message('library.models.readCount', { done: progress().filesDone, total: progress().filesTotal })}` : ''}</span>
-      <ProductProgress label={message('library.models.reading')} value={progress().bytesTotal > 0 ? progress().bytesDone / progress().bytesTotal : undefined} />
-    </div>}</Show>
-    <Show when={rows().length > 0 ? failure() : undefined} keyed>{(err) => <ProductPanelMessage tone="error" message={err.message}
-      action={err.retryable ? <ProductButton density="panel" icon={RotateCcw} onClick={() => { void models.load() }}>{message('common.tryAgain')}</ProductButton> : undefined} />}</Show>
     <ProductScrollbar />
     <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
   </div>

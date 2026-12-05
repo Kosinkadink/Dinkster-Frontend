@@ -40,7 +40,7 @@ export function AssetFileLocation(props: {
       if (!/^blake3:[a-f0-9]{64}$/.test(digest) || !project) return []
       try {
         return await connection.fetchAssetLocationDetails(digest)
-      } catch (cause) { throw pageLoadFailure(cause, message('panel.assetsLoadFailed')) }
+      } catch (cause) { throw pageLoadFailure(cause, message('assets.selection.locationFailed')) }
     })
   })
   const readReveal = createMemo(() => {

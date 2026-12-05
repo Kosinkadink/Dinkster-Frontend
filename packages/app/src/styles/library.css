@@ -548,6 +548,7 @@
 .collection-group-entries { display: grid; gap: var(--dinkster-space-4); }
 .collection-group .collection-entry.collection-child { margin-left: var(--dinkster-space-12); }
 .collection-items.grid .collection-group { grid-column: 1 / -1; }
+.collection-items.grid .collection-after-items { grid-column: 1 / -1; }
 
 .collection-expand {
   margin-left: auto;

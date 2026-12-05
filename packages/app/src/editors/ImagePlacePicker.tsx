@@ -1,17 +1,17 @@
-import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
 import Folder from 'lucide-solid/icons/folder'
-import RotateCcw from 'lucide-solid/icons/rotate-ccw'
-import type { Json } from '@dinkster/core'
+import type { CollectionSource, Json } from '@dinkster/core'
 import type { DinksterConnection } from '@dinkster/client'
-import { ProductButton as SharedButton, ProductInlineProblem, ProductLoading, ProductPanelMessage } from '@dinkster/ui'
+import { ProductInlineProblem, ProductLoading } from '@dinkster/ui'
 import { CollectionPanel } from '../CollectionPanel.js'
 import { AssetBrowserNavigation } from '../asset-browser/AssetBrowserNavigation.js'
 import { assetCollectionSource } from '../asset-browser/collection-adapter.js'
 import { createAssetSourceDiscovery } from '../asset-browser/asset-source-discovery.js'
+import { assetPlaceLabel } from '../asset-browser/control-bar.js'
 import { AssetEntryContent } from '../asset-browser/presentation.js'
 import { ProductButton } from '../ProductControls.js'
 import { ProductActionFooter } from '../ProductForm.js'
-import { failureMessage } from '../request-failure.js'
+import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { useAppMessage } from '../locale.js'
 
 type PlaceCountState =
@@ -31,22 +31,62 @@ export function ImagePlacePicker(props: {
   const discovery = createAssetSourceDiscovery(() => props.connection, () => 'media/image')
   const sources = () => discovery.sources() ?? []
   const ready = () => discovery.sources() !== undefined
-  const discoveryError = () => {
+  const discoveryError = createMemo(() => {
     const failure = discovery.page.error()
-    return failure === undefined ? undefined : failureMessage(failure, message('assets.place.loadFailed'))
-  }
+    return failure === undefined ? undefined : pageLoadFailure(failure, message('assets.place.loadFailed'))
+  })
+  let discoveryWaiters: (() => void)[] = []
+  let thrownDiscoveryError: unknown
+  createEffect(() => {
+    const settled = ready() || discoveryError() !== undefined || !discovery.page.pending()
+    if (settled) {
+      const waiters = discoveryWaiters
+      discoveryWaiters = []
+      for (const wake of waiters) wake()
+    }
+  })
+  const waitForDiscovery = (signal?: AbortSignal): Promise<void> => new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) { reject(signal.reason); return }
+    const wake = () => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }
+    const onAbort = () => {
+      discoveryWaiters = discoveryWaiters.filter((entry) => entry !== wake)
+      reject(signal!.reason)
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    discoveryWaiters.push(wake)
+  })
   const [countState, setCountState] = createSignal<PlaceCountState>()
   let request: AbortController | undefined
-  onCleanup(() => request?.abort())
-
-  const navigate = (source: string, folder: string) => {
+  let activePlaceKey = ''
+  onCleanup(() => {
     request?.abort()
-    const abort = new AbortController()
-    request = abort
+    const waiters = discoveryWaiters
+    discoveryWaiters = []
+    for (const wake of waiters) wake()
+  })
+
+  const navigate = (source: string, folder: string, force = false) => {
     if (!source.startsWith('mount:')) {
+      request?.abort()
+      activePlaceKey = ''
       setCountState(undefined)
       return
     }
+    if (!ready()) {
+      request?.abort()
+      activePlaceKey = ''
+      setCountState(discoveryError() !== undefined ? undefined : { kind: 'pending', source, folder })
+      return
+    }
+    const key = `${source}\0${folder}`
+    if (!force && key === activePlaceKey) return
+    activePlaceKey = key
+    request?.abort()
+    const abort = new AbortController()
+    request = abort
     setCountState({ kind: 'pending', source, folder })
     void props.connection.listMountEntries(source.slice(6), {
       path: folder, kind: 'media/image', recursive: false, limit: 1, signal: abort.signal,
@@ -63,12 +103,48 @@ export function ImagePlacePicker(props: {
 
   const retryCount = () => {
     const state = countState()
-    if (state !== undefined) navigate(state.source, state.folder)
+    if (state !== undefined) navigate(state.source, state.folder, true)
   }
 
-  const collectionSources = () => sources().map((source) => assetCollectionSource(source, {
-    fixedKind: 'media/image', assetUrl: (digest) => props.connection.assetUrl(digest),
-  }))
+  const collectionSources = createMemo((): readonly CollectionSource[] => {
+    if (ready()) {
+      return sources().map((source) => assetCollectionSource(source, {
+        fixedKind: 'media/image', assetUrl: (digest) => props.connection.assetUrl(digest),
+      }))
+    }
+    const placeholderId = initial !== null ? `mount:${initial[1]}` : 'pending-place'
+    const placeholderLabel = initial !== null ? assetPlaceLabel(initial[1]!, message) : message('assets.place.loadingPlaces')
+    return [{
+      id: placeholderId,
+      label: placeholderLabel,
+      filters: [],
+      page: async (pageRequest) => {
+        const currentError = discoveryError()
+        if (currentError !== undefined) {
+          if (thrownDiscoveryError === currentError) {
+            await discovery.load()
+            const retriedError = discoveryError()
+            if (retriedError !== undefined) {
+              thrownDiscoveryError = retriedError
+              throw retriedError
+            }
+          } else {
+            thrownDiscoveryError = currentError
+            throw currentError
+          }
+        }
+        if (!ready()) {
+          await waitForDiscovery(pageRequest.signal)
+          const nextError = discoveryError()
+          if (nextError !== undefined) {
+            thrownDiscoveryError = nextError
+            throw nextError
+          }
+        }
+        return { items: [] }
+      },
+    }]
+  })
 
   const readyPlace = () => {
     const state = countState()
@@ -88,26 +164,31 @@ export function ImagePlacePicker(props: {
   return <div class="widget-editor asset-editor widget-modal-editor image-place-picker">
     <div class="asset-editor-body" data-connected="false">
       <section class="asset-browser-section" aria-label={message('assets.place.label')}>
-        <Show when={!ready() && discovery.page.pending()}><ProductLoading label={message('assets.state.loading.title')} /></Show>
-        <Show when={!ready() && discoveryError() !== undefined ? discoveryError() : undefined}>{(failure) =>
-          <ProductPanelMessage tone="error" message={failure()}
-            action={<SharedButton density="panel" icon={RotateCcw} disabled={discovery.page.pending()} onClick={() => void discovery.load()}>{message('common.tryAgain')}</SharedButton>} />
-        }</Show>
-        <Show when={ready()}><CollectionPanel sources={collectionSources()}
-          {...(initial === null || !collectionSources().some((source) => source.id === `mount:${initial[1]}`)
+        <CollectionPanel sources={collectionSources()}
+          {...(initial === null || (ready() && !collectionSources().some((source) => source.id === `mount:${initial[1]}`))
             ? {} : { initialSourceId: `mount:${initial[1]}`, initialFolder: initial[2] ?? '' })}
           recursive={false}
+          keepControlsOnError
+          immediateLoading
+          errorMessage={message('assets.place.loadFailed')}
           variant="select" defaultMode="grid" searchPriority="primary"
           searchLabel={message('assets.place.search')} searchPlaceholder={message('assets.place.search')}
+          renderState={(state) => state.kind === 'loading'
+            ? <ProductLoading label={message('assets.state.loading.title')} />
+            : undefined}
           navigation={(controls) => {
-            createEffect(() => navigate(controls.selectedId(), controls.folder()))
+            createEffect(() => {
+              ready()
+              discoveryError()
+              navigate(controls.selectedId(), controls.folder())
+            })
             return <AssetBrowserNavigation sources={collectionSources()}
               selectedId={controls.selectedId()} select={controls.select} folder={controls.folder()}
               navigate={controls.navigate} mode={controls.mode()} setMode={controls.setMode}
               recursive={false} hideScope
-              firstLoadFailed={controls.firstLoadFailed()} />
+              firstLoadFailed={false} />
           }}
-          entryContent={(entry) => <AssetEntryContent entry={entry()} />} /></Show>
+          entryContent={(entry) => <AssetEntryContent entry={entry()} />} />
       </section>
     </div>
     <ProductActionFooter status={<Show when={countError()}>{(failure) =>

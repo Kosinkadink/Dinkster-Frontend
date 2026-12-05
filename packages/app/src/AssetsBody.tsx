@@ -103,9 +103,16 @@ export function AssetsBody(props: {
       const request = ++generation
       if (timer !== undefined) clearTimeout(timer)
       try {
+        const hadMounts = untrack(() => discovery.value()) !== undefined
         await discovery.load(retainedPageRead(connection, JSON.stringify(['asset-mounts', principal]), async () => {
           try { return await connection.fetchMountSettings() }
-          catch (reason) { throw pageLoadFailure(reason, message('panel.assetsLoadFailed'), message('request.access.assets')) }
+          catch (reason) {
+            throw pageLoadFailure(
+              reason,
+              message(hadMounts ? 'assets.folders.refreshFailed' : 'panel.assetsLoadFailed'),
+              message('request.access.assets'),
+            )
+          }
         }))
         if (!active || request !== generation) return
         scanning = discovery.value()?.mounts.some((mount) => !mount.kind?.startsWith('model/')
@@ -196,7 +203,7 @@ export function AssetsBody(props: {
       }</Show>
     }>
       <CollectionPanel sources={sources()} pageSize={60} pagination="scroll" virtualize recursive={recursive()} sort={assetSort()}
-        hostFolders hideCount hostFilters={kind().kind === undefined ? {} : { kind: kind().kind! }}
+        hostFolders hideCount keepControlsOnError afterItems={DiscoveryStatus} hostFilters={kind().kind === undefined ? {} : { kind: kind().kind! }}
         drag={{
           enabled: (entry, owner) => owner === (props.baseUrl ?? '') && activeProjectId() === project && draggableMediaAsset(entry) !== undefined,
           start: (entry, event, owner) => {
@@ -265,7 +272,6 @@ export function AssetsBody(props: {
         detailPlacement="inline" detailRail={(entry) => <Show when={entry}>{(selected) => <AssetEntrySelection entry={selected()} adapters={adapters()}
           backendId={props.backendId} connection={props.connection} backendUrl={props.baseUrl ?? ''} backendLabel={props.backendLabel} />}</Show>}
       />
-      <DiscoveryStatus />
     </Show>
     </Show>
   </div>

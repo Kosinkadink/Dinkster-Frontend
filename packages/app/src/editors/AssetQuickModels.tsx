@@ -79,9 +79,9 @@ export function AssetQuickModels(props: {
             }} />
         </Show>
       </Show>
+      <Show when={lines().length > 0 ? failure() : undefined} keyed>{(error) => <ProductPanelMessage tone="error" message={error.message}
+        action={error.retryable ? <ProductButton density="panel" icon={RotateCcw} onClick={() => { void models.load() }}>{message('common.tryAgain')}</ProductButton> : undefined} />}</Show>
     </div>
-    <Show when={lines().length > 0 ? failure() : undefined} keyed>{(error) => <ProductPanelMessage tone="error" message={error.message}
-      action={error.retryable ? <ProductButton density="panel" icon={RotateCcw} onClick={() => { void models.load() }}>{message('common.tryAgain')}</ProductButton> : undefined} />}</Show>
     <ProductScrollbar />
   </div>
 }

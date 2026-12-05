@@ -215,7 +215,7 @@ describe('exact asset location actions', () => {
       mounts()
       rejectPaths(new Error('/private/failure'))
       finish({ nativeFolderChoice: false, reveal: true })
-      await vi.waitFor(() => expect(root.textContent).toContain('Could not load assets'))
+      await vi.waitFor(() => expect(root.textContent).toContain('Could not find its location'))
       expect(root.textContent).toContain('/vault/kept')
       expect(root.textContent).not.toContain('/private/failure')
       setOpen(false)

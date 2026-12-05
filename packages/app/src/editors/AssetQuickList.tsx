@@ -101,7 +101,7 @@ export const AssetQuickList: Component<AssetQuickListProps> = (props) => {
   const adapters = discovery.sources
   const discoveryError = () => {
     const failure = discovery.page.error()
-    return failure === undefined ? undefined : failureMessage(failure, message('panel.assetsLoadFailed'))
+    return failure === undefined ? undefined : failureMessage(failure, message('assets.picker.loadFailed'))
   }
   const [error, setError] = createSignal<string>()
   const [query, setQuery] = createSignal('')
@@ -192,6 +192,7 @@ export const AssetQuickList: Component<AssetQuickListProps> = (props) => {
             }>
               <CollectionPanel sources={sources()} initialSourceId="all-mounts"
                 search={{ query, input }} recursive sort={assetSort()} pageSize={24} pagination="scroll" hideCount
+                errorMessage={message('assets.picker.loadFailed')}
                 modeKey={`dinkster.asset-quick-view:${kind ?? 'file'}`} defaultMode={kind === 'media/image' ? 'grid' : 'list'}
                 navigation={(controls) => {
                   createEffect(() => setMode(controls.mode()))

@@ -551,7 +551,7 @@ describe('Models in the Assets panel', () => {
       await vi.waitFor(() => expect(names(root)).toEqual(['fast.safetensors', 'slow.safetensors']))
       failAll = true
       emitMounts()
-      await vi.waitFor(() => expect(root.textContent).toContain('Could not load models'))
+      await vi.waitFor(() => expect(root.textContent).toContain('Could not refresh models'))
       expect(names(root)).toEqual(['fast.safetensors', 'slow.safetensors'])
     } finally { dispose(); root.remove() }
   })

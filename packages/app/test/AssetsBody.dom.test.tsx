@@ -488,7 +488,7 @@ describe('Assets dock body', () => {
       await vi.waitFor(() => expect(root.textContent).toContain('indexed.bin'))
       expect(root.textContent).toContain('Inputs: Scanning 4 of 10 files')
       await vi.advanceTimersByTimeAsync(1000)
-      expect(root.querySelector('[data-testid="assets-error"]')?.textContent).toContain('Could not load assets')
+      expect(root.querySelector('[data-testid="assets-error"]')?.textContent).toContain('Could not refresh folders')
       expect(root.textContent).not.toContain('temporary mount listing failure')
       expect(root.textContent).toContain('indexed.bin')
       await vi.advanceTimersByTimeAsync(1000)

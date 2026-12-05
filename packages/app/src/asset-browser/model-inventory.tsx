@@ -224,6 +224,8 @@ export function createModelInventory(options: ModelInventoryOptions) {
   })
 
   const read = async (connection: DinksterConnection, wantedKind: string | undefined, abort: AbortController) => {
+    const hadKnown = untrack(() => page.value() !== undefined)
+    const fallbackMessage = message(hadKnown ? 'assets.models.refreshFailed' : 'panel.modelsLoadFailed')
     try {
       const [nextSettings, discovered] = await Promise.all([connection.fetchModelSettings(), connection.listMounts()])
       abort.signal.throwIfAborted()
@@ -239,7 +241,7 @@ export function createModelInventory(options: ModelInventoryOptions) {
       )
       abort.signal.throwIfAborted()
       if (sourceCount > 0 && failedSources.size === sourceCount) {
-        throw new PageLoadError(message('panel.modelsLoadFailed'), true)
+        throw new PageLoadError(fallbackMessage, true)
       }
       const partialError = failedSources.size > 0 ? new PageLoadError(
         message('assets.models.partialFailure', { folders: nextSettings.locations
@@ -248,7 +250,7 @@ export function createModelInventory(options: ModelInventoryOptions) {
       return { settings: nextSettings, mounts: discovered, observed: items,
         models, partialError }
     } catch (cause) {
-      throw pageLoadFailure(cause, message('panel.modelsLoadFailed'))
+      throw pageLoadFailure(cause, fallbackMessage)
     }
   }
   const load = async (connection: DinksterConnection): Promise<void> => {
