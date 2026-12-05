@@ -364,7 +364,10 @@ const nodeIds = (s: SharedDocumentSession): string[] => Object.keys(s.doc.graphs
 
 describe('shared DocumentSession', () => {
   it('undoes an extracted subgraph after opening it while still refusing foreign layout edits', async () => {
-    const original = baseDoc()
+    const base = baseDoc()
+    const original: WorkflowDocument = { ...base, graphs: { ...base.graphs, g0: {
+      ...base.graphs.g0!, nodes: { ...base.graphs.g0!.nodes, outside: node('outside') },
+    } }, view: { graphs: { g0: { nodes: { outside: { position: { x: 170, y: 50 } } } } } } }
     const { session, conn, conflicts, errors } = await makeShared('actorA', original)
     expect(session.dispatch({
       command: 'subgraph.extract',
@@ -379,7 +382,8 @@ describe('shared DocumentSession', () => {
     await session.settle()
     const extracted = session.doc
     const frame = Object.values(extracted.graphs.g0!.nodes).find((node) => node.type.startsWith('#'))!
-    expect(session.dispatch({ command: 'view.setSubgraphFrame', params: { graphId: 'g0', nodeId: frame.id, open: true } }).ok).toBe(true)
+    expect(session.dispatch({ command: 'view.setSubgraphFrame', params: { graphId: 'g0', nodeId: frame.id, open: true,
+      neighbours: { outside: { x: 500, y: 50 } } } }).ok).toBe(true)
     await session.settle()
     expect(session.undo()).toBe(true)
     await session.settle()

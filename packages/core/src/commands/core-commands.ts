@@ -3308,12 +3308,14 @@ function batchCommand(registry: ReadonlyMap<string, CommandDefinition>, navigati
             diagnostics: [err('params.invalid', 'batch: each invocation must be {command, params}')],
           }
         }
-        if (invocation.command === 'batch') {
+        if (invocation.command === 'batch' || invocation.command === 'view.navigate') {
           return {
             ok: false,
             diagnostics: [err('batch.nested', 'batch: nested batches are not allowed')],
           }
         }
+        if (navigation && !['view.setSubgraphFrame', 'node.move', 'view.moveBoundaryNode'].includes(invocation.command))
+          return { ok: false, diagnostics: [err('params.invalid', 'view.navigate: expected frame navigation geometry')] }
         const definition = registry.get(invocation.command)
         if (definition === undefined) {
           return {
@@ -3350,7 +3352,7 @@ function batchCommand(registry: ReadonlyMap<string, CommandDefinition>, navigati
       for (const inv of params.invocations) {
         if (!isObj(inv) || typeof inv.command !== 'string')
           return [err('params.invalid', 'batch: each invocation must be {command, params}')]
-        if (inv.command === 'batch') return [err('batch.nested', 'batch: nested batches are not allowed')]
+        if (inv.command === 'batch' || inv.command === 'view.navigate') return [err('batch.nested', 'batch: nested batches are not allowed')]
         if (navigation && !['view.setSubgraphFrame', 'node.move', 'view.moveBoundaryNode'].includes(inv.command))
           return [err('params.invalid', 'view.navigate: expected frame navigation geometry')]
         const def = registry.get(inv.command)

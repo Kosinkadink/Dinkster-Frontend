@@ -44,7 +44,7 @@ describe('subgraph lifecycle app plans', () => {
         const sample = boundarySample(level)
         const initial: WorkflowDocument = { ...sample, graphs: { ...sample.graphs, root: {
           ...sample.graphs.root!, links: { ...sample.graphs.root!.links, wire: {
-            id: asConnectionId('wire'), from: { node: 'imageA' as never, port: 'image' as never },
+            id: 'wire' as never, from: { node: 'imageA' as never, port: 'image' as never },
             to: { node: 'first' as never, port: 'image' as never },
           } },
         } } }
@@ -302,6 +302,9 @@ describe('subgraph lifecycle app plans', () => {
       expect(closed.frame!.frame?.open).toBe(false)
       expect(tab.store.undo()).toBe(true)
       expect(tab.store.doc.view.graphs.root!.nodes.right!.position).toEqual({ x: 1100, y: 300 })
+      expect(tab.store.doc.view.graphs.root!.nodes.frame!.frame?.open).toBe(false)
+      expect(tab.store.undo()).toBe(true)
+      expect(tab.store.doc.view.graphs.root!.nodes.right!.position).toEqual(opened.right!.position)
       expect(tab.store.doc.view.graphs.root!.nodes.frame!.frame?.open).toBe(false)
     } finally { app.dispose() }
   })
