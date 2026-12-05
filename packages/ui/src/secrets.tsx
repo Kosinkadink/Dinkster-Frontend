@@ -119,7 +119,7 @@ export function ProductSecretDialog(props: {
     }
   }
   return (
-    <ProductDialog title={removing() ? strings.removeSecretTitle.replace('{name}', name()) : strings.setSecretTitle} onDismiss={cancel} pending={pending()} size="confirmation"
+    <ProductDialog title={removing() ? strings.removeSecretTitle.replace('{name}', name()) : strings.setSecretTitle} onDismiss={cancel} pending={pending()} size="confirmation" modalId="secret"
       secondaryAction={available.value() === undefined || removing() || presence()?.source !== 'account' || scope() !== 'account' ? undefined :
         <ProductButton icon={Trash2} data-remove-on-hover disabled={pending() || available.pending() || available.error() !== undefined} onClick={() => {
           clear()
