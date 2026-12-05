@@ -300,7 +300,7 @@ import { DockLayout } from './dock-layout.js'
 import { EditorSplitStore } from './editor-split-store.js'
 import { setPanelOpen } from './panel-location.js'
 import { PanelRegistry, type PanelDescriptor } from './panels.js'
-import { isObsoleteLayoutDiagnostic, resolveNodeOccurrence } from './problem-display.js'
+import { isObsoleteLayoutDiagnostic, isRepeatOutputTypeProblem, resolveNodeOccurrence } from './problem-display.js'
 import { problemWireRemoval } from './problem-box.js'
 import { listInputActions, listInputInsertion, listInputTarget, type ListInputRepair } from './list-input-repairs.js'
 import { extractInvocation, layoutImportedRepeat, layoutImportedRepeatHelpers, repeatExtractInvocation } from './subgraph-lifecycle.js'
@@ -7489,7 +7489,8 @@ export class AppState {
   reportProblems(owner: ProblemOwner, diags: readonly Diagnostic[]): void {
     if (diags.length === 0) return
     this.problems.update((problems) => {
-      const additions = dedupedReportDiagnostics(owner, diags)
+      // These failures belong to the live occurrence check, not the Run log.
+      const additions = dedupedReportDiagnostics(owner, diags.filter((diagnostic) => !isRepeatOutputTypeProblem(diagnostic)))
         .filter((entry) => !problems.some((candidate) => sameProblemIdentity(candidate, entry)))
       return additions.length === 0 ? problems : [...problems, ...additions]
     })
@@ -7540,7 +7541,8 @@ export class AppState {
     }
     this.problems.update((p) => [
       ...p.filter((d) => d.owner !== owner),
-      ...diags.filter((d) => d.code !== 'compile.schema.unknown' || !unreadable?.has(String(d.data?.['nodeType'])))
+      ...diags.filter((d) => !isRepeatOutputTypeProblem(d) &&
+        (d.code !== 'compile.schema.unknown' || !unreadable?.has(String(d.data?.['nodeType']))))
         .map((d): OwnedDiagnostic => ({ ...d, owner })),
     ])
     if (tab !== undefined && unreadable?.size) this.reportUnresolvedTypes(tab)
@@ -11318,7 +11320,7 @@ export class AppState {
     readonly diagnostics: readonly Diagnostic[]
   }>()
 
-  /** Availability anchors and reasons do not depend on node title overrides. */
+  /** Live occurrence diagnostics do not depend on node title overrides. */
   previewAvailabilityDiagnostics(tab: Tab): readonly Diagnostic[] | undefined {
     const registry = this.registryForTab(tab)
     if (!registry || this.disposed) return undefined
@@ -11337,7 +11339,8 @@ export class AppState {
     const result = this.previewComparisonCompile(tab)
     if (result === undefined) return undefined
     const diagnostics = result.ok ? [] : result.diagnostics.filter((diagnostic) =>
-      diagnostic.code === 'dinksterGraph.residentProcessBoundary' || diagnostic.code === 'dinksterGraph.nodeUnavailable')
+      diagnostic.code === 'dinksterGraph.residentProcessBoundary' || diagnostic.code === 'dinksterGraph.nodeUnavailable' ||
+      isRepeatOutputTypeProblem(diagnostic))
     this.availabilityPreviews.set(tab, { document, registry, connection, extensions, facts, execution, diagnostics })
     return diagnostics
   }
