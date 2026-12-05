@@ -162,12 +162,12 @@ export function ProductPageLoad<T>(props: {
         </div>
       </Show>
       <div class="dinkster-page-load-content">
-        <Show when={!hasMore()}>
-          <Failure />
-        </Show>
         <ProductPageAnswer page={props.page} arrival={props.arrival ?? 'rise'}>
           {props.children}
         </ProductPageAnswer>
+        <Show when={!hasMore()}>
+          <Failure />
+        </Show>
         <Show when={hasMore()}>
           <Show when={!props.page.error()} fallback={<Failure />}>
             {moreContent()}
