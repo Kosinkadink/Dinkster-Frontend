@@ -59,6 +59,7 @@ import {
   parseOccurrenceKey,
   supportsFormulaMirror,
   supportsOutputRepresentation,
+  t,
   documentIdentityOf,
   occurrencesForView,
   runtimeIdsFor,
@@ -708,6 +709,67 @@ export function representedPreviewAssetForNode(
   return undefined
 }
 
+const kindNoun = (typeId: string): string => {
+  const leaf = typeId.includes('.') ? typeId.slice(typeId.lastIndexOf('.') + 1) : typeId
+  return leaf.replaceAll('_', ' ').toLowerCase()
+}
+
+const shapeFromMeta = (meta: unknown): string | undefined => {
+  if (typeof meta !== 'object' || meta === null) return undefined
+  const shape = (meta as { readonly shape?: unknown }).shape
+  if (!Array.isArray(shape) || shape.length === 0 || !shape.every((dim) => typeof dim === 'number')) return undefined
+  return shape.join(' x ')
+}
+
+const formatRecordedNonInlineSummary = (
+  summary: { readonly typeId: string; readonly length?: number | undefined; readonly meta?: unknown },
+  detail: unknown,
+): string => {
+  const detailObj = typeof detail === 'object' && detail !== null ? detail as { readonly meta?: unknown; readonly elements?: readonly unknown[] } : undefined
+  const inner = parseListTypeId(summary.typeId)
+  if (inner !== undefined && summary.length !== undefined) {
+    const count = summary.length
+    const nested = parseListTypeId(inner) !== undefined
+    const noun = nested ? (count === 1 ? 'list' : 'lists') : `${kindNoun(inner)}${count === 1 ? '' : 's'}`
+    const elements = Array.isArray(detailObj?.elements) ? detailObj.elements : undefined
+    const shapes = elements === undefined || elements.length === 0
+      ? undefined
+      : new Set(elements.map((item) =>
+        typeof item === 'object' && item !== null ? shapeFromMeta((item as { readonly meta?: unknown }).meta) : undefined))
+    const sharedShape = shapes !== undefined && shapes.size === 1 ? [...shapes][0] : undefined
+    return sharedShape === undefined ? `${count} ${noun}` : `${count} ${noun} (${sharedShape})`
+  }
+  const noun = kindNoun(summary.typeId)
+  const shape = shapeFromMeta(summary.meta) ?? shapeFromMeta(detailObj?.meta)
+  return shape === undefined ? noun : `${noun} (${shape})`
+}
+
+const recordedNonInlineSummary = (
+  exec: ExecutionState | undefined,
+  runtimeIds: readonly string[],
+  portId: string,
+  frozen: boolean,
+  exactProducer: (runtimeId: string) => boolean,
+): { readonly text: string; readonly stale?: true } | undefined => {
+  if (exec === undefined || runtimeIds.length === 0) return undefined
+  const summaries: string[] = []
+  let exact = true
+  for (const runtimeId of runtimeIds) {
+    const progress = exec.nodes[runtimeId]
+    if (progress === undefined) continue
+    const outputId = exec.artifact?.provenance.outputAliases?.[runtimeId]?.[portId] ?? portId
+    if (progress.unmadeOutputs?.includes(outputId)) return undefined
+    const summary = progress.outputs?.[outputId]
+    if (summary === undefined || summary.value !== undefined) return undefined
+    summaries.push(formatRecordedNonInlineSummary(summary, exec.outputs[runtimeId]?.[outputId]))
+    if (!frozen && !exactProducer(runtimeId)) exact = false
+  }
+  if (summaries.length === 0) return undefined
+  const unique = new Set(summaries)
+  const text = unique.size === 1 ? summaries[0]! : t('canvas.results.varies')
+  return exact ? { text } : { text, stale: true }
+}
+
 /** Mirrored nodes in dependency order; cyclic mirror components are omitted. */
 function orderedMirrorNodeIds(bindings: ReturnType<typeof deriveGlslMirrorBindings>): readonly string[] {
   const indegree = new Map<string, number>()
@@ -1302,14 +1364,25 @@ export function deriveSceneOverlays(args: {
       ))
       const outputs = nodeInterface === undefined ? [] : elabOutputsOf(nodeInterface)
         .filter((output) => output.spec.mirror !== undefined && output.kept === undefined && output.wireable !== false)
+      const ownIds = previewRuntimeIdsOf(n.id)
+      let staleSummary = false
       const lines = outputs.flatMap((output) => {
         const recorded = previewProducerValue(output.address.port)
         const value = recorded !== undefined ? recorded : estimate?.outputs[output.address.port]
-        if (value === undefined) return []
-        const text = typeof value === 'string' ? value : companionText(value)
-        return [outputs.length === 1 ? text : `${output.spec.displayName ?? output.spec.id}: ${text}`]
+        if (value !== undefined) {
+          const text = typeof value === 'string' ? value : companionText(value)
+          return [outputs.length === 1 ? text : `${output.spec.displayName ?? output.spec.id}: ${text}`]
+        }
+        if (!draftAffected.has(n.id)) {
+          const summary = recordedNonInlineSummary(exec, ownIds, output.address.port, args.frozen, exactPreviewProducer)
+          if (summary !== undefined) {
+            if (summary.stale === true) staleSummary = true
+            return [outputs.length === 1 ? summary.text : `${output.spec.displayName ?? output.spec.id}: ${summary.text}`]
+          }
+        }
+        return []
       })
-      if (lines.length > 0) outputTexts[n.id] = { text: lines.join('\n') }
+      if (lines.length > 0) outputTexts[n.id] = staleSummary ? { text: lines.join('\n'), stale: true } : { text: lines.join('\n') }
       else if (mirrorsOn) outputTexts[n.id] = { text: '', unknown: true }
       continue
     }

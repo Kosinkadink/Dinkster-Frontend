@@ -2502,3 +2502,47 @@ describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
     expect(receiver.receive(messages[2]!)).toEqual({ document: docA2, schemas, typeAcceptance: acceptance })
   })
 })
+
+describe('formula-mirrored non-inline completed output summary', () => {
+  it('shows no value yet before a run and a factual summary after a completed run produces a latent list', () => {
+    const schema: NodeSchema = {
+      type: 'dinkster.utilities.create_list',
+      displayName: 'Create List',
+      category: 'utilities',
+      source: 'v3',
+      isOutputNode: false,
+      mirrorBindings: { held: { input: 'input', shape: 'list', members: false } },
+      body: [
+        { kind: 'input', id: 'input', type: { kind: 'variable', templateId: 'T' }, optional: false },
+        { kind: 'output', id: 'list', type: { kind: 'list', element: { kind: 'variable', templateId: 'T' } }, mirror: { formula: 'held' } },
+      ],
+    }
+    const resolve = (type: string): NodeSchema | undefined => (type === schema.type ? schema : undefined)
+    const doc = loadDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'latent-preview', root: 'root',
+      graphs: { root: { id: 'root', name: 'Root', nets: {}, reroutes: {}, links: {}, nextOrdinal: 2,
+        nodes: { latList: { id: 'latList', type: schema.type, values: {} } } } },
+      view: { graphs: { root: { nodes: { latList: { position: { x: 0, y: 0 } } } } } },
+    }).document!
+    const viewed = buildScene({
+      document: doc, graphId: 'root', resolve,
+      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+    })
+
+    const beforeRun = deriveSceneOverlays({
+      ...base, scene: viewed, doc, graphId: 'root', def: doc.graphs.root,
+      resolveSchema: resolve, mirrorPreviews: true, frozen: false,
+    })
+    expect(beforeRun.outputTexts['latList']).toEqual({ text: '', unknown: true })
+
+    const completed = exec({
+      nodes: { latList: { state: 'done', outputs: { list: { typeId: 'list<LATENT>', length: 1 } } } },
+      outputs: { latList: { list: { typeId: 'list<LATENT>', length: 1, elements: [{ typeId: 'LATENT', meta: { shape: [1, 4, 8, 8] } }] } } },
+    })
+    const afterRun = deriveSceneOverlays({
+      ...base, scene: viewed, exec: completed, doc, graphId: 'root', def: doc.graphs.root,
+      resolveSchema: resolve, mirrorPreviews: true, frozen: false, exactProducer: () => true,
+    })
+    expect(afterRun.outputTexts['latList']).toEqual({ text: '1 latent (1 x 4 x 8 x 8)' })
+  })
+})
