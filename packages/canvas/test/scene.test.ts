@@ -355,8 +355,9 @@ it('draws collected lists as present unless an incoming region value may be abse
       const output = scene.nodes.find((node) => node.id === id)!.layout.pins.find((pin) => pin.direction === 'out' && pin.portId === 'result')!
       expect(output.maybeAbsent === true, `${id}/${kind}/${role}`).toBe(id === 'missing' || expected)
     }
-    const mutedDoc = structuredClone(doc)
-    mutedDoc.graphs.root!.nodes.source!.mode = 'muted'
+    const mutedDoc = { ...doc, graphs: { ...doc.graphs, root: { ...doc.graphs.root!, nodes: {
+      ...doc.graphs.root!.nodes, source: { ...doc.graphs.root!.nodes.source!, mode: 'muted' as const },
+    } } } }
     const muted = buildScene({ document: mutedDoc, graphId: 'root', resolve: documentResolver(mutedDoc, resolve),
       tokens: defaultTokens, measure, widgetMeasure })
     expect(muted.links.find((link) => link.id === 'result')?.maybeAbsent, `muted/${kind}/${role}`).toBe(true)
