@@ -244,6 +244,7 @@ function semanticGraph(g: GraphDef, isVirtualType: (type: string) => boolean, by
 
 const semanticBoundaryBinding = (binding: BoundaryBinding): Json => binding.kind === 'unbound'
   ? { kind: binding.kind, type: binding.type as unknown as Json,
+      ...(binding.fromInput === undefined ? {} : { fromInput: binding.fromInput }),
       ...(binding.viaReroute !== undefined ? { viaReroute: binding.viaReroute } : {}),
     }
   : binding.kind === 'widgetTap'
@@ -285,10 +286,7 @@ const semanticOccurrenceSource = (
     return { kind: 'body', tap: { node: trace.node, input: trace.input } } as unknown as Json
   if (trace.kind === 'output')
     return { kind: 'body', endpoint: trace.ref } as unknown as Json
-  // An undriven/cyclic reroute may be driven by another occurrence-local
-  // link, which is not part of the definition-only reroute index. Preserve
-  // its structural endpoint; the id-free local connection set below still
-  // captures that topology without pretending the route is definition-owned.
+  // An undriven or cyclic source has no producer to substitute.
   return semanticOccurrenceEndpoint(endpoint)
 }
 
@@ -308,24 +306,13 @@ function semanticOccurrenceTopology(
   doc: WorkflowDocument,
   topology: OccurrenceTopology,
 ): Json | undefined {
-  const body = doc.graphs[topology.bodyGraph]!
+  const definition = doc.graphs[topology.bodyGraph]!
+  const body = { ...definition, reroutes: { ...definition.reroutes, ...topology.reroutes } }
   const links = Object.entries(topology.links)
   const suppressions = (topology.suppressedDeliveries ?? []).filter((suppression) =>
     suppression.kind !== 'link' || body.links[suppression.linkId] !== undefined)
   if (links.length === 0 && suppressions.length === 0 && topology.ext === undefined)
     return undefined
-  const rerouteIndex = buildRerouteIndex(body)
-  const boundaryLinks = links.filter(([, link]) => link.to.kind === 'boundary')
-  const semanticBoundaryLinks = boundaryLinks.map(([, link]) => {
-    const value = {
-      from: semanticOccurrenceSource(body, link.from, rerouteIndex),
-      to: semanticOccurrenceEndpoint(link.to),
-      ...((link.to.kind === 'boundary' || !isRerouteRef(link.to.endpoint)) && link.ext
-        ? { ext: link.ext }
-        : {}),
-    } as unknown as Json
-    return [canonicalJson(value), value] as const
-  }).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([, link]) => link)
   // Body-local links execute in one occurrence-aware reroute/tap
   // index together with definition links. Hash the connection delta produced
   // by adding those local links, rather than their persisted structural
@@ -366,8 +353,21 @@ function semanticOccurrenceTopology(
       return [[id, { id, from, to: link.to.endpoint, ...(link.ext ? { ext: link.ext } : {}) }]]
     }),
   ]) as GraphDef['links']
+  const effectiveBody = { ...body, links: effectiveBodyLinks, nets: activeDefinitionNets }
+  const rerouteIndex = buildRerouteIndex(effectiveBody)
+  const semanticBoundaryLinks = links.filter(([, link]) => link.to.kind === 'boundary').map(([, link]) => {
+    const source = semanticOccurrenceSource(effectiveBody, link.from, rerouteIndex)
+    const endpoint = (source as { readonly endpoint?: { readonly node: string; readonly port: string } }).endpoint
+    const boundary = endpoint === undefined ? undefined : boundarySources.get(JSON.stringify([endpoint.node, endpoint.port]))
+    const value = {
+      from: boundary ?? source,
+      to: semanticOccurrenceEndpoint(link.to),
+      ...(link.ext ? { ext: link.ext } : {}),
+    } as unknown as Json
+    return [canonicalJson(value), value] as const
+  }).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([, link]) => link)
   const baselineKeys = new Set((semanticConnections(baselineBody) as Json[]).map(canonicalJson))
-  const semanticBodyLinks = (semanticConnections({ ...body, links: effectiveBodyLinks, nets: activeDefinitionNets }) as Json[])
+  const semanticBodyLinks = (semanticConnections(effectiveBody) as Json[])
     .filter((connection) => !baselineKeys.has(canonicalJson(connection)))
     .map((connection) => {
       const record = connection as unknown as Record<string, Json>
@@ -407,6 +407,9 @@ export function semanticHashOf(
   const semantic = {
     root: doc.root,
     graphs: Object.fromEntries(Object.entries(doc.graphs).map(([k, g]) => [k, semanticGraph(g, isVirtualType, bypassedTypes.has(`#${k}`))])),
+    ...(Object.keys(doc.occurrenceListCounts ?? {}).length > 0
+      ? { occurrenceListCounts: doc.occurrenceListCounts }
+      : {}),
     ...(occurrenceTopologies.length > 0
       ? { occurrenceTopologies: Object.fromEntries(occurrenceTopologies) }
       : {}),

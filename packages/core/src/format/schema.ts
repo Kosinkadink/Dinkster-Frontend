@@ -59,7 +59,7 @@ const boundaryBinding = {
   oneOf: [
     {
       type: 'object', required: ['kind', 'type'],
-      properties: { kind: { const: 'unbound' }, type: { $ref: '#/$defs/typeExpr' }, viaReroute: { type: 'string', minLength: 1 } },
+      properties: { kind: { const: 'unbound' }, type: { $ref: '#/$defs/typeExpr' }, fromInput: { type: 'string', minLength: 1 }, viaReroute: { type: 'string', minLength: 1 } },
       not: { anyOf: ['node', 'port', 'tap'].map((field) => ({ required: [field] })) },
     },
     {
@@ -196,6 +196,17 @@ export const WORKFLOW_SCHEMA = {
     occurrenceTopologies: {
       type: 'object',
       additionalProperties: { $ref: '#/$defs/occurrenceTopology' },
+    },
+    occurrenceListCounts: {
+      type: 'object',
+      additionalProperties: {
+        type: 'object', required: ['owner', 'graphId', 'counts'],
+        properties: {
+          owner: { $ref: '#/$defs/occurrenceRef' },
+          graphId: { type: 'string', minLength: 1 },
+          counts: { type: 'object', additionalProperties: { type: 'integer', minimum: 0, maximum: 9007199254740991 } },
+        },
+      },
     },
     surfaces: {
       type: 'object',
@@ -416,6 +427,7 @@ export const WORKFLOW_SCHEMA = {
         owner: { $ref: '#/$defs/occurrenceRef' },
         bodyGraph: { type: 'string', minLength: 1 },
         links: { type: 'object', additionalProperties: { $ref: '#/$defs/occurrenceLinkData' } },
+        reroutes: { type: 'object', additionalProperties: { $ref: '#/$defs/rerouteData' } },
         suppressedDeliveries: {
           type: 'array',
           minItems: 1,
@@ -774,6 +786,9 @@ export const WORKFLOW_SCHEMA = {
       required: ['graphs'],
       properties: {
         graphs: { type: 'object', additionalProperties: { $ref: '#/$defs/graphViewState' } },
+        occurrenceReroutes: { type: 'object', additionalProperties: {
+          type: 'object', additionalProperties: { $ref: '#/$defs/rerouteViewState' },
+        } },
         surfaces: { type: 'object', additionalProperties: { type: 'object' } },
         bookmarks: { type: 'object', additionalProperties: { $ref: '#/$defs/viewBookmark' } },
         ext: { $ref: '#/$defs/extData' },

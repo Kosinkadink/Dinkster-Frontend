@@ -164,7 +164,7 @@ test('frozen layout is temporary, edits are refused, and copies keep the arrange
   await expect(editor).toBeVisible()
   await editor.fill('768')
   await editor.press('Enter')
-  expect((await graph(page))!.nodes.n0!.values.width).toBe(768)
+  await expect.poll(async () => (await graph(page))!.nodes.n0!.values.width).toBe(768)
   await page.screenshot({ path: info.outputPath('frozen-open-as-copy.png') })
 
   await liveTab(page).click()
@@ -254,6 +254,7 @@ test('queued and running jobs open frozen and follow only their submitted snapsh
   const editor = page.getByTestId('widget-editor').locator('input').first()
   await editor.fill('256')
   await editor.press('Enter')
+  await expect.poll(async () => (await graph(page))!.nodes.n0!.values.width).toBe(256)
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app, run = [...app.store.executions.get().values()][0]!
     app.store.apply({ kind: 'started', execution: run.ref, timestamp: Date.now() })

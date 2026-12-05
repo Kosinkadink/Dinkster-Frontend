@@ -41,6 +41,7 @@ export function ChooserPlaces(props: {
   readonly folder: string
   /** The folders of the open folder. */
   readonly folders: readonly AssetFolderRow[]
+  readonly status?: JSX.Element
   readonly onSelect: (id: string) => void
   readonly onFolder: (path: string) => void
   readonly onOpenFolder: (id: string) => void
@@ -76,6 +77,7 @@ export function ChooserPlaces(props: {
         <Show when={open()}><div class="asset-chooser-nest"><Trail index={0} /></div></Show>
       </>
     }}</For>
+    <Show when={props.status}><div class="asset-chooser-places-status">{props.status}</div></Show>
   </nav><ProductScrollbar /></>
 }
 
@@ -199,6 +201,8 @@ export function PickedModel(props: {
   /** The version's name and its size, as one line. */
   readonly version: string
   readonly place?: string | undefined
+  /** Keep the place line's height reserved while the readable folder name is still loading. */
+  readonly reservePlace?: boolean
   readonly facts: readonly { readonly label: string; readonly value: JSX.Element }[]
 }) {
   const message = useAppMessage()
@@ -206,7 +210,11 @@ export function PickedModel(props: {
     <h3 class="asset-chooser-name">{props.name}</h3>
     <p class="asset-chooser-fact">{props.type}</p>
     <Show when={props.version}><p class="asset-chooser-fact">{props.version}</p></Show>
-    <Show when={props.place}>{(place) => <p class="asset-chooser-fact">{message('assets.chooser.in', { place: place() })}</p>}</Show>
+    <Show when={props.place !== undefined || props.reservePlace}>
+      <p class="asset-chooser-fact" aria-hidden={props.place === undefined ? 'true' : undefined}>
+        {props.place !== undefined ? message('assets.chooser.in', { place: props.place }) : '\u00a0'}
+      </p>
+    </Show>
     <div class="asset-chooser-details">
       <ProductDisclosure title={message('assets.details.title')}>
         <dl class="asset-chooser-facts">

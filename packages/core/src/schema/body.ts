@@ -587,7 +587,7 @@ export function checkBody(
           inMember: memberFrames.has(frames), mirrorNames,
         })
       }
-      if (row.kind === 'described' && row.kinds.some((kind) => kind.kind === 'output' && kind.mirror !== undefined)) {
+      if (row.kind === 'described' && row.kinds.some((kind) => kind.kind === 'output' && (kind.mirror !== undefined || kind.mediaFacts !== undefined))) {
         throw new Error(`described ${row.id}: output kinds cannot carry estimates`)
       }
       switch (row.kind) {

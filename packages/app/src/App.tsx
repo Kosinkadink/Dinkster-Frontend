@@ -718,6 +718,30 @@ export function App(props: {
     backendsTick()
     return app.libraryBackend()?.id
   })
+  const libraryConnection = createMemo(() => {
+    libraryOwner()
+    return app.libraryBackend()?.connection
+  })
+  const libraryStatus = createMemo(() => {
+    const connection = libraryConnection()
+    return connection ? useSignal(connection.status) : () => 'disconnected'
+  })
+  const libraryReconnect = createMemo((revision: number) =>
+    libraryStatus()() === 'connected' ? revision + 1 : revision, 0)
+  const librarySchemaHash = createMemo(() => {
+    backendsTick()
+    return app.libraryBackend()?.registry.get()?.hash
+  })
+  const [libraryChanges, setLibraryChanges] = createSolidSignal(0)
+  const [projectChanges, setProjectChanges] = createSolidSignal(0)
+  createEffect(() => {
+    const connection = libraryConnection()
+    if (connection === undefined) return
+    onCleanup(connection.onLibraryChanged((kinds) => {
+      if (kinds === undefined || kinds.some((kind) => kind !== 'project')) setLibraryChanges((revision) => revision + 1)
+      if (kinds === undefined || kinds.includes('project')) setProjectChanges((revision) => revision + 1)
+    }))
+  })
   const [importTarget, setImportTarget] = createSolidSignal<{ backend: Backend; project: string; kind: ProjectImportKind }>()
   const blueprintImportKind = {
     get title() { return message('projectImport.blueprints.title') },
@@ -734,16 +758,19 @@ export function App(props: {
     emptyLabel: (project: string) => message('projectImport.workflows.empty', { project }),
   }
   const importProjects = createMemo(() => {
-    libraryOwner()
-    backendsTick()
-    const backend = app.libraryBackend()
-    const page = createPageLoad<readonly LibraryProject[]>()
-    if (backend?.protocol !== 'dinkster') return page
-    useSignal(backend.connection.principalGeneration)()
+    const connection = libraryConnection()
+    if (connection !== undefined) useSignal(connection.principalGeneration)()
+    return createPageLoad<readonly LibraryProject[]>()
+  })
+  createEffect(() => {
+    const connection = libraryConnection()
+    const page = importProjects()
+    libraryReconnect()
+    projectChanges()
+    if (connection === undefined) return
     const controller = new AbortController()
     onCleanup(() => controller.abort())
-    untrack(() => { void page.load(readImportProjects(backend.connection, activeProjectId(), controller.signal), { loading: false }) })
-    return page
+    untrack(() => { void page.load(readImportProjects(connection, activeProjectId(), controller.signal), { loading: false }) })
   })
   const hasImportProjects = createMemo(() => (importProjects().value()?.length ?? 0) > 0)
   const openProjectImport = (kind: ProjectImportKind): void => {
@@ -778,11 +805,15 @@ export function App(props: {
   // library backend itself changes (remote sources now serve a different
   // backend's records - a stale mixed list must not linger).
   const boardsLibraryChanged = useSignal(app.boards.libraryChanged)
+  const savedBlueprintsChanged = useSignal(app.savedBlueprintsTick)
   const libraryTick = (): number => {
-    backendsTick()
+    libraryReconnect()
+    librarySchemaHash()
+    libraryChanges()
     executions()
     libraryOwner()
     boardsLibraryChanged()
+    savedBlueprintsChanged()
     return 0
   }
   const activateLibraryEntry = (sourceId: string, entry: CollectionEntry): void => {

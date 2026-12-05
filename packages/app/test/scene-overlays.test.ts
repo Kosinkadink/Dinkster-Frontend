@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import { buildScene, defaultTokens, DEPRECATED_BADGE, executionErrorBadge, LAST_RUN_BADGE, LOG_INFO_BADGE, logWarningBadge, PROBLEM_ERROR_BADGE, PROBLEM_WARNING_BADGE, problemBadge, SUBGRAPH_BADGE, UNAVAILABLE_BADGE, type Scene } from '@dinkster/canvas'
-import { asConnectionId, asGraphDefId, asLinkId, asNodeId, asPortId, compile, diag, coreCommandRegistry, documentNodeResolver, documentPrimitiveResolver, documentResolver, DocumentStore, inputsOf, loadDocument, occurrenceKey, parseDinksterNodes, type CompileArtifact, type GraphDef, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
+import { asConnectionId, asGraphDefId, asLinkId, asNodeId, asPortId, compile, diag, coreCommandRegistry, documentNodeResolver, documentPrimitiveResolver, documentResolver, DocumentStore, inputsOf, loadDocument, occurrenceKey, parseDinksterNodes, solveOccurrenceTypes, type CompileArtifact, type GraphDef, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import type { ExecutionState } from '@dinkster/client'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
-import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics, representedPreviewAssetForNode, withRecordedAutomaticValues, retainProvenExecution, selectedPreviewAssetForNode } from '../src/scene-overlays.js'
+import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics, lastRunListCounts, representedPreviewAssetForNode, withRecordedAutomaticValues, retainProvenExecution, selectedPreviewAssetForNode } from '../src/scene-overlays.js'
+import { WorkflowViewWorker } from '../src/workflow-view-worker.js'
+import { WorkflowWorkerReceiver, WorkflowWorkerSender, type WorkflowWorkerSnapshot } from '../src/workflow-worker-snapshot.js'
 import { deriveProblemProjection, executionProblemDiagnostics } from '../src/problem-display.js'
 import type { PreviewLoader, PreviewSource } from '../src/node-previews.js'
 import { boundarySample, resolveBoundarySample } from '../../core/test/fixtures/boundary-sample.js'
@@ -831,6 +833,69 @@ const execution = (prompt: string, queuedAt: number, art: CompileArtifact, over:
   ref: { connection: art.connection, prompt }, key: `${art.connection}:${prompt}`, artifact: art,
   status: 'completed', nodes: {}, outputs: {}, previews: {}, artifacts: [], errors: [], queuedAt, ...over,
 } as ExecutionState)
+
+it('uses held list summaries as occurrence-local estimates only while their compiled producer is current', () => {
+  const source: NodeSchema = { type: 'Source', displayName: 'Source', category: 'test', source: 'v3', isOutputNode: true,
+    body: [
+      { kind: 'input', id: 'seed', type: { kind: 'concrete', name: 'INT' }, optional: false,
+        widget: { widgetType: 'INT', options: {}, default: 1 } },
+      { kind: 'output', id: 'out', type: { kind: 'list', element: { kind: 'concrete', name: 'IMAGE' } } },
+    ] }
+  const resolve = (type: string) => type === source.type ? source : undefined
+  const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'counts', root: 'g0',
+    graphs: {
+      g0: { id: 'g0', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
+        a: { id: 'a', type: '#body', values: { seed: 1 } }, b: { id: 'b', type: '#body', values: { seed: 2 } },
+      } },
+      body: { id: 'body', name: 'Body', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
+        nodes: { source: { id: 'source', type: 'Source', values: {} } }, boundary: { body: [
+          { kind: 'input', id: 'seed', binds: { kind: 'port', node: 'source', port: 'seed' } },
+          { kind: 'output', id: 'out', binds: { kind: 'port', node: 'source', port: 'out' } },
+        ] } },
+    }, view: { graphs: {} },
+  }).document!
+  const compiled = compile({ document, revision: 0, resolve, scope: { kind: 'full' }, connection: asConnectionId('backend-a'), schemaHash: 'counts' })
+  if (!compiled.ok) throw new Error(JSON.stringify(compiled.diagnostics))
+  const live = compiled.artifact
+  const a = live.provenance.fromSource[occurrenceKey({ instancePath: [asNodeId('a')], node: asNodeId('source') })]![0]!
+  const b = live.provenance.fromSource[occurrenceKey({ instancePath: [asNodeId('b')], node: asNodeId('source') })]![0]!
+  const run = execution('run', 1, live, { nodes: {
+    [a]: { state: 'done', outputs: { out: { typeId: 'list<IMAGE>', length: 7 } } },
+    [b]: { state: 'cached', outputs: { out: { typeId: 'list<IMAGE>', length: 0 } } },
+  } })
+  const counts = (ran = run, current = live) => {
+    const held = lastRunListCounts(current, ran)
+    return solveOccurrenceTypes(document, resolve, 'g0', [], {
+      estimateOf: (instancePath, node, port) => held?.[occurrenceKey({ instancePath, node })]?.[port],
+    })!
+  }
+  expect(counts().listCountFactOf(asNodeId('a'), 'output', 'out')).toEqual({ kind: 'estimate', count: 7, sources: ['last-run'] })
+  expect(counts().listCountFactOf(asNodeId('b'), 'output', 'out')).toEqual({ kind: 'estimate', count: 0, sources: ['last-run'] })
+  expect(counts().listCountOf(asNodeId('a'), 'output', 'out')).toBeUndefined()
+  const root = document.graphs['g0']!
+  const edited = compile({ document: { ...document, graphs: { ...document.graphs, g0: {
+    ...root, nodes: { ...root.nodes, a: { ...root.nodes['a']!, values: { seed: 9 } } },
+  } } }, revision: 1, resolve, scope: { kind: 'full' }, connection: live.connection, schemaHash: live.schemaHash })
+  if (!edited.ok) throw new Error(JSON.stringify(edited.diagnostics))
+  expect(counts(run, edited.artifact).listCountFactOf(asNodeId('a'), 'output', 'out')).toBeUndefined()
+  expect(counts(run, edited.artifact).listCountFactOf(asNodeId('b'), 'output', 'out')?.count).toBe(0)
+  const aliased = { ...run, artifact: { ...live, provenance: { ...live.provenance, outputAliases: { [a]: { out: 'native' } } } },
+    nodes: { ...run.nodes, [a]: { state: 'done' as const, outputs: { native: { typeId: 'list<IMAGE>', length: 5 } } } } }
+  expect(counts(aliased).listCountFactOf(asNodeId('a'), 'output', 'out')?.count).toBe(5)
+  for (const state of ['running', 'pending', 'error'] as const) {
+    expect(counts({ ...run, nodes: { ...run.nodes, [a]: { ...run.nodes[a]!, state } } })
+      .listCountFactOf(asNodeId('a'), 'output', 'out')).toBeUndefined()
+  }
+  for (const length of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1, undefined]) {
+    const invalid = { ...run, nodes: { ...run.nodes, [a]: { state: 'done' as const, outputs: {
+      out: { typeId: 'list<IMAGE>', ...(length === undefined ? {} : { length }) },
+    } } } }
+    expect(counts(invalid).listCountFactOf(asNodeId('a'), 'output', 'out')).toBeUndefined()
+  }
+  expect(lastRunListCounts({ ...live, schemaHash: 'changed' }, run)).toBeUndefined()
+  expect(lastRunListCounts({ ...live, connection: asConnectionId('other') }, run)).toBeUndefined()
+  expect(lastRunListCounts({ ...live, snapshot: { ...document, lineage: 'other' as WorkflowDocument['lineage'] } }, run)).toBeUndefined()
+})
 
 describe('retainProvenExecution', () => {
   it('retains unchanged branches from the newest valid prior run and marks them cached', () => {
@@ -2397,5 +2462,81 @@ describe('last run automatic warnings', () => {
     expect(frozen.diagnostics.map((d) => [d.code, d.message])).toEqual([
       ['automatic.default', 'Could not work out frame rate. Using the default, 24.'],
     ])
+  })
+})
+
+describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
+  it('retains per-lineage documents and unchanged input references across interleaved tab updates', () => {
+    const sender = new WorkflowWorkerSender()
+    const receiver = new WorkflowWorkerReceiver()
+    const messages: WorkflowWorkerSnapshot<{
+      readonly document: WorkflowDocument
+      readonly schemas: ReadonlyMap<string, NodeSchema>
+      readonly typeAcceptance: Readonly<Record<string, readonly string[]>>
+      readonly extra?: string
+    }>[] = []
+    const port = { postMessage: (msg: unknown) => messages.push(msg as typeof messages[number]) }
+
+    const baseDoc = boundarySample(1)
+    const docA1 = { ...baseDoc, lineage: 'tab-a' } as WorkflowDocument
+    const docB1 = { ...baseDoc, lineage: 'tab-b' } as WorkflowDocument
+    const docA2 = {
+      ...docA1,
+      view: { ...docA1.view, graphs: { ...docA1.view.graphs, [docA1.root]: { ...docA1.view.graphs[docA1.root]!, groups: {} } } },
+    } as WorkflowDocument
+    const schemas = new Map<string, NodeSchema>()
+    const acceptance = { IMAGE: ['IMAGE'] }
+
+    sender.send(port, 1, { document: docA1, schemas, typeAcceptance: acceptance, extra: 'v1' })
+    expect(receiver.receive(messages[0]!)).toEqual({ document: docA1, schemas, typeAcceptance: acceptance, extra: 'v1' })
+
+    // Switching to tab-b sends tab-b once while omitting unchanged typeAcceptance/extra.
+    sender.send(port, 2, { document: docB1, schemas, typeAcceptance: acceptance, extra: 'v1' })
+    expect(messages[1]!.input).toEqual({})
+    expect(receiver.receive(messages[1]!)).toEqual({ document: docB1, schemas, typeAcceptance: acceptance, extra: 'v1' })
+
+    // Returning to tab-a sends a compact patch against tab-a (not a full value replacement) and clears removed optional keys.
+    sender.send(port, 3, { document: docA2, schemas, typeAcceptance: acceptance })
+    expect('patch' in messages[2]!.document).toBe(true)
+    expect(messages[2]!.input).toEqual({})
+    expect(messages[2]!.removedInputKeys).toEqual(['extra'])
+    expect(receiver.receive(messages[2]!)).toEqual({ document: docA2, schemas, typeAcceptance: acceptance })
+  })
+
+  it('dispatches immediate WorkflowViewWorker snapshots before the next animation frame while keeping background views deferred', () => {
+    const previousWorker = globalThis.Worker
+    const previousRaf = globalThis.requestAnimationFrame
+    const previousCancelRaf = globalThis.cancelAnimationFrame
+    const posted: unknown[] = []
+    const frames: FrameRequestCallback[] = []
+    class FakeWorker {
+      onmessage: ((event: MessageEvent) => void) | null = null
+      onerror: ((event: Event) => void) | null = null
+      postMessage(message: unknown): void { posted.push(message) }
+      terminate(): void {}
+    }
+    ;(globalThis as { Worker?: unknown }).Worker = FakeWorker
+    ;(globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame = (cb: FrameRequestCallback) => frames.push(cb)
+    ;(globalThis as { cancelAnimationFrame?: unknown }).cancelAnimationFrame = () => {}
+    try {
+      const input = { document: boundarySample(1), schemas: new Map<string, NodeSchema>() }
+      const deferred = new WorkflowViewWorker(() => new FakeWorker() as unknown as Worker, () => 'bg', () => {})
+      const immediate = new WorkflowViewWorker(() => new FakeWorker() as unknown as Worker, () => 'fg', () => {}, { immediate: true })
+
+      deferred.snapshot('bg', input, '1')
+      expect(posted).toHaveLength(0)
+      expect(frames).toHaveLength(1)
+
+      immediate.snapshot('fg', input, '1')
+      expect(posted).toHaveLength(1)
+      expect(frames).toHaveLength(1)
+
+      deferred.dispose()
+      immediate.dispose()
+    } finally {
+      ;(globalThis as { Worker?: unknown }).Worker = previousWorker
+      ;(globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame = previousRaf
+      ;(globalThis as { cancelAnimationFrame?: unknown }).cancelAnimationFrame = previousCancelRaf
+    }
   })
 })

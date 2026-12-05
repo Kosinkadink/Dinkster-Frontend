@@ -38,6 +38,7 @@ export function problemBoxViewLines(lines: readonly ProblemBoxLine[], message: R
     : action === 'model-storage' ? message('problems.action.modelStorage')
     : action === 'show-log' ? message('problemBox.showLog')
     : action === 'dismiss-run' ? message('problemBox.dismiss')
+    : action === 'clear-unused-slots' ? message('node.clearUnusedSlots')
     : message('problems.action.locateAsset')
   const actionIcon = (action: ProblemBoxAction): LucideIcon => action === 'set-secret' || action === 'replace-secret' ? KeyRound
     : action === 'trust-machine' ? ShieldCheck
@@ -63,6 +64,9 @@ export function problemBoxViewLines(lines: readonly ProblemBoxLine[], message: R
       : line.problem?.diagnostic.code === 'compile.input.missing' && line.rowName !== undefined
       && line.problem.diagnostic.hiddenRequiredField !== undefined
       ? message('problemBox.requiredHidden')
+      : line.rowName !== undefined && line.problem?.diagnostic.code === 'node.rule.failed' &&
+        line.message === message('problemBox.indexOutsideListFull')
+      ? message('problemBox.indexOutsideList')
       : line.message),
     ...(line.problem?.diagnostic.accessibleDescription === undefined ? {} : { accessibleDescription: line.problem.diagnostic.accessibleDescription }),
     actions: line.fix === undefined

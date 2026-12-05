@@ -74,6 +74,8 @@ export interface SchemaResolver {
 export interface DeriveResult {
   /** Row-local failures retain an inert row; only definition-wide failures withhold the schema. */
   readonly schema?: NodeSchema
+  /** Known rows of an incomplete region, for display only, never execution. */
+  readonly displaySchema?: NodeSchema
   readonly diagnostics: readonly Diagnostic[]
 }
 
@@ -288,8 +290,8 @@ export function resolveBoundaryRoute(
       switch (row.kind) {
         case 'input':
         case 'output':
-          if (last) {
-            const route: BoundaryRoute = { side: row.kind, topItem: top, hops, terminal: { kind: 'port', slot: { ...row, id: full } } }
+          if (last || row.unavailable?.construct === true) {
+            const route: BoundaryRoute = { side: row.kind, topItem: top, hops, terminal: { kind: 'port', slot: { ...row, id: last ? full : path } } }
             // An input and an output may share an id; keep looking for the expected side.
             if (expectedSide !== undefined && row.kind !== expectedSide) {
               found ??= route
@@ -411,12 +413,18 @@ export function familyStateAt(
  * shows whole, and the first position past them. Those members stay inside
  * the definition; each subgraph node's own members come after them.
  */
-export function interiorMembersOf(group: GroupSpec, state: DynamicPortState | undefined): { readonly members: readonly string[]; readonly next: number } {
+export function interiorMembersOf(group: GroupSpec, node: NodeData, path: string, graph: GraphDef): { readonly members: readonly string[]; readonly next: number } {
   if (typeof group.grows !== 'string') return { members: [], next: 0 }
-  const members = state?.members ?? []
+  const state = node.dynamic?.[path]
+  const connected = buildGraphConnectivity(graph)(node.id)
+  const referenced = [...Object.keys(node.values), ...(connected.inputPorts?.() ?? []), ...(connected.outputPorts?.() ?? [])]
+  // An unused minimum is the bare node's empty affordance, not a member
+  // contributed by the definition ahead of this use's incoming members.
+  const members = (state?.members ?? []).filter((key, index) => group.grows !== 'link' || index >= group.minMembers ||
+    referenced.some((port) => port === `${path}.${key}` || port.startsWith(`${path}.${key}.`)))
   if (group.keys.kind === 'named') return { members, next: 0 }
   const keys = group.keys
-  return { members, next: Math.max(state?.seq ?? 0, 0, ...members.map((key) => (keyPosition(keys, key) ?? -1) + 1)) }
+  return { members, next: Math.max(group.grows === 'link' ? 0 : state?.seq ?? 0, 0, ...members.map((key) => (keyPosition(keys, key) ?? -1) + 1)) }
 }
 
 /**
@@ -879,7 +887,7 @@ export function deriveBoundarySchema(
       if (currentItem !== undefined && !knownTypes.has(currentItem.id)) knownTypes.set(currentItem.id, freshenType(route.terminal.slot.type, binds.node, typeBindingsFor(node, route)))
       if (route.terminal.slot.unavailable !== undefined) {
         fail(route.terminal.slot.unavailable.code, `${describe}: ${route.terminal.slot.unavailable.message}`, route.terminal.slot.unavailable.source)
-        if (!route.terminal.slot.unavailable.inactive) return undefined
+        if (!route.terminal.slot.unavailable.inactive || route.terminal.slot.unavailable.construct === true) return undefined
         inactiveBindings.add(binds)
       }
     }
@@ -971,10 +979,6 @@ export function deriveBoundarySchema(
     }
   }
   currentItem = undefined
-  if (region !== undefined && constructOwners.length > 0) {
-    fail('boundary.constructRegion', 'a repeated region shows single rows only, not a whole group, choice, type choice or described row')
-    return { diagnostics: diags }
-  }
 
   const exposedPathOf = (node: string, path: string): string | undefined => {
     const exact = shownRows.get(JSON.stringify([node, path]))
@@ -995,6 +999,10 @@ export function deriveBoundarySchema(
     if (!resolved) return undefined
     const { node, route } = resolved
     const row = constructRowOf(route)!
+    if (region !== undefined && !(region.kind === 'repeat' && side === 'input' && row.kind === 'group')) {
+      fail('boundary.constructRegion', 'a repeated region supports whole input groups only on Repeat')
+      return undefined
+    }
     if (side === 'output' && holdsInput([row])) {
       fail('boundary.sideMismatch', `boundary output '${item.id}' shows '${binds.port}', which holds a field or an input; it belongs among the inputs`)
       return undefined
@@ -1021,7 +1029,7 @@ export function deriveBoundarySchema(
     if (derived.kind === 'group' && row.kind === 'group') {
       const occupied = groupTargets.map((target) => ({
         row: target.row,
-        members: interiorMembersOf(target.row, target.node.dynamic?.[target.path]).members,
+        members: interiorMembersOf(target.row, target.node, target.path, graph).members,
       }))
       const usedNames = new Set(occupied.flatMap((target) => target.members))
       const keys = derived.keys.kind === 'named'
@@ -1186,6 +1194,11 @@ export function deriveBoundarySchema(
     }
     if (route.terminal.kind !== 'port') continue
     const inner = route.terminal.slot as InputSpec
+    const origin = elabInputsOf(interfaceOf(node)).find((input) => input.address.port === item.binds.port)?.origin
+    const sharedKind = inner.sharedKind ?? (origin?.kind === 'slot' && origin.variants !== undefined
+      ? { graphId: def.id, nodeId: node.id, construct: origin.construct,
+          variants: origin.variants, ...(origin.selected === undefined ? {} : { selected: origin.selected }) }
+      : undefined)
     const promoted = (item.promoted === true || inner.secret === true) && inner.widget !== undefined
     const primaryType = inner.type.kind === 'concrete' ? inner.type :
       definitionTypes().portTypeOf(node.id, 'input', item.binds.port, true) ??
@@ -1267,6 +1280,7 @@ export function deriveBoundarySchema(
     items.push({
       ...inherited,
       id: item.id,
+      ...(sharedKind === undefined ? {} : { sharedKind }),
       // An unlabelled row reads as its pin reads on the inner node: `a`, not its path `values.a`.
       ...displayNameOf(item, inner, elabInputsOf(interfaceOf(node)).find((input) => input.spec.id === item.binds.port)?.spec.displayName),
       ...tooltipOf(item, inner),
@@ -1306,7 +1320,14 @@ export function deriveBoundarySchema(
       continue
     }
     if (item.binds.kind === 'unbound') {
-      items.push({ kind: 'output', id: item.id, ...(item.displayName !== undefined ? { displayName: item.displayName } : {}), ...tooltipOf(item), type: item.binds.type })
+      const fromInput = item.binds.fromInput ?? (item.binds.viaReroute === undefined
+        ? undefined : rerouteBoundaryInput(graph, item.binds.viaReroute)?.id)
+      const input = fromInput === undefined ? undefined : items.find((row) => row.kind === 'input' && row.id === fromInput)
+      if (item.binds.fromInput !== undefined && input?.kind !== 'input') {
+        fail('boundary.missingInput', `boundary output '${item.id}' passes through a missing input '${item.binds.fromInput}'`)
+        continue
+      }
+      items.push({ kind: 'output', id: item.id, ...(item.displayName !== undefined ? { displayName: item.displayName } : {}), ...tooltipOf(item), type: input?.kind === 'input' ? input.type : item.binds.type })
       continue
     }
     if (item.alsoBinds !== undefined) {
@@ -1427,7 +1448,7 @@ export function deriveBoundarySchema(
 
   let derivedItems = items
   if (region !== undefined) {
-    const items = derivedItems as (InputSpec | OutputSpec)[]
+    const items = derivedItems
     if (!boundaryItems(def.boundary, 'outputs').some((output) => output.id !== region.continueOutput && output.id !== region.untilOutput) && !isOutputNode) {
       fail('doc.region.outputRequired', 'region requires an exported boundary output or a declared output node')
     }
@@ -1441,8 +1462,12 @@ export function deriveBoundarySchema(
     const stateInputTypes = new Map(
       items.flatMap((item) => item.kind === 'input' && state.has(item.id) ? [[item.id, item.type] as const] : []),
     )
-    const projected: (InputSpec | OutputSpec)[] = []
+    const projected: BodyRow[] = []
     for (const item of items) {
+      if (item.kind !== 'input' && item.kind !== 'output') {
+        projected.push(item)
+        continue
+      }
       if (item.kind === 'input') {
         const roleLabel = inputRoleLabels.get(item.id)
         const named = region.kind === 'repeat' || explicitInputLabels.has(item.id) || roleLabel === undefined ? item : { ...item, displayName: roleLabel }
@@ -1450,7 +1475,12 @@ export function deriveBoundarySchema(
           if (item.widget !== undefined) {
             fail('doc.region.elementPromoted', `region element input '${item.id}' cannot promote a scalar widget`)
           }
-          projected.push({ ...named, type: { kind: 'list', element: item.type } })
+          projected.push({ ...named, type: { kind: 'list', element: item.type },
+            ...(named.sharedKind === undefined ? {} : { sharedKind: { ...named.sharedKind,
+              variants: named.sharedKind.variants.map((variant) => ({ ...variant,
+                type: { kind: 'list' as const, element: variant.type } })),
+            } }),
+          })
         } else {
           // State and broadcast ports retain the ordinary boundary contract.
           projected.push(named)
@@ -1527,7 +1557,8 @@ export function deriveBoundarySchema(
       routeCache.get(binding)?.input !== undefined && !inactiveBindings.has(binding))) unavailable.delete(item.id)
   }
 
-  if (diags.some((d) => d.severity === 'error' && (d.refs === undefined || d.code === 'boundary.duplicateId'))) return { diagnostics: diags }
+  if (diags.some((d) => d.severity === 'error' && d.code !== 'doc.region.outputRequired'
+    && (d.refs === undefined || d.code === 'boundary.duplicateId'))) return { diagnostics: diags }
 
   // A wildcard here is a neutral display pin, never an executable type.
   // Keep the source's type when it is still known (for example a missing member).
@@ -1543,7 +1574,7 @@ export function deriveBoundarySchema(
       id: item.id,
       ...(item.displayName !== undefined ? { displayName: item.displayName } : {}),
       type: knownTypes.get(item.id) ?? { kind: 'wildcard' as const },
-      unavailable: problem,
+      unavailable: item.binds.kind === 'construct' ? { ...problem, construct: true as const } : problem,
     }
     derivedItems.push(boundaryItems(def.boundary, 'inputs').includes(item)
       ? { ...row, kind: 'input', optional: true, ...(!problem.inactive ? { sent: false } : {}) }
@@ -1600,17 +1631,19 @@ export function deriveBoundarySchema(
   const repeatRow = region?.kind === 'repeat'
     ? derivedItems.find((row) => 'id' in row && row.id === (region.countPort ?? '$lists')) : undefined
   if (repeatRow !== undefined) body.unshift(repeatRow)
+  const schema: NodeSchema = {
+    type: `#${def.id}`,
+    displayName: def.name,
+    category: 'subgraph',
+    source: 'subgraph',
+    body,
+    isOutputNode,
+    ...(emitsPreviews ? { emitsPreviews: true } : {}),
+    ...(mayExpandGraph ? { mayExpandGraph: true } : {}),
+  }
   return {
-    schema: {
-      type: `#${def.id}`,
-      displayName: def.name,
-      category: 'subgraph',
-      source: 'subgraph',
-      body,
-      isOutputNode,
-      ...(emitsPreviews ? { emitsPreviews: true } : {}),
-      ...(mayExpandGraph ? { mayExpandGraph: true } : {}),
-    },
+    ...(diags.some((d) => d.severity === 'error' && d.code === 'doc.region.outputRequired')
+      ? { displaySchema: schema } : { schema }),
     diagnostics: diags,
   }
 }

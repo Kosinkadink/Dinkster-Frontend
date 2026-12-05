@@ -23,7 +23,7 @@ import { actorCursorOf, asGraphDefId, asLinkId, asNetId, asNodeId, asPortId, asR
 import { EXPOSED_EXT_KEY, parseExposedEntry } from '../format/exposed.js'
 import { EXPOSED_PREVIEWS_EXT_KEY, parseExposedPreviewEntry } from '../format/exposed-previews.js'
 import { APP_LAYOUT_EXT_KEY, localizeAppLayoutJson, removeAppLayoutGraphRefs } from '../format/app-layout.js'
-import { checkDocument, subgraphDefIdOf } from '../invariants.js'
+import { checkDocument, occurrenceGraphDepth, subgraphDefIdOf } from '../invariants.js'
 import { isComboValue } from '../schema/combo-options.js'
 import {
   auditExtractionCuts,
@@ -1029,6 +1029,22 @@ const subgraphExtract: CommandDefinition = {
       groups: new Map(Object.keys(parentGroups).map((id) => [id, id])),
       boundary: new Map(['inputs', 'outputs'].map((side) => [side, side])),
     }) as unknown as Json)
+    const listCounts = { ...doc.occurrenceListCounts }
+    for (const [key, state] of Object.entries(doc.occurrenceListCounts ?? {})) {
+      const depth = occurrenceGraphDepth(doc, state.owner, graphId)
+      if (depth === undefined) continue
+      const direct = depth === state.owner.instancePath.length
+      const node = nodeIds.get(state.owner.instancePath[depth] ?? state.owner.node)
+      if (node === undefined) continue
+      const owner = {
+        node: direct ? asNodeId(node) : state.owner.node,
+        instancePath: [...state.owner.instancePath.slice(0, depth), occurrenceId,
+          ...(direct ? [] : [node, ...state.owner.instancePath.slice(depth + 1)])].map(asNodeId),
+      }
+      delete listCounts[key]
+      listCounts[occurrenceKey(owner)] = { ...state, owner, graphId: direct ? asGraphDefId(freshGraphId) : state.graphId }
+    }
+    if (doc.occurrenceListCounts !== undefined) tx.set(['occurrenceListCounts'], listCounts as unknown as Json)
     parentAllocator.commit()
     if (params.repeat === true && innerBoundaryOutputs.length === 0) {
       // Export hidden terminal results only through this extracted occurrence.
@@ -1601,8 +1617,14 @@ const subgraphFlatten: CommandDefinition = {
       return [lifecycleError('subgraph.lifecycle.boundaryUnresolved', 'subgraph.flatten: a durable mode-panel binding targets the occurrence', graphId, instancePath, nodeId)]
     }
 
-    const bodyView = doc.view.graphs[bodyId]
-    const bodySelection = flattenBodySelection(body, bodyView)
+    const bodyReroutes = { ...body.reroutes, ...selectedTopology?.reroutes }
+    const sharedBodyView = doc.view.graphs[bodyId]
+    const bodyView = {
+      ...sharedBodyView,
+      nodes: sharedBodyView?.nodes ?? {},
+      reroutes: { ...sharedBodyView?.reroutes, ...doc.view.occurrenceReroutes?.[topologyKey] },
+    }
+    const bodySelection = flattenBodySelection({ ...body, reroutes: bodyReroutes }, bodyView)
     const occurrenceItems = geometryItemsFromJson([params.resolvedGeometry.occurrence] as unknown as Json)
     const bodyItems = geometryItemsFromJson(params.resolvedGeometry.body)
     const occurrenceGeometry = occurrenceItems?.length === 1 && occurrenceItems[0]!.id === nodeId
@@ -1675,8 +1697,21 @@ const subgraphFlatten: CommandDefinition = {
     const materializedDeliveryCount = occurrencePlan?.links.length ??
       (Object.keys(body.links).length + Object.keys(body.nets).length)
     const projectedDeliveryCount = occurrencePlan?.projectedParentLinks.length ?? 0
-    const requiredIds = Object.keys(body.nodes).length + Object.keys(body.reroutes).length +
-      materializedDeliveryCount + projectedDeliveryCount + additionalDeliveries + netJunctionDeliveries
+    const literalJunctionInputs = boundaryItems(body.boundary, 'inputs').filter((item) => {
+      const binding = item.binds
+      const node = binding.kind === 'port' ? body.nodes[binding.node] : undefined
+      const schema = node === undefined ? undefined : (params.schemaSnapshot as unknown as Readonly<Record<string, NodeSchema>>)[node.type]
+      return binding.kind === 'port' && binding.viaReroute !== undefined &&
+        node !== undefined && schema !== undefined && resolveWidgetTap(schema, node, binding.port).ok &&
+        !occurrencePlan?.links.some((link) => isRerouteRef(link.to) && link.to.reroute === binding.viaReroute) &&
+        !occurrencePlan?.projectedParentLinks.some((link) => link.toGraphId === body.id && isRerouteRef(link.to) && link.to.reroute === binding.viaReroute) &&
+        !Object.values(parent.links).some((link) => isPortEndpoint(link.to) && link.to.node === nodeId && link.to.port === item.id) &&
+        !boundaryItems(parent.boundary, 'inputs').some((outer) => [outer.binds, ...(outer.alsoBinds ?? [])].some((target) =>
+          target.kind === 'port' && target.node === nodeId && target.port === item.id)) &&
+        !Object.values(parent.nets).some((net) => net.sinks.some((sink) => sink.node === nodeId && sink.port === item.id))
+    })
+    const requiredIds = Object.keys(body.nodes).length + Object.keys(bodyReroutes).length +
+      materializedDeliveryCount + projectedDeliveryCount + additionalDeliveries + netJunctionDeliveries + literalJunctionInputs.length
     const allocationStart = tx.actor === undefined ? parent.nextOrdinal : actorCursorOf(parent.actorCursors, tx.actor)
     if (!Number.isSafeInteger(allocationStart + requiredIds) || allocationStart + requiredIds > Number.MAX_SAFE_INTEGER) {
       return [lifecycleError('subgraph.lifecycle.idExhausted', 'subgraph.flatten: parent graph id space is exhausted', graphId, instancePath, nodeId)]
@@ -1720,6 +1755,19 @@ const subgraphFlatten: CommandDefinition = {
     // shows whole, the matching row of each inner construct.
     const plannedSchemas = params.schemaSnapshot as unknown as Readonly<Record<string, NodeSchema>>
     const targetsAt = (item: BoundaryItem, outerPort: string, side: 'input' | 'output'): readonly BoundaryBinding[] | undefined => {
+      if (side === 'output' && item.binds.kind === 'unbound' && item.binds.fromInput !== undefined) {
+        const inputId = item.binds.fromInput
+        const source = Object.values(parent.links).find((link) =>
+          isPortEndpoint(link.to) && link.to.node === nodeId && link.to.port === inputId)?.from
+          ?? Object.values(parent.nets).find((net) => net.sinks.some((sink) => sink.node === nodeId && sink.port === inputId))?.source
+        if (source !== undefined) return [isRerouteRef(source)
+          ? { kind: 'unbound', type: item.binds.type, viaReroute: source.reroute }
+          : isWidgetTapRef(source) ? { kind: 'widgetTap', ...source } : { kind: 'port', ...source }]
+        const target = boundaryInputs.get(inputId)?.binds
+        const node = target?.kind === 'port' ? nodeIds.get(target.node) : undefined
+        return target?.kind === 'port' && node !== undefined
+          ? [{ kind: 'widgetTap', node: asNodeId(node), tap: target.port }] : []
+      }
       if (item.binds.kind !== 'construct') return targetsFor(item)
       // Input aliases receive the same fields, but only the primary produces outputs.
       const authored = [item.binds, ...(side === 'input' ? item.alsoBinds ?? [] : [])]
@@ -1764,7 +1812,7 @@ const subgraphFlatten: CommandDefinition = {
       }
     }
     const reroutes = { ...parent.reroutes }
-    for (const [oldId, reroute] of Object.entries(body.reroutes)) {
+    for (const [oldId, reroute] of Object.entries(bodyReroutes)) {
       const id = rerouteIds.get(oldId)!
       reroutes[id] = { ...reroute, id: asRerouteId(id) }
     }
@@ -1979,6 +2027,20 @@ const subgraphFlatten: CommandDefinition = {
       links[id] = { ...link, from }
     }
 
+    for (const item of literalJunctionInputs) {
+      const binding = item.binds
+      if (binding.kind !== 'port' || binding.viaReroute === undefined) continue
+      const target = nodeIds.get(binding.node)!
+      const reroute = rerouteIds.get(binding.viaReroute)!
+      // The inner field owns the retained value after its boundary disappears.
+      // Read it without routing the value back into the field being tapped.
+      for (const [id, link] of Object.entries(links)) {
+        if (isPortEndpoint(link.to) && link.to.node === target && link.to.port === binding.port && isRerouteRef(link.from)) delete links[id]
+      }
+      const id = allocator.mint('l')
+      links[id] = { id: asLinkId(id), from: { node: asNodeId(target), tap: binding.port }, to: { reroute: asRerouteId(reroute) } }
+    }
+
     const parentView = doc.view.graphs[graphId] ?? { nodes: {} }
     const viewNodes = { ...parentView.nodes }
     delete viewNodes[nodeId]
@@ -2053,11 +2115,30 @@ const subgraphFlatten: CommandDefinition = {
     const remainingTopologies = occurrencePlan === undefined
       ? doc.occurrenceTopologies
       : Object.fromEntries(Object.entries(doc.occurrenceTopologies ?? {}).filter(([key]) => key !== topologyKey))
+    const listCounts = { ...doc.occurrenceListCounts }
+    for (const [key, state] of Object.entries(doc.occurrenceListCounts ?? {})) {
+      const depth = occurrenceGraphDepth(doc, state.owner, graphId)
+      if (depth === undefined || state.owner.instancePath[depth] !== nodeId) continue
+      const direct = state.owner.instancePath.length === depth + 1
+      const node = nodeIds.get(state.owner.instancePath[depth + 1] ?? state.owner.node)!
+      const owner = {
+        node: direct ? asNodeId(node) : state.owner.node,
+        instancePath: [...state.owner.instancePath.slice(0, depth),
+          ...(direct ? [] : [node, ...state.owner.instancePath.slice(depth + 2)])].map(asNodeId),
+      }
+      delete listCounts[key]
+      if (owner.instancePath.length === 0) {
+        nodes[owner.node] = { ...nodes[owner.node]!, values: { ...nodes[owner.node]!.values, ...state.counts } }
+      } else {
+        listCounts[occurrenceKey(owner)] = { ...state, owner, graphId: direct ? asGraphDefId(graphId) : state.graphId }
+      }
+    }
     const { occurrenceTopologies: _oldTopologies, ...docWithoutTopologies } = doc
     const staged: WorkflowDocument = {
       ...(occurrencePlan === undefined ? doc : docWithoutTopologies),
       graphs: { ...doc.graphs, [graphId]: stagedParent },
       view: { ...doc.view, graphs: { ...doc.view.graphs, [graphId]: stagedView } },
+      ...(doc.occurrenceListCounts !== undefined ? { occurrenceListCounts: listCounts } : {}),
       ...(occurrencePlan !== undefined && Object.keys(remainingTopologies ?? {}).length > 0
         ? { occurrenceTopologies: remainingTopologies }
         : {}),
@@ -2078,9 +2159,11 @@ const subgraphFlatten: CommandDefinition = {
     tx.set(['graphs', graphId, 'reroutes'], reroutes as unknown as Json)
     if (boundary !== undefined) tx.set(['graphs', graphId, 'boundary'], boundary as unknown as Json)
     tx.set(['view', 'graphs', graphId], stagedView as unknown as Json)
+    if (doc.occurrenceListCounts !== undefined) tx.set(['occurrenceListCounts'], listCounts as unknown as Json)
     if (occurrencePlan !== undefined) {
       if (Object.keys(remainingTopologies ?? {}).length === 0) tx.remove(['occurrenceTopologies'])
       else tx.set(['occurrenceTopologies'], remainingTopologies as unknown as Json)
+      if (doc.view.occurrenceReroutes?.[topologyKey] !== undefined) tx.remove(['view', 'occurrenceReroutes', topologyKey])
     }
     // Tag placements survive the flatten. Parent-graph entries anchored to
     // the removed occurrence move onto the expanded endpoints (duplicated for
@@ -2253,15 +2336,54 @@ const occurrenceLocalize: CommandDefinition = {
         if (binding.kind === 'widgetTap') return { node: binding.node, tap: binding.tap }
         return undefined
       }
-      for (const link of Object.values(topology.links)) {
-        const from = bodyEndpoint(link.from)
-        const to = bodyEndpoint(link.to)
+      const localBend = (endpoint: LinkEndpoint | undefined): string | undefined =>
+        endpoint !== undefined && isRerouteRef(endpoint) && topology.reroutes?.[endpoint.reroute] !== undefined
+          ? endpoint.reroute : undefined
+      const retainedBends = new Set<string>()
+      const bodyLinks = Object.values(topology.links).map((link) => ({ link,
+        from: bodyEndpoint(link.from), to: bodyEndpoint(link.to),
+      }))
+      for (const { from, to } of bodyLinks) {
         if (from === undefined || to === undefined ||
+            isPortEndpoint(from) && from.node === '$region' || isPortEndpoint(to) && to.node === '$region') {
+          for (const end of [from, to]) {
+            const id = localBend(end)
+            if (id !== undefined) retainedBends.add(id)
+          }
+        }
+      }
+      // Region and unresolved boundary chains must remain wholly occurrence-owned.
+      for (const id of retainedBends) for (const { from, to } of bodyLinks) {
+        const a = localBend(from)
+        const b = localBend(to)
+        if (a === id && b !== undefined) retainedBends.add(b)
+        if (b === id && a !== undefined) retainedBends.add(a)
+      }
+      const bendIds = new Map<string, string>()
+      for (const [oldId, bend] of Object.entries(topology.reroutes ?? {})) {
+        if (retainedBends.has(oldId)) continue
+        const id = allocator.mint('r')
+        bendIds.set(oldId, id)
+        tx.set(['graphs', parentId, 'reroutes', id], { ...bend, id } as unknown as Json)
+        const view = tx.current.view.occurrenceReroutes?.[key]?.[oldId]
+        if (view !== undefined) {
+          if (tx.current.view.graphs[parentId]?.reroutes === undefined)
+            tx.set(['view', 'graphs', parentId, 'reroutes'], {})
+          tx.set(['view', 'graphs', parentId, 'reroutes', id], view as unknown as Json)
+          tx.remove(['view', 'occurrenceReroutes', key, oldId])
+        }
+        tx.remove(['occurrenceTopologies', key, 'reroutes', oldId])
+      }
+      const remapBend = (end: LinkEndpoint): LinkEndpoint => isRerouteRef(end) && bendIds.has(end.reroute)
+        ? { reroute: asRerouteId(bendIds.get(end.reroute)!) } : end
+      for (const { link, from, to } of bodyLinks) {
+        if (from === undefined || to === undefined ||
+            retainedBends.has(localBend(from) ?? '') || retainedBends.has(localBend(to) ?? '') ||
             isPortEndpoint(from) && from.node === '$region' ||
             isPortEndpoint(to) && to.node === '$region') continue
         const id = allocator.mint('l')
         tx.remove(['occurrenceTopologies', key, 'links', link.id])
-        tx.set(['graphs', parentId, 'links', id], { id, from, to,
+        tx.set(['graphs', parentId, 'links', id], { id, from: remapBend(from), to: remapBend(to),
           ...(link.ext === undefined ? {} : { ext: link.ext }) } as unknown as Json)
       }
       allocator.commit()
@@ -2343,6 +2465,12 @@ const occurrenceLocalize: CommandDefinition = {
     }))
     if (Object.values(topologies).some((topology, index) => topology !== Object.values(doc.occurrenceTopologies ?? {})[index])) {
       tx.set(['occurrenceTopologies'], topologies as unknown as Json)
+    }
+    for (const [key, state] of Object.entries(doc.occurrenceListCounts ?? {})) {
+      if (state.graphId === sourceId &&
+          localizedOccurrenceRelation(doc, state.owner, params.graphId as string, params.nodeId as string).affected) {
+        tx.set(['occurrenceListCounts', key, 'graphId'], freshId)
+      }
     }
     return []
   },

@@ -38,6 +38,7 @@ import { createHomeRecovery, isLibraryPauseErrorText, type HomeLibraryPause, typ
 
 export const SHELL_FADE_MS = 260
 const ENGINE_POLL_MS = 250
+const ENGINE_WATCH_MS = 60_000
 
 export interface ShellInstallation extends ProjectInstallation {
   /** Shown in the opening line; the root's folder name when absent. */
@@ -111,7 +112,27 @@ export function Shell(props: {
   readonly navigate?: (url: string) => void
 }): JSX.Element {
   const message = useAppMessage()
-  const recovery = createHomeRecovery(props.home, async (installation) => { await postJson('/supervisor/engine', installation) })
+  let alive = true
+  let registrationDenied = false
+  onCleanup(() => { alive = false })
+  const registerEngine = async (installation: ProjectInstallation, wanted = () => true): Promise<Awaited<ReturnType<typeof postJson>>> => {
+    if (!registrationDenied) {
+      try { return await postJson('/supervisor/engine', installation) } catch (error) {
+        if (!(error instanceof RequestFailure) || (error.status !== 403 && error.status !== 404)) throw error
+        registrationDenied = true
+      }
+    }
+    // Home controls engine selection locally; a LAN tab can only watch it become ready.
+    const deadline = Date.now() + ENGINE_WATCH_MS
+    while (alive && wanted() && Date.now() < deadline) {
+      const status = await readHomeStatus(AbortSignal.timeout(2000))
+      if (status?.state === 'ready' && sameInstallation(status.open, installation)) return status
+      await wait(ENGINE_POLL_MS)
+    }
+    if (alive && wanted()) throw new RequestFailure('GET', '/supervisor/status')
+    throw new DOMException('The project view was closed', 'AbortError')
+  }
+  const recovery = createHomeRecovery(props.home, async (installation) => { await registerEngine(installation) })
   const [view, setView] = createSignal<ShellView>(viewFromUrl(new URL(location.href)))
   const [pageShown, setPageShown] = createSignal(view().kind === 'projects')
   const [pageOpaque, setPageOpaque] = createSignal(view().kind === 'projects')
@@ -286,7 +307,7 @@ export function Shell(props: {
 
   const openInstallationEngine = async (installation: ProjectInstallation, run: number): Promise<void> => {
     if (sameInstallation(openInstallation, installation)) return
-    const answer = await recovery.read(async () => run === attempt ? postJson('/supervisor/engine', installation) : undefined)
+    const answer = await recovery.read(async () => run === attempt ? registerEngine(installation, () => run === attempt) : undefined)
     if (run !== attempt || answer === undefined) return
     recovery.observeStatus(answer)
     if (answer.error !== undefined) throw new RequestFailure('POST', '/supervisor/engine', 200, answer.message ?? answer.error)

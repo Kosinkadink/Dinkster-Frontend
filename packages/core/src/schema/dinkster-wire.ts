@@ -10,7 +10,7 @@ import { diag, type Diagnostic } from '../diagnostics.js'
 import type { Json } from '../format/document.js'
 import { isReplacementRule, type ReplacementRule } from '../replace/model.js'
 import { isImportRule, type ImportRule } from '../replace/import-model.js'
-import { allRowsOf, canonicalTypeIdOf, inputsOf, isUpstreamSpec, KNOWN_VALUE_LIMITS, outputsOf, scopeRowsOf, UPSTREAM_SETTINGS } from './model.js'
+import { allRowsOf, canonicalTypeIdOf, inputsOf, isFormulaSpec, isUpstreamSpec, KNOWN_VALUE_LIMITS, outputsOf, scopeRowsOf, UPSTREAM_SETTINGS } from './model.js'
 import { checkBody, formulaTablesOf, isLayoutId, isMemberKey, isOptionKey, isRowId, isVariantKey, MAX_GROUP_MEMBERS } from './body.js'
 import { isCanonicalUnsafeInteger } from './numeric-step.js'
 import { isComboValue } from './combo-options.js'
@@ -112,6 +112,7 @@ interface WireEntry {
   /** Typed primitive identity output declaration. */
   readonly knownValue?: unknown
   readonly mirror?: unknown
+  readonly mediaFacts?: unknown
   /** Exact list count or its declared input/group source. */
   readonly listCount?: unknown
   /** Compatibility-only presentation marker. */
@@ -1420,6 +1421,11 @@ function decodeOutput(nodeType: string, entry: WireEntry, diags: Diagnostic[], n
   const represents = decodeOutputRepresents(entry.represents)
   const knownValue = decodeOutputKnownValue(entry.knownValue)
   const mirror = entry.mirror === undefined ? undefined : wireFormula(entry.mirror, 'output.mirror')
+  const mediaFacts = entry.mediaFacts === undefined ? undefined : Object.fromEntries(
+    Object.entries(wireObject(entry.mediaFacts, 'output.mediaFacts')).map(([name, formula]) => {
+      if (!['width', 'height', 'frames', 'fps', 'duration'].includes(name)) throw new Error(`unknown media fact '${name}'`)
+      return [name, wireFormula(formula, `output.mediaFacts.${name}`)]
+    }))
   if (mirror !== undefined && (represents !== undefined || knownValue !== undefined)) {
     throw new Error(`output '${id}' mirror cannot overlap another estimate`)
   }
@@ -1434,6 +1440,7 @@ function decodeOutput(nodeType: string, entry: WireEntry, diags: Diagnostic[], n
     ...(represents !== undefined ? { represents } : {}),
     ...(knownValue !== undefined ? { knownValue } : {}),
     ...(mirror !== undefined ? { mirror } : {}),
+    ...(mediaFacts !== undefined ? { mediaFacts } : {}),
     ...(listCount !== undefined ? { listCount } : {}),
   }
 }
@@ -1711,17 +1718,34 @@ function wireOnEdit(value: unknown, where: string): readonly StepSpec[] {
   return steps
 }
 
-function wireRule(value: unknown, where: string): RuleSpec {
+function wireRule(value: unknown, where: string, diags: Diagnostic[]): RuleSpec {
   const data = wireObject(value, where)
-  rejectUnknownFields(data, ['check', 'message', 'fix', 'fixLabel'], where)
+  const unknown = Object.keys(data).filter(key => !['check', 'message', 'fix', 'fixLabel', 'severity', 'automaticFix'].includes(key))
+  for (const key of unknown) {
+    diags.push(diag('warning', 'schema', 'schema.rule.unknownField', `${where}: unknown field '${key}'; keeping the rule manual`))
+  }
   const fix = wireSteps(data['fix'] ?? [], `${where}.fix`)
   const fixLabel = fix.length > 0 ? wireString(data['fixLabel'], `${where}.fixLabel`) : undefined
   if (fixLabel !== undefined && fixLabel.trim() === '') throw new Error(`${where}.fixLabel must label the fix`)
+  const severity = data['severity']
+  if (severity !== undefined && severity !== 'error' && severity !== 'warning') throw new Error(`${where}.severity must be error or warning`)
+  const automatic = data['automaticFix']
+  const localSets = fix.length > 0 && fix.every(step => {
+    const value = step['value']
+    return step.step === 'set' && typeof step['field'] === 'string' && typeof value === 'object' && value !== null &&
+      !Array.isArray(value) && !('lookup' in value) && ('value' in value || 'formula' in value)
+  })
+  const automaticFix = automatic === 'itemOutsideList' && localSets && unknown.length === 0 ? automatic : undefined
+  if (automatic !== undefined && automaticFix === undefined) {
+    diags.push(diag('warning', 'schema', 'schema.rule.automaticFix', `${where}: unsupported automatic fix; keeping the fix manual`))
+  }
   return {
     check: wireFormula(data['check'], `${where}.check`),
     message: wireFormulated<string>(data['message'], `${where}.message`, 'string'),
     fix,
     ...(fixLabel === undefined ? {} : { fixLabel }),
+    ...(severity === undefined ? {} : { severity }),
+    ...(automaticFix === undefined ? {} : { automaticFix }),
   }
 }
 
@@ -1742,7 +1766,7 @@ const COMMON_FIELDS = ['label', 'tooltip', 'visible'] as const
 const INPUT_FIELDS = [
   'kind', 'id', 'type', 'required', 'default', 'onAbsent', 'widget', 'tooltip', 'label', 'pinFirst', 'pin',
   'afterRun', 'onEdit', 'hidden', 'lazy', 'acceptsStorage', 'acceptsStream', 'acceptsList', 'sourceFilename', 'fileReader', 'seed',
-  'alphaPolicy', 'maskPolarity', 'maskSemantic', 'visible', 'automatic', 'sent', 'readOnly', 'disabled', 'disabledReason', 'secret',
+  'alphaPolicy', 'maskPolarity', 'maskSemantic', 'visible', 'automatic', 'automaticFallbackSafe', 'sent', 'readOnly', 'disabled', 'disabledReason', 'secret', 'listCountOf',
 ]
 
 /** A port's label, literal or worked out by formula, and whether it shows. */
@@ -1782,6 +1806,9 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
   if (typeof automatic === 'string') throw new Error(`${where}.automatic must be a formula or a lookup`)
   if (automatic !== undefined && !isUpstreamSpec(automatic) && (entry['default'] === undefined || entry['default'] === null)) {
     throw new Error(`${where}.automatic needs a default`)
+  }
+  if (entry['automaticFallbackSafe'] === true && (automatic === undefined || !isFormulaSpec(automatic))) {
+    throw new Error(`${where}.automaticFallbackSafe needs a formula`)
   }
   const tooltip = wireOptionalString(entry['tooltip'], `${where}.tooltip`)
   const decoded = decodeInput(
@@ -1852,6 +1879,8 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
       ? { disabledReason: wireFormulated<string>(entry['disabledReason'], `${where}.disabledReason`, 'string') }
       : {}),
     ...(automatic !== undefined ? { automatic } : {}),
+    ...(entry['listCountOf'] !== undefined ? { listCountOf: wireRowId(entry['listCountOf'], `${where}.listCountOf`) } : {}),
+    ...(entry['automaticFallbackSafe'] === undefined ? {} : { automaticFallbackSafe: wireBoolean(entry['automaticFallbackSafe'], `${where}.automaticFallbackSafe`, false) }),
     ...acceptsStorageOf({ role: 'input', acceptsStorage: entry['acceptsStorage'] }, where),
     ...acceptsStreamOf({ role: 'input', ...(Object.hasOwn(entry, 'acceptsStream') ? { acceptsStream: entry['acceptsStream'] } : {}) }, where),
     ...acceptsListOf({ role: 'input', ...(Object.hasOwn(entry, 'acceptsList') ? { acceptsList: entry['acceptsList'] } : {}) }, where),
@@ -1860,7 +1889,7 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
 }
 
 const OUTPUT_FIELDS = [
-  'kind', 'id', 'type', 'optional', 'tooltip', 'label', 'preview', 'represents', 'knownValue', 'mirror', 'listCount',
+  'kind', 'id', 'type', 'optional', 'tooltip', 'label', 'preview', 'represents', 'knownValue', 'mirror', 'mediaFacts', 'listCount',
   'alphaPolicy', 'maskPolarity', 'maskSemantic', 'visible',
 ]
 
@@ -2248,7 +2277,7 @@ function decodeBodySchema(nodeType: string, wire: DinksterWireSchema, diags: Dia
   const derived = wire.derived === undefined ? {} : Object.fromEntries(
     Object.entries(wireObject(wire.derived, 'derived')).map(([name, text]) => [wireRowId(name, `derived.${name}`), wireString(text, `derived.${name}`)]),
   )
-  const validate = wire.validate === undefined ? [] : wireList(wire.validate, 'validate').map((rule, index) => wireRule(rule, `validate[${index}]`))
+  const validate = wire.validate === undefined ? [] : wireList(wire.validate, 'validate').map((rule, index) => wireRule(rule, `validate[${index}]`, diags))
   const menu = wire.menu === undefined ? [] : decodeRows(nodeType, wire.menu, 'menu', diags).map((row, index) => {
     if (row.kind !== 'button') throw new Error(`menu[${index}] is a Button`)
     return row
@@ -2344,6 +2373,13 @@ export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema):
     }
     const decodedInputs = new Map(inputsOf(baseSchema).map((item) => [item.id, item]))
     const decodedOutputs = outputsOf(baseSchema)
+    for (const input of decodedInputs.values()) {
+      if (input.listCountOf === undefined) continue
+      if (input.type.kind !== 'concrete' || input.type.name !== 'INT' || !input.socketless ||
+          decodedInputs.get(input.listCountOf)?.type.kind !== 'list') {
+        throw new Error(`input '${input.id}' listCountOf needs an INT field with no pin and a list input source`)
+      }
+    }
     const validateTupleDeclaration = (type: TypeExpr, output: boolean): void => {
       if (type.kind === 'record_field') {
         const source = decodedInputs.get(type.input)
