@@ -310,6 +310,7 @@ test('a link-driven input does not report its dormant stored literal', async ({ 
 
 test('diagnostics replace per scene rebuild: unrelated edits never duplicate an entry', async ({ page }) => {
   await openFixture(page, { count: 999 })
+  await openRailPanel(page, 'Problems')
   await expect(problemEntries(page, 'count Stored value 999 is outside the allowed values.')).toHaveCount(1)
   // Editing a DIFFERENT widget rebuilds the scene; the standing diagnostic
   // must stay a single entry, not accumulate one copy per rebuild.
