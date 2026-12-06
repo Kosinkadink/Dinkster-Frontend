@@ -266,7 +266,7 @@ export function resolveBoundaryRoute(
   const directPorts = scopeRowsOf(schema.body).filter((row): row is InputSpec | OutputSpec =>
     (row.kind === 'input' || row.kind === 'output') && row.id === path)
   const direct = expectedSide === undefined ? directPorts[0] : directPorts.find((row) => row.kind === expectedSide)
-  if (direct !== undefined) {
+  if (binding.kind !== 'construct' && direct !== undefined) {
     return { ok: true, route: { side: direct.kind, topItem: direct, hops: [], terminal: { kind: 'port', slot: direct } } }
   }
   const segs = path.split('.')
@@ -299,13 +299,13 @@ export function resolveBoundaryRoute(
         case 'output':
           if (last || row.unavailable?.construct === true) {
             const route: BoundaryRoute = { side: row.kind, topItem: top, hops, terminal: { kind: 'port', slot: { ...row, id: last ? full : path } } }
-            // An input and an output may share an id; keep looking for the expected side.
-            if (expectedSide !== undefined && row.kind !== expectedSide) {
+            // A port and a construct may share an id, as can both port sides.
+            if (binding.kind === 'construct' || expectedSide !== undefined && row.kind !== expectedSide) {
               found ??= route
               continue
             }
             found = route
-          }
+          } else continue
           break
         case 'group':
           if (last) {
@@ -1219,7 +1219,7 @@ export function deriveBoundarySchema(
     if (route.terminal.kind !== 'port') continue
     const constructRoute = resolveBoundaryRoute(resolveNode(node)!, { kind: 'construct', node: item.binds.node, port: item.binds.port }, 'input', node.values, node.dynamic)
     const slot = constructRoute.ok ? constructRowOf(constructRoute.route) : undefined
-    if (!item.alsoBinds?.length && slot?.kind === 'typeChoice' && slot.variants !== undefined) {
+    if (!item.alsoBinds?.length && slot?.kind === 'typeChoice' && slot.variants !== undefined && slot.variants.length > 1) {
       const selected = node.dynamic?.[item.binds.port]?.selected ?? slot.default
       const fresh = freshenRow(slot, item.binds.node, typeBindingsFor(node, route))
       // A region's outside list can differ from the type its body receives.
