@@ -307,6 +307,7 @@ test('dragging the ghost output socket fans out a new consumer - no Alt needed',
   await page.mouse.move(dot.x, dot.y)
   await drag(page, { x: dot.x + SOCKET_OFFSET, y: dot.y }, target)
 
+  await expect.poll(async () => Object.keys((await rootGraph(page)).links).length).toBe(3)
   const g = await rootGraph(page)
   expect(Object.keys(g.reroutes)).toEqual(['r0'])
   const links = Object.values(g.links)
