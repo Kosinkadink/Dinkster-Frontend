@@ -246,6 +246,7 @@ test('Alt+drag from a reroute fans out a second consumer from the junction', asy
   await drag(page, dot, target)
   await page.keyboard.up('Alt')
 
+  await expect.poll(async () => Object.keys((await rootGraph(page)).links).length).toBe(3)
   const g = await rootGraph(page)
   // Existing segments intact + one new fan-out from the SAME junction.
   expect(Object.keys(g.reroutes)).toEqual(['r0'])
