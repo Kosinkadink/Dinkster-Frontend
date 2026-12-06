@@ -6068,6 +6068,12 @@ export class InteractionController {
                   params: { graphId, side: 'outputs', itemId: bs.item, ...endParams(end) },
                 } as CommandInvocation)
         const removeDrivers: CommandInvocation[] = []
+        if (bs.side === 'inputs' && typeof end.port === 'string' && end.viaReroute === undefined) {
+          const itemId = this.enteredInputBinding(scene, end.node, end.port)
+          if (itemId !== undefined && itemId !== bs.item) removeDrivers.push({
+            command: 'boundary.unbind', params: { graphId, side: 'inputs', itemId, ...endParams(end) },
+          })
+        }
         if (bs.side === 'inputs' && end.viaReroute !== undefined) {
           for (const link of scene.links) {
             if (link.to.kind !== 'reroute' || link.to.reroute !== end.viaReroute) continue
@@ -6480,7 +6486,6 @@ export class InteractionController {
   }
 
   private enteredInputBinding(scene: Scene, node: string, port: string): string | undefined {
-    if (scene.occurrence === undefined) return undefined
     const driver = scene.links.find((link) => link.from.kind === 'boundary' && link.from.side === 'inputs' &&
       link.boundaryBinding?.kind === 'port' && link.boundaryBinding.node === node && link.boundaryBinding.port === port &&
       link.to.kind === 'port' && link.to.node === node && link.to.port === port && link.drivesValue !== false)

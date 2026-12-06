@@ -3648,6 +3648,68 @@ describe('small flow node wire gestures', () => {
   })
 })
 
+it('replaces an entered Inputs binding in one undo while keeping other targets and refusing wrong kinds', () => {
+  const schema: NodeSchema = { type: 'Receiver', displayName: 'Receiver', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'input', id: 'image', type: { kind: 'concrete', name: 'IMAGE' }, optional: true },
+      { kind: 'input', id: 'number', type: { kind: 'concrete', name: 'INT' }, optional: true }] }
+  const resolve = (type: string) => type === schema.type ? schema : undefined
+  const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'entered-input-swap', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: { box: { id: 'box', type: '#sub', values: {} } }, links: {}, nets: {}, reroutes: {} },
+    sub: { id: 'sub', name: 'Tools', nextOrdinal: 1, nodes: {
+      first: { id: 'first', type: 'Receiver', values: {} }, second: { id: 'second', type: 'Receiver', values: {} },
+    }, links: {}, nets: {}, reroutes: {}, boundary: { body: [
+      { kind: 'input', id: 'old', binds: { kind: 'port', node: 'first', port: 'image' },
+        alsoBinds: [{ kind: 'port', node: 'second', port: 'image' }] },
+      { kind: 'input', id: 'new', binds: { kind: 'unbound', type: { kind: 'concrete', name: 'IMAGE' } } },
+      { kind: 'input', id: 'wrong', binds: { kind: 'unbound', type: { kind: 'concrete', name: 'INT' } } },
+    ] } },
+  }, view: { graphs: { sub: { nodes: { first: { position: { x: 400, y: 100 } }, second: { position: { x: 400, y: 300 } } } } } } }).document!
+  const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
+    () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+  const sceneOf = () => buildScene({ document: store.doc, graphId: 'sub', resolve: documentResolver(store.doc, resolve),
+    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }),
+    occurrence: { owner: { instancePath: [], node: asNodeId('box') }, plannerAvailable: true } })
+  const refusals: string[] = []
+  const harness = interactionHarness(sceneOf(), {
+    dispatch: (invocation) => {
+      const result = store.dispatch(commandForScene(sceneOf(), invocation, store.doc))
+      expect(result.ok, JSON.stringify(result.diagnostics)).toBe(true)
+      return result
+    },
+    onLinkDropRefused: (code) => { refusals.push(code) },
+  })
+  const drag = (item: string, node: string) => {
+    const scene = sceneOf()
+    harness.replaceScene(scene)
+    const panel = scene.boundaryNodes.find((node) => node.side === 'inputs')!
+    const from = panel.layout.pins.find((pin) => pin.portId === item)!
+    const target = scene.nodes.find((candidate) => candidate.id === node)!
+    const to = target.layout.pins.find((pin) => pin.portId === 'image' && pin.direction === 'in')!
+    harness.fire('pointerdown', panel.x + panel.layout.width, panel.y + from.y)
+    harness.fire('pointermove', target.x, target.y + to.y)
+    harness.fire('pointerup', target.x, target.y + to.y)
+  }
+  drag('wrong', 'first')
+  expect(refusals).toEqual(['wire.typeRefused'])
+  expect(store.doc).toEqual(document)
+  for (const target of ['first', 'second']) {
+    drag('new', target)
+    const items = boundaryItems(store.doc.graphs.sub!.boundary, 'inputs')
+    expect(items.find((item) => item.id === 'new')!.binds).toEqual({ kind: 'port', node: target, port: 'image' })
+    expect(items.find((item) => item.id === 'old')!.binds).toEqual({ kind: 'port', node: target === 'first' ? 'second' : 'first', port: 'image' })
+    expect(items.find((item) => item.id === 'old')!.alsoBinds).toBeUndefined()
+    const replaced = store.doc
+    drag('new', target)
+    expect(store.doc).toEqual(replaced)
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(document)
+    expect(store.redo()).toBe(true)
+    expect(store.doc).toEqual(replaced)
+    expect(store.undo()).toBe(true)
+  }
+  harness.controller.dispose()
+})
+
 describe('COMBO link gesture regressions', () => {
   const STRING = { kind: 'concrete', name: 'STRING' }
   const COMBO = { kind: 'concrete', name: 'COMBO' }
