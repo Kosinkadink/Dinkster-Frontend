@@ -2359,6 +2359,7 @@ test('single-line STRING commits, cancels, and accepts empty string', async ({ p
   expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.title).toBe('new title')
   await openEditor(page, 'title'); input = page.getByTestId('widget-editor').locator('input')
   await input.fill(''); await input.press('Enter')
+  await expect(page.getByTestId('widget-editor')).toHaveCount(0)
   expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.title).toBe('')
 })
 
