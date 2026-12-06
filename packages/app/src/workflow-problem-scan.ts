@@ -1,5 +1,5 @@
 import {
-  allRowsOf, asNodeId, companionSourcesOf, documentNodeResolver, documentResolver, schemaForEditorRole, storedNumberFixes, storedRuleFixes,
+  asNodeId, companionSourcesOf, documentNodeResolver, documentResolver, isSaveTarget, schemaForEditorRole, storedNumberFixes, storedRuleFixes,
   storedSaveTargetFixes, subgraphDefIdOf,
   type ActionViewHost, type CompanionSourceMap, type NodeSchema, type SchemaResolver, type StepPlace, type StoredProblemFix,
   type StoredSaveTargetFix, type WorkflowDocument,
@@ -49,11 +49,11 @@ export function scanWorkflowProblems(input: WorkflowProblemInput, reads: Pick<Ac
   const saveTargets = new Map<string, StoredSaveTargetFix>()
   const companions = new Map<string, CompanionSourceMap>()
   const occurrenceCauses = new Set<string>()
+  const checkSaveTargets = !numbersOnly && Object.values(document.graphs).some(graph =>
+    Object.values(graph.nodes).some(node => Object.values(node.values).some(isSaveTarget)))
   for (const place of places()) {
     const schema = schemas.get(document.graphs[place.graphId]!.nodes[place.nodeId]!.type)
     const checkRules = !numbersOnly && (schema === undefined || (schema.validate?.length ?? 0) > 0)
-    const checkSaveTargets = !numbersOnly && (schema === undefined || allRowsOf(schema.body)
-      .some(row => row.kind === 'input' && row.widget?.widgetType === 'SAVE_TARGET'))
     const occurrence = JSON.stringify([place.graphId, place.instancePath ?? []])
     if (!numbersOnly && !companions.has(occurrence)) companions.set(occurrence, companionSourcesOf(document.graphs[place.graphId]!,
       undefined, undefined, resolve, { document, instancePath: place.instancePath ?? [] }))
