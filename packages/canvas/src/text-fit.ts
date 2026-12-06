@@ -46,13 +46,14 @@ export function paintCenteredText(
 interface FontCache {
   readonly widths: Map<string, number>
   readonly fits: Map<string, string>
+  readonly wraps: Map<string, string[]>
 }
 
 const caches = new WeakMap<CanvasRenderingContext2D, FontCache>()
 
 function cacheFor(ctx: CanvasRenderingContext2D): FontCache {
   let c = caches.get(ctx)
-  if (!c) caches.set(ctx, (c = { widths: new Map(), fits: new Map() }))
+  if (!c) caches.set(ctx, (c = { widths: new Map(), fits: new Map(), wraps: new Map() }))
   return c
 }
 
@@ -63,9 +64,9 @@ export function resetTextMetrics(ctx: CanvasRenderingContext2D): void {
 
 /** FIFO-ish eviction: Map iteration order is insertion order; visible rows
  * re-insert every frame, so the oldest quarter is the least likely needed. */
-function evict(map: Map<string, unknown>): void {
-  if (map.size < MAX_ENTRIES) return
-  let drop = MAX_ENTRIES >> 2
+function evict(map: Map<string, unknown>, limit = MAX_ENTRIES): void {
+  if (map.size < limit) return
+  let drop = limit >> 2
   for (const key of map.keys()) {
     map.delete(key)
     if (--drop <= 0) break
@@ -168,34 +169,63 @@ export function fitFileName(ctx: CanvasRenderingContext2D, text: string, maxWidt
 /**
  * Wrap one canonical line into measured visual lines. Word boundaries are
  * preferred, while a single overlong token breaks at the widest fitting
- * character so canvas text can never create horizontal overflow.
+ * character so canvas text can never create horizontal overflow. A bounded
+ * preview requests only the lines it can show (plus one to detect overflow).
  */
-export function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+export function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, maxLines = Infinity): string[] {
   const width = Math.floor(maxWidth)
+  if (maxLines <= 0) return []
   if (text === '') return ['']
   if (!Number.isFinite(width) || width <= 0) return ['']
+  const cache = cacheFor(ctx).wraps
+  const key = `${ctx.font}\u0000${width}\u0000${maxLines}\u0000${text}`
+  const hit = cache.get(key)
+  if (hit !== undefined) return [...hit]
+  const lines = computeWrap(ctx, text, width, maxLines)
+  evict(cache, 256)
+  cache.set(key, lines)
+  return [...lines]
+}
+
+function computeWrap(ctx: CanvasRenderingContext2D, text: string, width: number, maxLines: number): string[] {
   const lines: string[] = []
-  let remaining = Array.from(text)
-  while (measureWidth(ctx, remaining.join('')) > width) {
+  let start = 0
+  while (start < text.length && lines.length < maxLines) {
+    // Bracket the fitting prefix locally, without measuring or copying the
+    // unseen remainder. Offsets preserve supplementary code points.
+    const offsets = [start]
     let lo = 0
-    let hi = remaining.length
+    let hi = 1
+    while (true) {
+      while (offsets.length <= hi && offsets.at(-1)! < text.length) {
+        const offset = offsets.at(-1)!
+        offsets.push(offset + (text.codePointAt(offset)! > 0xffff ? 2 : 1))
+      }
+      hi = offsets.length - 1
+      if (measureWidth(ctx, text.slice(start, offsets[hi])) > width) break
+      if (offsets[hi] === text.length) {
+        lines.push(text.slice(start))
+        return lines
+      }
+      lo = hi
+      hi *= 2
+    }
     while (lo < hi) {
       const mid = (lo + hi + 1) >> 1
-      if (measureWidth(ctx, remaining.slice(0, mid).join('')) <= width) lo = mid
+      if (measureWidth(ctx, text.slice(start, offsets[mid])) <= width) lo = mid
       else hi = mid - 1
     }
     const fit = Math.max(1, lo)
     let whitespace = -1
     for (let index = 0; index <= fit; index += 1) {
-      if (remaining[index] === ' ' || remaining[index] === '\t') whitespace = index
+      const character = text[offsets[index]!]
+      if (character === ' ' || character === '\t') whitespace = index
     }
     const end = whitespace > 0 ? whitespace : fit
-    lines.push(remaining.slice(0, end).join(''))
-    let next = whitespace > 0 ? whitespace + 1 : fit
-    while (remaining[next] === ' ' || remaining[next] === '\t') next += 1
-    remaining = remaining.slice(next)
+    lines.push(text.slice(start, offsets[end]))
+    start = offsets[end]! + (whitespace > 0 ? 1 : 0)
+    while (text[start] === ' ' || text[start] === '\t') start += 1
   }
-  if (remaining.length > 0) lines.push(remaining.join(''))
   return lines
 }
 

@@ -2032,7 +2032,11 @@ export class CanvasRenderer {
     if (ctx == null) return Math.max(1, Math.min(canvasPaintTokens.node.textOutputMaxRows, canonical.length))
     ctx.save()
     ctx.font = `italic ${tokens.fontSize}px ${tokens.fontFamily}`
-    const count = canonical.reduce((total, line) => total + wrapText(ctx, line, maxWidth).length, 0)
+    let count = 0
+    for (const line of canonical) {
+      count += wrapText(ctx, line, maxWidth, canvasPaintTokens.node.textOutputMaxRows - count).length
+      if (count >= canvasPaintTokens.node.textOutputMaxRows) break
+    }
     ctx.restore()
     return Math.max(1, Math.min(canvasPaintTokens.node.textOutputMaxRows, count))
   }
@@ -5709,10 +5713,27 @@ export class CanvasRenderer {
       const { caption, media: body } = splitPreviewRect(rect, t.previewCaptionHeight)
       const padding = canvasPaintTokens.preview.outputPadding
       const maxWidth = Math.max(0, body.width - padding * 2)
+      const folded = l.textOutput.folded === true
+      const lineHeight = t.rowHeight - padding
+      const visibleLines = Math.max(1, Math.floor((body.height - padding * 2) / lineHeight))
       ctx.save()
       ctx.font = `italic ${t.fontSize}px ${t.fontFamily}`
       const sourceLines = outputText.text.replace(/\r\n?/g, '\n').split('\n')
-      const wrappedLines = sourceLines.map((line) => wrapText(ctx, line, maxWidth))
+      const wrappedLines: string[][] = []
+      let remainingRows = folded ? 1 : visibleLines + 1
+      if (contentDetail) {
+        for (const line of sourceLines) {
+          if (folded && line.trim().length === 0) continue
+          let wrapped = wrapText(ctx, line, maxWidth, remainingRows)
+          while (folded && wrapped.length === remainingRows && !wrapped.some((row) => row.trim().length > 0)) {
+            remainingRows *= 2
+            wrapped = wrapText(ctx, line, maxWidth, remainingRows)
+          }
+          wrappedLines.push(wrapped)
+          remainingRows -= wrapped.length
+          if (folded || remainingRows <= 0) break
+        }
+      }
       const lines = wrappedLines.flat()
       ctx.restore()
       const color = outputText.stale === true
@@ -5720,7 +5741,6 @@ export class CanvasRenderer {
         : outputText.error === true
           ? t.colors.error
           : t.colors.companionValue
-      const folded = l.textOutput.folded === true
       if (!folded) {
         ctx.save()
         ctx.fillStyle = t.colors.widgetBackground
@@ -5733,8 +5753,6 @@ export class CanvasRenderer {
         ctx.clip()
         if (contentDetail) {
           // Lines keep one rhythm, so a taller region only shows more of them.
-          const lineHeight = t.rowHeight - padding
-          const visibleLines = Math.max(1, Math.floor((body.height - padding * 2) / lineHeight))
           ctx.font = `italic ${t.fontSize}px ${t.fontFamily}`
           ctx.textAlign = 'left'
           ctx.textBaseline = 'middle'

@@ -4,7 +4,7 @@
  * OBJECT plus font, so contexts with different metrics never cross-poison.
  */
 import { describe, expect, it } from 'vitest'
-import { fitText, measureWidth, wrapText } from '../src/text-fit.js'
+import { fitText, measureWidth, resetTextMetrics, wrapText } from '../src/text-fit.js'
 
 function countingCtx(pxPerChar = 6): { ctx: CanvasRenderingContext2D; calls: () => number } {
   let calls = 0
@@ -58,6 +58,33 @@ describe('fitText', () => {
 })
 
 describe('wrapText', () => {
+  it('lays out a bounded long preview without measuring its unseen remainder', () => {
+    let pixels = 6
+    let measuredCharacters = 0
+    const ctx = {
+      font: '12px test',
+      measureText: (text: string) => {
+        measuredCharacters += text.length
+        return { width: Array.from(text).length * pixels }
+      },
+    } as unknown as CanvasRenderingContext2D
+    const text = `alpha  beta\t\u{1f600}gamma ${'xyz'.repeat(100_000)}`
+    expect(wrapText(ctx, text, 36, 3)).toEqual(['alpha ', 'beta', '\u{1f600}gamma'])
+    expect(measuredCharacters).toBeLessThan(256)
+    const measured = measuredCharacters
+    const first = wrapText(ctx, text, 36, 3)
+    first[0] = 'changed by caller'
+    expect(wrapText(ctx, text, 36, 3)).toEqual(['alpha ', 'beta', '\u{1f600}gamma'])
+    expect(measuredCharacters).toBe(measured)
+    expect(wrapText(ctx, text, 30, 3)).toEqual(['alpha', 'beta', '\u{1f600}gamm'])
+    pixels = 12
+    ctx.font = '24px test'
+    expect(wrapText(ctx, text, 36, 3)).toEqual(['alp', 'ha ', 'bet'])
+    pixels = 6
+    resetTextMetrics(ctx)
+    expect(wrapText(ctx, text, 36, 3)).toEqual(['alpha ', 'beta', '\u{1f600}gamma'])
+  })
+
   it('wraps at word boundaries without ellipsizing', () => {
     const { ctx } = countingCtx()
     expect(wrapText(ctx, 'alpha beta gamma', 60)).toEqual(['alpha beta', 'gamma'])
