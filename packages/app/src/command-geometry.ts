@@ -7,11 +7,20 @@ export function importedHelperGeometry(document: WorkflowDocument,
   const tx = createTransactionBuilder(document)
   const graphId = scene.graphId
   const helpers = new Set(groups.filter((group) => group.graphId === graphId).flatMap((group) => group.nodes))
+  const nodes = scene.nodes.filter((node) => node.source === undefined)
+  const obstacles = nodes.filter((node) => !helpers.has(node.id))
+  const gap = defaultTokens.padX * 3
   const bottoms = new Map<number, number>()
-  for (const node of scene.nodes.filter((node) => helpers.has(node.id)).sort((a, b) => a.y - b.y)) {
-    const y = Math.max(node.y, bottoms.get(node.x) ?? -Infinity)
+  for (const node of nodes.filter((node) => helpers.has(node.id)).sort((a, b) => a.y - b.y)) {
+    let y = Math.max(node.y, bottoms.get(node.x) ?? -Infinity)
+    for (const other of obstacles.sort((a, b) => a.y - b.y)) {
+      if (node.x >= other.x + other.layout.width || node.x + node.layout.width <= other.x ||
+        y >= other.y + other.layout.height + gap || y + node.layout.height + gap <= other.y) continue
+      y = other.y + other.layout.height + gap
+    }
     if (y !== node.y) tx.set(['view', 'graphs', graphId, 'nodes', node.id, 'position'], { x: node.x, y })
-    bottoms.set(node.x, y + node.layout.height + defaultTokens.padX * 3)
+    obstacles.push({ ...node, y })
+    bottoms.set(node.x, y + node.layout.height + gap)
   }
   return tx.current
 }
