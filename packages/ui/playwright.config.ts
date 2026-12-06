@@ -4,7 +4,7 @@ export default defineConfig({
   testDir: './test',
   testIgnore: ['**/canvas-equivalence.spec.ts'],
   fullyParallel: true,
-  workers: 2,
+  workers: 4,
   retries: 0,
   use: {
     baseURL: 'http://127.0.0.1:5277',
