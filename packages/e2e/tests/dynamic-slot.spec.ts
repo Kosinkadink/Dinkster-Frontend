@@ -202,6 +202,7 @@ test('fresh wall bindings select the image variant like ordinary wires and undo 
         scene.nodes.some((node) => (node.source?.nodeId ?? node.id) === 'slot' && (node.source !== undefined) === (view === 'open'))
     }, view)).toBe(true)
     await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 100, y: 50, scale: 0.8 }))
+    await page.evaluate(() => Promise.all(document.getAnimations().map((animation) => animation.finished)))
     const before = (await activeDoc(page)).graphs
     const points = await page.evaluate((view) => {
       const renderer = window.__dinksterTest!.renderer!, scene = renderer.getScene(), vp = renderer.getViewport()
@@ -382,10 +383,10 @@ test('a shared kind menu warns about another use and Undo clears the notice', as
   await page.getByText('Set up for latent', { exact: true }).click()
   const notice = page.getByText('A wire into Shared media went inactive in 1 other place.', { exact: true })
   await expect(notice).toBeVisible()
-  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.find((link) =>
-    link.source?.id === 'source')?.drivesValue)).toBe(false)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.map((link) =>
+    link.drivesValue !== false))).toEqual([false])
   await page.keyboard.press('Control+z')
   await expect(notice).not.toBeVisible()
-  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.find((link) =>
-    link.source?.id === 'source')?.drivesValue)).not.toBe(false)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.map((link) =>
+    link.drivesValue !== false))).toEqual([true])
 })
