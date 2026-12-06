@@ -1,5 +1,20 @@
-import { boundaryPositions, buildScene, CanvasRenderer, frameBoundaryGrowthCommands, groupItemGeometry, type BuildSceneInput } from '@dinkster/canvas'
+import { boundaryPositions, buildScene, CanvasRenderer, defaultTokens, frameBoundaryGrowthCommands, groupItemGeometry, type BuildSceneInput, type Scene } from '@dinkster/canvas'
 import { coreCommandRegistry, createTransactionBuilder, executeCommand, jsonSameValue, subgraphDefIdOf, type BoundaryPositionResolver, type CommandInvocation, type GroupGeometryResolver, type Json, type JsonObject, type NodeHeightResolver, type WorkflowDocument } from '@dinkster/core'
+
+/** Import helpers keep their column, with clearance below each rendered body. */
+export function importedHelperGeometry(document: WorkflowDocument,
+  groups: readonly { readonly graphId: string; readonly nodes: readonly string[] }[], scene: Scene): WorkflowDocument {
+  const tx = createTransactionBuilder(document)
+  const graphId = scene.graphId
+  const helpers = new Set(groups.filter((group) => group.graphId === graphId).flatMap((group) => group.nodes))
+  const bottoms = new Map<number, number>()
+  for (const node of scene.nodes.filter((node) => helpers.has(node.id)).sort((a, b) => a.y - b.y)) {
+    const y = Math.max(node.y, bottoms.get(node.x) ?? -Infinity)
+    if (y !== node.y) tx.set(['view', 'graphs', graphId, 'nodes', node.id, 'position'], { x: node.x, y })
+    bottoms.set(node.x, y + node.layout.height + defaultTokens.padX * 3)
+  }
+  return tx.current
+}
 
 /** Frame navigation and boundary edits carry their complete geometry together. */
 export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocument,
