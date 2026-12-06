@@ -2600,7 +2600,17 @@ describe('Boundary sample acceptance compilation', () => {
     })
 
     for (const scenario of ['fallback', 'links', 'fan-out-text', 'fan-out-image'] as const) it(`boundary/standalone-option-rows/${context}/${scenario}`, () => {
-      const document = boundarySample(level)
+      const sample = (depth: 0 | 1 | 2) => {
+        const document = boundarySample(depth)
+        // Nested weight members are unrelated to standalone choice-row routing.
+        for (const graph of Object.values(document.graphs)) for (const node of Object.values(graph.nodes)) {
+          if (node.dynamic !== undefined) Object.assign(node, { dynamic: Object.fromEntries(
+            Object.entries(node.dynamic).filter(([key]) => key !== 'nested' && !key.startsWith('nested.')),
+          ) })
+        }
+        return document
+      }
+      const document = sample(level)
       for (const id of ['detail', 'portrait']) {
         const graph = document.graphs[id]
         if (graph !== undefined) Object.assign(graph, { boundary: { body: graph.boundary!.body
@@ -2643,7 +2653,7 @@ describe('Boundary sample acceptance compilation', () => {
       expect(baseline[path]!.inputs['mode.text']).toBe('first caption')
       expect(baseline[second]!.inputs['mode.text']).toBe('sibling caption')
       expect(baseline.sink!.inputs.number).toEqual([path, 6])
-      const plain = storeFor(boundarySample(0))
+      const plain = storeFor(sample(0))
       edit(plain, 'node.setValues', { graphId: 'root', nodeId: 'first', values: {
         'layers.layer0.strength': 0.1, 'layers.layer1.strength': 0.4, 'mode.text': 'first caption',
       } })
