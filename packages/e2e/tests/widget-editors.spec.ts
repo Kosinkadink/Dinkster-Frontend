@@ -2023,16 +2023,16 @@ test('numeric row edge steppers use schema defaults and bounds; each click is on
   const amount = async () => (await activeDoc(page)).graphs.g0!.nodes.widgets!.values.amount
 
   await page.mouse.click(...Object.values(await stepperPoint(page, 'count', 'right')) as [number, number])
-  expect(await count()).toBe(10)
+  await expect.poll(count).toBe(10)
   await expect(page.getByTestId('widget-popover-layer')).toHaveCount(0)
   await page.keyboard.press('Control+z')
-  expect(await count()).toBeUndefined()
+  await expect.poll(count).toBeUndefined()
 
   await page.mouse.click(...Object.values(await stepperPoint(page, 'amount', 'right')) as [number, number])
-  expect(await amount()).toBeCloseTo(1.6)
+  await expect.poll(amount).toBeCloseTo(1.6)
   await expect(page.getByTestId('widget-popover-layer')).toHaveCount(0)
   await page.mouse.click(...Object.values(await stepperPoint(page, 'amount', 'left')) as [number, number])
-  expect(await amount()).toBeCloseTo(1.5)
+  await expect.poll(amount).toBeCloseTo(1.5)
   await expect(page.getByTestId('widget-popover-layer')).toHaveCount(0)
 
   // A center click retains the text editor behavior.
