@@ -1178,7 +1178,7 @@ function planReplacementForCase(
       ) errors.push(diag('error', 'replace.target.dynamicInvalid', `replace: ${diagnostic.message}`))
     }
     const inputs = new Map<string, ElaboratedInput>()
-    const activeChoices = new Set<string>()
+    const activeChoices = new Set(Object.keys(elaborated.choices ?? {}))
     for (const input of elabInputsOf(elaborated)) {
       if (input.apiName !== undefined) inputs.set(input.apiName, input)
       // A required type choice with nothing stored is refused by elaboration;
@@ -1218,6 +1218,12 @@ function planReplacementForCase(
         )
       }
     }
+    const automaticChoices = grouped.filter((choice) => {
+      const declared = choiceAt(localId, choice.address.port, targetDynamic)
+      return declared?.kind === 'choice' && declared.leader !== undefined
+    })
+    // A rule checks automatic choices, but must not pin their future results.
+    for (const choice of automaticChoices) delete targetDynamic[choice.address.port]
     activeInputs.set(key, inputs)
     activeOutputs.set(key, new Set(elabOutputsOf(elaborated)
       .filter((output) => output.wireable !== false && (output.ancestry?.length ?? 0) === 0)
