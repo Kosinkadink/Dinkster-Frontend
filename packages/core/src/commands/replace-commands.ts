@@ -540,7 +540,7 @@ const nodeReplace: CommandDefinition = {
 
     // -- Created helpers -----------------------------------------------------
     // Geometry is intentionally executor-owned: helpers form a stable column
-    // 320px right of the primary, spaced 180px in declaration order.
+    // 320px right of the primary, spaced 240px in declaration order.
     const primaryPosition = doc.view.graphs[graphId]?.nodes[p.nodeId]?.position ?? { x: 0, y: 0 }
     if (createdNodes.length > 0 && doc.view.graphs[graphId] === undefined)
       tx.set(['view', 'graphs', graphId], { nodes: {} })
@@ -553,7 +553,7 @@ const nodeReplace: CommandDefinition = {
         ...(created.controllers !== undefined ? { controllers: created.controllers } : {}),
       })
       tx.set(['view', 'graphs', graphId, 'nodes', created.nodeId], {
-        position: { x: primaryPosition.x + 320, y: primaryPosition.y + index * 180 },
+        position: { x: primaryPosition.x + 320, y: primaryPosition.y + index * 240 },
       })
     })
 

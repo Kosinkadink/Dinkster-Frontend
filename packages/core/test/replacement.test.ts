@@ -1544,7 +1544,7 @@ describe('1-to-N replacement planning and apply', () => {
     expect(g.links.l100).toMatchObject({ from: port('old:join', 'items'), to: port('old', 'images') })
     expect(g.links.l101).toMatchObject({ from: port('old', 'items'), to: port('old:split', 'items') })
     expect(store.doc.view.graphs.g0!.nodes['old:join']!.position).toEqual({ x: 360, y: 60 })
-    expect(store.doc.view.graphs.g0!.nodes['old:split']!.position).toEqual({ x: 360, y: 240 })
+    expect(store.doc.view.graphs.g0!.nodes['old:split']!.position).toEqual({ x: 360, y: 300 })
     expect(checkDocument(store.doc)).toEqual([])
     expect(store.undo()).toBe(true)
     // Allocation cursors are monotonic across undo; all semantic/view state restores.
