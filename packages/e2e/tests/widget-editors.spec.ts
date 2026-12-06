@@ -1980,6 +1980,7 @@ test('FLOAT rejects non-finite input and applies commit precision including scie
   // Scientific notation is ordinary Number syntax.
   await openEditor(page, 'amount'); input = page.getByTestId('widget-editor').locator('input')
   await input.fill('1e-3'); await input.press('Enter')
+  await expect(page.getByTestId('widget-editor')).toHaveCount(0)
   expect(await value()).toBe(0.001)
 })
 
