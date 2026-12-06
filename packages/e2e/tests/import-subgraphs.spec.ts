@@ -275,6 +275,7 @@ for (const name of templates) test(`imports and drills into official nested subg
     const { app, renderer } = window.__dinksterTest!
     return renderer!.getScene().graphId === app.activeTab()!.graphStack.get().at(-1)
   })).toBe(true)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBeGreaterThan(0)
   await page.evaluate(() => window.__dinksterTest!.renderer!.fitToScene(140))
   await page.screenshot({ path: testInfo.outputPath('nested.png') })
   const reopened = await page.evaluate(async (doc) => {
