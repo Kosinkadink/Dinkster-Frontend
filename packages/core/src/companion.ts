@@ -59,12 +59,15 @@ function tapGivesNothing(
   nodeId: string,
   tap: string,
   resolveSchema: ((nodeType: string) => NodeSchema | undefined) | undefined,
+  interfaces: Map<string, ReturnType<typeof elaborateInterface>> | undefined,
 ): boolean {
   const node = def.nodes[nodeId]
   const schema = node === undefined ? undefined : resolveSchema?.(node.type)
   if (node === undefined || schema === undefined) return false
   if (![...constructsOf(schema, node.dynamic).keys()].some((construct) => tap.startsWith(`${construct}.`))) return false
-  return !elabInputsOf(elaborateInterface(schema, node)).some((input) => valueKeyOf(input) === tap)
+  const elaborated = interfaces?.get(nodeId) ?? elaborateInterface(schema, node)
+  interfaces?.set(nodeId, elaborated)
+  return !elabInputsOf(elaborated).some((input) => valueKeyOf(input) === tap)
 }
 
 /** Resolve one endpoint through static literals and schema-declared identity outputs. */
@@ -75,6 +78,8 @@ export function companionSourceOf(
   resolveTapValue?: CompanionTapValueResolver,
   resolveSchema?: (nodeType: string) => NodeSchema | undefined,
   occurrence?: CompanionOccurrence,
+  /** Plain interfaces shared only within one unchanged graph/schema read, never across edits. */
+  interfaces?: Map<string, ReturnType<typeof elaborateInterface>>,
 ): CompanionSource | undefined {
   if (occurrence !== undefined && resolveSchema !== undefined) {
     const resolveNode = documentNodeResolver(occurrence.document, resolveSchema)
@@ -143,7 +148,7 @@ export function companionSourceOf(
   const resolve = (endpoint: LinkEndpoint, visited: Set<string>): CompanionSource | undefined => {
     const trace = traceEndpoint(def, endpoint, idx)
     if (trace.kind === 'tapValue') {
-      if (tapGivesNothing(def, trace.node, trace.input, resolveSchema)) return undefined
+      if (tapGivesNothing(def, trace.node, trace.input, resolveSchema, interfaces)) return undefined
       const stored = def.nodes[trace.node]?.values?.[trace.input]
       const value = stored !== undefined ? stored : resolveTapValue?.(trace.node, trace.input)
       return value === undefined ? undefined : { kind: 'literal', value }

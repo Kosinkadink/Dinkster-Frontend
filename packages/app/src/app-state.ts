@@ -6757,10 +6757,25 @@ export class AppState {
    * notice, so the notice's Undo puts back only what it lists. A state the
    * editor cannot replace stays a problem.
    */
-  private adjustRemovedPartsOnOpen(tab: Tab): Promise<void> | undefined {
+  private adjustRemovedPartsOnOpen(tab: Tab, yieldControl?: () => Promise<void>): Promise<void> | undefined {
+    const scan = this.scanRemovedPartsOnOpen(tab, yieldControl)
+    const advance = (): Promise<void> | undefined => {
+      const step = scan.next()
+      return step.done ? step.value : step.value.then(advance)
+    }
+    return advance()
+  }
+
+  private *scanRemovedPartsOnOpen(tab: Tab, yieldControl?: () => Promise<void>): Generator<Promise<void>, Promise<void> | undefined> {
     const registry = this.registryForTab(tab)
     if (registry === undefined) return
     const document = tab.store.doc
+    const store = tab.store
+    const current = () => !this.disposed && this.tabs.get().includes(tab) && tab.store === store &&
+      store.doc === document && this.registryForTab(tab) === registry
+    let deadline = performance.now() + 8
+    const resume = () => !this.disposed && this.tabs.get().includes(tab) && tab.store === store
+      ? this.adjustRemovedPartsOnOpen(tab, yieldControl) : undefined
     const resolve = documentNodeResolver(document, this.resolverWithVirtualNodes(registry.resolve))
     const paths = firstOccurrencePaths(document)
     const anchorOf = (graphId: string, nodeId: NodeId) => {
@@ -6773,6 +6788,11 @@ export class AppState {
     // wire, named net or subgraph output forward from any other member goes.
     const what = { link: 'the wire', net: 'the named net', forward: 'the subgraph output' } as const
     for (const graph of Object.values(document.graphs)) for (const node of Object.values(graph.nodes)) {
+      if (yieldControl !== undefined && performance.now() >= deadline) {
+        yield yieldControl()
+        if (!current()) return resume()
+        deadline = performance.now() + 8
+      }
       const wires = wiresFromNode(graph, node.id)
       const schema = wires.length === 0 ? undefined : resolve(graph.id, node)
       if (schema === undefined) continue
@@ -6798,6 +6818,11 @@ export class AppState {
     const adjustments: Adjustment[] = []
     const problems: Diagnostic[] = []
     for (const graph of Object.values(document.graphs)) for (const node of Object.values(graph.nodes)) {
+      if (yieldControl !== undefined && performance.now() >= deadline) {
+        yield yieldControl()
+        if (!current()) return resume()
+        deadline = performance.now() + 8
+      }
       const schema = resolve(graph.id, node)
       if (schema === undefined || node.dynamic === undefined) continue
       const connectivity = buildGraphConnectivity(graph)(node.id)
@@ -6841,7 +6866,6 @@ export class AppState {
     }
     if (problems.length > 0) this.reportProblems(tab.id, problems)
     if (wireInvocations.length === 0 && invocations.length === 0) return
-    const store = tab.store
     const batch = (list: readonly CommandInvocation[]) =>
       Promise.resolve(this.dispatchTo(tab, { command: 'batch', params: { invocations: list } as unknown as Json }))
     const wiresRemoved = wireInvocations.length === 0 ? Promise.resolve(true) : batch(wireInvocations).then((outcome) => {
@@ -6991,7 +7015,7 @@ export class AppState {
       this.schemaDiagnosticsPending.delete(tab.id)
       this.reportEnvironmentDrift(tab)
       const store = tab.store
-      const adjustment = this.adjustRemovedPartsOnOpen(tab)
+      const adjustment = this.adjustRemovedPartsOnOpen(tab, yieldControl)
       const upgrade = adjustment === undefined && yieldControl === undefined
         ? this.upgradeOnOpen(tab)
         : Promise.resolve(adjustment).then(async () => {
@@ -11329,7 +11353,14 @@ export class AppState {
     if (!graph || !resolve) return undefined
     const backend = this.backendForTab(tab)
     const chosen = videoInputFacts(graph, resolve, backend.fileFacts.read, nodeId, path)
+    return this.recordedInputFactsForTab(tab, graphId, nodeId, path, chosen)
+  }
+
+  /** Supplement captured graph facts only with matching completed-run output. */
+  recordedInputFactsForTab(tab: Tab, graphId: string, nodeId: string, path: string,
+    chosen: ReturnType<NonNullable<ElaborateOptions['inputFacts']>>): ReturnType<NonNullable<ElaborateOptions['inputFacts']>> {
     if (chosen && !chosen.pending?.length) return chosen
+    const backend = this.backendForTab(tab)
     const execution = this.executionForTab(tab)
     if (execution?.status !== 'completed' || !execution.artifact) return chosen
     const recorded = execution.artifact

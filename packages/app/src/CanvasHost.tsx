@@ -6871,7 +6871,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const [instancePath, node, port] = args as [readonly import('@dinkster/core').NodeId[], import('@dinkster/core').NodeId, string]
           return countEstimates?.[occurrenceKey({ instancePath, node })]?.[port]
         }
-        if (method === 'input') return props.app.inputFactsForTab(tab, ...args as [string, string, string])
+        if (method === 'input') return props.app.recordedInputFactsForTab(tab,
+          ...args as [string, string, string, ReturnType<AppState['inputFactsForTab']>])
         if (method === 'virtual') {
           const [node] = args as [NodeData]
           return props.app.virtualNodeKinds.get(node.type)?.render(node)
@@ -6928,6 +6929,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const sources = [tab.store, doc, key, pathKey, currentLocale, shown, extensionsGeneration, currentExtensionRevision,
           seedControllerEnabled, plannerAvailable, recordedAutomatic, countEstimates, countFallback, inputFactsExecution, lookups, lookupGeneration,
           keptRows, noticeHeights, fieldStatus, editorControls, reg === undefined, widgetMeasureKey]
+        // Session promotion can replace the store with an identical document.
+        // Its pending picture remains valid only when every rendering input agrees.
+        if (displayedRequest !== undefined && tab.store !== displayedRequest.sources[0] &&
+          sources.every((source, index) => index < 2 || source === displayedRequest!.sources[index]) &&
+          jsonSameValue(doc as unknown as Json, displayedRequest.input.document as unknown as Json)) {
+          displayedRequest = { ...displayedRequest, sources }
+        }
         if (displayedRequest === undefined || sources.some((source, index) => source !== displayedRequest!.sources[index])) {
           displayedRequest = { sources, signature: String(++workflowSceneGeneration), input: {
             document: doc, schemas, typeDisplayNames: shown?.typeDisplayNames, typeAcceptance: shown?.resolve.typeAcceptance?.(),

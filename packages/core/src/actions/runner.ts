@@ -553,8 +553,18 @@ function viewOf(doc: WorkflowDocument, target: StepPlace, host: ActionViewHost, 
     return counts?.listCountOf(node.id, 'input', port)
   }
   let typeSolver: ReturnType<typeof occurrenceTypeSolver> | undefined
+  const incomingValues = new Map<string, Json | undefined>()
+  const incomingTypes = new Map<string, string | undefined>()
   const elaborated = elaborateInterface(schema, node, connectivity, {
-    nodeId: node.id, formulaContexts: contexts, incomingValue, incomingType, listCountOf,
+    nodeId: node.id, formulaContexts: contexts, listCountOf,
+    incomingValue: (port) => {
+      if (!incomingValues.has(port)) incomingValues.set(port, incomingValue(port))
+      return incomingValues.get(port)
+    },
+    incomingType: (port) => {
+      if (!incomingTypes.has(port)) incomingTypes.set(port, incomingType(port))
+      return incomingTypes.get(port)
+    },
     incomingCardinality: (port, source) => {
       typeSolver ??= occurrenceTypeSolver(doc, resolve)
       return typeSolver.incomingCardinalityOf(graph.id, path.map(asNodeId), node.id, port, source)
