@@ -324,13 +324,14 @@ export function estimatedListCountValues(
   const result = new Map<string, Readonly<Record<string, number>>>()
   const graph = document.graphs[graphId]
   if (graph === undefined) return result
-  const view = occurrenceDynamicView(document, resolve, instancePath, instancePath.length === 0 ? graphId : document.root)
+  let view: ReturnType<typeof occurrenceDynamicView> | undefined
   let solved: SolveResult | undefined
   for (const node of Object.values(graph.nodes)) {
     const schema = resolve(node.type)
     if (schema === undefined) continue
     const fields = inputsOf(schema).filter(field => field.listCountOf !== undefined)
     if (fields.length === 0) continue
+    view ??= occurrenceDynamicView(document, resolve, instancePath, instancePath.length === 0 ? graphId : document.root)
     const saved = document.occurrenceListCounts?.[occurrenceKey({ instancePath, node: node.id })]
     const values = saved?.graphId === graphId ? { ...(view.values.get(node.id) ?? node.values), ...saved.counts }
       : view.values.get(node.id) ?? node.values
