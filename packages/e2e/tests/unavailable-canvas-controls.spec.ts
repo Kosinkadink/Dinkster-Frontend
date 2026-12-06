@@ -146,8 +146,9 @@ test('unavailable run actions explain the refusal without submitting a run', asy
       }
       await test.app.openDocument(doc, `Unavailable run: ${kind}`)
       test.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
-      test.controller!.setSelection(['minimum'])
     }, kind)
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'minimum')?.node.mode)).toBe(kind === 'noTargets' ? 'muted' : undefined)
+    await page.evaluate(() => window.__dinksterTest!.controller!.setSelection(['minimum']))
     const reason = kind === 'circle' ? 'Some of these nodes are wired in a circle.' : 'Nothing selected can run.'
     await expect.poll(() => page.evaluate(() =>
       window.__dinksterTest!.renderer!.getToolboxLayout()?.buttons.some((entry) => entry.button.id === 'core.queueUpToHere'))).toBe(true)
@@ -170,6 +171,7 @@ test('unavailable run actions explain the refusal without submitting a run', asy
     await page.screenshot({ path: testInfo.outputPath(`${kind}-toolbox.png`) })
     await page.mouse.move(point.x, point.y)
     await expect(page.getByRole('tooltip')).toContainText('Run up to here')
+    await expect(page.getByRole('tooltip')).toContainText(reason)
     const hover = await page.getByRole('tooltip').innerText()
     await page.screenshot({ path: testInfo.outputPath(`${kind}-hover.png`) })
     await page.mouse.click(point.x, point.y)
