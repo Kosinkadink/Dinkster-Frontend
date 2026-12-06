@@ -579,11 +579,17 @@ describe('boundary structural identity and presentation', () => {
       nextOrdinal: 1,
     })
 
-    const result = deriveBoundarySchema(def, (type) => type === schema.type ? schema : undefined)
-
-    expect(result.diagnostics).toEqual([])
-    expect(inputsOf(result.schema!)).toEqual([expect.objectContaining({ id: 'in', kind: 'input' })])
-    expect(outputsOf(result.schema!)).toEqual([expect.objectContaining({ id: 'out', kind: 'output' })])
+    for (const input of [schema.body[0]!, {
+      kind: 'typeChoice' as const, id: 'value', required: true, rows: [],
+      variants: [{ key: 'float', type: { kind: 'concrete' as const, name: 'FLOAT' }, rows: [] }],
+    }]) {
+      for (const body of [[input, schema.body[1]!], [schema.body[1]!, input]]) {
+        const result = deriveBoundarySchema(def, (type) => type === schema.type ? { ...schema, body } : undefined)
+        expect(result.diagnostics).toEqual([])
+        expect(inputsOf(result.schema!)).toEqual([expect.objectContaining({ id: 'in', kind: 'input' })])
+        expect(outputsOf(result.schema!)).toEqual([expect.objectContaining({ id: 'out', kind: 'output' })])
+      }
+    }
   })
 
   it('names unlabelled rows on both sides as the inner node draws them and keeps explicit names as written', () => {
@@ -645,6 +651,30 @@ describe('boundary structural identity and presentation', () => {
       id: 'images.images_m0',
       displayName: 'Latent',
     })
+  })
+
+  it('forwards saved dotted output ids through another boundary and still diagnoses a missing output', () => {
+    const inner = asDef({
+      id: 'inner', name: 'inner', nextOrdinal: 1, links: {}, nets: {},
+      nodes: { decode: { id: 'decode', type: 'VAEDecode', values: {} } },
+      boundary: { body: [{ kind: 'output', id: 'result_kind.result', binds: { kind: 'port', node: 'decode', port: 'out0' } }] },
+    })
+    const outer = asDef({
+      id: 'outer', name: 'outer', nextOrdinal: 1, links: {}, nets: {},
+      nodes: { use: { id: 'use', type: '#inner', values: {} } },
+      boundary: { body: [{ kind: 'output', id: 'result', binds: { kind: 'port', node: 'use', port: 'result_kind.result' } }] },
+    })
+    const saved = JSON.parse(JSON.stringify({ graphs: { inner, outer } })) as WorkflowDocument
+    const result = deriveBoundarySchema(saved.graphs.outer!, documentResolver(saved, resolve))
+    expect(result.diagnostics).toEqual([])
+    expect(outputsOf(result.schema!)).toMatchObject([{ id: 'result', type: { kind: 'concrete', name: 'IMAGE' } }])
+    expect(outputsOf(result.schema!)[0]!.unavailable).toBeUndefined()
+
+    const missing = structuredClone(saved)
+    Object.assign(missing.graphs.inner!, { boundary: { body: [] } })
+    const broken = deriveBoundarySchema(missing.graphs.outer!, documentResolver(missing, resolve))
+    expect(broken.diagnostics.map(({ code }) => code)).toEqual(['boundary.unknownPort'])
+    expect(outputsOf(broken.schema!)[0]!.unavailable?.code).toBe('boundary.unknownPort')
   })
 })
 
@@ -2570,7 +2600,17 @@ describe('Boundary sample acceptance compilation', () => {
     })
 
     for (const scenario of ['fallback', 'links', 'fan-out-text', 'fan-out-image'] as const) it(`boundary/standalone-option-rows/${context}/${scenario}`, () => {
-      const document = boundarySample(level)
+      const sample = (depth: 0 | 1 | 2) => {
+        const document = boundarySample(depth)
+        // Nested weight members are unrelated to standalone choice-row routing.
+        for (const graph of Object.values(document.graphs)) for (const node of Object.values(graph.nodes)) {
+          if (node.dynamic !== undefined) Object.assign(node, { dynamic: Object.fromEntries(
+            Object.entries(node.dynamic).filter(([key]) => key !== 'nested' && !key.startsWith('nested.')),
+          ) })
+        }
+        return document
+      }
+      const document = sample(level)
       for (const id of ['detail', 'portrait']) {
         const graph = document.graphs[id]
         if (graph !== undefined) Object.assign(graph, { boundary: { body: graph.boundary!.body
@@ -2613,7 +2653,7 @@ describe('Boundary sample acceptance compilation', () => {
       expect(baseline[path]!.inputs['mode.text']).toBe('first caption')
       expect(baseline[second]!.inputs['mode.text']).toBe('sibling caption')
       expect(baseline.sink!.inputs.number).toEqual([path, 6])
-      const plain = storeFor(boundarySample(0))
+      const plain = storeFor(sample(0))
       edit(plain, 'node.setValues', { graphId: 'root', nodeId: 'first', values: {
         'layers.layer0.strength': 0.1, 'layers.layer1.strength': 0.4, 'mode.text': 'first caption',
       } })
