@@ -6871,7 +6871,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const [instancePath, node, port] = args as [readonly import('@dinkster/core').NodeId[], import('@dinkster/core').NodeId, string]
           return countEstimates?.[occurrenceKey({ instancePath, node })]?.[port]
         }
-        if (method === 'input') return props.app.inputFactsForTab(tab, ...args as [string, string, string])
+        if (method === 'input') return props.app.recordedInputFactsForTab(tab,
+          ...args as [string, string, string, ReturnType<AppState['inputFactsForTab']>])
         if (method === 'virtual') {
           const [node] = args as [NodeData]
           return props.app.virtualNodeKinds.get(node.type)?.render(node)

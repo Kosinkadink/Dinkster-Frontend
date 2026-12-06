@@ -4,6 +4,7 @@ import {
   type NodeSchema, type SchemaResolver, type WorkflowDocument,
 } from '@dinkster/core'
 import type { ViewRead } from './workflow-view-worker.js'
+import { videoInputFacts } from './video-frames.js'
 
 export interface WorkflowScenesInput {
   readonly document: WorkflowDocument
@@ -34,6 +35,8 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
     typeDisplayNames: input.typeDisplayNames, typeAcceptance: () => input.typeAcceptance,
   })
   const resolve = documentResolver(input.document, base)
+  const fileFacts: NonNullable<BuildSceneInput['fileFacts']> = (digest) => ask('file', [digest]) as ReturnType<NonNullable<BuildSceneInput['fileFacts']>>
+  const inputFacts = new Map<string, ReturnType<NonNullable<BuildSceneInput['inputFacts']>>>()
   const widgetMeasure: WidgetMeasure = (spec) => ask('widgetMeasure', [spec]) as ReturnType<WidgetMeasure>
   widgetMeasure.representations = (spec) => ask('representations', [spec]) as ReturnType<NonNullable<WidgetMeasure['representations']>>
   widgetMeasure.unavailable = (spec) => ask('unavailable', [spec]) as boolean
@@ -60,8 +63,17 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
         renderVirtualNode: (node) => ask('virtual', [node]) as ReturnType<NonNullable<BuildSceneInput['renderVirtualNode']>>,
         ...(input.live ? {
           lookupAnswers: (lookup, args) => ask('lookup', [lookup, args]) as ReturnType<NonNullable<BuildSceneInput['lookupAnswers']>>,
-          fileFacts: (digest) => ask('file', [digest]) as ReturnType<NonNullable<BuildSceneInput['fileFacts']>>,
-          inputFacts: (nodeId, field) => ask('input', [graphId, nodeId, field]) as ReturnType<NonNullable<BuildSceneInput['inputFacts']>>,
+          fileFacts,
+          inputFacts: (nodeId, field) => {
+            const key = JSON.stringify([graphId, nodeId, field])
+            if (!inputFacts.has(key)) {
+              const graph = input.document.graphs[graphId]
+              const chosen = graph && videoInputFacts(graph, base, fileFacts, nodeId, field)
+              inputFacts.set(key, chosen && !chosen.pending?.length ? chosen
+                : ask('input', [graphId, nodeId, field, chosen]) as ReturnType<NonNullable<BuildSceneInput['inputFacts']>>)
+            }
+            return inputFacts.get(key)
+          },
         } satisfies Partial<BuildSceneInput> : {}),
         storedValueProblem: (row, value) => ask('problem', [graphId, path, row, value]) as boolean,
         occurrenceView: occurrenceDynamicView(input.document, resolve, path, path.length === 0 ? graphId : input.document.root),
