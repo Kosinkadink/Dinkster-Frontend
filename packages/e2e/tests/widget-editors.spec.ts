@@ -1956,8 +1956,8 @@ test('INT and single-line STRING popover blur does not commit while in-node mult
   await openEditor(page, 'notes')
   const textarea = page.getByTestId('widget-editor').locator('textarea')
   await textarea.fill('multi\nblur'); await textarea.blur()
-  expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.notes).toBe('multi\nblur')
   await expect(page.getByTestId('widget-editor')).toHaveCount(0)
+  expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.notes).toBe('multi\nblur')
 })
 
 test('FLOAT rejects non-finite input and applies commit precision including scientific notation', async ({ page }) => {
