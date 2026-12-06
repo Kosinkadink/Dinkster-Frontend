@@ -5932,7 +5932,7 @@ export class InteractionController {
             (sink) =>
               ({
                 command: 'boundary.unbind',
-                params: { graphId, side: 'inputs', itemId: bms.item, ...endParams(sink) },
+                params: { graphId, side: 'inputs', itemId: bms.item, ...endParams(sink), keepItem: true },
               }) as CommandInvocation,
           ),
           ...bms.sinks.map(
@@ -6010,7 +6010,7 @@ export class InteractionController {
           composeBatch(graphId, [g.fixedMaterialize, dropMaterialize], [
             {
               command: 'boundary.unbind',
-              params: { graphId, side: 'inputs', itemId: replacement.item, ...endParams(replacement.prev) },
+              params: { graphId, side: 'inputs', itemId: replacement.item, ...endParams(replacement.prev), keepItem: true },
             } as CommandInvocation,
             {
               command: 'link.connect',
@@ -6037,7 +6037,7 @@ export class InteractionController {
           composeBatch(graphId, [g.fixedMaterialize], [
             {
               command: 'boundary.unbind',
-              params: { graphId, side: 'inputs', itemId: replacement.item, ...endParams(replacement.prev) },
+              params: { graphId, side: 'inputs', itemId: replacement.item, ...endParams(replacement.prev), keepItem: true },
             } as CommandInvocation,
             bind,
           ]),
@@ -6071,7 +6071,7 @@ export class InteractionController {
         if (bs.side === 'inputs' && typeof end.port === 'string' && end.viaReroute === undefined) {
           const itemId = this.enteredInputBinding(scene, end.node, end.port)
           if (itemId !== undefined && itemId !== bs.item) removeDrivers.push({
-            command: 'boundary.unbind', params: { graphId, side: 'inputs', itemId, ...endParams(end) },
+            command: 'boundary.unbind', params: { graphId, side: 'inputs', itemId, ...endParams(end), keepItem: true },
           })
         }
         if (bs.side === 'inputs' && end.viaReroute !== undefined) {
@@ -6083,6 +6083,7 @@ export class InteractionController {
               if (binding?.kind !== 'port') return
               removeDrivers.push({ command: 'boundary.unbind', params: {
                 graphId, side: 'inputs', itemId: link.from.item, node: binding.node, port: binding.port,
+                keepItem: true,
                 ...(binding.viaReroute === undefined ? {} : { viaReroute: binding.viaReroute }),
               } } as CommandInvocation)
             } else removeDrivers.push({ command: 'link.disconnect', params: { graphId, linkId: link.id } } as CommandInvocation)
