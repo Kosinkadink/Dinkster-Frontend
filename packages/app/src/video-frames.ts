@@ -60,7 +60,11 @@ export function videoInputFacts(graph: GraphDef, resolve: (type: string) => Node
   if (source?.kind !== 'producer') return undefined
   const producer = graph.nodes[source.node], schema = producer && resolve(producer.type)
   if (!producer || !schema) return undefined
-  const inputFacts = (path: string) => videoInputFacts(graph, resolve, read, producer.id, path, next)
+  const incomingFacts = new Map<string, ReturnType<NonNullable<ElaborateOptions['inputFacts']>>>()
+  const inputFacts = (path: string) => {
+    if (!incomingFacts.has(path)) incomingFacts.set(path, videoInputFacts(graph, resolve, read, producer.id, path, next))
+    return incomingFacts.get(path)
+  }
   const incomingValue = (path: string): Json | undefined => {
     const found = companionSourceOf(graph, { node: asNodeId(producer.id), tap: asPortId(path) }, undefined, defaults, resolve)
     return found?.kind === 'literal' ? (parseTypedLiteralWire(found.value)?.value ?? found.value) as Json : undefined
