@@ -115,10 +115,16 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
       editorFor: unavailable, pasteImage: unavailable, copy: unavailable, download: unavailable, queue: unavailable,
       interrupt: unavailable, openLink: unavailable, random: unavailable,
     }
+    const scanned = new WeakMap<WorkflowDocument, ReturnType<typeof scanWorkflowProblems>>()
+    const problems = (document: WorkflowDocument) => {
+      if (!scanned.has(document)) scanned.set(document, scanWorkflowProblems({ ...input, schemas, document,
+        numbersOnly: !input.checkItems }, reads))
+      return scanned.get(document)!
+    }
     const numbers = (document: WorkflowDocument): readonly StoredNumberFix[] => input.checkNumbers
-      ? scanWorkflowProblems({ ...input, schemas, document, numbersOnly: true }, reads).fixes.filter((fix): fix is StoredNumberFix => fix.kind === 'number') : []
+      ? problems(document).fixes.filter((fix): fix is StoredNumberFix => fix.kind === 'number') : []
     const rules = (document: WorkflowDocument): readonly StoredRuleFix[] => input.checkItems
-      ? scanWorkflowProblems({ ...input, schemas, document }, reads).fixes.filter((fix): fix is StoredRuleFix => fix.kind === 'rule' && fix.automaticFix === 'itemOutsideList') : []
+      ? problems(document).fixes.filter((fix): fix is StoredRuleFix => fix.kind === 'rule' && fix.automaticFix === 'itemOutsideList') : []
     analysis = { parts: onEditParts(input.document, result.doc, invocation, host, input.path),
       beforeNumberFixes: numbers(input.document), afterNumberFixes: numbers(result.doc),
       beforeRuleFixes: rules(input.document), afterRuleFixes: rules(result.doc) }

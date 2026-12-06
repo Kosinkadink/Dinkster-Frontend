@@ -65,9 +65,13 @@ export function videoInputFacts(graph: GraphDef, resolve: (type: string) => Node
     if (!incomingFacts.has(path)) incomingFacts.set(path, videoInputFacts(graph, resolve, read, producer.id, path, next))
     return incomingFacts.get(path)
   }
+  const incomingValues = new Map<string, Json | undefined>()
   const incomingValue = (path: string): Json | undefined => {
+    if (incomingValues.has(path)) return incomingValues.get(path)
     const found = companionSourceOf(graph, { node: asNodeId(producer.id), tap: asPortId(path) }, undefined, defaults, resolve)
-    return found?.kind === 'literal' ? (parseTypedLiteralWire(found.value)?.value ?? found.value) as Json : undefined
+    const value = found?.kind === 'literal' ? (parseTypedLiteralWire(found.value)?.value ?? found.value) as Json : undefined
+    incomingValues.set(path, value)
+    return value
   }
   const connectivity = buildGraphConnectivity(graph)(producer.id)
   const elab = elaborateInterface(schema, producer, connectivity, { inputFacts, incomingValue, fileFacts: read })
