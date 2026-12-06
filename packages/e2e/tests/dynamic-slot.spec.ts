@@ -202,7 +202,6 @@ test('fresh wall bindings select the image variant like ordinary wires and undo 
         scene.nodes.some((node) => (node.source?.nodeId ?? node.id) === 'slot' && (node.source !== undefined) === (view === 'open'))
     }, view)).toBe(true)
     await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 100, y: 50, scale: 0.8 }))
-    await page.evaluate(() => Promise.all(document.getAnimations().map((animation) => animation.finished)))
     const before = (await activeDoc(page)).graphs
     const points = await page.evaluate((view) => {
       const renderer = window.__dinksterTest!.renderer!, scene = renderer.getScene(), vp = renderer.getViewport()
