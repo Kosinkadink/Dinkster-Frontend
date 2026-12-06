@@ -83,7 +83,6 @@ const extractInvocation = (
     instancePath,
     selection: { nodeIds },
     selectionFingerprint: lifecycleSelectionFingerprint(doc, graphId, { nodeIds })!,
-    specializedSlotRoots: [],
     widgetTapSources: [],
     placementCenter: { x: 0, y: 0 },
     resolvedGeometry: [...nodeIds].sort().map((id, index) => {
@@ -114,7 +113,6 @@ const l4ExtractInvocation = (
     instancePath,
     selection,
     selectionFingerprint: lifecycleSelectionFingerprint(doc, graphId, selection)!,
-    specializedSlotRoots: [],
     widgetTapSources: [],
     groupMemberships: (selection.groupIds ?? []).map((groupId) => ({
       groupId,
@@ -947,18 +945,7 @@ describe('subgraph.extract L3 command', () => {
     if (!regroupedOutcome.ok) expect(regroupedOutcome.diagnostics.map((diagnostic) => diagnostic.code)).toContain('subgraph.lifecycle.stalePlan')
   })
 
-  it('gates specialized-slot roots and prospective multi-driver violations with named diagnostics', () => {
-    const slotDoc = document(graph({
-      links: { crossing: link('crossing', port('outside', 'out'), port('inside', 'slot')) },
-    }))
-    const slotInvocation = extractInvocation(slotDoc, 'root', ['inside'])
-    const slot = createLocalSession(slotDoc, coreCommandRegistry()).dispatch({
-      ...slotInvocation,
-      params: { ...slotInvocation.params, specializedSlotRoots: [{ node: 'inside', port: 'slot' }] },
-    })
-    expect(slot.ok).toBe(false)
-    if (!slot.ok) expect(slot.diagnostics[0]!.code).toBe('subgraph.extract.specializedSlotUnsupported')
-
+  it('gates prospective multi-driver violations with named diagnostics', () => {
     const driven = document(graph({
       links: { internal: link('internal', port('inside2', 'out'), port('inside', 'in')) },
       boundary: boundaryOf([{ id: 'input', binds: { kind: 'port', node: 'inside' as never, port: 'in' as never } }], []),
@@ -1009,7 +996,7 @@ describe('subgraph.extract L3 command', () => {
 
     const missingCoverageDoc = document()
     const withCoverage = extractInvocation(missingCoverageDoc, 'root', ['inside'])
-    const { specializedSlotRoots: _coverage, ...withoutCoverage } = withCoverage.params
+    const { widgetTapSources: _coverage, ...withoutCoverage } = withCoverage.params
     const missingCoverage = createLocalSession(missingCoverageDoc, coreCommandRegistry()).dispatch({
       ...withCoverage,
       params: withoutCoverage,
@@ -1021,7 +1008,7 @@ describe('subgraph.extract L3 command', () => {
       command: 'subgraph.extract',
       params: {
         graphId: 'root', instancePath: [], selection: { nodeIds: ['inside', 1] },
-        selectionFingerprint: 'sha256:not-used', specializedSlotRoots: [],
+        selectionFingerprint: 'sha256:not-used',
       },
     })
     expect(malformed.ok).toBe(false)

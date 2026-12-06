@@ -358,6 +358,7 @@ export function resolveBoundaryRoute(
             found = binding.kind !== 'construct'
               ? { side: 'input', topItem: top, hops, terminal: { kind: 'port', slot: { kind: 'input', id: full, type: slotTypeOf(row, choices?.[full] ?? _dynamic?.[full]?.selected), optional: true, ...(typeof row.displayName === 'string' ? { displayName: row.displayName } : {}) } } }
               : { side: 'input', topItem: top, hops, terminal: { kind: 'construct', row, constructPath: full } }
+            if (expectedSide === 'output' && binding.kind === 'port') continue
             break
           }
           walk(row.rows, index + 1, `${full}.`, [...hops, { kind: 'slot', constructPath: full, spec: row }], top)
@@ -772,10 +773,12 @@ export function deriveBoundarySchema(
   const def = { ...graph, boundary: mapBoundaryItems(graph.boundary, (_item, side, index) =>
     (side === 'inputs' ? inputs : outputs)[index]) }
 
-  // A choice forwarded whole is selected by each instance. Its stored
+  // An exposed choice is selected by each instance. Its stored
   // default is not a definition-wide constraint on the matching outputs.
   const forwardedSlots = new Set(inputs.flatMap((item) => [item.binds, ...(item.alsoBinds ?? [])]
-    .flatMap((binding) => binding.kind === 'construct' ? [JSON.stringify([binding.node, binding.port])] : [])))
+    .flatMap((binding) => binding.kind === 'construct' ||
+      (region === undefined && binding.kind === 'port' && !item.alsoBinds?.length)
+      ? [JSON.stringify([binding.node, binding.port])] : [])))
   const forwardedSlot = (node: string, port: string): boolean => forwardedSlots.has(JSON.stringify([node, port]))
   const definitionTypes = () => solved ??= solveGraphTypes(def, resolve, {
     resolveNode, connectivityOf: connectivityOf ??= buildGraphConnectivity(graph), unboundSlot: forwardedSlot,
@@ -1214,6 +1217,23 @@ export function deriveBoundarySchema(
       continue
     }
     if (route.terminal.kind !== 'port') continue
+    const constructRoute = resolveBoundaryRoute(resolveNode(node)!, { kind: 'construct', node: item.binds.node, port: item.binds.port }, 'input', node.values, node.dynamic)
+    const slot = constructRoute.ok ? constructRowOf(constructRoute.route) : undefined
+    if (!item.alsoBinds?.length && slot?.kind === 'typeChoice' && slot.variants !== undefined) {
+      const selected = node.dynamic?.[item.binds.port]?.selected ?? slot.default
+      const fresh = freshenRow(slot, item.binds.node, typeBindingsFor(node, route))
+      // A region's outside list can differ from the type its body receives.
+      // Its outputs use the body's selected type, not the lifted input type.
+      const { typeVariable, ...pin } = fresh
+      items.push({
+        ...pin, ...(region === undefined && typeVariable !== undefined ? { typeVariable } : {}), id: item.id, rows: [],
+        variants: fresh.variants!.map((variant) => ({ ...variant, rows: [] })),
+        ...(selected !== undefined ? { default: selected } : {}),
+        ...(item.displayName !== undefined ? { displayName: item.displayName } : {}),
+        ...(item.tooltip !== undefined ? { tooltip: item.tooltip } : {}),
+      })
+      continue
+    }
     const inner = route.terminal.slot as InputSpec
     const origin = elabInputsOf(interfaceOf(node)).find((input) => input.address.port === item.binds.port)?.origin
     const sharedKind = inner.sharedKind ?? (origin?.kind === 'slot' && origin.variants !== undefined
@@ -1485,6 +1505,12 @@ export function deriveBoundarySchema(
     )
     const projected: BodyRow[] = []
     for (const item of items) {
+      if (item.kind === 'typeChoice' && item.variants !== undefined && elements.has(item.id)) {
+        projected.push({ ...item, variants: item.variants.map((variant) => ({ ...variant,
+          type: { kind: 'list' as const, element: variant.type },
+        })) })
+        continue
+      }
       if (item.kind !== 'input' && item.kind !== 'output') {
         projected.push(item)
         continue

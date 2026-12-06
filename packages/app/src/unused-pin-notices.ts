@@ -51,13 +51,27 @@ export function showInactiveKindNotices(app: AppState, tab: Tab, before: Workflo
   for (const [graphId, uses] of places) {
     const name = after.graphs[graphId]!.name
     const id = app.showTransientStatus(t('boundaryPanel.inactiveInto', { name, count: uses.size }), { tone: 'info' })
-    const watchDocument = tab.store.document.subscribe((doc) => {
+    const checkDocument = (doc: WorkflowDocument): void => {
       if ([...changed.get(graphId)!].every((node) =>
         JSON.stringify(doc.graphs[graphId]?.nodes[node]?.dynamic) === JSON.stringify(before.graphs[graphId]?.nodes[node]?.dynamic)))
         app.toastNotifications.update((items) => items.filter((notice) => notice.id !== id))
+    }
+    let store = tab.store
+    let watchDocument = store.document.subscribe(checkDocument)
+    // Shared-workspace promotion replaces the session while preserving Undo history.
+    const watchTabs = app.tabs.subscribe((tabs) => {
+      const current = tabs.find((candidate) => candidate.id === tab.id)
+      if (current === undefined) {
+        app.toastNotifications.update((items) => items.filter((notice) => notice.id !== id))
+      } else if (current.store !== store) {
+        watchDocument()
+        store = current.store
+        watchDocument = store.document.subscribe(checkDocument)
+        checkDocument(store.doc)
+      }
     })
     const watchToast = app.toastNotifications.subscribe((items) => {
-      if (!items.some((notice) => notice.id === id)) { watchDocument(); watchToast() }
+      if (!items.some((notice) => notice.id === id)) { watchDocument(); watchTabs(); watchToast() }
     })
   }
 }
