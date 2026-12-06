@@ -6990,7 +6990,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             }
             for (const side of ['inputs', 'outputs'] as const) {
               const pos = view.boundary?.[side]?.position
-              if (pos !== undefined) {
+              const previous = baseView?.boundary?.[side]?.position
+              if (pos !== undefined && (pos.x !== previous?.x || pos.y !== previous?.y)) {
                 out.push({ command: 'view.moveBoundaryNode', params: { graphId: viewGraphId, side, position: pos } as unknown as Json })
               }
             }
