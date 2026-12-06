@@ -243,9 +243,10 @@ function slotTypeOf(choice: TypeChoiceSpec, selected?: string | null): TypeExpr 
 /**
  * Resolve a binding's flattened port id against a schema's body
  * STRUCTURALLY: each segment names a row of the current scope, a group's
- * member key, or a row inside a choice or a type choice. Ids never hold a
- * dot, so a path has exactly one reading; a member key is checked against
- * the group's naming rule. The `kind` fit (port vs family) is checked by the
+ * member key, or a row inside a choice or a type choice. A top-level port's
+ * exact id takes precedence: derived boundary ports can hold dots from their
+ * original inner address. A member key is checked against the group's
+ * naming rule. The `kind` fit (port vs family) is checked by the
  * CALLER so kind mismatches get precise diagnostics. `values` lets a route
  * reach the rows of a described row.
  */
@@ -262,6 +263,12 @@ export function resolveBoundaryRoute(
     return { ok: false, code: 'boundary.tapRoute', message: `widget tap '${binding.tap}' is not a port or family route` }
   }
   const path = binding.port as string
+  const directPorts = scopeRowsOf(schema.body).filter((row): row is InputSpec | OutputSpec =>
+    (row.kind === 'input' || row.kind === 'output') && row.id === path)
+  const direct = directPorts.find((row) => row.kind === expectedSide) ?? directPorts[0]
+  if (direct !== undefined) {
+    return { ok: true, route: { side: direct.kind, topItem: direct, hops: [], terminal: { kind: 'port', slot: direct } } }
+  }
   const segs = path.split('.')
   let found: BoundaryRoute | undefined
   let problem: { code: string; message: string } | undefined

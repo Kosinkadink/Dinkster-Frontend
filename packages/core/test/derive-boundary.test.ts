@@ -646,6 +646,30 @@ describe('boundary structural identity and presentation', () => {
       displayName: 'Latent',
     })
   })
+
+  it('forwards saved dotted output ids through another boundary and still diagnoses a missing output', () => {
+    const inner = asDef({
+      id: 'inner', name: 'inner', nextOrdinal: 1, links: {}, nets: {},
+      nodes: { decode: { id: 'decode', type: 'VAEDecode', values: {} } },
+      boundary: { body: [{ kind: 'output', id: 'result_kind.result', binds: { kind: 'port', node: 'decode', port: 'out0' } }] },
+    })
+    const outer = asDef({
+      id: 'outer', name: 'outer', nextOrdinal: 1, links: {}, nets: {},
+      nodes: { use: { id: 'use', type: '#inner', values: {} } },
+      boundary: { body: [{ kind: 'output', id: 'result', binds: { kind: 'port', node: 'use', port: 'result_kind.result' } }] },
+    })
+    const saved = JSON.parse(JSON.stringify({ graphs: { inner, outer } })) as WorkflowDocument
+    const result = deriveBoundarySchema(saved.graphs.outer!, documentResolver(saved, resolve))
+    expect(result.diagnostics).toEqual([])
+    expect(outputsOf(result.schema!)).toMatchObject([{ id: 'result', type: { kind: 'concrete', name: 'IMAGE' } }])
+    expect(outputsOf(result.schema!)[0]!.unavailable).toBeUndefined()
+
+    const missing = structuredClone(saved)
+    Object.assign(missing.graphs.inner!, { boundary: { body: [] } })
+    const broken = deriveBoundarySchema(missing.graphs.outer!, documentResolver(missing, resolve))
+    expect(broken.diagnostics.map(({ code }) => code)).toEqual(['boundary.unknownPort'])
+    expect(outputsOf(broken.schema!)[0]!.unavailable?.code).toBe('boundary.unknownPort')
+  })
 })
 
 describe('unlabelled boundary input names', () => {
