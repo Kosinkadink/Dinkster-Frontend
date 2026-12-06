@@ -14,7 +14,7 @@ import type { ReplacementRule } from '../src/replace/model.js'
 import { planReplacement } from '../src/replace/plan.js'
 import { parseDinksterNodes, type DinksterWireSchema, type InputSpec, type NodeSchema, boundaryOf } from '../src/index.js'
 import { compile, documentResolver } from '../src/compile/compile.js'
-import { elaborateInterface, elabInputsOf } from '../src/schema/elaborate.js'
+import { elaborateInterface, elabInputsOf, elabOutputsOf } from '../src/schema/elaborate.js'
 import { loadDocument } from '../src/format/migrate.js'
 
 const concrete = (name: string) => ({ kind: 'concrete', types: [name] })
@@ -185,6 +185,67 @@ function withChoices(slotVariants: Readonly<Record<string, string>>): Replacemen
 }
 
 describe('wire-28 dynamic replacement targets', () => {
+
+  it('keeps formula-led replacement outputs automatic after saving and changing their inputs', () => {
+    const wire = fixture.schemas.find((schema) => schema.nodeType === 'fixture.dynamic-modern')!
+    const outputChoice = {
+      kind: 'choice', id: 'result_kind', leader: '"list" if shape == "many" else "batch"',
+      options: [
+        { key: 'batch', rows: [result] },
+        { key: 'list', rows: [{ ...result, type: { kind: 'list', element: concrete('comfy.IMAGE') } }] },
+      ],
+    }
+    const catalog = parseDinksterNodes({ schemaVersion: 2, nodes: {
+      [wire.nodeType]: { ...wire, body: [
+        { kind: 'choice', id: 'shape', required: true, options: [
+          { key: 'one', rows: [] },
+          { key: 'many', rows: [{ ...outputChoice, id: 'nested' }] },
+        ] },
+        outputChoice,
+      ] },
+    } })
+    expect(catalog.diagnostics).toEqual([])
+    const schema = catalog.schemas.get(wire.nodeType)!
+    const localResolve = (type: string) => type === wire.nodeType ? schema : resolve(type)
+    for (const [shape, selected, nextShape, nextSelected] of [
+      ['one', 'batch', 'many', 'list'], ['many', 'list', 'one', 'batch'],
+    ] as const) {
+      const replacement: ReplacementRule = { from: rule.from, cases: [{
+        to: wire.nodeType, slotVariants: { shape, result_kind: selected },
+        outputs: { 'result_kind.result': 'result' },
+      }] }
+      const before = sourceDocument()
+      const planned = planReplacement(before, 'g0', 'old', replacement, localResolve)
+      expect(planned.plan, JSON.stringify(planned.diagnostics)).toBeDefined()
+      const store = new DocumentStore(before, coreCommandRegistry(), 200, undefined,
+        () => ({ kind: 'initial', schemaResolverFor: () => localResolve }))
+      expect(store.dispatch({ command: 'node.replace', params: { plan: planned.plan! } as unknown as Json }).ok).toBe(true)
+      const saved = loadDocument(JSON.parse(JSON.stringify(store.doc))).document!
+      expect(saved.graphs.g0!.links.result!.from).toEqual(port('old', 'result_kind.result'))
+      const node = saved.graphs.g0!.nodes.old!
+      expect(node.dynamic?.result_kind).toBeUndefined()
+      for (const [key, expected] of [[shape, selected], [nextShape, nextSelected]]) {
+        const elaborated = elaborateInterface(schema, { ...node, dynamic: { ...node.dynamic, shape: { selected: key! } } })
+        expect(elaborated.diagnostics).toEqual([])
+        const output = elabOutputsOf(elaborated).find((output) => output.address.port === 'result_kind.result')!
+        expect(output.spec.type).toEqual(expected === 'list'
+          ? { kind: 'list', element: { kind: 'concrete', name: 'comfy.IMAGE' } }
+          : { kind: 'concrete', name: 'comfy.IMAGE' })
+      }
+      const mismatch: ReplacementRule = { ...replacement, cases: [{ ...replacement.cases[0]!,
+        slotVariants: { shape, result_kind: nextSelected },
+      }] }
+      expect(planReplacement(before, 'g0', 'old', mismatch, localResolve).plan).toBeUndefined()
+      if (shape === 'one') {
+        const inactive: ReplacementRule = { ...replacement, cases: [{ ...replacement.cases[0]!,
+          slotVariants: { shape, result_kind: selected, 'shape.nested': 'batch' },
+        }] }
+        const refused = planReplacement(before, 'g0', 'old', inactive, localResolve)
+        expect(refused.plan).toBeUndefined()
+        expect(refused.diagnostics).toContainEqual(expect.objectContaining({ code: 'replace.target.dynamicInactive' }))
+      }
+    }
+  })
 
   it('preserves downstream wires when an output moves under a selected choice', () => {
     const wire = fixture.schemas.find((schema) => schema.nodeType === 'fixture.dynamic-modern')!
