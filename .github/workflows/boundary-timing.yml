@@ -1,0 +1,37 @@
+name: Boundary timing comparison
+
+on:
+  push:
+    branches: [boundary-timing-diagnostic-2278]
+
+permissions:
+  contents: read
+
+jobs:
+  timing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        revision:
+          - f0fb77e78d8ba649dcf07bc7682d18ff98507106
+          - 60e08ada3730a7a96b0980635d70e708c637d7b8
+    env:
+      NODE_OPTIONS: --max-semi-space-size=64
+      CUDA_VISIBLE_DEVICES: ""
+      DINKSTER_ACCELERATOR: cpu
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.revision }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.28.8
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @dinkster/core exec vitest run --exclude test/perf.test.ts --reporter=verbose
