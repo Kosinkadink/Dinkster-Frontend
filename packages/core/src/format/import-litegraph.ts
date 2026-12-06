@@ -174,6 +174,8 @@ export interface ImportLitegraphResult {
   /** Present only when there are no error-level diagnostics. */
   readonly document?: WorkflowDocument
   readonly diagnostics: readonly Diagnostic[]
+  /** Created replacement columns, for the host to space using rendered heights. */
+  readonly helperGroups?: readonly { readonly graphId: string; readonly nodes: readonly string[] }[]
 }
 
 /** Import-only interfaces never join the installed schema registry. */
@@ -830,6 +832,7 @@ function* importLitegraphSteps(
   yield
   let document = result.document
   const diagnostics = [...sourceDiagnostics, ...result.diagnostics]
+  const helperGroups: { graphId: string; nodes: string[] }[] = []
   for (const graph of Object.values(document.graphs)) for (const node of Object.values(graph.nodes)) {
     if (ambiguous.has(node.type)) diagnostics.push(imp('warning', 'import.translation.ambiguous', `node ${node.id} ('${node.type}'): multiple registry replacements; original node kept for review`, {
       refs: [{ graphId: graph.id, nodeId: node.id }], data: { nodeName: node.title ?? resolveForImport(node.type)?.displayName ?? node.type },
@@ -960,6 +963,7 @@ function* importLitegraphSteps(
       document = tx.result().doc
       const ancestry = [...sources, node.type]
       if (translatedNode.type !== node.type) pending.push({ nodeId, sources: ancestry, sourceClass })
+      if (planned.plan.createdNodes?.length) helperGroups.push({ graphId, nodes: planned.plan.createdNodes.map((helper) => helper.nodeId) })
       for (const helper of planned.plan.createdNodes ?? []) {
         pending.push({ nodeId: helper.nodeId, sources: ancestry, sourceClass: helper.type })
       }
@@ -994,7 +998,7 @@ function* importLitegraphSteps(
   const invariants = checkDocument(retained.value as unknown as WorkflowDocument)
   diagnostics.push(...invariants)
   if (invariants.some((entry) => entry.severity === 'error')) return { diagnostics }
-  return { diagnostics, document: retained.value as unknown as WorkflowDocument }
+  return { diagnostics, document: retained.value as unknown as WorkflowDocument, helperGroups }
 }
 
 /**

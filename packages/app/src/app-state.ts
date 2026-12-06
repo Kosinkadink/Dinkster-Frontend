@@ -257,7 +257,7 @@ import { layoutGroups, moveTabToGroup, repairEditorLayout } from './editor-layou
 import pkg from '../package.json'
 import { WorkflowPersistenceCodec } from './workflow-persistence-codec.js'
 import { WorkflowProblemWorker } from './workflow-problem-worker.js'
-import { frameEditGeometry, commandGeometry } from './command-geometry.js'
+import { frameEditGeometry, commandGeometry, importedHelperGeometry } from './command-geometry.js'
 import { WorkflowCommandWorker } from './workflow-command-worker.js'
 import type { WorkflowEditAnalysis } from './workflow-command.js'
 import { WorkflowViewWorker, type ViewRead } from './workflow-view-worker.js'
@@ -10769,11 +10769,14 @@ export class AppState {
         for (const graphId of Object.keys(importedDocument.graphs)) {
           const boundary = importedDocument.view.graphs[graphId]?.boundary
           if (this.disposed) return result
-          if (!importedDocument.graphs[graphId]?.boundary || boundary?.inputs && boundary.outputs) continue
+          const needsBoundary = importedDocument.graphs[graphId]?.boundary && !(boundary?.inputs && boundary.outputs)
+          const hasHelpers = result.helperGroups?.some((group) => group.graphId === graphId)
+          if (!needsBoundary && !hasHelpers) continue
           const input: WorkflowScenesInput = {
             document: importedDocument, schemas,
             typeDisplayNames: registry.resolve.typeDisplayNames, typeAcceptance: registry.resolve.typeAcceptance?.(),
             locale: activeLocale.get().tag, seedControllerEnabled, schemasPending: false, live: false, onlyCurrent: true,
+            ...(hasHelpers ? { importMirrorPreviews: mirrorPreviews } : {}),
             current: { graphId, path: [], presentation: {} },
           }
           const read = (query: ViewRead): unknown => {
@@ -10790,7 +10793,9 @@ export class AppState {
           if (this.disposed) return result
           const snapshot = this.importGeometryWorker.snapshot(key, input, '', read)
           const scene = snapshot.pending ? undefined : snapshot.result?.[0]?.scene
-          importedDocument = initializeBoundaryViews(importedDocument, scene === undefined ? boundaryPositionsFor : () =>
+          if (hasHelpers && scene !== undefined) importedDocument = importedHelperGeometry(importedDocument, result.helperGroups!,
+            CanvasRenderer.sceneWithBodyRegions(scene, canvas ??= globalThis.document?.createElement('canvas'), defaultTokens, {}, snapshot.result?.[0]?.outputTexts))
+          if (needsBoundary) importedDocument = initializeBoundaryViews(importedDocument, scene === undefined ? boundaryPositionsFor : () =>
             Object.fromEntries(scene.boundaryNodes.map((node) => [node.side, { position: { x: node.x, y: node.y } }])) as ReturnType<typeof boundaryPositionsFor>, [graphId]).doc
           await new Promise<void>((resolve) => setTimeout(resolve, 0))
         }

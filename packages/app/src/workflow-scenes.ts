@@ -1,9 +1,10 @@
-import { buildScene, defaultTokens, type BuildSceneInput, type Scene, type WidgetMeasure } from '@dinkster/canvas'
+import { buildScene, defaultTokens, type BuildSceneInput, type OutputTextMap, type Scene, type WidgetMeasure } from '@dinkster/canvas'
 import {
   asNodeId, documentResolver, occurrenceDynamicView, setLocale, subgraphDefIdOf,
   type NodeSchema, type SchemaResolver, type WorkflowDocument,
 } from '@dinkster/core'
 import type { ViewRead } from './workflow-view-worker.js'
+import { deriveSceneOverlays } from './scene-overlays.js'
 
 export interface WorkflowScenesInput {
   readonly document: WorkflowDocument
@@ -19,12 +20,13 @@ export interface WorkflowScenesInput {
       'buttonNoticeHeights' | 'fieldStatus' | 'missingNodeTitles' | 'editorControls' | 'occurrence'> }
   )
   readonly onlyCurrent?: boolean
+  readonly importMirrorPreviews?: boolean
   readonly live: boolean
   readonly widgetMeasureKey?: string
   readonly listCountChoices?: BuildSceneInput['listCountChoices']
   readonly listCountFallback?: BuildSceneInput['listCountFallback']
 }
-export type WorkflowScenes = readonly { readonly scene: Scene; readonly path: readonly string[] }[]
+export type WorkflowScenes = readonly { readonly scene: Scene; readonly path: readonly string[]; readonly outputTexts?: OutputTextMap }[]
 
 /** Scene construction runs with captured host measurement and fact answers. */
 export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRead) => unknown): WorkflowScenes {
@@ -37,7 +39,7 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
   const widgetMeasure: WidgetMeasure = (spec) => ask('widgetMeasure', [spec]) as ReturnType<WidgetMeasure>
   widgetMeasure.representations = (spec) => ask('representations', [spec]) as ReturnType<NonNullable<WidgetMeasure['representations']>>
   widgetMeasure.unavailable = (spec) => ask('unavailable', [spec]) as boolean
-  const result: { scene: Scene; path: readonly string[] }[] = []
+  const result: { scene: Scene; path: readonly string[]; outputTexts?: OutputTextMap }[] = []
   const currentGraph = 'scene' in input.current ? input.current.scene.graphId : input.current.graphId
   const visit = (graphId: string, path: readonly string[], ancestors: ReadonlySet<string>): void => {
     if (ancestors.has(graphId)) return
@@ -66,7 +68,14 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
         storedValueProblem: (row, value) => ask('problem', [graphId, path, row, value]) as boolean,
         occurrenceView: occurrenceDynamicView(input.document, resolve, path, path.length === 0 ? graphId : input.document.root),
       })
-    result.push({ scene, path })
+    const outputTexts = input.importMirrorPreviews === undefined ? undefined : deriveSceneOverlays({
+      scene, exec: undefined, graphId, doc: input.document, def: input.document.graphs[graphId],
+      instancePath: path, frozen: false, exactProducer: undefined, resolveSchema: resolve,
+      mirrorPreviews: input.importMirrorPreviews, previewRendererFor: () => undefined,
+      loader: { sourceFor: () => undefined, peekSource: () => undefined, resolve: () => undefined },
+      values: undefined,
+    }).outputTexts
+    result.push({ scene, path, ...(outputTexts === undefined ? {} : { outputTexts }) })
     if (input.onlyCurrent) return
     for (const node of Object.values(input.document.graphs[graphId]?.nodes ?? {})) {
       const child = subgraphDefIdOf(node.type)
