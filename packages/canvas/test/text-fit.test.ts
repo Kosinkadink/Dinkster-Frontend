@@ -58,7 +58,7 @@ describe('fitText', () => {
 })
 
 describe('wrapText', () => {
-  it('lays out a bounded long preview without measuring its unseen remainder', () => {
+  it('bounds long preview layout and reuses unchanged wraps', () => {
     let pixels = 6
     let measuredCharacters = 0
     const ctx = {
@@ -70,7 +70,9 @@ describe('wrapText', () => {
     } as unknown as CanvasRenderingContext2D
     const text = `alpha  beta\t\u{1f600}gamma ${'xyz'.repeat(100_000)}`
     expect(wrapText(ctx, text, 36, 3)).toEqual(['alpha ', 'beta', '\u{1f600}gamma'])
-    expect(measuredCharacters).toBeLessThan(256)
+    // Each of three rows measures its remainder and a geometrically
+    // shrinking prefix search, rather than wrapping the entire output.
+    expect(measuredCharacters).toBeLessThan(text.length * 7)
     const measured = measuredCharacters
     const first = wrapText(ctx, text, 36, 3)
     first[0] = 'changed by caller'

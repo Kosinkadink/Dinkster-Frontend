@@ -189,43 +189,29 @@ export function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: 
 
 function computeWrap(ctx: CanvasRenderingContext2D, text: string, width: number, maxLines: number): string[] {
   const lines: string[] = []
-  let start = 0
-  while (start < text.length && lines.length < maxLines) {
-    // Bracket the fitting prefix locally, without measuring or copying the
-    // unseen remainder. Offsets preserve supplementary code points.
-    const offsets = [start]
+  let remaining = Array.from(text)
+  while (lines.length < maxLines && measureWidth(ctx, remaining.join('')) > width) {
+    // Keep the same search interval: shaping mixed-direction text can make
+    // prefix widths non-monotonic, so a local search changes wrap decisions.
     let lo = 0
-    let hi = 1
-    while (true) {
-      while (offsets.length <= hi && offsets.at(-1)! < text.length) {
-        const offset = offsets.at(-1)!
-        offsets.push(offset + (text.codePointAt(offset)! > 0xffff ? 2 : 1))
-      }
-      hi = offsets.length - 1
-      if (measureWidth(ctx, text.slice(start, offsets[hi])) > width) break
-      if (offsets[hi] === text.length) {
-        lines.push(text.slice(start))
-        return lines
-      }
-      lo = hi
-      hi *= 2
-    }
+    let hi = remaining.length
     while (lo < hi) {
       const mid = (lo + hi + 1) >> 1
-      if (measureWidth(ctx, text.slice(start, offsets[mid])) <= width) lo = mid
+      if (measureWidth(ctx, remaining.slice(0, mid).join('')) <= width) lo = mid
       else hi = mid - 1
     }
     const fit = Math.max(1, lo)
     let whitespace = -1
     for (let index = 0; index <= fit; index += 1) {
-      const character = text[offsets[index]!]
-      if (character === ' ' || character === '\t') whitespace = index
+      if (remaining[index] === ' ' || remaining[index] === '\t') whitespace = index
     }
     const end = whitespace > 0 ? whitespace : fit
-    lines.push(text.slice(start, offsets[end]))
-    start = offsets[end]! + (whitespace > 0 ? 1 : 0)
-    while (text[start] === ' ' || text[start] === '\t') start += 1
+    lines.push(remaining.slice(0, end).join(''))
+    let next = whitespace > 0 ? whitespace + 1 : fit
+    while (remaining[next] === ' ' || remaining[next] === '\t') next += 1
+    remaining = remaining.slice(next)
   }
+  if (lines.length < maxLines && remaining.length > 0) lines.push(remaining.join(''))
   return lines
 }
 
