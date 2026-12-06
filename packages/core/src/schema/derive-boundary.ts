@@ -299,13 +299,13 @@ export function resolveBoundaryRoute(
         case 'output':
           if (last || row.unavailable?.construct === true) {
             const route: BoundaryRoute = { side: row.kind, topItem: top, hops, terminal: { kind: 'port', slot: { ...row, id: last ? full : path } } }
-            // An input and an output may share an id; keep looking for the expected side.
-            if (expectedSide !== undefined && row.kind !== expectedSide) {
+            // A port and a construct may share an id, as can both port sides.
+            if (binding.kind === 'construct' || expectedSide !== undefined && row.kind !== expectedSide) {
               found ??= route
               continue
             }
             found = route
-          }
+          } else continue
           break
         case 'group':
           if (last) {

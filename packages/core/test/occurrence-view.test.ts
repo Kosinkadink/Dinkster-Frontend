@@ -37,7 +37,7 @@ const docOf = (graphs: Record<string, unknown>): WorkflowDocument => ({
 } as unknown as WorkflowDocument)
 
 describe('occurrenceDynamicView', () => {
-  it('keeps exposed kinds and matching outputs independent through nested uses', () => {
+  it.each(['input-first', 'output-first'])('keeps exposed kinds and matching outputs independent through nested uses (%s)', (order) => {
     const crop: NodeSchema = { type: 'Crop', displayName: 'Crop', category: 'test', source: 'v3', isOutputNode: true,
       body: [
         { kind: 'typeChoice', id: 'input', typeVariable: 'T', required: false, default: 'image', rows: [], variants: [
@@ -49,7 +49,8 @@ describe('occurrenceDynamicView', () => {
         ] },
         { kind: 'output', id: 'input', type: { kind: 'variable', templateId: 'T' } },
       ] }
-    const resolver = (type: string): NodeSchema | undefined => type === 'Crop' ? crop : type === 'Images' ? {
+    const schema = order === 'input-first' ? crop : { ...crop, body: [...crop.body].reverse() }
+    const resolver = (type: string): NodeSchema | undefined => type === 'Crop' ? schema : type === 'Images' ? {
       type, displayName: type, category: 'test', source: 'v3', isOutputNode: false,
       body: [{ kind: 'output', id: 'out', type: { kind: 'list', element: { kind: 'concrete', name: 'IMAGE' } } }],
     } :
