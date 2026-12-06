@@ -4288,7 +4288,7 @@ describe('modifier parity across link endpoint kinds', () => {
       body: [{ kind: 'typeChoice', id: 'in', required: false, rows: [], default: 'number', variants: [
         { key: 'number', type: FLOAT, rows: [] }, { key: 'text', type: { kind: 'concrete', name: 'STRING' }, rows: [] },
       ] }, { kind: 'output', id: 'out', type: FLOAT }] }
-    for (const keep of [false, true]) for (const route of ['local', 'boundary', 'fresh', 'fanout', 'output', 'entered-local', 'entered-boundary', 'entered-fresh']) {
+    for (const keep of [false, true]) for (const route of ['local', 'boundary', 'fresh', 'fanout', 'output', 'entered-local', 'entered-boundary', 'entered-fresh', 'entered-unplug']) {
       const entered = route.startsWith('entered-')
       const mode = route.replace('entered-', '')
       const side = mode === 'output' ? 'outputs' : 'inputs'
@@ -4331,9 +4331,9 @@ describe('modifier parity across link endpoint kinds', () => {
       const boundaryPoint = (id: string) => ({ x: panel.x + panel.layout.width,
         y: panel.y + panel.layout.pins.find((pin) => pin.portId === id)!.y })
       const workPoint = { x: work.x + (pin.x ?? (pin.direction === 'in' ? 0 : work.layout.width)), y: work.y + pin.y }
-      const from = mode === 'fresh' ? boundaryPoint('replacement') : mode === 'fanout' ? boundaryPoint('feed') : workPoint
+      const from = mode === 'fresh' ? boundaryPoint('replacement') : mode === 'fanout' || mode === 'unplug' ? boundaryPoint('feed') : workPoint
       const target = mode === 'fresh' ? workPoint : mode === 'boundary' ? boundaryPoint('replacement')
-        : side === 'inputs' ? { x: local.x + local.layout.width, y: local.y + output.y } : { x: 1200, y: 800 }
+        : side === 'inputs' && mode !== 'unplug' ? { x: local.x + local.layout.width, y: local.y + output.y } : { x: 1200, y: 800 }
       harness.fire('pointerdown', from.x, from.y, { shiftKey: mode !== 'fresh' })
       harness.fire('pointermove', target.x, target.y, { shiftKey: mode !== 'fresh' })
       harness.fire('pointerup', target.x, target.y, { shiftKey: mode !== 'fresh' })
