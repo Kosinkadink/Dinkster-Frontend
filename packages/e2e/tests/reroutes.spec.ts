@@ -267,6 +267,7 @@ test('dragging a free input pin onto a reroute dot uses the junction as source',
   const dot = await reroutePoint(page, 'r0')
   await drag(page, from, dot)
 
+  await expect.poll(async () => Object.keys((await rootGraph(page)).links).length).toBe(3)
   const links = Object.values((await rootGraph(page)).links)
   expect(links).toHaveLength(3)
   expect(links).toContainEqual(
