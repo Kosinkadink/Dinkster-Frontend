@@ -3387,6 +3387,11 @@ export class InteractionController {
         )
         return undefined
       }
+      // Replacing a direct boundary binding edits the shared interface, not
+      // the projected exterior delivery that happens to feed this occurrence.
+      if (existing?.boundary && existing.from.kind === 'boundary' && mode === 'replace-candidate' &&
+          (existing.effectiveIdentity === undefined || this.enteredInputBinding(scene, hit.node.id, hit.portId) === existing.from.item))
+        return this.beginBoundaryInputReplacement(scene, existing, hit, fixedMaterialize)
       if (existing?.effectiveIdentity !== undefined && mode !== 'rewire') {
         this.host.onOccurrenceMutationRefused?.(
           mode === 'fan-out' ? 'occurrence.link.fanOutUnsupported' : 'occurrence.link.replacementUnsupported',
@@ -3397,7 +3402,6 @@ export class InteractionController {
         return undefined
       }
       if (existing && existing.from.kind === 'boundary' && existing.effectiveIdentity === undefined && existing.effectiveIdentities === undefined) {
-        if (mode === 'replace-candidate') return this.beginBoundaryInputReplacement(scene, existing, hit, fixedMaterialize)
         return this.beginBoundaryRewire(scene, existing, hit)
       }
       // Alt-grab of a connected input: pull a NEW noodle from this input's

@@ -4288,7 +4288,9 @@ describe('modifier parity across link endpoint kinds', () => {
       body: [{ kind: 'typeChoice', id: 'in', required: false, rows: [], default: 'number', variants: [
         { key: 'number', type: FLOAT, rows: [] }, { key: 'text', type: { kind: 'concrete', name: 'STRING' }, rows: [] },
       ] }, { kind: 'output', id: 'out', type: FLOAT }] }
-    for (const keep of [false, true]) for (const mode of ['local', 'boundary', 'fresh', 'fanout', 'output']) {
+    for (const keep of [false, true]) for (const route of ['local', 'boundary', 'fresh', 'fanout', 'output', 'entered-local', 'entered-boundary', 'entered-fresh']) {
+      const entered = route.startsWith('entered-')
+      const mode = route.replace('entered-', '')
       const side = mode === 'output' ? 'outputs' : 'inputs'
       const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'retained-gestures', root: 'root',
         graphs: {
@@ -4314,6 +4316,7 @@ describe('modifier parity across link endpoint kinds', () => {
       const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
         () => ({ kind: 'initial', schemaResolverFor: () => () => schema }))
       const sceneOf = () => buildScene({ document: store.doc, graphId: 'body', resolve: documentResolver(store.doc, () => schema),
+        ...(entered ? { occurrence: { owner: { instancePath: [], node: asNodeId('use') }, plannerAvailable: true } } : {}),
         tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
       const harness = interactionHarness(sceneOf(), { dispatch: (invocation) => {
         const outcome = store.dispatch(commandForScene(sceneOf(), invocation, store.doc))
