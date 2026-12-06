@@ -109,7 +109,7 @@ test('Crop previews its image result rather than its cropped selection mask', as
     } as never, 'Crop result preview')
     if (diagnostics.length) throw new Error(JSON.stringify(diagnostics))
     await app.queue(app.activeTab()!, { kind: 'partial',
-      targets: ['source', 'image', 'mask', 'crop', 'info'].map((node) => ({ instancePath: [], node })) })
+      targets: ['source', 'image', 'mask', 'crop', 'info'].map((node) => ({ instancePath: [], node: node as never })) })
   })
   await expect(page.getByTestId('execution-row').first().locator('.execution-status'))
     .toHaveText('Completed', { timeout: 30_000 })
