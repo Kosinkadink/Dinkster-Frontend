@@ -245,7 +245,7 @@ describe('authored workflows on a native backend', () => {
     }
   })
 
-  it.each([false, true])('imports helper columns clear of tall bodies without moving source nodes, chained: %s', async (chained) => {
+  it.each([[false, false], [true, false], [false, true], [true, true]])('imports helper columns clear of tall bodies without moving source nodes, chained: %s, obstacles: %s', async (chained, obstacles) => {
     loadNativeSchemas()
     const tall: NodeSchema = {
       type: 'TallHelper', displayName: 'Tall helper', category: 'test', source: 'v3', isOutputNode: false,
@@ -268,20 +268,33 @@ describe('authored workflows on a native backend', () => {
     expect(await app.openDocument({ nodes: [
       { id: 1, type: chained ? 'ChainedRecipe' : 'OldRecipe', pos: [70, 125] },
       { id: 2, type: 'EmptyImage', pos: [20, 800] },
+      { id: 3, type: 'TallHelper', pos: [obstacles ? 500 : 1500, 125] },
+      { id: 4, type: 'TallHelper', pos: [obstacles ? 350 : 1500, 800] },
     ], links: [] }, 'Tall helpers')).toEqual([])
     const document = app.activeTab()!.store.doc
     const positions = document.view.graphs.g0!.nodes
     expect(positions.n1!.position).toEqual({ x: 70, y: 125 })
     expect(positions.n2!.position).toEqual({ x: 20, y: 800 })
-    expect(positions['n1:tall']!.position).toEqual({ x: 390, y: 125 })
+    expect(positions.n3!.position).toEqual({ x: obstacles ? 500 : 1500, y: 125 })
+    expect(positions.n4!.position).toEqual({ x: obstacles ? 350 : 1500, y: 800 })
     const scene = buildScene({ document, graphId: 'g0', resolve: app.registryForTab(app.activeTab()!)!.resolve,
       tokens: defaultTokens, measure: (text) => text.length * 6,
       widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
     const first = scene.nodes.find((node) => node.id === 'n1:tall')!
     const next = scene.nodes.find((node) => node.id === 'n1:next')!
     if (!chained) expect(first.layout.height).toBeGreaterThan(400)
+    expect(first.x).toBe(390)
     expect(next.x).toBe(first.x)
-    expect(next.y - first.y - first.layout.height).toBe(30)
+    expect(next.y - first.y - first.layout.height).toBeGreaterThanOrEqual(30)
+    if (!obstacles) {
+      expect(first.y).toBe(125)
+      expect(next.y - first.y - first.layout.height).toBe(30)
+    }
+    for (const helper of [first, next]) for (const other of scene.nodes) {
+      if (helper.id === other.id) continue
+      expect(helper.x >= other.x + other.layout.width || helper.x + helper.layout.width <= other.x ||
+        helper.y >= other.y + other.layout.height || helper.y + helper.layout.height <= other.y).toBe(true)
+    }
   })
 
   it.each([false, true])('imports installed replacement rules without a release pin or registry metadata: %s', async (staleMetadata) => {
