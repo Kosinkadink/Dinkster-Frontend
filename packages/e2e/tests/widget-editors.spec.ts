@@ -1092,6 +1092,8 @@ test('mouse-opened Repeat choices ignore earlier keys while typing fields and ke
     }, 'Repeat choices')
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   })
+  await page.waitForFunction(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) =>
+    node.id === 'loop' && node.layout.rows.some((row) => row.kind === 'widget' && row.inputId === '$repeat:in:value')))
   const picker = page.getByTestId('combo-dropdown')
   const repeatRowPoint = () => page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
@@ -1114,11 +1116,13 @@ test('mouse-opened Repeat choices ignore earlier keys while typing fields and ke
   await page.keyboard.press('Control+z')
   await open()
   await expect(picker).toHaveCSS('outline-style', 'none')
+  await page.screenshot({ path: testInfo.outputPath('repeat-mouse-opened.png'), animations: 'disabled' })
   await page.keyboard.press('ArrowDown')
   await expect(picker).toHaveCSS('outline-style', 'solid')
   await expect(picker).toHaveCSS('outline-width', '1px')
   await expect(picker).toHaveCSS('outline-color', 'rgb(164, 181, 183)')
   await expect(picker).toHaveCSS('outline-offset', '2px')
+  await page.screenshot({ path: testInfo.outputPath('repeat-keyboard-focus.png'), animations: 'disabled' })
   await page.keyboard.press('Escape')
   const textPoint = await nodeRowPoint(page, 'texts', 'texts')
   await page.mouse.click(textPoint.x, textPoint.y)
