@@ -222,6 +222,9 @@ test('dragging a reroute dot commits ONE reroute.move; undo/redo round-trips', a
   const dot = await reroutePoint(page, 'r0')
   await drag(page, dot, { x: dot.x + 80, y: dot.y - 40 })
 
+  await expect
+    .poll(async () => (await activeDoc(page)).view.graphs['g0']!.reroutes!['r0']!.position)
+    .toEqual({ x: 480, y: 120 })
   const moved = await activeDoc(page)
   expect(moved.view.graphs['g0']!.reroutes!['r0']!.position).toEqual({ x: 480, y: 120 })
 
