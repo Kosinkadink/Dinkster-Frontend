@@ -4248,7 +4248,7 @@ describe('modifier parity across link endpoint kinds', () => {
       const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
         () => ({ kind: 'initial', schemaResolverFor: () => () => schema }))
       const sceneOf = () => buildScene({ document: store.doc, graphId: 'body', resolve: documentResolver(store.doc, () => schema),
-        tokens: defaultTokens, measure: (text) => text.length * 6 })
+        tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
       const harness = interactionHarness(sceneOf(), { dispatch: (invocation) => {
         const outcome = store.dispatch(commandForScene(sceneOf(), invocation, store.doc))
         expect(outcome.ok, JSON.stringify(outcome.diagnostics)).toBe(true)
