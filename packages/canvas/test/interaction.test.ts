@@ -4285,7 +4285,9 @@ describe('modifier parity across link endpoint kinds', () => {
 
   it('obeys Keep unused pins for inner replacement and output Shift-disconnect with shared feeds and one Undo', () => {
     const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
-      body: [{ kind: 'input', id: 'in', optional: true, type: FLOAT }, { kind: 'output', id: 'out', type: FLOAT }] }
+      body: [{ kind: 'typeChoice', id: 'in', rows: [], default: 'number', variants: [
+        { key: 'number', type: FLOAT, rows: [] }, { key: 'text', type: { kind: 'concrete', name: 'STRING' }, rows: [] },
+      ] }, { kind: 'output', id: 'out', type: FLOAT }] }
     for (const keep of [false, true]) for (const mode of ['local', 'boundary', 'fresh', 'fanout', 'output']) {
       const side = mode === 'output' ? 'outputs' : 'inputs'
       const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'retained-gestures', root: 'root',
