@@ -579,11 +579,17 @@ describe('boundary structural identity and presentation', () => {
       nextOrdinal: 1,
     })
 
-    const result = deriveBoundarySchema(def, (type) => type === schema.type ? schema : undefined)
-
-    expect(result.diagnostics).toEqual([])
-    expect(inputsOf(result.schema!)).toEqual([expect.objectContaining({ id: 'in', kind: 'input' })])
-    expect(outputsOf(result.schema!)).toEqual([expect.objectContaining({ id: 'out', kind: 'output' })])
+    for (const input of [schema.body[0]!, {
+      kind: 'typeChoice' as const, id: 'value', required: true, rows: [],
+      variants: [{ key: 'float', type: { kind: 'concrete' as const, name: 'FLOAT' }, rows: [] }],
+    }]) {
+      for (const body of [[input, schema.body[1]!], [schema.body[1]!, input]]) {
+        const result = deriveBoundarySchema(def, (type) => type === schema.type ? { ...schema, body } : undefined)
+        expect(result.diagnostics).toEqual([])
+        expect(inputsOf(result.schema!)).toEqual([expect.objectContaining({ id: 'in', kind: 'input' })])
+        expect(outputsOf(result.schema!)).toEqual([expect.objectContaining({ id: 'out', kind: 'output' })])
+      }
+    }
   })
 
   it('names unlabelled rows on both sides as the inner node draws them and keeps explicit names as written', () => {

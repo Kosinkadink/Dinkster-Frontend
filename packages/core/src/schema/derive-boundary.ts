@@ -265,7 +265,7 @@ export function resolveBoundaryRoute(
   const path = binding.port as string
   const directPorts = scopeRowsOf(schema.body).filter((row): row is InputSpec | OutputSpec =>
     (row.kind === 'input' || row.kind === 'output') && row.id === path)
-  const direct = directPorts.find((row) => row.kind === expectedSide) ?? directPorts[0]
+  const direct = expectedSide === undefined ? directPorts[0] : directPorts.find((row) => row.kind === expectedSide)
   if (direct !== undefined) {
     return { ok: true, route: { side: direct.kind, topItem: direct, hops: [], terminal: { kind: 'port', slot: direct } } }
   }
@@ -394,6 +394,12 @@ export function resolveBoundaryRoute(
     }
   }
   walk(schema.body, 0, '', [], undefined)
+  // A type choice can supply the requested input even when a same-id output exists.
+  // Retain an opposite-side dotted port only after structural lookup, for diagnostics.
+  const opposite = directPorts[0]
+  if (found === undefined && opposite !== undefined) {
+    found = { side: opposite.kind, topItem: opposite, hops: [], terminal: { kind: 'port', slot: opposite } }
+  }
   if (found !== undefined) {
     if (expectedSide !== undefined && found.side !== expectedSide && found.terminal.kind === 'port' && found.terminal.slot.kind === expectedSide) return { ok: true, route: { ...found, side: expectedSide } }
     return { ok: true, route: found }
