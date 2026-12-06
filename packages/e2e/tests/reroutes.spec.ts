@@ -164,6 +164,7 @@ test('clicking a link midpoint inserts ONE reroute there; undo restores the dire
   await menu.getByRole('button', { name: 'Add reroute' }).click()
   await expect(menu).not.toBeVisible()
 
+  await expect.poll(async () => Object.keys((await rootGraph(page)).reroutes).length).toBe(1)
   const g = await rootGraph(page)
   const rerouteIds = Object.keys(g.reroutes)
   expect(rerouteIds).toHaveLength(1)
