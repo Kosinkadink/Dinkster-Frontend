@@ -116,7 +116,10 @@ test('schema default and user switch persist as view state without changing the 
     const current = structuredClone(window.__dinksterTest!.app.activeTab()!.store.doc)
     await window.__dinksterTest!.app.openDocument(current, 'Wire 17 Reopened')
   })
-  await expect.poll(() => textRow(page).then((row) => row.representationId)).toBe('multiline')
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'clip')
+      ?.layout.rows.find((row) => row.kind === 'widget' && row.inputId === 'value')?.representationId,
+  )).toBe('multiline')
   state = await page.evaluate(() => {
     const tab = window.__dinksterTest!.app.activeTab()!
     const view = tab.store.doc.view.graphs.g0!.nodes.clip as { views?: Record<string, string> }
