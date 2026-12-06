@@ -30,7 +30,8 @@ export interface WorkflowScenesInput {
 export type WorkflowScenes = readonly { readonly scene: Scene; readonly path: readonly string[]; readonly outputTexts?: OutputTextMap }[]
 
 /** Scene construction runs with captured host measurement and fact answers. */
-export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRead) => unknown): WorkflowScenes {
+export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRead) => unknown,
+  factCache = new Map<string, ReturnType<typeof videoInputFacts>>()): WorkflowScenes {
   setLocale(input.locale)
   const ask = (method: string, args: readonly unknown[]): unknown => read?.({ key: JSON.stringify([method, args]), method, args })
   const base = Object.assign((type: string) => input.schemas.get(type), {
@@ -70,7 +71,8 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
             const key = JSON.stringify([graphId, nodeId, field])
             if (!inputFacts.has(key)) {
               const graph = input.document.graphs[graphId]
-              const chosen = graph && videoInputFacts(graph, base, fileFacts, nodeId, field)
+              if (!factCache.has(key)) factCache.set(key, graph && videoInputFacts(graph, base, fileFacts, nodeId, field))
+              const chosen = factCache.get(key)
               inputFacts.set(key, chosen && !chosen.pending?.length ? chosen
                 : ask('input', [graphId, nodeId, field, chosen]) as ReturnType<NonNullable<BuildSceneInput['inputFacts']>>)
             }
