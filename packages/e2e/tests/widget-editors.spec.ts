@@ -1310,7 +1310,7 @@ test('FLOAT slider drafts support pointer, keyboard, Cancel and one undoable Com
   await openEditor(page, 'amount')
   await page.getByTestId('widget-editor').locator('input').fill('1.2346')
   await page.getByTestId('widget-editor').locator('input').press('Enter')
-  expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.amount).toBe(1.23)
+  await expect.poll(async () => (await activeDoc(page)).graphs.g0!.nodes.widgets!.values.amount).toBe(1.23)
   await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.undo())
   expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.amount).toBeUndefined()
   await openEditor(page, 'ordinary')
