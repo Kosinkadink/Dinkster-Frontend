@@ -328,6 +328,9 @@ test('dragging the ghost input socket to a producer replaces the junction driver
   await page.mouse.move(dot.x, dot.y)
   await drag(page, { x: dot.x - SOCKET_OFFSET, y: dot.y }, producer)
 
+  await expect.poll(async () => Object.values((await rootGraph(page)).links)).toContainEqual(
+    expect.objectContaining({ from: { node: 'n3', port: 'IMAGE' }, to: { reroute: 'r0' } }),
+  )
   // link.connect INTO the junction replaced the old driver (core removeDriver
   // semantics): n3 now feeds r0, the n0 link is gone, the consumer is intact.
   const g = await rootGraph(page)
