@@ -245,7 +245,7 @@ describe('authored workflows on a native backend', () => {
     }
   })
 
-  it('imports helper columns clear of tall bodies without moving source nodes', async () => {
+  it.each([false, true])('imports helper columns clear of tall bodies without moving source nodes, chained: %s', async (chained) => {
     loadNativeSchemas()
     const tall: NodeSchema = {
       type: 'TallHelper', displayName: 'Tall helper', category: 'test', source: 'v3', isOutputNode: false,
@@ -253,12 +253,20 @@ describe('authored workflows on a native backend', () => {
         type: { kind: 'concrete', name: 'INT' } })),
     }
     app.registerSchemas([tall, {
+      ...tall, type: 'Intermediate', body: [], replacements: [{ from: 'ChainedRecipe', cases: [{
+        to: 'Intermediate', nodes: { tall: { type: 'Intermediate' } },
+      }] }],
+    }, {
+      ...tall, type: 'Final', body: [], replacements: [{ from: 'Intermediate', cases: [{
+        to: 'Final', nodes: { next: { type: 'TallHelper' } },
+      }] }],
+    }, {
       ...tall, type: 'RecipeTarget', body: [], replacements: [{ from: 'OldRecipe', cases: [{
         to: 'RecipeTarget', nodes: { tall: { type: 'TallHelper' }, next: { type: 'PreviewImage' } },
       }] }],
     }])
     expect(await app.openDocument({ nodes: [
-      { id: 1, type: 'OldRecipe', pos: [70, 125] },
+      { id: 1, type: chained ? 'ChainedRecipe' : 'OldRecipe', pos: [70, 125] },
       { id: 2, type: 'EmptyImage', pos: [20, 800] },
     ], links: [] }, 'Tall helpers')).toEqual([])
     const document = app.activeTab()!.store.doc
@@ -271,7 +279,7 @@ describe('authored workflows on a native backend', () => {
       widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
     const first = scene.nodes.find((node) => node.id === 'n1:tall')!
     const next = scene.nodes.find((node) => node.id === 'n1:next')!
-    expect(first.layout.height).toBeGreaterThan(400)
+    if (!chained) expect(first.layout.height).toBeGreaterThan(400)
     expect(next.x).toBe(first.x)
     expect(next.y - first.y - first.layout.height).toBe(30)
   })
