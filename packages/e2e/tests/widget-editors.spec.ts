@@ -1989,6 +1989,7 @@ test('a very long STRING commits intact and its compact row truncates rather tha
   await openEditor(page, 'title')
   const input = page.getByTestId('widget-editor').locator('input')
   await input.fill(long); await input.press('Enter')
+  await expect(page.getByTestId('widget-editor')).toHaveCount(0)
   expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.title).toBe(long)
   // The node body must not balloon: the widget row keeps its one-row height.
   const row = await page.evaluate(() => {
