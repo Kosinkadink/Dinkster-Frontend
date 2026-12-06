@@ -3996,8 +3996,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         ? slot.variants.map((variant) => ({ ...variant,
           type: variant.type.kind === 'list' ? variant.type.element : variant.type,
         })) : slot.variants
-      const variant = autoSpecialization(type, variants, slot.selected)
-      if (variant === undefined || variant === slot.selected) return invocation
+      const variant = autoSpecialization(type, variants, undefined)
+      if (variant === undefined) return invocation
       const specialization = {
         command: 'dynamic.specializeSlot',
         params: {
@@ -5342,13 +5342,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             } },
           })) })
         }
-        if (hit.kind === 'pin' && hit.direction === 'in' && hit.pin.dynamicSlot !== undefined && hit.pin.dynamicSlot.owner === undefined) {
+        if (hit.kind === 'pin' && hit.direction === 'in' && hit.pin.dynamicSlot !== undefined) {
           const slot = hit.pin.dynamicSlot
           const selectKind = (variant: string): CommandInvocation => ({
             command: 'dynamic.specializeSlot',
             params: {
-              graphId: hit.node.source?.graphId ?? currentGraphId(tab),
-              nodeId: hit.node.source?.nodeId ?? hit.node.id,
+              graphId: slot.owner?.graphId ?? hit.node.source?.graphId ?? currentGraphId(tab),
+              nodeId: slot.owner?.nodeId ?? hit.node.source?.nodeId ?? hit.node.id,
               construct: slot.construct,
               variant,
             },
@@ -6127,8 +6127,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const before = m.tab.store.doc
         void Promise.resolve(props.app.dispatchTo(m.tab, item.action.invocation,
           item.action.invocation.command === 'region.setPortRole' ? reportGestureRefusal : undefined)).then((outcome) => {
-          if (outcome.ok && activeTab() === m.tab)
+          if (outcome.ok && activeTab() === m.tab) {
             showUnusedPinNotices(props.app, m.tab, before, outcome.doc, m.editPath)
+            const resolve = props.app.registryForTab(m.tab)?.resolve
+            if (resolve !== undefined) showInactiveKindNotices(props.app, m.tab, before, outcome.doc, m.editPath, resolve)
+          }
         })
       } else {
         hostActions[item.action.action]?.(item.action.params, m)
@@ -6987,7 +6990,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             }
             for (const side of ['inputs', 'outputs'] as const) {
               const pos = view.boundary?.[side]?.position
-              if (pos !== undefined) {
+              const previous = baseView?.boundary?.[side]?.position
+              if (pos !== undefined && (pos.x !== previous?.x || pos.y !== previous?.y)) {
                 out.push({ command: 'view.moveBoundaryNode', params: { graphId: viewGraphId, side, position: pos } as unknown as Json })
               }
             }

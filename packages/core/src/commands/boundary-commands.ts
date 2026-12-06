@@ -993,6 +993,13 @@ const boundaryUnbind: CommandDefinition = {
           tx.set(['view', 'graphs', params.graphId, 'boundaryPinHeights', side, params.itemId], params.pinHeight)
         }
       }
+      for (const graph of Object.values(tx.current.graphs)) for (const node of Object.values(graph.nodes)) {
+        if (node.type !== `#${def.id}`) continue
+        for (const key of Object.keys(node.dynamic ?? {})) {
+          if (key === found.item.id || found.item.binds.kind === 'construct' && key.startsWith(`${found.item.id}.`))
+            tx.remove(['graphs', graph.id, 'nodes', node.id, 'dynamic', key])
+        }
+      }
       return []
     }
     const alsoIndex = also.findIndex((binding) => bindingMatchesEndpoint(binding, target))

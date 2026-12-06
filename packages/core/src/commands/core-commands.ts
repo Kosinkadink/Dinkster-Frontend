@@ -22,7 +22,7 @@ import { canonicalJson } from '../compile/hash.js'
 import { type Diagnostic, type DiagnosticRef } from '../diagnostics.js'
 import { PREVIEW_MODES, regionContractShapeProblems, type ControllerMode, type GraphDef, type LinkData, type NodeMode, type PreviewMode, type RegionContract, type WorkflowDocument } from '../format/document.js'
 import { NET_VIEWS_EXT_KEY, removeNetViewPositions, updateNetViewPositions, type NetViewGeometry, type NetViewPosition } from '../format/net-views.js'
-import { allRowsOf, inputsOf, isImageAssetInput, type NodeSchema } from '../schema/model.js'
+import { allRowsOf, canonicalTypeIdOf, inputsOf, isImageAssetInput, type NodeSchema } from '../schema/model.js'
 import type { SchemaResolver } from '../schema/derive-boundary.js'
 import { buildGraphConnectivity, elabInputsOf, elaborateInterface, inGoneMember, valueKeyOf } from '../schema/elaborate.js'
 import type { Json, JsonObject } from '../format/document.js'
@@ -30,7 +30,7 @@ import { groupAllocationFloor } from '../group-alloc.js'
 import { asNodeId, asPortId, isPortEndpoint, isRerouteRef, isWidgetTapRef, occurrenceKey, sameEndpoint, samePortRef, type LinkEndpoint, type PortRef } from '../ids.js'
 import { graphAtInstancePath, subgraphDefIdOf } from '../invariants.js'
 import { allocateOne, graphAllocator } from './alloc.js'
-import { buildRerouteIndex, rerouteBoundaryInput, rerouteDriverOf, wouldCreateRerouteCycle, wouldCreateTapCycle } from '../reroute.js'
+import { buildRerouteIndex, rerouteBoundaryInput, rerouteDriverOf, traceEndpointAll, wouldCreateRerouteCycle, wouldCreateTapCycle } from '../reroute.js'
 import { createTransactionBuilder, executeCommand, type CommandDefinition, type CommandExecutionContext, type TransactionBuilder } from './contract.js'
 import { BOUNDARY_COMMANDS } from './boundary-commands.js'
 import { SUBGRAPH_COMMANDS } from './subgraph-commands.js'
@@ -57,9 +57,10 @@ import {
 } from './command-support.js'
 import { boundaryItems, listCountAnswerKey, mapBoundaryItems, withBoundaryItems, type BoundaryBinding } from '../format/document.js'
 import { documentNodeResolver, documentPrimitiveResolver } from '../compile/compile.js'
-import { solveOccurrenceTypes } from '../compile/occurrence-solve.js'
+import { occurrenceTypeSolver, solveOccurrenceTypes } from '../compile/occurrence-solve.js'
 import { primitiveOf } from '../primitive.js'
 import { solveGraphTypes } from '../schema/solve.js'
+import { typesCompatible } from '../schema/type-relations.js'
 
 // Finite only (CO2): NaN/Infinity are not JSON and would poison geometry.
 const isVec2 = (v: Json | undefined): v is JsonObject & { x: number; y: number } =>
@@ -396,6 +397,33 @@ const regionSetPortRole: CommandDefinition = {
       }
     }
     tx.set(['graphs', graphId, 'nodes', nodeId, 'region'], next as Json)
+    if (region.kind === 'repeat' && (params.role === 'element' || params.role === 'broadcast')) {
+      const resolve = schemaResolverForCommand(tx.current, context)
+      if (resolve !== undefined) {
+        const instancePath = Array.isArray(params.instancePath)
+          ? params.instancePath.filter((id): id is string => typeof id === 'string').map(asNodeId) : []
+        const solved = occurrenceTypeSolver(tx.current, resolve).solve(graphId, instancePath)
+        const node = tx.current.graphs[graphId]!.nodes[nodeId]!
+        const schema = documentNodeResolver(tx.current, resolve)(graphId, node, instancePath)
+        const slot = schema === undefined ? undefined : allRowsOf(schema.body).find((row) => row.kind === 'typeChoice' && row.id === params.portId)
+        if (solved !== undefined && slot?.kind === 'typeChoice' && slot.variants !== undefined) {
+          const incoming = traceEndpointAll(solved.graph, { node: asNodeId(nodeId), tap: asPortId(params.portId) }, buildRerouteIndex(solved.graph)).flatMap((trace) => {
+            const type = trace.kind === 'output' ? solved.result.portTypeOf(trace.ref.node, 'output', trace.ref.port)
+              : trace.kind === 'tapValue' && (trace.node !== nodeId || trace.input !== params.portId)
+                ? solved.result.portTypeOf(trace.node, 'input', trace.input) : undefined
+            return type === undefined ? [] : [type]
+          })
+          incoming.push(...solved.projectedInputs.filter((input) => input.to.node === nodeId && input.to.port === params.portId).map((input) => input.type))
+          if (incoming.length > 0 && incoming.every((type) => {
+            const id = canonicalTypeIdOf(type)
+            return id !== undefined && !id.includes('*')
+          })) {
+            const matches = slot.variants.filter((variant) => incoming.every((type) => typesCompatible(type, variant.type)))
+            if (matches.length === 1) tx.set(['graphs', graphId, 'nodes', nodeId, 'dynamic', params.portId, 'selected'], matches[0]!.key)
+          }
+        }
+      }
+    }
     if (region.kind === 'repeat' && params.role === 'broadcast' && region.elementPorts?.includes(params.portId)) {
       const resolve = schemaResolverForCommand(tx.current, context)
       if (resolve !== undefined) {

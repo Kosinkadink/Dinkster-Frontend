@@ -3,8 +3,8 @@ import { defineConfig } from '@playwright/test'
 export default defineConfig({
   testDir: './test',
   testIgnore: ['**/canvas-equivalence.spec.ts'],
-  fullyParallel: false,
-  workers: 2,
+  fullyParallel: true,
+  workers: 4,
   retries: 0,
   use: {
     baseURL: 'http://127.0.0.1:5277',
