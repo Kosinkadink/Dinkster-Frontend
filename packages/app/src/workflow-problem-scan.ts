@@ -1,5 +1,5 @@
 import {
-  asNodeId, companionSourcesOf, documentNodeResolver, documentResolver, schemaForEditorRole, storedNumberFixes, storedRuleFixes,
+  allRowsOf, asNodeId, companionSourcesOf, documentNodeResolver, documentResolver, schemaForEditorRole, storedNumberFixes, storedRuleFixes,
   storedSaveTargetFixes, subgraphDefIdOf,
   type ActionViewHost, type CompanionSourceMap, type NodeSchema, type SchemaResolver, type StepPlace, type StoredProblemFix,
   type StoredSaveTargetFix, type WorkflowDocument,
@@ -50,17 +50,21 @@ export function scanWorkflowProblems(input: WorkflowProblemInput, reads: Pick<Ac
   const companions = new Map<string, CompanionSourceMap>()
   const occurrenceCauses = new Set<string>()
   for (const place of places()) {
+    const schema = schemas.get(document.graphs[place.graphId]!.nodes[place.nodeId]!.type)
+    const checkRules = !numbersOnly && (schema === undefined || (schema.validate?.length ?? 0) > 0)
+    const checkSaveTargets = !numbersOnly && (schema === undefined || allRowsOf(schema.body)
+      .some(row => row.kind === 'input' && row.widget?.widgetType === 'SAVE_TARGET'))
     const occurrence = JSON.stringify([place.graphId, place.instancePath ?? []])
     if (!numbersOnly && !companions.has(occurrence)) companions.set(occurrence, companionSourcesOf(document.graphs[place.graphId]!,
       undefined, undefined, resolve, { document, instancePath: place.instancePath ?? [] }))
-    for (const fix of [...storedNumberFixes(document, place, host), ...(numbersOnly ? [] : storedRuleFixes(document, place, host))]) {
+    for (const fix of [...storedNumberFixes(document, place, host), ...(checkRules ? storedRuleFixes(document, place, host) : [])]) {
       const cause = JSON.stringify([place.graphId, place.nodeId, fix.kind, fix.kind === 'rule' ? fix.rule : fix.valueKey, fix.stamp])
       if (place.instancePath?.length) occurrenceCauses.add(cause)
       else if (place.graphId !== document.root && occurrenceCauses.has(cause)) continue
       const key = JSON.stringify([place.graphId, place.instancePath ?? [], place.nodeId, fix.kind, fix.kind === 'rule' ? fix.rule : fix.valueKey])
       if (!fixes.has(key)) fixes.set(key, fix)
     }
-    for (const fix of numbersOnly ? [] : storedSaveTargetFixes(document, place, host, new Set())) {
+    for (const fix of checkSaveTargets ? storedSaveTargetFixes(document, place, host, new Set()) : []) {
       const key = JSON.stringify([place.graphId, place.instancePath, place.nodeId, fix.valueKey])
       if (!saveTargets.has(key)) saveTargets.set(key, fix)
     }
