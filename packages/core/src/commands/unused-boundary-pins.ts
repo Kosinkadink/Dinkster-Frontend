@@ -1,5 +1,5 @@
 import { resolveOwner } from '../compile/effective-topology.js'
-import { boundaryItems, isDisconnectedBoundaryItem, mapBoundaryItems, type BoundaryBinding, type BoundaryItem, type BoundaryRouteLeg, type BoundarySide, type GraphDef, type Json, type OccurrenceLinkEndpoint, type WorkflowDocument } from '../format/document.js'
+import { boundaryItems, isDisconnectedBoundaryItem, mapBoundaryItems, type BoundaryBinding, type BoundaryItem, type BoundaryRouteLeg, type BoundarySide, type GraphDef, type Json, type JsonObject, type OccurrenceLinkEndpoint, type WorkflowDocument } from '../format/document.js'
 import type { LinkEndpoint } from '../ids.js'
 import type { CommandInvocation, TransactionBuilder } from './contract.js'
 import { pruneNetDisplayState, removeAuthoredNetViews, removeDefinitionLink, removeDriver, removeNetDeliverySuppressions } from './occurrence-cleanup.js'
@@ -128,8 +128,9 @@ export function disconnectUses(tx: TransactionBuilder, def: GraphDef, removed: R
 /** Compare completed edits, never the temporarily detached end of a rewire or move. */
 export function pruneUnusedBoundaryPins(before: WorkflowDocument, tx: TransactionBuilder, invocation: CommandInvocation): void {
   const retained = new Set<string>()
-  const visit = ({ command, params }: CommandInvocation): void => {
-    if (typeof params !== 'object' || params === null || Array.isArray(params)) return
+  const visit = (invocation: CommandInvocation): void => {
+    const { command } = invocation
+    const params = invocation.params as JsonObject
     if (command === 'batch' && Array.isArray(params.invocations)) {
       for (const child of params.invocations) visit(child as unknown as CommandInvocation)
     } else if (command === 'boundary.unbind' && params.removeItem !== true &&
